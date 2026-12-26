@@ -11,6 +11,7 @@ import { sumMoneyValues } from "src/sections/common/format/money";
 import {
   NO_PRICE,
   costTotal,
+  estimatedNote,
   formatChartCost,
   unpricedNote,
 } from "../utils/formatters";
@@ -40,6 +41,7 @@ function toNumericCost(value) {
 const groupCost = (value, group, options) =>
   costTotal(value, {
     unpriced: group?.unpriced_requests,
+    estimated: group?.estimated_cost_requests,
     requests: group?.request_count,
     ...options,
   });
@@ -60,9 +62,17 @@ function barTooltip(value, group) {
     })`;
   }
   if (unknown) return title;
-  return title
-    ? `${text} (${unpricedNote(group.unpriced_requests, group.request_count)})`
-    : text;
+  if (!title) return text;
+  const notes = [];
+  if (Number(group?.unpriced_requests) > 0) {
+    notes.push(unpricedNote(group.unpriced_requests, group.request_count));
+  }
+  if (Number(group?.estimated_cost_requests) > 0) {
+    notes.push(
+      estimatedNote(group.estimated_cost_requests, group.request_count),
+    );
+  }
+  return notes.length > 0 ? `${text} (${notes.join("; ")})` : text;
 }
 
 // ---------------------------------------------------------------------------
@@ -395,8 +405,9 @@ const CostAnalytics = ({
     [theme, barCategories, barColors, breakdown, narrow],
   );
 
-  // The range's requests and how many had no price (each counted 0).
+  // The range's requests and how many had no price (each counted 0) or an estimated price.
   const rangeUnpriced = Number(data?.unpriced_requests) || 0;
+  const rangeEstimated = Number(data?.estimated_cost_requests) || 0;
   const rangeRequests = breakdown.reduce(
     (sum, item) => sum + (Number(item.request_count) || 0),
     0,
@@ -462,6 +473,7 @@ const CostAnalytics = ({
         <CostTotal
           value={group?.total_cost}
           unpriced={group?.unpriced_requests}
+          estimated={group?.estimated_cost_requests}
           requests={group?.request_count}
           cell
         />
@@ -549,6 +561,7 @@ const CostAnalytics = ({
               <CostTotal
                 value={data?.total_cost}
                 unpriced={rangeUnpriced}
+                estimated={rangeEstimated}
                 requests={rangeRequests || undefined}
                 cell
               />
@@ -556,6 +569,8 @@ const CostAnalytics = ({
                 {" spent in this range"}
                 {rangeUnpriced > 0 &&
                   `, ${unpricedNote(rangeUnpriced, rangeRequests || undefined)}`}
+                {rangeEstimated > 0 &&
+                  `, ${estimatedNote(rangeEstimated, rangeRequests || undefined)}`}
               </Box>
             </Typography>
           ))}
