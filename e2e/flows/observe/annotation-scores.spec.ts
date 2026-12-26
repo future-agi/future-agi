@@ -14,6 +14,7 @@ const LABELS = '/model-hub/annotations-labels/';
 const SCORES = '/model-hub/scores/';
 const OVERVIEW = '/tracer/score-analytics/overview/';
 const ONE = '/tracer/score-analytics/';
+const WHERE = '/tracer/score-analytics/where/';
 
 // What the owner and a colleague say of each trace. They differ on the third.
 const SAID: ['up' | 'down', 'up' | 'down'][] = [
@@ -56,14 +57,14 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
       'POST /tracer/trace/list_traces_of_session/ carries one ANNOTATION filter of type score and returns the four traces the thumbs down bar counts',
       'the sessions list of the same project returns the two sessions the thumbs down bar of the session score counts',
       'model_hub_score holds the sixteen scores in Postgres and in ClickHouse',
-      'a viewer of the workspace reads both endpoints; another organisation gets 403 or 404 from both',
+      'a viewer of the workspace reads the overview, one score and where it differs; another organisation gets 403 or 404 from each',
       'the answer given in one press replaces the earlier one: eight thumbs down in Postgres',
     ],
     browserChecks: [
       'the row reads 42% thumbs up of 12 answers and the page is titled with the score and 42% thumbs up',
       'the Trace list shows a chip with the score and how many were counted, and exactly the four traces; the Sessions list exactly the two sessions',
       'Reload of the header reads the page again',
-      'the one listed difference shows both answers, opens beside the page and leaves it where it was',
+      'the one listed difference shows both answers, opens beside the page on its conversation with the focus on it, and leaves the page and the focus where they were',
       'a range without scores names the day of the last score and its button brings the row back',
     ],
   }),
@@ -115,8 +116,10 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     await expect(page.getByText('No scores in this project yet')).toBeVisible();
     await expect(page.getByText(/A score is what a person, an end user or your own code says/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Annotate the newest trace' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Set up an annotation queue' })).toBeVisible();
+    // No label belongs to this project yet, and the example names a trace of it.
+    await expect(page.getByRole('link', { name: 'Make a label first' })).toBeVisible();
     await expect(page.getByText(/\/model-hub\/scores\//)).toBeVisible();
+    await expect(page.getByText(new RegExp(`"source_id": "(${traces.join('|')})"`))).toBeVisible();
   });
 
   const [helpful, solved, quality] = await test.step('two people give thumbs to the same traces, one to three sessions', async () => {
@@ -167,7 +170,11 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     await expect(row).toContainText('2 people');
     await expect(rows.filter({ hasText: `Solved ${suffix}` })).toContainText('50% thumbs up');
     await expect(page.getByText(/2 scores, 16 answers on 6 traces and 3 sessions, given by 2 people/)).toBeVisible();
-    await expect(page.getByTestId('scores-differ')).toContainText(`Helpful ${suffix} 1, Solved ${suffix} 1`);
+    for (const name of ['Helpful', 'Solved']) {
+      await expect(page.getByRole('link', {
+        name: `${name} ${suffix}: reviewers differ on 1, 1 of them tied. Show them`,
+      })).toHaveAttribute('href', /#agreement$/);
+    }
     await expect(page.getByRole('link', { name: `Quality ${suffix}` })).toBeVisible();
     expect(new Set(asked)).toEqual(new Set([OVERVIEW]));
     // The header's Reload reads this page again.
@@ -251,10 +258,13 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     await expect(said).toContainText('Thumbs up');
     await expect(said).toContainText('Thumbs down');
     await expect(said.getByRole('button', { name: 'Thumbs up' })).toHaveAttribute('aria-pressed', 'true');
-    // The page is where it was.
+    // The keys go on in the drawer, and what was scored is what one sees.
+    await expect(said).toBeFocused();
+    await expect(page.getByRole('region', { name: 'What was scored' })).toContainText('Question 3?');
+    // The page is where it was, and so is the focus.
     await page.keyboard.press('Escape');
     await expect(said).toHaveCount(0);
-    await expect(difference).toBeVisible();
+    await expect(difference).toBeFocused();
   });
 
   await test.step('end users gave none and are no choice, and everyone is one press away', async () => {
@@ -288,6 +298,7 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
       [OVERVIEW, { project_id: pid }],
       [ONE, { project_id: pid, label_id: helpful }],
       [ONE, { project_id: pid, label_id: quality }],
+      [WHERE, { project_id: pid, label_id: helpful }],
     ] as const) {
       expect((await scopes.send(scopes.viewer, 'GET', path, undefined, params)).status).toBe(200);
       expect([403, 404]).toContain((await scopes.send(scopes.ownerB, 'GET', path, undefined, params)).status);
@@ -296,7 +307,9 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
 
   await test.step('the owner answers again and the two agree on every trace', async () => {
     await page.goto(oneScore, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: 'Open it' }).click();
+    // Tied, and the owner is one of the two: nothing waits for them.
+    await expect(page.getByTestId('score-differ')).toHaveText('It is tied. You have answered every tied one.');
+    await page.getByRole('button', { name: 'Look at it' }).click();
     const said = page.getByTestId('score-said');
     const saved = page.waitForResponse((response) =>
       response.request().method() === 'POST' && new URL(response.url()).pathname === SCORES);
