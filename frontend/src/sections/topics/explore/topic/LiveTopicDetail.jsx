@@ -4,6 +4,7 @@ import PropTypes from "prop-types";
 import { QueryClientContext } from "@tanstack/react-query";
 import {
   Link as RouterLink,
+  useLocation,
   useNavigate,
   useOutletContext,
   useParams,
@@ -716,6 +717,7 @@ function ScopedTopic({
 }) {
   const { observeId: projectId, topicId, lens } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
   const range = { start, end, ...(cohort ? { cohort, filters } : {}) };
   const why = useWhyInTopics();
@@ -1079,13 +1081,26 @@ function ScopedTopic({
   const exampleTurn = Number(params.get("turn")) || null;
   // `row`: what the card or list it is opened from knows of it. From a list
   // of those that ended badly, Next goes through that list.
-  const open = (id, row, { endedBadly = readFrom.endedBadly } = {}) => {
+  // The drawer covers a phone, where Back is how one closes it: opening one
+  // from the page adds a step to the history, going on to the next replaces
+  // it, and closing takes it back. One opened by its own link has none.
+  const open = (id, row, { endedBadly } = {}) => {
+    const badly = endedBadly ?? (Boolean(example) && readFrom.endedBadly);
+    setReadFrom({ row: row ?? null, endedBadly: Boolean(id && badly) });
+    const stepped = location.state?.conversation;
+    if (!id && stepped) {
+      navigate(-1);
+      return;
+    }
     const next = new URLSearchParams(params);
     if (id) next.set("example", id);
     else next.delete("example");
     next.delete("turn");
-    setParams(next, { replace: true });
-    setReadFrom({ row: row ?? null, endedBadly: Boolean(id && endedBadly) });
+    const adds = Boolean(id) && !example;
+    setParams(next, {
+      replace: !adds,
+      state: adds ? { ...location.state, conversation: true } : location.state,
+    });
   };
   // Where Ask and Reports lead back to, and the question Ask starts with.
   const backToTopic = {

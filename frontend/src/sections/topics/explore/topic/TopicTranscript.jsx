@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState } from "react";
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { enqueueSnackbar } from "notistack";
 import SideDrawer from "src/components/side-drawer";
@@ -122,11 +122,19 @@ export default function TopicTranscript({
         },
       },
   ].filter(Boolean);
-  const leave = () => {
-    close();
-    // The drawer goes first; it does not look after the focus itself.
-    setTimeout(() => focusConversation(id));
-  };
+  // The drawer does not look after the focus itself: once it is gone, also by
+  // Back, the conversation last read has it, unless something else took it.
+  const last = useRef(id);
+  last.current = id;
+  useEffect(
+    () => () => {
+      setTimeout(() => {
+        const at = document.activeElement;
+        if (!at || at === document.body) focusConversation(last.current);
+      });
+    },
+    [],
+  );
   const copyLink = (no) => {
     const { start, end } = range;
     copyToClipboard(
@@ -139,7 +147,7 @@ export default function TopicTranscript({
   return (
     <SideDrawer
       open
-      onClose={leave}
+      onClose={close}
       size="lg"
       disableRestoreFocus
       PaperProps={{
@@ -185,7 +193,7 @@ export default function TopicTranscript({
         }
         copyLink={copyLink}
         onRetry={query.refetch}
-        onClose={leave}
+        onClose={close}
       />
       {adding && (
         <Suspense fallback={null}>

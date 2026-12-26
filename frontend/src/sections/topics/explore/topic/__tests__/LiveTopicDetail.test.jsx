@@ -14,6 +14,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
 } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, alpha, createTheme } from "@mui/material/styles";
@@ -306,8 +307,10 @@ function detail({ topic, ...rest } = {}) {
   };
 }
 
+let goBy;
 function Where() {
   const { pathname, search } = useLocation();
+  goBy = useNavigate();
   return (
     <>
       <output data-testid="where">{search}</output>
@@ -2677,6 +2680,51 @@ describe("live topic conversations", () => {
     ).toBeVisible();
     fireEvent.click(within(section).getByText("Where is my refund?"));
     expect(search().get("example")).toBe("u1");
+  });
+
+  // On a phone the drawer covers the page, and Back is how one closes it.
+  it("closes a conversation with Back, and leaves no step behind on closing", async () => {
+    // The page of the test before gives its focus back a moment later.
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+    h.examples = EXAMPLES;
+    h.walk.mockImplementation(({ id }) => ({
+      ...alone(id),
+      ids: ["u1", "u2"],
+      total: 2,
+      index: id === "u1" ? 0 : 1,
+      nextId: id === "u1" ? "u2" : null,
+    }));
+    mount();
+    const open = () => search().get("example");
+    const card = () =>
+      within(
+        screen.getByRole("region", { name: "Conversations", hidden: true }),
+      ).getByText("Where is my refund?");
+    fireEvent.click(card());
+    fireEvent.keyDown(document.body, { key: "j" });
+    expect(open()).toBe("u2");
+    act(() => goBy(-1));
+    expect(open()).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // The conversation last read has the focus.
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAttribute("data-conversation", "u2"),
+    );
+    act(() => goBy(1));
+    expect(open()).toBe("u2");
+    fireEvent.click(screen.getByRole("button", { name: "Close (Esc)" }));
+    expect(open()).toBeNull();
+    // Closing took the same step back: Forward opens it again.
+    act(() => goBy(1));
+    expect(open()).toBe("u2");
+  });
+
+  it("closes a conversation its own link opened without leaving the page", () => {
+    mount({ example: "u1" });
+    const page = pathname();
+    fireEvent.click(screen.getByRole("button", { name: "Close (Esc)" }));
+    expect(search().has("example")).toBe(false);
+    expect(pathname()).toBe(page);
   });
 
   it("moves a conversation out with the ×, into no topic, until Undo", async () => {
