@@ -708,6 +708,7 @@ const SessionGrid = React.forwardRef(
                     !sortParams.length &&
                     Boolean(buildParams(pageNumber).cursor_mode),
                   ...(userIdForUserMode ? { user_id: userIdForUserMode } : {}),
+                  ...(topicParam ? { topic: topicParam } : {}),
                 }),
               );
               rows.forEach((row) =>
