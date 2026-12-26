@@ -107,7 +107,7 @@ func gatewayTo(t *testing.T, s *schemaServer, model string, org *tenant.OrgConfi
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, _ := newCachedResponsesBridgeServer(t)
+	srv := newSchemaBridge(t)
 	srv.registry.RegisterProvider(p.ID(), p, []string{model})
 	if org != nil {
 		srv.handlers.tenantStore.Set("org-cache", org)
@@ -206,70 +206,131 @@ func TestAnOverloadIsNoRefusalAndTheLastRetryGoesOutAsBefore(t *testing.T) {
 	}
 }
 
-// A provider can take long to refuse a schema. The first form has a part of the time,
-// and the earlier one the whole of it again.
-func TestASchemaThatIsRefusedSlowlyDoesNotTakeTheTimeOfTheAnswer(t *testing.T) {
-	const limit, slow = 1200 * time.Millisecond, 900 * time.Millisecond
-	timeouts := &tenant.OrgConfig{Routing: &tenant.RoutingConfig{ModelTimeouts: map[string]string{"gpt-4o": limit.String()}}}
-	for _, client := range []string{"Messages", "GenAI"} {
-		for _, stream := range []bool{false, true} {
-			t.Run(client, func(t *testing.T) {
-				answers := false
-				upstream := newSchemaServer(t, chatAnswer, chatStream, func(w http.ResponseWriter, _ bool) bool {
-					if !answers {
-						time.Sleep(3 * limit)
+// A request with a schema has the time of any other. A model that is only slow answers
+// it, whoever set the limit, and is asked once.
+func TestASlowModelIsAskedOnce(t *testing.T) {
+	const limit, slow = "1200ms", 800 * time.Millisecond
+	slowly := func(w http.ResponseWriter, _ bool) bool {
+		time.Sleep(slow)
+		return false
+	}
+	for name, org := range map[string]*tenant.OrgConfig{
+		"the model's":  {Routing: &tenant.RoutingConfig{ModelTimeouts: map[string]string{"gpt-4o": limit}}},
+		"the caller's": nil,
+	} {
+		for _, client := range []string{"Messages", "GenAI"} {
+			for _, stream := range []bool{false, true} {
+				t.Run(name+", "+client, func(t *testing.T) {
+					t.Parallel()
+					upstream := newSchemaServer(t, chatAnswer, chatStream, slowly)
+					srv := gatewayTo(t, upstream, "gpt-4o", org)
+					path, body := citiesFor(client, "gpt-4o", "where?", stream)
+					req := bridgeRequest(path, body)
+					if org == nil {
+						req.Header.Set("x-agentcc-timeout", limit)
 					}
-					return !answers
+					w := httptest.NewRecorder()
+					srv.httpServer.Handler.ServeHTTP(w, req)
+					if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "ok") {
+						t.Fatalf("status %d: %s", w.Code, w.Body)
+					}
+					upstream.wantCalls(t, true)
 				})
-				srv := gatewayTo(t, upstream, "gpt-4o", timeouts)
-				path, body := citiesFor(client, "gpt-4o", "where?", stream)
-				began := time.Now()
-				w := askBridge(srv, path, body)
-				if w.Code != http.StatusOK || time.Since(began) < limit/2 || time.Since(began) > limit {
-					t.Fatalf("status %d after %s: %s", w.Code, time.Since(began), w.Body)
-				}
-				upstream.wantCalls(t, true, false)
-				path, body = citiesFor(client, "gpt-4o", "and now?", stream)
-				if w = askBridge(srv, path, body); w.Code != http.StatusOK {
-					t.Fatalf("status %d: %s", w.Code, w.Body)
-				}
-				upstream.wantCalls(t, false)
-			})
+			}
 		}
 	}
+}
 
-	// The earlier form has its whole time, and a provider that took the schema before
-	// is not hurried.
-	pause := slow
-	upstream := newSchemaServer(t, chatAnswer, chatStream, func(http.ResponseWriter, bool) bool { return false })
-	slowly := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(pause)
-		upstream.Config.Handler.ServeHTTP(w, r)
-	}))
-	t.Cleanup(slowly.Close)
-	p, err := openaiprov.New("slow", config.ProviderConfig{BaseURL: slowly.URL, APIKey: "test-key"})
-	if err != nil {
-		t.Fatal(err)
+// A provider that is silent for as long as it has costs one request its time, as it
+// does without a schema, and the next one goes out as before. So does one that refuses
+// a schema when there is no time left for the answer.
+func TestASchemaThatTakesAllTheTimeIsTriedOnce(t *testing.T) {
+	const limit = 500 * time.Millisecond
+	timeouts := &tenant.OrgConfig{Routing: &tenant.RoutingConfig{ModelTimeouts: map[string]string{"gpt-4o": limit.String()}}}
+	silent := func(w http.ResponseWriter, _ bool) bool {
+		time.Sleep(3 * limit)
+		return true
 	}
-	srv, _ := newCachedResponsesBridgeServer(t)
-	srv.registry.RegisterProvider(p.ID(), p, []string{"gpt-4o"})
-	srv.handlers.tenantStore.Set("org-cache", timeouts)
-	path, body := citiesFor("Messages", "gpt-4o", "where?", false)
-	if w := askBridge(srv, path, body); w.Code != http.StatusOK {
-		t.Fatalf("an answer that takes %s of %s, asked for later: status %d: %s", slow, limit, w.Code, w.Body)
+	headers := func(w http.ResponseWriter, streamed bool) bool {
+		if streamed {
+			w.Header().Set("Content-Type", "text/event-stream")
+		}
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		time.Sleep(4 * limit)
+		return true
 	}
-	upstream.wantCalls(t, true, false)
+	for name, with := range map[string]func(http.ResponseWriter, bool) bool{"no answer": silent, "headers and then nothing": headers} {
+		for _, client := range []string{"Messages", "GenAI"} {
+			for _, stream := range []bool{false, true} {
+				t.Run(name+", "+client, func(t *testing.T) {
+					t.Parallel()
+					upstream := newSchemaServer(t, chatAnswer, chatStream, with)
+					srv := gatewayTo(t, upstream, "gpt-4o", timeouts)
+					path, body := citiesFor(client, "gpt-4o", "where?", stream)
+					if w := askBridge(srv, path, body); w.Code != http.StatusGatewayTimeout {
+						t.Fatalf("status %d: %s", w.Code, w.Body)
+					}
+					upstream.wantCalls(t, true)
+					for _, next := range []string{body, strings.ReplaceAll(body, "city", "town")} { // also another schema
+						w := askBridge(srv, path, next)
+						if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("x-agentcc-translation-drops"), "response_schema_unsupported") {
+							t.Fatalf("status %d, named %q: %s", w.Code, w.Header().Get("x-agentcc-translation-drops"), w.Body)
+						}
+						upstream.wantCalls(t, false)
+					}
+				})
+			}
+		}
+	}
+	t.Run("a late refusal", func(t *testing.T) {
+		t.Parallel()
+		upstream := newSchemaServer(t, chatAnswer, chatStream, func(w http.ResponseWriter, _ bool) bool {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"schema is too complex"}}`)
+			return true
+		})
+		slowly := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(limit * 3 / 5)
+			upstream.Config.Handler.ServeHTTP(w, r)
+		}))
+		t.Cleanup(slowly.Close)
+		srv := gatewayTo(t, &schemaServer{Server: slowly}, "gpt-4o", timeouts)
+		path, body := citiesFor("Messages", "gpt-4o", "where?", false)
+		if w := askBridge(srv, path, body); w.Code != http.StatusGatewayTimeout {
+			t.Fatalf("status %d: %s", w.Code, w.Body)
+		}
+		if w := askBridge(srv, path, body); w.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", w.Code, w.Body)
+		}
+	})
+}
 
-	srv.handlers.schemas = sentSchemas{}
-	pause = 0
-	askBridge(srv, path, body)
-	upstream.wantCalls(t, true)
-	pause = slow
-	path, body = citiesFor("Messages", "gpt-4o", "and now?", false)
-	if w := askBridge(srv, path, body); w.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", w.Code, w.Body)
+// Nobody says what a server of one's own, or an unknown one, does with a schema: it is
+// sent the request as before, and the answer names what is missing.
+func TestAnUnknownServerGetsTheRequestAsBefore(t *testing.T) {
+	upstream := newSchemaServer(t, chatAnswer, chatStream, func(w http.ResponseWriter, _ bool) bool {
+		w.WriteHeader(http.StatusInternalServerError)
+		return true
+	})
+	for _, client := range []string{"Messages", "GenAI"} {
+		for _, stream := range []bool{false, true} {
+			srv := gatewayTo(t, upstream, "gpt-4o", nil)
+			srv.handlers.schemas.documented = nil
+			path, body := citiesFor(client, "gpt-4o", "where?", stream)
+			w := askBridge(srv, path, body)
+			if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("x-agentcc-translation-drops"), "response_schema_unsupported") {
+				t.Fatalf("%s: status %d, named %q: %s", client, w.Code, w.Header().Get("x-agentcc-translation-drops"), w.Body)
+			}
+			got := upstream.wantCalls(t, false)
+			plain := strings.NewReplacer(`,"output_config":{"format":{"type":"json_schema","schema":`+citySchema+`}}`, "", `,"responseJsonSchema":`+citySchema, "").Replace(body)
+			askBridge(srv, path, plain)
+			if before := upstream.wantCalls(t, false); got != before {
+				t.Errorf("%s: sent %s\nbefore %s", client, got, before)
+			}
+		}
 	}
-	upstream.wantCalls(t, true)
 }
 
 // What went out before stays: a Gemini client's responseSchema that is no object, and
@@ -285,7 +346,7 @@ func TestAGeminiSchemaIsNeverLessThanBefore(t *testing.T) {
 	}
 	upstream.wantCalls(t, true)
 
-	// A server that refuses what the gateway writes differently now.
+	// One that refuses what the gateway writes differently now.
 	strict := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		upstream.bodies <- string(raw)
@@ -314,6 +375,7 @@ func TestAGeminiSchemaIsNeverLessThanBefore(t *testing.T) {
 // first output is seen at once, so that a routed request can go to another provider.
 func TestAStreamInTwoFormsHandsOnTheProvidersOwnChannels(t *testing.T) {
 	h := &Handlers{}
+	h.schemas.documented = func(providers.Provider) bool { return true }
 	req := &models.ChatCompletionRequest{Model: "gpt-4o", TranslatedFrom: "google",
 		ResponseFormat: &models.ResponseFormat{Type: "json_schema", JSONSchema: []byte(`{"name":"response","schema":` + citySchema + `}`)},
 		FormatBefore:   &models.ResponseFormat{Type: "json_schema", JSONSchema: []byte(`{"name":"response","schema":{"type":"OBJECT"}}`)}}

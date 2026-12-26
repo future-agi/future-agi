@@ -294,6 +294,21 @@ func (p *Provider) OutputLimitVendor() string {
 	return common.VendorAt(p.baseURL, "openai", officialAPIHost, "."+officialAPIHost)
 }
 
+// DocumentsAnswerSchemas implements providers.DocumentsAnswerSchemas, for the APIs of
+// OpenAI's form whose pages say that chat completions take a json_schema.
+func (p *Provider) DocumentsAnswerSchemas() bool {
+	return p.OutputLimitVendor() != "" || // https://developers.openai.com/api/docs/guides/structured-outputs
+		common.VendorAt(p.baseURL, "other",
+			"api.mistral.ai", "api.eu.mistral.ai", // https://docs.mistral.ai/capabilities/structured_output/custom
+			"api.groq.com",                        // https://console.groq.com/docs/structured-outputs
+			"api.cerebras.ai",                     // https://inference-docs.cerebras.ai/capabilities/structured-outputs
+			"api.x.ai",                            // https://docs.x.ai/docs/guides/structured-outputs
+			"openrouter.ai",                       // https://openrouter.ai/docs/guides/features/structured-outputs
+			"api.together.xyz", "api.together.ai", // https://docs.together.ai/docs/json-mode
+			"api.fireworks.ai", // https://docs.fireworks.ai/structured-responses/structured-response-formatting
+		) != ""
+}
+
 // IgnoresProviderCost reports the config's ignore_provider_cost.
 func (p *Provider) IgnoresProviderCost() bool { return p.ignoreProviderCost }
 
