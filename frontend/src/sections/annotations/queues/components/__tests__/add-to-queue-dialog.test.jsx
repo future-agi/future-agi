@@ -96,6 +96,10 @@ describe("AddToQueueDialog", () => {
     renderDialog();
 
     expect(await screen.findByText("Legacy Manager Queue")).toBeInTheDocument();
+    expect(useAnnotationQueuesList).toHaveBeenCalledWith(
+      { limit: 100 },
+      { enabled: true, fetchAllPages: true },
+    );
     expect(screen.getByText("Manager Queue")).toBeInTheDocument();
     expect(screen.queryByText("Reviewer Queue")).not.toBeInTheDocument();
     expect(screen.queryByText("Annotator Queue")).not.toBeInTheDocument();
