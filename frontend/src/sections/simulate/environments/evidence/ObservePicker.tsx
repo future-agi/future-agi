@@ -414,7 +414,15 @@ export default function ObservePicker({
     setOpen(null);
   };
 
-  const count = pickedCount(selection);
+  // A row that is in the environment already shows unticked and can't be
+  // ticked, so a hand-over that names it does not count or send it either.
+  const isThere = (id: string) =>
+    importedStatuses[id] === "added" || importedStatuses[id] === "drafted";
+  const pickedIds =
+    selection.mode === "ids"
+      ? [...selection.ids].filter((id) => !isThere(id))
+      : null;
+  const count = pickedIds ? pickedIds.length : pickedCount(selection);
   const totalText = formatTotal(total, lowerBound);
   const onContinueClick = () =>
     onContinue({
@@ -432,7 +440,7 @@ export default function ObservePicker({
               ...selection.excluded,
             ]),
           }
-        : { ids: [...selection.ids] }),
+        : { ids: pickedIds ?? [] }),
     });
 
   const noun = KIND_NOUN[kind];

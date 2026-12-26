@@ -323,6 +323,42 @@ describe("ObservePanel", () => {
     ).toBeInTheDocument();
   });
 
+  it("does not count or send a handed over session that is there already", async () => {
+    const { post } = show(
+      {
+        [`GET ${ENVS}evidence-sources/imported/`]: {
+          statuses: { "s1aaaaaa-0000": "added" },
+          truncated: false,
+          limit: 500,
+        },
+        [`POST ${IMPORTS}`]: { id: IMPORT },
+      },
+      {
+        kind: "session",
+        projectId: PROJECT,
+        ids: ["s1aaaaaa-0000", "s2bbbbbb-0000"],
+        fromObserve: true,
+        topic: { topic_id: "t1", name: "Refund status" },
+      },
+    );
+
+    const next = await screen.findByRole("button", {
+      name: "Continue with 1 session",
+    });
+    expect(pickBox("s1aaaaaa")).not.toBeChecked();
+    expect(pickBox("s2bbbbbb")).toBeChecked();
+    expect(screen.getByTestId("observe-count")).toHaveTextContent("1 of 3");
+    fireEvent.click(next);
+    fireEvent.click(await screen.findByRole("button", { name: /^Create 1/ }));
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        IMPORTS,
+        expect.objectContaining({ ids: ["s2bbbbbb-0000"] }),
+      ),
+    );
+  });
+
   it("refuses a select-all larger than one import", async () => {
     show({
       [`POST ${SESSIONS}`]: sessionPage(ROWS, { total: 2500 }),
