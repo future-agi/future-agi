@@ -855,19 +855,25 @@ Proof: `TestClaudeCodeRequestsFailOverAsWritten`,
   answered a provider's 5xx, such as 529, with 502, and an unstreamed request with
   them had a code such as `provider_overloaded_error`.
 - The provider's `Retry-After` goes back to the caller, also for
-  `/v1/messages/count_tokens`. Before, it was lost. Retries wait that long too, up
-  to their `max_delay`. A refused provider key has none, because waiting does not
-  cure it.
-- A connected account that is refused with 429 rests as long as the provider asks, as
-  after a chat request. Before, it rested for the time that the gateway sets when the
-  provider names none.
-- Retries and failover judge both kinds of request by the provider's own status. A 502
-  in the retry list no longer repeats an unstreamed request that the provider refused
-  with 402, 408, 409, 413 or 422. A provider's 408 counts as a timeout for both, so
-  with `on_timeout` it moves to the next provider.
+  `/v1/messages/count_tokens`. Before, it was lost. A refused provider key has none,
+  because waiting does not cure it.
+- Retries wait that long too, up to their `max_delay`, when nothing else can take the
+  request. Where another provider, connected account or fallback model can, they keep
+  to their own delays, as before, and the request moves on.
+- A connected account that is refused with 429 rests as long as the provider asks, and
+  five minutes at most, as after a chat request. Before, it rested for the time that
+  the gateway sets when the provider names none. The caller that met the refusal is
+  told how long the account rests, as the next one is, on every API. Before, that
+  caller was told what the provider asked for, up to days.
+- Retries and failover judge both kinds of request by the provider's own status. 502 is
+  in the retry list when an organization names no list of its own. It no longer repeats
+  an unstreamed request that the provider refused with 402, 408, 409, 413, 418, 422 or
+  451. A provider's 408 counts as a timeout for both, so with `on_timeout` it moves to
+  the next provider.
 
 Proof: `TestAProvidersRefusalReadsTheSameInEveryForm`,
 `TestAProvidersRefusalIsJudgedTheSameInEveryForm`,
+`TestARetryWaitsAsLongAsAskedOnlyWhereNothingElseCanServe`,
 `TestARefusedTokenCountTellsHowLongToWait`,
 `TestAConnectedAccountRestsAsLongAsItsProviderAsks`.
 

@@ -88,7 +88,19 @@ func (c *messagesChain) carrying(ctx context.Context, rc *models.RequestContext,
 	before := rc.Request
 	rc.Request = carrier
 	defer func() { rc.Request = before }()
-	return loop(context.WithValue(ctx, messagesChainKey{}, c))
+	return loop(routing.WithMoveOn(context.WithValue(ctx, messagesChainKey{}, c), func(err error) bool { return c.movesOn(rc, err) }))
+}
+
+// movesOn reports whether err sends the request to something other than the
+// failover's next provider: to another connected account, or to a fallback model.
+// Then no attempt waits as long as the provider asks; the caller is told that wait
+// when nothing served the request.
+func (c *messagesChain) movesOn(rc *models.RequestContext, err error) bool {
+	if _, _, account := isRetryableAccountPoolError(err); account && rc.Metadata["account_pool_id"] != "" {
+		return true
+	}
+	return len(c.h.effectiveFallbackPlan(rc, rc.FallbackRoute())) > 0 &&
+		shouldTryModelFallback(c.h.effectiveFailover(c.orgCfg), rc, c.orgCfg, err)
 }
 
 // run sends the request that is not streamed, and leaves the answer in c.answer.

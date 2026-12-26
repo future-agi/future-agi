@@ -572,7 +572,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 
 	if failure := withheldNativeFailure(rc, statusCode, respBody, respHeaders); failure != nil {
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, failure)
-		shortWaitWhenNextServed(rc, failure)
+		waitForAccount(rc, failure)
 		h.setAgentccErrorHeaders(w, rc)
 		writeAnthropicErrorFromError(w, failure)
 		return

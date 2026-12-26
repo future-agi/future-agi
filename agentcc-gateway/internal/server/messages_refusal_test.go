@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -17,11 +18,15 @@ import (
 // refusedMessages answers every request with status, body and a Retry-After of 7 seconds.
 func refusedMessages(t *testing.T, status int, body string) *messagesHost {
 	t.Helper()
-	h := startMessagesHost(t, func(string, int, bool) (int, string) { return status, body })
+	return asksToWait(startMessagesHost(t, func(string, int, bool) (int, string) { return status, body }), "7")
+}
+
+// asksToWait is h with a Retry-After on every answer.
+func asksToWait(h *messagesHost, seconds string) *messagesHost {
 	next := h.Config.Handler
 	h.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			w.Header().Set("Retry-After", "7")
+			w.Header().Set("Retry-After", seconds)
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -148,6 +153,83 @@ func TestAProvidersRefusalIsJudgedTheSameInEveryForm(t *testing.T) {
 	}
 }
 
+// Where another provider or model can take the request, a retry does not wait as long
+// as the refusing provider asks: the request moves on after the retries' own delays, and
+// the caller is told the wait only when nothing served it. Where nothing else can, the
+// retry waits, up to max_delay.
+func TestARetryWaitsAsLongAsAskedOnlyWhereNothingElseCanServe(t *testing.T) {
+	const longest = 2 * time.Second // a request that does not wait takes a fraction of it
+	retry := func(max time.Duration) string {
+		return fmt.Sprintf(`"retry":{"enabled":true,"max_retries":1,"initial_delay":"1ms","max_delay":"%dms","multiplier":1,"on_status_codes":[429,529]}`, max.Milliseconds())
+	}
+	const refusal = `{"type":"error","error":{"type":"rate_limit_error","message":"synthetic: wait"}}`
+	const failover = `,"failover":{"enabled":true,"max_attempts":2,"on_status_codes":[429,529]}`
+	for _, tt := range []struct {
+		name, model, routing string
+		status               int
+		betaRefuses, waits   bool
+	}{
+		{name: "another provider", model: "org-model", routing: failover, status: http.StatusTooManyRequests},
+		{name: "another provider, overloaded", model: "org-model", routing: failover, status: 529},
+		{name: "another provider that refuses too", model: "org-model", routing: failover, status: http.StatusTooManyRequests, betaRefuses: true, waits: true},
+		{name: "a fallback model", model: "org-model-2", routing: `,"fallback_enabled":true,"model_fallbacks":{"org-model-2":["org-model"]}`, status: http.StatusTooManyRequests},
+		{name: "no other provider", model: "org-model-2", routing: failover, status: http.StatusTooManyRequests, waits: true},
+		{name: "a provider that this status does not move to", model: "org-model", routing: `,"failover":{"enabled":true,"max_attempts":2,"on_status_codes":[503]}`, status: http.StatusTooManyRequests, waits: true},
+		{name: "retries alone", model: "org-model", status: http.StatusTooManyRequests, waits: true},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%v", tt.name, stream), func(t *testing.T) {
+				t.Parallel()
+				alpha := asksToWait(startMessagesHost(t, func(model string, _ int, stream bool) (int, string) {
+					if model != tt.model {
+						return http.StatusOK, chainAnswer(model, stream) // the fallback model
+					}
+					return tt.status, refusal
+				}), "7")
+				beta := startMessagesHost(t, func(model string, _ int, stream bool) (int, string) {
+					if tt.betaRefuses {
+						return tt.status, refusal
+					}
+					return http.StatusOK, chainAnswer(model, stream)
+				})
+				if tt.betaRefuses {
+					beta = asksToWait(beta, "9")
+				}
+				srv := chainGateway(t, alpha, beta, r7StartUpstream(t, nil), retry(longest)+tt.routing)
+				started := time.Now()
+				w := chainCall(srv, fmt.Sprintf(claudeCodeBody, tt.model, stream))
+				took := time.Since(started)
+				_, toAlpha, _, _ := alpha.calls()
+				_, toBeta, _, _ := beta.calls()
+				asked := 0
+				for _, model := range toAlpha {
+					if model == tt.model {
+						asked++
+					}
+				}
+				if asked != 2 {
+					t.Fatalf("the first provider was asked %d times, want two: %d %s", asked, w.Code, w.Body)
+				}
+				if waited := took >= longest; waited != tt.waits {
+					t.Errorf("the request took %v, want a wait of %v: %v", took, longest, tt.waits)
+				}
+				if served := len(toAlpha)-asked+len(toBeta) == 1; served == tt.waits || served != (w.Code == http.StatusOK) {
+					t.Errorf("status = %d after %d calls to the second provider: %s", w.Code, len(toBeta), w.Body)
+				}
+				want := ""
+				if tt.betaRefuses {
+					want = "9"
+				} else if tt.waits {
+					want = "7"
+				}
+				if after := w.Header().Get("Retry-After"); after != want {
+					t.Errorf("Retry-After = %q, want %q", after, want)
+				}
+			})
+		}
+	}
+}
+
 // A refused token count tells how long to wait too.
 func TestARefusedTokenCountTellsHowLongToWait(t *testing.T) {
 	host := refusedMessages(t, http.StatusTooManyRequests, `{"type":"error","error":{"type":"rate_limit_error","message":"synthetic: wait"}}`)
@@ -163,13 +245,21 @@ func TestARefusedTokenCountTellsHowLongToWait(t *testing.T) {
 }
 
 // A connected account that its provider refuses with a 429 rests as long as the provider
-// asks: until then the gateway answers without calling it again.
+// asks, and five minutes at most: until then the gateway answers without calling it
+// again. Every caller is told how long the account rests, the first one too.
 func TestAConnectedAccountRestsAsLongAsItsProviderAsks(t *testing.T) {
 	const model = "claude-sonnet-4-5"
-	for _, stream := range []bool{false, true} {
-		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
+	for _, tt := range []struct {
+		asked    string
+		min, max int
+		stream   bool
+	}{
+		{"120", 100, 120, false}, {"120", 100, 120, true}, {"86400", 280, 300, false}, {"86400", 280, 300, true},
+	} {
+		stream := tt.stream
+		t.Run(fmt.Sprintf("%s/stream=%v", tt.asked, stream), func(t *testing.T) {
 			g := newRestingGateway(t, &tenant.OrgConfig{})
-			up := &nativeLimits{code: "rate_limit_exceeded"} // asks for 120 seconds
+			up := &nativeLimits{code: "rate_limit_exceeded", wait: tt.asked}
 			upstream := httptest.NewServer(up)
 			t.Cleanup(upstream.Close)
 			cache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{"anthropic": {BaseURL: upstream.URL, APIFormat: "anthropic"}}, false)
@@ -182,10 +272,61 @@ func TestAConnectedAccountRestsAsLongAsItsProviderAsks(t *testing.T) {
 			body := fmt.Sprintf(`{"model":%q,"max_tokens":16,"stream":%v,"messages":[{"role":"user","content":"hi"}]}`, model, stream)
 			for _, call := range []string{"refused by the provider", "refused because the account rests"} {
 				t.Log(call)
-				g.wantResting(t, g.post(key, "/v1/messages", body), 100, 120)
+				g.wantResting(t, g.post(key, "/v1/messages", body), tt.min, tt.max)
 			}
 			if len(up.calls) != 1 {
 				t.Errorf("the provider was called %d times, want once", len(up.calls))
+			}
+		})
+	}
+}
+
+// So does a request on a connected account: another account takes it after the retries'
+// own delays.
+func TestARetryOnAConnectedAccountLeavesTheWaitToTheNextOne(t *testing.T) {
+	const model = "claude-sonnet-4-5"
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
+			g := newRestingGateway(t, &tenant.OrgConfig{Routing: &tenant.RoutingConfig{Retry: &tenant.RetryConfig{Enabled: true, MaxRetries: 1, InitialDelay: "1ms", MaxDelay: "2s"}}})
+			var tokens []string // of each call, in order; the first account is at its limit
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					fmt.Fprint(w, `{"data":[]}`)
+					return
+				}
+				tokens = append(tokens, r.Header.Get("Authorization"))
+				if last := len(tokens) - 1; tokens[last] == tokens[0] {
+					w.Header().Set("Retry-After", "120")
+					w.WriteHeader(http.StatusTooManyRequests)
+					fmt.Fprint(w, `{"type":"error","error":{"type":"rate_limit_error","message":"synthetic: wait"}}`)
+					return
+				}
+				if stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+				}
+				fmt.Fprint(w, chainAnswer(model, stream))
+			}))
+			t.Cleanup(upstream.Close)
+			cache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{"anthropic": {BaseURL: upstream.URL, APIFormat: "anthropic"}}, false)
+			t.Cleanup(cache.EvictAll)
+			g.srv.handlers.orgProviderCache = cache
+			for _, token := range []string{"oa-one", "oa-two"} {
+				g.connect(t, "admin", accountpool.ScopeWorkspacePool, func(r *accountpool.CreateAccountRequest) {
+					r.Provider, r.OAuthAccessToken, r.Models = "anthropic", token, []string{model}
+				})
+			}
+			started := time.Now()
+			w := g.post(g.key(t, "alice", nil, nil), "/v1/messages", fmt.Sprintf(claudeCodeBody, model, stream))
+			if took := time.Since(started); took >= 2*time.Second {
+				t.Errorf("the request took %v", took)
+			}
+			// A stream does not go to the second account itself: the caller's next call does.
+			code, wait, calls := http.StatusOK, "", 3
+			if stream {
+				code, wait, calls = http.StatusTooManyRequests, "1", 2
+			}
+			if w.Code != code || w.Header().Get("Retry-After") != wait || len(tokens) != calls {
+				t.Errorf("%d after the calls %v, Retry-After %q, want %d after %d with %q: %s", w.Code, tokens, w.Header().Get("Retry-After"), code, calls, wait, w.Body)
 			}
 		})
 	}
