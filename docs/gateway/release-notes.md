@@ -1506,9 +1506,13 @@ Proof: `TestEveryFamilyButClaudeUsesConverse`,
 - After a 429, 503 or 529 the next try goes out without them too: the organization's own
   retry, or one more call when no retry follows.
 - One case is left. When such a request finds no answer within its time limit, it ends
-  in the same 504 as before. For the next hour the requests of this organization to
-  that provider and model that have no more time go out without these pictures and marks,
-  and the answers name them.
+  in the same 504 as before, and its other tries go out as before at every provider. For
+  the next hour the requests of this organization to that provider and model that have no
+  more time go out without these pictures and marks, and the answers name them. A schema
+  beside them is still sent. So a client that raises its limit after each time-out can see
+  one 504 for each longer limit.
+- After a provider's own 408 or 504 that is so for an hour when the request was answered
+  without them, and else for 5 minutes.
 - To save refused calls, a picture that was lost before is left out and named at once
   (`image_unsupported` or `image`) where the provider's pages say that it is not
   taken: for a model that the model catalogue does not know to take pictures and
@@ -1523,7 +1527,7 @@ Proof: `TestEveryFamilyButClaudeUsesConverse`,
   estimate of the cost counts them, because the provider charges for them: a budget that
   is nearly used up can refuse a request for its pictures.
 - With `admission_estimate` on, a budget counts the pictures that are sent, not those that
-  are left out.
+  are left out. So do the credit hold and the limits for the cost of a call.
 - `is_error` of a tool result, and `error` in a `functionResponse`, now reach the
   providers that have a field for it: Claude, Claude and Nova on Bedrock, and
   Gemini. For the others the answer names `is_error` in
@@ -2398,8 +2402,10 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
   model for your organization.
 - **A request can fail that did not before:** when a provider needs more time to prepare
   a new schema than the request has, the answer is the usual 504, also for the others
-  that are under way then. After that the requests to this model that have no more time go
-  out as before for an hour, whatever their schema is.
+  that are under way then. Its other tries, and for an hour the requests to this model that
+  have no more time, go out as before, whatever their schema is. That makes one 504 for each
+  longer limit that a client tries. A schema that is left out at once is in no credit hold
+  and in no limit for the cost of a call.
 - The schema of a Messages client, and `responseJsonSchema` of a Gemini client, are left
   out and named at once where the provider's pages say that they are not taken: for a
   model that the model database does not know to take one, for one where the organization

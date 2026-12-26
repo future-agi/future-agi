@@ -198,9 +198,10 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 	}
 	out = min(out, mostOutputTokens)
 	atLeast := func(int) int64 { return 0 }
+	first := rc.FirstForm(providerID, model)
 	if managed || hop.Cards[0].Inclusive != nil {
 		worst := func(output int) admission.Estimate {
-			at := *req
+			at := *first
 			if sent > 0 {
 				setMaxTokens(&at, output)
 			}
@@ -231,7 +232,7 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 	if facts.RefusesLongPrompts {
 		hop.Row.ContextLength = facts.Context
 	}
-	bound, fees, ok := admission.SureBound(req, hop)
+	bound, fees, ok := admission.SureBound(first, hop)
 	if !ok && hop.Search.Guessed {
 		refusal := errCallCapUnknown(m.Scope, model, unknownSearches)
 		if !m.PerCall {
