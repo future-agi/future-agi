@@ -72,6 +72,17 @@ without cluster mode for `redis.address`.
 
 Proof: `TestARedisInClusterModeGetsAWarning`.
 
+### Reading an answer of an MCP tool takes less processor time
+
+- Reading an answer of an MCP tool takes less processor time. What the gateway accepts
+  and refuses, and how it says so, did not change.
+
+**Who notices:** nobody. **What to do:** nothing.
+
+Proof: `TestPlainTextStepChangesNoResult`, `TestPlainTextStepAtTheEndOfARead`,
+`TestAPartOfAnAcceptedTextKeepsItsResult`,
+`TestAPartOfAnAcceptedTextKeepsEveryLimit`, `TestAPartHasTheLimitsOfTheWholeText`.
+
 ### A cost counts once on a budget when the answer of Redis is lost
 
 - When the gateway adds a cost to a budget and Redis does not answer, the gateway can
@@ -261,9 +272,12 @@ check the numbers that your program sends: they count now for each new key.
 - **Everything else is left out as before**, and the response header
   `x-agentcc-translation-drops` names it. That holds for a field that the provider does not
   document, and for every such field at another host, also one with OpenAI's API.
-- An entry in the gateway's config file can ask for all of them with
-  `pass_unknown_options: true`, for a proxy or a server of your own. Then each field goes
-  out as it came, and the answer of that server is the answer.
+- A provider can ask for all of them, for a proxy or a server of your own: with **Send all
+  picture and sound options** in its advanced connection settings on the **Providers** page,
+  or with `pass_unknown_options: true` in the API or the gateway's config file. Then each
+  field goes out as it came, and the answer of that server is the answer. It is off until
+  somebody turns it on. A gateway of the release before does not know the setting: it keeps
+  the settings that it had when somebody turns it on, until it reads all of them again.
 - Left out and named as well are fields that make a call cost more than the gateway
   records: `svg`, each `output_format` but `png`, `jpeg` and `webp`, `frame_count`,
   `frame_duration_ms`, `partial_images` and `known_speaker_references[]`, and with these the
@@ -844,13 +858,16 @@ Proof: `catalog.test.js`, `SiemExportDrawer.test.jsx`, `GeneralTab.siem.test.jsx
   that was sent with it, exact to a minute. Calls from before this version do not count.
 - When a server refused such a token, agents were told to connect their account, which
   nobody has there. They are told now that the server refused its stored credential, that
-  it has expired, or that the gateway could not connect with it, and who can replace it.
-  The code is `auth_required`, as before.
+  it has expired, was changed or removed, or that none is stored, and who can put that
+  right. For a server that does not answer they are told that it may be down. The code is
+  `auth_required`, as before.
 
 Proof: `TestStoredCredentialIsNamedAsThat`, `TestLastUseOfAStoredCredential`.
 
 **Who notices:** Owners and Admins, and people whose agents use such a server. **What to
 do:** before you revoke a credential with no last use, wait until its agents have run.
+Update the app before the gateway or together with it: an older app shows "failed" for a
+server whose credential has expired or was removed.
 
 ### The Webhooks page says when nothing is sent
 
@@ -1296,11 +1313,16 @@ each batch that has to run.
 - A batch that the gateway ended early says why, for example that the gateway
   stopped while it ran. One whose requests all failed says that. Before, both
   read "Batch failed." and nothing else.
+- A job that runs says how many of its requests have completed and failed so far. The
+  page read "Not reported" until the job had ended. `GET /v1/batches/{id}` and
+  `GET /-/batches/{id}` have the numbers as `counts` while a batch runs, as the
+  listings do. After its end they stand in `summary`, as before.
 - `GET /agentcc/gateways/{id}/config/` has `batch.result_retention_s`, and the
   API contract of `get-batch` names `expires_at` and `error_code`, which the
   gateway already sent.
 
-Proof: `BatchJobsTab.kept.test.jsx`,
+Proof: `BatchJobsTab.kept.test.jsx`, `BatchJobsTab.counts.test.jsx`,
+`TestClusterBatchGetAndListAnswerTheSameOnEveryReplica`,
 `test_config_read_passes_through_gateway_batch_settings`.
 
 **Who notices:** everyone who reads batch jobs in the console. **What to do:**

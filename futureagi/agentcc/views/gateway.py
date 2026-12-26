@@ -152,6 +152,7 @@ from agentcc.serializers.provider_credential import (
     not_finite_error,
     nul_character_error,
     out_of_range_error,
+    passes_unknown_options,
     saved_credentials,
     sends_new_aws_key_id,
     stated_api_path_prefix,
@@ -1405,6 +1406,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     "conn_pool_size": cred.conn_pool_size,
                     "has_api_key": has_api_key,
                 }
+                if passes_unknown_options(cred.extra_config):
+                    entry["pass_unknown_options"] = True
                 if is_admin_or_owner and has_api_key:
                     entry["key_hint"] = public_key_hint(cred)
                 providers_map[cred.provider_name] = entry

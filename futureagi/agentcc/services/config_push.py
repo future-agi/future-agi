@@ -1091,22 +1091,21 @@ class ProviderConfigRefused(ValueError):
         )
 
 
-# Provider settings that the gateway reads from this release on. One of the release before
-# refuses the push of an organization that holds a field it does not know, so its change
-# would arrive only when that gateway next fetches the settings itself.
-_NOT_SENT_YET = frozenset({"pass_unknown_options"})
-
-
 def _provider_entry(provider_name, raw):
     """``raw`` as the contract dumps it, or ``ProviderConfigRefused``.
 
     A number that is not finite (a weight saved as "NaN" or 1e999 before such
     values were refused) cannot be rendered as JSON, and would fail the
     gateway's bulk sync. It is left out, so the gateway's default applies.
+
+    A setting without a value is left out too. That matters for one that is new in the
+    contract: a gateway of the release before refuses the push of an organization that
+    names a setting it does not know, and keeps what it had until it next fetches the
+    settings itself. So a new setting may be sent for those who use it, never for all.
     """
     try:
         entry = GatewayProviderConfig.model_validate(raw).model_dump(
-            by_alias=True, exclude_none=True, exclude=set(_NOT_SENT_YET)
+            by_alias=True, exclude_none=True
         )
     except ValidationError as e:
         fields = {str(error["loc"][0]) for error in e.errors() if error["loc"]}
