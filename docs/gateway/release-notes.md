@@ -497,7 +497,9 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
   those whose stop the gateway did not confirm. `stopped` is `true` when none is left. A
   budget scope can belong to other runs: they are stopped too, as before. The gateway is
   asked for several scopes at a time and for 15 seconds at most. What is left then is
-  named, and another stop reaches more of them.
+  named, and another stop goes on with it.
+- When the gateway does not answer a stop or a resume in time, the answer 502 says that the
+  run may be stopped or resumed all the same, and the audit log keeps who asked for it.
 - Its state and Resume are for each scope by itself. For the run ID alone they answer 409
   `run_scope_ambiguous`, as before, and name the scopes in `details.budget_scopes`. The page
   offers each of them. In the API, a `~` before a budget scope asks for that very one, also
@@ -521,6 +523,9 @@ Proof: `test_a_run_that_has_called_only_models_is_stopped_and_resumed`,
 `test_a_look_up_that_takes_too_long_says_that_nothing_happened`,
 `TestAStoppedRunGetsNoAnswerOnAnyRoute`, `TestACallUnderWayAtTheStopIsNotTriedAgain`,
 `TestAMessagesCallUnderWayAtTheStopIsNotTriedAgain`,
+`TestAResponsesCallUnderWayAtTheStopIsNotTriedAgain`,
+`test_a_further_stop_goes_on_with_the_scopes_that_are_left`,
+`test_a_change_without_an_answer_is_said_and_recorded`,
 `TestTheLogNamesTheRunOnEveryRoute`.
 
 **Who notices:** Owners and Admins who stop a run, and agents that send

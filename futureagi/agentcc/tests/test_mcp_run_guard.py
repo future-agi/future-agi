@@ -15,7 +15,7 @@ from accounts.models import Organization, User
 from accounts.models.audit_log import AuditLog
 from accounts.models.organization_membership import OrganizationMembership
 from agentcc.models import AgentccRequestLog, AgentccToolCall
-from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from agentcc.views import mcp_run_guard as guard
 from agentcc.views.mcp_run_guard import (
     MCPRunGuardView,
@@ -342,7 +342,6 @@ def test_a_stop_names_the_scopes_that_it_could_not_reach(
     # One at a time and in this order, so that it is known which come before the third
     # that fails.
     monkeypatch.setattr(guard, "_STOPS_AT_ONCE", 1)
-    monkeypatch.setattr(guard.random, "sample", lambda scopes, _: scopes[::-1])
     org, admin = _make_org_and_user("rg-left")
     for scope in ("a", "b", "c", "d", "e"):
         _log_model_call(org, f"req-{scope}", budget_scope=scope)
@@ -375,7 +374,18 @@ def test_a_stop_names_the_scopes_that_it_could_not_reach(
     assert response.data["scopes_left"] == sorted({*"abcde"} - {*stopped})
 
 
-def test_a_stop_reaches_thousands_of_scopes_in_time(monkeypatch):
+def _stop_scopes(org, user, client, scopes, view=MCPRunStopView):
+    request = APIRequestFactory().post("/", {}, format="json")
+    request.organization = org
+    force_authenticate(request, user=user)
+    with (
+        patch.object(guard, "get_gateway_client", return_value=client),
+        patch.object(guard, "_request_scopes", return_value=scopes),
+    ):
+        return view.as_view()(request, run_id="run-models")
+
+
+def test_a_stop_reaches_thousands_of_scopes_in_time():
     org, admin = _make_org_and_user("rg-many")
     scopes = {f"scope-{index}" for index in range(3000)}
     asked, most, lock = [], [0, 0], threading.Lock()
@@ -393,38 +403,141 @@ def test_a_stop_reaches_thousands_of_scopes_in_time(monkeypatch):
     client = MagicMock()
     client.stop_run.side_effect = stop
 
-    def stop_run():
-        asked.clear()
-        request = APIRequestFactory().post("/", {}, format="json")
-        request.organization = org
-        force_authenticate(request, user=admin)
-        with (
-            patch.object(guard, "get_gateway_client", return_value=client),
-            patch.object(guard, "_request_scopes", return_value=scopes),
-            CaptureQueriesContext(connection) as queries,
-        ):
-            answer = MCPRunStopView.as_view()(request, run_id="run-models")
-        assert answer.status_code == 200, answer.data
-        audited = [q for q in queries if q["sql"].startswith("INSERT")]
-        assert len(audited) <= 3
-        return answer.data
-
-    data = stop_run()
+    with CaptureQueriesContext(connection) as queries:
+        answer = _stop_scopes(org, admin, client, scopes)
+    assert answer.status_code == 200, answer.data
+    assert len([q for q in queries if q["sql"].startswith("INSERT")]) <= 3
+    data = answer.data
     assert (data["stopped"], data["scopes_left"]) == (True, [])
     assert data["stopped_scopes"] == sorted(scopes) == sorted(asked)
     assert 8 < most[1] <= 16
     logged = AuditLog.objects.filter(organization=org, action="mcp_run_stop")
     assert len({entry.target_id for entry in logged}) == logged.count() == 3000
 
-    # When the time is over, the rest is named, and another stop reaches others.
-    monkeypatch.setattr(guard, "_STOP_SECONDS", 0.05)
-    first, second = stop_run(), stop_run()
-    for data in (first, second):
-        assert data["stopped"] is False
-        assert 0 < len(data["stopped_scopes"]) < 3000
-        assert {*data["stopped_scopes"], *data["scopes_left"]} == scopes
-    of_first, of_second = {*first["stopped_scopes"]}, {*second["stopped_scopes"]}
-    assert len(of_first & of_second) < min(len(of_first), len(of_second)) / 2
+
+def test_a_further_stop_goes_on_with_the_scopes_that_are_left(monkeypatch):
+    org, admin = _make_org_and_user("rg-further")
+    scopes = {f"scope-{index:03}" for index in range(300)}
+    stopped, asked = set(), []
+
+    def stop(_org, scope, **_):
+        asked.append(scope)
+        time.sleep(0.004)
+        stopped.add(scope)
+        return _state(org, scope, stopped=True)
+
+    client = MagicMock()
+    client.stop_run.side_effect = stop
+    monkeypatch.setattr(guard, "_STOP_SECONDS", 0.03)
+    turns = 0
+    while stopped != scopes and turns < 100:
+        turns += 1
+        before = {*stopped}
+        asked.clear()
+        data = _stop_scopes(org, admin, client, scopes).data
+        assert {*asked[:16]} & before == set() or len(before) > 284
+        assert {*data["stopped_scopes"]} == stopped
+        assert {*data["scopes_left"]} == scopes - stopped
+        assert data["stopped"] is (stopped == scopes)
+    assert 2 < turns < 100
+
+    # A scope that was resumed, or whose stop is not confirmed, is asked for again first.
+    client.resume_run.side_effect = lambda _org, scope: _state(org, scope)
+    assert _stop_scopes(
+        org, admin, client, {"scope-250"}, MCPRunResumeView
+    ).status_code == (200)
+    client.stop_run.side_effect = GatewayClientError("silence", may_have_acted=True)
+    assert _stop_scopes(org, admin, client, {"scope-251"}).status_code == 502
+    client.stop_run.side_effect = stop
+    asked.clear()
+    assert _stop_scopes(org, admin, client, scopes).data["stopped"] is True
+    assert {*asked[:2]} == {"scope-250", "scope-251"}
+
+    # One that was confirmed and now fails is left: it may have been resumed meanwhile.
+    monkeypatch.setattr(guard, "_STOP_SECONDS", 15)
+    client.stop_run.side_effect = lambda _org, scope, **_: (
+        {} if scope == "scope-007" else _state(org, scope, stopped=True)
+    )
+    data = _stop_scopes(org, admin, client, scopes).data
+    assert (data["stopped"], data["scopes_left"]) == (False, ["scope-007"])
+    client.stop_run.side_effect = stop
+    monkeypatch.setattr(guard, "_STOP_SECONDS", 0.03)
+
+    # What was confirmed longer ago is not relied on.
+    monkeypatch.setattr(guard, "_CONFIRMED_LATELY", timedelta(0))
+    assert _stop_scopes(org, admin, client, scopes).data["stopped"] is False
+
+
+@pytest.mark.parametrize(
+    "view, command, says",
+    [
+        (MCPRunStopView, "stop_run", "may be stopped all the same"),
+        (MCPRunResumeView, "resume_run", "may be resumed all the same"),
+    ],
+)
+def test_a_change_without_an_answer_is_said_and_recorded(view, command, says):
+    org, admin = _make_org_and_user("rg-silence")
+    client = MagicMock()
+    getattr(client, command).side_effect = GatewayClientError(
+        "timed out", may_have_acted=True
+    )
+    response = _stop_scopes(org, admin, client, {"scope-1"}, view)
+    assert (response.status_code, response.data["code"]) == (502, "gateway_unreachable")
+    assert says in response.data["result"]
+    (entry,) = AuditLog.objects.filter(organization=org)
+    assert entry.actor == admin
+    assert entry.metadata == {
+        "run_id": "run-models",
+        "run_scope": "scope-1",
+        "outcome": "unknown",
+    }
+    # Beside scopes that did answer, it is left, and recorded as not known.
+    if view is MCPRunStopView:
+        client.stop_run.side_effect = lambda _org, scope, **_: (
+            _state(org, scope, stopped=True) if scope == "scope-2" else {}
+        )
+        data = _stop_scopes(org, admin, client, {"scope-1", "scope-2"}).data
+        assert (data["stopped_scopes"], data["scopes_left"]) == (
+            ["scope-2"],
+            ["scope-1"],
+        )
+        recorded = AuditLog.objects.filter(organization=org).values_list(
+            "metadata__run_scope", "metadata__outcome"
+        )
+        assert sorted(recorded, key=str) == [
+            ("scope-1", "unknown"),
+            ("scope-1", "unknown"),
+            ("scope-2", None),
+        ]
+
+
+@pytest.mark.parametrize(
+    "failure, may_have_acted",
+    [
+        (httpx.ConnectError("x"), False),
+        (httpx.ConnectTimeout("x"), False),
+        (httpx.ReadTimeout("x"), True),
+        (httpx.ReadError("x"), True),
+        (httpx.RemoteProtocolError("x"), True),
+        (None, False),
+    ],
+)
+def test_the_client_says_whether_a_request_without_an_answer_was_sent(
+    failure, may_have_acted
+):
+    def answer(_request):
+        if failure is not None:
+            raise failure
+        return httpx.Response(503, json={"error": {"code": "run_guard_unavailable"}})
+
+    real = httpx.Client
+    with patch(
+        "agentcc.services.gateway_client.httpx.Client",
+        lambda **options: real(transport=httpx.MockTransport(answer), **options),
+    ):
+        with pytest.raises(GatewayClientError) as raised:
+            get_gateway_client().stop_run("org", "run")
+    assert raised.value.may_have_acted is may_have_acted
 
 
 def test_a_gateway_that_does_not_answer_is_asked_a_few_times_only():

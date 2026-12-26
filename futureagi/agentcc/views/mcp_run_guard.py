@@ -1,11 +1,11 @@
 """Org-admin controls for a gateway run's stop and envelope guard."""
 
 import json
-import random
 import re
 import time
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from datetime import timedelta
 from uuid import UUID, uuid5
 
 import structlog
@@ -51,6 +51,10 @@ RUN_GUARD_UNAVAILABLE_MESSAGE = (
 _STOPS_AT_ONCE = 16
 _STOP_SECONDS = 15
 _MAX_FAILED_STOPS = 3
+
+# A stop that was confirmed so lately stands: a further stop of a run with very many
+# scopes begins with the others.
+_CONFIRMED_LATELY = timedelta(minutes=10)
 
 # What did not happen when the look-up of a run was cut off.
 _NOT_DONE = {
@@ -209,18 +213,38 @@ def _guard_state(payload, org_id, run_id):
     return {name: payload[name] for name in _STATE_TYPES}
 
 
+def _stopped_lately(org_id, scopes):
+    """Those of ``scopes`` whose stop the gateway confirmed lately, by the audit log."""
+    targets = {_run_target(org_id, scope): scope for scope in scopes}
+    last = (
+        AuditLog.no_workspace_objects.filter(
+            organization_id=org_id,
+            action__in=("mcp_run_stop", "mcp_run_resume"),
+            target_id__in=targets,
+            created_at__gte=timezone.now() - _CONFIRMED_LATELY,
+        )
+        .order_by("target_id", "-created_at")
+        .distinct("target_id")
+        .values_list("target_id", "action", "metadata")
+    )
+    return {
+        targets[target]
+        for target, action, metadata in last
+        if action == "mcp_run_stop" and "outcome" not in metadata
+    }
+
+
 def _ask_for_each(
     scopes: list[str], ask: Callable[[str], dict]
-) -> tuple[dict[str, dict], list[Exception]]:
-    """What ``ask`` answers for each scope, and its failures.
+) -> tuple[dict[str, dict], dict[str, Exception]]:
+    """What ``ask`` answers for each scope, in their order, and its failures.
 
     The scopes that it is not asked about any more are in neither: too many failed, or
     the time is over.
     """
-    # So that a second stop reaches others, when the time is not enough for all.
-    waiting = random.sample(scopes, len(scopes))
+    waiting = scopes[::-1]
     states: dict[str, dict] = {}
-    failures: list[Exception] = []
+    failures: dict[str, Exception] = {}
     running: dict[Future[dict], str] = {}
     until = time.monotonic() + _STOP_SECONDS
     with ThreadPoolExecutor(min(_STOPS_AT_ONCE, len(scopes))) as pool:
@@ -240,7 +264,7 @@ def _ask_for_each(
                 try:
                     states[scope] = answer.result()
                 except Exception as exc:  # noqa: BLE001 - boundary exception handling
-                    failures.append(exc)
+                    failures[scope] = exc
 
 
 class _RunGuardView(APIView):
@@ -305,10 +329,10 @@ class _RunGuardView(APIView):
         if len(scopes) > 1 and command != "stop_run":
             response = self._gm.custom_error_response(
                 409,
-                "The calls of this run have more than one budget scope: "
-                f"{', '.join(sorted(scopes))}. Each has its own state and is resumed "
-                "by itself: put ~ before its name in the address, for example "
-                f"/agentcc/mcp/runs/~{min(scopes)}/resume/.",
+                "The calls of this run have more than one budget scope. Each has its "
+                "own state and is resumed by itself: put ~ before its name in the "
+                f"address, for example /agentcc/mcp/runs/~{min(scopes)}/resume/. "
+                f"The scopes are {', '.join(sorted(scopes))}.",
                 code="run_scope_ambiguous",
             )
             response.data["details"] = {"budget_scopes": sorted(scopes)}
@@ -331,6 +355,10 @@ class _RunGuardView(APIView):
                     400, _INVALID_STOP, code="invalid_stop_reason"
                 )
 
+        confirmed: set[str] = set()
+        if command == "stop_run" and len(targets) > _STOPS_AT_ONCE:
+            confirmed = _stopped_lately(org_id, targets)
+            targets.sort(key=confirmed.__contains__)
         client = get_gateway_client()
         with client.shared_connections():
             states, failures = _ask_for_each(
@@ -341,7 +369,7 @@ class _RunGuardView(APIView):
                     scope,
                 ),
             )
-        for failure in failures:
+        for failure in failures.values():
             # The gateway's response body or transport error can carry private
             # diagnostics. Keep the same typed refusal as other MCP reads.
             logger.warning(
@@ -349,8 +377,24 @@ class _RunGuardView(APIView):
                 command=command,
                 exception_type=type(failure).__name__,
             )
+        # Those that got no answer: they may be stopped, or resumed, all the same.
+        unknown = [
+            scope
+            for scope, failure in failures.items()
+            if audit_action is not None
+            and getattr(failure, "may_have_acted", isinstance(failure, ValueError))
+        ]
+        if unknown and not states:
+            self._audit(request, audit_action, run_id, {}, unknown)
+            done = "stopped" if command == "stop_run" else "resumed"
+            return self._gm.custom_error_response(
+                502,
+                f"The gateway did not answer in time. The run may be {done} all the "
+                "same: read its state before trying again.",
+                code=GATEWAY_UNREACHABLE,
+            )
         if not states:
-            last = failures[-1]
+            last = [*failures.values()][-1]
             if (
                 isinstance(last, GatewayClientError)
                 and last.error_code == RUN_GUARD_UNAVAILABLE
@@ -362,43 +406,55 @@ class _RunGuardView(APIView):
                 502, GATEWAY_UNREACHABLE_MESSAGE, code=GATEWAY_UNREACHABLE
             )
 
-        if audit_action is not None:
-            try:
-                with transaction.atomic():
-                    AuditLog.no_workspace_objects.bulk_create(
-                        [
-                            AuditLog(
-                                organization_id=org_id,
-                                actor=request.user,
-                                action=audit_action,
-                                scope=AuditScope.ORGANIZATION,
-                                target_id=_run_target(org_id, run_scope),
-                                metadata={"run_id": run_id, "run_scope": run_scope},
-                            )
-                            for run_scope in sorted(states)
-                        ],
-                        batch_size=1000,
-                    )
-            except DatabaseError:
-                logger.warning("mcp_run_guard_audit_failed", action=audit_action)
-                # A confirmed gateway effect cannot be rolled back locally.
-                return self._gm.custom_error_response(
-                    503,
-                    "The gateway accepted the run change, but its audit record could "
-                    "not be saved. Refresh the run state before trying again.",
-                    code="audit_unavailable",
-                )
+        if audit_action is not None and not self._audit(
+            request, audit_action, run_id, states, unknown
+        ):
+            # A confirmed gateway effect cannot be rolled back locally.
+            return self._gm.custom_error_response(
+                503,
+                "The gateway accepted the run change, but its audit record could "
+                "not be saved. Refresh the run state before trying again.",
+                code="audit_unavailable",
+            )
         # Answer with the ID the caller used so the Console keeps its row.
         state = {**next(iter(states.values())), "run_id": run_id}
         if command == "stop_run":
-            left = sorted(scopes - states.keys())
+            stopped = states.keys() | (confirmed - failures.keys())
+            left = sorted(scopes - stopped)
             state.update(
                 stopped=not left,
                 calls=sum(of_scope["calls"] for of_scope in states.values()),
-                stopped_scopes=sorted(states),
+                stopped_scopes=sorted(stopped),
                 scopes_left=left,
             )
         return Response(state)
+
+    def _audit(self, request, action, run_id, confirmed, unknown):
+        """Record who changed the scopes, or may have. False when that fails."""
+        org_id = request.organization.pk
+        try:
+            with transaction.atomic():
+                AuditLog.no_workspace_objects.bulk_create(
+                    [
+                        AuditLog(
+                            organization_id=org_id,
+                            actor=request.user,
+                            action=action,
+                            scope=AuditScope.ORGANIZATION,
+                            target_id=_run_target(org_id, run_scope),
+                            metadata={"run_id": run_id, "run_scope": run_scope}
+                            | (
+                                {} if run_scope in confirmed else {"outcome": "unknown"}
+                            ),
+                        )
+                        for run_scope in sorted([*confirmed, *unknown])
+                    ],
+                    batch_size=1000,
+                )
+        except DatabaseError:
+            logger.warning("mcp_run_guard_audit_failed", action=action)
+            return False
+        return True
 
 
 class MCPRunGuardView(_RunGuardView):

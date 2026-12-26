@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -238,6 +240,66 @@ func TestAMessagesCallUnderWayAtTheStopIsNotTriedAgain(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// The same on /v1/responses, which goes on to the other providers of a model by itself.
+func TestAResponsesCallUnderWayAtTheStopIsNotTriedAgain(t *testing.T) {
+	prefix := fmt.Sprintf("run-stop-responses:%d:", time.Now().UnixNano())
+	store := redisstate.NewAgentBudgetStore(r7AgentRedis(t, prefix), prefix)
+	for name, tc := range map[string]struct {
+		header, meta string
+		calls        int32
+	}{
+		"in a header":        {"run-1", `{}`, 1},
+		"in the body":        {"", `{"agent":{"run_id":"run-1"}}`, 1},
+		"its scope":          {"another", `{"agent":{"budget_scope":"run-1"}}`, 1},
+		"another run":        {"run-2", `{}`, 3},
+		"a call without one": {"", `{}`, 3},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%v", name, stream), func(t *testing.T) {
+				if _, err := store.ResumeRun(context.Background(), "org-runtime", "run-1"); err != nil {
+					t.Fatal(err)
+				}
+				var calls atomic.Int32
+				up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodPost {
+						fmt.Fprint(w, `{"data":[]}`)
+						return
+					}
+					calls.Add(1)
+					if _, err := store.StopRun(context.Background(), "org-runtime", "run-1", "halt", time.Hour); err != nil {
+						t.Error(err)
+					}
+					w.WriteHeader(http.StatusServiceUnavailable)
+					fmt.Fprint(w, `{"error":{"type":"server_error","message":"synthetic: down"}}`)
+				}))
+				defer up.Close()
+				srv, _ := runtimePolicyServer(t, up.URL, nil, nil, func(c *config.Config) {
+					var targets []config.RoutingTargetConfig
+					for _, id := range []string{"one", "two", "three"} {
+						c.Providers[id] = config.ProviderConfig{BaseURL: up.URL, APIKey: "k", APIFormat: "openai", Models: []string{"first"}}
+						targets = append(targets, config.RoutingTargetConfig{Provider: id})
+					}
+					c.Routing.Targets = map[string][]config.RoutingTargetConfig{"first": targets}
+					c.Routing.DefaultStrategy = "round-robin"
+					c.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 3, OnStatusCodes: []int{503}}
+				})
+				defer srv.asyncWorker.Stop()
+				srv.handlers.SetRunBudget(agentbudget.New(agentbudget.Deps{Store: store}))
+				r := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(fmt.Sprintf(`{"model":"first","input":"hello","stream":%v,"metadata":%s}`, stream, tc.meta)))
+				r.Header.Set("Authorization", "Bearer sk-agentcc-runtime-a")
+				if tc.header != "" {
+					r.Header.Set("x-agentcc-run-id", tc.header)
+				}
+				w := httptest.NewRecorder()
+				srv.httpServer.Handler.ServeHTTP(w, r)
+				if calls.Load() != tc.calls || w.Code < 500 || !strings.Contains(w.Body.String(), "provider_503") {
+					t.Errorf("HTTP %d after %d calls, want the provider's 503 after %d: %s", w.Code, calls.Load(), tc.calls, w.Body)
+				}
+			})
 		}
 	}
 }

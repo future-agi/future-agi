@@ -96,10 +96,13 @@ class GatewayClientError(Exception):
         error_code=None,
         plain_error_code=None,
         gateway_message=None,
+        may_have_acted=False,
     ):
         """``gateway_message`` is the gateway's own sentence: for an operator, not
-        for the users of the API, who get ``public_message``."""
+        for the users of the API, who get ``public_message``. ``may_have_acted``:
+        the request was sent and got no answer, so what it asks for may be done."""
         super().__init__(message)
+        self.may_have_acted = may_have_acted
         self.gateway_message = gateway_message
         self.status_code = status_code
         self.error_code = error_code or "gateway_error"
@@ -214,11 +217,16 @@ class GatewayClient:
         except httpx.ConnectError as e:
             raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
         except httpx.TimeoutException as e:
-            raise GatewayClientError(f"Gateway request timed out: {e}") from e
+            raise GatewayClientError(
+                f"Gateway request timed out: {e}",
+                may_have_acted=not isinstance(e, httpx.ConnectTimeout),
+            ) from e
         except (httpx.NetworkError, httpx.RemoteProtocolError) as e:
             if not repeatable:
                 raise
-            raise GatewayClientError(f"Gateway connection failed: {e}") from e
+            raise GatewayClientError(
+                f"Gateway connection failed: {e}", may_have_acted=True
+            ) from e
 
     # --- Health ---
 
