@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { UNSAFE_NavigationContext, useLocation } from "react-router-dom";
 
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
+import { onPopBeforeRouter } from "src/utils/popBeforeRouter";
 
 function toPath(to) {
   if (typeof to !== "string") return to || {};
@@ -102,12 +103,12 @@ export default function useUnsavedNavigation(unsaved, { ownedParams = [] } = {})
       resumePop = () => window.history.go(delta);
       window.history.go(-delta);
     };
-    window.addEventListener("popstate", onPop, true);
+    const stopAsking = onPopBeforeRouter(onPop);
     return () => {
       Object.keys(originals).forEach((method) => {
         if (navigator[method] === wrappers[method]) navigator[method] = originals[method];
       });
-      window.removeEventListener("popstate", onPop, true);
+      stopAsking();
     };
   }, [navigator]);
 
