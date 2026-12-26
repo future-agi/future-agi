@@ -1,10 +1,8 @@
 package bedrock
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -166,7 +164,7 @@ func (u *bedrockUsage) toUsage() *models.Usage {
 
 // --- Translation functions ---
 
-func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, string) {
+func (f *namedFiles) translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, string) {
 	modelID := askedModelID(req.Model)
 
 	br := &bedrockRequest{
@@ -211,7 +209,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 			continue
 		}
 
-		bm := translateMessage(msg)
+		bm := f.translateMessage(msg)
 		br.leftOut = append(br.leftOut, bm.leftOut...)
 		// Bedrock requires alternating user/assistant roles. Merge consecutive
 		// same-role messages ONLY when BOTH sides are tool results — that's
@@ -318,7 +316,7 @@ func extractResponseFormatSchema(rf *models.ResponseFormat) json.RawMessage {
 	return rf.JSONSchema
 }
 
-func translateMessage(msg models.Message) bedrockMessage {
+func (f *namedFiles) translateMessage(msg models.Message) bedrockMessage {
 	bm := bedrockMessage{
 		Role: msg.Role,
 	}
@@ -331,7 +329,7 @@ func translateMessage(msg models.Message) bedrockMessage {
 			Type:      "tool_result",
 			ToolUseID: msg.ToolCallID,
 		}
-		blocks, leftOut := mediaBlocks(msg.Content)
+		blocks, leftOut := f.mediaBlocks(msg.Content)
 		bm.leftOut = leftOut
 		blocks = slices.DeleteFunc(blocks, func(b bedrockContentBlock) bool { return b.Type == "text" && b.Text == "" })
 		if len(blocks) == 0 {
@@ -381,7 +379,7 @@ func translateMessage(msg models.Message) bedrockMessage {
 
 	// Standard message: check vision content first (handles both text + images),
 	// then fall back to text-only, then pass-through.
-	blocks, leftOut := mediaBlocks(msg.Content)
+	blocks, leftOut := f.mediaBlocks(msg.Content)
 	bm.leftOut = leftOut
 	if blocks != nil {
 		content, _ := json.Marshal(blocks)
@@ -397,15 +395,10 @@ func translateMessage(msg models.Message) bedrockMessage {
 	return bm
 }
 
-func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
-	blocks, _ := mediaBlocks(content)
-	return blocks
-}
-
 // mediaBlocks converts OpenAI vision content parts to Bedrock (Anthropic) format.
 // Handles image_url, input_audio, and file content part types. leftOut names the
 // pictures and files among them that could not be read or loaded.
-func mediaBlocks(content json.RawMessage) (blocks []bedrockContentBlock, leftOut []string) {
+func (f *namedFiles) mediaBlocks(content json.RawMessage) (blocks []bedrockContentBlock, leftOut []string) {
 	if len(content) == 0 {
 		return nil, nil
 	}
@@ -451,7 +444,7 @@ func mediaBlocks(content json.RawMessage) (blocks []bedrockContentBlock, leftOut
 			if p.ImageURL == nil {
 				continue
 			}
-			block := convertImageToBedrock(p.ImageURL.URL)
+			block := f.convertImageToBedrock(p.ImageURL.URL)
 			if block != nil {
 				blocks = append(blocks, *block)
 			} else {
@@ -472,7 +465,7 @@ func mediaBlocks(content json.RawMessage) (blocks []bedrockContentBlock, leftOut
 			}
 			// file_id holds the URL; format holds the MIME type (e.g. "video/mp4").
 			// Bedrock only supports base64-encoded data, so download and encode.
-			mediaType, data, err := downloadImageAsBase64(p.File.FileID)
+			mediaType, data, err := f.load(p.File.FileID)
 			if err != nil {
 				leftOut = append(leftOut, "file")
 				continue
@@ -494,7 +487,7 @@ func mediaBlocks(content json.RawMessage) (blocks []bedrockContentBlock, leftOut
 	return blocks, leftOut
 }
 
-func convertImageToBedrock(imageURL string) *bedrockContentBlock {
+func (f *namedFiles) convertImageToBedrock(imageURL string) *bedrockContentBlock {
 	if strings.HasPrefix(imageURL, "data:") {
 		mediaType, data := parseDataURI(imageURL)
 		if data == "" {
@@ -513,7 +506,7 @@ func convertImageToBedrock(imageURL string) *bedrockContentBlock {
 	// Bedrock Claude only supports base64-encoded images, not URL references.
 	// Download the image and convert to base64.
 	if strings.HasPrefix(imageURL, "http://") || strings.HasPrefix(imageURL, "https://") {
-		mediaType, data, err := downloadImageAsBase64(imageURL)
+		mediaType, data, err := f.load(imageURL)
 		if err != nil {
 			return nil
 		}
@@ -528,41 +521,6 @@ func convertImageToBedrock(imageURL string) *bedrockContentBlock {
 	}
 
 	return nil
-}
-
-// downloadImageAsBase64 fetches an image from a URL and returns it as base64-encoded data.
-// The function uses a shared HTTP client with SSRF protection that rejects private/reserved IPs.
-func downloadImageAsBase64(rawURL string) (mediaType, data string, err error) {
-	resp, err := sharedDownloadClient.Get(rawURL)
-	if err != nil {
-		return "", "", fmt.Errorf("downloading image: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("downloading image: HTTP %d", resp.StatusCode)
-	}
-
-	// Limit to 20MB to prevent abuse.
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 20*1024*1024))
-	if err != nil {
-		return "", "", fmt.Errorf("reading image body: %w", err)
-	}
-
-	// Determine media type from Content-Type header, falling back to detection from URL.
-	contentType := resp.Header.Get("Content-Type")
-	if contentType != "" {
-		// Strip parameters like "; charset=utf-8".
-		if idx := strings.Index(contentType, ";"); idx >= 0 {
-			contentType = strings.TrimSpace(contentType[:idx])
-		}
-		mediaType = contentType
-	} else {
-		mediaType = inferMediaType(rawURL)
-	}
-
-	data = base64.StdEncoding.EncodeToString(body)
-	return mediaType, data, nil
 }
 
 // inferMediaType guesses the media type from a URL's file extension.

@@ -150,13 +150,19 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		return p.chatCompletionConverse(ctx, req)
 	}
 
-	br, _ := translateRequest(req)
+	files := newNamedFiles(ctx)
+	defer files.close()
+	br, _ := files.translateRequest(req)
+	if files.err != nil {
+		return nil, files.err
+	}
 	models.LeaveOut(ctx, req, br.leftOut...)
 
 	body, err := json.Marshal(br)
 	if err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("bedrock: marshaling request: %v", err))
 	}
+	files.sent()
 
 	reqURL := fmt.Sprintf("%s/model/%s/invoke", p.baseURL, url.PathEscape(modelID))
 
@@ -258,7 +264,13 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 		}
 
-		br, _ := translateRequest(req)
+		files := newNamedFiles(ctx)
+		defer files.close()
+		br, _ := files.translateRequest(req)
+		if files.err != nil {
+			errs <- files.err
+			return
+		}
 		models.LeaveOut(ctx, req, br.leftOut...)
 
 		body, err := json.Marshal(br)
@@ -266,6 +278,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			errs <- models.ErrInternal(fmt.Sprintf("bedrock: marshaling request: %v", err))
 			return
 		}
+		files.sent()
 
 		reqURL := fmt.Sprintf("%s/model/%s/invoke-with-response-stream", p.baseURL, url.PathEscape(modelID))
 
