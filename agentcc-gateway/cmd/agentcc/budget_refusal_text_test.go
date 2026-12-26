@@ -78,7 +78,7 @@ func TestBudgetRefusalsOnTheEstimateSayWhy(t *testing.T) {
 		// The limit of a call and of a run counts the most that the call can cost.
 		sent, facts := call(), ownKeyFacts(nil, "", "")
 		priced := cost.AdmissionPrice(sent, models.AttemptPrimary, "openrouter", tc.model)
-		most, _ := admission.SureBound(sent.Request, admission.Hop{Cards: []models.PriceCard{priced.Card}, Tiered: priced.Tiered,
+		most, _, _ := admission.SureBound(sent.Request, admission.Hop{Cards: []models.PriceCard{priced.Card}, Tiered: priced.Tiered,
 			Row: mediabound.ModelRow{ID: facts.ID, ContextLength: facts.Context}, Context: facts.Context})
 		exactly, exactLimit := fmt.Sprintf("$%.6f", billing.MicrosToUSD(most(1000))), fmt.Sprintf("$%.6f", tc.limit)
 		advice, budgetAdvice := "Choose a cheaper model or raise the cap.", "Raise the budget or choose a cheaper model."

@@ -297,6 +297,7 @@ func newManagedTestGatewayWith(t *testing.T, orgCfg *tenant.OrgConfig, opts mana
 	})
 	credits.SetOrgMaxTokens(h.OrgDefaultMaxTokensEstimate)
 	credits.SetContextLength(h.ManagedContextLength)
+	credits.SetNoFiles(h.ManagedNoFiles)
 	h.SetBilling(credits)
 	srv.ready.Store(true)
 	g := &managedTestGateway{srv: srv, ledger: ledger, credits: credits, cost: cost, tenants: tenants, managed: managed, operator: operator}

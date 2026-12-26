@@ -1069,6 +1069,53 @@ call usually costs: some calls get a shorter answer or a 402. **What to do:** ra
 the maximum. For a Claude or reasoning model on credits, or an own key at
 another address, set it above the price of the model's longest answer.
 
+### The credit hold and the maximum price of a call count search and PDF fees
+
+- A call on credits to a Perplexity Sonar model holds the fee for its web search
+  too: one search, or 50 for `sonar-deep-research`, whose number of searches
+  nobody publishes.
+- A PDF for a model that takes no files is read for a fee per page. The hold
+  counts it: for the pages of a PDF inside the request, and for 50 pages when
+  the PDF is a link, a file ID or cannot be counted.
+- The hold for a PDF inside the request follows its number of pages, for every
+  model.
+- What a call is charged does not change, and a call without a maximum is never
+  refused for its own fee or number of pages. A larger hold leaves less of the
+  balance for calls that run beside it.
+- A maximum (`x-agentcc-max-cost-usd`, `x-agentcc-budget-remaining-usd`, a run
+  budget, or the organization's `max_call_cost_usd` for calls on credits) counts
+  the same fees. A PDF whose pages are not known counts as 1,000 pages, $2.20 for
+  each file at list price: a link, a file ID, a PDF that cannot be read, and a
+  file that does not say what it is. The 402 says which of them it is, and what
+  helps. Office, CSV and text files with their media type have no such fee.
+- `sonar-deep-research` returns `402 call_cap_unenforceable` with a maximum for
+  one call: it has no published number of searches, so its price has no upper
+  limit. Send the call without a maximum, or use another Sonar model. In a run
+  with a budget it is sent, and its searches count after the call. An
+  administrator who sets `max_call_cost_usd` stops this model on credits for the
+  whole organization; calls on an own key are not affected by that setting.
+- On an own key the search counts for calls to Perplexity and OpenRouter, and the
+  reading fee for calls to OpenRouter. Both are list prices, not the price of your
+  contract. A run holds them, and does not count them as spent.
+
+Proof: `TestCreditHoldCoversTheFeesOfACall`,
+`TestAMaximumCountsTheFeesOfACall`, `TestAFeeAboveTheBalanceRefusesNoCall`,
+`TestACallBesideTheHoldOfAPDFIsToldToRetry`,
+`TestAMaximumCountsTheSearchOnAnOwnKey`,
+`TestAMaximumCountsTheReadingFeeOnAnOwnKey`, `TestThreeHopsReadAPDFOnce`,
+`TestDeepResearchRunsUnderTheBudgetOfARun`,
+`TestTheOrgsLimitLeavesDeepResearchOnAnOwnKey`,
+`TestARunNeverCountsTheListedPriceOfASearch`,
+`TestReadingFeeOfAFile`, `TestPagesOfAPDFOnlyRaiseItsSize`.
+
+**Who notices:** callers that set a maximum for a Sonar model, or for a PDF on a
+model that takes no files: some calls get a 402. The available balance is lower
+while such a call runs. A call beside it that no longer fits gets the 402 for
+credit held by requests in flight, with `Retry-After`. **What to do:** after that
+402, retry shortly. After a 402 for a maximum, raise it, send the PDF inside the
+request, send every file with its media type, or use a model that takes files.
+Send `sonar-deep-research` without a maximum.
+
 ### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
 
 - `/v1/responses` failover checks the key's access groups on the model of each
@@ -4942,7 +4989,7 @@ that, and calls at the same time could take a balance far below zero.
   its model's maker publishes, and output at the dearest kind of token. It is
   never more than the model's context. Some inputs have no published size; the
   gateway still estimates them, higher than before.
-- A PDF inside the request counts by its size, as 50 pages at most, and a text,
+- A PDF inside the request counts by its size and its number of pages, and a text,
   JSON or XML file as one token for each byte. Any other document, and one that is
   sent as a link or a file id, counts as 50 pages. A file that is not known to be a
   document counts at the model's audio price, when that is higher.
