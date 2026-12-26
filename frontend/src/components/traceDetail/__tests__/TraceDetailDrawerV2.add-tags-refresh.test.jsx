@@ -58,6 +58,10 @@ vi.mock("../AddTagsPopover", () => ({
   },
 }));
 
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: true, canDelete: true }),
+}));
+
 import TraceDetailDrawerV2 from "../TraceDetailDrawerV2";
 
 describe("TraceDetailDrawerV2 AddTagsPopover grid refresh", () => {

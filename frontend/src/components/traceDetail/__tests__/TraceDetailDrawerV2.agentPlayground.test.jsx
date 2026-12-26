@@ -70,6 +70,10 @@ vi.mock("../SpanDetailPane", () => ({
   },
 }));
 
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: true, canDelete: true }),
+}));
+
 import TraceDetailDrawerV2 from "../TraceDetailDrawerV2";
 
 const renderDrawer = (props = {}) =>
