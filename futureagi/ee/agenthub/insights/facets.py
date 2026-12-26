@@ -180,6 +180,14 @@ _CONTENT_TAG = re.compile(r"<(?=\s*/?\s*content\b)", re.IGNORECASE)
 
 SUMMARY_FIELD = '"summary": "1-2 sentences on what happened, privacy-safe"'
 
+# What a message on one line still shows of its layout: its marks, and what the
+# user says of it. A report's reading is told so beside ``CONTENT_NOTES``.
+LAYOUT_ASKED = (
+    "Where the user asked for a code block or a numbered list and the agent's text "
+    "has no ``` or numbers, it was not given: that is a mistake to name. What the "
+    "user says of a message's layout counts like anything else they say."
+)
+
 
 def escape_content(text: str) -> str:
     """``text`` with any <content> or </content> tag of its own escaped."""
@@ -251,7 +259,7 @@ def build_prompt(
     )
     content = escape_content(content)
     return (
-        f"<content>\n{content}\n</content>{guidance}\n\n"
+        f"<content>\n{content}\n</content>{guidance}\n\n{LAYOUT_ASKED}\n\n"
         "Return a JSON object with these keys:\n- " + "\n- ".join(fields)
     )
 
