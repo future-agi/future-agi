@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -124,8 +125,21 @@ func (h *Handlers) tellsFirstForm(ctx context.Context, rc *models.RequestContext
 		}
 		asked := *rc.Request
 		asked.Model = model
-		return h.formsAt(ctx, rc, hop{providerID, onFallbackModel(rc) || model != rc.Request.Model}, provider, &asked).first.Request
+		// A fallback is held before its attempt is on record, and the request names its model
+		// already. So nobody knows here which entry of the model database counts for it: when
+		// the two answers differ, the whole request is held.
+		form := h.formsAt(ctx, rc, hop{providerID, false}, provider, &asked).first.Request
+		if other := h.formsAt(ctx, rc, hop{providerID, true}, provider, &asked).first.Request; !sameParts(form, other) {
+			return &asked
+		}
+		return form
 	}
+}
+
+// sameParts reports whether two forms of one request have the same added parts.
+func sameParts(a, b *models.ChatCompletionRequest) bool {
+	return a == b || a.AsBefore == b.AsBefore && models.SameFormat(a.ResponseFormat, b.ResponseFormat) &&
+		slices.EqualFunc(a.Messages, b.Messages, func(a, b models.Message) bool { return bytes.Equal(a.Content, b.Content) })
 }
 
 // leftOut reports whether sent stays behind because it was refused lately, or needed more
@@ -618,16 +632,10 @@ func (h *Handlers) modelOf(rc *models.RequestContext, at hop, req *models.ChatCo
 	return info
 }
 
-// onFallbackModel reports whether the latest attempt asks another model than the
-// request named.
+// onFallbackModel reports whether the attempts ask another model by now than the request
+// named: a retry of a fallback, or its next provider, does so too.
 func onFallbackModel(rc *models.RequestContext) bool {
-	attempts := rc.AttemptsSnapshot()
-	if len(attempts) == 0 {
-		return false
-	}
-	switch attempts[len(attempts)-1].Kind {
-	case models.AttemptModelFallback, models.AttemptAutoFallback, models.AttemptRequestFallback:
-		return true
-	}
-	return false
+	return slices.ContainsFunc(rc.AttemptsSnapshot(), func(a models.Attempt) bool {
+		return a.Kind == models.AttemptModelFallback || a.Kind == models.AttemptAutoFallback || a.Kind == models.AttemptRequestFallback
+	})
 }
