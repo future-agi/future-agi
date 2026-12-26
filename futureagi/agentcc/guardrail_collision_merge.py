@@ -323,6 +323,13 @@ def _merge_allowed_topics(
     return True, result, True
 
 
+def _looks_for_formats(cfg: dict[str, Any]) -> bool:
+    """Whether a pii-detection config looks for a type that international_formats is
+    about. A list that is empty or missing means every type."""
+    entities = cfg.get("entities")
+    return not entities or bool({"phone", "iban"} & set(entities))
+
+
 def _merge_remediation(
     configs: list[dict[str, Any]],
 ) -> tuple[bool, Any, bool]:
@@ -584,7 +591,14 @@ def merge_guardrail_configs(
         merged[field] = min(vals)
 
     if family == "pii-detection":
-        handled.update({"entities", "max_entities", "remediation"})
+        handled.update(
+            {"entities", "max_entities", "remediation", "international_formats"}
+        )
+        if any(
+            cfg.get("international_formats") is True and _looks_for_formats(cfg)
+            for cfg in configs
+        ):
+            merged["international_formats"] = True
         ok, val, present = _union_all_wins_empty(configs, "entities")
         if not ok:
             unmerged.append("entities")

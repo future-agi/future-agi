@@ -4,8 +4,11 @@ import Alert from "@mui/material/Alert";
 import Autocomplete from "@mui/material/Autocomplete";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import FormHelperText from "@mui/material/FormHelperText";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
+import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import { useQuery } from "@tanstack/react-query";
 
@@ -98,6 +101,36 @@ function AsyncMultiSelect({ field, value, onChange, disabled }) {
 }
 
 AsyncMultiSelect.propTypes = {
+  field: PropTypes.object.isRequired,
+  value: PropTypes.any,
+  onChange: PropTypes.func.isRequired,
+  disabled: PropTypes.bool,
+};
+
+/** A setting that is on or off, with what each of them does. */
+export function SwitchField({ field, value, onChange, disabled }) {
+  const helperId = `${field.key}-helper`;
+  return (
+    <Stack>
+      <FormControlLabel
+        control={
+          <Switch
+            size="small"
+            checked={value === true}
+            disabled={disabled}
+            onChange={(_, next) => onChange(next)}
+            inputProps={{ "aria-describedby": helperId }}
+          />
+        }
+        label={field.label}
+        slotProps={{ typography: { typography: "s1" } }}
+      />
+      <FormHelperText id={helperId}>{field.helperText}</FormHelperText>
+    </Stack>
+  );
+}
+
+SwitchField.propTypes = {
   field: PropTypes.object.isRequired,
   value: PropTypes.any,
   onChange: PropTypes.func.isRequired,
@@ -224,6 +257,15 @@ export default function CheckField({
     case "async-multiselect":
       return (
         <AsyncMultiSelect
+          field={field}
+          value={value}
+          onChange={onChange}
+          disabled={disabled}
+        />
+      );
+    case "switch":
+      return (
+        <SwitchField
           field={field}
           value={value}
           onChange={onChange}

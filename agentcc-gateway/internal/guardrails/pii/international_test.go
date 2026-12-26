@@ -14,7 +14,7 @@ import (
 
 // Each text, and what is left of it when phone numbers and IBANs are masked.
 func TestNumbersOfOtherCountries(t *testing.T) {
-	g := New(map[string]interface{}{"entities": []interface{}{"phone", "iban"}, "remediation": "redact"})
+	g := New(map[string]interface{}{"entities": []interface{}{"phone", "iban"}, "remediation": "redact", "international_formats": true})
 	const phone, iban = "[REDACTED:phone]", "[REDACTED:iban]"
 	for text, want := range map[string]string{
 		"phone +34 612 345 678 and (415) 555-0132": "phone " + phone + " and " + phone,
@@ -145,7 +145,7 @@ func TestNoNumberOfTheUSIsLost(t *testing.T) {
 
 // Only phone numbers and IBANs are looked for when the check asks for them.
 func TestNumbersOfOtherCountriesNeedTheirType(t *testing.T) {
-	g := New(map[string]interface{}{"entities": []interface{}{"email"}})
+	g := New(map[string]interface{}{"entities": []interface{}{"email"}, "international_formats": true})
 	req := &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: []byte(`"+34 612 345 678, ES91 2100 0418 4502 0005 1332"`)}}}
 	if got := g.Check(context.Background(), &guardrails.CheckInput{Request: req}); !got.Pass {
 		t.Errorf("%s", got.Message)
@@ -154,7 +154,7 @@ func TestNumbersOfOtherCountriesNeedTheirType(t *testing.T) {
 
 // The time grows with the text and no faster.
 func TestManyNumbersTakeNoLongerEach(t *testing.T) {
-	g := New(map[string]interface{}{"entities": []interface{}{"phone", "iban"}})
+	g := New(map[string]interface{}{"entities": []interface{}{"phone", "iban"}, "international_formats": true})
 	for name, text := range map[string]string{
 		"numbers": strings.Repeat("+34 612 345 678 555-123-4567 ", 200_000), "plus signs": strings.Repeat("+", 1<<20), "digits": "+" + strings.Repeat("1 ", 1<<19),
 		"changes": strings.Repeat("+1 ", 1<<20), "amounts": strings.Repeat("+234 567 890 ", 80_000), "groups": strings.Repeat("AB12 ", 1<<18),
@@ -164,6 +164,33 @@ func TestManyNumbersTakeNoLongerEach(t *testing.T) {
 		g.detect(context.Background(), text)
 		if took := time.Since(start); took > 10*time.Second {
 			t.Errorf("%s: %v for %d bytes", name, took, len(text))
+		}
+	}
+}
+
+// A rule without the key finds what it found before there was one, so an update refuses no
+// request that passed. The value has to be true: a rule with another one is not taken.
+func TestARuleWithoutTheKeyFindsWhatItFound(t *testing.T) {
+	const texts = "+34 612 345 678, +44 (0)20 7946 0958, ES91 2100 0418 4502 0005 1332, (415) 555-0132, ES9121000418450200051332"
+	const before, now = "+34 612 345 678, +44 (0)20 7946 0958, ES91 2100 0418 4502 0005 1332, [REDACTED:phone], [REDACTED:iban]",
+		"[REDACTED:phone], [REDACTED:phone], [REDACTED:iban], [REDACTED:phone], [REDACTED:iban]"
+	for name, tc := range map[string]struct {
+		value any
+		want  string
+		wrong bool
+	}{"no key": {nil, before, false}, "false": {false, before, false}, "true": {true, now, false}, "a text": {"true", before, true}, "a number": {1.0, before, true}} {
+		cfg := map[string]interface{}{"entities": []interface{}{"phone", "iban"}, "remediation": "redact"}
+		if tc.value != nil {
+			cfg["international_formats"] = tc.value
+		}
+		g := New(cfg)
+		req := &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: []byte(`"` + texts + `"`)}}}
+		g.Check(context.Background(), &guardrails.CheckInput{Request: req})
+		if got := string(req.Messages[0].Content); got != `"`+tc.want+`"` {
+			t.Errorf("%s: %s, want %s", name, got, tc.want)
+		}
+		if err := g.ValidateConfig(); (err != nil) != tc.wrong {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

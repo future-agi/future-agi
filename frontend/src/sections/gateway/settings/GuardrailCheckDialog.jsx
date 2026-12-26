@@ -45,6 +45,7 @@ import {
   parseTopicList,
   topicListToText,
 } from "../guardrails/catalog/form-model";
+import { SwitchField } from "../guardrails/rules/CheckFields";
 import { smallFieldSx } from "../components/frame/fieldRow";
 
 const CREDENTIAL_MASK = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
@@ -149,6 +150,10 @@ const GuardrailCheckDialog = ({
           if (CREDENTIAL_KEYS.has(key) && val) {
             pf[key] = CREDENTIAL_MASK;
             mc[key] = val; // remember original
+          } else if (type === "switch") {
+            // Never the default: that is for a new check, and this one runs
+            // without it (guardrails/catalog/form-model.js).
+            pf[key] = val === true;
           } else if (type === "multiline-list" || type === "line-list") {
             const listValue = Array.isArray(val)
               ? val.join("\n")
@@ -341,6 +346,9 @@ const GuardrailCheckDialog = ({
           maskedCredentials[key]
         ) {
           cfg[key] = maskedCredentials[key];
+        } else if (type === "switch") {
+          if (val === true) cfg[key] = true;
+          else delete cfg[key];
         } else if (type === "multiline-list") {
           const parsed = parseMultilineList(val);
           if (parsed.length > 0) cfg[key] = parsed;
@@ -431,6 +439,16 @@ const GuardrailCheckDialog = ({
     const value = providerFields[key] ?? "";
 
     switch (type) {
+      case "switch":
+        return (
+          <SwitchField
+            key={key}
+            field={field}
+            value={value}
+            onChange={(next) => handleFieldChange(key, next)}
+          />
+        );
+
       case "password":
         return (
           <TextField
