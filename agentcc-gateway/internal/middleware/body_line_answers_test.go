@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -115,6 +116,61 @@ func TestSmallOnesSaveNoTurns(t *testing.T) {
 	})
 }
 
+// A small one that is the oldest takes nothing from the part of the small ones.
+func TestASmallOldestOneTakesNoTurnsAway(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newMixedCaller(t, 1, 1, 1)
+		for _, name := range []string{"large1", "oldest", "large2"} {
+			c.answer(t.Context(), "a")(name, map[bool]int{true: 100 << 10, false: 9 << 20}[name == "oldest"])
+		}
+		for range 40 {
+			c.answer(t.Context(), "a")("small", 100<<10)
+		}
+		c.done("large1", "oldest")
+		n := 0
+		for ; c.order()[len(c.order())-1] == "small"; n++ {
+			c.done("small")
+		}
+		if n != 31 {
+			t.Errorf("%d small ones went before the second large one, want a third of the first", n)
+		}
+		c.done("large2")
+		for range 40 - n {
+			c.done("small")
+		}
+		c.empty()
+	})
+}
+
+// With two places the large ones get their part too.
+func TestSmallOnesLeaveTheMostWithTwoPlaces(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newMixedCaller(t, 2, 1, 1000)
+		for i := range 20 {
+			c.answer(t.Context(), "a")(fmt.Sprint("large", i), 9<<20)
+		}
+		for i := range 1000 {
+			c.answer(t.Context(), "a")(fmt.Sprint("small", i), 100<<10)
+		}
+		small, n := 0, 0
+		for left := 20; left > 0; n++ {
+			if name := c.order()[n]; strings.HasPrefix(name, "large") {
+				left--
+			} else {
+				small++
+			}
+			c.done(c.order()[n])
+		}
+		if small < 18*30 || small > 20*31 {
+			t.Errorf("%d small ones went while 20 large ones did, want a third of their size", small)
+		}
+		for ; n < 1020; n++ {
+			c.done(c.order()[n])
+		}
+		c.empty()
+	})
+}
+
 // A small body that has no place, or that waits until its own deadline, does not go
 // before the others of its tenant.
 func TestWhichSmallBodiesDoNotGoFirst(t *testing.T) {
@@ -141,7 +197,11 @@ func TestWhichSmallBodiesDoNotGoFirst(t *testing.T) {
 // However many small ones come, and however slow they are, the large ones of the tenant
 // get three quarters of the time.
 func TestSmallOnesLeaveTheMostToTheLargeOnes(t *testing.T) {
-	for name, slow := range map[string]time.Duration{"quick": 0, "slow": 200 * time.Millisecond} {
+	for name, slow := range map[string]struct{ large, small time.Duration }{
+		"quick":          {},
+		"slow small":     {small: 200 * time.Millisecond},
+		"all of them so": {large: 900 * time.Millisecond, small: 200 * time.Millisecond},
+	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				c := newMixedCaller(t, 1, 1, 1000)
@@ -152,24 +212,29 @@ func TestSmallOnesLeaveTheMostToTheLargeOnes(t *testing.T) {
 					c.answer(t.Context(), "a")("a", large)
 				}
 				for range 1000 {
-					c.send(t.Context(), "asmall", small)
+					c.answer(t.Context(), "a")("asmall", small)
 				}
 				var ofLarge, ofSmall time.Duration
-				for n, left := 0, 21; left > 0; n++ {
+				n := 0
+				for left := 21; left > 0; n++ {
 					if c.order()[n] == "a" {
-						time.Sleep(timeOf(large))
-						ofLarge += timeOf(large)
+						time.Sleep(max(slow.large, timeOf(large)))
+						ofLarge += max(slow.large, timeOf(large))
 						left--
 						c.done("a")
 						continue
 					}
-					time.Sleep(max(slow, timeOf(small)))
-					ofSmall += max(slow, timeOf(small))
+					time.Sleep(max(slow.small, timeOf(small)))
+					ofSmall += max(slow.small, timeOf(small))
 					c.done("asmall")
 				}
 				if ofSmall > ofLarge/3+time.Second/2 || ofSmall < ofLarge/6 {
 					t.Errorf("the large ones had %v and the small ones %v, want about a third of it", ofLarge, ofSmall)
 				}
+				for ; n < 1021; n++ {
+					c.done("asmall")
+				}
+				c.empty()
 			})
 		})
 	}
@@ -196,6 +261,9 @@ func TestALateBodyGoesBeforeOlderAnswers(t *testing.T) {
 		}
 		for ; n < 43; n++ {
 			c.done(c.order()[n])
+		}
+		if last := c.order()[42]; last != "apatient" {
+			t.Errorf("the last is %s, want the body that waits until its own deadline", last)
 		}
 		c.empty()
 	})

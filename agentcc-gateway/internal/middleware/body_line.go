@@ -135,8 +135,8 @@ func (l *BodyLine) Enter(w http.ResponseWriter, r *http.Request, body []byte) (c
 // step must not wait for anything while it has its turn.
 //
 // An answer is paid for. So it waits without a limit, also after its caller left, and
-// is never refused. A later step is as old as the first: what the gateway has begun, it
-// ends first.
+// is never refused. A later step is as old as the first, so it goes before the first step
+// of a later answer that is as large.
 func (l *BodyLine) AnswerTurns(ctx context.Context) func(size int) (leave func()) {
 	key, _, backend := inFlightTenantOf(ctx)
 	var age int64
@@ -335,11 +335,7 @@ func (l *BodyLine) call(b *lineWork) {
 	}
 	l.last = b.tenant
 	b.tenant.cost += b.cost / l.share(b.tenant)
-	if b.early {
-		b.tenant.early += earlyPrice * b.cost
-	} else if b.tenant.early > -b.cost {
-		b.tenant.early = max(b.tenant.early-b.cost, -b.cost)
-	}
+	b.tenant.settle(b.early, b.cost, b.cost)
 	close(b.called)
 }
 
@@ -358,6 +354,16 @@ func (l *BodyLine) share(t *lineTenant) int64 {
 	return max(others, 1)
 }
 
+// settle counts cost of a turn of t, early or by age, whose whole cost is all so far.
+// One by age gives the early ones no more than its own size, however little they took.
+func (t *lineTenant) settle(early bool, cost, all int64) {
+	if early {
+		t.early += earlyPrice * cost
+	} else {
+		t.early = min(t.early, max(t.early-cost, -all))
+	}
+}
+
 // giveBack ends the turn of w. more is what it cost past what was expected.
 func (l *BodyLine) giveBack(w *lineWork, more int64) {
 	l.mu.Lock()
@@ -368,10 +374,9 @@ func (l *BodyLine) giveBack(w *lineWork, more int64) {
 	}
 	t := w.tenant
 	t.here--
-	t.cost += max(more, 0) / l.share(t)
-	if w.early {
-		t.early += earlyPrice * max(more, 0)
-	}
+	more = max(more, 0)
+	t.cost += more / l.share(t)
+	t.settle(w.early, more, w.cost+more)
 	for i := l.next(); i >= 0; i = l.next() {
 		l.call(l.remove(i))
 	}
