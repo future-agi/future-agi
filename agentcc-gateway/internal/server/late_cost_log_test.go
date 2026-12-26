@@ -11,6 +11,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -171,10 +172,10 @@ func TestAnotherGatewayLogsALateCost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.LogLateCost(context.Background(), json.RawMessage(`"x"`), billing.Settlement{}); err == nil {
+	if err := h.LogLateCost(context.Background(), finalcost.Record{Payer: json.RawMessage(`"x"`)}, billing.Settlement{}); err == nil {
 		t.Error("no error for a payer that cannot be read")
 	}
-	if err := h.LogLateCost(context.Background(), payer, billing.Settlement{}); err != nil {
+	if err := h.LogLateCost(context.Background(), finalcost.Record{Payer: payer}, billing.Settlement{}); err != nil {
 		t.Fatal(err)
 	}
 	entries := logged()

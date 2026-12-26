@@ -943,9 +943,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	errs := newPassedOnErrors(w, flusher, rc)
 	defer errs.ended()
 	w, flusher = errs, errs
-	var terminal *streaming.Event // the terminal event the metadata waits on
-	terminalFailed := false       // it is response.failed
-	var afterTerminal []byte      // what the upstream sent after it
+	var terminal *streaming.Event   // the terminal event the metadata waits on
+	terminalFailed := false         // it is response.failed
+	var afterTerminal waitingEvents // what the upstream sent after it
 	sawTerminal := false
 	// streamErr is the error the stream ends with, when it stopped before its
 	// terminal event: the deadline, or an upstream that cut it.
@@ -989,17 +989,28 @@ relay:
 					held.failedWith(ev.Raw)
 				}
 			}
+			failed := isFailure || responsesUntypedErrorFrame(ev)
+			var send []byte
 			switch {
 			case terminal != nil:
-				afterTerminal = append(afterTerminal, ev.Raw...)
+				if afterTerminal.add(ev.Raw, failed); afterTerminal.size > maxHeldStreamBytes {
+					// More than the gateway keeps of a stream: it goes out as it came,
+					// without the metadata.
+					errs.passOn()
+					send = append(terminal.Raw, afterTerminal.bytes(nil)...)
+					terminal, afterTerminal = nil, waitingEvents{}
+				}
 			case isTerminal && wantsMetadata && !sawTerminal:
 				heldEvent := ev
 				terminal, terminalFailed = &heldEvent, isFailure
 			default:
-				if isFailure || responsesUntypedErrorFrame(ev) {
+				if failed {
 					errs.failed()
 				}
-				if _, writeErr := w.Write(ev.Raw); writeErr != nil {
+				send = ev.Raw
+			}
+			if len(send) > 0 {
+				if _, writeErr := w.Write(send); writeErr != nil {
 					slog.Warn("error writing response stream",
 						"request_id", rc.RequestID,
 						"error", writeErr,
@@ -1010,7 +1021,7 @@ relay:
 				}
 				flusher.Flush()
 			}
-			if isTerminal || isFailure || responsesUntypedErrorFrame(ev) ||
+			if isTerminal || failed ||
 				(!responsesAPIEvent(ev) && !keepsAlive(ev)) {
 				sawTerminal = true
 			}
@@ -1040,7 +1051,7 @@ relay:
 	}
 	holdTail(held, errs.ended())
 	if terminal != nil {
-		holdTail(held, len(terminal.Raw)+len(afterTerminal))
+		holdTail(held, len(terminal.Raw)+longestCharge+afterTerminal.size)
 	}
 
 	// Run post-plugins (cost, logging, etc.) after stream completes, on the
@@ -1118,7 +1129,7 @@ relay:
 		if terminalFailed {
 			last = settledError(rc, last)
 		}
-		if _, err := w.Write(append(last, afterTerminal...)); err != nil {
+		if _, err := w.Write(append(last, afterTerminal.settled(rc)...)); err != nil {
 			slog.Warn("error writing response stream",
 				"request_id", rc.RequestID,
 				"error", err,
