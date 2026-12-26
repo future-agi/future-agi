@@ -589,6 +589,23 @@ Proof: `TestStoppedStreamIsChargedItsFinalCost`, `TestStreamWithoutAFinalCost`,
 `TestStoppedStreamCountsOnEveryBudget`, `TestLateCostIsLogged`,
 `TestUnfinishedStreamOnTheCallersOwnKey`, `TestStoppedStreamsLoadFromYAML`.
 
+### A skipped fallback gives back its credit hold in more cases
+
+- Before a fallback on credits is called, the most that it can cost is held. A fallback
+  that was skipped gives back its credit hold in more cases, and never a part of the hold
+  of an attempt that was sent.
+- One such case is a fallback whose provider is paused after errors or is at its rate
+  limit. The next fallback now finds the balance that it would find without the skipped
+  one.
+
+**Who notices:** callers on credits with more than one fallback and a low balance. A
+request can now reach a later fallback where it failed before.
+
+**What to do:** nothing.
+
+Proof: `TestFallbackRefusedByItsProviderGivesItsHoldBack`,
+`TestSkippedHopLeavesTheNextHold`, `TestAttemptWithUsageKeepsItsWholeHold`.
+
 ### A webhook says when the cost of a request is not known
 
 - `cost` in the payload of a gateway webhook is now `null` when no price is
