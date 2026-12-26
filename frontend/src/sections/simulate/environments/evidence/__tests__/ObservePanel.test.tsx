@@ -323,6 +323,31 @@ describe("ObservePanel", () => {
     ).toBeInTheDocument();
   });
 
+  it("goes no further where none of a topic's sessions is stored any more", async () => {
+    show(
+      { [`POST ${SESSIONS}`]: sessionPage([], { total: 0 }) },
+      {
+        kind: "session",
+        projectId: PROJECT,
+        ids: ["s1aaaaaa-0000", "s2bbbbbb-0000"],
+        fromObserve: true,
+        topic: { topic_id: "t1", name: "Refund status" },
+      },
+    );
+    expect(
+      await screen.findByText(
+        "None of these 2 sessions is stored any more, so none can become a test.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Pick sessions" }),
+    ).toBeDisabled();
+    // Others can still be picked from all of the project's.
+    expect(
+      screen.getByRole("button", { name: "Show all sessions" }),
+    ).toBeEnabled();
+  });
+
   it("does not count or send a handed over session that is there already", async () => {
     const { post } = show(
       {

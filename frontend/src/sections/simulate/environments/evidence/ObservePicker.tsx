@@ -354,6 +354,7 @@ export default function ObservePicker({
   // longer names what was counted, so it clears, as the Sessions grid does.
   const filterKey = JSON.stringify(filters);
   const firstFilterKey = useRef(filterKey);
+  const handedKey = useRef(filterKey);
   useEffect(() => {
     if (filterKey === firstFilterKey.current) return;
     firstFilterKey.current = filterKey;
@@ -418,9 +419,18 @@ export default function ObservePicker({
   // ticked, so a hand-over that names it does not count or send it either.
   const isThere = (id: string) =>
     importedStatuses[id] === "added" || importedStatuses[id] === "drafted";
+  // What a topic handed over, listed alone as it came, and none of it found:
+  // Observe holds none of these any more, so nothing could be drafted.
+  const noneStored =
+    Boolean(handedIds?.length) &&
+    onlyPicks &&
+    filterKey === handedKey.current &&
+    list.isSuccess &&
+    total === 0 &&
+    !degraded;
   const pickedIds =
     selection.mode === "ids"
-      ? [...selection.ids].filter((id) => !isThere(id))
+      ? [...selection.ids].filter((id) => !isThere(id) && !noneStored)
       : null;
   const count = pickedIds ? pickedIds.length : pickedCount(selection);
   const totalText = formatTotal(total, lowerBound);
@@ -453,6 +463,13 @@ export default function ObservePicker({
         title={OBSERVE_COPY.loadError}
         onRetry={() => list.refetch()}
         sx={{ mt: 1 }}
+      />
+    );
+  } else if (noneStored) {
+    body = (
+      <EmptyState
+        variant="no-results"
+        title={OBSERVE_COPY.noneStored(handedIds?.length ?? 0, kind)}
       />
     );
   } else if (!rows.length) {

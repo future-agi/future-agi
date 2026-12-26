@@ -115,6 +115,10 @@ export const OBSERVE_COPY = {
   pickFirst: (kind: ObserveKind) => `Pick ${KIND_NOUN[kind]}s`,
   // [ours]
   empty: (kind: ObserveKind) => `No ${KIND_NOUN[kind]}s in this range.`,
+  noneStored: (k: number, kind: ObserveKind) =>
+    k === 1
+      ? `This ${KIND_NOUN[kind]} is no longer stored, so it can't become a test.`
+      : `None of these ${plural(k, KIND_NOUN[kind])} is stored any more, so none can become a test.`,
   widen: "Last 30 days",
   degraded: "Some results may be missing; narrow the date range.",
   loadError: "Couldn't load this project's traffic.",
