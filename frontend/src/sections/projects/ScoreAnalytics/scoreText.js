@@ -33,6 +33,12 @@ export const GIVER_NAMES = {
   imported: "Imported",
 };
 
+/** Who gave one answer, in a word: "Asha", "End user". */
+export const giverShort = (answer) =>
+  answer.score_source === "human"
+    ? (answer.name || "Someone").split(" ")[0]
+    : GIVER_NAMES[answer.score_source] ?? answer.score_source;
+
 /** A share as people say it. Never 0% of something there is, nor 100% of
  * something with an exception. */
 export function percent(ratio) {
@@ -459,6 +465,41 @@ export function agreementText(reviewers, { label, kind }, scale) {
     means,
     hint,
   };
+}
+
+/** How the differences stand and how they are listed: "16 of the 23 are tied;
+ * on 7 more than half gave the same answer." `answered` are the tied ones that
+ * have the reader's own answer. */
+export function differText({ differ, tied }, { answered, type }) {
+  const most = differ - tied;
+  const first = type === "star" || type === "numeric";
+  const parts = [];
+  if (!tied)
+    parts.push(
+      differ === 1
+        ? "More than half gave the same answer."
+        : "On each of them more than half gave the same answer.",
+    );
+  else if (!most) parts.push(differ === 1 ? "It is tied." : "All are tied.");
+  else
+    parts.push(
+      `${tied.toLocaleString()} of the ${differ.toLocaleString()} ${
+        tied === 1 ? "is" : "are"
+      } tied; on ${most.toLocaleString()} more than half gave the same answer.`,
+    );
+  if (tied && answered > 0)
+    parts.push(
+      answered === tied
+        ? "You have answered every tied one."
+        : `You have answered ${answered.toLocaleString()} of the tied.`,
+    );
+  if (first && differ > 1)
+    parts.push(
+      tied && most
+        ? "The tied ones come first, the furthest apart at the top."
+        : "The furthest apart come first.",
+    );
+  return parts.join(" ");
 }
 
 /** What reviewers and end users said of the same things: { fact, detail }. */

@@ -1,18 +1,20 @@
-import React, { Suspense, lazy, useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, ButtonBase, Typography } from "@mui/material";
-import { useAuthContext } from "src/auth/hooks";
-import { useCreateScore } from "src/api/scores/scores";
-import Iconify from "src/components/iconify";
+import { Box, Typography } from "@mui/material";
 import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
-import { dsRadius } from "src/theme/ds-tokens";
-import { AnswerChip, FOCUS_SX } from "./scoreParts";
-import { valueName } from "./scoreText";
+import OwnAnswer, { isTyping } from "./OwnAnswer";
+import ReadItem from "./ReadItem";
+import { itemKey } from "./ownAnswer";
+import { ShowMore, text12 } from "./ScorePart";
+import { AnswerChip } from "./scoreParts";
+import { answerName, giverShort } from "./scoreText";
+import useOwnAnswers from "./useOwnAnswers";
 
 // One trace, span or session of a list on the Annotation scores page, opened
 // beside the page: the list keeps its place, J and K step through it, and a
-// line above the conversation says what was said of it, with a place for the
-// reader's own answer.
+// line above the conversation says what was said of it and why, with a place
+// for the reader's own answer. An answer leads on to the next one that still
+// waits for the reader, with a way back.
 
 const TraceDetailDrawer = lazy(
   () => import("src/components/traceDetail/TraceDetailDrawerV2"),
@@ -21,206 +23,181 @@ const SessionDrawer = lazy(
   () => import("src/sections/projects/TracesDrawer/TracesDrawer"),
 );
 
-const SOURCE_ID = {
-  trace: "trace_id",
-  observation_span: "span_id",
-  trace_session: "session_id",
-};
+const shortTitle = (title) =>
+  title.length > 48 ? `${title.slice(0, 47).trimEnd()}…` : title;
 
-const text12 = { fontSize: 12, lineHeight: "18px" };
-
-const isOnePress = (label) =>
-  label?.type === "thumbs_up_down" || label?.type === "star";
-
-/** The two kinds of score that one press answers. */
-function OwnAnswer({ label, stars, value, onAnswer, isSaving }) {
-  const isThumbs = label.type === "thumbs_up_down";
-  const choices = isThumbs
-    ? [
-        ["up", "solar:like-linear", "solar:like-bold"],
-        ["down", "solar:dislike-linear", "solar:dislike-bold"],
-      ]
-    : [...Array(stars).keys()].map((index) => [
-        index + 1,
-        "solar:star-linear",
-        "solar:star-bold",
-      ]);
-  const isOn = (choice) => (isThumbs ? value === choice : value >= choice);
-  return (
-    <Box
-      role="group"
-      aria-label={`Your answer to ${label.name}`}
-      sx={{ display: "flex", alignItems: "center", gap: 0.25 }}
-    >
-      <Typography sx={{ ...text12, color: "text.secondary", mr: 0.5 }}>
-        {value == null ? "Your answer" : "You said"}
-      </Typography>
-      {choices.map(([choice, icon, chosen]) => (
-        <ButtonBase
-          key={choice}
-          disabled={isSaving}
-          aria-pressed={value === choice}
-          aria-label={
-            isThumbs
-              ? valueName(label.type, choice)
-              : `${choice} ${choice === 1 ? "star" : "stars"}`
-          }
-          onClick={() => onAnswer(choice)}
-          sx={{
-            width: isThumbs ? 28 : 24,
-            height: 28,
-            borderRadius: `${dsRadius.sm}px`,
-            color: isOn(choice) ? "text.primary" : "text.tertiary",
-            "&:hover": { bgcolor: "action.hover", color: "text.primary" },
-            ...FOCUS_SX,
-          }}
-        >
-          <Iconify icon={isOn(choice) ? chosen : icon} width={16} />
-        </ButtonBase>
-      ))}
-    </Box>
-  );
+/** "thumbs down.", with what it is about once the list has gone on. */
+function savedText(type, last, entry, scale) {
+  const answer =
+    type === "text"
+      ? "your answer"
+      : answerName(type, last.answer, scale).toLowerCase();
+  if (last.key === itemKey(entry.item)) return `${answer}.`;
+  return last.title
+    ? `${answer} for “${shortTitle(last.title)}”.`
+    : `${answer} on the one before.`;
 }
-OwnAnswer.propTypes = {
-  label: PropTypes.object.isRequired,
-  stars: PropTypes.number,
-  value: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
-  onAnswer: PropTypes.func.isRequired,
-  isSaving: PropTypes.bool,
-};
 
 /** What was said of the opened thing, and where it is in its list. */
-function Said({
-  label,
-  scale,
-  entry,
-  place,
-  isPlain,
-  canAnswer,
-  onSaved,
-  annotate,
-}) {
-  const { user } = useAuthContext();
-  const { mutate, isPending } = useCreateScore();
-  const { item } = entry;
-  const sourceId = item[SOURCE_ID[item.source_type]];
-  const [mine, setMine] = useState(null);
-  const answers = (entry.answers ?? []).map((answer) =>
-    mine && answer.annotator_id === user?.id ? { ...answer, ...mine } : answer,
-  );
-  const own =
-    answers.find((answer) => answer.annotator_id === user?.id) ?? mine;
-  const onePress = isOnePress(label);
-  const answer = (choice) =>
-    mutate(
-      {
-        sourceType: item.source_type,
-        sourceId,
-        labelId: label.id,
-        value: label.type === "star" ? { rating: choice } : { value: choice },
-      },
-      {
-        onSuccess: () => {
-          setMine(
-            label.type === "star"
-              ? { value: choice, values: [] }
-              : { value: null, values: [choice] },
-          );
-          onSaved?.();
-        },
-      },
-    );
+function Said({ label, form, scale, entry, place, isPlain, name, answers }) {
+  const { user, own, given, isBusy, answer, last, takeBack, left } = answers;
+  // Opening is a step into the drawer: the keys go on from here.
+  const ref = useRef(null);
+  useEffect(() => {
+    ref.current?.focus({ preventScroll: true });
+  }, []);
+  const said = [...(entry.answers ?? [])];
+  if (given && entry.answers) {
+    const at = said.findIndex((one) => one.annotator_id === user?.id);
+    const mine = {
+      score_source: "human",
+      annotator_id: user?.id,
+      name: user?.name || "You",
+      ...said[at],
+      ...given,
+    };
+    if (at < 0) said.push(mine);
+    else said[at] = mine;
+  }
+  const reasons = said.filter((one) => one.comment);
   return (
     <Box
+      ref={ref}
+      role="group"
+      aria-label={name}
+      tabIndex={-1}
       data-testid="score-said"
       sx={{
         display: "flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        columnGap: 1.5,
-        rowGap: 0.5,
+        flexDirection: "column",
+        gap: 0.75,
+        flexShrink: 0,
+        outline: "none",
         ...(isPlain
           ? {}
           : {
               px: 2,
-              py: 0.75,
+              py: 1,
               borderBottom: "1px solid",
               borderColor: "divider",
             }),
       }}
     >
-      <Typography sx={{ ...text12, fontWeight: 600 }}>{label.name}</Typography>
-      {entry.text && (
-        <Typography
-          sx={{
-            ...text12,
-            minWidth: 0,
-            flex: "0 1 auto",
-            maxWidth: "72ch",
-            overflowWrap: "anywhere",
-          }}
-        >
-          “{entry.text}”{" "}
-          <Box component="span" sx={{ color: "text.secondary" }}>
-            {entry.who}
+      <Box
+        sx={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          columnGap: 1.5,
+          rowGap: 0.5,
+        }}
+      >
+        <Typography sx={{ ...text12, fontWeight: 600 }}>
+          {label.name}
+        </Typography>
+        {entry.text && (
+          <Typography
+            sx={{
+              ...text12,
+              minWidth: 0,
+              flex: "0 1 auto",
+              maxWidth: "72ch",
+              overflowWrap: "anywhere",
+            }}
+          >
+            “{entry.text}”{" "}
+            <Box component="span" sx={{ color: "text.secondary" }}>
+              {entry.who}
+            </Box>
+          </Typography>
+        )}
+        {entry.said && (
+          <Typography sx={{ ...text12, color: "text.secondary" }}>
+            {entry.said}
+          </Typography>
+        )}
+        {said.length > 0 && (
+          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+            {said.map((one) => (
+              <AnswerChip
+                key={`${one.score_source}-${one.annotator_id ?? ""}`}
+                answer={one}
+                type={label.type}
+                scale={scale}
+              />
+            ))}
           </Box>
-        </Typography>
-      )}
-      {entry.said && (
-        <Typography sx={{ ...text12, color: "text.secondary" }}>
-          {entry.said}
-        </Typography>
-      )}
-      {answers.length > 0 && (
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
-          {answers.map((one) => (
-            <AnswerChip
+        )}
+        {place && (
+          <Typography
+            sx={{
+              ...text12,
+              ml: "auto",
+              color: "text.tertiary",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {place}
+            {left > 0 && `, ${left.toLocaleString()} open`}
+          </Typography>
+        )}
+      </Box>
+      {reasons.length > 0 && (
+        <Box component="ul" sx={{ m: 0, p: 0, listStyle: "none" }}>
+          {reasons.map((one) => (
+            <Typography
+              component="li"
               key={`${one.score_source}-${one.annotator_id ?? ""}`}
-              answer={one}
-              type={label.type}
-              scale={scale}
-            />
+              data-testid="score-reason"
+              sx={{ ...text12, overflowWrap: "anywhere", maxWidth: "84ch" }}
+            >
+              <Box component="span" sx={{ color: "text.secondary" }}>
+                {giverShort(one)},{" "}
+                {answerName(label.type, one, scale).toLowerCase()}:
+              </Box>{" "}
+              “{one.comment}”
+            </Typography>
           ))}
         </Box>
       )}
-      {canAnswer && onePress && sourceId && (
+      {answer && (
         <OwnAnswer
           label={label}
-          stars={scale?.max ?? 5}
-          value={label.type === "star" ? own?.value : own?.values?.[0]}
+          form={form}
+          scale={scale}
+          own={own}
           onAnswer={answer}
-          isSaving={isPending}
+          isBusy={isBusy}
         />
       )}
-      {canAnswer && !onePress && annotate && (
-        <Button size="small" variant="outlined" onClick={annotate}>
-          Add your answer
-        </Button>
-      )}
-      {place && (
-        <Typography
-          sx={{
-            ...text12,
-            ml: "auto",
-            color: "text.tertiary",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {place}
-        </Typography>
-      )}
+      {/* There from the start: only then is a change to it read out. */}
+      <Typography
+        role="status"
+        component="div"
+        sx={{ ...text12, color: "text.secondary", "&:empty": { display: "none" } }}
+      >
+        {last && (
+          <>
+            Saved: {savedText(label.type, last, entry, scale)}
+            {entry.answers && !left && " Nothing is left open."}{" "}
+            <ShowMore onClick={takeBack} disabled={isBusy} isInline>
+              Undo
+            </ShowMore>
+          </>
+        )}
+      </Typography>
     </Box>
   );
 }
 Said.propTypes = {
   label: PropTypes.object.isRequired,
+  form: PropTypes.object,
   scale: PropTypes.object,
   entry: PropTypes.object.isRequired,
   place: PropTypes.string,
   isPlain: PropTypes.bool,
-  canAnswer: PropTypes.bool,
-  onSaved: PropTypes.func,
-  annotate: PropTypes.func,
+  name: PropTypes.string,
+  answers: PropTypes.object.isRequired,
 };
 
 /** J and K for the session drawer; the trace drawer has them itself. */
@@ -228,15 +205,7 @@ function useStepKeys(isOn, onPrev, onNext) {
   useEffect(() => {
     if (!isOn) return undefined;
     const onKeyDown = (event) => {
-      if (
-        event.defaultPrevented ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        event.target.closest?.("input, textarea, [contenteditable=true]")
-      )
-        return;
+      if (isTyping(event)) return;
       const step = { j: onNext, k: onPrev }[event.key.toLowerCase()];
       if (!step) return;
       event.preventDefault();
@@ -248,48 +217,62 @@ function useStepKeys(isOn, onPrev, onNext) {
 }
 
 /**
- * `opened` is { entries, index, annotate }: the list as it was when one of it
- * was pressed, so that it does not reorder under the reader. An entry holds
- * the `item` and what was said of it: `answers`, a `text` with its writer
- * (`who`), or `said` in words.
+ * `opened` is { entries, index, total, annotate }: the list as it was when one
+ * of it was pressed, so that it does not reorder under the reader, and how
+ * many there are where only a part of them is listed (`onMore` reads on). An
+ * entry holds the `item` and what was said of it: `answers`, a `text` with its
+ * writer (`who`), or `said` in words.
  */
 export default function OpenedItem({
   projectId,
   label,
+  form,
   scale,
   opened,
   onMove,
+  onMore,
   onClose,
   onSaved,
 }) {
   const { entries, index } = opened;
+  const total = opened.total ?? entries.length;
   const entry = entries[index];
   const { item } = entry;
   const { canEdit } = useObserveProjectPermissions();
+  const answers = useOwnAnswers({
+    label,
+    projectId,
+    entries,
+    index,
+    canAnswer: canEdit && Boolean(label),
+    onMove,
+    onSaved,
+  });
   const isSession = item.source_type === "trace_session";
   const onPrev = index > 0 ? () => onMove(index - 1) : undefined;
-  const onNext =
-    index < entries.length - 1 ? () => onMove(index + 1) : undefined;
+  let onNext;
+  if (index < entries.length - 1) onNext = () => onMove(index + 1);
+  else if (entries.length < total) onNext = onMore;
   useStepKeys(isSession, onPrev, onNext);
-  const said = ({ annotate } = {}) =>
-    label && (
-      <Said
-        // Another thing, another answer of mine.
-        key={`${item.source_type}-${item.trace_id}-${item.span_id}-${item.session_id}`}
-        label={label}
-        scale={scale}
-        entry={entry}
-        place={
-          entries.length > 1
-            ? `${(index + 1).toLocaleString()} of ${entries.length.toLocaleString()}`
-            : ""
-        }
-        isPlain={isSession}
-        canAnswer={canEdit}
-        onSaved={onSaved}
-        annotate={annotate}
-      />
-    );
+  const place =
+    total > 1
+      ? `${(index + 1).toLocaleString()} of ${total.toLocaleString()}`
+      : "";
+  const name = [label?.name, place].filter(Boolean).join(", ") || undefined;
+  const said = label && (
+    <Said
+      // Another thing, another answer of mine.
+      key={itemKey(item)}
+      label={label}
+      form={form}
+      scale={scale}
+      entry={entry}
+      place={place}
+      isPlain={isSession}
+      name={name}
+      answers={answers}
+    />
+  );
   return (
     <Suspense fallback={null}>
       {isSession ? (
@@ -300,7 +283,8 @@ export default function OpenedItem({
           projectId={projectId}
           onClose={onClose}
           steps={{ onPrev, onNext }}
-          notice={said()}
+          notice={said}
+          ariaLabel={name}
         />
       ) : (
         <TraceDetailDrawer
@@ -319,8 +303,23 @@ export default function OpenedItem({
           hasNext={Boolean(onNext)}
           refreshParentGrid={onSaved}
           notice={said}
-          // Thumbs and stars are given above the trace: no form is needed.
-          initialAnnotate={Boolean(opened.annotate) && !isOnePress(label)}
+          ariaLabel={name}
+          // One is here to judge what was said: that comes first.
+          front={
+            label
+              ? ({ trace, entries: spans, isLoading }) => (
+                  <ReadItem
+                    key={itemKey(item)}
+                    item={item}
+                    trace={trace}
+                    entries={spans}
+                    isLoading={isLoading}
+                  />
+                )
+              : null
+          }
+          // An answer to a known score is given above the trace: no form.
+          initialAnnotate={Boolean(opened.annotate) && !label}
         />
       )}
     </Suspense>
@@ -329,13 +328,16 @@ export default function OpenedItem({
 OpenedItem.propTypes = {
   projectId: PropTypes.string,
   label: PropTypes.object,
+  form: PropTypes.object,
   scale: PropTypes.object,
   opened: PropTypes.shape({
     entries: PropTypes.array.isRequired,
     index: PropTypes.number.isRequired,
+    total: PropTypes.number,
     annotate: PropTypes.bool,
   }).isRequired,
   onMove: PropTypes.func.isRequired,
+  onMore: PropTypes.func,
   onClose: PropTypes.func.isRequired,
   onSaved: PropTypes.func,
 };

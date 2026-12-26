@@ -1,10 +1,12 @@
-import React, { useContext } from "react";
+import React, { useContext, useMemo } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Typography } from "@mui/material";
 import { format } from "date-fns";
 import { Link as RouterLink } from "react-router-dom";
+import { useAuthContext } from "src/auth/hooks";
 import { paths } from "src/routes/paths";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
+import { inOrder, isOpenFor } from "./ownAnswer";
 import { itemHref } from "./scoreLinks";
 import {
   AnswerChip,
@@ -15,11 +17,13 @@ import {
   TEXT_LINK_SX,
 } from "./scoreParts";
 import { Part, ROW_SX, ShowMore, text12, useShown } from "./ScorePart";
-import { agreementText, endUsersText } from "./scoreText";
+import { agreementText, differText, endUsersText } from "./scoreText";
 
 // Whether those who scored the same things say the same: the reviewers among
 // each other, and the reviewers and the end users. Each with what is counted,
 // what it means, and the things on which they differ, to go through one by one.
+// Where the answers are tied another one gives them a majority: those that wait
+// for the reader's come first, and with each answer there are fewer.
 
 const SHOWN_DIFFERENCES = 5;
 
@@ -47,11 +51,19 @@ const WIDE = "@container (min-width: 560px)";
 
 function Differences({ projectId, part, found, label, scale, itemsFrom }) {
   const [all, toggle] = useShown(part);
-  const { differences, differ } = found;
+  const { differences, differ, order } = found;
   if (!differences.length) return null;
   const shown = all ? differences : differences.slice(0, SHOWN_DIFFERENCES);
   return (
     <Box sx={{ containerType: "inline-size", mt: 1 }}>
+      <Typography
+        variant="caption"
+        component="p"
+        data-testid="score-differ"
+        sx={{ color: "text.tertiary", mb: 0.5 }}
+      >
+        {order}
+      </Typography>
       <Box component="ul" sx={{ m: 0, p: 0, listStyle: "none" }}>
         {shown.map((entry, index) => (
           <Box
@@ -114,6 +126,7 @@ function Differences({ projectId, part, found, label, scale, itemsFrom }) {
                     answer={answer}
                     type={label.type}
                     scale={scale}
+                    marksComment
                   />
                 ))}
               </Box>
@@ -142,9 +155,39 @@ Differences.propTypes = {
   itemsFrom: PropTypes.string,
 };
 
+/** "Go through the 14 open", or all of them where none waits for the reader.
+ * The list of very many differences ends before they do. */
+const goThrough = (waiting, { differ, differences }) => {
+  if (waiting)
+    return waiting === differ
+      ? differ === 1
+        ? "Open it"
+        : `Go through the ${differ}`
+      : `Go through the ${waiting} open`;
+  return differ > differences.length
+    ? `Look through the first ${differences.length}`
+    : differ === 1
+      ? "Look at it"
+      : `Look through the ${differ}`;
+};
+
 function Group({ title, fact, detail, hint, found, children, ...list }) {
   const open = useContext(OpenItemContext);
-  const { differences, differ } = found;
+  const { user } = useAuthContext();
+  const differences = useMemo(
+    () => inOrder(found.differences, user?.id),
+    [found.differences, user?.id],
+  );
+  const tied = differences.filter((entry) => !entry.majority);
+  const waiting = tied.filter((entry) => isOpenFor(entry, user?.id)).length;
+  const ordered = {
+    ...found,
+    differences,
+    order: differText(found, {
+      answered: tied.length - waiting,
+      type: list.label.type,
+    }),
+  };
   return (
     <Box role="group" aria-label={title || undefined} sx={{ minWidth: 0 }}>
       {title && (
@@ -187,15 +230,11 @@ function Group({ title, fact, detail, hint, found, children, ...list }) {
             variant="outlined"
             onClick={() => open(differences, 0)}
           >
-            {differ > differences.length
-              ? `Go through the first ${differences.length}`
-              : differ === 1
-                ? "Open it"
-                : `Go through the ${differ}`}
+            {goThrough(waiting, ordered)}
           </Button>
         )}
       </Box>
-      <Differences found={found} {...list} />
+      <Differences found={ordered} {...list} />
     </Box>
   );
 }

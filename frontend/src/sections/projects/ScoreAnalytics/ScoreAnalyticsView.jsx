@@ -464,6 +464,7 @@ function ScoresPage({ observeId }) {
           projectId={observeId}
           // Asked to give one score: that one stands above the trace too.
           label={report?.distribution.label}
+          form={report?.details?.form}
           scale={report?.details?.scale}
           opened={annotated}
           onMove={() => {}}

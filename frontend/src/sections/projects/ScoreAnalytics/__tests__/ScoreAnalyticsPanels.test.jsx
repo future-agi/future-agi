@@ -21,12 +21,17 @@ import {
   thumbsReport,
 } from "./fixtures";
 
-const { trace, session, get, createScore } = vi.hoisted(() => ({
-  trace: vi.fn(),
-  session: vi.fn(),
-  get: vi.fn(),
-  createScore: vi.fn(),
-}));
+const { trace, session, get, createScore, deleteScore, scores } = vi.hoisted(
+  () => ({
+    trace: vi.fn(),
+    session: vi.fn(),
+    get: vi.fn(),
+    createScore: vi.fn(),
+    deleteScore: vi.fn(),
+    // What the server knows of the opened thing, by its id.
+    scores: {},
+  }),
+);
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/auth/hooks", () => ({
@@ -37,6 +42,11 @@ vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
 }));
 vi.mock("src/api/scores/scores", () => ({
   useCreateScore: () => ({ mutate: createScore, isPending: false }),
+  useDeleteScore: () => ({ mutate: deleteScore, isPending: false }),
+  useScoresForSource: (type, id) => ({
+    data: scores[id] ?? [],
+    isLoading: false,
+  }),
 }));
 vi.mock("src/utils/axios", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -46,18 +56,29 @@ vi.mock("src/utils/axios", async (importOriginal) => ({
 vi.mock("src/components/traceDetail/TraceDetailDrawerV2", () => ({
   default: (props) => {
     trace(props);
-    return <div role="dialog">{props.notice({ annotate: vi.fn() })}</div>;
+    return (
+      <div role="dialog" aria-label={props.ariaLabel}>
+        {props.notice}
+      </div>
+    );
   },
 }));
 vi.mock("src/sections/projects/TracesDrawer/TracesDrawer", () => ({
   default: (props) => {
     session(props);
-    return <div role="dialog">{props.notice}</div>;
+    return (
+      <div role="dialog" aria-label={props.ariaLabel}>
+        {props.notice}
+      </div>
+    );
   },
 }));
 
 beforeEach(() => {
-  [trace, session, createScore].forEach((mock) => mock.mockClear());
+  [trace, session, createScore, deleteScore].forEach((mock) =>
+    mock.mockClear(),
+  );
+  Object.keys(scores).forEach((id) => delete scores[id]);
   get.mockReset();
 });
 
@@ -384,6 +405,7 @@ describe("one score", () => {
     },
     at: "2026-11-05T10:00:00Z",
     gap: null,
+    majority: null,
     answers,
   });
   const reviewers = (rest) => ({
@@ -397,16 +419,30 @@ describe("one score", () => {
     typical_gap: null,
     random_gap: null,
     differ: 7,
+    tied: 7,
     differences: [...Array(7).keys()].map((index) => difference(index)),
     ...rest,
   });
+  const mei = { ...said("human", "3", "Mei Lin", "down"), comment: "No date." };
+  const settled = (index) => ({
+    ...difference(index, [asha, ben, mei]),
+    majority: { value: null, values: ["down"], n: 2 },
+  });
+  const myAnswer = () =>
+    within(screen.getByRole("group", { name: "Your answer to Helpful" }));
 
   it("goes through a list beside the page, and keeps the list as it was", async () => {
     one(thumbsReport({ details: { reviewers: reviewers() } }));
     fireEvent.click(screen.getAllByTestId("score-difference")[1]);
     const strip = await screen.findByTestId("score-said");
     expect(strip).toHaveTextContent("HelpfulAsha Thumbs upBen Thumbs down");
-    expect(strip).toHaveTextContent("2 of 7");
+    expect(strip).toHaveTextContent("2 of 7, 7 open");
+    // The keys go on in the drawer, and it says where one is.
+    expect(strip).toHaveFocus();
+    expect(strip).toHaveAccessibleName("Helpful, 2 of 7");
+    expect(
+      screen.getByRole("dialog", { name: "Helpful, 2 of 7" }),
+    ).toBeInTheDocument();
     expect(trace.mock.lastCall[0]).toMatchObject({
       open: true,
       traceId: "trace-1",
@@ -417,35 +453,170 @@ describe("one score", () => {
     act(() => trace.mock.lastCall[0].onNext());
     expect(trace.mock.lastCall[0].traceId).toBe("trace-2");
     expect(screen.getByTestId("score-said")).toHaveTextContent("3 of 7");
+    expect(screen.getByTestId("score-said")).toHaveFocus();
     act(() => trace.mock.lastCall[0].onClose());
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getAllByTestId("score-difference")).toHaveLength(5);
+    const rows = screen.getAllByTestId("score-difference");
+    expect(rows).toHaveLength(5);
+    // Back in the list, at the one that was open last.
+    await waitFor(() => expect(rows[2]).toHaveFocus());
   });
 
-  it("takes the reader's own answer in one press", async () => {
-    const onSaved = vi.fn();
-    one(thumbsReport({ details: { reviewers: reviewers() } }), { onSaved });
-    fireEvent.click(screen.getByRole("button", { name: "Go through the 7" }));
-    await screen.findByTestId("score-said");
-    const answers = within(
-      screen.getByRole("group", { name: "Your answer to Helpful" }),
-    );
-    fireEvent.click(answers.getByRole("button", { name: "Thumbs down" }));
+  const saved = (id) => {
     const [asked, { onSuccess }] = createScore.mock.lastCall;
-    expect(asked).toEqual({
+    act(() => onSuccess({ data: { result: { id } } }));
+    return asked;
+  };
+
+  it("takes an answer in one press and goes on to the next open one", async () => {
+    const onSaved = vi.fn();
+    one(
+      thumbsReport({
+        details: {
+          form: { choices: [], allow_notes: true },
+          reviewers: reviewers({
+            differ: 3,
+            tied: 2,
+            differences: [difference(1), difference(2), settled(3)],
+          }),
+        },
+      }),
+      { onSaved },
+    );
+    expect(screen.getByTestId("score-differ")).toHaveTextContent(
+      "2 of the 3 are tied; on 1 more than half gave the same answer.",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Go through the 2 open" }),
+    );
+    await screen.findByTestId("score-said");
+    fireEvent.change(myAnswer().getByRole("textbox", { name: "Why" }), {
+      target: { value: " It never says when. " },
+    });
+    fireEvent.click(myAnswer().getByRole("button", { name: "Thumbs down" }));
+    expect(saved("score-1")).toEqual({
       sourceType: "trace",
-      sourceId: "trace-0",
+      sourceId: "trace-1",
       labelId: "t",
       value: { value: "down" },
+      notes: "It never says when.",
     });
-    act(() => onSuccess());
-    expect(onSaved).toHaveBeenCalled();
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    const strip = () => screen.getByTestId("score-said");
+    expect(trace.mock.lastCall[0].traceId).toBe("trace-2");
+    expect(strip()).toHaveTextContent("2 of 3, 1 open");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Saved: thumbs down for “Question 1”.",
+    );
+    // The next one starts without the words of the last.
+    expect(myAnswer().getByRole("textbox", { name: "Why" })).toHaveValue("");
+
+    // A key is a press; the last one leaves nothing open.
+    fireEvent.keyDown(document.body, { key: "1" });
+    expect(saved("score-2").value).toEqual({ value: "up" });
+    expect(trace.mock.lastCall[0].traceId).toBe("trace-2");
+    expect(strip()).toHaveTextContent("Saved: thumbs up. Nothing is left open.");
     expect(
-      answers.getByRole("button", { name: "Thumbs down" }),
+      myAnswer().getByRole("button", { name: "Thumbs up" }),
     ).toHaveAttribute("aria-pressed", "true");
-    expect(answers.getByRole("button", { name: "Thumbs up" })).toHaveAttribute(
-      "aria-pressed",
-      "false",
+
+    // Undo takes the last one back, and leads to it.
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    const [taken, { onSuccess }] = deleteScore.mock.lastCall;
+    expect(taken).toMatchObject({ scoreId: "score-2", sourceId: "trace-2" });
+    act(() => onSuccess());
+    expect(strip()).toHaveTextContent("2 of 3, 1 open");
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it("keeps what the reader said before, and brings it back", async () => {
+    scores["trace-1"] = [
+      {
+        id: "old",
+        label_id: "t",
+        annotator: "me",
+        value: { value: "up" },
+        notes: "Friendly.",
+        queue_item: "queue-7",
+        created_at: "2026-11-05T10:00:00Z",
+      },
+      { id: "x", label_id: "s", annotator: "me", value: { rating: 1 } },
+    ];
+    const mine = said("human", "me", "Priya Nair", "up");
+    one(
+      thumbsReport({
+        details: {
+          form: { choices: [], allow_notes: true },
+          reviewers: reviewers({
+            differ: 1,
+            tied: 1,
+            differences: [difference(1, [mine, ben])],
+          }),
+        },
+      }),
+    );
+    // Tied, and the reader is one of the two: nothing here waits for them.
+    expect(screen.getByTestId("score-differ")).toHaveTextContent(
+      "It is tied. You have answered every tied one.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Look at it" }));
+    await screen.findByTestId("score-said");
+    expect(
+      myAnswer().getByRole("button", { name: "Thumbs up" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(myAnswer().getByRole("textbox", { name: "Why" })).toHaveValue(
+      "Friendly.",
+    );
+    fireEvent.click(myAnswer().getByRole("button", { name: "Thumbs down" }));
+    // The comment goes along, in the queue it was given in.
+    expect(saved("old")).toMatchObject({
+      value: { value: "down" },
+      notes: "Friendly.",
+      queueItemId: "queue-7",
+    });
+    expect(screen.getByTestId("score-said")).toHaveTextContent(
+      "Priya Thumbs down",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(deleteScore).not.toHaveBeenCalled();
+    expect(saved("old")).toMatchObject({
+      value: { value: "up" },
+      notes: "Friendly.",
+      queueItemId: "queue-7",
+    });
+  });
+
+  it("does not take a key pressed in a field for an answer", async () => {
+    one(
+      thumbsReport({
+        details: {
+          form: { choices: [], allow_notes: true },
+          reviewers: reviewers(),
+        },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Go through the 7" }));
+    await screen.findByTestId("score-said");
+    const why = myAnswer().getByRole("textbox", { name: "Why" });
+    fireEvent.keyDown(why, { key: "1" });
+    fireEvent.keyDown(document.body, { key: "1", metaKey: true });
+    fireEvent.keyDown(document.body, { key: "3" });
+    expect(createScore).not.toHaveBeenCalled();
+  });
+
+  it("says beside the answers why they were given", async () => {
+    one(
+      thumbsReport({
+        details: { reviewers: reviewers({ differences: [settled(1)] }) },
+      }),
+    );
+    const row = screen.getByTestId("score-difference");
+    expect(
+      within(row).getAllByRole("img", { name: "with a comment" }),
+    ).toHaveLength(1);
+    fireEvent.click(row);
+    expect(await screen.findByTestId("score-reason")).toHaveTextContent(
+      "Mei, thumbs down: “No date.”",
     );
   });
 
@@ -489,6 +660,76 @@ describe("one score", () => {
     expect(session.mock.lastCall[0].rowData.session_id).toBe("session-0");
   });
 
+  // One difference on a session, opened, of a score of another kind.
+  const onSession = async (id, form, scale) => {
+    const item = {
+      source_type: "trace_session",
+      trace_id: null,
+      session_id: "session-1",
+    };
+    const yes = { ...asha, values: ["Yes"] };
+    one(
+      thumbsReport({
+        distribution: { label: label(id) },
+        details: {
+          form,
+          scale,
+          reviewers: reviewers({
+            items: items(0, 0, 40),
+            differ: 1,
+            tied: 1,
+            differences: [
+              difference(1, [yes, { ...ben, values: ["No"] }], item),
+            ],
+          }),
+        },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open it" }));
+    await screen.findByTestId("score-said");
+    return within(
+      screen.getByRole("group", { name: `Your answer to ${label(id).name}` }),
+    );
+  };
+
+  it("answers a category of few choices on a session in one press", async () => {
+    const answers = await onSession("c", { choices: ["Yes", "No", "Not sure"] });
+    fireEvent.click(answers.getByRole("button", { name: "Not sure" }));
+    expect(saved("score-1")).toMatchObject({
+      sourceType: "trace_session",
+      sourceId: "session-1",
+      value: { selected: ["Not sure"] },
+    });
+    // This score takes no comments: none is asked for.
+    expect(answers.queryByRole("textbox")).toBeNull();
+  });
+
+  it("saves several choices together", async () => {
+    const answers = await onSession("c", {
+      choices: ["Too long", "Rude", "Made up"],
+      multi_choice: true,
+    });
+    const save = answers.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    fireEvent.click(answers.getByRole("button", { name: "Made up" }));
+    fireEvent.click(answers.getByRole("button", { name: "Too long" }));
+    expect(createScore).not.toHaveBeenCalled();
+    fireEvent.click(save);
+    expect(saved("score-1").value).toEqual({
+      selected: ["Too long", "Made up"],
+    });
+  });
+
+  it("takes a number on its scale, and words", async () => {
+    const field = await onSession("a", { step: 1 }, { min: 0, max: 10 });
+    const box = field.getByRole("spinbutton");
+    fireEvent.change(box, { target: { value: "11" } });
+    expect(field.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.change(box, { target: { value: "7" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(saved("score-1").value).toEqual({ value: 7 });
+  });
+
   it("sets the reviewers against the end users, with a list of its own", () => {
     const user = said("end_user", null, null, "up");
     const report = thumbsReport({
@@ -499,6 +740,7 @@ describe("one score", () => {
           items: items(70),
           same: 69,
           differ: 1,
+          tied: 1,
           reviewers_mean: null,
           end_users_mean: null,
           opposed: [{ reviewers: ["down"], end_user: ["up"], n: 1 }],
@@ -725,6 +967,28 @@ describe("one score", () => {
       { project_id: "p1", label_id: "t", offset: 0, annotator_id: "asha" },
       { offset: 20 },
     ]);
+  });
+
+  it("steps on from a comment through all there are", async () => {
+    one(
+      thumbsReport({
+        details: { written: comments(0, 20), written_total: 43 },
+      }),
+    );
+    fireEvent.click(screen.getAllByTestId("score-written")[4]);
+    expect(await screen.findByTestId("score-said")).toHaveTextContent(
+      "“Comment 4”",
+    );
+    expect(screen.getByTestId("score-said")).toHaveTextContent("5 of 43");
+    // The list shows five; the next ones are read on the way.
+    answersWith(43, comments(4, 24));
+    act(() => trace.mock.lastCall[0].onNext());
+    await waitFor(() =>
+      expect(screen.getByTestId("score-said")).toHaveTextContent("6 of 43"),
+    );
+    expect(get.mock.lastCall[1].params).toMatchObject({ offset: 5, limit: 20 });
+    // One came in meanwhile: the last one listed is not shown again.
+    expect(screen.getByTestId("score-said")).toHaveTextContent("“Comment 5”");
   });
 
   it("finds the comments that contain a word", async () => {

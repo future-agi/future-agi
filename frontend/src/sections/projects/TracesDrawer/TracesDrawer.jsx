@@ -57,6 +57,7 @@ const TracesDrawer = ({
   topic,
   steps = null,
   notice = null,
+  ariaLabel,
 }) => {
   const theme = useTheme();
   const { projectId, observeId } = useParams();
@@ -278,6 +279,7 @@ const TracesDrawer = ({
         flexShrink: 0,
       }}
       PaperProps={{
+        ...(ariaLabel && { "aria-label": ariaLabel }),
         sx: {
           width: "97.5vw",
           padding: 2,
@@ -601,6 +603,8 @@ TracesDrawer.propTypes = {
   steps: PropTypes.shape({ onPrev: PropTypes.func, onNext: PropTypes.func }),
   // Why this session is open, under the header.
   notice: PropTypes.node,
+  // What a screen reader calls the drawer.
+  ariaLabel: PropTypes.string,
 };
 
 export default TracesDrawer;

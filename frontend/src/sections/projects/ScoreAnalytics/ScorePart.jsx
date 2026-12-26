@@ -58,14 +58,20 @@ Part.propTypes = {
   sx: PropTypes.object,
 };
 
-export function ShowMore({ open, onClick, children, disabled }) {
+export function ShowMore({ open, onClick, children, disabled, isInline }) {
   return (
     <Button
       size="small"
       onClick={onClick}
       disabled={disabled}
       aria-expanded={open}
-      sx={{ mt: 0.5, ml: -0.75, px: 0.75, color: "text.link" }}
+      sx={{
+        px: 0.75,
+        color: "text.link",
+        ...(isInline
+          ? { minWidth: 0, minHeight: 0, py: 0 }
+          : { mt: 0.5, ml: -0.75 }),
+      }}
     >
       {children}
     </Button>
@@ -76,6 +82,7 @@ ShowMore.propTypes = {
   onClick: PropTypes.func,
   children: PropTypes.node,
   disabled: PropTypes.bool,
+  isInline: PropTypes.bool,
 };
 
 /** A range of more answers than are read at once: from when on they count. */

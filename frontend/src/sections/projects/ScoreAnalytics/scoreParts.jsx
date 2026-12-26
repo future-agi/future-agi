@@ -14,7 +14,8 @@ import CustomTooltip from "src/components/tooltip";
 import { dsRadius } from "src/theme/ds-tokens";
 import { barHeights, isHeadlineBar, spreadNames } from "./scoreBars";
 import { markColor, quietMarkColor } from "./scoreColors";
-import { GIVER_NAMES, answerName } from "./scoreText";
+import { answerName, giverShort } from "./scoreText";
+import { itemKey } from "./ownAnswer";
 
 // Small pieces the Annotation scores page is made of.
 
@@ -118,11 +119,12 @@ export const OpenItemContext = createContext(null);
 
 /**
  * A link to one listed trace, span or session. A plain click opens it here,
- * with the rest of `entries` to step through; any other way of opening a link
- * goes to its page (`href`).
+ * with the rest of `entries` to step through (and what is not listed yet:
+ * `more`, { total, read }); any other way of opening a link goes to its page
+ * (`href`).
  */
 export const ItemLink = forwardRef(function ItemLink(
-  { entries, index, href, children, sx, ...other },
+  { entries, index, more, href, children, sx, ...other },
   ref,
 ) {
   const open = useContext(OpenItemContext);
@@ -131,6 +133,7 @@ export const ItemLink = forwardRef(function ItemLink(
       ref={ref}
       component={RouterLink}
       to={href ?? ""}
+      data-item={itemKey(entries[index].item)}
       onClick={(event) => {
         if (
           !open ||
@@ -143,7 +146,7 @@ export const ItemLink = forwardRef(function ItemLink(
         )
           return;
         event.preventDefault();
-        open(entries, index);
+        open(entries, index, more);
       }}
       sx={sx}
       {...other}
@@ -155,6 +158,7 @@ export const ItemLink = forwardRef(function ItemLink(
 ItemLink.propTypes = {
   entries: PropTypes.array.isRequired,
   index: PropTypes.number.isRequired,
+  more: PropTypes.object,
   href: PropTypes.string,
   children: PropTypes.node,
   sx: PropTypes.object,
@@ -232,15 +236,14 @@ OpensItems.propTypes = {
   children: PropTypes.node,
 };
 
-/** Who said what of one thing: "Asha Thumbs up". */
-export function AnswerChip({ answer, type, scale }) {
-  const who =
-    answer.score_source === "human"
-      ? (answer.name || "Someone").split(" ")[0]
-      : GIVER_NAMES[answer.score_source] ?? answer.score_source;
+/** Who said what of one thing: "Asha Thumbs up", marked where they said why
+ * (`marksComment`, where the words themselves are not beside it). */
+export function AnswerChip({ answer, type, scale, marksComment = false }) {
+  const isMarked = marksComment && Boolean(answer.comment);
   return (
     <Box
       component="span"
+      title={isMarked ? `“${answer.comment}”` : undefined}
       sx={{
         fontSize: 12,
         lineHeight: "18px",
@@ -256,10 +259,20 @@ export function AnswerChip({ answer, type, scale }) {
         }),
       }}
     >
-      {who}{" "}
+      {giverShort(answer)}{" "}
       <Box component="span" sx={{ color: "text.primary", fontWeight: 600 }}>
         {answerName(type, answer, scale)}
       </Box>
+      {isMarked && (
+        <Box
+          component="span"
+          role="img"
+          aria-label="with a comment"
+          sx={{ display: "inline-flex", verticalAlign: "-2px", ml: 0.5 }}
+        >
+          <Iconify icon="solar:chat-line-linear" width={12} />
+        </Box>
+      )}
     </Box>
   );
 }
@@ -267,6 +280,7 @@ AnswerChip.propTypes = {
   answer: PropTypes.object.isRequired,
   type: PropTypes.string.isRequired,
   scale: PropTypes.object,
+  marksComment: PropTypes.bool,
 };
 
 /** "271 traces, 9 spans and 4 sessions", each a link to its list. */

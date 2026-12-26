@@ -8,6 +8,7 @@ import CompareScores from "./CompareScores";
 import OpenedItem from "./OpenedItem";
 import ScoreTrend from "./ScoreTrend";
 import Written from "./Written";
+import { itemKey } from "./ownAnswer";
 import { MIN_TREND_SLOTS, scoreBars, trendSlots } from "./scoreBars";
 import { markColor, quietMarkColor } from "./scoreColors";
 import { barAnswer, openLinks } from "./scoreLinks";
@@ -425,10 +426,36 @@ export default function OneScore({
   // The list as it is now stays the list to go through: an answer given on
   // the way reorders the page, not the way.
   const [opened, setOpened] = useState(null);
-  const open = useCallback(
-    (entries, index) => setOpened({ entries, index }),
-    [],
-  );
+  const open = useCallback((entries, index, more) => {
+    const opener = document.activeElement;
+    setOpened({ entries, index, opener, total: more?.total, read: more?.read });
+  }, []);
+  const readOn = async () => {
+    const { entries, read } = opened;
+    const page = await read(entries.length).catch(() => []);
+    // One written meanwhile moved the rest down: none is listed twice.
+    const listed = new Set(entries.map((entry) => entry.key));
+    const found = page.filter((entry) => !listed.has(entry.key));
+    setOpened((last) =>
+      last?.entries === entries && found.length
+        ? { ...last, entries: [...entries, ...found], index: entries.length }
+        : last,
+    );
+  };
+  // The keys go on in the list, at what was open last; where that one is not
+  // listed, at what had opened it.
+  const close = () => {
+    const { entries, index, opener } = opened;
+    setOpened(null);
+    const key = itemKey(entries[index].item);
+    requestAnimationFrame(() => {
+      const list = opener?.closest?.("section");
+      const rows = [...(list?.querySelectorAll("[data-item]") ?? [])];
+      const row = rows.find((one) => one.dataset.item === key);
+      const back = row ?? opener;
+      if (back?.isConnected) back.focus({ preventScroll: !row });
+    });
+  };
   const trend = trendSlots(report.trend, {
     step: report.trend_step,
     window,
@@ -570,10 +597,12 @@ export default function OneScore({
         <OpenedItem
           projectId={projectId}
           label={label}
+          form={details.form}
           scale={scale}
           opened={opened}
-          onMove={(index) => setOpened((last) => ({ ...last, index }))}
-          onClose={() => setOpened(null)}
+          onMove={(index) => setOpened((last) => last && { ...last, index })}
+          onMore={readOn}
+          onClose={close}
           onSaved={onSaved}
         />
       )}
