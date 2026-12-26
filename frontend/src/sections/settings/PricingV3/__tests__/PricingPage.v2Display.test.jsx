@@ -24,6 +24,7 @@ vi.mock("src/utils/axios", () => ({
     put: (...args) => mockPut(...args),
   },
   endpoints: {
+    auth: { ssoProviders: "/saml2_auth/idp-uploads/" },
     settings: {
       v2: {
         plansAndAddons: "/usage/v2/plans-and-addons/",
@@ -302,8 +303,13 @@ function renderWithQuery(ui) {
   return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 
-async function renderPage(reply) {
-  mockGet.mockResolvedValue(reply);
+async function renderPage(reply, { isSignOnInUse = false } = {}) {
+  const providers = isSignOnInUse ? [{ is_enabled: true }] : [];
+  mockGet.mockImplementation(async (url) =>
+    url === "/saml2_auth/idp-uploads/"
+      ? { data: { result: { results: providers } } }
+      : reply,
+  );
   const { default: PricingPage } = await import("../PricingPage");
   renderWithQuery(<PricingPage />);
   await screen.findByText("Choose your tier");
@@ -665,6 +671,48 @@ describe("PricingPage with the Pricing V2 reply", () => {
       screen.queryByText(/at the end of your billing period/i),
     ).not.toBeInTheDocument();
   });
+
+  it.each([
+    ["ends for this organization", [], true],
+    ["stays, because it was there before", ["saml_sso"], false],
+  ])(
+    "says in the window for Team that single sign-on %s",
+    async (_name, staying, isNamed) => {
+      mockPost.mockResolvedValue({
+        data: {
+          result: {
+            target_plan_display_name: "Team",
+            estimated_charge_today_usd: 0,
+            recurring_usd: 7,
+            billing_interval: "monthly",
+            removed_addons: [
+              {
+                addon: "security_pack",
+                display_name: "Security Pack",
+                effective_date: "2026-12-26",
+              },
+            ],
+          },
+        },
+      });
+      const reply = v2Reply({ plan: "business", securityPack: true });
+      reply.data.result.security_pack_rights_that_stay = staying;
+      await renderPage(reply, { isSignOnInUse: true });
+      fireEvent.click(screen.getByRole("button", { name: "Switch to Team" }));
+
+      await screen.findByTestId("upgrade-removed-addons");
+      if (isNamed) {
+        expect(
+          await screen.findByTestId("single-sign-on-ends"),
+        ).toHaveTextContent("until January 8, 2027 (UTC)");
+      } else {
+        await waitFor(() => expect(mockPost).toHaveBeenCalled());
+        expect(
+          screen.queryByTestId("single-sign-on-ends"),
+        ).not.toBeInTheDocument();
+      }
+    },
+  );
 
   it("falls back to the full Security Pack list when the reply omits included_features", async () => {
     const reply = v2Reply({ plan: "business", securityPack: true });
