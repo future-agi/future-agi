@@ -4114,16 +4114,22 @@ Proof: `TestAResultAnswersTheCallWithItsID`,
 - Every event of an answer now has a part. The last one has the `finishReason`, the
   usage and the calls together, with an empty text when there is nothing else, as
   Google sends it. An answer that was blocked has no content, as at Google.
-- This needs `google-genai` 1.58.0 or newer for Python. Version 1.55.0 and older take an
-  empty text for no part: they still drop a turn of text, and after a turn with a call
-  their next requests are refused, because the answer to the call is dropped with the
-  turn after it. For TypeScript, `@google/genai` 1.5.0 keeps every turn but an empty
-  answer, and 3.12.0 keeps that one too.
+- This needs `google-genai` 1.58.0 or newer for Python and `google.golang.org/genai`
+  1.76.0 or newer for Go. Python up to 1.55.0 and Go up to 1.75.0 take an empty text for no
+  part: they still drop a turn of text, and they keep a call but drop its result. For
+  TypeScript, `@google/genai` 1.5.0 will do. It drops an empty answer, as Go does up to
+  1.85.0, and 3.12.0 keeps that one too.
+- A call in the history that has no result gets `(no result)`, and `(empty answer)` for the
+  answer to it, in what the provider gets. Without them the providers refuse such a chat
+  for good.
 - The SDK sends each event of an earlier answer back as a content of its own. The
-  provider gets them as one message. An answer that was empty is `(empty answer)` in the
-  history that the provider gets, because some providers refuse two messages of the user
-  in a row.
-- The usage comes with the end of the answer only.
+  provider gets them as one message. So two messages of the model that follow each other
+  in a history that a program writes itself are one message too, without a space between.
+- An answer that was empty, or only spaces and line breaks, is `(empty answer)` in the
+  history that the provider gets. With a call beside it, its text is left out. Some
+  providers refuse a blank text, and others two messages of the user in a row.
+- Text goes out at once, also from a server that writes a finish reason on every chunk.
+  Such a server's calls come whole. The usage comes with the end of the answer only.
 - While the pieces of a long call arrive, or the thoughts of a model that sends them in
   OpenAI's form, an event with an empty text goes out every ten seconds, so that no proxy
   on the way ends the connection. While a provider sends nothing, or thinks in the form
@@ -4135,7 +4141,8 @@ Proof: `TestStreamEventsFromCanonical_EveryEventHasAPart`,
 
 **Who notices:** programs on a Gemini SDK that stream answers of other providers'
 models. Code that counts events gets fewer. **What to do:** update `google-genai` for
-Python if it is older than 1.58.0.
+Python if it is older than 1.58.0, and `google.golang.org/genai` for Go if it is older than
+1.76.0.
 
 ### Provider failures name their cause class
 

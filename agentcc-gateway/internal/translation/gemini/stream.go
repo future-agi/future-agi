@@ -124,8 +124,9 @@ type toolCallAccum struct {
 // as Google's have: the chat of the google-genai SDK drops the whole turn from its
 // history, the user's question with it, when one event has none. So what brings no
 // part (a role, a fragment of a call) waits for the next event, and the end of the answer
-// is one event with its finishReason and the usage. No event before it has the usage: a
-// client can count it once more for each event that comes after without one.
+// is one event with its finishReason, the calls and the usage. No event before it has the
+// usage: a client can count it once more for each event that comes after without one. A
+// text never waits: some servers write a finish_reason on every chunk.
 type streamAccumulator struct {
 	toolArgs map[int]*toolCallAccum
 	usage    *models.Usage    // of the stream so far
@@ -156,19 +157,16 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([]byte, error
 		if sc.FinishReason != nil && *sc.FinishReason == "" {
 			a.blank = true // no end: the server only names the field
 		} else if sc.FinishReason != nil {
-			parts = append(parts, a.calls()...)
 			if a.last == nil {
 				a.last = &geminiCandidate{Content: geminiContent{Role: "model"}}
 			}
 			a.last.FinishReason = mapFinishReasonToGemini(*sc.FinishReason)
 		}
 	}
-	if a.last != nil && !a.ended {
-		a.last.Content.Parts = append(a.last.Content.Parts, parts...)
-		if chunk.Usage == nil {
-			return nil, nil
-		}
-		return a.finish()
+	// A usage that comes with a piece of a call is not the end: some servers write it, and
+	// a finish_reason, on every chunk.
+	if a.last != nil && !a.ended && chunk.Usage != nil && (len(a.toolArgs) == 0 || len(chunk.Choices) == 0) {
+		return a.finish(parts)
 	}
 	if len(parts) == 0 {
 		if time.Since(a.sentAt) < longestQuiet {
@@ -211,11 +209,12 @@ func (a *streamAccumulator) calls() []geminiPart {
 	return parts
 }
 
-// finish sends the end of the answer. One that ended by itself has a part, an empty
-// text when there is nothing else, as Google sends it. A blocked one has none, there
-// too.
-func (a *streamAccumulator) finish() ([]byte, error) {
+// finish sends the end of the answer, with text, the parts of its last chunk, and the
+// calls. One that ended by itself has a part, an empty text when there is nothing else, as
+// Google sends it. A blocked one has none, there too.
+func (a *streamAccumulator) finish(text []geminiPart) ([]byte, error) {
 	a.ended = true
+	a.last.Content.Parts = append(text, a.calls()...)
 	if reason := a.last.FinishReason; len(a.last.Content.Parts) == 0 && (reason == "STOP" || reason == "MAX_TOKENS") {
 		a.last.Content.Parts = []geminiPart{{}}
 	}
@@ -225,18 +224,20 @@ func (a *streamAccumulator) finish() ([]byte, error) {
 // end returns what is left when the stream has ended: the end of the answer, calls that
 // got no finish_reason or an empty one, or a late usage.
 func (a *streamAccumulator) end() []byte {
-	if a.last == nil {
-		if parts := a.calls(); len(parts) > 0 || a.blank {
-			a.last = &geminiCandidate{Content: geminiContent{Role: "model", Parts: parts}, FinishReason: "STOP"}
-		}
+	if a.last == nil && (len(a.toolArgs) > 0 || a.blank) {
+		a.last = &geminiCandidate{Content: geminiContent{Role: "model"}, FinishReason: "STOP"}
 	}
 	var ev []byte
 	var err error
 	switch {
 	case a.last != nil && !a.ended:
-		ev, err = a.finish()
-	case a.unsent && a.ended:
-		ev, err = a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: []geminiPart{{}}}}, true)
+		ev, err = a.finish(nil)
+	case a.ended && (a.unsent || len(a.toolArgs) > 0):
+		parts := a.calls()
+		if len(parts) == 0 {
+			parts = []geminiPart{{}}
+		}
+		ev, err = a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: parts}}, true)
 	case a.unsent:
 		ev, err = a.event(nil, true)
 	}

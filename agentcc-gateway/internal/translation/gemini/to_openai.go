@@ -109,9 +109,14 @@ func inspectionRequest(body []byte) (*models.ChatCompletionRequest, []string, er
 // two messages of the user would follow each other, and some providers refuse that.
 const emptyAnswer = "(empty answer)"
 
+// noResult stands in a history for the result of a call that has none (answerOpenCalls).
+const noResult = "(no result)"
+
 // joinAnswers makes one content of the model's contents that follow each other: a chat of
 // Google's SDKs keeps each event of a stream as a content of its own. Some providers
-// want the turns to alternate, and others count tokens for each message.
+// want the turns to alternate, and others count tokens for each message. An answer whose
+// whole text is blank has no text then: Anthropic and Bedrock refuse a blank one, now and
+// in every later request of the chat.
 func joinAnswers(contents []geminiContent) []geminiContent {
 	joined := make([]geminiContent, 0, len(contents))
 	for i, content := range contents {
@@ -123,12 +128,60 @@ func joinAnswers(contents []geminiContent) []geminiContent {
 		joined = append(joined, content)
 	}
 	for i, content := range joined {
-		if content.Role == "model" && len(content.Parts) > 0 && i+1 < len(joined) &&
-			!slices.ContainsFunc(content.Parts, func(part geminiPart) bool { return part != geminiPart{} }) {
-			joined[i].Parts = []geminiPart{{Text: emptyAnswer}}
+		if content.Role != "model" || len(content.Parts) == 0 || i+1 == len(joined) || strings.TrimSpace(flattenPartsText(content.Parts)) != "" {
+			continue
 		}
+		var rest []geminiPart
+		for _, part := range content.Parts {
+			if part.Text = ""; part != (geminiPart{}) {
+				rest = append(rest, part)
+			}
+		}
+		if len(rest) == 0 {
+			rest = []geminiPart{{Text: emptyAnswer}}
+		}
+		joined[i].Parts = rest
 	}
 	return joined
+}
+
+// answerOpenCalls gives each call that has no result in the history a short one, right
+// behind its answer. Older SDKs of Google keep a call and drop its result, when the answer
+// to the result ended in an event with an empty text. The providers refuse a call without
+// a result, now and in every later request of the chat. A call at the end stays open.
+func answerOpenCalls(messages []models.Message) []models.Message {
+	answered := map[string]bool{}
+	for _, m := range messages {
+		if m.Role == "tool" {
+			answered[m.ToolCallID] = true
+		}
+	}
+	quoted := func(text string) json.RawMessage { raw, _ := json.Marshal(text); return raw }
+	out := make([]models.Message, 0, len(messages))
+	for i := 0; i < len(messages); {
+		calls := messages[i].ToolCalls
+		out = append(out, messages[i])
+		i++
+		results := i
+		for ; len(calls) > 0 && i < len(messages) && messages[i].Role == "tool"; i++ {
+			out = append(out, messages[i])
+		}
+		if i == results && i == len(messages) {
+			break
+		}
+		given := len(out)
+		for _, call := range calls {
+			if !answered[call.ID] {
+				out = append(out, models.Message{Role: "tool", ToolCallID: call.ID, Name: call.Function.Name, Content: quoted(noResult)})
+			}
+		}
+		if len(out) > given && i == results && messages[i].Role == "user" {
+			// The answer to the result is lost too. Some providers have the result in a
+			// message of the user, and want the turns to alternate.
+			out = append(out, models.Message{Role: "assistant", Content: quoted(emptyAnswer)})
+		}
+	}
+	return out
 }
 
 func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatCompletionRequest, []string, error) {
@@ -195,6 +248,9 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 		msgs, partDrops := translateContent(content, "", nativeInspect, ids)
 		drops = append(drops, partDrops...)
 		out.Messages = append(out.Messages, msgs...)
+	}
+	if !nativeInspect {
+		out.Messages = answerOpenCalls(out.Messages)
 	}
 
 	// ── 4. generationConfig ──────────────────────────────────────────────────

@@ -194,10 +194,14 @@ func TestStreamEventsFromCanonical_FinishReasonLength(t *testing.T) {
 		},
 	}
 	events := drainStream(t, chunks)
-	if len(events) != 1 {
-		t.Fatalf("expected 1 event, got %d", len(events))
+	// The text goes out at once, and the end when the stream has ended.
+	if len(events) != 2 {
+		t.Fatalf("expected 2 events, got %d", len(events))
 	}
-	m := parseGeminiSSE(t, events[0])
+	if first := getCandidates(t, parseGeminiSSE(t, events[0])); getText(t, first[0]) != "truncated" || getFinishReason(first[0]) != "" {
+		t.Errorf("first event: %s", events[0])
+	}
+	m := parseGeminiSSE(t, events[1])
 	cands := getCandidates(t, m)
 	if len(cands) == 0 {
 		t.Fatal("no candidates")
@@ -240,16 +244,17 @@ func TestStreamEventsFromCanonical_UsageOnlyChunk(t *testing.T) {
 // bring, and the last one has the finishReason and the usage.
 func TestStreamEventsFromCanonical_EveryEventHasAPart(t *testing.T) {
 	stop, length, called, blocked := "stop", "length", "tool_calls", "content_filter"
+	// with gives a chunk a finish_reason, as some servers write one on each.
+	with := func(c models.StreamChunk, reason string) models.StreamChunk {
+		c.Choices[0].FinishReason = &reason
+		return c
+	}
 	twelve, four := 12, 4
 	role := models.StreamChunk{Choices: []models.StreamChoice{{Delta: models.Delta{Role: "assistant", Content: strPtr("")}}}}
 	text := func(s string) models.StreamChunk {
 		return models.StreamChunk{Choices: []models.StreamChoice{{Delta: models.Delta{Content: &s}}}}
 	}
-	blank := func(s string) models.StreamChunk {
-		c, none := text(s), ""
-		c.Choices[0].FinishReason = &none
-		return c
-	}
+	blank := func(s string) models.StreamChunk { return with(text(s), "") }
 	call := func(name, args string) models.StreamChunk {
 		return models.StreamChunk{Choices: []models.StreamChoice{{Delta: models.Delta{ToolCalls: []models.ToolCallDelta{{ID: "c", Function: &models.FunctionCallDelta{Name: name, Arguments: args}}}}}}}
 	}
@@ -258,6 +263,7 @@ func TestStreamEventsFromCanonical_EveryEventHasAPart(t *testing.T) {
 	}
 	used := func(in, out int) *models.Usage { return models.NewUsage(&in, &out) }
 	usage := func(in, out int) models.StreamChunk { return models.StreamChunk{Usage: used(in, out)} }
+	counted := func(c models.StreamChunk) models.StreamChunk { c.Usage = used(12, 4); return c }
 	cached := models.NewUsage(&twelve, nil)
 	cached.PromptTokensDetails = models.CachedTokensDetails(8)
 	const counts = `"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":4,"totalTokenCount":16}`
@@ -281,6 +287,18 @@ func TestStreamEventsFromCanonical_EveryEventHasAPart(t *testing.T) {
 			[]string{event(`{"text":"a"}`, `}]`), event(`{"text":"b"}`, `}]`), event(`{"text":""}`, `,"finishReason":"STOP"}],`+counts)}},
 		{"an empty finish_reason and never another", []models.StreamChunk{blank("a"), usage(12, 4)},
 			[]string{event(`{"text":"a"}`, `}]`), event(`{"text":""}`, `,"finishReason":"STOP"}],`+counts)}},
+		{"a finish_reason on each chunk", []models.StreamChunk{with(role, stop), with(text("a"), stop), with(text("b"), stop), usage(12, 4)},
+			[]string{event(`{"text":"a"}`, `}]`), event(`{"text":"b"}`, `}]`), event(`{"text":""}`, `,"finishReason":"STOP"}],`+counts)}},
+		{"a finish_reason on each piece of a call", []models.StreamChunk{with(text("a"), stop), with(call("look", ""), stop), with(call("", `{"n":`), stop), with(call("", `1}`), called), usage(12, 4)},
+			[]string{event(`{"text":"a"}`, `}]`), event(`{"functionCall":{"id":"c","name":"look","args":{"n":1}}}`, `,"finishReason":"STOP"}],`+counts)}},
+		{"a finish_reason and a usage on each piece of a call", []models.StreamChunk{counted(with(call("look", ""), stop)), counted(with(call("", `{"n":`), stop)), counted(with(call("", `1}`), called))},
+			[]string{event(`{"functionCall":{"id":"c","name":"look","args":{"n":1}}}`, `,"finishReason":"STOP"}],`+counts)}},
+		{"a call does not wait after a usage of its own", []models.StreamChunk{call("look", `{}`), end(&called), usage(12, 4), usage(12, 4)},
+			[]string{event(`{"functionCall":{"id":"c","name":"look","args":{}}}`, `,"finishReason":"STOP"}],`+counts), event(`{"text":""}`, `}],`+counts)}},
+		{"a call after a text that had both", []models.StreamChunk{counted(with(text("a"), stop)), with(call("look", `{"n":`), stop), with(call("", `1}`), called)},
+			[]string{event(`{"text":"a"}`, `,"finishReason":"STOP"}],`+counts), event(`{"functionCall":{"id":"c","name":"look","args":{"n":1}}}`, `}]`)}},
+		{"a text after the end", []models.StreamChunk{text("a"), end(&length), text("b"), usage(12, 4)},
+			[]string{event(`{"text":"a"}`, `}]`), event(`{"text":"b"}`, `}]`), event(`{"text":""}`, `,"finishReason":"MAX_TOKENS"}],`+counts)}},
 		{"no finish_reason at all, as before", []models.StreamChunk{text("a")}, []string{event(`{"text":"a"}`, `}]`)}},
 		{"a usage in two halves", []models.StreamChunk{text("a"), {Usage: models.NewUsage(&twelve, nil)}, end(&stop), {Usage: models.NewUsage(nil, &four)}},
 			[]string{event(`{"text":"a"}`, `}]`), event(`{"text":""}`, `,"finishReason":"STOP"}],`+counts)}},
