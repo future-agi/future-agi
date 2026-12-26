@@ -125,7 +125,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve timeout and context.
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, rc.IsStream || namesAnswerSchema(body))
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, rc.IsStream)
 	defer cancel()
 
 	// Resolve org config.
