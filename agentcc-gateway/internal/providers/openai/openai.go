@@ -1626,6 +1626,9 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	e := models.ErrUpstreamProvider(status, fallbackMsg)
 	// This fallback read a real HTTP error, not a synthetic gateway failure.
 	e.ProviderStatus = status
+	if common.IsRefusedRequest(status, body) {
+		e.Status, e.Type = status, models.ErrTypeInvalidRequest
+	}
 	e.RecordRemovedSecrets(string(body), secrets...)
 	return e
 }
