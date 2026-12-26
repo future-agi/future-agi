@@ -441,6 +441,7 @@ class InsightConfigItemSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField()
     latest_run = InsightRunSummarySerializer(allow_null=True)
     runs = InsightRunSummarySerializer(many=True, required=False)
+    run_count = serializers.IntegerField(required=False)
 
 
 class InsightConfigListResultSerializer(serializers.Serializer):
@@ -484,6 +485,8 @@ class InsightRunDetailSerializer(serializers.Serializer):
     finished_at = serializers.DateTimeField(allow_null=True)
     previous_run_id = serializers.UUIDField(allow_null=True)
     next_run_id = serializers.UUIDField(allow_null=True)
+    run_number = serializers.IntegerField()
+    run_count = serializers.IntegerField()
 
 
 class InsightRunResponseSerializer(serializers.Serializer):
@@ -804,20 +807,23 @@ def _config_list(project, configs=None) -> list[dict]:
     return items
 
 
+def _report_runs(config):
+    return config.runs.filter(
+        project_id=config.project_id,
+        organization_id=config.organization_id,
+        deleted=False,
+    )
+
+
 def _config_item(config, *, with_runs=False, runs=None, runs_of=None) -> dict:
     """A saved report as the list shows it. ``runs_of``: the reports that may
     be shown for it (a simulation run leaves out those that read a deleted
     call); Observe shows all of the config's."""
+    run_count = None
     if runs is None:
-        base = (
-            config.runs.filter(
-                project_id=config.project_id,
-                organization_id=config.organization_id,
-                deleted=False,
-            )
-            if runs_of is None
-            else runs_of
-        )
+        base = _report_runs(config) if runs_of is None else runs_of
+        if with_runs:
+            run_count = base.count()
         history = base.order_by("-created_at", "-pk")
         # Slicing after the unit join aggregates the entire history first.
         limit = REPORT_HISTORY_LIMIT if with_runs else 1
@@ -842,6 +848,8 @@ def _config_item(config, *, with_runs=False, runs=None, runs_of=None) -> dict:
     }
     if with_runs:
         item["runs"] = summaries
+        if run_count is not None:
+            item["run_count"] = run_count
     return item
 
 
@@ -1952,19 +1960,21 @@ class InsightRunDetailView(InsightsLicenseRequired, APIView):
         run = observe_report(request, run_id, related=("config",))
         if run is None:
             return self._gm.not_found("Report run not found")
-        siblings = InsightRun.objects.filter(config_id=run.config_id, deleted=False)
+        siblings = _report_runs(run.config)
         return self._gm.success_response(report_detail(run, siblings))
 
 
 def report_detail(run, siblings) -> dict:
     """A report as its page reads it. ``siblings``: the reports of its config
     that may be shown, for the links to the one before and the one after."""
-    previous = (
-        siblings.filter(created_at__lt=run.created_at).order_by("-created_at").first()
+    earlier = siblings.filter(
+        Q(created_at__lt=run.created_at) | Q(created_at=run.created_at, pk__lt=run.pk)
     )
-    following = (
-        siblings.filter(created_at__gt=run.created_at).order_by("created_at").first()
+    later = siblings.filter(
+        Q(created_at__gt=run.created_at) | Q(created_at=run.created_at, pk__gt=run.pk)
     )
+    previous = earlier.order_by("-created_at", "-pk").first()
+    following = later.order_by("created_at", "pk").first()
     return {
         "id": run.id,
         "config_id": run.config_id,
@@ -1996,6 +2006,8 @@ def report_detail(run, siblings) -> dict:
         "finished_at": run.finished_at,
         "previous_run_id": previous.id if previous else None,
         "next_run_id": following.id if following else None,
+        "run_number": earlier.count() + 1,
+        "run_count": siblings.count(),
     }
 
 

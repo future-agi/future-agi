@@ -1610,6 +1610,7 @@ describe("InsightsView", () => {
             ...configDetail,
             latest_run: empty,
             runs: [empty, latest, older],
+            run_count: 3,
           });
         if (url === `/tracer/insights/runs/${EMPTY_ID}/`)
           return ok({
@@ -1619,6 +1620,10 @@ describe("InsightsView", () => {
             taxonomy_mode: "classify",
             created_at: empty.created_at,
             finished_at: empty.finished_at,
+            previous_run_id: latest.id,
+            next_run_id: null,
+            run_number: 3,
+            run_count: 3,
             result: { ...runFixture.result.result, categories: [] },
           });
         return base(url, options);

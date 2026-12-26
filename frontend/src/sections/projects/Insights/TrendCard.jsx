@@ -1,7 +1,14 @@
 import Section from "src/components/section";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Skeleton,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
@@ -472,12 +479,9 @@ TrendLegend.propTypes = {
   expandRest: PropTypes.bool,
 };
 
-function RunPager({ runs, runId, onSelectRun }) {
-  const index = runs.findIndex((run) => run.id === runId);
-  if (index < 0) return null;
-  const older = runs[index + 1];
-  const newer = runs[index - 1];
-  const current = runs[index];
+function RunPager({ run, onSelectRun }) {
+  const olderId = run?.previous_run_id ?? null;
+  const newerId = run?.next_run_id ?? null;
   return (
     <Stack
       direction="row"
@@ -489,28 +493,32 @@ function RunPager({ runs, runId, onSelectRun }) {
       <Button
         size="small"
         color="inherit"
-        disabled={!older}
-        onClick={() => onSelectRun(older.id)}
+        disabled={!olderId}
+        onClick={() => olderId && onSelectRun(olderId)}
         startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
         sx={{ color: "text.secondary" }}
       >
         Older
       </Button>
-      <Typography
-        variant="body2"
-        sx={{ fontVariantNumeric: "tabular-nums", typography: "m3" }}
-      >
-        {formatWhen(current.finished_at || current.created_at)}
-        <Box component="span" sx={{ color: "text.secondary" }}>
-          {" "}
-          · Run {formatCount(runs.length - index)} of {formatCount(runs.length)}
-        </Box>
-      </Typography>
+      {run ? (
+        <Typography
+          variant="body2"
+          sx={{ fontVariantNumeric: "tabular-nums", typography: "m3" }}
+        >
+          {formatWhen(run.finished_at || run.created_at)}
+          <Box component="span" sx={{ color: "text.secondary" }}>
+            {" "}
+            · Run {formatCount(run.run_number)} of {formatCount(run.run_count)}
+          </Box>
+        </Typography>
+      ) : (
+        <Skeleton width={140} />
+      )}
       <Button
         size="small"
         color="inherit"
-        disabled={!newer}
-        onClick={() => onSelectRun(newer.id)}
+        disabled={!newerId}
+        onClick={() => newerId && onSelectRun(newerId)}
         endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
         sx={{ color: "text.secondary" }}
       >
@@ -521,8 +529,7 @@ function RunPager({ runs, runId, onSelectRun }) {
 }
 
 RunPager.propTypes = {
-  runs: PropTypes.array.isRequired,
-  runId: PropTypes.string,
+  run: PropTypes.object,
   onSelectRun: PropTypes.func.isRequired,
 };
 
@@ -539,6 +546,7 @@ RunPager.propTypes = {
 export default function TrendCard({
   runs,
   runId,
+  run,
   order,
   taxonomy,
   currentSegments,
@@ -558,18 +566,19 @@ export default function TrendCard({
     () => buildAreaSeries(runs, { order, mode, taxonomy, foldRest: inHub }),
     [runs, order, mode, taxonomy, inHub],
   );
+  const shown = run?.id === runId ? run : null;
   const current = rows.find((row) => row.runId === runId);
   const chart = rows.length >= 2;
   const breaks = rows.filter((row, i) => i > 0 && row.fresh).length;
-  // The pager below counts every run: beside it, say why only one shows,
-  // rather than that there is only one. A completed run can show none: one
-  // whose lens left every unit out has no categories.
-  const completed = runs.filter((run) => run.status === "completed").length;
+  // The sentence covers the runs on the chart (up to the newest 50), while
+  // the pager below covers every run. A completed run can show no categories
+  // when its lens left every unit out.
+  const completed = runs.filter((r) => r.status === "completed").length;
   const soFar =
     completed > 1
       ? "Only one run has categories so far."
       : runs.length > 1
-        ? `Only one of ${formatCount(runs.length)} runs completed so far.`
+        ? `Only one of the last ${formatCount(runs.length)} runs completed so far.`
         : "One run so far.";
 
   if (!chart && !currentSegments?.length) return null;
@@ -695,7 +704,7 @@ export default function TrendCard({
             borderColor: "divider",
           }}
         >
-          <RunPager runs={runs} runId={runId} onSelectRun={onSelectRun} />
+          <RunPager run={shown} onSelectRun={onSelectRun} />
         </Box>
       )}
     </Box>
@@ -705,6 +714,7 @@ export default function TrendCard({
 TrendCard.propTypes = {
   runs: PropTypes.array.isRequired,
   runId: PropTypes.string,
+  run: PropTypes.object,
   order: PropTypes.array.isRequired,
   taxonomy: PropTypes.shape({ tops: PropTypes.array }),
   currentSegments: PropTypes.array,

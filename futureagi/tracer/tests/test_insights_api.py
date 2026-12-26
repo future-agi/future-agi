@@ -740,7 +740,9 @@ def test_topics_rollout_leaves_saved_insights_reports_unchanged(
     baseline = read_reports(topics=False, hub=False)
     listing, detail, report, page = baseline
     [item] = listing["configs"]
-    assert item == {key: value for key, value in detail.items() if key != "runs"}
+    assert item == {
+        key: value for key, value in detail.items() if key not in {"runs", "run_count"}
+    }
     assert detail["runs"] == [item["latest_run"]]
     assert item["latest_run"]["id"] == report["id"] == str(run.pk)
     [unit] = page["units"]
@@ -807,12 +809,13 @@ def test_report_history_limits_run_ids_before_aggregating_units(
     # Equal timestamps must resolve the same way in the rail and the pager.
     InsightRun.objects.filter(config=config).update(created_at=config.created_at)
     expected = sorted([run.id for run in runs], reverse=True)[:50]
-    with django_assert_num_queries(1) as captured:
+    with django_assert_num_queries(2) as captured:
         detail = views._config_item(config, with_runs=True)
     assert [row["id"] for row in detail["runs"]] == expected
+    assert detail["run_count"] == 65
     assert detail["latest_run"] == detail["runs"][0]
     assert views._config_list(observe_project)[0]["latest_run"] == detail["latest_run"]
-    sql = captured.captured_queries[0]["sql"].upper()
+    sql = captured.captured_queries[1]["sql"].upper()
     assert "LIMIT 50" in sql
     assert sql.index("LIMIT 50") < sql.index("GROUP BY")
 
