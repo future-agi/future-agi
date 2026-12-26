@@ -556,10 +556,11 @@ class OrganizationRetentionPolicyAdminForm(forms.ModelForm):
         fields = "__all__"
         help_texts = {
             "retention_days": (
-                "For gateway logs these days delete nothing: the row is there for the "
-                "log storage mode. To shorten the time of gateway logs, add a plan "
-                "entitlement retention_gateway_logs_days (plan: custom) for the "
-                "organization."
+                "On Cloud, days for gateway logs that are shorter than the plan or the "
+                "contract delete nothing: the row is there for the log storage mode. "
+                "To shorten the time of gateway logs, set retention_days.gateway_logs "
+                "in the contract's extra limits, or, without a contract, add a plan "
+                "entitlement retention_gateway_logs_days (plan: custom)."
             )
         }
 

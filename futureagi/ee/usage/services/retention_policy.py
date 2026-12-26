@@ -1561,15 +1561,46 @@ def _resolve_active_contract_retention_days(
     return None
 
 
+def _is_chosen_gateway_log_window(
+    org_id: str,
+    days: int,
+    plan_cfg: PlanRetentionConfig,
+    *,
+    shortened: bool,
+    strict: bool,
+) -> bool:
+    """Outside Cloud: whether somebody chose the days of a ``gateway_logs`` row.
+
+    Choosing a storage mode writes the included days, and they stay when the plan
+    grows. A chosen window is longer than the included days, or was confirmed as a
+    shortening (``shortened``). On a plan with days of one's own every other shorter
+    number is one too: such a plan offers none of those that the smaller plans
+    include, but for its minimum, and that is always a confirmed shortening.
+    """
+    included = _resolve_stream_included_days(
+        org_id, RetentionDataTypeChoices.GATEWAY_LOGS, plan_cfg, strict=strict
+    )
+    if days < included and not plan_cfg.allow_custom_days:
+        return False  # left from a smaller plan; this one shows its included days
+    if shortened or days > included:
+        return True
+    return days < included and days not in {
+        plan.included_days
+        for plan in PLAN_RETENTION_CONFIGS.values()
+        if not plan.allow_custom_days
+    }
+
+
 def get_effective_retention_days(
     org_id: str, data_type: str, *, strict: bool = False
 ) -> int | None:
     """Return active ``OrganizationRetentionPolicy.retention_days`` for an org+data_type if set,
     clamped strictly to the organization's current plan ceiling.
 
-    A ``gateway_logs`` row also holds the log storage mode, and nothing in it says
-    whether somebody chose its days: they can be those of a smaller plan. So it never
-    makes logs go earlier than the plan, a purchase or a contract says.
+    A ``gateway_logs`` row also holds the log storage mode, and its days can be those
+    of the smaller plan on which the mode was chosen. On Cloud, where days are bought
+    or agreed and never chosen by this row, it makes no logs go earlier. Elsewhere it
+    does so only by days that somebody chose (``_is_chosen_gateway_log_window``).
 
     ``strict`` raises when the plan or the contract cannot be read. Whoever deletes
     by the answer needs that: without it a smaller plan stands in, and its ceiling
@@ -1593,14 +1624,13 @@ def get_effective_retention_days(
         return _resolve_active_contract_retention_days(
             str(org_id), canonical, strict=strict
         )
+    effective, shortened = row.retention_days, False
     if (
         row.pending_days is not None
         and row.pending_effective_at is not None
         and row.pending_effective_at <= timezone.now()
     ):
-        effective = row.pending_days
-    else:
-        effective = row.retention_days
+        effective, shortened = row.pending_days, True
 
     plan_cfg = _resolve_plan_config_for_org_id(str(org_id), row=row, strict=strict)
     if plan_cfg is not None:
@@ -1609,16 +1639,30 @@ def get_effective_retention_days(
         agreed = _resolve_active_contract_retention_days(
             str(org_id), canonical, plan_cfg=plan_cfg, strict=strict
         )
-        if agreed is not None:
-            return max(agreed, effective)
-        if plan_cfg is None or _runs_cloud():
-            return None
-        # Elsewhere the answer stands in place of the plan's days, so longer ones hold.
-        included = _resolve_stream_included_days(
-            org_id, canonical, plan_cfg, strict=strict
-        )
-        return effective if effective > included else None
+        if _runs_cloud():
+            return None if agreed is None else max(agreed, effective)
+        if plan_cfg is None or not _is_chosen_gateway_log_window(
+            str(org_id), effective, plan_cfg, shortened=shortened, strict=strict
+        ):
+            return agreed
     return int(effective) if effective is not None else None
+
+
+def days_beside_log_storage_mode(org_id: str) -> int | None:
+    """The days of a ``gateway_logs`` row that nobody chose. They shorten nothing, but
+    where the plan gives fewer (a contract without a stored plan) logs stay in sight
+    as long as they did, and as the retention summary says."""
+    if not saved_retention_is_enforced():
+        return None
+    return (
+        OrganizationRetentionPolicy.objects.filter(
+            organization_id=org_id,
+            data_type=RetentionDataTypeChoices.GATEWAY_LOGS,
+            deleted=False,
+        )
+        .values_list("retention_days", flat=True)
+        .first()
+    )
 
 
 def resolve_entitlement_retention_days(

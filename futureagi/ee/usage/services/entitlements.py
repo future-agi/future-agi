@@ -316,15 +316,19 @@ class Entitlements:
         """
         from django.apps import apps
 
+        at_least = 0
         if not apps.is_installed("ee.cloud.control_plane"):
             try:
                 from ee.usage.services.retention_policy import (
+                    days_beside_log_storage_mode,
                     get_effective_retention_days,
                 )
 
                 policy_days = get_effective_retention_days(str(org_id), data_type)
                 if policy_days is not None:
                     return policy_days
+                if data_type == "gateway_logs":
+                    at_least = days_beside_log_storage_mode(str(org_id)) or 0
             except Exception:  # noqa: BLE001 - best-effort policy lookup fallback
                 logger.warning(
                     "retention_policy_lookup_failed",
@@ -341,7 +345,8 @@ class Entitlements:
             if use_cache
             else Entitlements.get_limit(org_id, feature_key, use_cache=False)
         )
-        return days if days != 0 else 30  # Default 30 days if not configured
+        days = days if days != 0 else 30  # Default 30 days if not configured
+        return days if days < 0 else max(days, at_least)
 
     @staticmethod
     def invalidate_cache(org_id: str, feature: str | None = None) -> None:

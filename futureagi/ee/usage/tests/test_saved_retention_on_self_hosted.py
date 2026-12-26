@@ -29,7 +29,7 @@ from ee.usage.models.retention_policy import OrganizationRetentionPolicy
 from ee.usage.models.usage import PlanEntitlement
 from ee.usage.services import data_retention_enforcement as dre
 from ee.usage.services import retention_policy as rp
-from ee.usage.services.entitlements import GRANDFATHERED_PLAN
+from ee.usage.services.entitlements import GRANDFATHERED_PLAN, Entitlements
 from ee.usage.tests.test_data_retention_enforcement_db import (
     _make_eval_row,
     _make_org_context,
@@ -251,19 +251,31 @@ class TestTheDeletionWorkerWithoutCloud:
         assert _ages_left_after_the_night(org) == [2]
 
     @pytest.mark.parametrize(
-        ("plan", "saved", "expected"),
+        ("plan", "saved", "shortened_to", "expected"),
         [
-            ("team", 30, None),
-            ("team", 90, 90),
-            ("business", 30, None),
-            ("enterprise", 90, None),
+            pytest.param("team", 30, None, None, id="a mode on Team"),
+            pytest.param("team", 90, None, 90, id="longer than the plan"),
+            pytest.param("business", 30, None, None, id="a mode, then Business"),
+            pytest.param("business", 365, 90, 90, id="back to the included days"),
+            pytest.param("business", 90, 30, None, id="shortened on a smaller plan"),
+            pytest.param("enterprise", 30, None, None, id="a mode on Team, then more"),
+            pytest.param("enterprise", 90, None, None, id="a mode on Business"),
+            pytest.param("enterprise", 365, 90, 90, id="shortened and confirmed"),
+            pytest.param("enterprise", 180, None, 180, id="lengthened after that"),
+            pytest.param("enterprise", 365, None, None, id="a mode on Enterprise"),
         ],
     )
-    def test_a_row_counts_only_when_it_is_longer_than_the_plan(
-        self, org, plan, saved, expected
+    def test_a_row_counts_only_by_days_that_somebody_chose(
+        self, org, plan, saved, shortened_to, expected
     ):
         OrganizationRetentionPolicy.objects.create(
-            organization=org, data_type="gateway_logs", retention_days=saved
+            organization=org,
+            data_type="gateway_logs",
+            retention_days=saved,
+            pending_days=shortened_to,
+            pending_effective_at=(
+                timezone.now() - timedelta(days=1) if shortened_to else None
+            ),
         )
         with patch.object(
             rp,
@@ -273,6 +285,84 @@ class TestTheDeletionWorkerWithoutCloud:
             assert (
                 rp.get_effective_retention_days(str(org.pk), "gateway_logs") == expected
             )
+
+    @pytest.mark.parametrize(
+        ("plan_gives", "row_days", "expected"),
+        [(14, 90, 90), (14, 30, 30), (365, 30, 365), (-1, 30, -1), (14, None, 14)],
+    )
+    def test_a_row_that_nobody_chose_hides_no_log_earlier_than_before(
+        self, org, plan_gives, row_days, expected
+    ):
+        """The job that hides logs asks here. A contract without a stored plan gets the
+        smallest plan's days, and the row has kept its logs in sight for longer."""
+        OrganizationBillingContract.objects.create(
+            organization=org,
+            plan_key="enterprise",
+            status=ContractStatusChoices.ACTIVE,
+        )
+        if row_days is not None:
+            OrganizationRetentionPolicy.objects.create(
+                organization=org, data_type="gateway_logs", retention_days=row_days
+            )
+        with patch.object(Entitlements, "get_limit", return_value=plan_gives):
+            days = Entitlements.get_retention_days(
+                str(org.pk), "gateway_logs", use_cache=False
+            )
+        assert days == expected
+
+    def test_what_an_owner_shortens_is_deleted_and_the_answer_says_the_same(
+        self, auth_client, organization
+    ):
+        """Through the address of the API, from the answer to the nightly job."""
+        OrganizationBillingContract.objects.create(
+            organization=organization,
+            plan_key="enterprise",
+            status=ContractStatusChoices.ACTIVE,
+            observe_retention_days=730,
+        )
+
+        def ask(days):
+            return auth_client.post(
+                "/usage/v2/retention/update/",
+                {
+                    "data_type": "gateway_logs",
+                    "days": days,
+                    "confirm_shortening": True,
+                },
+                format="json",
+            )
+
+        def shown():
+            answer = auth_client.get("/usage/v2/retention/")
+            return answer.json()["result"]["retention_days"]["gateway_logs"]
+
+        def used():
+            return gw_retention.resolve_org_gateway_log_retention_days(
+                str(organization.pk)
+            )
+
+        assert (shown(), used()) == (730, None)
+        assert _ages_left_after_the_night(organization) == [2, 20, 400]
+
+        answer = ask(90)
+        assert answer.status_code == 200, answer.content
+        # Nothing goes while the seven days run.
+        assert (shown(), used()) == (730, None)
+        assert _ages_left_after_the_night(organization) == [2, 20, 400]
+
+        row = OrganizationRetentionPolicy.objects.filter(organization=organization)
+        row.update(pending_effective_at=timezone.now() - timedelta(minutes=1))
+        assert (shown(), used()) == (90, 90)
+        assert _ages_left_after_the_night(organization) == [2, 20]
+
+        # Longer again, and still shorter than the contract.
+        assert ask(180).status_code == 200
+        assert (shown(), used()) == (180, 180)
+        assert _ages_left_after_the_night(organization) == [2, 20]
+
+        assert ask(730).status_code == 200
+        assert (shown(), used()) == (730, None)
+        assert _ages_left_after_the_night(organization) == [2, 20, 400]
 
 
 class TestCloud:
