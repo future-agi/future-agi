@@ -355,7 +355,4 @@ class TestUnknownPriceFlag:
 
         assert formatted["eval_id"] == "sdk-eval-id"
         fee_billing.assert_called_once()
-        event = fee_billing.call_args.args[0]
-        _assert_fee_only(event, flagged=flagged)
-        # Without an id of its own it would be lost while Redis is away.
-        assert "event_id" in event.model_fields_set
+        _assert_fee_only(fee_billing.call_args.args[0], flagged=flagged)

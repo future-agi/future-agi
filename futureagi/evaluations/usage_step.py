@@ -102,12 +102,13 @@ def usage_event_id_kwargs(event_id: str | None) -> dict[str, Any]:
 
 
 def single_run_event_id() -> str:
-    """The usage event id of work that nothing runs a second time, such as a
-    request or a chat turn: a new one.
+    """The usage event id of work that nothing runs a second time, such as a chat
+    turn: a new one.
 
     ``emit`` keeps an event while Redis is away only when it was given an id,
-    because work that runs again would report the same usage under another one.
-    So never use it for what a task does, nor a thread that a task starts: a
-    second try would be billed again.
+    because work that runs again would report the same usage under another one
+    and be billed twice. So never use it for what a task does, nor a thread that
+    a task starts, nor for a call that a client sends again by itself when the
+    answer does not come in time, as the SDK and the gateway do with a check.
     """
     return str(uuid4())

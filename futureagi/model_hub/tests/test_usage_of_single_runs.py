@@ -1,8 +1,8 @@
 """Usage of work that nothing runs a second time has an id of its own.
 
 ``emit`` keeps an event that Redis does not take only when it was given one.
-Two runs are two pieces of work, so each has another id. The rest of these
-places is covered in test_prompt_run_usage.py and sdk/tests/test_run_billed_eval.py.
+Two runs are two pieces of work, so each has another id. A prompt that is run by
+request is covered in test_prompt_run_usage.py.
 """
 
 import asyncio

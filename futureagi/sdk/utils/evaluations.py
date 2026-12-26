@@ -15,12 +15,7 @@ from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
-from evaluations.usage_step import (
-    UsageStep,
-    single_run_event_id,
-    step_event_id,
-    usage_event_id_kwargs,
-)
+from evaluations.usage_step import UsageStep, step_event_id, usage_event_id_kwargs
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_standalone
@@ -1568,7 +1563,6 @@ def _run_protect(
                         prot_props["pricing_source"] = "unknown"
                     emit(
                         UsageEvent(
-                            event_id=single_run_event_id(),
                             org_id=str(organization.id),
                             event_type=_get_api_call_type(
                                 "protect_flash" if protect_flash else "protect"
