@@ -67,7 +67,7 @@ type Server struct {
 	configPath           string
 	reloadHooks          []func(*config.Config) // run after a config reload applied
 	httpServer           *http.Server
-	bodyLine             *middleware.BodyLine // nil when server.max_waiting_bodies is off
+	bodyLine             *middleware.BodyLine
 	bodyBudget           *middleware.BodyBudget
 	httpsServer          *http.Server
 	certs                *certReloader
@@ -1298,8 +1298,13 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	}
 	sessionStreams := newSessionStreamRoutes(cfg)
 	s.bodyLine = newBodyLine(cfg.Server)
+	handler = answersTakeTurns(s.bodyLine)(handler)
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
-	handler = waitToDecode(s.bodyLine, cfg.Server.MaxRequestBodySize, checksOfCaller(engine))(handler)
+	bodies := s.bodyLine
+	if cfg.Server.MaxWaitingBodies <= 0 {
+		bodies = nil
+	}
+	handler = waitToDecode(bodies, cfg.Server.MaxRequestBodySize, checksOfCaller(engine))(handler)
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
 	s.bodyBudget = middleware.NewBodyBudget(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight)

@@ -45,6 +45,7 @@ type entry struct {
 	resources         []mcp.Resource
 	prompts           []mcp.Prompt
 	lastErr           string
+	lastRefused       bool // lastErr is the server's 401
 	refreshedAt       time.Time
 	// pending is the replacement being built after an upstream change; this
 	// entry serves until pending has listed its tools (Pool.ready).
@@ -188,12 +189,12 @@ func (e *entry) connect(adopted mcp.UpstreamClient) error {
 	defer e.mu.Unlock()
 	if e.retired || !c.Healthy() {
 		go c.Close()
-		return mcp.CredentialRequired(e.id, "superseded")
+		return e.credentialRequired("superseded")
 	}
 	e.client, e.follows = c, follows
 	close(e.connectionChanged)
 	e.connectionChanged = make(chan struct{})
-	e.lastErr = ""
+	e.lastErr, e.lastRefused = "", false
 	return nil
 }
 
@@ -226,7 +227,7 @@ func (e *entry) list(c mcp.UpstreamClient) error {
 	e.mu.Lock()
 	if e.retired || ctx.Err() != nil || !c.Healthy() {
 		e.mu.Unlock()
-		return mcp.CredentialRequired(e.id, "superseded")
+		return e.credentialRequired("superseded")
 	}
 	changed := !sameTools(e.tools, tools) || !sameResources(e.resources, resources) || !samePrompts(e.prompts, prompts)
 	e.tools, e.resources, e.prompts = tools, resources, prompts
@@ -296,7 +297,7 @@ func (e *entry) refreshLoop() bool {
 func (e *entry) setErr(err error) string {
 	msg := e.errText(err)
 	e.mu.Lock()
-	e.lastErr = msg
+	e.lastErr, e.lastRefused = msg, mcp.CredentialRefused(err)
 	e.mu.Unlock()
 	return msg
 }

@@ -32,7 +32,7 @@ server:
   # decodes one fewer than it has CPUs at once, at least one, so that the checks of
   # all other calls stay fast. The next body gets 503 server_overloaded with
   # Retry-After: 1. 0 or less = no waiting for a turn, every body is decoded at
-  # once; the limit of bytes above stays.
+  # once; the limit of bytes above stays. Large answers take turns whatever this is.
   # max_waiting_bodies: 512
   max_header_bytes: 1048576 # request header cap; 0 or unset = 1MB
   # max_in_flight: 1024 # concurrent requests, never exceeded; unset = 64 per CPU, at least 512, and 50% more for organizations below their share
@@ -1245,8 +1245,8 @@ guardrails:
 #   maxmemory-policy noeviction
 #   appendonly yes
 #   appendfsync everysec
-# At startup the gateway runs one durability probe using INFO memory and INFO
-# persistence (with CONFIG GET fallback), logs the classification once naming
+# At startup the gateway runs one durability probe using INFO memory, INFO
+# persistence and INFO cluster (with CONFIG GET fallback), logs the classification once naming
 # each dependent store, publishes agentcc_state_store_durable{store,reason},
 # and shows the result on the admin's /-/health (state_store). RDB-only snapshots warn
 # as snapshot_only because writes since the last save can be lost on restart.

@@ -77,15 +77,15 @@ const RunAnnotations = ({ traceData }) => {
       .filter(
         (value) =>
           !(
-            Array.isArray(value.annotationValue) &&
-            value.annotationValue.length === 0
+            Array.isArray(value.annotation_value) &&
+            value.annotation_value.length === 0
           ),
       )
       .map((value) => ({
-        id: value.annotationLabelId,
-        annotationName: value.annotationLabelName,
-        type: value.annotationType,
-        value: value.annotationValue,
+        id: value.annotation_label_id,
+        annotationName: value.annotation_label_name,
+        type: value.annotation_type,
+        value: value.annotation_value,
         updatedBy: value.annotator,
         settings: value.settings,
       }));
@@ -98,7 +98,7 @@ const RunAnnotations = ({ traceData }) => {
   const getDefaultValues = () => {
     const obj = {};
     valuesData?.forEach((value) => {
-      obj[value.annotationLabelId] = value.annotationValue || "";
+      obj[value.annotation_label_id] = value.annotation_value || "";
     });
     return obj;
   };
