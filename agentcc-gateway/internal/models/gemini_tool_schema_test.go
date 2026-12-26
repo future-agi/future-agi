@@ -38,6 +38,9 @@ func TestGeminiToolSchema(t *testing.T) {
 		{"a tuple alone", `{"type":"object","properties":{"a":{"type":"array","items":{},"prefixItems":[{"$ref":"#/$defs/p"}]}},"$defs":{"p":{"type":"string"}}}`,
 			`{"$defs":{"p":{"type":"string"}},"properties":{"a":{"items":{},"prefixItems":[{"$ref":"#/$defs/p"}],"type":"array"}},"type":"object"}`,
 			`{"properties":{"a":{"items":{},"prefixItems":[{"$ref":"#/$defs/p"}],"type":"array"}},"type":"object"}`, false},
+		{"a tuple that says what an argument is", `{"type":"object","properties":{"a":{"type":"array","prefixItems":[{"const":"q"},{"type":["string","null"]}],"items":false}}}`,
+			`{"properties":{"a":{"items":false,"prefixItems":[{"enum":["q"],"type":"string"},{"type":["string","null"]}],"type":"array"}},"type":"object"}`,
+			`{"type":"object","properties":{"a":{"type":"array","prefixItems":[{"const":"q"},{"type":["string","null"]}],"items":false}}}`, false},
 		{"one name in both folders, and a place in the middle", `{"type":"object","properties":{"a":{"$ref":"#/$defs/x"},"b":{"$ref":"#/$defs/x/properties/y"}},"$defs":{"x":{"type":"string"}},"definitions":{"x":{"type":"number"}}}`,
 			`{"properties":{"a":{},"b":{}},"type":"object"}`, `{"properties":{"a":{},"b":{}},"type":"object"}`, true},
 		{"a name that only the other folder has, and an anyOf beside a reference", `{"type":"object","properties":{"a":{"$ref":"#/$defs/x"},"b":{"$ref":"#/definitions/x"},"c":{"$ref":"#/definitions/x","anyOf":[{"type":"string"}]}},"definitions":{"x":{"type":"number"}}}`,
@@ -136,6 +139,7 @@ func TestALongToolSchemaTakesLittleTime(t *testing.T) {
 	for name, schema := range map[string]string{
 		"a row at the root":    `{"$ref":"#/$defs/d0","type":"object","$defs":{` + row.String() + fmt.Sprintf(`"d%d":{"type":"object"}}}`, many),
 		"a row in an argument": `{"type":"object","properties":{"a":{"$ref":"#/$defs/d0"}},"$defs":{` + chain.String() + fmt.Sprintf(`"d%d":{"type":"object"}}}`, many),
+		"tuples in tuples":     strings.Repeat(`{"type":"array","items":{},"prefixItems":[`, 4_000) + `{"type":"object","properties":{"a":{"const":"` + strings.Repeat("x", 500_000) + `"}}}` + strings.Repeat(`]}`, 4_000),
 		"what both require":    `{"type":"object","allOf":[{"required":[` + one.String()[1:] + `]}],"required":[` + two.String()[1:] + one.String() + `]}`,
 	} {
 		start := time.Now()

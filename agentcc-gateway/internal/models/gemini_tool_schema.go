@@ -119,7 +119,8 @@ func WithGeminiToolSchemas(req *ChatCompletionRequest) *ChatCompletionRequest {
 }
 
 // withoutUnknownWords is raw without the keywords that Gemini refuses, and whether one
-// of them said something about the arguments. raw itself is the answer when it has none.
+// of them said something about the arguments. raw itself is the answer when none was
+// taken out.
 func withoutUnknownWords(raw json.RawMessage) (json.RawMessage, bool) {
 	if len(raw) == 0 {
 		return raw, false
@@ -130,7 +131,7 @@ func withoutUnknownWords(raw json.RawMessage) (json.RawMessage, bool) {
 	}
 	var strip geminiStrip
 	if !strip.node(schema) {
-		return raw, false
+		return raw, strip.lost
 	}
 	normalized, err := json.Marshal(schema)
 	if err != nil {
@@ -386,6 +387,7 @@ func definitionName(name string) string {
 // geminiStrip takes the keywords out that Gemini refuses in a function's parameters.
 type geminiStrip struct {
 	fuller bool // after geminiWords: ["string","null"] and the references stay
+	looks  bool // nothing is taken out, lost is all that is asked for
 	lost   bool // one of them said something about the arguments
 }
 
@@ -400,14 +402,16 @@ func (g *geminiStrip) node(value any) bool {
 		if kinds, ok := node["type"].([]any); ok && !(g.fuller && len(kinds) == 2 && slices.Contains(kinds, any("null"))) {
 			for _, kind := range kinds {
 				if text, isString := kind.(string); isString && text != "null" {
-					node["type"] = text
-					changed = true
+					if !g.looks {
+						node["type"] = text
+						changed = true
+					}
 					g.lost = g.lost || len(kinds) > 1
 					break
 				}
 			}
 		}
-		if enum, ok := node["enum"].([]any); ok {
+		if enum, ok := node["enum"].([]any); ok && !g.looks {
 			withoutNull := make([]any, 0, len(enum))
 			for _, item := range enum {
 				if item != nil {
@@ -421,7 +425,7 @@ func (g *geminiStrip) node(value any) bool {
 		}
 		kinds, _ := node["type"].([]any)
 		if node["type"] == "array" || g.fuller && slices.Contains(kinds, any("array")) {
-			if _, ok := node["items"]; !ok {
+			if _, ok := node["items"]; !ok && !g.looks {
 				// JSON Schema permits an omitted items field (any item). Vertex requires the
 				// field to be present, and an empty schema preserves the same meaning.
 				node["items"] = map[string]any{}
@@ -438,8 +442,10 @@ func (g *geminiStrip) node(value any) bool {
 			"exclusiveMaximum", "multipleOf", "minProperties", "maxProperties",
 		} {
 			if said, ok := node[key]; ok && !(key == "$ref" && g.fuller) {
-				delete(node, key)
-				changed = true
+				if !g.looks {
+					delete(node, key)
+					changed = true
+				}
 				// A model adds no field that is not described, whether it may or not.
 				closed, isBool := said.(bool)
 				g.lost = g.lost || !slices.Contains(saysNothing, key) && !(isBool && (key == "additionalProperties" || !closed))
@@ -453,12 +459,16 @@ func (g *geminiStrip) node(value any) bool {
 				changed = g.node(propertySchema) || changed
 			}
 		}
-		if places, ok := node["prefixItems"].([]any); ok && !g.fuller {
-			// They always went out as they are, and what Gemini does not take there is lost.
-			g.lost = g.lost || slices.ContainsFunc(places, saysMore)
-		}
 		for _, key := range []string{"items", "anyOf", "oneOf", "prefixItems"} {
-			if child, ok := node[key]; ok && (key != "prefixItems" || g.fuller) {
+			child, ok := node[key]
+			switch {
+			case !ok:
+			case key == "prefixItems" && !g.fuller:
+				// They always went out as they are, and what Gemini does not take there is lost.
+				look := geminiStrip{looks: true}
+				look.node(child)
+				g.lost = g.lost || look.lost
+			default:
 				changed = g.node(child) || changed
 			}
 		}
@@ -468,15 +478,4 @@ func (g *geminiStrip) node(value any) bool {
 		}
 	}
 	return changed
-}
-
-// saysMore reports whether a schema has a keyword that Gemini refuses and that says
-// something. It leaves the schema as it is.
-func saysMore(schema any) bool {
-	written, err := json.Marshal(schema)
-	if err != nil {
-		return false
-	}
-	_, lost := withoutUnknownWords(written)
-	return lost
 }
