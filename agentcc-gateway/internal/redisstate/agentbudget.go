@@ -159,21 +159,30 @@ func (s *AgentBudgetStore) Extend(ctx context.Context, org, scope, holdID string
 // Without an answer it sends micros a second time, which counts once. Not
 // idempotent by hold id: the caller settles each call once.
 func (s *AgentBudgetStore) Settle(ctx context.Context, org, scope, holdID string, micros int64, scopeTTL time.Duration) (AgentBudgetState, error) {
-	id := rand.Text()
-	st, err := s.settle(ctx, org, scope, holdID, max(micros, 0), scopeTTL, id)
+	return s.settleTwice(ctx, org, scope, holdID, micros, scopeTTL, rand.Text(), false)
+}
+
+// SettleLate is Settle for the call id, which waited for its cost: it counts once,
+// whichever gateways settle it and however often.
+func (s *AgentBudgetStore) SettleLate(ctx context.Context, id, org, scope, holdID string, micros int64, scopeTTL time.Duration) (AgentBudgetState, error) {
+	return s.settleTwice(ctx, org, scope, holdID, micros, scopeTTL, id, true)
+}
+
+func (s *AgentBudgetStore) settleTwice(ctx context.Context, org, scope, holdID string, micros int64, scopeTTL time.Duration, id string, late bool) (AgentBudgetState, error) {
+	st, err := s.settle(ctx, org, scope, holdID, max(micros, 0), scopeTTL, id, late)
 	if err != nil {
-		st, err = s.settle(ctx, org, scope, holdID, max(micros, 0), scopeTTL, id)
+		st, err = s.settle(ctx, org, scope, holdID, max(micros, 0), scopeTTL, id, late)
 	}
 	return st, err
 }
 
 // Void releases holdID's hold, if it is still held, and adds nothing.
 func (s *AgentBudgetStore) Void(ctx context.Context, org, scope, holdID string, scopeTTL time.Duration) (AgentBudgetState, error) {
-	return s.settle(ctx, org, scope, holdID, 0, scopeTTL, "")
+	return s.settle(ctx, org, scope, holdID, 0, scopeTTL, "", false)
 }
 
 // settle runs SETTLE as the booking id, or VOID, which adds nothing and has none.
-func (s *AgentBudgetStore) settle(ctx context.Context, org, scope, holdID string, micros int64, scopeTTL time.Duration, id string) (AgentBudgetState, error) {
+func (s *AgentBudgetStore) settle(ctx context.Context, org, scope, holdID string, micros int64, scopeTTL time.Duration, id string, late bool) (AgentBudgetState, error) {
 	if err := validAgentBudgetKey(org, scope); err != nil {
 		return AgentBudgetState{}, err
 	}
@@ -181,7 +190,7 @@ func (s *AgentBudgetStore) settle(ctx context.Context, org, scope, holdID string
 	err := s.run(ctx, func(ctx context.Context, rdb redis.UniversalClient) error {
 		keys := append(s.keys(org, scope), s.prefix+"abud:{"+org+"}:sent:"+id)
 		var err error
-		reply, err = agentBudgetSettleScript.Run(ctx, rdb, keys, holdID, micros, ttlSeconds(scopeTTL), s.client.bookingLife()).Slice()
+		reply, err = agentBudgetSettleScript.Run(ctx, rdb, keys, holdID, micros, ttlSeconds(scopeTTL), s.client.markerLife(late)).Slice()
 		return err
 	})
 	if err != nil {

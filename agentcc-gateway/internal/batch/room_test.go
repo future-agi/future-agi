@@ -401,6 +401,13 @@ func isUnleased(store ReplicatedStore, id string) func() bool {
 	}
 }
 
+// hasEnded says that p has no run of the batch. A run that was only started counts as none
+// yet, so ask first for something that it does before it ends.
+func hasEnded(p *Processor, id string) bool {
+	_, runs := p.local.Load(id)
+	return !runs
+}
+
 func ranOnce(t *testing.T, gate *roomGate, n int) {
 	t.Helper()
 	for _, r := range namedRequests(n) {
@@ -429,10 +436,7 @@ func TestABatchThatGoesOnKeepsItsRoom(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				handedBack := func() bool {
-					_, runs := p.local.Load(b.ID)
-					return !runs && isUnleased(store, b.ID)()
-				}
+				handedBack := func() bool { return isUnleased(store, b.ID)() && hasEnded(p, b.ID) }
 				waitFor(t, "the batch to be handed back", handedBack)
 				room.isHeld(t, "when nobody runs the batch")
 				p.reapOnce(ctx)
@@ -474,10 +478,7 @@ func TestABatchKeepsItsRoomWhileTheStoreIsAway(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, "the run to stop", func() bool {
-			_, runs := p.local.Load(b.ID)
-			return !runs && store.refusedItems.Load() > 0
-		})
+		waitFor(t, "the run to stop", func() bool { return store.refusedItems.Load() > 0 && hasEnded(p, b.ID) })
 		away(true)
 		since := time.Now()
 		waitFor(t, "the time of the others to pass", func() bool {
@@ -513,7 +514,7 @@ func TestABatchWhoseEndIsNotStoredKeepsItsRoom(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, "the run to end", func() bool { _, runs := p.local.Load(b.ID); return !runs && gate.total() == 3 })
+		waitFor(t, "the run to end", func() bool { return gate.total() == 3 && hasEnded(p, b.ID) })
 		room.isHeld(t, "before the end is stored")
 		store.noEnd.Store(false)
 		expireLease(t, inner, b.ID)

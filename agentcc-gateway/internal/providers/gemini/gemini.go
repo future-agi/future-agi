@@ -508,7 +508,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "gemini: reading response")
 	}
@@ -527,7 +527,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	var gr2 geminiResponse
-	if err := json.Unmarshal(respBody, &gr2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &gr2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: parsing response: %v", err))
 	}
 
@@ -848,7 +848,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "gemini native response")
 	}

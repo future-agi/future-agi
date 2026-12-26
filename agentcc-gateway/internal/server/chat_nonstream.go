@@ -19,7 +19,7 @@ import (
 
 func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig) {
 	served, err := h.runNonStream(ctx, rc, provider, orgCfg)
-	h.finishNonStream(w, rc, served, err)
+	h.finishNonStream(ctx, w, rc, served, err)
 }
 
 // runNonStream runs a non-streaming chat completion through the pipeline
@@ -112,7 +112,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 			h.pinPromptCacheProvider(rc, rc.Model, rc.Provider)
 			rc.Response = resp
 			rc.ResolvedModel = resp.Model
-			completeOutputInspection(rc)
+			inspectOutput(ctx, rc)
 			return nil
 		}
 
@@ -179,7 +179,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 					rc.Flags.FallbackUsed = true
 					rc.Metadata["original_model"] = originalModel
 					rc.Metadata["fallback_model"] = resolvedModel
-					completeOutputInspection(rc)
+					inspectOutput(ctx, rc)
 					return nil
 				}
 				if refusal := policyRefusal(rc, fbCallErr); refusal != nil {
@@ -221,7 +221,7 @@ func runInPipeline(ctx context.Context, rc *models.RequestContext, call pipeline
 
 // finishNonStream writes the result of runNonStream (call-order steps 17 to
 // 20): served is the instance that served, err is what the pipeline returned.
-func (h *Handlers) finishNonStream(w http.ResponseWriter, rc *models.RequestContext, served providers.Provider, err error) {
+func (h *Handlers) finishNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, served providers.Provider, err error) {
 	if err != nil {
 		h.failChat(w, rc, h.attemptLimitError(w, rc, err)) // past the request deadline
 		return
@@ -236,7 +236,7 @@ func (h *Handlers) finishNonStream(w http.ResponseWriter, rc *models.RequestCont
 		return
 	}
 
-	h.writeChatResponse(w, rc, true, served)
+	h.writeChatResponse(ctx, w, rc, true, served)
 }
 
 // planHedge asks hedgePlan (call-order step 13) whether to race the routed
@@ -547,7 +547,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 			recordServedBy(rc, p)
 			rc.Response = resp
 			rc.ResolvedModel = resp.Model
-			completeOutputInspection(rc)
+			inspectOutput(ctx, rc)
 			return nil
 		}
 		modelFor := func(modelOverride string) string {
@@ -650,7 +650,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 						rc.Flags.FallbackUsed = true
 						rc.Metadata["original_model"] = originalModel
 						rc.Metadata["fallback_model"] = resolvedModel
-						completeOutputInspection(rc)
+						inspectOutput(ctx, rc)
 						return nil
 					}
 					if refusal := policyRefusal(rc, fbCallErr); refusal != nil {

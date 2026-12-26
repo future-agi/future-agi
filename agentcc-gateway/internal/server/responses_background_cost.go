@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -33,6 +35,7 @@ type responsePayer struct {
 	RoutedModel    string            `json:"routed_model,omitempty"`
 	FallbackModel  string            `json:"fallback_model,omitempty"`
 	User           string            `json:"user,omitempty"`
+	Tags           []string          `json:"tags,omitempty"` // a background response's
 	Metadata       map[string]string `json:"metadata"`
 
 	// A stream's only (LateCostPayer).
@@ -84,6 +87,7 @@ func (payer *responsePayer) lateRequest() *models.RequestContext {
 	rc.RoutedModel = payer.RoutedModel
 	rc.FallbackModel = payer.FallbackModel
 	rc.UserID = payer.User
+	rc.SettledTags = payer.Tags
 	for k, v := range payer.Metadata {
 		rc.Metadata[k] = v
 	}
@@ -92,13 +96,25 @@ func (payer *responsePayer) lateRequest() *models.RequestContext {
 	return rc
 }
 
+// budgetedTags are the tags of rc that have a budget in org. A payer is stored, so
+// it holds no other tag and nothing else of the caller's metadata.
+func budgetedTags(rc *models.RequestContext, org *tenant.OrgConfig) []string {
+	if org == nil || org.Budgets == nil || len(org.Budgets.Tags) == 0 {
+		return nil
+	}
+	return slices.DeleteFunc(budgetplugin.RequestTagKeys(rc), func(key string) bool {
+		return org.Budgets.Tags[key] == nil
+	})
+}
+
 // backgroundPayer is the payer of the background response that rc created, or
 // nil when its answer already had usage and is priced with rc.
-func backgroundPayer(rc *models.RequestContext) []byte {
+func backgroundPayer(rc *models.RequestContext, org *tenant.OrgConfig) []byte {
 	if rc.UsageForAccounting() != nil {
 		return nil
 	}
 	payer := payerOf(rc)
+	payer.Tags = budgetedTags(rc, org)
 	for k, v := range rc.Metadata {
 		if strings.HasPrefix(k, "tag:") {
 			payer.Metadata[k] = v

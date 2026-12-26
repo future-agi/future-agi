@@ -144,6 +144,11 @@ func TestAdmissionPriceOfUnitPricedCalls(t *testing.T) {
 		{endpoint: "speech", provider: "openai", model: "tts-1", want: WholeCall,
 			set:    func(rc *models.RequestContext) { rc.SpeechRequest = &models.SpeechRequest{Input: "héllo there"} },
 			answer: func(rc *models.RequestContext) { rc.Metadata["input_characters"] = "11" }},
+		{endpoint: "speech", provider: "openai", model: "tts-1", want: WholeCall,
+			set: func(rc *models.RequestContext) {
+				rc.SpeechRequest = &models.SpeechRequest{Input: "héllo there", Options: models.MediaOptions{"instructions": json.RawMessage(`"slöwly"`)}}
+			},
+			answer: func(rc *models.RequestContext) { rc.Metadata["input_characters"] = "17" }},
 		{endpoint: "speech_relay", provider: "openai", model: "tts-1", want: AfterTheCall},
 		{endpoint: "transcription", provider: "openai", model: "whisper-1", want: AfterTheCall},
 		{endpoint: "image", provider: "acme", model: "in-house", want: NoPrice},

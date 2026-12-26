@@ -24,6 +24,9 @@ func answerParts(raw json.RawMessage) (text, reasoning string, ok bool) {
 		return "", "", false
 	}
 	var said, thought strings.Builder
+	var omitted int
+	var omittedKinds []string
+	var seenKinds map[string]struct{}
 	for _, raw := range parts {
 		var part struct {
 			Type     string          `json:"type"`
@@ -46,8 +49,23 @@ func answerParts(raw json.RawMessage) (text, reasoning string, ok bool) {
 			}
 		case "reference": // the numbers of the sources of the text beside it
 		default:
-			slog.Warn("a part of an answer is of a kind that is not read, and is left out", "kind", partKindOf(part.Type))
+			omitted++
+			kind := partKindOf(part.Type)
+			if seenKinds == nil {
+				seenKinds = make(map[string]struct{})
+			}
+			if _, seen := seenKinds[kind]; !seen {
+				seenKinds[kind] = struct{}{}
+				omittedKinds = append(omittedKinds, kind)
+			}
 		}
+	}
+	if omitted > 0 {
+		slog.Warn(
+			"parts of an answer are of a kind that is not read, and are left out",
+			"count", omitted,
+			"kinds", omittedKinds,
+		)
 	}
 	return said.String(), thought.String(), true
 }

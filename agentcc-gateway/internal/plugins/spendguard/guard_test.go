@@ -502,14 +502,14 @@ func TestWaitingCallKeepsItsEstimateUntilItsCost(t *testing.T) {
 			t.Fatal(err)
 		}
 		for range 2 {
-			if err := another.Book(bg, booking, cost); err != nil {
+			if err := another.Book(bg, "late", false, booking, cost); err != nil {
 				t.Fatal(err)
 			}
 			if got := window(); got != want {
 				t.Errorf("with a cost of %d the window has %d", cost, got)
 			}
 		}
-		if err := another.Book(bg, []byte("{"), cost); err == nil {
+		if err := another.Book(bg, "late", false, []byte("{"), cost); err == nil {
 			t.Error("no error for a booking that cannot be read")
 		}
 	}

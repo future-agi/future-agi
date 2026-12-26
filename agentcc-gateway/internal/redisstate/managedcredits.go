@@ -236,7 +236,12 @@ func (s *ManagedCreditStore) finish(ctx context.Context, org, holdID string, rec
 	res := billing.SettleResult{Account: acct}
 	switch status {
 	case "duplicate", "duplicate_late":
-		res.Late = status == "duplicate_late"
+		if res.Late = status == "duplicate_late"; res.Late {
+			res.LateAge = billing.SettledMarkerTTL // when it cannot be told
+			if len(reply) >= 7 {
+				res.LateAge = time.Duration(asInt(reply[6])) * time.Second
+			}
+		}
 		if rec.Marked {
 			s.afterFinish(ctx, org, holdID, false, true)
 		}
@@ -528,7 +533,9 @@ if settled and string.find(settled, '^` + settledLate + `') then
   if settled ~= ARGV[5] then
     local mark = '` + settledLate + `:` + billing.MarkLateID + `'
     if string.find(ARGV[5], mark, 1, true) == 1 and string.find(settled, mark, 1, true) ~= 1 then return state('duplicate') end
-    return state('duplicate_late')
+    local late = state('duplicate_late')
+    table.insert(late, tonumber(ARGV[3]) - redis.call('TTL', KEYS[4]))
+    return late
   end
   return state(redis.call('EXISTS', KEYS[1]) == 1 and 'ok' or 'ok_missing')
 end

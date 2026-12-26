@@ -22,6 +22,7 @@ import {
   PACK_COMMAND,
 } from "../lib/bundle";
 import { shortDigest } from "../lib/format";
+import { pythonIsMissing } from "../lib/pythonAgent";
 import SampleProject from "./SampleProject";
 import HubProvenance from "./HubProvenance";
 import AnyAgentFrameworkPanel from "./AnyAgentFrameworkPanel";
@@ -72,9 +73,10 @@ function BundleSummary({ bundle }) {
         </Typography>
       </Box>
       <Typography typography="s2" color="text.secondary">
-        {manifest.entries.length}{" "}
-        {manifest.entries.length === 1 ? "entry" : "entries"}:{" "}
-        {manifest.entries.map((e) => e.label || e.id).join(", ")}
+        {manifest.runs ||
+          `${manifest.entries.length} ${
+            manifest.entries.length === 1 ? "entry" : "entries"
+          }: ${manifest.entries.map((e) => e.label || e.id).join(", ")}`}
       </Typography>
       <Typography
         typography="s2"
@@ -244,6 +246,7 @@ export default function SourceStep({
   tracesSent,
   tracingSavedOn,
   installsPackages,
+  hasPython,
 }) {
   const cliReleased = useOmegaPart(OMEGA_PART.DEPLOY_CLI);
   const langgraphReleased = useOmegaPart(OMEGA_PART.DEPLOY_LANGGRAPH_JS);
@@ -289,6 +292,7 @@ export default function SourceStep({
         tracesSent={tracesSent}
         tracingSavedOn={tracingSavedOn}
         installsPackages={installsPackages}
+        hasPython={hasPython}
         cliReleased={cliReleased}
         langgraphReleased={langgraphReleased}
       />
@@ -341,6 +345,17 @@ export default function SourceStep({
         </Alert>
       )}
       {bundle && <BundleSummary bundle={bundle} />}
+      {pythonIsMissing(bundle, { hasPython, installsPackages }) && (
+        <Alert
+          severity="warning"
+          variant="outlined"
+          data-testid="source-needs-python"
+        >
+          This project&apos;s agent is started with Python, and agents on this
+          server have only Node.js. A deploy of it will be refused, unless the
+          project brings its own Python, for example in .venv.
+        </Alert>
+      )}
       {installsPackages === false && bundle?.packages?.length > 0 && (
         <Alert
           severity="warning"
@@ -376,4 +391,6 @@ SourceStep.propTypes = {
   tracingSavedOn: PropTypes.bool,
   /** Whether the server installs packages; undefined when it does not say. */
   installsPackages: PropTypes.bool,
+  /** Whether agents on the server have Python; undefined when it does not say. */
+  hasPython: PropTypes.bool,
 };

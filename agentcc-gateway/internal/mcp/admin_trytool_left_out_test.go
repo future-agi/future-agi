@@ -15,10 +15,15 @@ func TestAdminTryToolNamesTheSettingThatKeepsAToolOut(t *testing.T) {
 		return `{"mcp":{"enabled":true,"access":{"default":"allow"},"servers":{"github":{"url":"https://org.example/mcp"},"docs":{"url":"https://docs.example/mcp"}},` +
 			`"virtual_servers":{"desk":{"id":"` + vsEng + `","access":{"default_for_org":true},` + rest + `}}}}`
 	}
+	const flat = `,"naming":"flat"`
+	const accountToo = `"members":["github","github@work"]`
 	for name, tc := range map[string]struct{ cfg, rule string }{
 		"its server is no member":              {desk(`"members":["docs"]`), ruleMembers},
 		"flat names":                           {desk(`"members":["github"],"naming":"flat"`), ruleFlat},
 		"its server is a member by an account": {desk(`"members":["github@work"]`), ruleAccount},
+		"flat names and an account":            {desk(`"members":["github@work"]` + flat), ruleAccount},
+		"left out, and its account is served":  {desk(accountToo + `,"tools":{"include":["github@work/*"]}`), ruleTools},
+		"hidden, and its account is served":    {desk(accountToo + `,"overrides":{"github/echo":{"hidden":true},"github@work/echo":{"title":"Echo"}}`), ruleHidden},
 		"a name of its own":                    {desk(`"members":["github"],"overrides":{"github/echo":{"name":"say"}}`), ruleRenamed},
 		"flat names and a name of its own":     {desk(`"members":["github"],"naming":"flat","overrides":{"github/echo":{"name":"say"}}`), ruleRenamed},
 		"excluded":                             {desk(`"members":["github"],"tools":{"exclude":["github/echo"]}`), ruleTools},
@@ -50,18 +55,47 @@ func TestAdminTryToolNamesTheSettingThatKeepsAToolOut(t *testing.T) {
 	}
 }
 
+// Flat names, and the chosen tool's server only by an account: the account stays
+// when the names are prefixed, also where another server's tool has the flat name.
+func TestAdminTryToolNamesTheAccountBeforeTheName(t *testing.T) {
+	const cfg = `{"mcp":{"enabled":true,"access":{"default":"allow"},"servers":{"github":{"url":"https://org.example/mcp"},"docs":{"url":"https://docs.example/mcp"}},` +
+		`"virtual_servers":{"desk":{"id":"` + vsEng + `","members":["docs","github@work"],"naming":"flat","access":{"default_for_org":true}%s}}}}`
+	for name, rest := range map[string]string{
+		"another server's tool has the flat name": "",
+		"it was given that name":                  `,"overrides":{"docs/other":{"name":"echo"},"docs/echo":{"hidden":true}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTryToolFixture(t, fmt.Sprintf(cfg, rest))
+			pool := f.ten.pools["org-a"].(*w3bPool)
+			docs := pool.servers["github"]
+			docs.ID = "docs"
+			docs.Tools = append([]Tool{pinTool(t, string(fakeTool("other")))}, docs.Tools...)
+			pool.servers["docs"] = docs
+			if res := f.adminRun(t, nil); res.Code != "tool_not_found" || res.Rule != ruleAccount || f.upstreamCalls() != 0 {
+				t.Fatalf("Try a tool answered %+v with %d upstream calls, want tool_not_found by %s and no call", res, f.upstreamCalls(), ruleAccount)
+			}
+		})
+	}
+}
+
 // The admin chooses a tool of the list. When the virtual server gives its name to
 // another tool, that one does not run in its place.
 func TestAdminTryToolRunsNoOtherTool(t *testing.T) {
 	const cfg = `{"mcp":{"enabled":true,"access":{"default":"allow"},"servers":{"github":{"url":"https://org.example/mcp"}},` +
 		`"virtual_servers":{"desk":{"id":"` + vsEng + `","members":["github"],"access":{"default_for_org":true}%s}}%s}}`
+	// The first of two tools that want a name has it.
+	const lent = `,"overrides":{"github/another":{"name":"github__echo"}}`
 	for name, tc := range map[string]struct {
 		rest, pins, second, code, rule string
 		keyCalls                       int
 	}{
 		"its name is another tool's":               {`,"overrides":{"github/echo":{"name":"old_echo"},"github/other":{"name":"github__echo"}}`, "", "other", "tool_not_found", ruleRenamed, 1},
+		"another tool was given its name":          {lent, "", "another", "tool_quarantined", ruleGiven, 1},
+		"another tool was given its flat name":     {`,"naming":"flat","overrides":{"github/another":{"name":"echo"}}`, "", "another", "tool_not_found", ruleGiven, 0},
 		"a tool of the same name but for capitals": {"", "", "Echo", "tool_quarantined", ruleSameName, 0},
-		"its definition waits for a review":        {"", `,"pinning":{"pins":{"github/echo":"sha256:` + strings.Repeat("0", 64) + `"}}`, "other", "tool_quarantined", ruleReview, 0},
+		// Without the override it has the same name.
+		"another tool was given its usual name": {`,"overrides":{"github/Echo":{"name":"github__Echo"}}`, "", "Echo", "tool_quarantined", ruleSameName, 0},
+		"its definition waits for a review":     {"", `,"pinning":{"pins":{"github/echo":"sha256:` + strings.Repeat("0", 64) + `"}}`, "other", "tool_quarantined", ruleReview, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTryToolFixture(t, fmt.Sprintf(cfg, tc.rest, tc.pins))

@@ -32,7 +32,7 @@ func TestWaitingCallIsBookedWithItsFinalCost(t *testing.T) {
 	if err := p.Keep(context.Background(), booking, time.Hour); err != nil || spent() != 0 {
 		t.Fatalf("spent %d before the cost is known, %v; want 0", spent(), err)
 	}
-	if err := p.Book(context.Background(), booking, 250_000); err != nil || spent() != 250_000 {
+	if err := p.Book(context.Background(), "late", false, booking, 250_000); err != nil || spent() != 250_000 {
 		t.Fatalf("spent %d, %v; want 250000", spent(), err)
 	}
 }
@@ -51,7 +51,7 @@ func TestWaitingCallCountsBeforeItsKeyIsKnown(t *testing.T) {
 				t.Fatal(err)
 			}
 			started := New(auth.NewKeyStore(config.AuthConfig{Enabled: true}), spend)
-			if err := started.Book(context.Background(), booking, 250_000); err != nil {
+			if err := started.Book(context.Background(), "late", false, booking, 250_000); err != nil {
 				t.Fatal(err)
 			}
 			b, _ := ks.ParseBudget(store.MetadataOf(key))
@@ -62,7 +62,7 @@ func TestWaitingCallCountsBeforeItsKeyIsKnown(t *testing.T) {
 			other := map[string]string{ks.PeriodDaily: ks.PeriodMonthly, ks.PeriodWeekly: ks.PeriodGrant, ks.PeriodMonthly: ks.PeriodDaily, ks.PeriodGrant: ks.PeriodWeekly}[period]
 			changed, _ := newStore(t, "1.00", other)
 			spend = ks.NewSpend(nil)
-			if err := New(changed, spend).Book(context.Background(), booking, 250_000); err != nil {
+			if err := New(changed, spend).Book(context.Background(), "late", false, booking, 250_000); err != nil {
 				t.Fatal(err)
 			}
 			b, _ = ks.ParseBudget(changed.MetadataOf(changed.Lookup(rawBudgeted)))
@@ -85,10 +85,10 @@ func TestOnlyABudgetedKeyHasABooking(t *testing.T) {
 		}
 		rc.Release()
 	}
-	if err := p.Book(context.Background(), []byte(`{"key_id":"deleted"}`), 5); err != nil {
+	if err := p.Book(context.Background(), "late", false, []byte(`{"key_id":"deleted"}`), 5); err != nil {
 		t.Errorf("a key that is gone: %v", err)
 	}
-	if err := p.Book(context.Background(), []byte(`{`), 5); err == nil {
+	if err := p.Book(context.Background(), "late", false, []byte(`{`), 5); err == nil {
 		t.Error("a damaged booking is counted")
 	}
 }

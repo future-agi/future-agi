@@ -202,7 +202,7 @@ func TestOrgAdmissionEstimatorCapsTheOutput(t *testing.T) {
 		{"no limit", 0, 0, false, 4096, 4096},
 		{"several answers", 16000, 3, false, 4096, 3 * 4096},
 		{"strict, a high limit", 16000, 0, true, 4096, 16000},
-		{"strict, no limit", 0, 0, true, 4096, 4096},
+		{"strict, no limit", 0, 0, true, 4096, 16384},
 		{"no default set", 16000, 0, false, 0, 4096},
 		{"strict, no limit and no default set", 0, 0, true, 0, 16384}, // the model's own, as a credit hold counts
 	} {
@@ -446,16 +446,17 @@ func TestAListedModelRecordedWithNoCostClosesTheBudget(t *testing.T) {
 	}
 }
 
-// A strict budget counts a credit call with no output limit at 4,096 tokens.
-// Neither the larger limit that the credits plugin sends nor the org's
-// default_max_tokens_estimate changes that count.
-func TestStrictBudgetCountsACreditCallWithoutALimitAt4096(t *testing.T) {
+// A strict budget counts a credit call with no output limit at the model's
+// full output limit, not the 4,096 reserve default. Neither the larger limit
+// that the credits plugin sends nor the org's default_max_tokens_estimate
+// changes that count.
+func TestStrictBudgetCountsACreditCallWithoutALimitAtModelMax(t *testing.T) {
 	const model = "gpt-4o"
-	smallest, small, large := 4096, 2000, 100_000
+	modelMax, small, large := 16384, 2000, 100_000
 	strict := budgetplugin.Attempt{Provider: "openai", Model: model, FullOutput: true}
 	stated := estimateRC(model, "openai", models.BillingModeManaged, "chat")
-	stated.Request.MaxTokens = &smallest
-	want := realEstimatorReserving(nil, smallest)(context.Background(), stated, strict)
+	stated.Request.MaxTokens = &modelMax
+	want := realEstimatorReserving(nil, 4096)(context.Background(), stated, strict)
 	for name, org := range map[string]*tenant.OrgConfig{
 		"no estimate of its own": nil,
 		"a smaller estimate":     {ManagedModels: &tenant.ManagedModelsConfig{Enabled: true, DefaultMaxTokensEstimate: &small}},
@@ -464,9 +465,29 @@ func TestStrictBudgetCountsACreditCallWithoutALimitAt4096(t *testing.T) {
 		rc := estimateRC(model, "openai", models.BillingModeManaged, "chat")
 		rc.Request.MaxTokens = nil
 		rc.Billing.OutputLimit = 65_536
-		if got := realEstimatorReserving(org, smallest)(context.Background(), rc, strict); got != want || got.USD <= 0 {
-			t.Errorf("%s: %+v, want %+v as for max_tokens 4096", name, got, want)
+		if got := realEstimatorReserving(org, 4096)(context.Background(), rc, strict); got != want || got.USD <= 0 {
+			t.Errorf("%s: %+v, want %+v as for max_tokens %d", name, got, want, modelMax)
 		}
+	}
+}
+
+// Under strict admission, a call that omits max_tokens is refused when the
+// model's full output could exceed the remaining budget, even when 4,096
+// output tokens would still fit.
+func TestStrictBudgetRefusesUnlimitedCallExceedingRemainingBudget(t *testing.T) {
+	const model = "gpt-4o"
+	listed, _ := modeldb.New(modeldb.BundledModels, nil).Get(model)
+	// Budget between 4,096 output tokens and the model's full 16,384 output.
+	limit := 8000 * listed.Pricing.OutputPerToken
+	p := burstPlugin(limit, true)
+	p.SetAdmissionEstimator(realEstimatorReserving(nil, 4096))
+
+	rc := estimateRC(model, "openai", models.BillingModeBYOK, "chat")
+	rc.Request.MaxTokens = nil
+	rc.Metadata[tenant.MetadataKeyOrgID] = "org"
+	rc.Metadata["auth_key_id"] = burstKey
+	if res := p.ProcessRequest(context.Background(), rc); res.Error == nil {
+		t.Fatalf("expected refusal for unlimited %s call under $%.4f strict budget", model, limit)
 	}
 }
 

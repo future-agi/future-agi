@@ -73,11 +73,24 @@ type spec struct {
 	credentialGrant    string
 	credentialRevision int64
 	credentialRequired bool
+	credentialKnown    bool   // the settings name a credential or hold one, usable or not
+	credentialMode     string // credential.mode of the settings
 	credentialExpiry   string
 
 	// fp is the upstream fingerprint: a change rebuilds the client; a change
 	// to anything else only replaces the spec.
 	fp string
+}
+
+// stored reports whether the server is reached with a credential that an admin
+// of the organization stores for it: not a person's own, not an account that is
+// signed in, none that is made for each call, and none of the gateway's operator.
+func (sp spec) stored() bool {
+	switch sp.credentialMode {
+	case "exchange", "id_jag", "vendor_end_user":
+		return false
+	}
+	return sp.credentialRequired && !sp.perUser && !sp.sharedOAuth && !sp.managedVendor && sp.builtin == "" && sp.source != SourceStatic
 }
 
 // serverIDPattern is the org config's server id rule.
@@ -198,6 +211,8 @@ func orgSpec(id string, s tenant.MCPServerSettings, cat credtemplate.Catalog) (s
 		credentialGrant:    grantIdentity,
 		credentialRevision: s.Credential.Revision,
 		credentialRequired: s.CredentialMode != "none" || s.Credential.CredentialID != "" || s.Auth != nil,
+		credentialKnown:    s.Credential.CredentialID != "" || s.Credential.Secret != nil || s.Auth != nil,
+		credentialMode:     s.CredentialMode,
 		credentialExpiry:   s.Credential.ExpiresAt,
 		// The era and the call settings (timeout_ms, forward_headers) reach
 		// the client as they do a YAML server's;

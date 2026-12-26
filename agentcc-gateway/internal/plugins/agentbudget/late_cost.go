@@ -60,12 +60,12 @@ func (p *Plugin) Keep(ctx context.Context, raw json.RawMessage, ttl time.Duratio
 
 // Book implements finalcost.Booker. A run that was stopped while the call waited
 // counts it too.
-func (p *Plugin) Book(ctx context.Context, raw json.RawMessage, micros int64) error {
+func (p *Plugin) Book(ctx context.Context, id string, _ bool, raw json.RawMessage, micros int64) error {
 	var b booking
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return err
 	}
-	_, err := p.settleHold(ctx, b.Org, b.Scope, b.Hold, micros+b.OwnKeyMicros, b.TTL)
+	_, err := p.runScopes().SettleLate(ctx, id, b.Org, b.Scope, b.Hold, micros+b.OwnKeyMicros, b.TTL)
 	for _, id := range b.More { // after the cost is counted, so that no other call takes it first
 		if _, voidErr := p.runScopes().Void(ctx, b.Org, b.Scope, id, b.TTL); voidErr != nil {
 			err = errors.Join(err, voidErr)
