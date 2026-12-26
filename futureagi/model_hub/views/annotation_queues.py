@@ -3226,7 +3226,7 @@ def _can_skip_on_default_queue(queue, request) -> bool:
     user = request.user
     workspace = getattr(request, "workspace", None) or queue.workspace
     if workspace is None:
-        return user.has_global_workspace_access(queue.organization)
+        return bool(user.has_global_workspace_access(queue.organization))
     if not user.can_write_to_workspace(workspace):
         return False
     return not (
