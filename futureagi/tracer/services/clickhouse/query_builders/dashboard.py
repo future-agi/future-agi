@@ -55,6 +55,7 @@ from tracer.services.clickhouse.query_builders.filters import (
     BooleanMetaFilterShapeError,
     ClickHouseFilterBuilder,
     boolean_meta_presence_condition,
+    build_null_test_predicate,
     resolve_annotation_label_output_type,
     resolve_boolean_meta_value,
     resolve_eval_filter_metadata,
@@ -64,6 +65,7 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _validate_attribute_key,
     compile_span_attribute_row_predicate,
 )
+from tracer.services.clickhouse.query_builders.ttft import TTFT_FILTER_EXPRESSION
 from tracer.services.clickhouse.trace_project_scope import (
     latest_live_project_traces_sql,
 )
@@ -1953,6 +1955,32 @@ class DashboardQueryBuilder:
             return self._qualify_span_expression(expression, alias)
         return expression
 
+    def _system_metric_presence_predicate(
+        self,
+        metric_name: str,
+        expression: str,
+        op: str,
+        *,
+        is_string: bool,
+        alias: str | None = None,
+    ) -> str:
+        """is_set / is_not_set on a system metric already resolved to SQL."""
+        if metric_name == "environment":
+            if op == "is_set":
+                return f"({expression} != '' AND {expression} != 'default')"
+            return f"({expression} = '' OR {expression} = 'default')"
+        if is_string:
+            return f"{expression} {FILTER_OPERATORS[op]}"
+        if metric_name == "time_to_first_token":
+            # The map reads 0 for a missing key; the filter expression is NULL.
+            expression = TTFT_FILTER_EXPRESSION
+            if alias:
+                expression = self._qualify_span_expression(expression, alias)
+        return (
+            build_null_test_predicate(expression, _PRESENCE_FILTER_OP_ALIAS[op])
+            or "0 = 1"
+        )
+
     def _breakdown_column_expression(self, breakdown_name: str) -> str | None:
         if (
             self._direct_end_users_available
@@ -2740,7 +2768,10 @@ class DashboardQueryBuilder:
                 raise InvalidMetricCombinationError(
                     f"Unsupported eval dashboard filter operation: {op}"
                 )
-            if is_presence and f_type != "eval_metric":
+            if is_presence and not (
+                f_type == "eval_metric"
+                or (f_type == "system_metric" and f_name.lower() in SYSTEM_METRICS)
+            ):
                 # Legacy no-value span filters have no scalar operand. The
                 # canonical attribute and presence adapters ran above.
                 continue
@@ -2755,7 +2786,18 @@ class DashboardQueryBuilder:
                     if string_expression is not None
                     else self._system_metric_expression(metric_key, alias="s")
                 )
-                if is_range:
+                if is_presence:
+                    filter_on_span = True
+                    where_parts.append(
+                        self._system_metric_presence_predicate(
+                            metric_key,
+                            span_expr,
+                            op,
+                            is_string=string_expression is not None,
+                            alias="s",
+                        )
+                    )
+                elif is_range:
                     filter_on_span = True
                     lo_key = f"_evf_{i}_lo"
                     hi_key = f"_evf_{i}_hi"
@@ -3363,15 +3405,18 @@ class DashboardQueryBuilder:
                     expression = f"s.{attribute_map}[%({key_param})s]"
                     is_string_filter = attribute_type not in ("number", "boolean")
 
-                if (
-                    filter_type == "system_metric"
-                    and filter_name.lower() == "environment"
-                    and operation in ("is_set", "is_not_set")
+                if filter_type == "system_metric" and operation in (
+                    "is_set",
+                    "is_not_set",
                 ):
                     span_predicates.append(
-                        f"({expression} != '' AND {expression} != 'default')"
-                        if operation == "is_set"
-                        else f"({expression} = '' OR {expression} = 'default')"
+                        self._system_metric_presence_predicate(
+                            metric_key,
+                            expression,
+                            operation,
+                            is_string=is_string_filter,
+                            alias="s",
+                        )
                     )
                     continue
 
@@ -4640,23 +4685,16 @@ class DashboardQueryBuilder:
                     logger.warning("Skipping unknown filter metric: %s", f_name)
                     continue
 
-                # This derived numeric value represents absence with NULL,
-                # not the empty string used by legacy system dimensions.
-                if f_name == "agent_talk_percentage" and op in ("is_set", "is_not_set"):
-                    null_test = "IS NOT NULL" if op == "is_set" else "IS NULL"
-                    clauses.append(f"{col} {null_test}")
-                    continue
-
-                if f_name == "environment" and op in ("is_set", "is_not_set"):
+                if op in ("is_set", "is_not_set"):
                     clauses.append(
-                        f"({col} != '' AND {col} != 'default')"
-                        if op == "is_set"
-                        else f"({col} = '' OR {col} = 'default')"
+                        self._system_metric_presence_predicate(
+                            f_name, col, op, is_string=is_string_filter
+                        )
                     )
                     continue
 
                 # No-value operators
-                if op in ("is_set", "is_not_set", "is_numeric", "is_not_numeric"):
+                if op in ("is_numeric", "is_not_numeric"):
                     op_tpl = FILTER_OPERATORS.get(op)
                     if op_tpl:
                         clauses.append(f"{col} {op_tpl}")
