@@ -15,7 +15,7 @@ from tracer.utils.adapters.base import (
 )
 from tracer.utils.adapters.base import guess_provider as _guess_provider
 from tracer.utils.langfuse_upsert import parse_langfuse_timestamp
-from tracer.utils.otel import SpanAttributes
+from tracer.utils.otel import SpanAttributes, calculate_cost_from_tokens
 
 _MAX_DIMENSION_LEN = 256
 
@@ -29,6 +29,70 @@ def _format_float(value: float) -> str:
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text
+
+
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def _extract_observation_cost(
+    obs: dict[str, Any],
+    usage: dict[str, Any],
+    model_name: str,
+    prompt_tokens: Any,
+    completion_tokens: Any,
+) -> tuple[float | int, bool]:
+    """Resolve observation cost from explicit fields or token pricing.
+
+    Returns ``(cost, estimated)`` where ``estimated`` is True when cost was
+    computed from token counts rather than supplied on the event.
+    """
+    cost = obs.get("calculatedTotalCost")
+    if cost is not None:
+        return cost or 0, False
+
+    cost_details = obs.get("costDetails")
+    if isinstance(cost_details, dict) and cost_details:
+        if cost_details.get("total") is not None:
+            return cost_details["total"] or 0, False
+        parts = [
+            num
+            for val in cost_details.values()
+            if (num := _finite_number(val)) is not None
+        ]
+        if parts:
+            return sum(parts), False
+
+    for usage_source in (obs.get("usage"), usage):
+        if not isinstance(usage_source, dict):
+            continue
+        total_cost = _finite_number(usage_source.get("totalCost"))
+        if total_cost is not None:
+            return total_cost, False
+        input_cost = _finite_number(usage_source.get("inputCost"))
+        output_cost = _finite_number(usage_source.get("outputCost"))
+        if input_cost is not None or output_cost is not None:
+            return (input_cost or 0.0) + (output_cost or 0.0), False
+
+    if model_name and (prompt_tokens or completion_tokens):
+        try:
+            estimated = calculate_cost_from_tokens(
+                prompt_tokens,
+                completion_tokens,
+                model_name,
+                project_type="observe",
+                unavailable=None,
+            )
+        except Exception:
+            estimated = None
+        if estimated is not None:
+            return estimated, True
+
+    return 0, False
 
 
 def _fallback_dimension_value(value: Any) -> str:
@@ -185,12 +249,14 @@ class LangfuseTransformer(BaseTraceTransformer):
             latency_seconds = obs.get("latency") or 0
             latency_ms = int(latency_seconds * 1000) if latency_seconds else 0
 
-            # Cost: Langfuse returns calculatedTotalCost or costDetails.total
-            cost = obs.get("calculatedTotalCost")
-            if cost is None:
-                cost_details = obs.get("costDetails") or {}
-                cost = cost_details.get("total", 0)
-            cost = cost or 0
+            # Cost: calculatedTotalCost -> costDetails -> legacy usage -> tokens
+            cost, cost_estimated = _extract_observation_cost(
+                obs,
+                usage,
+                model_name,
+                prompt_tokens,
+                completion_tokens,
+            )
 
             # Build eval_attributes matching traceAI SDK convention
             eval_attrs = self._build_eval_attributes(
@@ -204,6 +270,8 @@ class LangfuseTransformer(BaseTraceTransformer):
                 trace_user_id=raw_trace.get("userId"),
                 trace_session_id=raw_trace.get("sessionId"),
             )
+            if cost_estimated:
+                eval_attrs["fi.cost.kind"] = "estimated"
 
             # Langfuse environment / release become the hot ``environment`` /
             # ``release`` span columns (the CH adapter reads these keys first).
