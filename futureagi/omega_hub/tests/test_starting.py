@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 from io import StringIO
+from pathlib import Path
 
 import pytest
 from django.core.management import call_command
@@ -11,7 +13,7 @@ from rest_framework.test import APIClient
 
 from omega_hub import official_seed
 from omega_hub.models import Version
-from omega_hub.services import storage
+from omega_hub.services import starting, storage
 from omega_hub.tests.flows import publish
 from omega_hub.tests.helpers import entry_files
 
@@ -146,15 +148,32 @@ def test_scripts_from_the_short_list_change_nothing(world):
     assert _with(world, {"package.json": package})["packages"] == [CORE]
 
 
+@pytest.mark.parametrize("data", ["[]", "null", "7"])
+def test_a_file_called_package_json_that_is_no_object_has_no_scripts(world, data):
+    assert _with(world, {"samples/package.json": data})["packages"] == [CORE]
+
+
+def test_the_checker_and_the_registry_have_the_same_lists():
+    checker = Path(__file__).resolve().parents[3] / "services/omega-hub-checker/src"
+    code = (checker / "deps.mjs").read_text()
+
+    def names(constant: str) -> set[str]:
+        line = next(x for x in code.splitlines() if x.startswith(f"const {constant} ="))
+        return set(re.findall(r'"([^"]+)"', line))
+
+    assert names("SCRIPTS") == starting.SCRIPTS
+    assert names("SETTINGS") | names("LOCKFILES") == starting.SETTINGS
+
+
 def test_the_command_lists_versions_with_other_scripts(world):
     """What is on the Hub already stays there; a maintainer looks at it."""
     odd = json.dumps({"scripts": {"test": "x", "deploy": "x"}})
-    _with(world, {"package.json": odd})
+    _with(world, {"package.json": odd, ".pnpmfile.mjs": "export {}"})
     publish(world, "notes-plugin")
     out = StringIO()
     call_command("omega_hub_other_scripts", stdout=out)
     assert out.getvalue().splitlines() == [
-        "future-agi/first-agent@1.0.0  listed  package.json: deploy",
+        "future-agi/first-agent@1.0.0  listed  package.json: deploy, .pnpmfile.mjs",
         "2 version(s) looked at, 1 to look into",
     ]
 

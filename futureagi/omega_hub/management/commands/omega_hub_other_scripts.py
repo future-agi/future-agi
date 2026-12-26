@@ -1,5 +1,6 @@
-"""List the versions on the Hub whose package.json has a script that is not on the short list of today
-(`starting.SCRIPTS`). It only reads: whether such a version stays is for a maintainer to decide.
+"""List the versions on the Hub with a script that is not on the short list of today
+(`starting.SCRIPTS`), or with a settings file of a package manager (`starting.SETTINGS`). It only
+reads: whether such a version stays is for a maintainer to decide.
 
     python manage.py omega_hub_other_scripts
 """
@@ -12,8 +13,8 @@ from omega_hub.services import bundles, starting, storage
 
 class Command(BaseCommand):
     help = (
-        "List the versions whose package.json has a script that is not on the short list. "
-        "Changes nothing."
+        "List the versions with a script that is not on the short list, or with a settings "
+        "file of a package manager. Changes nothing."
     )
 
     def handle(self, *args, **options):
@@ -25,11 +26,12 @@ class Command(BaseCommand):
             try:
                 files = bundles.read_canonical(storage.read_bytes(version.bundle_key))
                 names = [
-                    *starting.other_scripts(files["entry"]),
-                    *(
-                        f"source/{one}"
-                        for one in starting.other_scripts(files["source"])
-                    ),
+                    f"{'source/' if part == 'source' else ''}{one}"
+                    for part in ("entry", "source")
+                    for one in (
+                        *starting.other_scripts(files[part]),
+                        *starting.settings_files(files[part]),
+                    )
                 ]
             except Exception as exc:  # noqa: BLE001 - one unreadable version stops none of the others
                 names = [f"its files cannot be read ({exc.__class__.__name__})"]
