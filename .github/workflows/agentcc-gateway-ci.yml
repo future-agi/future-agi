@@ -219,10 +219,12 @@ jobs:
       # hosted runner and ran internal/server, connectorcatalog/manifest and
       # connectorcatalog/restmcp past their 30 min -timeout (catalogue tests
       # run about 17x slower under the detector), with no race reported.
+      # internal/a2a is gated so the task store's cancel-against-send path
+      # stays race-free; it runs in seconds under the detector.
       # Widen this once the race build of those packages fits.
       - name: Run gateway tests under the race detector
         working-directory: agentcc-gateway
-        run: go test -race -count=1 -timeout 35m ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./internal/connectorcatalog/liveness/... ./cmd/agentcc/...
+        run: go test -race -count=1 -timeout 35m ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./internal/connectorcatalog/liveness/... ./internal/a2a/... ./cmd/agentcc/...
 
   gateway-pass:
     name: Gateway Tests Pass
