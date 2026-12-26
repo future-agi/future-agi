@@ -3,10 +3,13 @@ package server
 import (
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -308,5 +311,86 @@ func TestAnAnswerIsCountedWhenItsCallerLeavesTheLine(t *testing.T) {
 			}
 			takeEveryPlace(t, srv)()
 		})
+	}
+}
+
+// An answer that waits for its turn when the gateway stops is decoded and charged at its
+// own price, also after the stop has ended the calls. Only one that gets no turn in the
+// time of the stop keeps the mark of its call.
+func TestAWaitingAnswerIsSettledWhenTheGatewayStops(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		stop, grace time.Duration
+		free        func(s *Server) <-chan struct{} // when the places are given back
+		marks       int64
+	}{
+		{"a turn before the calls end", 10 * time.Second, 10 * time.Second, func(s *Server) <-chan struct{} {
+			begun := make(chan struct{})
+			go func() {
+				defer close(begun)
+				for stopping := false; !stopping; time.Sleep(time.Millisecond) {
+					s.lifecycle.Lock()
+					stopping = s.shuttingDown
+					s.lifecycle.Unlock()
+				}
+			}()
+			return begun
+		}, 0},
+		{"a turn after the calls end", 50 * time.Millisecond, 10 * time.Second, func(s *Server) <-chan struct{} { return s.reqBaseCtx.Done() }, 0},
+		{"no turn", 50 * time.Millisecond, 100 * time.Millisecond, func(*Server) <-chan struct{} { return nil }, 1},
+	} {
+		for _, surface := range managedSurfaces {
+			t.Run(tc.name+surface, func(t *testing.T) {
+				l := markedCalls(t)
+				srv := keepPlaces(l.srv)
+				srv.shutdownCancelGrace = tc.grace
+				var seen atomic.Int64
+				l.upstream(false, l.atTheUpstream(&seen, func(w http.ResponseWriter, _ *http.Request, model string) {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprintf(w, `{"id":"gen-1","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}],%s}`, model, largeAnswer, answerUsage)
+				}))
+				asked := make(chan struct{}, 16)
+				turn, next := srv.bodyLine.AnswerTurns(t.Context()), srv.httpServer.Handler
+				srv.httpServer.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					next.ServeHTTP(w, r.WithContext(answer.WithTurns(r.Context(), func(size int) func() {
+						asked <- struct{}{}
+						return turn(size)
+					})))
+				})
+				leave := sync.OnceFunc(takeEveryPlace(t, srv))
+				ln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				go func() { _ = srv.httpServer.Serve(ln) }()
+				var call sync.WaitGroup
+				defer call.Wait()
+				defer leave()
+				call.Go(func() {
+					req, _ := http.NewRequest(http.MethodPost, "http://"+ln.Addr().String()+surface, strings.NewReader(markBody(surface, false)))
+					req.Header.Set("Authorization", "Bearer "+managedOrgKey)
+					req.Header.Set("Content-Type", "application/json")
+					if resp, err := http.DefaultClient.Do(req); err == nil {
+						_, _ = io.Copy(io.Discard, resp.Body)
+						resp.Body.Close()
+					}
+				})
+				waitFor(t, "the answer that asks for its turn", asked)
+				if free := tc.free(srv); free != nil {
+					go func() { <-free; leave() }()
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), tc.stop)
+				defer cancel()
+				_ = srv.shutdownListeners(ctx)
+				if n := l.marks(); n != tc.marks || seen.Load() != 1 {
+					t.Errorf("%d marks after the stop, want %d; %d at the upstream", n, tc.marks, seen.Load())
+				}
+				if tc.marks == 0 {
+					l.expect(t, "after the stop", 105, false)
+					l.after(48 * time.Hour)
+					l.expect(t, "two days later", 105, false)
+				}
+			})
+		}
 	}
 }
