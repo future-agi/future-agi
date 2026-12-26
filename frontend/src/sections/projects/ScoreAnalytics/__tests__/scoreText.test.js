@@ -6,6 +6,7 @@ import {
   answerName,
   answerNote,
   answerTitle,
+  beforeText,
   changeCell,
   changeSentence,
   compareText,
@@ -58,14 +59,21 @@ describe("numbers", () => {
     expect(lengthText({ start: from, end: "2026-12-01T00:00:00Z" })).toBe(
       "30 days",
     );
-    // "Past 30D" is thirty days and what has passed of today, and a day is a
-    // day when the clocks change in it.
+    // "Past 30D" is thirty days and what has passed of today, in its last hour
+    // too; a range picked by the day ends with the last second of one.
     expect(lengthText({ start: from, end: "2026-12-01T22:30:00Z" })).toBe(
       "30 days",
     );
-    expect(lengthText({ start: from, end: "2026-11-07T23:00:00Z" })).toBe(
+    expect(lengthText({ start: from, end: "2026-12-01T23:20:00Z" })).toBe(
+      "30 days",
+    );
+    expect(lengthText({ start: from, end: "2026-11-07T23:59:59Z" })).toBe(
       "7 days",
     );
+    // The seven days before a week whose eighth day is almost over.
+    expect(
+      beforeText({ start: "2026-12-11T00:55:00Z", end: "2026-12-19T00:00:00Z" }),
+    ).toBe("the 7 days before");
     expect(lengthText({ start: from, end: "2026-11-02T00:00:00Z" })).toBe(
       "day",
     );

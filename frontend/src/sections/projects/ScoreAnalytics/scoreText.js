@@ -1,3 +1,5 @@
+import { addMinutes, differenceInDays } from "date-fns";
+
 // The words of the Annotation scores page, made from the numbers. Pure: each
 // takes the server's answer and returns text, so every sentence can be tested
 // for each kind of score and for none, one and many.
@@ -102,17 +104,26 @@ export function headline({ label, kind, headline: top, scale, latest }) {
 }
 
 /** How long a range is, in the words that name it: "30 days", "day",
- * "6 hours". A day begun is not one more ("Past 30D" is 30 days and today),
- * and one an hour short, when the clocks change, is still one. */
+ * "6 hours". A day begun is not one more, at any hour of it: "Past 30D" is 30
+ * days and today. Days are the reader's own, whole ones when the clocks change
+ * in them too, and a range may end with the last second of its last day. */
 export function lengthText(window) {
-  const ms = new Date(window.end) - new Date(window.start);
-  const days = Math.floor(ms / DAY_MS + 0.043);
+  const start = new Date(window.start);
+  const end = new Date(window.end);
+  const days = differenceInDays(addMinutes(end, 1), start);
   if (days >= 2) return `${days} days`;
+  const ms = end - start;
   if (Math.abs(ms - DAY_MS) < DAY_MS * 0.1) return "day";
   return plural(Math.max(1, Math.round(ms / 3600000)), "hour");
 }
 
-export const beforeText = (window) => `the ${lengthText(window)} before`;
+/** The period before, by the length of the range it ends at: it is as long,
+ * to the hour, and begins at no round one. */
+export function beforeText({ start, end }) {
+  const from = new Date(end);
+  const range = { start: from, end: new Date(2 * from - new Date(start)) };
+  return `the ${lengthText(range)} before`;
+}
 
 const points = (delta) => Math.round(Math.abs(delta) * 100);
 
