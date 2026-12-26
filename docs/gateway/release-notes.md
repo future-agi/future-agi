@@ -22,12 +22,15 @@ no test is not listed here as a feature.
   provider that is sent another model name is checked again before that provider is
   called. Before, it was called first, and then the answer was refused, also when the
   policy does not allow the model.
-- On `/v1/responses`, and on `/v1/messages` when the request is passed on as written, the
-  checks of an enforced policy run before a failover to another model too. The name of
-  the provider in front of a model does not make it another one, and a second provider
-  of the model that an alias stands for is not checked again.
-- A model that the policy refuses ends the request with 403. It is not tried again at
-  another provider, and no other fallback model is tried after it.
+- On `/v1/messages`, when the request is passed on as written, the checks of an enforced
+  policy run before a fallback to another model too. The name of the provider in front of
+  a model does not make it another one, unless the provider lists it so: then the policy
+  reads the listed name. A second provider of the model that an alias stands for is not
+  checked again.
+- On `/v1/responses` a policy reads the name that the caller asked for, also when it is an
+  alias of another model. A second provider of that model is not checked again.
+- A fallback model that the policy refuses ends the request with 403. It is not tried
+  again at another provider, and no other fallback model is tried after it.
 - A policy that is only watched runs its checks for the second model on chat and on
   translated `/v1/messages`, also for a request with routing fields for OpenRouter.
   Before, such a request was reported as if the policy had been triggered. On the other

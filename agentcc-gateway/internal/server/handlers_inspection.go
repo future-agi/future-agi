@@ -124,7 +124,13 @@ func (h *Handlers) uncheckedInputRefusal(ctx context.Context, rc *models.Request
 			"the key's guardrail policy cannot check the fields provider, plugins, transforms and route, so the request was not sent"))
 	}
 	if chain := messagesChainFrom(ctx); chain != nil {
-		nameChecked(rc, checkedName(rc, p, rc.Request.Model, chain.asked))
+		name := checkedName(rc, p, rc.Request.Model, chain.asked)
+		if name != chain.asked {
+			// Another model is read by the id that its provider lists, as at first. That
+			// can begin with the provider's own name (anthropic/claude-haiku-4.5).
+			name = chain.sentModel(rc, p, rc.Request.Model)
+		}
+		nameChecked(rc, name)
 	}
 	if refusal := h.reAdmitChangedInspection(ctx, rc); refusal != nil {
 		return routing.RejectDispatch(refusal)
