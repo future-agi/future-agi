@@ -171,8 +171,8 @@ var mediaRequests = []struct {
 	{"speech in pieces", "/v1/audio/speech/stream", map[string]any{"input": "good day", "voice": "alloy"},
 		map[string]any{"instructions": "Speak slowly"}, map[string]string{"instructions": `"Speak slowly"`}},
 	{"transcription", "/v1/audio/transcriptions", map[string]any{},
-		map[string]any{"chunking_strategy": "auto", "known_speaker_names[]": []string{"Ada", "Ben"}, "include[]": "logprobs"},
-		map[string]string{"chunking_strategy": "auto", "known_speaker_names[]": "Ada|Ben", "include[]": "logprobs"}},
+		map[string]any{"chunking_strategy": "auto", "languages[]": []string{"en", "fr"}, "include[]": "logprobs"},
+		map[string]string{"chunking_strategy": "auto", "languages[]": "en|fr", "include[]": "logprobs"}},
 }
 
 func mediaFields(parts ...map[string]any) map[string]any {
@@ -245,6 +245,7 @@ func TestAPictureThatCostsMoreIsNotAskedFor(t *testing.T) {
 	for left, more := range map[string]map[string]any{
 		"svg,output_format":                           {"output_format": "svg", "svg": map[string]any{"model": "m"}},
 		"frame_count,frame_duration_ms,output_format": {"output_format": "gif", "frame_count": 16, "frame_duration_ms": 200},
+		"output_format":                               {"output_format": json.RawMessage(`"s\u0076g"`)},
 	} {
 		vendor := &mediaVendor{}
 		w := sendMedia(t, mediaAtOpenAI(t, vendor), "/v1/images/generations", mediaFields(map[string]any{"prompt": "a ferry", "background": "opaque"}, more))
@@ -296,6 +297,56 @@ func TestAMediaCallIsNotRefusedForItsOptions(t *testing.T) {
 					t.Errorf("the last call carried %v, want %v; the answer names %q", last, sent, w.Header().Get("x-agentcc-translation-drops"))
 				}
 			})
+		}
+	}
+}
+
+// A picture comes only in a format that costs what is recorded, however the word is written.
+func TestOnlyFormatsOfOnePicture(t *testing.T) {
+	provider := optionsProvider{documented: []string{"output_format"}}
+	for value, sent := range map[string]bool{`"png"`: true, `"jpeg"`: true, `"webp"`: true, `"we\u0062p"`: true, `"\u0067if"`: false, `"SVG"`: false, `" gif"`: false, `["svg"]`: false, `null`: false, `7`: false} {
+		var left []string
+		if kept := optionsFor(provider, models.PictureCall, models.MediaOptions{"output_format": json.RawMessage(value)}, &left); (len(kept) == 1) != sent || slices.Contains(left, "output_format") == sent {
+			t.Errorf("%s: kept %v, left out %v", value, kept, left)
+		}
+	}
+}
+
+// Two options that do not go together, such as a compression with a format that Azure does
+// not have: without both, the picture comes as it did before any was sent. Three calls are
+// the most, and a refusal of the content ends them.
+func TestTwoRefusedOptionsCostNoPicture(t *testing.T) {
+	named := func(name, code string) error {
+		return &models.APIError{ProviderStatus: http.StatusBadRequest, ProviderParam: name, Code: code, Message: name}
+	}
+	names := []string{"background", "output_compression", "output_format"}
+	for what, tc := range map[string]struct {
+		second, third error
+		calls         int
+		answered      bool
+	}{
+		"another one":                  {named("output_compression", ""), nil, 3, true},
+		"another one, then the call":   {named("output_compression", ""), named("prompt", ""), 3, false},
+		"another one, then a third":    {named("output_compression", ""), named("background", ""), 3, false},
+		"the same one":                 {named("output_format", ""), nil, 2, false},
+		"the prompt":                   {named("prompt", ""), nil, 2, false},
+		"the content":                  {named("background", "moderation_blocked"), nil, 2, false},
+		"the content, Azure's old way": {named("background", "contentFilter"), nil, 2, false},
+	} {
+		rc := models.AcquireRequestContext()
+		var sent [][]string
+		first := named("output_format", "")
+		_, left, err := sendWithOptions(rc, optionsProvider{documented: names}, models.PictureCall, names, nil, func(names []string) (int, error) {
+			sent = append(sent, names)
+			return 0, []error{first, tc.second, tc.third}[len(sent)-1]
+		})
+		rc.Release()
+		if len(sent) != tc.calls || (err == nil) != tc.answered || !tc.answered && err != first {
+			t.Errorf("%s: %v after %v", what, err, sent)
+			continue
+		}
+		if !slices.Equal(sent[1], names[:2]) || tc.calls == 3 && len(sent[2]) != 0 || tc.answered != slices.Equal(left, names) {
+			t.Errorf("%s: sent %v, left out %v", what, sent, left)
 		}
 	}
 }
@@ -712,6 +763,12 @@ func TestASampleIsNoPersonalData(t *testing.T) {
 		"a sample":                      {models.MediaOptions{"voice_sample": marshalString(sample)}, true},
 		"beside a text":                 {models.MediaOptions{"voice_sample": marshalString(sample), "note": marshalString("pay " + wallet)}, false},
 		"where a provider reads a text": {models.MediaOptions{"instructions": marshalString(sample)}, false},
+		"a number behind a sample":      {models.MediaOptions{"voice_sample": marshalString(inLines(sample, 76, "\n") + "\n+14155550100")}, false},
+		"such a one with an end":        {models.MediaOptions{"voice_sample": marshalString(inLines(sample, 76, "\r\n") + "\r\n4111111111111111\r\n")}, false},
+		"behind an address":             {models.MediaOptions{"voice_sample": marshalString("data:audio/wav;base64," + inLines(sample, 76, "\n") + "\n+14155550100")}, false},
+		"in the address":                {models.MediaOptions{"voice_sample": marshalString("data:audio/wav; from=+14155550100;base64," + sample)}, false},
+		"who asks":                      {models.MediaOptions{"safety_identifier": marshalString(wallet)}, true},
+		"who asks, in another option":   {models.MediaOptions{"extra": json.RawMessage(`{"safety_identifier":"` + wallet + `"}`)}, false},
 		"in lines":                      {models.MediaOptions{"voice_sample": marshalString(inLines(sample, 76, "\r\n"))}, true},
 		"in short lines":                {models.MediaOptions{"voice_sample": marshalString(inLines(sample, 40, "\n"))}, false},
 		"a list of persons":             {models.MediaOptions{"voice_sample": marshalString(persons)}, false},

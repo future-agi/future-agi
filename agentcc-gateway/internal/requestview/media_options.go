@@ -65,7 +65,15 @@ func freeTexts(fields []Field, whole *Whole, at, name string, all bool, value an
 		if name == "instructions" {
 			role = "system"
 		}
-		return append(fields, Field{Role: role, At: at, Text: value, Option: true, Sample: !all && isSample(value), Set: func(text string) { set(text) }, Whole: whole})
+		sample := !all && isSample(value)
+		if sample {
+			if beside := besideSample(value); beside != "" {
+				fields = append(fields, Field{At: at, Text: beside, Option: true})
+			}
+		}
+		// An identifier of a user has numbers of persons in it by chance too, each time the
+		// same. The field user, which it takes the place of, is not read at all.
+		return append(fields, Field{Role: role, At: at, Text: value, Option: true, Sample: sample || at == "safety_identifier", Set: func(text string) { set(text) }, Whole: whole})
 	case []any:
 		for i := range value {
 			fields = freeTexts(fields, whole, fmt.Sprintf("%s[%d]", at, i), name, all, value[i], func(v any) { value[i] = v })
@@ -129,7 +137,31 @@ func mediaData(text string) (data string, parameters, ok bool) {
 // speaker's voice: all of it is base64, and it says nothing else.
 func isMedia(text string) bool {
 	data, parameters, ok := mediaData(text)
-	return ok && !parameters && !strings.ContainsAny(data, "\r\n") && isBase64(data)
+	return ok && !parameters && !strings.ContainsAny(data, "\r\n") && isBase64(data) && !isNumber(data)
+}
+
+// besideSample is what a sample (isSample) says that is no sound or picture: the parameters
+// of its address, and a last line that is a number. The checks that pass over the sample
+// read it. A rule that rewrites it refuses the request, since it has no place of its own.
+func besideSample(text string) string {
+	data, _, address := mediaData(text)
+	if !address {
+		data = text
+	}
+	var beside []string
+	if address {
+		beside = strings.Split(strings.TrimSuffix(text, ";base64,"+data), ";")[1:]
+	}
+	data = strings.TrimRight(data, "\r\n")
+	if last := data[strings.LastIndexByte(data, '\n')+1:]; isNumber(last) {
+		beside = append(beside, last)
+	}
+	return strings.Join(beside, "\n")
+}
+
+// isNumber reports whether text has digits and the signs of a number only.
+func isNumber(text string) bool {
+	return text != "" && strings.Trim(text, "0123456789+-") == ""
 }
 
 // isSample reports whether text is a sound or a picture as base64 alone, or as an address

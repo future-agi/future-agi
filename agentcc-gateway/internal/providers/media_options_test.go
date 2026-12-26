@@ -2,6 +2,7 @@ package providers_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -28,7 +29,9 @@ func TestWhichMediaOptionsAProviderGets(t *testing.T) {
 		{"openai", "https://api.openai.com.example.com", false, "", true},
 		{"openai", "https://litellm.example.com", true, "", false},
 		{"openai", "https://api.openai.com", true, "", false},
-		{"azure", "https://res.openai.azure.com", false, "output_format", false},
+		{"azure", "https://res.openai.azure.com", false, "moderation", false},
+		{"openai", "https://res.openai.azure.com/openai/v1", false, "moderation", false},
+		{"openai", "https://res.openai.azure.com.example.com/openai/v1", false, "", true},
 		{"azure", "https://proxy.example.com", false, "", true},
 		{"azure", "https://proxy.example.com", true, "", false},
 	} {
@@ -48,6 +51,13 @@ func TestWhichMediaOptionsAProviderGets(t *testing.T) {
 			if all != tc.all || (len(documented) == 0) != (tc.none || tc.all) || slices.Contains(documented, "svg") || slices.Contains(documented, "frame_count") || slices.Contains(documented, "stream") {
 				t.Errorf("%s at %s, all fields %t: %q, %t", tc.format, tc.host, tc.all, documented, all)
 			}
+		}
+		// Only OpenAI's own page has these two, and Azure's names what a transcript includes.
+		if pictures, _ := p.MediaOptions(models.PictureCall); slices.Contains(pictures, "safety_identifier") != (tc.picture != "" && !strings.Contains(tc.host, "azure")) {
+			t.Errorf("%s at %s: pictures %q", tc.format, tc.host, pictures)
+		}
+		if words, _ := p.MediaOptions(models.TranscriptionCall); slices.Contains(words, "include") != (tc.picture != "") || slices.Contains(words, "known_speaker_names") {
+			t.Errorf("%s at %s: transcriptions %q", tc.format, tc.host, words)
 		}
 		if documented, _ := p.MediaOptions(models.PictureCall); tc.picture != "" && !slices.Contains(documented, tc.picture) {
 			t.Errorf("%s: %q, want %s among them", tc.host, documented, tc.picture)

@@ -23,17 +23,20 @@ func optionsFor(p providers.Provider, call models.MediaCall, options models.Medi
 	stripOwnFields(options)
 	leaveOutRouting(options, leftOut)
 	keepDocumented(p, call, options, leftOut)
-	if _, all := mediaOptionsOf(p, call); !all && call == models.PictureCall && slices.Contains(drawnApart, string(options["output_format"])) {
-		delete(options, "output_format")
-		*leftOut = append(*leftOut, "output_format")
+	if _, all := mediaOptionsOf(p, call); !all && call == models.PictureCall && options["output_format"] != nil {
+		var format string
+		if json.Unmarshal(options["output_format"], &format) != nil || !slices.Contains(pictureFormats, format) {
+			delete(options, "output_format")
+			*leftOut = append(*leftOut, "output_format")
+		}
 	}
 	return options
 }
 
-// drawnApart are the formats that cost more than a picture of this size and quality, which
-// is what the recorded cost has: svg is written by a second model, and gif has 9 pictures
-// or more.
-var drawnApart = []string{`"svg"`, `"gif"`}
+// pictureFormats are the formats that cost what a picture of this size and quality does,
+// which is what the recorded cost has. An svg is written by a second model, and a gif has 9
+// pictures or more.
+var pictureFormats = []string{"png", "jpeg", "webp"}
 
 // mediaOptionsOf is what p says of the options of a call (openai.Provider.MediaOptions). A
 // provider of another API takes none.
@@ -118,8 +121,9 @@ func stripOwnFields(options models.MediaOptions) {
 
 // sendWithOptions makes a picture or sound call with the options names. On Future AGI
 // credits it carries none, as before the gateway sent any. A provider that refuses one of
-// them by its name is asked once more without it, and when that fails too the first
-// refusal is the answer. An entry that takes all fields is asked once. left is what the
+// them by its name is asked once more without it, and when it refuses another one then, a
+// last time without any, as before. When that fails too the first refusal is the answer.
+// An entry that takes all fields is asked once. left is what the
 // call did not carry, with leftOut (nameLeftOut).
 func sendWithOptions[T any](rc *models.RequestContext, p providers.Provider, kind models.MediaCall, names, leftOut []string, call func(names []string) (T, error)) (answer T, left []string, err error) {
 	sent := names
@@ -130,7 +134,12 @@ func sendWithOptions[T any](rc *models.RequestContext, p providers.Provider, kin
 	if _, all := mediaOptionsOf(p, kind); !all {
 		if named := refusedOption(err, sent); named != "" {
 			without := slices.DeleteFunc(slices.Clone(sent), func(name string) bool { return optionOf(name) == named })
-			if again, second := call(without); second == nil {
+			again, second := call(without)
+			if refusedOption(second, without) != "" {
+				without = nil
+				again, second = call(nil)
+			}
+			if second == nil {
 				answer, sent, err = again, without, nil
 			}
 		}
@@ -175,14 +184,14 @@ func optionOf(name string) string {
 
 // contentCodes are the codes by which OpenAI and Azure refuse what a caller wrote, or the
 // picture that came of it. A provider can charge for each try of those.
-var contentCodes = []string{"moderation_blocked", "content_policy_violation", "content_filter"}
+var contentCodes = []string{"moderation_blocked", "content_policy_violation", "content_filter", "contentfilter"}
 
 // refusedOption is the option of names that a provider's refusal names in its field for
 // that (param), or "". Its sentences are not read: they can quote the request, and speak of
 // the content in the same words.
 func refusedOption(err error, names []string) string {
 	var refusal *models.APIError
-	if !errors.As(err, &refusal) || slices.Contains(contentCodes, refusal.Code) {
+	if !errors.As(err, &refusal) || slices.Contains(contentCodes, strings.ToLower(refusal.Code)) {
 		return ""
 	}
 	if status := cmp.Or(refusal.ProviderStatus, refusal.UpstreamStatus); status != http.StatusBadRequest && status != http.StatusUnprocessableEntity {

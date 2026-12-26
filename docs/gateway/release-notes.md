@@ -210,8 +210,8 @@ check the numbers that your program sends: they count now for each new key.
 - `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/speech/stream` and
   `/v1/audio/transcriptions` send more of what the caller asks for to OpenAI and Azure:
   the fields that these providers document, such as `background`, `output_format`,
-  `moderation`, `instructions`, `chunking_strategy`, `known_speaker_names[]` and
-  `include[]`. Before, they were left out without a word.
+  `moderation`, `instructions`, `chunking_strategy` and `include[]`. Before, they were left
+  out without a word.
 - **Everything else is left out as before**, and the response header
   `x-agentcc-translation-drops` names it. That holds for a field that the provider does not
   document, and for every such field at another host, also one with OpenAI's API.
@@ -219,21 +219,22 @@ check the numbers that your program sends: they count now for each new key.
   `pass_unknown_options: true`, for a proxy or a server of your own. Then each field goes
   out as it came, and the answer of that server is the answer.
 - Left out and named as well are fields that make a call cost more than the gateway
-  records: `svg`, `output_format` `svg` and `gif`, `frame_count`, `frame_duration_ms`,
-  `partial_images` and `known_speaker_references[]`.
+  records: `svg`, each `output_format` but `png`, `jpeg` and `webp`, `frame_count`,
+  `frame_duration_ms`, `partial_images` and `known_speaker_references[]`, and with these the
+  `known_speaker_names[]` that belong to them.
 - When OpenAI or Azure refuses one of these fields by its name, with 400 or 422, the call is
-  made once more without it, and the header names it. Any other refusal is the answer
-  after one call.
+  made once more without it. When another one is refused then, it is made a last time
+  without any of them, as before. The header names what was left out. Any other refusal is
+  the answer after one call.
 - The gateway's own fields, `session_id` and `agent` and `omega` in `metadata`, are not
   sent on, as on chat. Nor are the fields that choose a provider on chat, such as `models`
   and `provider`, and `extra_body`.
 - Guardrails read the free texts among the options that are sent, such as `instructions`,
   and rewrite them where the provider reads them. A setting such as `webp` or `low` is not
-  read, nor is a picture or a sound as a data address. One in another form of base64 is
-  read by every check but PII detection, which would find numbers in it by chance and so
-  does not see one that somebody puts there, and the check on injected instructions. Rules
-  on the length, the language and the topic of a request judge its prompt or input alone,
-  as before.
+  read, nor is a picture or a sound as a data address. PII detection and the check on
+  injected instructions do not read a picture or a sound in base64, nor `safety_identifier`,
+  as they do not read `user`. Rules on the length, the language and the topic of a request
+  judge its prompt or input alone, as before.
 - A picture with `stream: true` is answered with the events of the API
   (`image_generation.completed`), made when the whole answer is there. Before, the answer
   was one JSON object, which the client libraries read as a stream without events.
@@ -247,7 +248,8 @@ check the numbers that your program sends: they count now for each new key.
 
 Proof: `TestMediaOptionsReachTheProvider`, `TestAnEntryCanGetEveryField`,
 `TestAMediaCallIsNotRefusedForItsOptions`, `TestARefusalOfTheContentIsNotAskedAgain`,
-`TestAPictureThatCostsMoreIsNotAskedFor`, `TestAMediaCallThatAsksForAStreamGetsEvents`,
+`TestAPictureThatCostsMoreIsNotAskedFor`, `TestTwoRefusedOptionsCostNoPicture`,
+`TestAMediaCallThatAsksForAStreamGetsEvents`,
 `TestAnAnswerThatEventsCannotCarryStaysWhole`, `TestTheGatewaysOwnFieldsStayHere`,
 `TestChecksReadTheTextsOfMediaOptions`, `TestSettingsAreNoTexts`,
 `TestSpeechRecordsTheInstructionsThatWereSent`.

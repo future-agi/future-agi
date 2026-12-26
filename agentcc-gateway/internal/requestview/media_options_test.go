@@ -32,7 +32,8 @@ func TestSettingsAreNoTexts(t *testing.T) {
 		persons = append(persons, fmt.Sprintf("Ada-Lovelace-%c+1415555%04d", 65+i%26, 100+i))
 	}
 	list := strings.Join(persons, "\n")
-	samples := []string{sample, padded + "\n", sample[:1000], sample + "\n", lines, sample + "\r\n", safe, recording, "data:audio/wav;base64," + lines, twoCodecs, "data:application/octet-stream;x=1;base64,QUJD"}
+	samples := []string{sample, padded + "\n", sample[:1000], sample + "\n", lines, sample + "\r\n", safe, recording, "data:audio/wav;base64," + lines, twoCodecs, "data:application/octet-stream;x=1;base64,QUJD",
+		sample + "\n+14155550100", "data:audio/wav;base64,4111111111111111", "data:audio/wav;x=7;y=8;base64,QUJD"}
 	together := strings.Repeat("sayitslowlynow", 100)
 	for option, want := range map[string][]string{
 		`"output_format":"webp"`: nil, `"size":"1024x1536"`: nil, `"seed":7`: nil, `"moderation":"low"`: nil, `"aspect":"16:9"`: nil, `"x":""`: nil,
@@ -58,13 +59,13 @@ func TestSettingsAreNoTexts(t *testing.T) {
 		`"voice_sample":"data:audio/wav;base64,` + strings.ReplaceAll(lines, "\r\n", `\r\n`) + `"`: {"data:audio/wav;base64," + lines},
 		`"voice_sample":"` + sample[:1500] + `\r\n` + sample[1500:] + `"`:                          {sample[:1500] + "\r\n" + sample[1500:]},
 		`"voice_sample":"` + sample[:1500] + `\n` + sample[1500:2500] + `\n` + sample[2500:] + `"`: {sample[:1500] + "\n" + sample[1500:2500] + "\n" + sample[2500:]},
-		`"voice_sample":"` + twoCodecs + `"`:                                                       {twoCodecs},
+		`"voice_sample":"` + twoCodecs + `"`:                                                       {" codecs=vp9,opus", twoCodecs},
 		`"voice_sample":"` + strings.Join(persons, `\n`) + `"`:                                     {list},
 		`"voice_sample":"data:audio/wav;base64,` + strings.Join(persons, `\n`) + `"`:               {"data:audio/wav;base64," + list},
 		`"voice_sample":"` + safe + `"`:                                                            {safe},
 		`"voice_sample":"` + safe[:1000] + `/+"`:                                                   {safe[:1000] + "/+"},
-		`"voice_sample":"` + recording + `"`:                                                       {recording},
-		`"voice_sample":"data:application/octet-stream;x=1;base64,QUJD"`:                           {"data:application/octet-stream;x=1;base64,QUJD"},
+		`"voice_sample":"` + recording + `"`:                                                       {"codecs=opus", recording},
+		`"voice_sample":"data:application/octet-stream;x=1;base64,QUJD"`:                           {"x=1", "data:application/octet-stream;x=1;base64,QUJD"},
 		`"Hotwords":["Ada"],"x":{"Instructions":"low"}`:                                            {"Ada", "low"},
 		`"voice_sample":"` + together + `"`:                                                        {together},
 		`"voice_sample":"` + together + `+1"`:                                                      {together + "+1"},
@@ -77,6 +78,10 @@ func TestSettingsAreNoTexts(t *testing.T) {
 		`"voice_sample":"data:audio/wav;base64,QUI"`:                                               nil,
 		`"voice_sample":"data:audio/wav;base64,say it"`:                                            {"data:audio/wav;base64,say it"},
 		`"voice_sample":"data:audio/wav;base64,QUJD\nQUJD"`:                                        {"data:audio/wav;base64,QUJD\nQUJD"},
+		`"voice_sample":"` + sample + `\n+14155550100"`:                                            {"+14155550100", sample + "\n+14155550100"},
+		`"voice_sample":"data:audio/wav;base64,4111111111111111"`:                                  {"4111111111111111", "data:audio/wav;base64,4111111111111111"},
+		`"voice_sample":"data:audio/wav;x=7;y=8;base64,QUJD"`:                                      {"x=7\ny=8", "data:audio/wav;x=7;y=8;base64,QUJD"},
+		`"safety_identifier":"5f4dcc3b5aa765d61d8327deb882cf99"`:                                   {"5f4dcc3b5aa765d61d8327deb882cf99"},
 		`"voice_sample":"data:audio/wav;base64,"`:                                                  {"data:audio/wav;base64,"},
 		`"voice_sample":"data:;base64,QUJD"`:                                                       {"data:;base64,QUJD"},
 		`"voice_sample":"data:text/plain;base64,QUJD"`:                                             {"data:text/plain;base64,QUJD"},
@@ -95,7 +100,7 @@ func TestSettingsAreNoTexts(t *testing.T) {
 			if !field.Option {
 				t.Errorf("%s is read as what the caller says", field.At)
 			}
-			if want := strings.HasPrefix(option, `"voice_sample"`) && slices.Contains(samples, field.Text); field.Sample != want {
+			if want := strings.HasPrefix(option, `"safety_identifier"`) || strings.HasPrefix(option, `"voice_sample"`) && slices.Contains(samples, field.Text); field.Sample != want {
 				t.Errorf("%.80s: a sample = %t", option, field.Sample)
 			}
 		}

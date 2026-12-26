@@ -40,7 +40,8 @@ type Field struct {
 	Text string
 	// Option marks a text beside what the caller says (models.Message.Option).
 	Option bool
-	// Sample marks a picture or a sound in base64 (models.Message.Sample).
+	// Sample marks a text that has numbers of persons in it by chance: a picture or a
+	// sound in base64, or an identifier of a user (models.Message.Sample).
 	Sample bool
 	// Set writes a rewrite of Text where the provider reads it. A field
 	// without Set cannot be rewritten.
