@@ -92,6 +92,7 @@ func TestLateCostWorkerNeedsAManagedProvider(t *testing.T) {
 			if err := d.startServerWiring(); err != nil {
 				t.Fatal(err)
 			}
+			d.creditsPlugin.StartLateCosts(ctx)
 			want := len(sources) > 0
 			for range 100 { // the worker asks at once when it starts
 				if time.Sleep(5 * time.Millisecond); want && asked.n.Load() > 0 {

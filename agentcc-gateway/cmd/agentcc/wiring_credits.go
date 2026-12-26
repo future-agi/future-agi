@@ -68,8 +68,7 @@ func initCredits(d *wiringDeps) error {
 		h.SetBilling(plugin)
 		plugin.StartSettlementReplay(d.ctx)
 		if d.redis != nil && len(d.catalogSources) > 0 { // else no stream waits for its cost
-			plugin.SetLateCosts(lateCosts(d))
-			plugin.StartLateCosts(d.ctx)
+			plugin.SetLateCosts(lateCosts(d)) // main starts its worker
 		}
 		if len(d.catalogSources) > 0 {
 			slog.Info("managed models enabled", "providers", len(d.catalogSources),

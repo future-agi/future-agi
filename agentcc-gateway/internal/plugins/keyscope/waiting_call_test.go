@@ -40,7 +40,7 @@ func TestWaitingCallIsBookedWithItsFinalCost(t *testing.T) {
 // A gateway that has just started settles waiting calls before it knows their keys. The
 // key's budget counts them all the same. A key that it knows counts on its budget of now.
 func TestWaitingCallCountsBeforeItsKeyIsKnown(t *testing.T) {
-	for _, period := range []string{ks.PeriodDaily, ks.PeriodMonthly, ks.PeriodGrant} {
+	for _, period := range []string{ks.PeriodDaily, ks.PeriodWeekly, ks.PeriodMonthly, ks.PeriodGrant} {
 		t.Run(period, func(t *testing.T) {
 			store, keys := newStore(t, "1.00", period)
 			key, spend := keys[rawBudgeted], ks.NewSpend(nil)
@@ -59,7 +59,7 @@ func TestWaitingCallCountsBeforeItsKeyIsKnown(t *testing.T) {
 				t.Errorf("spent %d before the key is known, want 250000", got)
 			}
 
-			other := map[string]string{ks.PeriodDaily: ks.PeriodMonthly, ks.PeriodMonthly: ks.PeriodDaily, ks.PeriodGrant: ks.PeriodDaily}[period]
+			other := map[string]string{ks.PeriodDaily: ks.PeriodMonthly, ks.PeriodWeekly: ks.PeriodGrant, ks.PeriodMonthly: ks.PeriodDaily, ks.PeriodGrant: ks.PeriodWeekly}[period]
 			changed, _ := newStore(t, "1.00", other)
 			spend = ks.NewSpend(nil)
 			if err := New(changed, spend).Book(context.Background(), booking, 250_000); err != nil {
