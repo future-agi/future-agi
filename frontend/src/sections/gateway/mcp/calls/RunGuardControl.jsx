@@ -82,8 +82,10 @@ function unknownOutcome(error, outcome) {
 function runGuardError(error, runId, outcome) {
   const status = statusOf(error);
   if (status === 403) return apiMessage(error) || RUN_GUARD_ADMIN_ONLY;
-  if (status === 404)
-    return `No tool call in this organization belongs to run ${runId}.`;
+  // The API says what is stored of the run, or what did not happen.
+  if (["not_found", "query_timeout"].includes(bodyOf(error)?.code))
+    return apiMessage(error);
+  if (status === 404) return `No call of run ${runId} is stored.`;
   if (outcome) {
     const detail = apiMessage(error);
     const refused = `The run was not ${outcome}.`;
@@ -98,22 +100,90 @@ function runGuardError(error, runId, outcome) {
   return apiErrorMessage(error, fallback);
 }
 
+// What a stop reached: the budget scopes of the run, and those that go on.
+const reachOf = (state) => ({
+  stopped: state?.stopped_scopes || [],
+  left: state?.scopes_left || [],
+});
+
+// A run can have a scope for each call: a sentence names the first few.
+const NAMED_SCOPES = 10;
+const namesOf = (scopes) =>
+  scopes.length > NAMED_SCOPES
+    ? `${scopes.slice(0, NAMED_SCOPES).join(", ")} and ${scopes.length - NAMED_SCOPES} more`
+    : scopes.join(", ");
+
+function stopFeedback(state, target) {
+  const { stopped, left } = reachOf(state);
+  if (left.length)
+    return {
+      tone: "warning",
+      text: `The run is not stopped as a whole. Stopped: ${namesOf(stopped)}. Not stopped: ${namesOf(left)}. These calls go on: stop the run again.`,
+    };
+  if (stopped.length > 1)
+    return {
+      tone: "success",
+      text: `Run stopped. Its model calls and tool calls are refused in each of its budget scopes until that scope is resumed: ${namesOf(stopped)}.`,
+    };
+  return { tone: "success", text: target.stopped };
+}
+
+// A run can have a scope for each call, and each control reads its own state.
+const SHOWN_SCOPES = 20;
+
 const isGuard = (value) =>
   Boolean(value) && typeof value === "object" && "stopped" in value;
 
-// One run's guard on MCP > Tool calls: Running, Paused (the calls its
+// The budget scopes of a run whose calls have more than one: a stop holds for one.
+const scopesOf = (error) =>
+  (bodyOf(error)?.code === "run_scope_ambiguous" &&
+    bodyOf(error)?.details?.budget_scopes) ||
+  [];
+
+// What a stop is for: the run, or one budget scope of its calls.
+function targetOf(runId, scope) {
+  if (!scope)
+    return {
+      id: runId,
+      title: `Run ${runId}`,
+      label: "Run guard",
+      refused: `Run ${runId}'s model calls and tool calls are refused`,
+      others:
+        " If they have a budget scope, every other run with that scope is stopped too.",
+      stopped:
+        "Run stopped. Its model calls and tool calls are refused until it is resumed. A call that sends another budget scope goes on.",
+    };
+  const own = scope === runId;
+  const title = own ? "Calls without a budget scope" : `Budget scope ${scope}`;
+  return {
+    id: `~${scope}`,
+    title,
+    label: `Run guard: ${title}`,
+    refused: own
+      ? `The calls of run ${runId} without a budget scope are refused`
+      : `Every call with the budget scope ${scope} is refused`,
+    others: own ? "" : " This holds for other runs with that scope too.",
+    stopped: own
+      ? "Stopped. Calls with this run ID and no budget scope are refused until it is resumed. Calls with a budget scope go on: stop that scope by itself."
+      : `Stopped. Every call with the budget scope ${scope} is refused until it is resumed. The run's other calls go on.`,
+  };
+}
+
+// One run's guard on MCP > Tool calls and on the run's own page: Running, Paused (the calls its
 // envelope allows are used) or Stopped (with the reason), and Stop (after a
 // confirmation) and Resume, which clears the stop and gives the run a fresh
 // call allowance. Owner or Admin only; others see the actions disabled and
 // a line saying why. The backend checks the role and the organization too.
-export default function RunGuardControl({ runId }) {
+export default function RunGuardControl({ runId, scope }) {
   const { canEdit } = useGatewayAdmin();
   const queryClient = useQueryClient();
-  const queryKey = [RUN_GUARD_QUERY_KEY, runId];
+  const target = targetOf(runId, scope);
+  const queryKey = [RUN_GUARD_QUERY_KEY, target.id];
   const [confirming, setConfirming] = useState(false);
   const [reason, setReason] = useState("");
   const [reasonError, setReasonError] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [showAll, setShowAll] = useState(false);
 
   // Counts the Stop and Resume answers. A read that was in flight when one
   // arrived may carry the state from before the change, so it never replaces
@@ -123,7 +193,7 @@ export default function RunGuardControl({ runId }) {
     for (;;) {
       const seen = writes.current;
       // eslint-disable-next-line no-await-in-loop
-      const next = await getRunGuard(runId, { signal });
+      const next = await getRunGuard(target.id, { signal });
       if (writes.current === seen || signal?.aborted) return next;
     }
   };
@@ -131,17 +201,23 @@ export default function RunGuardControl({ runId }) {
   const read = useQuery({
     queryKey,
     queryFn: readGuard,
-    enabled: isRunId(runId),
+    enabled: isRunId(scope || runId),
     retry: false,
     staleTime: 10000,
+    // The box says itself what is wrong, and a gateway without Redis is no error.
+    meta: { errorHandled: true },
   });
 
   // A failed write: a definite refusal says the run was not changed; any
   // other failure says the outcome is not known and reads the state again.
   const failed = (error, outcome) => {
     if (isDefiniteRefusal(error)) {
-      // The write cancelled a first read that had no state yet; read again.
-      if (!isGuard(queryClient.getQueryData(queryKey)))
+      // The write cancelled a first read that had no state yet; read again. So
+      // does a run whose calls have got a second budget scope since.
+      if (
+        !isGuard(queryClient.getQueryData(queryKey)) ||
+        scopesOf(error).length
+      )
         queryClient.invalidateQueries({ queryKey });
       setFeedback({
         tone: "error",
@@ -158,11 +234,15 @@ export default function RunGuardControl({ runId }) {
     });
   };
 
-  const settle = (next, text) => {
+  const settle = (next, said) => {
     writes.current += 1;
-    if (isGuard(next)) queryClient.setQueryData(queryKey, next);
+    const { stopped, left } = reachOf(next);
+    if (stopped.length + left.length > 1)
+      // Each scope has a control of its own, with its own state.
+      queryClient.invalidateQueries({ queryKey: [RUN_GUARD_QUERY_KEY] });
+    else if (isGuard(next)) queryClient.setQueryData(queryKey, next);
     else queryClient.invalidateQueries({ queryKey });
-    setFeedback({ tone: "success", text });
+    setFeedback(said);
   };
 
   // A read already in flight when Stop or Resume is sent is cancelled, so
@@ -171,30 +251,30 @@ export default function RunGuardControl({ runId }) {
 
   const stop = useMutation({
     onMutate: cancelReads,
-    mutationFn: (stopReason) => stopRun(runId, stopReason),
-    onSuccess: (next) =>
-      settle(
-        next,
-        "Run stopped. Its model calls and tool calls are refused until it is resumed.",
-      ),
+    mutationFn: (stopReason) => stopRun(target.id, stopReason),
+    onSuccess: (next) => settle(next, stopFeedback(next, target)),
     onError: (error) => failed(error, "stopped"),
   });
 
   const resume = useMutation({
     onMutate: cancelReads,
-    mutationFn: () => resumeRun(runId),
+    mutationFn: () => resumeRun(target.id),
     onSuccess: (next) =>
-      settle(
-        next,
-        hasLimit(next)
+      settle(next, {
+        tone: "success",
+        text: hasLimit(next)
           ? `Run resumed. It has a fresh allowance of ${next.max_calls} tool calls.`
           : "Run resumed.",
-      ),
+      }),
     onError: (error) => failed(error, "resumed"),
   });
 
-  const guard = isGuard(read.data) ? read.data : null;
+  const scopes = scope ? [] : scopesOf(read.error);
+  const guard = isGuard(read.data) && !scopes.length ? read.data : null;
   const notFound = statusOf(read.error) === 404;
+  // A gateway without Redis has no run guard: that is how it is set up, not a
+  // failure of this page, and Stop and Resume could do nothing.
+  const unavailable = bodyOf(read.error)?.code === "run_guard_unavailable";
   const pending = stop.isPending || resume.isPending;
   const known = Boolean(guard);
   const atLimit = known && hasLimit(guard) && guard.calls >= guard.max_calls;
@@ -227,7 +307,7 @@ export default function RunGuardControl({ runId }) {
   return (
     <Box
       component="section"
-      aria-label="Run guard"
+      aria-label={target.label}
       sx={{
         border: 1,
         borderColor: "divider",
@@ -258,26 +338,28 @@ export default function RunGuardControl({ runId }) {
           }}
         >
           <Typography typography="s1" sx={{ overflowWrap: "anywhere" }}>
-            {`Run ${runId}`}
+            {target.title}
           </Typography>
           {state && <GatewayStatusChip tone={state.tone} label={state.label} />}
         </Box>
-        {!notFound && (
+        {!notFound && !unavailable && (
           <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-            <GatewayAdminOnly allowed={canEdit}>
-              <DisabledReason reason={resumeReason}>
-                <Button
-                  variant="outlined"
-                  disabled={!canEdit || pending || !canResume}
-                  onClick={() => {
-                    setFeedback(null);
-                    resume.mutate();
-                  }}
-                >
-                  {resume.isPending ? "Resuming" : "Resume run"}
-                </Button>
-              </DisabledReason>
-            </GatewayAdminOnly>
+            {!scopes.length && (
+              <GatewayAdminOnly allowed={canEdit}>
+                <DisabledReason reason={resumeReason}>
+                  <Button
+                    variant="outlined"
+                    disabled={!canEdit || pending || !canResume}
+                    onClick={() => {
+                      setFeedback(null);
+                      resume.mutate();
+                    }}
+                  >
+                    {resume.isPending ? "Resuming" : "Resume run"}
+                  </Button>
+                </DisabledReason>
+              </GatewayAdminOnly>
+            )}
             <GatewayAdminOnly allowed={canEdit}>
               <DisabledReason reason={stopReason}>
                 <Button
@@ -312,7 +394,30 @@ export default function RunGuardControl({ runId }) {
           {`Reason: ${guard.stop_reason || "none given"}`}
         </Typography>
       )}
-      {read.isError && (
+      {unavailable && (
+        <Typography typography="s2" color="text.secondary">
+          {apiMessage(read.error)}
+        </Typography>
+      )}
+      {scopes.length > 0 && (
+        <>
+          <Typography typography="s2" color="text.secondary">
+            The calls of this run have more than one budget scope. Stop run
+            stops them all. Below, each is stopped and resumed by itself.
+          </Typography>
+          {(showAll ? scopes : scopes.slice(0, SHOWN_SCOPES)).map((name) => (
+            <RunGuardControl key={name} runId={runId} scope={name} />
+          ))}
+          {!showAll && scopes.length > SHOWN_SCOPES && (
+            <Box>
+              <Button size="small" onClick={() => setShowAll(true)}>
+                {`Show ${scopes.length - SHOWN_SCOPES} more budget scopes`}
+              </Button>
+            </Box>
+          )}
+        </>
+      )}
+      {read.isError && !unavailable && !scopes.length && (
         <Alert
           severity="error"
           action={
@@ -330,7 +435,7 @@ export default function RunGuardControl({ runId }) {
           {runGuardError(read.error, runId)}
         </Alert>
       )}
-      {!canEdit && !notFound && (
+      {!canEdit && !notFound && !unavailable && !scope && (
         <Typography typography="s2" color="text.secondary">
           {RUN_GUARD_ADMIN_ONLY}
         </Typography>
@@ -364,8 +469,8 @@ export default function RunGuardControl({ runId }) {
         open={confirming}
         onClose={closeConfirm}
         onConfirm={confirmStop}
-        title="Stop this run?"
-        message={`Run ${runId}'s model calls and tool calls are refused with agent_run_stopped until an Owner or Admin resumes it.`}
+        title={scope ? "Stop these calls?" : "Stop this run?"}
+        message={`${target.refused} with agent_run_stopped until an Owner or Admin resumes it.${target.others}`}
         confirmLabel="Stop run"
         confirmColor="error"
         isLoading={stop.isPending}
@@ -392,4 +497,6 @@ export default function RunGuardControl({ runId }) {
 
 RunGuardControl.propTypes = {
   runId: PropTypes.string.isRequired,
+  // One budget scope of the run's calls, for a run that has several.
+  scope: PropTypes.string,
 };

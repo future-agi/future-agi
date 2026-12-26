@@ -100,6 +100,24 @@ type AgentContext struct {
 	Tags       []string
 }
 
+// NamedRun is the run that a request names on a route that leaves
+// RequestContext.Agent empty: a run there would ask for the run's budget, which
+// that route cannot hold (capbudget.NativeCapsRequired). The log and the stop of a run
+// read it.
+type NamedRun struct {
+	RunID, ParentRunID, RootRunID, BudgetScope string
+}
+
+// loggedAgent is a copy of the agent context for the log, with the run that the
+// request names where the context has none.
+func (rc *RequestContext) loggedAgent() AgentContext {
+	a := rc.Agent.Clone()
+	if run := rc.NamedRun; a.RunID == "" && a.BudgetScope == "" {
+		a.RunID, a.ParentRunID, a.RootRunID, a.BudgetScope = run.RunID, run.ParentRunID, run.RootRunID, run.BudgetScope
+	}
+	return a
+}
+
 // Clone returns a deep copy of a.
 func (a AgentContext) Clone() AgentContext {
 	a.Turn = cloneInt(a.Turn)

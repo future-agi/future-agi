@@ -154,6 +154,10 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 		videoError(w, apiErr)
 		return
 	}
+	if refusal := h.stoppedRunRefusal(r.Context(), r, rc, body, org); refusal != nil {
+		videoError(w, refusal)
+		return
+	}
 	// The org's rules hold at submit: the job's provider is fixed here, and the
 	// worker calls no other. A provider the key may not use keeps its own
 	// refusal, from the pipeline. Video providers are not chat provider

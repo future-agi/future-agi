@@ -16,7 +16,10 @@ import { CARD_QUERY } from "../components/useCardLayout";
 import { grid } from "../logs/__tests__/fakeAgGrid";
 import { minimumGridWidth } from "../logs/__tests__/gridFit";
 
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 vi.mock("ag-grid-react", () => import("../logs/__tests__/fakeAgGrid"));
 
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
