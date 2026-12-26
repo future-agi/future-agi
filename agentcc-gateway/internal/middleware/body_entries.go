@@ -52,7 +52,8 @@ var (
 		stopTexts,
 	}
 
-	// entryLists are the lists of each route's body, by the names of their keys.
+	// entryLists are the lists of each route's body, by the names of their keys. A
+	// route that is not here has no list that is decoded.
 	entryLists = map[string][]entryList{
 		"/v1/chat/completions": chatLists,
 		batchRoute:             append([]entryList{{name: "requests", object: always(batchItemMemory), decoded: true}}, chatLists...),
@@ -73,17 +74,60 @@ var (
 			{name: "prompt", object: always(510), str: [3]int64{510, 510, 1575}, number: always(320)},
 			stopTexts,
 		},
-		GenAIRoot: {
-			{name: "parts", object: [3]int64{260, 260, 630}, decoded: true},
-			{name: "contents", object: always(100), decoded: true},
-			{name: "tools", object: [3]int64{700, 700, 900}, decoded: true},
-			{name: "functionDeclarations", object: [3]int64{300, 620, 900}, decoded: true},
-			{name: "function_declarations", object: [3]int64{300, 620, 900}, decoded: true},
-			{name: "stopSequences", object: always(340), str: always(340)},
-			{name: "stop_sequences", object: always(340), str: always(340)},
+		GenAIRoot:        genAILists([3]int64{260, 260, 630}),
+		genAIWithoutText: genAILists([3]int64{260, 480, 750}),
+		// It counts the tokens itself, and no check reads it.
+		"/v1/count_tokens": {
+			{name: "messages", object: always(600)},
+			{name: "tool_calls", object: always(130)},
+			{name: "content", object: always(100), str: always(90)},
 		},
+		"/v1/messages/count_tokens": {
+			{name: "messages", object: [3]int64{650, 690, 1260}},
+			{name: "content", object: [3]int64{270, 270, 630}},
+			{name: "system", object: [3]int64{200, 300, 520}},
+			{name: "tools", object: [3]int64{460, 460, 480}},
+		},
+		"/v1/rerank": {
+			{name: "documents", str: [3]int64{60, 440, 1180}},
+		},
+		"/v1/search": {},
 	}
 )
+
+// genAIWithoutText stands for the calls of Google's API whose answer has no text:
+// countTokens and embedContent.
+const genAIWithoutText = GenAIRoot + ":countTokens"
+
+func genAILists(part [3]int64) []entryList {
+	return []entryList{
+		{name: "parts", object: part, decoded: true},
+		{name: "contents", object: always(100), decoded: true},
+		{name: "tools", object: [3]int64{700, 700, 900}, decoded: true},
+		{name: "functionDeclarations", object: [3]int64{300, 620, 900}, decoded: true},
+		{name: "function_declarations", object: [3]int64{300, 620, 900}, decoded: true},
+		{name: "stopSequences", object: always(340), str: always(340)},
+		{name: "stop_sequences", object: always(340), str: always(340)},
+	}
+}
+
+// EntryLists names the lists that the body of a POST to path has, see RoomForEntries.
+// It is "" for a route without a list that is decoded.
+func EntryLists(path string) string {
+	if strings.HasPrefix(path, GenAIRoot+"/") {
+		switch action := strings.ToLower(path); {
+		case strings.HasSuffix(action, "generatecontent"):
+			return GenAIRoot
+		case strings.HasSuffix(action, "counttokens"), strings.HasSuffix(action, "embedcontent"):
+			return genAIWithoutText
+		}
+		return ""
+	}
+	if _, ok := entryLists[path]; ok {
+		return path
+	}
+	return ""
+}
 
 // entryCount is how many entries the lists of a body have. The place after the last
 // list is for all others.

@@ -155,7 +155,8 @@ func TestBodyLineWhoWaits(t *testing.T) {
 		return rr
 	}
 	large := `{"messages":["` + lineText + `"]}`
-	paths := append(slices.Collect(maps.Keys(lineRoutes)), "/v1/batches", "/v1beta/models/gemini-held:generateContent", "/v1/models/gemini-held:streamGenerateContent")
+	paths := append(slices.Collect(maps.Keys(lineRoutes)), "/v1/batches", "/v1beta/models/gemini-held:generateContent", "/v1/models/gemini-held:streamGenerateContent",
+		"/v1/count_tokens", "/v1/messages/count_tokens", "/v1/rerank", "/v1/search", "/v1beta/models/gemini-held:countTokens", "/v1beta/models/gemini-held:embedContent")
 	for _, path := range paths {
 		for _, contentType := range []string{"application/json", "text/plain", ""} {
 			rr := send(path, heldBodyKey, contentType, large)
@@ -209,6 +210,7 @@ func TestBodyLineOff(t *testing.T) {
 // without it. Without that limit, every number of entries reaches the handler.
 func TestEntriesNeedRoomOnEveryRoute(t *testing.T) {
 	entries := strings.Repeat(`{},`, 99_999) + `{}`
+	texts := strings.Repeat(`"",`, 199_999) + `""`
 	bodies := map[string]string{
 		"/v1/chat/completions": `{"messages":[` + entries + `]}`,
 		"/v1/completions":      `{"prompt":[` + entries + `]}`,
@@ -217,6 +219,12 @@ func TestEntriesNeedRoomOnEveryRoute(t *testing.T) {
 		"/v1/messages":         `{"messages":[` + entries + `]}`,
 		"/v1/batches":          `{"requests":[{"messages":[` + entries + `]}]}`,
 		"/v1beta/models/gemini-held:generateContent": `{"contents":[` + entries + `]}`,
+		"/v1beta/models/gemini-held:countTokens":     `{"contents":[` + entries + `]}`,
+		"/v1beta/models/gemini-held:embedContent":    `{"content":{"parts":[` + entries + `]}}`,
+		"/v1/count_tokens":                           `{"messages":[` + entries + `]}`,
+		"/v1/messages/count_tokens":                  `{"messages":[` + entries + `]}`,
+		"/v1/rerank":                                 `{"documents":[` + texts + `]}`,
+		"/v1/search":                                 `{"query":[` + texts + `]}`,
 	}
 	for name, tc := range map[string]struct {
 		limit   int64
