@@ -1,7 +1,8 @@
 """Mistakes in a guardrail check that the gateway passes over: a rule or a pattern it
-cannot read. The check is on all the same, and stops nothing or only a part.
+cannot read. The check is on all the same, and may let through or block other calls
+than its author means.
 
-A save refuses such a text when it is new and its check can never act
+A save refuses such a text when it is new and its check can never match a request
 (``new_check_error``). A text that the organization has stored anywhere is never
 refused, on no way of saving: it was accepted, and has to be able to stay, to come
 back with an older version, and to be sent along with another change. The answers
@@ -43,6 +44,7 @@ class _Mistake(NamedTuple):
 class _Judged(NamedTuple):
     mistakes: list[_Mistake]
     acts: str  # never, sometimes or always
+    rest_works: bool = False  # whether a part without a mistake is known to act
 
 
 def _written(value: Any) -> str:
@@ -63,14 +65,22 @@ def _is_expression_check(name: str, config: Mapping[str, Any]) -> bool:
     return isinstance(config["expression"], str) or not provider
 
 
+def _is_limit(value: Any) -> bool:
+    """Whether the gateway takes this length as a limit: a number of 1 or more, and no
+    text."""
+    is_number = isinstance(value, int | float) and not isinstance(value, bool)
+    return is_number and 1 <= value < 2**63
+
+
 def _judged(name: str, config: Any) -> _Judged | None:
     """What a check has of mistakes, or None when it has none."""
     if not isinstance(config, Mapping):
         return None
     mistakes: list[_Mistake] = []
-    acts = SOMETIMES
+    acts, works = SOMETIMES, False
     if canonical_check_name(name) == "input-validation":
-        works = any(config.get(field) for field in _LENGTHS)
+        works = any(_is_limit(config.get(field)) for field in _LENGTHS)
+        unknown = False
         for field in _PATTERNS:
             patterns = config.get(field)
             if not isinstance(patterns, list):
@@ -79,10 +89,12 @@ def _judged(name: str, config: Any) -> _Judged | None:
                     mistakes.append(_Mistake(_written(patterns), says))
                 continue
             for index, pattern in enumerate(patterns):
+                reason: str | None
                 if not isinstance(pattern, str):
                     reason = "it must be a string"
                 elif len(pattern) > LONGEST:  # not judged, for the time it takes
-                    reason = None
+                    unknown = True
+                    continue
                 else:
                     reason = go_pattern_error(pattern)
                 if reason is None:
@@ -90,7 +102,7 @@ def _judged(name: str, config: Any) -> _Judged | None:
                     continue
                 says = f"{field}[{index}] cannot run: {reason}"
                 mistakes.append(_Mistake(_written(pattern), says))
-        acts = SOMETIMES if works else NEVER
+        acts = SOMETIMES if works or unknown else NEVER
     elif canonical_check_name(name) not in BUILTIN_CONFIG_NAMES and (
         _is_expression_check(name, config)
     ):
@@ -99,25 +111,28 @@ def _judged(name: str, config: Any) -> _Judged | None:
         # One is enough to correct: the next ones often only follow from it.
         for says in reading.mistakes[:1]:
             mistakes.append(_Mistake(_written(config["expression"]), says))
-    return _Judged(mistakes, acts) if mistakes else None
+    return _Judged(mistakes, acts, works) if mistakes else None
 
 
 def _checks_that_are_on(section: Any) -> Iterator[tuple[str, Any]]:
     """(name, config) of each check that is on in a guardrails section or a policy: its
-    ``checks``, its ``rules``, and those of its inline key policies."""
+    ``checks``, its ``rules``, and those of its inline key policies. The gateway takes
+    an entry of a map as off until it says ``enabled``, and a row of a list as on."""
     if not isinstance(section, Mapping):
         return
     for field in ("checks", "rules"):
         entries = section.get(field)
         if isinstance(entries, Mapping):
-            rows = list(entries.items())
+            rows, unless_said = list(entries.items()), False
         elif isinstance(entries, list):
             rows = [(row.get("name"), row) for row in entries if isinstance(row, dict)]
+            unless_said = True
         else:
             continue
         for name, row in rows:
             if isinstance(name, str) and isinstance(row, Mapping):
-                if row.get("enabled") is not False:
+                on = row.get("enabled")
+                if (unless_said if on is None else on) is not False:
                     yield name, row.get("config")
     for field in ("key_policies", "keyPolicies"):
         policies = section.get(field)
@@ -157,7 +172,9 @@ def new_check_error(
     guardrails: Any, organization: Organization | None, path: str = "guardrails"
 ) -> str | None:
     """Why a save of these guardrails is refused, or None: a check that is on has a rule
-    or a pattern that is new, and with it can never act."""
+    or a pattern that is new, and with it can never match a request. A save of a part is
+    judged by what it makes of the whole check, so ``guardrails`` is the merged value:
+    what was there before is among the stored texts."""
     stored: set[str] | None = None
     for name, config in _checks_that_are_on(guardrails):
         judged = _judged(name, config)
@@ -167,7 +184,7 @@ def new_check_error(
             stored = _stored_texts(organization) if organization else set()
         for text, says in judged.mistakes:
             if text not in stored:
-                return f"{path}: Check '{name}' would never act: {says}"
+                return f"{path}: Check '{name}' would never match a request: {says}"
     return None
 
 
@@ -179,13 +196,17 @@ def guardrail_notes(guardrails: Any) -> list[str]:
         if (judged := _judged(name, config)) is None:
             continue
         says = "; ".join(mistake.says for mistake in judged.mistakes[:5]).rstrip(".")
-        note = {
-            NEVER: f"Check '{name}' never acts, so it stops nothing: {says}.",
-            ALWAYS: f"Check '{name}' acts on every call: {says}.",
-            SOMETIMES: (
-                f"One part of check '{name}' is passed over, the rest works: {says}."
-            ),
-        }[judged.acts]
+        if judged.acts == NEVER:
+            note = f"Check '{name}' never matches a request: {says}."
+        elif judged.acts == ALWAYS:
+            note = f"Check '{name}' acts on every call: {says}."
+        elif judged.rest_works:
+            note = f"One part of check '{name}' is passed over, the rest works: {says}."
+        else:
+            note = (
+                f"A part of check '{name}' cannot be read, so it may let through or block "
+                f"other calls than you mean: {says}."
+            )
         if note not in notes:
             notes.append(note)
     return notes

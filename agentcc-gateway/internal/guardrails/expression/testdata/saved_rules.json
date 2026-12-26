@@ -1,5 +1,34 @@
 {
-  "about": "Rules, and what the gateway makes of them. Every one in runs blocks this call: model standin-large, one message of role user, metadata team=blue. The ones in mistakes have a part that the gateway passes over; acts says what the whole rule does all the same: never, sometimes or always. The app reads both lists the same way (futureagi/agentcc/guardrail_expression.py): it refuses to save a new rule that never acts, and names every other mistake.",
+  "about": "Rules, and what the gateway makes of them. Every one in runs blocks this call: model standin-large, one message of role user, metadata team=blue. The ones in mistakes have a part that the gateway passes over; acts says what the whole rule does all the same: never, sometimes or always, and sometimes means that the request decides, not that the rule does what it says. lets_through names the calls that such a rule does not block. The app reads both lists the same way (futureagi/agentcc/guardrail_expression.py): it refuses to save a new rule that never acts, and names every other mistake.",
+  "calls": [
+    {
+      "name": "large",
+      "model": "standin-large"
+    },
+    {
+      "name": "large, 12 messages",
+      "model": "standin-large",
+      "messages": 12
+    },
+    {
+      "name": "small",
+      "model": "standin-small"
+    },
+    {
+      "name": "large, team red",
+      "model": "standin-large",
+      "metadata": {
+        "team": "red"
+      }
+    },
+    {
+      "name": "small, team blue",
+      "model": "standin-small",
+      "metadata": {
+        "team": "blue"
+      }
+    }
+  ],
   "runs": [
     "request.model == \"standin-large\"",
     "request.model == 'standin-large'",
@@ -156,6 +185,108 @@
       "rule": "request.model == \"standin-large\" && size(request.messages) > 0",
       "acts": "never",
       "says": "\"size\" at character 37 is no function. There are has, len, lower, upper."
+    },
+    {
+      "rule": "len(messages) > 10",
+      "acts": "never",
+      "says": "\"messages\" at character 5 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large",
+        "large, 12 messages",
+        "small",
+        "large, team red",
+        "small, team blue"
+      ]
+    },
+    {
+      "rule": "request.model in [standin-large, standin-small]",
+      "acts": "never",
+      "says": "\"standin\" at character 19 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large",
+        "large, 12 messages",
+        "small",
+        "large, team red",
+        "small, team blue"
+      ]
+    },
+    {
+      "rule": "lower(model) == \"standin-large\"",
+      "acts": "never",
+      "says": "\"model\" at character 7 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large",
+        "large, 12 messages",
+        "small",
+        "large, team red",
+        "small, team blue"
+      ]
+    },
+    {
+      "rule": "has(team) && request.model == \"standin-large\"",
+      "acts": "never",
+      "says": "\"team\" at character 5 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large",
+        "large, 12 messages",
+        "small",
+        "large, team red",
+        "small, team blue"
+      ]
+    },
+    {
+      "rule": "lower(request.model) == standin",
+      "acts": "never",
+      "says": "\"standin\" at character 25 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large",
+        "large, 12 messages",
+        "small",
+        "large, team red",
+        "small, team blue"
+      ]
+    },
+    {
+      "rule": "len(request.messages) == ten",
+      "acts": "never",
+      "says": "\"ten\" at character 26 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large",
+        "large, 12 messages",
+        "small",
+        "large, team red",
+        "small, team blue"
+      ]
+    },
+    {
+      "rule": "len(messages) < 10",
+      "acts": "always",
+      "says": "\"messages\" at character 5 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": []
+    },
+    {
+      "rule": "!has(team)",
+      "acts": "always",
+      "says": "\"team\" at character 6 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": []
+    },
+    {
+      "rule": "metadata.team == red",
+      "acts": "sometimes",
+      "says": "\"red\" at character 18 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large, team red",
+        "small, team blue"
+      ]
+    },
+    {
+      "rule": "metadata.team in [red, blue]",
+      "acts": "sometimes",
+      "says": "\"red\" at character 19 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large, team red",
+        "small, team blue"
+      ]
     }
   ]
 }

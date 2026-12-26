@@ -73,7 +73,7 @@ describe("RulesView operator guardrails", () => {
 
   it("names a saved rule with a mistake above the list", () => {
     const note =
-      "Check 'small-model-only' never acts, so it stops nothing: a value is missing at the end.";
+      "Check 'small-model-only' never matches a request: a value is missing at the end.";
     mockUseOrgConfig.mockReturnValue({
       ...okOrgConfig,
       data: {

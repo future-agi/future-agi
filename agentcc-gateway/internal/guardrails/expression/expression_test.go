@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -403,16 +404,23 @@ func TestSavedRulesActAsTheAppSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cases struct {
+		Calls []struct {
+			Name     string            `json:"name"`
+			Model    string            `json:"model"`
+			Messages int               `json:"messages"`
+			Metadata map[string]string `json:"metadata"`
+		} `json:"calls"`
 		Runs     []string `json:"runs"`
 		Mistakes []struct {
-			Rule string `json:"rule"`
-			Acts string `json:"acts"`
+			Rule        string    `json:"rule"`
+			Acts        string    `json:"acts"`
+			LetsThrough *[]string `json:"lets_through"`
 		} `json:"mistakes"`
 	}
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(cases.Runs) == 0 || len(cases.Mistakes) == 0 {
+	if len(cases.Calls) == 0 || len(cases.Runs) == 0 || len(cases.Mistakes) == 0 {
 		t.Fatal("no cases")
 	}
 	call := func(model, text string, metadata map[string]string) *guardrails.CheckInput {
@@ -423,6 +431,14 @@ func TestSavedRulesActAsTheAppSays(t *testing.T) {
 		call("other", "", map[string]string{"team": "red", "owner": "Zoe"}),
 		call("7", "standin", nil),
 	}
+	for _, c := range cases.Calls {
+		messages := make([]models.Message, max(c.Messages, 1))
+		for i := range messages {
+			messages[i] = msg("user", "hello")
+		}
+		inputs = append(inputs, makeInput(c.Model, messages, c.Metadata))
+	}
+	named := len(inputs) - len(cases.Calls)
 	acts := func(rule string, input *guardrails.CheckInput) bool {
 		return !New("saved", map[string]interface{}{"expression": rule}).Check(context.Background(), input).Pass
 	}
@@ -436,6 +452,18 @@ func TestSavedRulesActAsTheAppSays(t *testing.T) {
 			if got := acts(c.Rule, input); c.Acts == "never" && got || c.Acts == "always" && !got {
 				t.Errorf("%s acts on call %d: %v, but the app says %s", c.Rule, i, got, c.Acts)
 			}
+		}
+		if c.LetsThrough == nil {
+			continue
+		}
+		through := []string{}
+		for i, call := range cases.Calls {
+			if !acts(c.Rule, inputs[named+i]) {
+				through = append(through, call.Name)
+			}
+		}
+		if !slices.Equal(through, *c.LetsThrough) {
+			t.Errorf("%s lets through %q, want %q", c.Rule, through, *c.LetsThrough)
 		}
 	}
 }

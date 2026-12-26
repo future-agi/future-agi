@@ -733,6 +733,13 @@ def _require_supported_remediation(entry, name):
         raise SettingsRefused(reason)
 
 
+def _refuse_new_check_error(section, org):
+    """Raise SettingsRefused if the check, as it is saved, could never match a request
+    for a rule or a pattern that is new."""
+    if reason := new_check_error(section, org, "config"):
+        raise SettingsRefused(reason)
+
+
 def _guardrail_notes_of(config):
     """What a save answers about saved checks with a mistake; nothing without one."""
     notes = guardrail_notes(config.guardrails)
@@ -1761,7 +1768,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         if not reason:
                             reason = guardrails_empty_pattern_error(submitted)
                         if not reason:
-                            reason = new_check_error(submitted, org)
+                            # The merged checks: what a part leaves out counts.
+                            reason = new_check_error(value, org)
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrail_settings_error(
@@ -2632,7 +2640,6 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             )
             section = {"checks": {guardrail_name: guardrail_config}}
             reason = reason or guardrails_empty_pattern_error(section, "config")
-            reason = reason or new_check_error(section, org, "config")
             if reason:
                 return self._gm.bad_request(reason)
             if contains_plaintext_guardrail_secret(guardrail_config):
@@ -2668,6 +2675,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         checks[key], f"guardrails.checks.{key}", key, merged_lookups
                     )
                     _require_supported_remediation(checks[key], key)
+                    _refuse_new_check_error({"checks": {key: checks[key]}}, org)
                     cfg.guardrails = guardrails
                     target_field = "checks"
                     return
@@ -2700,6 +2708,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     ):
                         raise SettingsRefused(reason)
                 _require_supported_remediation(updated, guardrail_name)
+                _refuse_new_check_error({"rules": [updated]}, org)
                 if index < len(rules):
                     rules[index] = updated
                 else:

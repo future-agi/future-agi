@@ -13,6 +13,7 @@ read the same cases, from testdata/saved_rules.json beside the gateway's parser.
 
 from __future__ import annotations
 
+import operator
 import re
 from typing import NamedTuple
 
@@ -74,13 +75,38 @@ class _Value(NamedTuple):
     """What is known of a value before any request is seen."""
 
     kind: str  # nothing, text, number, truth, list, field, call
-    # For a truth whether it is one, for a text whether it has a letter. None when a
-    # request decides.
+    # For a truth whether it is one, else whether it has a letter when it is written as
+    # a text. None when a request decides.
     sure: bool | None = None
     text: str = ""
+    number: float = 0.0
+    items: tuple[_Value, ...] = ()
+
+    @property
+    def empty(self) -> bool:
+        """Nothing is compared as the empty text."""
+        return self.kind == "nothing" or (self.kind == "text" and self.sure is False)
 
 
-_NIL = _Value("nothing")
+_NIL = _Value("nothing", False)
+
+
+def _number(value: float) -> _Value:
+    return _Value("number", True, number=value)
+
+
+def _text(value: str) -> _Value:
+    return _Value("text", bool(value), value)
+
+
+_ORDER = {
+    "==": operator.eq,
+    "!=": operator.ne,
+    "<": operator.lt,
+    ">": operator.gt,
+    "<=": operator.le,
+    ">=": operator.ge,
+}
 
 
 class _TooDeep(Exception):
@@ -112,14 +138,14 @@ def _is_true(value: _Value) -> bool | None:
     """The gateway's toBool: None when a request decides."""
     if value.kind in ("nothing", "list"):
         return False
+    if value.kind == "number":
+        return value.number != 0
     return value.sure if value.kind in ("truth", "text") else None
 
 
 def _is_written(value: _Value) -> bool | None:
     """Whether the value has a letter when it is written as a text."""
-    if value.kind in ("text", "field"):
-        return value.sure
-    return {"nothing": False, "call": None}.get(value.kind, True)
+    return True if value.kind == "truth" else value.sure
 
 
 def _not(truth: bool | None) -> bool | None:
@@ -127,21 +153,25 @@ def _not(truth: bool | None) -> bool | None:
 
 
 def _compared(sign: str, left: _Value, right: _Value) -> bool | None:
-    """What a comparison gives when one side is nothing or can never fit. Every other
-    one depends on the request here, although two constants would not."""
-    nil_left, nil_right = left.kind == "nothing", right.kind == "nothing"
+    """What a comparison gives when one side is nothing or can never fit, or both are
+    numbers. Every other one depends on the request here, although two texts would not."""
+    nil_left, nil_right = left.empty, right.empty
     if sign == "in":
-        fits = right.kind in ("list", "field")
-        return None if fits else False
+        if right.kind != "list":
+            return None if right.kind == "field" else False
+        found = {_compared("==", left, item) for item in right.items}
+        return True if True in found else None if None in found else False
     if sign == "matches":
         return True if nil_right else None
     if sign in ("contains", "startsWith", "endsWith"):
         if nil_right:
             return True  # every text has the empty one in it
         return _not(_is_written(right)) if nil_left else None
+    if left.kind == right.kind == "number":
+        return bool(_ORDER[sign](left.number, right.number))
     if not (nil_left or nil_right):
         return None
-    # Nothing is compared as the empty text, and that one is before every other.
+    # The empty text is before every other.
     same = _not(_is_written(right if nil_left else left))
     if sign == "==":
         return same
@@ -151,6 +181,20 @@ def _compared(sign: str, left: _Value, right: _Value) -> bool | None:
     if nil_left == before:  # nothing <, nothing <=, > nothing, >= nothing
         return True if sign in ("<=", ">=") else _not(same)
     return same if sign in ("<=", ">=") else False
+
+
+def _called(name: str, given: _Value) -> _Value:
+    """What a function gives: a fixed value for nothing, and what is known of others."""
+    nothing = given.kind == "nothing"
+    if name == "has":
+        # A field may be there and empty, so only one that has a letter is sure.
+        there = given.sure or None if given.kind == "field" else not nothing
+        return _Value("truth", there)
+    if name == "len":
+        if nothing or given.kind in ("number", "truth"):
+            return _number(0)
+        return _Value("call", True)
+    return _text("") if nothing else _Value("call", _is_written(given))
 
 
 class _Reader:
@@ -262,22 +306,27 @@ class _Reader:
             return value
         if self.takes("["):
             self.lists += 1
+            items = []
             while self.token.kind not in ("]", "end"):
-                self.either()
+                items.append(self.either())
                 self.takes(",")
             self.lists -= 1
             self.takes("]")
-            return _Value("list")
+            return _Value("list", True, items=tuple(items))
         if self.takes("text"):
-            return _Value("text", bool(token.value), token.value)
+            return _text(token.value)
         if self.takes("number"):
-            if token.value.count(".") > 1:
+            points = token.value.count(".")
+            if points > 1:
                 self.mistake(
                     token,
                     f"{token.value[:40]} {_place(token)} is no number",
                     "Write it as a text in quotes.",
                 )
-            return _Value("number")
+                return _number(0)
+            # The gateway keeps a whole number in 64 bits.
+            read = float(token.value)
+            return _number(read if points else min(read, float(2**63 - 1)))
         if self.takes("word"):
             return self.named(token)
         # A doubled comma in a list is an item that is nothing, and hurts nobody.
@@ -291,10 +340,10 @@ class _Reader:
         if name in ("true", "false"):
             return _Value("truth", name == "true")
         if self.takes("("):
-            self.either()
+            given = self.either()
             self.takes(")")
             if name in FUNCTIONS:
-                return _Value("truth" if name == "has" else "call")
+                return _called(name, given)
             self.mistake(
                 token,
                 f'"{name[:40]}" {_place(token)} is no function',

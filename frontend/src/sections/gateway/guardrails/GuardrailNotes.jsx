@@ -5,8 +5,7 @@ import AlertTitle from "@mui/material/AlertTitle";
 import Box from "@mui/material/Box";
 
 // Saved checks with a mistake in a rule or a pattern. Each note says what is
-// wrong and what the check does all the same: nothing, only a part, or
-// everything. It is the server that knows.
+// wrong and what is known of the check all the same. It is the server that knows.
 export default function GuardrailNotes({ notes = [] }) {
   if (!notes.length) return null;
   return (
