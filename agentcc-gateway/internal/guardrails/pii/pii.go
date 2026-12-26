@@ -42,8 +42,12 @@ type entityDetector struct {
 	pattern    *regexp.Regexp
 }
 
+// internationalFormats is the key of New's config for it.
+const internationalFormats = "international_formats"
+
 // PIIGuardrail detects and optionally remediates PII in messages.
 type PIIGuardrail struct {
+	international    bool // internationalFormats
 	detectors        []entityDetector
 	remediation      Remediation
 	maxEntities      int
@@ -54,6 +58,10 @@ type PIIGuardrail struct {
 }
 
 // New creates a PIIGuardrail from a rule config map.
+//
+// international_formats: true finds phone numbers of other countries and IBANs in groups
+// (international.go). A rule without it finds what it found before there was this key: more
+// finds would refuse requests that passed.
 func New(cfg map[string]interface{}) *PIIGuardrail {
 	g := &PIIGuardrail{
 		remediation: RemediationBlock,
@@ -69,6 +77,7 @@ func New(cfg map[string]interface{}) *PIIGuardrail {
 			g.keepNonTextParts = v
 			g.keepNonTextSet = true
 		}
+		g.international = cfg[internationalFormats] == true
 		if v, ok := cfg["max_entities"]; ok {
 			switch n := v.(type) {
 			case int:
@@ -106,6 +115,11 @@ func validateConfig(cfg map[string]interface{}) error {
 	if v, present := cfg["keep_non_text_parts"]; present {
 		if _, ok := v.(bool); !ok {
 			return fmt.Errorf("pii-detection keep_non_text_parts must be a boolean")
+		}
+	}
+	if v, present := cfg[internationalFormats]; present {
+		if _, ok := v.(bool); !ok {
+			return fmt.Errorf("pii-detection %s must be a boolean", internationalFormats)
 		}
 	}
 	value, present := cfg["entities"]
@@ -348,8 +362,15 @@ func (g *PIIGuardrail) detect(ctx context.Context, text string) []Detection {
 			return detections
 		}
 		matches := d.pattern.FindAllStringIndex(text, -1)
-		if d.entityType == "phone" {
-			matches = validPhoneMatches(text, matches)
+		switch d.entityType {
+		case "phone":
+			if matches = validPhoneMatches(text, matches); g.international {
+				matches = withInternationalPhones(text, matches)
+			}
+		case "iban":
+			if g.international {
+				matches = append(matches, spacedIBANs(text)...)
+			}
 		}
 		for _, m := range matches {
 			detections = append(detections, Detection{
@@ -578,6 +599,8 @@ func defaultPatterns() map[string]string {
 		// Phone: US delimited formats (+1-555-123-4567, (555) 123-4567, 555.123.4567,
 		// 555-123-4567, 555 123 4567) and E.164 +15551234567. Bare 10-digit runs
 		// without separators are excluded to avoid matching UUIDs, git SHAs and IDs.
+		// Numbers of other countries are found by withInternationalPhones, for a rule
+		// that asks for them.
 		"phone": `(?:\+?1[\s\-.]?)?(?:\([2-9]\d{2}\)[\s\-.]?|[2-9]\d{2}[\s\-.])\d{3}[\s\-.]\d{4}|\+1[2-9]\d{2}\d{3}\d{4}`,
 
 		// SSN: 123-45-6789 or 123 45 6789 (RE2 compatible — excludes 000/666/9xx).
@@ -603,7 +626,8 @@ func defaultPatterns() map[string]string {
 		// US Driver's license: context keyword followed by state letter + digits.
 		"drivers_license": `(?i)(?:driver'?s?\s*(?:license|lic)|DL)[#:\s]+[A-Z]\d{4,12}\b`,
 
-		// IBAN: 2-letter country code + 2 check digits + up to 30 alphanum.
+		// IBAN: 2-letter country code + 2 check digits + up to 30 alphanum. One in
+		// groups of four is found by spacedIBANs, for a rule that asks for it.
 		"iban": `\b[A-Z]{2}\d{2}[A-Z0-9]{4,30}\b`,
 
 		// US ZIP code: 5+4 format only (5-digit alone is too common for false positives).

@@ -111,7 +111,10 @@ describe("PolicyDialog", () => {
             expect.objectContaining({
               name: "pii-detection",
               action: "log",
-              config: { remediation: "redact" },
+              config: {
+                international_formats: true, // as each new PII check
+                remediation: "redact",
+              },
             }),
           ],
         }),

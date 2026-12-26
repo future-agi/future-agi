@@ -2157,6 +2157,28 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### PII detection can find phone numbers of other countries, and IBANs with spaces
+
+- The check found phone numbers in the forms of the US only, and an IBAN only when it was
+  written without spaces. A rule with the new setting **Phone numbers of all countries, and
+  IBANs with spaces** also finds a number of another country when it starts with `+` and the
+  country code, in the usual groupings (`+34 612 345 678`, `+44 (0)20 7946 0958`,
+  `+49 30 / 1234567`, `+4915123456789`), and an IBAN in groups of four when its check digits
+  are right.
+- **A rule that exists goes on as it is**, also when something else of it is edited. A new
+  rule from the page starts with the setting on, and it can be turned on for an old one.
+  In the config file and the API it is `international_formats: true` in the check's
+  `config`; without it nothing changes.
+- It does not find a number without the `+` or with `00` before it, one of less than nine
+  digits, and nine digits written whole. A long amount with a `+` and spaces between its
+  thousands can have the length of a phone number, and is taken for one then.
+
+Proof: `TestNumbersOfOtherCountries`, `TestNoNumberOfTheUSIsLost`,
+`TestARuleWithoutTheKeyFindsWhatItFound`, `internationalFormats.test.jsx`.
+
+**Who notices:** nobody by the update alone. **What to do:** turn the setting on for a rule
+that has to find these numbers.
+
 ### Checks on an answer run to their end
 
 - A check on an answer runs to its end, within its own time limit, also when the

@@ -176,6 +176,10 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
             ...existing,
             name: existing?.name ?? name,
             ...(!existing ? { enabled: true, action: "block" } : {}),
+            // As a new rule on the Rules tab (catalog/builtin-checks.js).
+            ...(!existing && name === "pii-detection"
+              ? { config: { international_formats: true } }
+              : {}),
             ...patch,
           },
         ],
@@ -519,6 +523,34 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                                 ),
                               )}
                             </TextField>
+                          )}
+                          {item.name === "pii-detection" && (
+                            <FormControlLabel
+                              control={
+                                <Switch
+                                  size="small"
+                                  checked={
+                                    check.config?.international_formats === true
+                                  }
+                                  disabled={
+                                    check.config !== undefined &&
+                                    !isConfigObject(check.config)
+                                  }
+                                  onChange={(_, on) => {
+                                    const config = { ...check.config };
+                                    if (on) config.international_formats = true;
+                                    else delete config.international_formats;
+                                    setCheck(item.name, { config });
+                                  }}
+                                />
+                              }
+                              label={
+                                <Typography variant="s3">
+                                  Phone numbers of all countries, and IBANs with
+                                  spaces
+                                </Typography>
+                              }
+                            />
                           )}
                           {(item.fields ||
                             hasBuiltinConfigEditor(item.name)) && (

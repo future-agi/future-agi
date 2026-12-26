@@ -668,6 +668,10 @@ def builtin_config_error(name, config, threshold=None):
             or any(item not in catalog for item in config[field])
         ):
             return f"{field} must be an array of supported detector names"
+        if name == "pii-detection" and not isinstance(
+            config.get("international_formats", False), bool
+        ):
+            return "international_formats must be true or false"
         if name == "content-moderation":
             return _moderation_error(config, threshold)
         if name == "prompt-injection" and "sensitivity" in config:

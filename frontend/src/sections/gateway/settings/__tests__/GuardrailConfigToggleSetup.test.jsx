@@ -107,4 +107,50 @@ describe("GuardrailConfigTab built-in toggle setup guard", () => {
       },
     });
   });
+
+  it("turns PII detection on as a new rule, and an old one as it was", () => {
+    const toggled = (checks) => {
+      const onChange = vi.fn();
+      const { unmount } = render(
+        <GuardrailConfigTab
+          guardrails={{ pipeline_mode: "sequential", fail_open: true, checks }}
+          onChange={onChange}
+        />,
+      );
+      const card = screen.getByText("PII detection").closest(".MuiCard-root");
+      fireEvent.click(
+        within(/** @type {HTMLElement} */ (card)).getByRole("checkbox"),
+      );
+      unmount();
+      return onChange.mock.calls[0][0];
+    };
+    expect(toggled({})).toEqual({
+      pipeline_mode: "sequential",
+      fail_open: true,
+      checks: {
+        "pii-detection": {
+          enabled: true,
+          action: "block",
+          confidence_threshold: 0.8,
+          config: { international_formats: true },
+        },
+      },
+    });
+    const old = {
+      enabled: false,
+      action: "warn",
+      config: { entities: ["phone"] },
+    };
+    const other = { enabled: true, action: "block" };
+    expect(
+      toggled({ "pii-detection": old, "secret-detection": other }),
+    ).toEqual({
+      pipeline_mode: "sequential",
+      fail_open: true,
+      checks: {
+        "pii-detection": { ...old, enabled: true },
+        "secret-detection": other,
+      },
+    });
+  });
 });
