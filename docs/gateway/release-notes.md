@@ -731,7 +731,7 @@ Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 wait, and some get this 503.
 **What to do:** nothing. If you see that 503 often, give the gateway more CPU.
 
-### Less memory for long lists
+### Long lists count for the memory they use
 
 - A request with a long list of short entries takes more memory than its text. The
   gateway now counts these entries in `server.max_in_flight_body_bytes`: messages,
@@ -764,8 +764,10 @@ request, or give the gateway more memory.
   last item has ended. It counts for the requests that it keeps, and for the items that
   run at once.
 - Open batches hold at most half of this room together. Those of one organization hold
-  at most half of what one organization may hold. A larger batch runs when no other one
-  is open.
+  at most half of what one organization may hold. A batch larger than that runs when its
+  organization has no other one open.
+- One batch holds at most half of this room. One that needs more for its list entries
+  gets `413 too_many_entries`.
 - A batch that finds no room gets `503 server_overloaded` with `Retry-After: 30`.
 - The items of a batch need no room of their own.
 - `server.max_in_flight_body_bytes: 0` turns the count off.
@@ -773,13 +775,14 @@ request, or give the gateway more memory.
 Proof: `TestAnOpenBatchHoldsRoom`,
 `TestBatchesHoldAPartOfTheRoom`,
 `TestCallsHaveRoomBesideBatches`,
+`TestNoBatchHoldsMoreThanThePartOfAll`,
 `TestABatchWithoutRoomIsRefusedUnread`,
 `TestABatchHoldsItsRoomUntilItEnds`,
 `TestABatchThatGoesOnKeepsItsRoom`.
 
 **Who notices:** callers that submit many or large batches at the same time.
 **What to do:** after the `503`, wait for the time in `Retry-After` and send the batch
-again.
+again. After the `413`, send it as several smaller batches.
 
 ### A chat request takes less memory
 

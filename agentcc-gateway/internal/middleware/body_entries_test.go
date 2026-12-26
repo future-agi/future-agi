@@ -281,6 +281,19 @@ func TestTooManyEntries(t *testing.T) {
 	call := send(entriesRequest(entriesBody(95_300)))
 	close(call.end)
 	call.wants(t, http.StatusOK)
+
+	// A batch may hold less than that, so its answer has no number.
+	h := MaxInFlightBodyBytes(entriesLimit, 0, 0, 0, 0)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if RoomForEntries(w, r, r.URL.Path, func() CallerChecks { return NoChecks }, body) {
+			t.Error("a batch with too many entries got room")
+		}
+	}))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/batches", strings.NewReader(`{"requests":[`+entriesBody(100_000)+`]}`)))
+	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), `"too_many_entries"`) || !strings.Contains(w.Body.String(), "several smaller batches") {
+		t.Errorf("a batch = %d %s, want a 413 that says to send smaller batches", w.Code, w.Body)
+	}
 }
 
 // A body that was read before the limit gets the answer at once.

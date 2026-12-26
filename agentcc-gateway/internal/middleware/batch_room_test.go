@@ -51,13 +51,13 @@ func TestBatchesHoldAPartOfTheRoom(t *testing.T) {
 		fits bool
 	}
 	for name, batches := range map[string][]batch{
-		"the part of one organization":    {{one, 40, true}, {one, 8, true}, {one, 1, false}, {other, 48, true}},
-		"the part of all":                 {{one, 48, true}, {other, 48, true}, {third, 33, false}, {third, 32, true}, {third, 1, false}},
-		"larger than an own part, alone":  {{one, 60, true}, {one, 1, false}, {other, 48, true}},
-		"larger than an own part, second": {{one, 1, true}, {one, 60, false}},
-		"larger than the part of all":     {{platform, 200, true}, {one, 1, false}},
-		"larger than all, beside another": {{one, 1, true}, {platform, 200, false}},
-		"the platform's own calls":        {{platform, 60, true}, {platform, 5, false}, {platform, 4, true}},
+		"the part of one organization":       {{one, 40, true}, {one, 8, true}, {one, 1, false}, {other, 48, true}},
+		"the part of all":                    {{one, 48, true}, {other, 48, true}, {third, 33, false}, {third, 32, true}, {third, 1, false}},
+		"larger than an own part, alone":     {{one, 60, true}, {one, 1, false}, {other, 48, true}},
+		"larger than an own part, second":    {{one, 1, true}, {one, 60, false}},
+		"a text larger than the part of all": {{platform, 200, true}, {one, 1, false}},
+		"the same beside another":            {{one, 1, true}, {platform, 200, false}},
+		"the platform's own calls":           {{platform, 60, true}, {platform, 5, false}, {platform, 4, true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := NewBodyBudget(256, 64, 96, 0).tracker // 128 for batches, 48 for those of one organization
@@ -124,6 +124,50 @@ func TestTheEndOfABatchLetsACallIn(t *testing.T) {
 	budgetHolds(t, "the batch has ended", budget, 90, 0)
 }
 
+// A batch never holds more than the part of all batches, so a large call of another
+// organization gets in beside the largest one. Only a text is larger, on a small gateway.
+func TestNoBatchHoldsMoreThanThePartOfAll(t *testing.T) {
+	const mib = 1 << 20
+	lists := func(n int) []BatchItemSize { // n requests of 1,000 empty messages
+		return slices.Repeat(batchItems(`{"messages":[`+strings.Repeat(`{},`, 999)+`{}]}`), n)
+	}
+	texts := slices.Repeat(batchItems(textItem(10_000)), 1000)
+	for name, c := range map[string]struct {
+		limit   int64
+		items   []BatchItemSize
+		checks  CallerChecks
+		atOnce  int
+		refused bool
+		call    bool // of 5 MiB, of another organization, beside the batch
+	}{
+		"lists":                          {75 * mib, lists(700), NoChecks, 10, false, true},
+		"more lists":                     {75 * mib, lists(1000), NoChecks, 10, true, true},
+		"lists with checks":              {75 * mib, lists(600), RewritingChecks, 10, false, true},
+		"lists with checks, all at once": {75 * mib, lists(600), RewritingChecks, 600, true, true},
+		"texts":                          {75 * mib, texts, RewritingChecks, 1000, false, true},
+		"texts on a small gateway":       {16 * mib, texts, NoChecks, 1000, false, true},
+		"texts larger than the limit":    {8 * mib, texts, NoChecks, 1000, false, false},
+		"lists on a small gateway":       {16 * mib, lists(200), NoChecks, 10, true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			budget := NewBodyBudget(c.limit, c.limit*5/16, max(c.limit*3/8, 64*mib), 0)
+			room, refusal := budget.RoomForBatch(t.Context(), auth.Identity{OrgID: "one"}, c.checks, c.items, c.atOnce)
+			if c.refused {
+				if room != nil || refusal == nil || refusal.Status != http.StatusRequestEntityTooLarge || refusal.Code != "too_many_entries" || !strings.Contains(refusal.Message, "smaller batches") {
+					t.Errorf("room %v and answer %v, want a 413 that says to send smaller batches", room, refusal)
+				}
+				budgetHolds(t, "refused", budget, 0, 0)
+			} else if room == nil {
+				t.Fatalf("no room for the batch alone: %v", refusal)
+			}
+			_, ok := budget.tracker.add(WithBodyAlreadyRead(t.Context()), bodyTenant{key: "org:other", hasKey: true}, 5*mib, 0)
+			if ok != c.call {
+				t.Errorf("a call of another organization gets room %v beside %d of %d, want %v", ok, budget.tracker.batches, c.limit, c.call)
+			}
+		})
+	}
+}
+
 func TestWhatABatchCountsFor(t *testing.T) {
 	list := `{"messages":[` + strings.Repeat(`{},`, 999) + `{}]}` // much more memory than text
 	small, large := textItem(100_000), textItem(500_000)
@@ -146,7 +190,7 @@ func TestWhatABatchCountsFor(t *testing.T) {
 		"lists and checks": {batchItems(list, list, list), RewritingChecks, 1, 3*(bytes(list)*3/2+390+48+messages*275)/5 + (48+messages*540)/5},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := batchCharge(c.items, c.checks, c.atOnce); got < c.want-2 || got > c.want+2 { // rounding
+			if got, _ := batchCharge(c.items, c.checks, c.atOnce); got < c.want-2 || got > c.want+2 { // rounding
 				t.Errorf("counts for %d, want %d", got, c.want)
 			}
 		})
@@ -195,7 +239,7 @@ func submitBatch(budget *BodyBudget, chunked bool, submitted func(*BatchRoom, *m
 func TestTheRoomOfASubmitPassesToItsBatch(t *testing.T) {
 	texts := []string{textItem(1000), textItem(1000), textItem(1000), textItem(1000)}
 	body := int64(len(`{"requests":[]}`) + 4*len(texts[0]) + 3)
-	held := batchCharge(batchItems(texts...), NoChecks, 1)
+	held, _ := batchCharge(batchItems(texts...), NoChecks, 1)
 	if held >= body {
 		t.Fatalf("the batch counts for %d of %d, want less", held, body)
 	}
@@ -227,7 +271,7 @@ func TestASmallBatchHoldsRoom(t *testing.T) {
 	budget := NewBodyBudget(1<<20, 1<<18, 0, 0)
 	var room *BatchRoom
 	submitBatch(budget, false, func(got *BatchRoom, _ *models.APIError) { room = got }, textItem(1))
-	held := batchCharge(batchItems(textItem(1)), NoChecks, 1)
+	held, _ := batchCharge(batchItems(textItem(1)), NoChecks, 1)
 	budgetHolds(t, "open", budget, held, held)
 	room.GiveBack()
 	budgetHolds(t, "ended", budget, 0, 0)

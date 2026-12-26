@@ -96,7 +96,7 @@ func (b *BodyBudget) Limit(readTimeout time.Duration, exempt ...func(*http.Reque
 				next.ServeHTTP(w, r)
 				return
 			}
-			if r.Method == http.MethodPost && r.URL.Path == "/v1/batches" && b.RefusedBatch(w, r) {
+			if r.Method == http.MethodPost && r.URL.Path == batchRoute && b.RefusedBatch(w, r) {
 				return
 			}
 			org := bodyTenantOf(r)
@@ -157,10 +157,12 @@ func RoomForEntries(w http.ResponseWriter, r *http.Request, lists string, checks
 	if limit := room.tracker.mostOfOneRequest(); held+more > limit {
 		slog.WarnContext(r.Context(), "request body has too many list entries", "list", most.name, "entries", entries, "body_bytes", len(body), "expected_memory_bytes", memory, "limit_bytes", limit*plannedPerByte)
 		message := "The request body has too many list entries"
-		if each > 0 {
+		if lists == batchRoute {
+			message = tooManyEntriesOfBatch
+		} else if each > 0 {
 			message = fmt.Sprintf("%s: %d in %q, and at most %d are possible", message, entries, most.name, limit*plannedPerByte/each)
 		}
-		writeGateError(w, r, &models.APIError{Status: http.StatusRequestEntityTooLarge, Type: models.ErrTypeInvalidRequest, Code: "too_many_entries", Message: message})
+		writeGateError(w, r, errTooManyEntries(message))
 		return false
 	}
 	if room.ofBatch {
@@ -172,6 +174,10 @@ func RoomForEntries(w http.ResponseWriter, r *http.Request, lists string, checks
 	}
 	room.charged.Add(more)
 	return true
+}
+
+func errTooManyEntries(message string) *models.APIError {
+	return &models.APIError{Status: http.StatusRequestEntityTooLarge, Type: models.ErrTypeInvalidRequest, Code: "too_many_entries", Message: message}
 }
 
 // bodyWait is the context value of a request whose body does not wait as others do.

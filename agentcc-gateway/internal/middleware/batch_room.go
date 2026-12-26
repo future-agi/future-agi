@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sync"
@@ -10,6 +11,9 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
+
+// batchRoute is the route that takes a batch of an API key.
+const batchRoute = "/v1/batches"
 
 const (
 	// batchPart is the part of the budget that the open batches hold at most, and the
@@ -45,9 +49,9 @@ func SizeOfBatchItem(raw []byte) BatchItemSize {
 
 // batchCharge is what a batch of items counts for while it is open: the memory that
 // its requests keep, and what the atOnce largest of them need when they run. It is
-// never more than the body of the batch counts for.
-func batchCharge(items []BatchItemSize, checks CallerChecks, atOnce int) int64 {
-	var bytes, entries, kept, running int64
+// never more than the body of the batch counts for. bytes is the text of the items.
+func batchCharge(items []BatchItemSize, checks CallerChecks, atOnce int) (n, bytes int64) {
+	var entries, kept, running int64
 	each := make([]int64, len(items))
 	for i, item := range items {
 		bytes += item.bytes
@@ -60,7 +64,7 @@ func batchCharge(items []BatchItemSize, checks CallerChecks, atOnce int) int64 {
 	for _, n := range each[len(each)-min(atOnce, len(each)):] {
 		running += n
 	}
-	return min(max(bytes, entries/plannedPerByte), kept/plannedPerByte+running)
+	return min(max(bytes, entries/plannedPerByte), kept/plannedPerByte+running), bytes
 }
 
 // BatchRoom is what an open batch holds of the budget.
@@ -79,8 +83,9 @@ func (b *BatchRoom) ForItems(ctx context.Context) context.Context {
 
 // RoomForBatch gets the room that a batch of id holds while it is open, for its items,
 // of which atOnce run at once. What the submit call ctx is of holds already becomes a
-// part of it. It does not wait: without room, the error is the answer. The room is nil
-// when nothing is counted.
+// part of it. It does not wait: without room, the error is the answer. A batch can stay
+// open for hours, so one that needs more than the part of all batches never runs, except
+// for its text alone. The room is nil when nothing is counted.
 func (b *BodyBudget) RoomForBatch(ctx context.Context, id auth.Identity, checks CallerChecks, items []BatchItemSize, atOnce int) (*BatchRoom, *models.APIError) {
 	if b == nil || b.tracker.totalLimit <= 0 {
 		return nil, nil
@@ -91,7 +96,12 @@ func (b *BodyBudget) RoomForBatch(ctx context.Context, id auth.Identity, checks 
 		call.org.key, _, call.org.backend = tenantOfKey(id)
 		call.org.hasKey = true
 	}
-	n := min(batchCharge(items, checks, atOnce), b.tracker.mostOfOneRequest())
+	n, bytes := batchCharge(items, checks, atOnce)
+	if most := max(partForBatches(b.tracker.totalLimit), bytes); n > most {
+		slog.WarnContext(ctx, "batch has too many list entries", "requests", len(items), "at_once", atOnce, "body_bytes", bytes, "expected_bytes", n, "limit_bytes", most)
+		return nil, errTooManyEntries(tooManyEntriesOfBatch)
+	}
+	n = min(n, b.tracker.totalLimit)
 	if !b.tracker.addBatch(call.org, n, &call.charged) {
 		return nil, errTooManyBatches()
 	}
@@ -115,6 +125,8 @@ func (b *BodyBudget) RefusedBatch(w http.ResponseWriter, r *http.Request) bool {
 	return !fits
 }
 
+const tooManyEntriesOfBatch = "The requests of this batch have too many list entries; please send them as several smaller batches"
+
 func errTooManyBatches() *models.APIError {
 	return &models.APIError{
 		Status:     http.StatusServiceUnavailable,
@@ -126,7 +138,8 @@ func errTooManyBatches() *models.APIError {
 }
 
 // batchFits says whether the open batches leave n for one more of org; b.mu is held. A
-// batch larger than a part runs when nobody else has something of that part.
+// batch larger than the part of its org, or a text larger than the part of all, runs when
+// no other batch has something of that part.
 func (b *bodyBudgetTracker) batchFits(org bodyTenant, n int64) bool {
 	if b.batches > 0 && n > partForBatches(b.totalLimit)-b.batches {
 		return false
