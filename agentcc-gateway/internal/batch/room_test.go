@@ -308,13 +308,16 @@ func TestALostLeaseGivesTheRoomBack(t *testing.T) {
 // roomStore can be away for a part of what a batch needs.
 type roomStore struct {
 	ReplicatedStore
-	noItems, noClaims, noReads, noEnd, noMeta, noRequests, gone atomic.Bool
+	noItems, noClaims, noReads, noEnd, noMeta, noRequests, noRelease, noList, gone atomic.Bool
+
+	refusedItems atomic.Int32
 
 	metaRead func() // runs after each read of a batch's state
 }
 
 func (s *roomStore) MarkStarted(ctx context.Context, l Lease, idx int, maxAge time.Duration) (bool, error) {
 	if s.noItems.Load() {
+		s.refusedItems.Add(1)
 		return false, &StoreError{Op: "mark started"}
 	}
 	return s.ReplicatedStore.MarkStarted(ctx, l, idx, maxAge)
@@ -349,6 +352,20 @@ func (s *roomStore) Meta(ctx context.Context, id string) (*Meta, error) {
 		s.metaRead()
 	}
 	return m, err
+}
+
+func (s *roomStore) Release(ctx context.Context, l Lease) error {
+	if s.noRelease.Load() {
+		return &StoreError{Op: "release"}
+	}
+	return s.ReplicatedStore.Release(ctx, l)
+}
+
+func (s *roomStore) Unleased(ctx context.Context) ([]string, error) {
+	if s.noList.Load() {
+		return nil, &StoreError{Op: "unleased"}
+	}
+	return s.ReplicatedStore.Unleased(ctx)
 }
 
 func (s *roomStore) Finish(ctx context.Context, l Lease, at time.Time, retention time.Duration) error {
@@ -423,6 +440,55 @@ func TestABatchThatGoesOnKeepsItsRoom(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The whole store is away for longer than another replica leaves the batch to this one.
+// Nobody else can have the room meanwhile, and all items run here when the store is back.
+func TestABatchKeepsItsRoomWhileTheStoreIsAway(t *testing.T) {
+	forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
+		ctx := context.Background()
+		store := &roomStore{ReplicatedStore: inner}
+		away := func(is bool) {
+			for _, part := range []*atomic.Bool{&store.noItems, &store.noRelease, &store.noList, &store.noMeta, &store.noClaims} {
+				part.Store(is)
+			}
+		}
+		store.noItems.Store(true)
+		store.noRelease.Store(true)
+		gate, room := newRoomGate(), newTestRoom()
+		close(gate.end)
+		p, caller := roomReplica(t, gate.handle, store)
+		p.unheldGrace = 50 * time.Millisecond
+		other, _ := roomReplica(t, successHandler, inner)
+		b, err := submitIn(p, caller.WithRoom(room), "key-1", namedRequests(3))
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the run to stop", func() bool {
+			_, runs := p.local.Load(b.ID)
+			return !runs && store.refusedItems.Load() > 0
+		})
+		away(true)
+		since := time.Now()
+		waitFor(t, "the time of the others to pass", func() bool {
+			p.reapOnce(ctx)
+			return time.Since(since) > 2*p.unheldGrace
+		})
+		room.isHeld(t, "while the store is away")
+
+		away(false)
+		p.reapOnce(ctx)
+		room.isHeld(t, "while the lease from before is left")
+		expireLease(t, inner, b.ID)
+		other.reapOnce(ctx)
+		p.reapOnce(ctx)
+		done := waitDoneFor(t, p, callerTestKeyOrg, b.ID)
+		if n := countStatus(done)["success"]; n != 3 {
+			t.Errorf("%d items have an answer, want 3", n)
+		}
+		ranOnce(t, gate, 3)
+		room.isBack(t, "at the end")
+	})
 }
 
 // The items have ended and the end could not be stored: the batch is still open.
