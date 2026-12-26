@@ -286,7 +286,8 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	var sent dispatchTrace
 	started := time.Now()
 	markScheduledDispatch(ctx)
-	resp, err := dispatchChatCompletion(sent.trace(attemptCtx), rc, p, rc.Request)
+	handed := rc.Request
+	resp, err := dispatchChatCompletion(sent.trace(attemptCtx), rc, p, handed)
 	if err != nil {
 		if routing.IsGatewayToolRefusal(err) {
 			recordScheduledToolRefusal(ctx, err)
@@ -299,7 +300,7 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	h.recordProviderOutcome(ctx, p, time.Since(started), err)
 	stampProvider(err, providerID)
 	if err == nil {
-		if err = heldBackInput(rc); err != nil {
+		if err = heldBackInput(rc, handed); err != nil {
 			resp = nil
 		}
 	}

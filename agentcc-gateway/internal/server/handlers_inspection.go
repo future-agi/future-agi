@@ -89,13 +89,7 @@ func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestCont
 // Changing an evaluator-visible field invalidates the original input decision;
 // validate and check the actual attempted request before any provider submission.
 func (h *Handlers) reAdmitChangedInspection(ctx context.Context, rc *models.RequestContext) *models.APIError {
-	request := rc.Request
-	if rc.GuardrailRequest != nil {
-		request = rc.GuardrailRequest
-	}
-	if rc.SelectedGuardrailRequest != nil {
-		request = rc.SelectedGuardrailRequest
-	}
+	request := checkedRequest(rc, rc.Request)
 	if rc.Inspection.IsComplete(models.InspectionInput, request) {
 		return nil
 	}
@@ -152,11 +146,8 @@ func (h *Handlers) uncheckedModelRefusal(ctx context.Context, rc *models.Request
 // checkedModel is the model that the checks read of a passed-through request: the name
 // in the copy of the request that they read. "" without a copy.
 func checkedModel(rc *models.RequestContext) string {
-	switch {
-	case rc.SelectedGuardrailRequest != nil:
-		return rc.SelectedGuardrailRequest.Model
-	case rc.GuardrailRequest != nil:
-		return rc.GuardrailRequest.Model
+	if copied := checkedRequest(rc, nil); copied != nil {
+		return copied.Model
 	}
 	return ""
 }
@@ -171,11 +162,28 @@ func nameChecked(rc *models.RequestContext, model string) {
 	}
 }
 
-// heldBackInput refuses an answer that the release boundary would hold back because
-// the request changed while the call was under way. Known here, the attempt ends
-// without usage and is not charged.
-func heldBackInput(rc *models.RequestContext) error {
-	if refusal := rc.Inspection.InputReleaseError(); refusal != nil {
+// checkedRequest is what the checks read of sent: a copy of the request, on a route
+// that has one, or sent itself.
+func checkedRequest(rc *models.RequestContext, sent *models.ChatCompletionRequest) *models.ChatCompletionRequest {
+	switch {
+	case rc.SelectedGuardrailRequest != nil:
+		return rc.SelectedGuardrailRequest
+	case rc.GuardrailRequest != nil:
+		return rc.GuardrailRequest
+	}
+	return sent
+}
+
+// heldBackInput refuses an answer to sent, the request that was handed to the provider,
+// when it is not the one that the key's guardrail policy checked. Known here, before
+// the release boundary holds the answer back, the attempt ends without usage and is not
+// charged.
+func heldBackInput(rc *models.RequestContext, sent *models.ChatCompletionRequest) error {
+	refusal := rc.Inspection.InputReleaseError()
+	if refusal == nil && rc.Inspection.Required(models.InspectionInput) && !rc.Inspection.IsComplete(models.InspectionInput, checkedRequest(rc, sent)) {
+		refusal = models.RequestChangedAfterCheck()
+	}
+	if refusal != nil {
 		return routing.RejectDispatch(refusal)
 	}
 	return nil
