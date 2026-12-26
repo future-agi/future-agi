@@ -664,10 +664,16 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		scanner.Buffer(make([]byte, 0, 64*1024), maxStreamData+len("data: \r\n"))
 
 		state := newStreamState(model)
+		sent := false
 
 		for {
 			data, err := nextStreamData(scanner)
 			if err != nil {
+				// Its finish reason ends the stream below, so none has come. A stream
+				// that ends before any chunk is the server's to judge.
+				if err == io.EOF && ctx.Err() == nil && sent {
+					errs <- models.ErrStreamEnded("upstream stream ended before completing")
+				}
 				if err != io.EOF && ctx.Err() == nil {
 					if errors.Is(err, errStreamDataTooLarge) || errors.Is(err, bufio.ErrTooLong) {
 						errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: stream read: %v", err))
@@ -714,6 +720,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				}
 				select {
 				case chunks <- *chunk:
+					sent = true
 				case <-ctx.Done():
 					return
 				}

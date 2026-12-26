@@ -848,6 +848,10 @@ func mapStopReason(reason string) string {
 		return "stop"
 	case "tool_use":
 		return "tool_calls"
+	case "model_context_window_exceeded":
+		return "length"
+	case "refusal", "content_filtered", "guardrail_intervened":
+		return "content_filter"
 	default:
 		return "stop"
 	}

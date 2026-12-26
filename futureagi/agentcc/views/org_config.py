@@ -47,6 +47,7 @@ from agentcc.serializers.org_config import (
     OrgConfigListQuerySerializer,
     OrgConfigListResponseSerializer,
     OrgConfigVersionSerializer,
+    changed_mcp_server_error,
     futureagi_checks,
     ip_acl_error,
     mcp_server_id_error,
@@ -421,6 +422,8 @@ class AgentccOrgConfigViewSet(
                     shown=data.get("mcp"),
                     actor=request.user,
                 )
+                if reason := changed_mcp_server_error(mcp, saved_mcp):
+                    raise SettingsRefused(reason)
                 # Likewise for the A2A, cache, alerting and audit sections: a
                 # placeholder sent back keeps the active version's value. One
                 # with nothing stored, or whose address changes, raises, and

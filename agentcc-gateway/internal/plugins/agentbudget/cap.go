@@ -299,7 +299,7 @@ func (p *Plugin) HoldAttempt(_ context.Context, rc *models.RequestContext, kind 
 	}
 	most := est.micros
 	if m.InRun {
-		most = m.AttemptMicros
+		most = m.AttemptMicros - m.ListedFees
 	}
 	if most > 0 {
 		st.estMicros, st.estPriced = max(st.estMicros, most), true

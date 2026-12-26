@@ -61,6 +61,7 @@ class ExecutorTokenUpdaterTests(UpdaterCase):
             f"SECRET_KEY={SECRET}\n"
             f"FI_API_SECRET_PEPPER={OPERATOR_PEPPER}\n"
             "AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\n"
+            "GATEWAY_POOL_MASTER_KEY=synthetic-configured-pool-key\n"
             f"FUTURE_AGI_VERSION=v1.0.0\n"
             f"{extra}"
         )

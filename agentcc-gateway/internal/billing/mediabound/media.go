@@ -12,11 +12,47 @@ import (
 type ModelRow struct {
 	ID            string // as the call is sent, such as openai/gpt-5.5
 	ContextLength int    // 0 when unknown
+	NoFiles       bool   // the catalogue lists the model's inputs, and a file is none of them
 }
 
 // Bound is the most a part can count as. AudioTokens are priced as audio.
+// FeeMicros is what reading the part costs beside its tokens, without our markup.
 type Bound struct {
 	Tokens, AudioTokens int
+	FeeMicros           int64
+}
+
+const (
+	// A page is the 3,000 text tokens that Anthropic calls typical for a full one,
+	// and at most 1,568 for its image
+	// (platform.claude.com/docs/en/build-with-claude/pdf-support).
+	pageText, pageImage = 3_000, 1_568
+	PageTokens          = pageText + pageImage
+	// For a model that takes no files OpenRouter has a PDF read by Mistral OCR:
+	// $2 for 1,000 pages, $2.20 in the US
+	// (openrouter.ai/docs/guides/overview/multimodal/pdfs). Mistral reads at most
+	// 1,000 pages of a file (docs.mistral.ai/resources/known-limitations). Both
+	// read on 23 December 2026.
+	readingMicros, ReadingPages = 2_200, 1_000
+)
+
+// PDFBound is the bound of a PDF with this many pages. OpenAI sends the text and
+// an image of each page, and publishes no size for the two: the image counts as
+// the largest one that the model takes.
+func PDFBound(pages int, row ModelRow) Bound {
+	page := PageTokens
+	if id := exactName(row.ID); strings.HasPrefix(id, "openai/") {
+		page = pageText + max(pageImage, imageTokens[id])
+	}
+	return Bound{Tokens: pages * page, FeeMicros: ReadingFeeMicros(pages, row)}
+}
+
+// ReadingFeeMicros is the fee for reading a PDF, 0 for a model that takes files.
+func ReadingFeeMicros(pages int, row ModelRow) int64 {
+	if !row.NoFiles {
+		return 0
+	}
+	return int64(min(pages, ReadingPages)) * readingMicros
 }
 
 // imageTokens is the most that one image counts as, at the highest detail. A
@@ -62,9 +98,14 @@ func MediaBound(part models.ContentPartSummary, row ModelRow) (b Bound, known bo
 	if Kind(part) != "image" {
 		return Bound{}, false
 	}
-	id, _, _ := strings.Cut(row.ID, ":") // a variant such as :nitro
-	n, ok := imageTokens[dated.ReplaceAllString(id, "")]
+	n, ok := imageTokens[exactName(row.ID)]
 	return Bound{Tokens: n}, ok
+}
+
+// exactName is id without a variant such as :nitro and without a date.
+func exactName(id string) string {
+	id, _, _ = strings.Cut(id, ":")
+	return dated.ReplaceAllString(id, "")
 }
 
 // Kind is image, audio, video or file, or "" for a type that names none. The

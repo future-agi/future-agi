@@ -110,6 +110,9 @@ func (r *Retryer) ExecuteObserved(ctx context.Context, fn func() error, onTry fu
 	for attempt := 0; attempt <= plan.retries; attempt++ {
 		if attempt > 0 {
 			delay := plan.delayFor(attempt-1, lastErr)
+			if movesOn(ctx, lastErr) {
+				delay = plan.delay(attempt - 1)
+			}
 			if delay > 0 {
 				timer := time.NewTimer(delay)
 				select {
@@ -174,6 +177,26 @@ func (r *Retryer) TryContext(ctx context.Context, n int) context.Context {
 func LastTry(ctx context.Context) bool {
 	last, _ := ctx.Value(lastTryKey{}).(bool)
 	return last
+}
+
+type moveOnKey struct{}
+
+// WithMoveOn is ctx for a run whose retries do not wait as long as a refusing
+// provider asks (Retry-After) when something else can take the request after them:
+// they keep to their own schedule, and the request moves on. after says of an error
+// whether that is so beside the targets a Failover still has, which it knows itself.
+func WithMoveOn(ctx context.Context, after func(error) bool) context.Context {
+	return context.WithValue(ctx, moveOnKey{}, after)
+}
+
+func moveOn(ctx context.Context) func(error) bool {
+	after, _ := ctx.Value(moveOnKey{}).(func(error) bool)
+	return after
+}
+
+func movesOn(ctx context.Context, err error) bool {
+	after := moveOn(ctx)
+	return after != nil && after(err)
 }
 
 // retryAfterDelay extracts a bounded wait duration from an APIError's

@@ -22,6 +22,12 @@ TAKEN = [
     "tides-0fficial",
     "officia1",
     "ver1f1ed-tools",
+    "futureagi2",
+    "futureagis",
+    "futureagi-team",
+    "adm1n",
+    "omega-team",
+    "hub-support",
 ]
 FREE = [
     "future-agile",
@@ -30,6 +36,11 @@ FREE = [
     "staff-room",
     "pick-staff",
     "a1-tools",
+    "omega3",
+    "omega-watches",
+    "git-hub",
+    "support-boats",
+    "ap1",
 ]
 
 
@@ -73,6 +84,27 @@ def test_a_rename_cannot_take_one_either(world):
         "Offici\u0430l tides",
         "OfficiaI",
         "Staff_Pick",
+        # Whatever stands beside the word or between its letters
+        "\u201cOfficial\u201d Tides",
+        "Tides&Official\u2122",
+        "\u2714Verified",
+        "Future AGI's Tides",
+        "Offi\u200bcial",
+        "T r u s t e d",
+        # Accents, other alphabets and forms of a letter, and signs in the place of one
+        "\u00d3ff\u0131ci\u00e1l",
+        "o\u0301fficial",
+        "\u0585fficial",
+        "\u1d20er\u026afied",
+        "\uff2f\uff46\uff46\uff49\uff43\uff49\uff41\uff4c",
+        "\u24cberified",
+        "Offici@l",
+        "$taff Pick",
+        "Recornmended",
+        # The whole name seems to speak for the Hub
+        "Omega Team",
+        "The Hub",
+        "FutureAGI's",
     ],
 )
 def test_a_display_name_that_looks_like_one_is_refused(name):
@@ -86,6 +118,14 @@ def test_other_display_names_stay_free():
         "Pick of the staff",
         "Tides & Co",
         "\u041e\u043a\u0435\u0430\u043d",
+        "Officials of the Lake",
+        "Omega Watches",
+        "Hub City Labs",
+        "Support your local boats",
+        "Jos\u00e9 \u00d8rsted",
+        "\u5929\u6c14\u52a9\u624b",
+        "AI @ home",
+        "$5 tools!",
     ):
         assert not reserved.reserved_word_in(name, "c-test")
 
@@ -129,3 +169,12 @@ def test_the_command_lists_older_names_and_changes_nothing(world):
         list(Publisher.objects.order_by("pk").values()),
         AuditEvent.objects.count(),
     )
+
+
+def test_a_refused_name_is_shown_as_it_is_written():
+    for name, word in (
+        ("Tides (Offici@l)", "Offici@l"),
+        ("Tides by o\u0301fficial", "o\u0301fficial"),
+        ("The Omega Team", "The Omega Team"),
+    ):
+        assert reserved.reserved_word_in(name, "c-test") == word
