@@ -110,6 +110,11 @@ Proof: `TestTheListDecidesOverAnOlderCopy`,
 - The gateway writes to the platform's Redis for this. Where it may only read, or
   where that Redis is a cluster, a budget pauses as before, and the log says so once
   a minute.
+- While the platform is away it counts nothing and frees no place. Places end by
+  themselves, so a budget can be passed in that time, and after 20 minutes it lets
+  everything in until its pause comes, as before.
+- While servers of the platform are being replaced, a budget that is raised on an old
+  one can hold until the next check of the platform, about 15 minutes at most.
 - With an older platform a budget pauses as before. When the platform goes back to an
   older version, the gateway has to go back too, or the keys
   `pause_at:*:gateway_requests` have to be deleted: for up to 20 minutes the gateway
