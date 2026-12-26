@@ -28,6 +28,22 @@ func (n Named) Name() string { return n.name }
 // those whose id it is given.
 func (s Snapshot) Named() []Named { return s.named }
 
+// NamedCount is how many tools on servers the entries of the request name. A name that
+// stands in several lists of one entry is one tool.
+func (s Snapshot) NamedCount() int {
+	type tool struct {
+		server int
+		name   string
+	}
+	tools := map[tool]bool{}
+	for _, n := range s.named {
+		if n.node != nil {
+			tools[tool{n.server, n.name}] = true
+		}
+	}
+	return len(tools)
+}
+
 func (s *Snapshot) name(n Named) {
 	n.id = ToolID(len(s.tools) + len(s.named) + 1)
 	s.named = append(s.named, n)
@@ -35,26 +51,29 @@ func (s *Snapshot) name(n Named) {
 
 // nameOffered reads the names in the entries of MCP servers. The Responses API has them
 // in allowed_tools, as a list or with tool_names, and names the tools whose calls are
-// asked for or not. The Messages API has them in tool_configuration. It is false for a
-// list that the gateway cannot read.
-func (s *Snapshot) nameOffered() bool {
+// asked for or not. The Messages API has them in tool_configuration. A list that the
+// gateway cannot read gives a name that it cannot see: a list of denied tools may mean it.
+func (s *Snapshot) nameOffered() {
 	for i, d := range s.tools {
 		if d.group != "mcp" {
 			continue
 		}
 		entry := s.declarations[i]
-		list := func(names *nativeNode, limits, whole bool) bool {
+		list := func(names *nativeNode, limits, whole bool) {
 			if !nativeSet(names) {
-				return true
+				return
 			}
 			items, ok := nativeList(names, false)
 			for _, item := range items {
 				if item.str() == "" {
-					return false
+					ok = false
+					continue
 				}
 				s.name(Named{name: item.text, node: item, server: i, limits: limits, whole: whole})
 			}
-			return ok
+			if !ok {
+				s.name(Named{server: i})
+			}
 		}
 		offered := entry.field("allowed_tools")
 		if s.owner != nil && s.owner.protocol == models.NativeMessages {
@@ -64,13 +83,10 @@ func (s *Snapshot) nameOffered() bool {
 			offered = offered.field("tool_names")
 		}
 		approval := entry.field("require_approval")
-		if !list(offered, true, false) ||
-			!list(approval.field("always").field("tool_names"), false, !nativeSet(offered)) ||
-			!list(approval.field("never").field("tool_names"), false, !nativeSet(offered)) {
-			return false
-		}
+		list(offered, true, false)
+		list(approval.field("always").field("tool_names"), false, !nativeSet(offered))
+		list(approval.field("never").field("tool_names"), false, !nativeSet(offered))
 	}
-	return true
 }
 
 // nameChosen reads the names that a request with an MCP server gives beside the
@@ -131,6 +147,7 @@ func (s Snapshot) withoutNames(wanted map[ToolID]bool, removed map[*nativeNode]b
 	for _, n := range s.named {
 		left[n.server] = left[n.server] || (n.limits && wanted[n.id])
 	}
+	asks := map[int]bool{} // servers with an approval that loses a name
 	for _, n := range s.named {
 		if wanted[n.id] {
 			continue
@@ -143,8 +160,11 @@ func (s Snapshot) withoutNames(wanted map[ToolID]bool, removed map[*nativeNode]b
 			delete(wanted, s.tools[n.server].id)
 		}
 		if !n.limits {
-			askAlways(s.declarations[n.server].field("require_approval"), removed, replaced)
+			asks[n.server] = true
 		}
+	}
+	for server := range asks { // once for each: it reads the whole list
+		askAlways(s.declarations[server].field("require_approval"), removed, replaced)
 	}
 	return true
 }

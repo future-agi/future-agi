@@ -213,7 +213,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		// equivalence applies to it. Reading Function.Name here instead let a
 		// policy approve one capability while the provider sent another.
 		ref := toolRef{name: tool.Capability(), builtin: tool.NamesBuiltinCapability()}
-		entry, named, readable := toolview.ReadChatTool(tool)
+		entry, named, readable := toolview.ReadChatTool(ctx, tool)
 		if readable {
 			ref = toolRef{name: entry.Name, builtin: entry.Group == "mcp", group: entry.Group}
 		}
@@ -221,11 +221,14 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		if !denied && named {
 			// A list of denied tools can name it, or a tool on the server, which the
 			// provider calls on its own.
+			if err := nativeContextError(ctx, rc); err != nil {
+				return pipeline.ResultError(err)
+			}
 			if !readable && p.namedDenied(effective, "") {
 				return pipeline.ResultError(models.ErrBadRequest("invalid_tools", fmt.Sprintf(
 					"the name of the tool of type %q cannot be read, so the tool policy cannot be applied", tool.Type)))
 			}
-			raw, offers := entry.Without(func(name string) bool { return p.namedDenied(effective, name) })
+			raw, offers := entry.Without(ctx, func(name string) bool { return p.namedDenied(effective, name) })
 			if offers > 0 && raw != nil && effectiveAction != "reject" {
 				tool.Raw = raw
 				removedNames += offers

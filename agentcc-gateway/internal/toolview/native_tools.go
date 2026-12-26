@@ -212,9 +212,7 @@ func (r *NativeRequest) describe(s *Snapshot) error {
 			}
 		}
 	}
-	if !s.nameOffered() {
-		return errNative
-	}
+	s.nameOffered()
 	return nil
 }
 

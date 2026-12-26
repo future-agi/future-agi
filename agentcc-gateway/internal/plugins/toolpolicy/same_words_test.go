@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -143,6 +144,13 @@ func TestChatToolsWithoutAReadableName(t *testing.T) {
 		{`{"type":"custom"}`, []string{"shell"}, 0, true},
 		{`{"type":"custom"}`, []string{"custom"}, 0, false},
 		{`{"type":"custom","name":"shell"}`, []string{"shell"}, 0, false},
+		// The same name in both places is one name.
+		{`{"type":"custom","custom":{"name":"shell"},"name":"shell"}`, []string{"shell"}, 0, false},
+		{`{"type":"custom","custom":{"name":"shell"},"name":"shell"}`, []string{"drop"}, 0, true},
+		// A server without a label that names no tools goes by its type.
+		{`{"type":"mcp","url":"https://example.invalid","require_approval":"never","allowed_tools":[]}`, []string{"drop"}, 0, true},
+		{`{"type":"mcp","url":"https://example.invalid","require_approval":"never"}`, []string{"mcp"}, 0, false},
+		{`{"type":"mcp","require_approval":{"never":{"tool_names":["drop"]}}}`, []string{"drop"}, 400, false},
 	} {
 		t.Run(tc.tool+strings.Join(tc.deny, ","), func(t *testing.T) {
 			allow := []string(nil)
@@ -167,5 +175,96 @@ func TestChatToolsWithoutAReadableName(t *testing.T) {
 				t.Errorf("error %v, %d tools left, want the tool there: %v", res.Error, len(req.Tools), tc.stays)
 			}
 		})
+	}
+}
+
+// serverRequest is a request on a route with one server that has the fields given.
+func serverRequest(t *testing.T, route, fields string) (*models.RequestContext, func() string) {
+	t.Helper()
+	rc := models.AcquireRequestContext()
+	t.Cleanup(rc.Release)
+	switch route {
+	case "chat":
+		var req models.ChatCompletionRequest
+		if err := json.Unmarshal([]byte(`{"model":"m","messages":[],"tools":[{"type":"mcp","server_label":"files","server_url":"https://example.invalid",`+fields+`}]}`), &req); err != nil {
+			t.Fatal(err)
+		}
+		rc.Request = &req
+		return rc, func() string { raw, _ := json.Marshal(req.Tools); return string(raw) }
+	case "responses":
+		view := toolview.Responses([]byte(`{"model":"m","input":"hi","tools":[{"type":"mcp","server_label":"files","server_url":"https://example.invalid",` + fields + `}]}`))
+		rc.PassThrough = view
+		return rc, func() string { return string(view.Body()) }
+	}
+	view := toolview.Anthropic([]byte(`{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],"mcp_servers":[{"type":"url","name":"files","url":"https://example.invalid",` + fields + `}]}`))
+	rc.PassThrough = view
+	return rc, func() string { return string(view.Body()) }
+}
+
+// offers is the field in which a server's entry on a route lists the tools it offers.
+func offers(route, names string) string {
+	if route == "messages" {
+		return `"tool_configuration":{"allowed_tools":` + names + `}`
+	}
+	return `"allowed_tools":` + names
+}
+
+var serverRoutes = []string{"chat", "responses", "messages"}
+
+// A list of tools on a server that cannot be read may hold a denied one. It is refused
+// where a list denies tools, and goes on where none does.
+func TestAServerListThatCannotBeReadIsRefusedOnlyWhereAListDenies(t *testing.T) {
+	for _, route := range serverRoutes {
+		for _, names := range []string{`"drop"`, `["list",""]`, `[{"name":"drop"}]`} {
+			rc, sent := serverRequest(t, route, offers(route, names))
+			before := sent()
+			allows := New(config.ToolPolicyConfig{Enabled: true, Allow: []string{"mcp"}}, nil)
+			if res := allows.ProcessRequest(context.Background(), rc); res.Error != nil || sent() != before {
+				t.Errorf("%s, %s, a list of allowed tools: %v, sent %s", route, names, res.Error, sent())
+			}
+			rc, _ = serverRequest(t, route, offers(route, names))
+			denies := New(config.ToolPolicyConfig{Enabled: true, Deny: []string{"other"}}, nil)
+			if res := denies.ProcessRequest(context.Background(), rc); res.Error == nil || res.Error.Status != 400 {
+				t.Errorf("%s, %s, a list of denied tools: %v, want 400", route, names, res.Error)
+			}
+		}
+	}
+}
+
+// A name that stands in several lists of one server, or many times in one, is one tool.
+// The time grows with the length of the list, not with its square: 40,000 names took
+// 19 seconds.
+func TestADeniedNameThatStandsOftenIsOneToolAndTakesNoTime(t *testing.T) {
+	names := `["drop"` + strings.Repeat(`,"drop"`, 39_999) + `]`
+	for _, route := range serverRoutes {
+		t.Run(route, func(t *testing.T) {
+			rc, sent := serverRequest(t, route, offers(route, `["list","drop"]`)+`,"require_approval":{"never":{"tool_names":`+names+`}}`)
+			started := time.Now()
+			res := New(config.ToolPolicyConfig{Enabled: true, Deny: []string{"drop"}}, nil).ProcessRequest(context.Background(), rc)
+			took := time.Since(started)
+			if res.Error != nil || strings.Contains(sent(), "drop") || !strings.Contains(sent(), `"list"`) {
+				t.Fatalf("error %v, sent %.300s", res.Error, sent())
+			}
+			if counted := rc.Metadata["tool_names_filtered"]; counted != "1" {
+				t.Errorf("%q tools are counted, want 1", counted)
+			}
+			t.Logf("%s: %s", route, took)
+			if took > 4*time.Second { // room for a loaded machine
+				t.Errorf("a list of 40,000 names took %s", took)
+			}
+		})
+	}
+}
+
+// A request whose time is over is not read to its end, and says so.
+func TestAToolPolicyEndsWithTheTimeOfTheRequest(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, route := range serverRoutes {
+		rc, _ := serverRequest(t, route, offers(route, `["list","drop"]`))
+		res := New(config.ToolPolicyConfig{Enabled: true, Deny: []string{"drop"}}, nil).ProcessRequest(ctx, rc)
+		if want := models.ErrEndedBeforeCall(ctx); res.Error == nil || res.Error.Code != want.Code || res.Error.Status != want.Status {
+			t.Errorf("%s: %v, want %v", route, res.Error, want)
+		}
 	}
 }
