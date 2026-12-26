@@ -63,13 +63,13 @@ func TestResponsesUsesConnectedAccount(t *testing.T) {
 			t.Cleanup(upstream.Close)
 
 			cache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
-				"openai": {BaseURL: upstream.URL, APIFormat: "openai"},
+				"xai": {BaseURL: upstream.URL, APIFormat: "openai"},
 			}, false)
 			t.Cleanup(cache.EvictAll)
 			g.srv.handlers.orgProviderCache = cache
 
 			g.connect(t, "admin", accountpool.ScopeWorkspacePool, func(r *accountpool.CreateAccountRequest) {
-				r.Provider = "openai"
+				r.Provider = "xai"
 				r.OAuthAccessToken = "oa-responses-1"
 				r.Models = []string{model}
 			})
@@ -102,7 +102,7 @@ func TestResponsesRateLimitRestsModelAndPointsToNextAccount(t *testing.T) {
 			t.Cleanup(upstream.Close)
 
 			cache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
-				"openai": {BaseURL: upstream.URL, APIFormat: "openai"},
+				"xai": {BaseURL: upstream.URL, APIFormat: "openai"},
 			}, false)
 			t.Cleanup(cache.EvictAll)
 			g.srv.handlers.orgProviderCache = cache
@@ -118,7 +118,7 @@ func TestResponsesRateLimitRestsModelAndPointsToNextAccount(t *testing.T) {
 			var ids []string
 			for i, token := range []string{"oa-one", "oa-two"} {
 				ids = append(ids, g.connect(t, "admin", accountpool.ScopeWorkspacePool, func(r *accountpool.CreateAccountRequest) {
-					r.Provider = "openai"
+					r.Provider = "xai"
 					r.OAuthAccessToken = token
 					r.Priority = i + 1
 					r.Models = []string{model}
@@ -150,7 +150,7 @@ func TestResponsesRestingAccountHonorsFallbackOff(t *testing.T) {
 	t.Cleanup(upstream.Close)
 
 	cache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
-		"openai": {BaseURL: upstream.URL, APIFormat: "openai"},
+		"xai": {BaseURL: upstream.URL, APIFormat: "openai"},
 	}, false)
 	t.Cleanup(cache.EvictAll)
 	g.srv.handlers.orgProviderCache = cache
@@ -164,7 +164,7 @@ func TestResponsesRestingAccountHonorsFallbackOff(t *testing.T) {
 	}
 
 	acctID := g.connect(t, "admin", accountpool.ScopeWorkspacePool, func(r *accountpool.CreateAccountRequest) {
-		r.Provider = "openai"
+		r.Provider = "xai"
 		r.OAuthAccessToken = "oa-resting"
 		r.Models = []string{model}
 	})

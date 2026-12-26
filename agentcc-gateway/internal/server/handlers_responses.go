@@ -218,25 +218,47 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	if !orgModelResolved {
 		rc.PassThrough = toolview.Responses(body)
 		var upstreamModel string
-		provider, upstreamModel, err = h.resolveProviderOrgFirst(ctx, rc, orgID, orgCfg, req.Model)
-		if err != nil {
-			var apiErr *models.APIError
-			if errors.As(err, &apiErr) && apiErr.NotServed && orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-				if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
-					provider = orgP
-					rc.Provider = providerID
-					rc.Metadata["org_provider"] = "true"
-					err = nil
+		var resting *models.APIError
+		var accountSelected bool
+		if orgID != "" {
+			var poolErr error
+			if provider, upstreamModel, accountSelected, poolErr = h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, req.Model); poolErr != nil {
+				errors.As(poolErr, &resting)
+				var mayFallBack *accountsRestingError
+				if !errors.As(poolErr, &mayFallBack) {
+					if deferredPinErr != nil {
+						poolErr = deferredPinErr
+					}
+					models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, poolErr))
+					return
 				}
 			}
+		}
+		if !accountSelected {
+			provider, upstreamModel, err = h.resolveProvider(withAccountsResting(ctx, resting), rc, orgCfg, req.Model)
 			if err != nil {
-				if deferredPinErr != nil {
-					err = deferredPinErr
+				if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
+					if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
+						provider = orgP
+						rc.Provider = providerID
+						rc.Metadata["org_provider"] = "true"
+						err = nil
+					}
 				}
-				models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
-				return
+				if err != nil {
+					var apiErr *models.APIError
+					if resting != nil && errors.As(err, &apiErr) && apiErr.NotServed {
+						err = resting
+					}
+					if deferredPinErr != nil {
+						err = deferredPinErr
+					}
+					models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+					return
+				}
 			}
-		} else if upstreamModel != req.Model {
+		}
+		if upstreamModel != "" && upstreamModel != req.Model {
 			sentModel = upstreamModel
 			if body, err = rewriteRequestModel(body, upstreamModel); err != nil {
 				models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
@@ -311,7 +333,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// asynchronous background Responses execution (OpenRouter, Groq), rather
 	// than silently executing synchronously and dropping the flag. Failover
 	// picks its own targets and skips such a provider itself.
-	allowFailover := !orgModelResolved && rc.Metadata["account_pool_id"] == "" && rc.Metadata["org_provider_model_match"] == ""
+	allowFailover := !orgModelResolved && rc.Metadata["account_pool_id"] == ""
 	if background && responsesBackgroundUnsupported(rc.Provider, provider) && h.responsesFailover(rc, orgCfg, allowFailover) == nil {
 		models.WriteError(w, models.ErrBadRequest(
 			"background_not_supported",
