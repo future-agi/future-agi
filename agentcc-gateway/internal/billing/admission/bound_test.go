@@ -158,3 +158,60 @@ func TestInclusivePriceKeepsItsEstimate(t *testing.T) {
 		t.Errorf("%+v, want the estimate", got)
 	}
 }
+
+func TestProviderToolsetOverheadInCreditBound(t *testing.T) {
+	fnReq := &models.ChatCompletionRequest{
+		Model:    "test-model",
+		Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		Tools:    []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "ping"}}},
+	}
+	if got := toolOverheadTokens(fnReq); got != toolTokens {
+		t.Fatalf("function tool overhead = %d, want %d", got, toolTokens)
+	}
+
+	cases := []struct {
+		name      string
+		tools     []models.Tool
+		wantExtra int
+	}{
+		{
+			name:      "computer toolset",
+			tools:     []models.Tool{{Type: "computer_20250124", Raw: json.RawMessage(`{"type":"computer_20250124","name":"computer"}`)}},
+			wantExtra: computerToolsetTokens,
+		},
+		{
+			name:      "browser toolset",
+			tools:     []models.Tool{{Type: "browser_20250124", Raw: json.RawMessage(`{"type":"browser_20250124","name":"browser"}`)}},
+			wantExtra: browserToolsetTokens,
+		},
+		{
+			name: "computer and browser toolsets",
+			tools: []models.Tool{
+				{Type: "computer_20250124", Raw: json.RawMessage(`{"type":"computer_20250124","name":"computer"}`)},
+				{Type: "browser_20250124", Raw: json.RawMessage(`{"type":"browser_20250124","name":"browser"}`)},
+			},
+			wantExtra: computerToolsetTokens + browserToolsetTokens,
+		},
+	}
+
+	baseHold := boundOf(t, `"hi"`, Estimate{Micros: 1, Priced: true}).Micros
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			rc.Request = &models.ChatCompletionRequest{
+				Model:    "test-model",
+				Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+				Tools:    tc.tools,
+			}
+			prices := func(string, string, string) (models.PriceCard, bool) {
+				return models.PriceCard{Prompt: 1e-6, Completion: 1e-6, Source: models.PriceSourceCatalog}, true
+			}
+			got := CreditBound(rc, "test", mediabound.ModelRow{ID: "test-model"}, prices, 0)(Estimate{Micros: 1, Priced: true}, 100)
+			if got.Micros < baseHold+int64(toolTokens+tc.wantExtra) {
+				t.Fatalf("hold = %d micros, want at least %d (base %d + tool %d + extra %d)",
+					got.Micros, baseHold+int64(toolTokens+tc.wantExtra), baseHold, toolTokens, tc.wantExtra)
+			}
+		})
+	}
+}
