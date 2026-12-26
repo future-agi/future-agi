@@ -190,7 +190,7 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 	var sysParts []string
 	input := make([]map[string]any, 0, len(req.Messages))
 
-	for i, msg := range req.Messages {
+	for i, msg := range models.NormalizeLegacyFunctionCalls(req.Messages) {
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
 		if role != "user" && role != "" && contentHasAudioPart(msg.Content) {
 			return CodexResponsesRequest{}, codexUnsupported("unsupported_content_part", fmt.Sprintf("messages[%d].content", i), "audio input (input_audio)")

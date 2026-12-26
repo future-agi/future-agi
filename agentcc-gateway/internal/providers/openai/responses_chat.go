@@ -441,7 +441,8 @@ func responsesRequestFor(req *models.ChatCompletionRequest, stream bool, model s
 		return nil, err
 	}
 	out.ToolChoice = choice
-	for _, m := range req.Messages {
+	messages := models.NormalizeLegacyFunctionCalls(req.Messages)
+	for _, m := range messages {
 		if m.Role == "assistant" {
 			for _, tc := range m.ToolCalls {
 				if tc.Type != "" && tc.Type != "function" {
@@ -450,7 +451,7 @@ func responsesRequestFor(req *models.ChatCompletionRequest, stream bool, model s
 			}
 		}
 	}
-	for _, m := range req.Messages {
+	for _, m := range messages {
 		items, err := responsesInput(m)
 		if err != nil {
 			return nil, err
