@@ -190,7 +190,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, maxTranscriptBodyBytes)
+	respBody, err := answer.Read(ctx, resp.Body, maxTranscriptBodyBytes)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "deepgram: reading transcription response")
 	}

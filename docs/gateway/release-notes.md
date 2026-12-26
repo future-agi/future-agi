@@ -282,7 +282,7 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   than letters, digits and `_`, a `\x` without two hex digits, and repetitions inside
   one another that are more than 1000 together.
 - 46 scripts have a Unicode name that the gateway's Go refuses: `\p{SignWriting}` and
-  those with "_" in it, such as `\p{Old_Persian}`, `\p{Linear_B}` and `\p{Tai_Le}`
+  those with "\_" in it, such as `\p{Old_Persian}`, `\p{Linear_B}` and `\p{Tai_Le}`
   ([all 46](../../agentcc-gateway/internal/guardrails/expression/testdata/go_patterns.json),
   under `refused_classes`). They are named, too. Write their characters as a range.
 - In a policy on a key one such pattern stops the whole check, and calls with the key are
@@ -1355,6 +1355,22 @@ Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 **Who notices:** callers that send many large requests at the same time: some
 wait, and some get this 503.
 **What to do:** nothing. If you see that 503 often, give the gateway more CPU.
+
+### Large answers take turns
+
+- The gateway decodes large answers one after another, as many at once as it has
+  CPUs. They share the turns with the large request bodies, and organizations take
+  turns. An answer never gets an error because it waits.
+- Streamed answers do not wait. `server.max_waiting_bodies` does not change this.
+
+Proof: `TestLargeAnswersWaitForTheirTurnOnEveryRoute`,
+`TestNoPlaceIsHeldWhileTheGatewayWaits`,
+`TestAnAnswerIsCountedWhenItsCallerLeavesTheLine`,
+`TestTenantsTakeTurnsWithTheirAnswers`,
+`TestAnswersWaitWithoutALimit`.
+
+**Who notices:** nobody has to change anything.
+**What to do:** nothing.
 
 ### Long lists count for the memory they use
 

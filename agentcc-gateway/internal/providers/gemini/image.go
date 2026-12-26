@@ -167,7 +167,7 @@ func (p *Provider) postImage(ctx context.Context, endpoint string, body, out any
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, 50*1024*1024) // 50MB — images can be large.
+	respBody, err := answer.Read(ctx, resp.Body, 50*1024*1024) // 50MB — images can be large.
 	if err != nil {
 		return common.ReadError(err, resp.StatusCode, "gemini: reading image response")
 	}

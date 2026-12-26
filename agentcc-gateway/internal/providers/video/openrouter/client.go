@@ -77,7 +77,7 @@ func (a *Adapter) call(ctx context.Context, method, id string, query url.Values,
 		return nil, nil, transportError(ctx, e)
 	}
 	defer resp.Body.Close()
-	raw, e := answer.Read(resp.Body, maxResponseBytes+1)
+	raw, e := answer.Read(ctx, resp.Body, maxResponseBytes+1)
 	if errors.Is(e, answer.ErrTooManyEntries) {
 		return nil, resp.Header, &video.SchemaError{Field: "response.size", Cause: e}
 	}
