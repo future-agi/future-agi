@@ -42,7 +42,7 @@ const RAW = {
 };
 
 /** What Cloud answers for an organization that has saved no mode here. */
-function open({ stored, plan = "business", modes = [OFF, RAW] }) {
+function open({ stored, plan = "business", modes = [OFF, RAW], days = 90 }) {
   mockGet.mockResolvedValue({
     data: {
       result: {
@@ -62,7 +62,7 @@ function open({ stored, plan = "business", modes = [OFF, RAW] }) {
         },
         data_types: ["traces", "gateway_logs"].map((data_type) => ({
           data_type,
-          days: 90,
+          days,
           included_days: 90,
           options: [90, 180, 365],
           read_only: false,
@@ -100,6 +100,7 @@ describe("logs that the organization's gateway config stores", () => {
     expect(row).toHaveTextContent(
       "Raw gateway logs · stored, set in the gateway config",
     );
+    expect(within(row).queryByRole("link")).toBeNull();
     expect(screen.getByTestId("retention-row-traces")).not.toHaveTextContent(
       "gateway config",
     );
@@ -114,7 +115,7 @@ describe("logs that the organization's gateway config stores", () => {
     ).toBeInTheDocument();
     const raw = dialog.getByTestId("gateway-log-option-raw_050");
     expect(within(raw).getByRole("radio")).toBeChecked();
-    expect(raw).toHaveTextContent("Not billed at the moment");
+    expect(raw).toHaveTextContent("No storage price at the moment");
     expect(raw).not.toHaveTextContent("$0.50");
 
     fireEvent.click(dialog.getByTestId("gateway-log-option-off"));
@@ -155,14 +156,37 @@ describe("logs that the organization's gateway config stores", () => {
     expect(within(mode).getByRole("radio")).toBeChecked();
   });
 
-  it("says so on a plan that can only choose Off", async () => {
+  it("does not call logs free that are kept longer than the plan includes", async () => {
+    await open({ stored: "raw_050", days: 180 });
+    const dialog = await change();
+
+    expect(
+      dialog.getByText(
+        /no storage price for them at the moment. Keeping them longer than the included days is billed/,
+      ),
+    ).toBeInTheDocument();
+    expect(dialog.queryByText(/not (part of|charged|billed)/i)).toBeNull();
+    expect(
+      dialog.getByText(/Alerts and webhooks for gateway requests stop too/),
+    ).toBeInTheDocument();
+  });
+
+  it("leads to the setting where the row has no Change button", async () => {
     const row = await open({
       stored: "raw_050",
       plan: "developer",
       modes: [OFF],
     });
 
-    expect(row).toHaveTextContent("Raw gateway logs · stored, set in");
+    expect(row).toHaveTextContent(
+      "Raw gateway logs · stored, set in the gateway config",
+    );
+    expect(
+      within(row).getByRole("link", { name: "gateway config" }),
+    ).toHaveAttribute(
+      "href",
+      "/dashboard/gateway/settings?tab=org-config&section=security&focus=log-storage",
+    );
   });
 
   it.each([null, undefined])(

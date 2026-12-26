@@ -13,6 +13,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Box,
   Button,
+  Link,
   Stack,
   Table,
   TableBody,
@@ -25,7 +26,9 @@ import { enqueueSnackbar } from "notistack";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
 import axios from "src/utils/axios";
+import { RouterLink } from "src/routes/components";
 import { useOrganization } from "src/contexts/OrganizationContext";
+import { logStorageHref } from "src/sections/gateway/settings/settingsLinks";
 import {
   formatUsdCents,
   moneySign,
@@ -80,7 +83,8 @@ function logModeLabel(mode, modeOptions) {
       : opt.label;
 }
 
-function formatRowStatus(row, modeOptions) {
+/** The status of a row. ``canChange``: its dialog can end the storage. */
+function formatRowStatus(row, modeOptions, canChange) {
   const days = finiteNumber(row.days);
   const included = finiteNumber(row.included_days);
   const rate = row.extension_usd_per_gb_month ?? row.rate_usd_per_gb_mo ?? null;
@@ -97,7 +101,20 @@ function formatRowStatus(row, modeOptions) {
       const [{ label }] = resolveGatewayLogStorageOptions([
         row.mode_of_gateway_config,
       ]);
-      return `${label} · stored, set in the gateway config`;
+      if (canChange) return `${label} · stored, set in the gateway config`;
+      return (
+        <>
+          {`${label} · stored, set in the `}
+          <Link
+            component={RouterLink}
+            href={logStorageHref()}
+            color="text.link"
+            underline="hover"
+          >
+            gateway config
+          </Link>
+        </>
+      );
     }
     const modeText = logModeLabel(
       row.gateway_log_storage_mode ?? row.log_storage_mode,
@@ -479,7 +496,11 @@ export default function DataRetentionSection({ plan }) {
                         color="text.secondary"
                         sx={TABULAR}
                       >
-                        {formatRowStatus(row, gatewayLogModeOptions)}
+                        {formatRowStatus(
+                          row,
+                          gatewayLogModeOptions,
+                          canChangeRow,
+                        )}
                       </Typography>
                     </TableCell>
                     <TableCell align="right" sx={cellSx}>
