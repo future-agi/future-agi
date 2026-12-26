@@ -2,6 +2,7 @@ package redisstate
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"time"
@@ -154,16 +155,39 @@ func (s *AgentBudgetStore) Extend(ctx context.Context, org, scope, holdID string
 
 // Settle releases holdID's hold, if it is still held, and adds micros to
 // spent: a call settles once, and what it cost is counted even when its hold
-// is gone (another call of the same attempt released it, or it expired), so
-// a run budget over-counts rather than misses spend. Not idempotent by hold
-// id: the caller settles each call once.
+// is gone (another call of the same attempt released it, or it expired).
+// Without an answer it sends micros a second time, which counts once. Not
+// idempotent by hold id: the caller settles each call once.
 func (s *AgentBudgetStore) Settle(ctx context.Context, org, scope, holdID string, micros int64, scopeTTL time.Duration) (AgentBudgetState, error) {
-	return s.script(ctx, agentBudgetSettleScript, org, scope, holdID, max(micros, 0), ttlSeconds(scopeTTL))
+	id := rand.Text()
+	st, err := s.settle(ctx, org, scope, holdID, max(micros, 0), scopeTTL, id)
+	if err != nil {
+		st, err = s.settle(ctx, org, scope, holdID, max(micros, 0), scopeTTL, id)
+	}
+	return st, err
 }
 
 // Void releases holdID's hold, if it is still held, and adds nothing.
 func (s *AgentBudgetStore) Void(ctx context.Context, org, scope, holdID string, scopeTTL time.Duration) (AgentBudgetState, error) {
-	return s.script(ctx, agentBudgetSettleScript, org, scope, holdID, 0, ttlSeconds(scopeTTL))
+	return s.settle(ctx, org, scope, holdID, 0, scopeTTL, "")
+}
+
+// settle runs SETTLE as the booking id, or VOID, which adds nothing and has none.
+func (s *AgentBudgetStore) settle(ctx context.Context, org, scope, holdID string, micros int64, scopeTTL time.Duration, id string) (AgentBudgetState, error) {
+	if err := validAgentBudgetKey(org, scope); err != nil {
+		return AgentBudgetState{}, err
+	}
+	var reply []any
+	err := s.run(ctx, func(ctx context.Context, rdb redis.UniversalClient) error {
+		keys := append(s.keys(org, scope), s.prefix+"abud:{"+org+"}:sent:"+id)
+		var err error
+		reply, err = agentBudgetSettleScript.Run(ctx, rdb, keys, holdID, micros, ttlSeconds(scopeTTL), s.client.bookingLife()).Slice()
+		return err
+	})
+	if err != nil {
+		return AgentBudgetState{}, err
+	}
+	return parseAgentBudgetState(reply)
 }
 
 // Peek reads the scope's counters and stop marker without changing them.
@@ -296,11 +320,15 @@ return 1
 
 // agentBudgetSettleScript is SETTLE and VOID: release the hold of ARGV[1] if
 // it is still held, then add ARGV[2] micros to spent (0 for a void).
-// ARGV[3] is the scope TTL (s).
+// ARGV[3] is the scope TTL (s). KEYS[7] is the marker of this booking, which stays for
+// ARGV[4] seconds: with it there, nothing is added again.
 var agentBudgetSettleScript = redis.NewScript(agentBudgetLua + `
 if redis.call('EXISTS',KEYS[1]..':strict')==1 then return redis.error_reply('strict run requires replay-safe settlement') end
 release(ARGV[1])
-if tonumber(ARGV[2]) > 0 then redis.call('INCRBY', KEYS[2], ARGV[2]) end
+if tonumber(ARGV[2]) > 0 and redis.call('EXISTS', KEYS[7]) == 0 then
+  redis.call('INCRBY', KEYS[2], ARGV[2])
+  redis.call('SET', KEYS[7], '1', 'EX', ARGV[4])
+end
 slide(ARGV[3])
 return state('ok')
 `)

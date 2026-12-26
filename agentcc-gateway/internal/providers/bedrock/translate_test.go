@@ -1307,6 +1307,9 @@ func TestTranslateResponse_StopReasonMapping(t *testing.T) {
 		{"refusal", "refusal", "content_filter"},
 		{"content filtered", "content_filtered", "content_filter"},
 		{"guardrail", "guardrail_intervened", "content_filter"},
+		{"malformed output", "malformed_model_output", "length"},
+		{"malformed call", "malformed_tool_use", "length"},
+		{"paused", "pause_turn", "length"},
 		{"unknown_reason", "unknown_reason", "stop"},
 		{"empty_reason", "", "stop"},
 	}

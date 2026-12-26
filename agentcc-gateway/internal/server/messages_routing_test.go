@@ -13,6 +13,9 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -303,16 +306,18 @@ func TestMessagesUnderTheFullIDPassThroughAsWritten(t *testing.T) {
 	}
 }
 
-// Such a call has no fallback. One under the plain name, or with a chain saved
-// for the whole id, has it.
-func TestMessagesFallbackNeedsAChainForTheIDAsNamed(t *testing.T) {
+// The chain runs under either name of the model, whichever it is saved for. The Fallbacks
+// page offers the plain names, and the model pages show the ids with the provider.
+func TestMessagesFallbackRunsForEitherNameOfTheModel(t *testing.T) {
 	for _, tt := range []struct {
 		model, chain string
 		calls        int
 	}{
-		{"alpha/org-model", "org-model", 1},
+		{"alpha/org-model", "org-model", 2},
+		{"Alpha/org-model", "org-model", 2},
 		{"alpha/org-model", "alpha/org-model", 2},
 		{"org-model", "org-model", 2},
+		{"alpha/org-model", "another-model", 1},
 	} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s with a chain for %s/stream=%v", tt.model, tt.chain, stream), func(t *testing.T) {
@@ -327,8 +332,8 @@ func TestMessagesFallbackNeedsAChainForTheIDAsNamed(t *testing.T) {
 }
 
 // The first model's own timeout ends its attempt, not the request: the chain runs
-// after it on /v1/messages as on chat. A call without a chain, one that passes
-// through and one with a time that its caller set end with it, as before.
+// after it on /v1/messages as on chat. A call without a chain and one with a time that
+// its caller set end with it, as before.
 func TestMessagesFallbackFollowsTheModelsOwnTimeout(t *testing.T) {
 	const limits = `"model_timeouts":{"org-model":"150ms"}`
 	for _, tt := range []struct {
@@ -341,7 +346,7 @@ func TestMessagesFallbackFollowsTheModelsOwnTimeout(t *testing.T) {
 		{"full name in another case", "anthropic", "Alpha/org-model", `{"model_fallbacks":{"alpha/org-model":["org-model-2"]},` + limits + `}`, "", "", 2},
 		{"a provider of another format", "openai", "alpha/org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", "", 2},
 		{"no chain", "openai", "org-model", `{` + limits + `}`, "", "", 1},
-		{"pass-through", "anthropic", "alpha/org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", "", 1},
+		{"full name, a chain for the plain one", "anthropic", "alpha/org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", "", 2},
 		{"the caller's own time", "anthropic", "org-model", `{"model_fallbacks":{"org-model":["org-model-2"]}}`, "150ms", "", 1},
 		{"as written, with a chain", "anthropic", "org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", `,"thinking":{"type":"adaptive"}`, 2},
 	} {
@@ -398,5 +403,159 @@ func TestMessagesFallbackFollowsTheModelsOwnTimeout(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A chain that is saved for the plain name changes nothing for a call that it cannot
+// help: the caller gets the same answer as without one, whatever the provider says, and
+// the provider gets the same request. "x-agentcc-config" turns it off, and an
+// organization with a maximum for a call has none here.
+func TestAPlainChainChangesNoMessagesAnswerThatItCannotHelp(t *testing.T) {
+	const answered = `{"id":"msg_1","type":"message","role":"assistant","model":"org-model","content":[{"type":"text","text":"synthetic answer","citations":null}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":3,"output_tokens":2,"service_tier":"standard"}}`
+	const events = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"org-model\",\"content\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\nevent: ping\ndata: {\"type\": \"ping\"}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"synthetic\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":2}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+	kinds := map[int]string{400: "invalid_request_error", 401: "authentication_error", 403: "permission_error", 404: "not_found_error", 413: "request_too_large", 429: "rate_limit_error", 500: "api_error", 529: "overloaded_error"}
+	type outcome struct {
+		code  int
+		body  string
+		head  http.Header
+		sent  []string // to the provider, for the first model
+		calls int
+	}
+	relayed := events
+	call := func(t *testing.T, routing string, status int, stream bool, headers map[string]string) outcome {
+		var out outcome
+		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				return // the gateway warms the connection
+			}
+			raw, _ := io.ReadAll(r.Body)
+			out.calls++
+			if strings.Contains(string(raw), `"org-model"`) {
+				out.sent = append(out.sent, string(raw)+r.Header.Get("anthropic-beta"))
+			}
+			switch {
+			case status != http.StatusOK:
+				w.WriteHeader(status)
+				fmt.Fprintf(w, `{"type":"error","error":{"type":%q,"message":"synthetic: %d"},"request_id":"req_1"}`, kinds[status], status)
+			case stream:
+				w.Header().Set("Content-Type", "text/event-stream")
+				io.WriteString(w, relayed)
+			default:
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, answered)
+			}
+		}))
+		defer provider.Close()
+		srv := r7Gateway(t, map[string]r7Op{"alpha": {&r7Upstream{Server: provider}, []string{"org-model", "org-model-2"}}}, func(cfg *config.Config) {
+			p := cfg.Providers["alpha"]
+			p.APIFormat = "anthropic"
+			cfg.Providers["alpha"] = p
+		})
+		h := srv.handlers // with the plugin that says what a call was charged
+		h.engine = pipeline.NewEngine(authplugin.New(h.keyStore, true), costplugin.New(true, testModelDBPtr().Load, h.tenantStore, nil))
+		r7Push(t, srv, r7OrgA, `{"providers":{"alpha":{"api_key":"org-alpha-key","api_format":"anthropic","models":["org-model","org-model-2"],"enabled":true}}`+routing+`}`)
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(fmt.Sprintf(`{"model":"alpha/org-model","max_tokens":32,"stream":%v,"system":[{"type":"text","text":"x","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":"hello"}]}`, stream)))
+		req.Header.Set("x-api-key", r7CustA)
+		req.Header.Set("X-Request-ID", "req-fixed")
+		for name, value := range headers {
+			req.Header.Set(name, value)
+		}
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+		out.code, out.body, out.head = w.Code, w.Body.String(), w.Header()
+		for _, name := range []string{"X-Agentcc-Latency-Ms", "X-Agentcc-Request-Id", "X-Agentcc-Trace-Id"} {
+			out.head.Del(name)
+		}
+		return out
+	}
+	const chain = `,"routing":{"model_fallbacks":{"org-model":["org-model-2"]}}`
+	for _, status := range []int{200, 400, 401, 403, 404, 413, 429, 500, 529} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%d/stream=%v", status, stream), func(t *testing.T) {
+				without, with := call(t, "", status, stream, nil), call(t, chain, status, stream, nil)
+				if with.code != without.code || with.body != without.body || !reflect.DeepEqual(with.sent, without.sent) {
+					t.Errorf("with a chain %d after %v\n%s\nwithout %d after %v\n%s", with.code, with.sent, with.body, without.code, without.sent, without.body)
+				}
+				if status == http.StatusOK && with.calls != 1 {
+					t.Errorf("%d calls for an answered request, want one", with.calls)
+				}
+				if stream && status == http.StatusOK { // a chain's stream also names the model that serves
+					if got := with.head.Get("X-Agentcc-Model-Used"); got != "org-model" {
+						t.Errorf("the model used is %q", got)
+					}
+					with.head.Del("X-Agentcc-Model-Used")
+				}
+				if !reflect.DeepEqual(with.head, without.head) {
+					t.Errorf("the headers\n%v\nwant\n%v", with.head, without.head)
+				}
+			})
+		}
+	}
+	for name, broken := range map[string]string{
+		"an error first": "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"synthetic: first\"}}\n\n",
+		"no event":       "",
+		"cut":            events[:strings.Index(events, "event: content_block_stop")],
+	} {
+		t.Run("stream with "+name, func(t *testing.T) {
+			relayed = broken
+			defer func() { relayed = events }()
+			without, with := call(t, "", 200, true, nil), call(t, chain, 200, true, nil)
+			if name != "cut" {
+				// It failed before its first words, so the next model is asked, and the
+				// caller is told when that fails too.
+				if without.code != http.StatusOK || with.code != http.StatusBadGateway || with.calls != 2 {
+					t.Errorf("with a chain HTTP %d after %d calls, without HTTP %d\n%s", with.code, with.calls, without.code, with.body)
+				}
+				return
+			}
+			with.head.Del("X-Agentcc-Model-Used")
+			if with.code != without.code || with.body != without.body || !reflect.DeepEqual(with.head, without.head) {
+				t.Errorf("with a chain %d %v after %d calls\n%s\nwithout %d %v after %d\n%s", with.code, with.head, with.calls, with.body, without.code, without.head, without.calls, without.body)
+			}
+		})
+	}
+	for _, tt := range []struct {
+		name, routing string
+		headers       map[string]string
+	}{
+		{"turned off by the caller", chain, map[string]string{"x-agentcc-config": `{"fallback":{"enabled":false}}`}},
+		{"a maximum for a call", chain + `,"managed_models":{"max_call_cost_usd":1}`, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := call(t, tt.routing, 500, false, tt.headers); got.calls != 1 {
+				t.Errorf("%d calls, want one: %s", got.calls, got.body)
+			}
+			if got := call(t, tt.routing, 200, false, tt.headers); got.code != http.StatusOK || got.body != answered {
+				t.Errorf("HTTP %d, want the provider's answer: %s", got.code, got.body)
+			}
+		})
+	}
+}
+
+// A refusal names the provider whose answer it is, also when the chain asked another one
+// after it in vain.
+func TestAMessagesRefusalNamesTheProviderThatAnswered(t *testing.T) {
+	down := func(name string) *httptest.Server {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprintf(w, `{"type":"error","error":{"type":"api_error","message":"synthetic: %s"}}`, name)
+		}))
+		t.Cleanup(s.Close)
+		return s
+	}
+	srv := r7Gateway(t, map[string]r7Op{
+		"alpha": {&r7Upstream{Server: down("alpha")}, []string{"org-model"}},
+		"beta":  {&r7Upstream{Server: down("beta")}, []string{"beta-model"}},
+	}, func(cfg *config.Config) {
+		for _, id := range []string{"alpha", "beta"} {
+			p := cfg.Providers[id]
+			p.APIFormat = "anthropic"
+			cfg.Providers[id] = p
+		}
+	})
+	r7Push(t, srv, r7OrgA, `{"providers":{"alpha":{"api_key":"a","api_format":"anthropic","models":["org-model"],"enabled":true},"beta":{"api_key":"b","api_format":"anthropic","models":["beta-model"],"enabled":true}},"routing":{"model_fallbacks":{"org-model":["beta-model"]}}}`)
+	w := messagesRoutingCall(srv, r7CustA, "alpha/org-model", false, "")
+	if got := w.Header().Get("x-agentcc-provider"); got != "alpha" || !strings.Contains(w.Body.String(), "synthetic: alpha") {
+		t.Errorf("HTTP %d names the provider %q: %s", w.Code, got, w.Body)
 	}
 }

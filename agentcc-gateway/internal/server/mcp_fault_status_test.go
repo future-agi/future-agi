@@ -116,7 +116,7 @@ func TestMCPStatusSaysWhyAConnectedServerDoesNotServe(t *testing.T) {
 	}
 	t.Run("the credential is refused at the tool list", func(t *testing.T) {
 		for settings, after := range map[string]mcpServerRow{
-			"":                             {Healthy: true}, // its tools come with the next refresh
+			"":                             works,
 			`,"tools_cache_ttl_seconds":1`: works,
 		} {
 			up, srv := start(t, settings, func(up *changingMCPServer) { up.say("401") })

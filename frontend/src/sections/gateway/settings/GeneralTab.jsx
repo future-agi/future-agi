@@ -161,6 +161,8 @@ export default function GeneralTab({
   const showReported =
     Boolean(reported) && reported !== endpoint.url && !endpoint.derived;
   const server = isBlock(config?.server) ? config.server : null;
+  // The API keeps the block of the node back, and gives this one value of it.
+  const longestRequest = config?.gateway?.max_request_timeout_ms;
   const logging = isBlock(config?.logging) ? config.logging : null;
   const costTracking = config?.cost_tracking ?? config?.costTracking ?? {};
   const notEnforced = notEnforcedSectionsText(config);
@@ -294,6 +296,12 @@ export default function GeneralTab({
                 label: "Max request time",
                 value: formatMs(server.max_request_timeout_ms),
               },
+            ]}
+          />
+        ) : longestRequest != null ? (
+          <KeyValueList
+            rows={[
+              { label: "Max request time", value: formatMs(longestRequest) },
             ]}
           />
         ) : (

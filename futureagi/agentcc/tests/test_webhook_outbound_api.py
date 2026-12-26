@@ -282,3 +282,51 @@ class TestAgentccWebhookEvent:
 
         response = auth_client.post(f"/agentcc/webhook-events/{event.id}/retry/")
         assert response.status_code == 400
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestAWebhooksNameIsUsedOnce:
+    """The refusal was the database's own text, with the organization's id."""
+
+    TAKEN = {"name": ["A webhook with this name already exists."]}
+    BODY = {
+        "name": " bookings ",
+        "url": "https://example.com/webhook",
+        "events": ["request.completed"],
+    }
+
+    def test_create_and_edit_say_it_at_the_name(self, auth_client, user):
+        _make_webhook(user, name="bookings")
+        other = _make_webhook(user, name="other")
+        for answer in (
+            auth_client.post("/agentcc/webhooks/", self.BODY, format="json"),
+            auth_client.patch(
+                f"/agentcc/webhooks/{other.id}/", {"name": "bookings"}, format="json"
+            ),
+        ):
+            assert answer.status_code == 400, answer.content
+            assert answer.json()["details"] == self.TAKEN
+            assert "duplicate key" not in answer.content.decode()
+
+    def test_a_webhook_keeps_its_own_name_and_a_deleted_one_frees_it(
+        self, auth_client, user
+    ):
+        webhook = _make_webhook(user, name="bookings")
+        url = f"/agentcc/webhooks/{webhook.id}/"
+        same = auth_client.patch(
+            url, {"name": "bookings", "is_active": False}, format="json"
+        )
+        assert same.status_code == 200, same.content
+        assert auth_client.delete(url).status_code == 200
+        again = auth_client.post("/agentcc/webhooks/", self.BODY, format="json")
+        assert again.status_code == 200, again.content
+
+    def test_two_at_the_same_moment(self, auth_client, user):
+        _make_webhook(user, name="bookings")
+        with patch(
+            "agentcc.serializers.webhook.AgentccWebhookSerializer._refuse_taken_name"
+        ):
+            answer = auth_client.post("/agentcc/webhooks/", self.BODY, format="json")
+        assert answer.status_code == 400, answer.content
+        assert answer.json()["details"] == self.TAKEN

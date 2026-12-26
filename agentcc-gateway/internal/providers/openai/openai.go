@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -379,7 +380,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 25*1024*1024))
+	respBody, err := answer.Read(resp.Body, 25*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -431,7 +432,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -513,7 +514,7 @@ func (p *Provider) sendChat(ctx context.Context, req *models.ChatCompletionReque
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1)) // 10MB limit
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1) // 10MB limit
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -693,6 +694,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if data == "[DONE]" {
 				return
 			}
+			if err := answer.Check(data); err != nil {
+				errs <- common.ReadError(err, 0, "stream read")
+				return
+			}
 
 			if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure != nil {
 				if evidence.Usage != nil || evidence.UpstreamProvider != "" || evidence.ID != "" || evidence.Model != "" {
@@ -779,7 +784,7 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 	}
 
 	var result models.ModelListResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := answer.Decode(resp.Body, common.MaxModelListBytes, &result); err != nil {
 		return nil, err
 	}
 
@@ -820,7 +825,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading image response")
 	}
@@ -980,7 +985,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading transcription response")
 	}
@@ -1022,7 +1027,7 @@ func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading responses body")
 	}
@@ -1140,7 +1145,7 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading translation response")
 	}
@@ -1190,7 +1195,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading embedding response")
 	}
@@ -1350,7 +1355,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "assistants response")
 	}
@@ -1473,7 +1478,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "vector stores response")
 	}
@@ -1631,6 +1636,9 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	e := models.ErrUpstreamProvider(status, fallbackMsg)
 	// This fallback read a real HTTP error, not a synthetic gateway failure.
 	e.ProviderStatus = status
+	if common.IsRefusedRequest(status, body) {
+		e.Status, e.Type = status, models.ErrTypeInvalidRequest
+	}
 	e.RecordRemovedSecrets(string(body), secrets...)
 	return e
 }

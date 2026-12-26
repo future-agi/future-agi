@@ -190,7 +190,7 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 		Considered: len(candidates),
 	}
 
-	inTokens := tokenizer.EstimateTokens(req.Messages)
+	inTokens := tokenizer.EstimateTokens(req.RequiredMessages())
 	outTokens := requestedOutputTokens(req)
 
 	type eligible struct {

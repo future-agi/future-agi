@@ -367,7 +367,7 @@ func TestWhatIsRememberedOfATimeOut(t *testing.T) {
 	}
 	h := &Handlers{}
 	forms := func(within, took time.Duration) attemptForms {
-		return attemptForms{asked: first, within: within, started: time.Now().Add(-took)}
+		return attemptForms{asked: first, schema: true, within: within, started: time.Now().Add(-took)}
 	}
 	h.tookTooLong(forms(30*time.Millisecond, 30*time.Millisecond))
 	if !h.schemas.refused(first, 29*time.Millisecond) || h.schemas.refused(first, time.Minute) {

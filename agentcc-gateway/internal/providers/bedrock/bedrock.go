@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -77,6 +78,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 }
 
 func (p *Provider) ID() string { return p.id }
+
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
 
 // UpstreamModelName is the id every call sends Bedrock for model
 // (providers.UpstreamModelNamer).
@@ -147,6 +151,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	br, _ := translateRequest(req)
+	models.LeaveOut(ctx, req, br.leftOut...)
 
 	body, err := json.Marshal(br)
 	if err != nil {
@@ -176,7 +181,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "bedrock: reading response")
 	}
@@ -254,6 +259,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 
 		br, _ := translateRequest(req)
+		models.LeaveOut(ctx, req, br.leftOut...)
 
 		body, err := json.Marshal(br)
 		if err != nil {
