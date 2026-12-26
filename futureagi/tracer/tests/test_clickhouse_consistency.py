@@ -492,6 +492,8 @@ class TestRealClickHouseHealth:
     def test_native_eval_packaged_schema_and_missing_column_recovery(
         self, configure, real_clients, settings, caplog, column, column_type
     ):
+        from tracer.views import clickhouse_health
+
         _, native, clients = real_clients
         create_native(native)
         settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
@@ -517,12 +519,14 @@ class TestRealClickHouseHealth:
             health.details["checks"]["native.tracer_eval_logger_v2"]
             == "missing_required_columns"
         )
+        clickhouse_health._public_result.clear()
         assert response().data["status"] == "unhealthy"
 
         native.execute(
             f"ALTER TABLE tracer_eval_logger_v2 ADD COLUMN {column} {column_type}"
         )
         assert checker.get_health_status().status == "healthy"
+        clickhouse_health._public_result.clear()
         assert response().data["status"] == "healthy"
         assert "UNKNOWN_TABLE" not in caplog.text
         assert "UNKNOWN_IDENTIFIER" not in caplog.text
