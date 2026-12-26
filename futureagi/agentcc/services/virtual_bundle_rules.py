@@ -355,16 +355,18 @@ def _bring_allowed_tools(save: _Save) -> None:
             if not allow:
                 continue
             match = _mapping(_mapping(own_rule).get("match"))
+            others = [other for other in save.members if other != member]
             if member not in save.coming:
-                # What an earlier save made of this rule named the connectors of
+                # What an earlier save made of this rule opens the connectors of
                 # then. One that comes in now is open like them.
+                made = allow + [f"{o}/*" for o in others if o not in save.coming]
                 for rule in map(_mapping_itself, rules):
-                    if rule.get("match") == match and _came_from(rule, allow):
+                    if rule.get("match") == match and _came_from(rule, made):
                         more = (f"{new}/*" for new in save.coming)
                         rule["allow"] = _with(rule["allow"], more)
                 continue
             # What somebody may use of this one; of the others, everything.
-            allow += [f"{other}/*" for other in save.members if other != member]
+            allow += [f"{other}/*" for other in others]
             rule = {"match": match, "allow": allow}
             if rule not in rules:
                 rules.append(rule)
@@ -372,15 +374,15 @@ def _bring_allowed_tools(save: _Save) -> None:
         save.bundle["access"] = {**access, "rules": rules}
 
 
-def _came_from(rule: Mapping[str, Any], allow: list[str]) -> bool:
-    """Whether a rule of the bundle is the one of a connector's own server that
-    allows ``allow``: with it, and with everything of the others."""
+def _came_from(rule: Mapping[str, Any], made: list[str]) -> bool:
+    """Whether a rule of the bundle is ``made``, the one a save makes of a
+    connector's own. It can still open connectors that have left since."""
     names = _items(rule.get("allow"))
-    others = [name for name in names if name not in allow]
+    left = [name for name in names if name not in made]
     return (
         not rule.get("deny")
-        and all(name in names for name in allow)
-        and all(isinstance(name, str) and name.endswith("/*") for name in others)
+        and all(name in names for name in made)
+        and all(isinstance(name, str) and name.endswith("/*") for name in left)
     )
 
 

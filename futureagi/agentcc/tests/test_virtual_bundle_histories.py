@@ -218,12 +218,13 @@ def test_a_connector_that_comes_later_is_open_like_the_others():
         assert closed_by_save(first, saved) == []
         # Out again and in again.
         assert save(save(saved, own, ["aa", "bb"]), own, ["aa", "bb", "cc"]) == saved
-    written = bundle(
-        "aa", "bb", access={"rules": [{"match": {}, "allow": ["aa/read", "bb/*"]}]}
-    )
-    saved = save(written, own, ["aa", "bb", "cc"])
-    assert saved["access"] == written["access"]
-    assert closed_by_save(written, saved) == ["cc/*"]
+    # The second one is bb's own word for word, and says nothing of aa.
+    for allow in (["aa/read", "bb/*"], ["bb/read"]):
+        rules = [{"match": match, "allow": allow}]
+        written = bundle("aa", "bb", access={"rules": rules})
+        saved = save(written, own, ["aa", "bb", "cc"])
+        assert saved["access"] == written["access"]
+        assert closed_by_save(written, saved) == ["cc/*"]
 
 
 def test_a_save_says_what_it_closed():
