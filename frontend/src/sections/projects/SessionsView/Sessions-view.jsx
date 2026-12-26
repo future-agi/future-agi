@@ -2,9 +2,15 @@ import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRan
 import { Box } from "@mui/material";
 import PropTypes from "prop-types";
 import {
+  classifySavedViewError,
+  useGetSavedViews,
+  useGetWorkspaceSavedViews,
+  useRefreshSavedViews,
   useUpdateSavedView,
   useUpdateWorkspaceSavedView,
 } from "src/api/project/saved-views";
+import ConflictDialog from "src/components/observe-tabs/ConflictDialog";
+import { useLoadedSavedView } from "../LLMTracing/useLoadedSavedView";
 import { hydrateStoredFilterList } from "src/api/contracts/filter-contract";
 
 const USER_DETAIL_TAB_TYPE = "user_detail";
@@ -653,25 +659,59 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     writeDisplayToStorage();
   }, [activeViewTabId, displayStorageKey, writeDisplayToStorage]);
 
+  const [viewConflict, setViewConflict] = useState(null);
+  const { data: projectSavedViews } = useGetSavedViews(
+    isUserMode ? null : observeId,
+  );
+  const { data: workspaceSavedViews } = useGetWorkspaceSavedViews(
+    isUserMode ? USER_DETAIL_TAB_TYPE : null,
+  );
+  const refreshSavedViews = useRefreshSavedViews(
+    isUserMode ? null : observeId,
+    isUserMode ? USER_DETAIL_TAB_TYPE : undefined,
+  );
+  const { loadedViewRef, activeSavedView } = useLoadedSavedView(
+    activeViewTabId,
+    isUserMode ? workspaceSavedViews : projectSavedViews,
+  );
+
   const handleSaveView = useCallback(() => {
     if (!activeViewTabId) return;
     const config = buildViewConfig();
     const mutate = isUserMode ? updateWorkspaceSavedView : updateSavedView;
     mutate(
-      { id: activeViewTabId, config },
+      {
+        id: activeViewTabId,
+        config,
+        expected_revision: loadedViewRef.current?.revision,
+      },
       {
         onSuccess: (response) => {
+          loadedViewRef.current =
+            response?.data?.result ?? loadedViewRef.current;
           setActiveViewConfig(response?.data?.result?.config ?? config);
           enqueueSnackbar("View updated", { variant: "success" });
         },
-        onError: () =>
-          enqueueSnackbar("Failed to update view", { variant: "error" }),
+        onError: (err) => {
+          const { kind, current } = classifySavedViewError(err);
+          if (kind === "conflict") {
+            setViewConflict(current);
+          } else {
+            enqueueSnackbar(
+              kind === "precondition"
+                ? "Refresh the page and try again."
+                : "Failed to update view",
+              { variant: "error" },
+            );
+          }
+        },
       },
     );
   }, [
     activeViewTabId,
     buildViewConfig,
     isUserMode,
+    loadedViewRef,
     updateSavedView,
     updateWorkspaceSavedView,
     setActiveViewConfig,
@@ -1589,6 +1629,18 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         onRemoveColumns={handleRemoveCustomColumns}
         onAttributeSearchChange={setCustomAttributeSearch}
         inventoryControlProps={inventoryControlProps}
+      />
+
+      <ConflictDialog
+        open={Boolean(viewConflict)}
+        viewName={activeSavedView?.name}
+        onClose={() => setViewConflict(null)}
+        onReload={() => {
+          loadedViewRef.current = viewConflict;
+          setActiveViewConfig(viewConflict?.config ?? null);
+          setViewConflict(null);
+          refreshSavedViews();
+        }}
       />
     </>
   );

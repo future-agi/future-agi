@@ -17,9 +17,15 @@ import { endpoints } from "src/utils/axios";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 import { hydrateStoredFilterList } from "src/api/contracts/filter-contract";
 import {
+  classifySavedViewError,
+  useGetSavedViews,
+  useGetWorkspaceSavedViews,
+  useRefreshSavedViews,
   useUpdateSavedView,
   useUpdateWorkspaceSavedView,
 } from "src/api/project/saved-views";
+import ConflictDialog from "src/components/observe-tabs/ConflictDialog";
+import { useLoadedSavedView } from "../LLMTracing/useLoadedSavedView";
 import { enqueueSnackbar } from "notistack";
 
 const USERS_TAB_TYPE = "users";
@@ -801,28 +807,63 @@ const UsersView = ({
     return key?.startsWith("view-") ? key.slice(5) : null;
   }, [activeViewConfig, isObservePath]);
 
+  const [viewConflict, setViewConflict] = useState(null);
+  const { data: projectSavedViews } = useGetSavedViews(
+    isObservePath ? observeId : null,
+  );
+  const { data: workspaceSavedViews } = useGetWorkspaceSavedViews(
+    isObservePath ? null : USERS_TAB_TYPE,
+  );
+  const refreshSavedViews = useRefreshSavedViews(
+    isObservePath ? observeId : null,
+    isObservePath ? undefined : USERS_TAB_TYPE,
+  );
+  const { loadedViewRef, activeSavedView } = useLoadedSavedView(
+    activeViewTabId,
+    isObservePath ? projectSavedViews : workspaceSavedViews,
+    { liveRevision: !isObservePath },
+  );
+
   const handleSaveView = useCallback(() => {
     if (!activeViewTabId) return;
     const config = getConfig();
     const mutate = isObservePath ? updateSavedView : updateWorkspaceSavedView;
     mutate(
-      { id: activeViewTabId, config },
+      {
+        id: activeViewTabId,
+        config,
+        expected_revision: loadedViewRef.current?.revision,
+      },
       {
         onSuccess: (response) => {
+          loadedViewRef.current =
+            response?.data?.result ?? loadedViewRef.current;
           // Refresh context baseline (Observe path) — UserList path's
           // activeViewConfig prop refreshes via the mutation's optimistic
           // setQueryData on the workspace cache.
           setActiveViewConfig(response?.data?.result?.config ?? config);
           enqueueSnackbar("View updated", { variant: "success" });
         },
-        onError: () =>
-          enqueueSnackbar("Failed to update view", { variant: "error" }),
+        onError: (err) => {
+          const { kind, current } = classifySavedViewError(err);
+          if (kind === "conflict") {
+            setViewConflict(current);
+          } else {
+            enqueueSnackbar(
+              kind === "precondition"
+                ? "Refresh the page and try again."
+                : "Failed to update view",
+              { variant: "error" },
+            );
+          }
+        },
       },
     );
   }, [
     activeViewTabId,
     getConfig,
     isObservePath,
+    loadedViewRef,
     updateSavedView,
     updateWorkspaceSavedView,
     setActiveViewConfig,
@@ -1108,6 +1149,18 @@ const UsersView = ({
         onRemoveColumns={removeCustomColumns}
         onAttributeSearchChange={setCustomAttributeSearch}
         inventoryControlProps={inventoryControlProps}
+      />
+
+      <ConflictDialog
+        open={Boolean(viewConflict)}
+        viewName={activeSavedView?.name}
+        onClose={() => setViewConflict(null)}
+        onReload={() => {
+          loadedViewRef.current = viewConflict;
+          setActiveViewConfig(viewConflict?.config ?? null);
+          setViewConflict(null);
+          refreshSavedViews();
+        }}
       />
     </>
   );
