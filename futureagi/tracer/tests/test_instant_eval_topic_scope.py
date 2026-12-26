@@ -25,6 +25,7 @@ from rest_framework import status
 
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask
 from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.project import Project
@@ -282,7 +283,14 @@ def test_a_second_start_of_one_step_is_handed_the_first_run(
     """Two tabs that press Create eval together read the topic once, also
     when each saved the question as an evaluator of its own."""
     refund, *_ = refunds
-    twin = _question(observe_project, eval_template, "Was the refund explained?")
+    twin = CustomEvalConfig.objects.create(
+        name=f"{yes_no.name} (2)",
+        project=observe_project,
+        eval_template=eval_template,
+        config=yes_no.config,
+        mapping=yes_no.mapping,
+        filters={},
+    )
     first = _start(
         auth_client, observe_project, refund, yes_no, sample_size=5, reuse_existing=True
     ).json()["result"]
