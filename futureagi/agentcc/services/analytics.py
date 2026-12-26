@@ -1604,7 +1604,7 @@ def get_guardrail_overview(queryset, start, end, tool_calls=None):
             continue
 
         for check in checks:
-            if not isinstance(check, dict):
+            if not isinstance(check, dict) or _is_note(check):
                 continue
             action = check.get("action", "")
             if action == "block":
@@ -1640,6 +1640,13 @@ def get_guardrail_overview(queryset, start, end, tool_calls=None):
 # ---------------------------------------------------------------------------
 
 
+def _is_note(check):
+    """A check that noted something and matched nothing, such as a rule that does not list
+    the model that routing chose. A match of a watched policy says in ``would_action``
+    what the policy would have done."""
+    return check.get("mode") == "monitor" and not check.get("would_action")
+
+
 def get_guardrail_rules(queryset, start, end):
     """Per-rule breakdown of guardrail triggers."""
     qs = queryset.filter(
@@ -1669,7 +1676,7 @@ def get_guardrail_rules(queryset, start, end):
             continue
 
         for check in checks:
-            if not isinstance(check, dict):
+            if not isinstance(check, dict) or _is_note(check):
                 continue
             name = check.get("name", "unknown")
             rules[name]["trigger_count"] += 1

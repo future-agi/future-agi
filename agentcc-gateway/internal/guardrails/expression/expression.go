@@ -21,6 +21,7 @@ type ExpressionGuardrail struct {
 	expr    string
 	message string
 	parsed  node
+	rule    *part // parsed, for checkRoute
 }
 
 // New creates an ExpressionGuardrail from config.
@@ -38,6 +39,7 @@ func New(name string, cfg map[string]interface{}) *ExpressionGuardrail {
 		parsed, err := parse(g.expr)
 		if err == nil {
 			g.parsed = parsed
+			g.rule = partOf(parsed)
 		} else {
 			// Not the rule itself: it can name customers' models and teams.
 			slog.Warn("guardrail expression cannot be read, the check passes everything", "guardrail", name)
@@ -67,14 +69,19 @@ func (g *ExpressionGuardrail) Check(ctx context.Context, input *guardrails.Check
 		return &guardrails.CheckResult{Pass: true}
 	}
 
-	env := buildEnv(input)
-	result := eval(g.parsed, env)
-
-	triggered, _ := toBool(result)
-	if !triggered {
-		return &guardrails.CheckResult{Pass: true, Score: 0.0}
+	env := buildEnv(input) // its own copy of the request
+	if triggers(g.parsed, env) {
+		return g.refusal()
 	}
+	return g.checkRoute(ctx, env, input.Route)
+}
 
+func triggers(n node, e env) bool {
+	triggered, _ := toBool(eval(n, e))
+	return triggered
+}
+
+func (g *ExpressionGuardrail) refusal() *guardrails.CheckResult {
 	return &guardrails.CheckResult{
 		Pass:    false,
 		Score:   1.0,
@@ -130,8 +137,7 @@ func buildEnv(input *guardrails.CheckInput) env {
 	return e
 }
 
-func resolveField(e env, path string) interface{} {
-	parts := splitFieldPath(path)
+func resolveField(e env, parts []string) interface{} {
 	var current interface{} = map[string]interface{}(e)
 	for _, p := range parts {
 		switch v := current.(type) {
@@ -187,13 +193,15 @@ type node interface {
 }
 
 type literalNode struct {
-	value interface{}
+	value  interface{}
+	isText bool // a string that is no number, so that compare compares it as text
 }
 
 func (n *literalNode) nodeType() string { return "literal" }
 
 type fieldNode struct {
-	path string
+	path  string
+	parts []string // of path
 }
 
 func (n *fieldNode) nodeType() string { return "field" }
@@ -222,6 +230,7 @@ func (n *callNode) nodeType() string { return "call" }
 
 type listNode struct {
 	items []node
+	fixed []interface{} // the values of items when all are literals
 }
 
 func (n *listNode) nodeType() string { return "list" }
@@ -527,7 +536,8 @@ func (p *parser) parsePrimary() node {
 	// String literal.
 	if cur.kind == tokString {
 		p.advance()
-		return &literalNode{value: cur.val}
+		_, isNumber := toFloat(cur.val)
+		return &literalNode{value: cur.val, isText: !isNumber}
 	}
 
 	// Number literal.
@@ -617,7 +627,7 @@ func (p *parser) parseFieldPath() node {
 		}
 	}
 
-	return &fieldNode{path: path.String()}
+	return &fieldNode{path: path.String(), parts: splitFieldPath(path.String())}
 }
 
 func (p *parser) parseList() node {
@@ -636,7 +646,16 @@ func (p *parser) parseList() node {
 	} else if p.strict {
 		p.err = fmt.Errorf("missing closing bracket")
 	}
-	return &listNode{items: items}
+	list := &listNode{items: items, fixed: make([]interface{}, 0, len(items))}
+	for _, item := range items {
+		literal, ok := item.(*literalNode)
+		if !ok {
+			list.fixed = nil
+			break
+		}
+		list.fixed = append(list.fixed, literal.value)
+	}
+	return list
 }
 
 func (p *parser) peek() token {
@@ -706,8 +725,11 @@ func eval(n node, e env) interface{} {
 	case *literalNode:
 		return v.value
 	case *fieldNode:
-		return resolveField(e, v.path)
+		return resolveField(e, v.parts)
 	case *listNode:
+		if v.fixed != nil {
+			return v.fixed
+		}
 		items := make([]interface{}, len(v.items))
 		for i, item := range v.items {
 			items[i] = eval(item, e)
@@ -756,18 +778,19 @@ func evalUnary(n *unaryNode, e env) interface{} {
 }
 
 func evalBinary(n *binaryNode, e env) interface{} {
+	switch n.op {
+	case "&&":
+		return triggers(n.left, e) && triggers(n.right, e)
+	case "||":
+		return triggers(n.left, e) || triggers(n.right, e)
+	}
 	left := eval(n.left, e)
+	if text, ok := n.right.(*literalNode); ok && text.isText && (n.op == "==" || n.op == "!=") {
+		return (toString(left) == text.value) == (n.op == "==")
+	}
 	right := eval(n.right, e)
 
 	switch n.op {
-	case "&&":
-		lb, _ := toBool(left)
-		rb, _ := toBool(right)
-		return lb && rb
-	case "||":
-		lb, _ := toBool(left)
-		rb, _ := toBool(right)
-		return lb || rb
 	case "==":
 		return compare(left, right) == 0
 	case "!=":
@@ -787,11 +810,8 @@ func evalBinary(n *binaryNode, e env) interface{} {
 	case "endsWith":
 		return strings.HasSuffix(toString(left), toString(right))
 	case "matches":
-		re, err := regexp.Compile(toString(right))
-		if err != nil {
-			return false
-		}
-		return re.MatchString(toString(left))
+		re := compilePattern(toString(right))
+		return re != nil && re.MatchString(toString(left))
 	case "in":
 		if list, ok := right.([]interface{}); ok {
 			for _, item := range list {
@@ -828,6 +848,11 @@ func toFloat(v interface{}) (float64, bool) {
 	case int:
 		return float64(n), true
 	case string:
+		// Most strings are no number, and it is dear to have that found out: a number
+		// begins with a digit, a sign, a point, Inf or NaN.
+		if n == "" || !strings.Contains("0123456789+-.iInN", n[:1]) {
+			return 0, false
+		}
 		f, err := strconv.ParseFloat(n, 64)
 		return f, err == nil
 	}
