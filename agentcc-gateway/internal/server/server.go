@@ -854,9 +854,24 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	router.handleInspected("DELETE", "/v1/responses/{id}", "", handlers.DeleteResponse, RouteInspection{Auth: inspectionAuthStored})
 	// Files API.
 	router.Handle("POST", "/v1/files", handlers.UploadFile)
-	router.Handle("GET", "/v1/files", handlers.ListFiles)
-	router.Handle("GET", "/v1/files/{file_id}", handlers.GetFile)
-	router.Handle("DELETE", "/v1/files/{file_id}", handlers.DeleteFile)
+	router.HandleInspected("GET", "/v1/files", handlers.ListFiles, models.InspectionContract{
+		Operation: "files.list",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file listing returns stored file metadata only; it neither accepts nor returns model content",
+	})
+	router.HandleInspected("GET", "/v1/files/{file_id}", handlers.GetFile, models.InspectionContract{
+		Operation: "files.get",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file metadata lookup returns stored file metadata only; it neither accepts nor returns model content",
+	})
+	router.HandleInspected("DELETE", "/v1/files/{file_id}", handlers.DeleteFile, models.InspectionContract{
+		Operation: "files.delete",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file deletion removes a stored file by identifier; it neither accepts nor returns model content",
+	})
 	router.Handle("GET", "/v1/files/{file_id}/content", handlers.GetFileContent)
 
 	// Native Anthropic Messages API.

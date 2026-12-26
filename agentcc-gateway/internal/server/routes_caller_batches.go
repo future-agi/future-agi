@@ -22,7 +22,12 @@ func (s *Server) registerCallerBatchRoutes(router *Router) {
 	router.Handle("POST", "/v1/batches", s.submitCallerBatchHandler)
 	router.Handle("GET", "/v1/batches", s.listCallerBatchesHandler)
 	router.Handle("GET", "/v1/batches/{batch_id}", s.getCallerBatchHandler)
-	router.Handle("POST", "/v1/batches/{batch_id}/cancel", s.cancelCallerBatchHandler)
+	router.HandleInspected("POST", "/v1/batches/{batch_id}/cancel", s.cancelCallerBatchHandler, models.InspectionContract{
+		Operation: "batches.cancel",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "batch cancellation stops a batch by identifier and returns status metadata only; it neither accepts nor returns model content",
+	})
 }
 
 func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request) {
