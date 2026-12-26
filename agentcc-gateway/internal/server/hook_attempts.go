@@ -82,6 +82,11 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 		h.observeHook(hookFinishAttempt, rc)
 		return ctx, nil, refusal
 	}
+	if h.stoppedMeanwhile(ctx, rc, kind) {
+		h.recordSkippedHop(rc, kind, models.ReasonPolicy, providerID, model)
+		h.observeHook(hookFinishAttempt, rc)
+		return ctx, nil, models.ReasonPolicy
+	}
 	// No attempt, from any hop source, is sent in another billing mode than
 	// the request's first, unless the node allows mixed billing chains. It
 	// goes to the request's skipped-hop record in its own mode, never to its

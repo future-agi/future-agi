@@ -284,7 +284,11 @@ page (AI Gateway > Runs), and on the Call log page. A run without tool calls can
 stopped too, up to seven days after its last request, once its first request has
 ended and when the organization stores its request logs. The gateway needs Redis for
 it. A stopped run gets 402 `agent_run_stopped` for tool calls and for every call that
-sets a model to work. The API is `/agentcc/mcp/runs/<run scope>/stop/` and `/resume/`.
+sets a model to work. A call that is under way at the stop is finished, but it is not
+tried again and goes to no fallback model. A batch is not refused for a run in the
+header of its submit, only for one in the body of an item. When the calls of a run have
+several budget scopes, each scope is stopped and resumed by itself. The API is
+`/agentcc/mcp/runs/<run scope>/stop/` and `/resume/`.
 
 ### Known issues when a gate ships OFF
 

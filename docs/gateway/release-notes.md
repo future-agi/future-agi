@@ -242,8 +242,10 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
   chat completions, completions, Messages, Responses, Gemini, embeddings, rerank,
   images, speech, transcription and translation, OCR, search, decisions, video,
   speech relays and runs of the Assistants API. Before, only chat, Messages,
-  embeddings, rerank and tool calls were refused. Token counts are not refused: they
-  cost nothing.
+  embeddings, rerank and tool calls were refused, and embeddings and rerank only when a
+  header named the run, not their body. Token counts are not refused: they cost nothing.
+- A call that is under way at the stop is finished, but nothing more is sent for it: no
+  retry, and no fallback model. The caller gets the error of the call that was made.
 - These APIs read the stop from Redis when a call names a run. Decisions, OCR, search,
   video, speech relays and Assistants runs did not do that before: while Redis is away,
   they answer such a call with 503 `budget_state_unavailable`, as chat does, unless the
@@ -259,23 +261,31 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
   400 `query_timeout`: "The run was not stopped: the look-up took too long."
 - A run whose calls have several budget scopes answers 409 `run_scope_ambiguous`, as
   before. The answer names them in `details.budget_scopes`, and the page offers each by
-  itself. In the API, a `~` before a budget scope asks for that very one.
+  itself and says which calls it stopped. In the API, a `~` before a budget scope asks for
+  that very one.
+- The scopes of a run's tool calls and of its model calls count together. Before, only
+  those of the tool calls did: a run whose tool calls had no scope was said to be stopped
+  while its model calls went on in theirs. The API answers such a run with that 409 now.
 - The run's own page (AI Gateway > Runs) has Stop run and Resume run, for an Owner or
   Admin, up to seven days after its last request.
 - A gateway without Redis, or whose Redis is away, cannot stop a run. The page and the
   API say so (503 `run_guard_unavailable`). Before, they said that the gateway could
   not be reached.
+- The refusal names the page first where every run can be resumed: AI Gateway > Runs.
 
 Proof: `test_a_run_that_has_called_only_models_is_stopped_and_resumed`,
+`test_the_scopes_of_tool_calls_and_of_model_calls_are_all_offered`,
 `test_a_model_call_makes_a_run_only_for_its_organization_and_period`,
 `test_a_gateway_without_a_store_for_stops_says_so`,
 `test_each_budget_scope_of_a_run_is_stopped_by_itself`,
 `test_an_unknown_run_is_told_what_is_stored`,
 `test_a_look_up_that_takes_too_long_says_that_nothing_happened`,
-`TestAStoppedRunGetsNoAnswerOnAnyRoute`, `TestTheLogNamesTheRunOnEveryRoute`.
+`TestAStoppedRunGetsNoAnswerOnAnyRoute`, `TestACallUnderWayAtTheStopIsNotTriedAgain`,
+`TestTheLogNamesTheRunOnEveryRoute`.
 
 **Who notices:** Owners and Admins who stop a run, and agents that send
-`x-agentcc-run-id` on calls other than chat. **What to do:** nothing.
+`x-agentcc-run-id` on calls other than chat. **What to do:** a program that stops runs over
+the API handles the 409: it stops each scope in `details.budget_scopes`.
 
 ### The Webhooks page says when nothing is sent
 

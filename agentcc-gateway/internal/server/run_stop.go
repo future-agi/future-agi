@@ -67,6 +67,20 @@ func (h *Handlers) storedRun(ctx context.Context, rc *models.RequestContext, org
 	return st, nil
 }
 
+// stoppedMeanwhile reports whether rc's run was stopped while its call was under way:
+// then nothing more is sent for it, no retry and no fallback. The stop was read before
+// the call began, so a store that cannot be read now changes nothing.
+func (h *Handlers) stoppedMeanwhile(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind) bool {
+	scope := messagesRunScope(rc)
+	rb, _ := runBudgets.Load(h)
+	budget, ok := rb.(interface{ Scopes() *agentbudget.Scopes })
+	if kind == models.AttemptPrimary || scope == "" || !ok || budget.Scopes() == nil {
+		return false
+	}
+	st, err := budget.Scopes().Peek(ctx, messagesRunOrg(rc), scope)
+	return err == nil && st.Stopped
+}
+
 func namedRunOf(a *models.AgentContext) models.NamedRun {
 	return models.NamedRun{RunID: a.RunID, ParentRunID: a.ParentRunID, RootRunID: a.RootRunID, BudgetScope: a.BudgetScope}
 }

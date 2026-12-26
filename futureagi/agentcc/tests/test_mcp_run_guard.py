@@ -211,6 +211,12 @@ def _log_model_call(org: Organization, request_id: str, **fields) -> None:
     )
 
 
+def _slow(*_args):
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_sleep(5)")
+    return {"run-slow"}
+
+
 def _call_guard(view, org, user, run_id, scope):
     client = MagicMock()
     client.get_run_guard.return_value = _state(org, scope)
@@ -284,15 +290,22 @@ def test_a_model_call_makes_a_run_only_for_its_organization_and_period():
             assert client.mock_calls == []
 
 
-def test_the_scope_of_a_tool_call_decides_before_the_request_logs():
+def test_the_scopes_of_tool_calls_and_of_model_calls_are_all_offered():
     org, admin = _make_org_and_user("rg-models-tools")
-    _seed_run(org, "evt-mixed", run_id="run-models", budget_scope="tools-scope")
-    _log_model_call(org, "req-mixed", budget_scope="another-scope")
-    response, client = _call_guard(
-        MCPRunStopView, org, admin, "run-models", "tools-scope"
-    )
-    assert response.status_code == 200
-    assert client.stop_run.call_args.args == (str(org.pk), "tools-scope")
+    _seed_run(org, "evt-mixed", run_id="run-models", budget_scope="")
+    _log_model_call(org, "req-mixed", budget_scope="models-scope")
+    for view in (MCPRunGuardView, MCPRunStopView, MCPRunResumeView):
+        response, client = _call_guard(view, org, admin, "run-models", "run-models")
+        assert response.status_code == 409
+        assert response.data["details"]["budget_scopes"] == [
+            "models-scope",
+            "run-models",
+        ]
+        assert client.mock_calls == []
+    for scope in ("models-scope", "run-models"):
+        response, client = _call_guard(MCPRunStopView, org, admin, f"~{scope}", scope)
+        assert response.status_code == 200, response.data
+        assert client.stop_run.call_args.args == (str(org.pk), scope)
 
 
 @pytest.mark.parametrize(
@@ -376,15 +389,26 @@ def test_an_unknown_run_is_told_what_is_stored(mode, says):
 def test_a_look_up_that_takes_too_long_says_that_nothing_happened(settings, view, says):
     settings.AGENTCC_READ_QUERY_TIMEOUT_SECONDS = 1
     org, admin = _make_org_and_user("rg-slow")
-
-    def slow(*_args):
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_sleep(5)")
-        return {"run-slow"}
-
-    with patch("agentcc.views.mcp_run_guard._run_scopes", side_effect=slow):
-        response, client = _call_guard(view, org, admin, "run-slow", "run-slow")
-    assert (response.status_code, response.data["code"]) == (400, "query_timeout")
-    assert response.data["result"] == f"{says}: the look-up took too long. Try again."
-    assert client.mock_calls == []
+    for read in ("_tool_call_scopes", "_request_scopes"):
+        with patch(f"agentcc.views.mcp_run_guard.{read}", side_effect=_slow):
+            response, client = _call_guard(view, org, admin, "run-slow", "run-slow")
+        assert (response.status_code, response.data["code"]) == (400, "query_timeout")
+        assert (
+            response.data["result"] == f"{says}: the look-up took too long. Try again."
+        )
+        assert client.mock_calls == []
     assert not AuditLog.objects.filter(organization=org).exists()
+
+
+def test_a_run_with_a_tool_call_is_stopped_when_its_model_calls_are_slow_to_read(
+    settings,
+):
+    settings.AGENTCC_READ_QUERY_TIMEOUT_SECONDS = 1
+    org, admin = _make_org_and_user("rg-slow-models")
+    _seed_run(org, "evt-slow", run_id="run-models", budget_scope="tools-scope")
+    with patch("agentcc.views.mcp_run_guard._request_scopes", side_effect=_slow):
+        response, client = _call_guard(
+            MCPRunStopView, org, admin, "run-models", "tools-scope"
+        )
+    assert response.status_code == 200, response.data
+    assert client.stop_run.call_args.args == (str(org.pk), "tools-scope")

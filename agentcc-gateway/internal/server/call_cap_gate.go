@@ -104,7 +104,14 @@ func (h *Handlers) callCapGate(ctx context.Context, r *http.Request, rc *models.
 	if orgCall || a.MaxCostUSD != nil || a.BudgetRemainingUSD != nil || (a.BudgetUSD != nil && scope == "") {
 		return capGateCallRefusal()
 	}
-	if scope == "" || runCounted {
+	if scope == "" {
+		return nil
+	}
+	if runCounted {
+		if rc.Agent.RunID == "" && rc.Agent.BudgetScope == "" {
+			// The run budget reads the run of these routes from the headers only.
+			return h.stopOf(ctx, rc, orgCfg, messagesRunScope(view))
+		}
 		return nil
 	}
 	if a.BudgetUSD != nil || capGateOrgRunLimit(orgCfg) {

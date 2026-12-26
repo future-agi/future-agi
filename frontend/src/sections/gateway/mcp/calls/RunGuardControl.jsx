@@ -119,7 +119,8 @@ function targetOf(runId, scope) {
       refused: `Run ${runId}'s model calls and tool calls are refused`,
       others:
         " If they have a budget scope, every other run with that scope is stopped too.",
-      stopped: "Run stopped. Its model calls and tool calls are refused",
+      stopped:
+        "Run stopped. Its model calls and tool calls are refused until it is resumed. A call that sends another budget scope goes on.",
     };
   const own = scope === runId;
   const title = own ? "Calls without a budget scope" : `Budget scope ${scope}`;
@@ -131,7 +132,9 @@ function targetOf(runId, scope) {
       ? `The calls of run ${runId} without a budget scope are refused`
       : `Every call with the budget scope ${scope} is refused`,
     others: own ? "" : " This holds for other runs with that scope too.",
-    stopped: "Stopped. These calls are refused",
+    stopped: own
+      ? "Stopped. Calls with this run ID and no budget scope are refused until it is resumed. Calls with a budget scope go on: stop that scope by itself."
+      : `Stopped. Every call with the budget scope ${scope} is refused until it is resumed. The run's other calls go on.`,
   };
 }
 
@@ -169,6 +172,8 @@ export default function RunGuardControl({ runId, scope }) {
     enabled: isRunId(scope || runId),
     retry: false,
     staleTime: 10000,
+    // The box says itself what is wrong, and a gateway without Redis is no error.
+    meta: { errorHandled: true },
   });
 
   // A failed write: a definite refusal says the run was not changed; any
@@ -211,7 +216,7 @@ export default function RunGuardControl({ runId, scope }) {
   const stop = useMutation({
     onMutate: cancelReads,
     mutationFn: (stopReason) => stopRun(target.id, stopReason),
-    onSuccess: (next) => settle(next, `${target.stopped} until it is resumed.`),
+    onSuccess: (next) => settle(next, target.stopped),
     onError: (error) => failed(error, "stopped"),
   });
 

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
@@ -23,7 +24,9 @@ type runStopRoute struct {
 	inBody    bool // its JSON body can name the run
 }
 
-func runStopRoutes(t *testing.T) []runStopRoute {
+// runStopRoutes are those APIs. The run budget is in the pipeline of the two that leave
+// the stop of a run in their headers to it.
+func runStopRoutes(t *testing.T, budget pipeline.Plugin) []runStopRoute {
 	t.Helper()
 	var routes []runStopRoute
 	gated := cgRoutes(t)
@@ -32,11 +35,12 @@ func runStopRoutes(t *testing.T) []runStopRoute {
 		gated = append(gated, cgRoute{name: name, route: c.route, model: c.model, body: c.body, json: true})
 	}
 	for _, rt := range gated {
-		if rt.runCounted {
-			continue // the run budget's plugin refuses it, which this gateway does not run
-		}
 		routes = append(routes, runStopRoute{rt.name, okOrg, func(t *testing.T) (*Server, runStopSend) {
-			g := newOKGateway(t)
+			var plugins []pipeline.Plugin
+			if rt.runCounted {
+				plugins = append(plugins, budget)
+			}
+			g := newOKGatewayWith(t, plugins)
 			return g.srv, func(meta string, headers ...string) (int, string, int) {
 				before := cgCalls(g)
 				w := cgSend(t, g, rt, meta, headers...)
@@ -110,7 +114,7 @@ func TestAStoppedRunGetsNoAnswerOnAnyRoute(t *testing.T) {
 	store := redisstate.NewAgentBudgetStore(r7AgentRedis(t, prefix), prefix)
 	plugin := agentbudget.New(agentbudget.Deps{Store: store})
 	ctx := context.Background()
-	for i, route := range runStopRoutes(t) {
+	for i, route := range runStopRoutes(t, plugin) {
 		t.Run(route.name, func(t *testing.T) {
 			srv, send := route.start(t)
 			srv.handlers.SetRunBudget(plugin)
@@ -150,6 +154,46 @@ func TestAStoppedRunGetsNoAnswerOnAnyRoute(t *testing.T) {
 			}
 			served("after the resume", run)
 		})
+	}
+}
+
+// A run that is stopped while its call is under way sends nothing more: no retry, and no
+// fallback model. The caller gets the provider's answer.
+func TestACallUnderWayAtTheStopIsNotTriedAgain(t *testing.T) {
+	prefix := fmt.Sprintf("run-stop-meanwhile:%d:", time.Now().UnixNano())
+	store := redisstate.NewAgentBudgetStore(r7AgentRedis(t, prefix), prefix)
+	for _, stream := range []bool{false, true} {
+		for name, tc := range map[string]struct {
+			run, stopped string
+			calls        int
+		}{
+			"stopped":            {"run-1", "run-1", 1},
+			"another run":        {"run-2", "run-1", 9},
+			"a call without one": {"", "run-1", 9},
+		} {
+			t.Run(fmt.Sprintf("%s/stream=%v", name, stream), func(t *testing.T) {
+				g := newCfgSecGateway(t, nil, nil)
+				g.srv.handlers.SetRunBudget(agentbudget.New(agentbudget.Deps{Store: store}))
+				if _, err := store.ResumeRun(context.Background(), cfgSecOrg, tc.stopped); err != nil {
+					t.Fatal(err)
+				}
+				g.alpha.fail = func(string, int) int {
+					if _, err := store.StopRun(context.Background(), cfgSecOrg, tc.stopped, "halt", time.Hour); err != nil {
+						t.Error(err)
+					}
+					return http.StatusServiceUnavailable
+				}
+				g.beta.fail = g.alpha.fail
+				headers := map[string]string{"x-agentcc-config": `{"retry":{"max_retries":2,"initial_delay":"1ms","on_status_codes":[503]},"fallback":{"targets":[{"model":"m-backup"},{"model":"m-third"}]}}`}
+				if tc.run != "" {
+					headers["x-agentcc-run-id"] = tc.run
+				}
+				w := cfgSecChat(g.srv, cfgSecByokKey, "m-primary", stream, "", headers)
+				if calls := g.alpha.count() + g.beta.count(); calls != tc.calls || w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "provider_503") {
+					t.Errorf("HTTP %d after %d calls, want the provider's 503 after %d: %s", w.Code, calls, tc.calls, w.Body)
+				}
+			})
+		}
 	}
 }
 

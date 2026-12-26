@@ -156,20 +156,18 @@ def _scopes_in(calls, run_id):
     return {scope or run_id for scope in found.values_list(scope, flat=True).distinct()}
 
 
-def _run_scopes(org_id, run_id):
-    """Resolve a run ID or budget scope to the key the gateway guard reads.
+def _tool_call_scopes(org_id, run_id):
+    return _scopes_in(AgentccToolCall.objects.filter(organization_id=org_id), run_id)
 
-    The gateway keys a run by its budget scope, else its run ID, and its
-    paused and stopped refusals name that scope in the resume path.
 
-    A run that has called no tool stands only in the request logs. They have no
-    index on the run, so only the period that the Runs page lists is read. A run
-    without a call for so long has nothing to stop, and a stop ends by itself
-    after 24 hours unless the organization keeps its budget scopes longer.
+def _request_scopes(org_id, run_id):
+    """The scopes of a run's model calls.
+
+    The request logs have no index on the run, so only the period that the Runs
+    page lists is read. A run without a call for so long has nothing to stop, and a
+    stop ends by itself after 24 hours unless the organization keeps its budget
+    scopes longer.
     """
-    scopes = _scopes_in(AgentccToolCall.objects.filter(organization_id=org_id), run_id)
-    if scopes:
-        return scopes
     return _scopes_in(
         AgentccRequestLog.no_workspace_objects.filter(
             organization_id=org_id,
@@ -204,9 +202,26 @@ class _RunGuardView(APIView):
         return response
 
     @limit_read_time(answer=lambda *_refusal: None)
+    def _scopes_of(self, request, read, run_id):
+        """What ``read`` finds, or None when it took too long."""
+        return read(request.organization.pk, run_id)
+
     def _find_scopes(self, request, run_id):
-        """The scopes of a run, or None when the look-up took too long."""
-        return _run_scopes(request.organization.pk, run_id)
+        """The keys that the gateway's guard has for a run, or None after too long.
+
+        The gateway keys a run by its budget scope, else its run ID, and its
+        paused and stopped refusals name that scope in the resume path. The tool
+        calls and the model calls of one run can have different ones. When only
+        the model calls take too long to read, a run with a tool call is still
+        found by that.
+        """
+        scopes = self._scopes_of(request, _tool_call_scopes, run_id)
+        if scopes is None:
+            return None
+        of_requests = self._scopes_of(request, _request_scopes, run_id)
+        if of_requests is None:
+            return scopes or None
+        return scopes | of_requests
 
     def _handle(self, request, run_id, command, *, audit_action=None):
         organization = getattr(request, "organization", None)

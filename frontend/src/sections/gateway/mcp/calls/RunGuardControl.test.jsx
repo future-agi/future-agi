@@ -153,6 +153,9 @@ describe("RunGuardControl state", () => {
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Stop run" }));
     expect(await within(scoped).findByText("Stopped")).toBeInTheDocument();
+    expect(within(scoped).getByRole("status")).toHaveTextContent(
+      "Stopped. Every call with the budget scope scope-a is refused until it is resumed. The run's other calls go on.",
+    );
     expect(state.post.mock.calls.map(([url]) => url)).toEqual([
       "/agentcc/mcp/runs/~scope-a/stop/",
     ]);
@@ -161,6 +164,30 @@ describe("RunGuardControl state", () => {
       within(scoped).getByRole("button", { name: "Resume run", hidden: true }),
     );
     expect(await within(scoped).findByText("Running")).toBeInTheDocument();
+    fireEvent.click(
+      within(own).getByRole("button", { name: "Stop run", hidden: true }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Stop run",
+      }),
+    );
+    expect(await within(own).findByText("Stopped")).toBeInTheDocument();
+    expect(within(own).getByRole("status")).toHaveTextContent(
+      "Stopped. Calls with this run ID and no budget scope are refused until it is resumed. Calls with a budget scope go on: stop that scope by itself.",
+    );
+  });
+
+  it("keeps a failed read out of the general error message", async () => {
+    routeGuard(httpError(503, { code: "run_guard_unavailable", message: "No." }));
+    const { client } = renderMcp(<RunGuardControl runId={RUN} />);
+    await screen.findByText("No.");
+    expect(
+      client
+        .getQueryCache()
+        .getAll()
+        .map((query) => query.meta),
+    ).toEqual([{ errorHandled: true }]);
   });
 
   it("says plainly that a gateway without Redis cannot stop a run", async () => {
@@ -223,7 +250,7 @@ describe("RunGuardControl for an Owner or Admin", () => {
     await waitFor(() => expect(state.post).toHaveBeenCalledTimes(1));
     expect(state.post).toHaveBeenCalledWith(STOP_URL, {});
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Run stopped. Its model calls and tool calls are refused until it is resumed.",
+      "Run stopped. Its model calls and tool calls are refused until it is resumed. A call that sends another budget scope goes on.",
     );
     expect(screen.getByText("Stopped")).toBeInTheDocument();
     expect(screen.getByText("Reason: stopped_by_admin")).toBeInTheDocument();
