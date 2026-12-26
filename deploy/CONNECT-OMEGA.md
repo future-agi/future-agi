@@ -164,8 +164,15 @@ curl -s -o /dev/null -w '%{http_code}\n' \
   -H "Authorization: Bearer $OMEGA_OS_API_KEY" https://omega.example.com/os/status
 ```
 
-No command shows whether `OMEGA_EE_INTERNAL_TOKEN` is the same on both sides.
-Compare it by hand.
+Compare `OMEGA_EE_INTERNAL_TOKEN` without showing it. This prints a short code for
+the token that Future AGI has; run the part between the single quotes in Omega EE's
+own container too. The codes are equal when the tokens are, and `e3b0c44298fc`
+means that there is none. On Distributed, write `backend` in place of `app`:
+
+```bash
+docker compose exec -T app \
+  sh -c 'printf %s "$OMEGA_EE_INTERNAL_TOKEN" | tr -d "[:space:]" | sha256sum | cut -c1-12'
+```
 
 | What you see | What to look at |
 | --- | --- |
