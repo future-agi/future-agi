@@ -7715,8 +7715,7 @@ def _assert_session_membership_sql(query, params, start, end):
     assert "session_duration >= %(session_having_1)s" in query
     assert (
         "positionUTF8(lowerUTF8(toString(first_message)), "
-        "lowerUTF8(toString(%(session_having_2)s))) > 0"
-        in query
+        "lowerUTF8(toString(%(session_having_2)s))) > 0" in query
     )
     assert "rs.trace_session_id, ts_remap.survivor_id) IN" in query
     assert "span_attr_str['first_message']" not in query
