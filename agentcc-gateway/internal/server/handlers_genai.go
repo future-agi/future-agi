@@ -998,6 +998,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	}
 	if canonicalResp == nil {
 		canonicalResp = rc.Response
+		canonicalResp.JoinAnswerParts() // a cached one can be a chat client's
 	}
 	if canonicalResp == nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
