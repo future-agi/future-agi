@@ -254,6 +254,9 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	if chain := messagesChainFrom(ctx); chain != nil && !chain.takes(rc, p) {
 		return nil, routing.SkipHop(prev, models.ReasonPolicy)
 	}
+	if err := h.uncheckedInputRefusal(ctx, rc, p); err != nil {
+		return nil, err
+	}
 	strict := capbudget.RequestAdmission(rc) != nil
 	if strict {
 		// First reject plugin/caller additions; then qualify the exact payload
@@ -305,6 +308,11 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	if known == nil {
 		h.recordProviderOutcome(ctx, p, time.Since(started), err)
 		h.goneModels.note(rc.Ended.At, h.deprecationNow(), err)
+	}
+	if err == nil {
+		if err = heldBackInput(rc); err != nil {
+			resp = nil
+		}
 	}
 	// Record the outcome before post-plugins finalize admission accounting.
 	if attemptCtx.Err() == context.DeadlineExceeded {
