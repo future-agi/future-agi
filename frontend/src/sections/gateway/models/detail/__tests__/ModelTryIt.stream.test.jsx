@@ -125,7 +125,9 @@ describe("ModelTryIt unmocked streamGatewayTest SSE relay", () => {
 
     // Footer names only the attached tool.
     expect(
-      screen.getByText("Tools attached: get_weather · Live Gateway SSE"),
+      screen.getByText(
+        "Tools attached: get_weather · Live Gateway SSE · Streamed answers are never cached",
+      ),
     ).toBeInTheDocument();
 
     // Real TTFT and usage metrics are shown.
@@ -244,7 +246,9 @@ describe("ModelTryIt unmocked streamGatewayTest SSE relay", () => {
     expect(body.tool_choice).toBeUndefined();
 
     expect(
-      screen.getByText("Live streaming via Future AGI AI Gateway"),
+      screen.getByText(
+        "Live streaming via Future AGI AI Gateway · Streamed answers are never cached",
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Tools attached:/i)).not.toBeInTheDocument();
 
