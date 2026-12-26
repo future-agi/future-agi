@@ -40,8 +40,10 @@ OVERVIEW_BINS = 10
 OVERVIEW_CATEGORIES = 6
 MAX_LATEST_TEXT = 200
 
-# ``scores`` is read once and grouped five ways. The value of a text score is
-# left out of the grouping: each is its own, and only the latest is shown.
+# ``scores`` is read once and grouped six ways. 'said' counts the traces and
+# sessions by the set of answers each was given, because the answers of one are
+# alike and count together in what is told from chance. A text score has no
+# such sets: each answer is its own, and only how many there are is counted.
 # 'differ' is one row for each thing on which the people who scored it, by their
 # latest answers, did not all store the same value.
 _SQL = """
@@ -52,16 +54,25 @@ marked AS (
                WHEN 'observation_span'
                    THEN concat(trace_id::text, '/', observation_span_id)
                WHEN 'trace_session' THEN trace_session_id::text
-               ELSE trace_id::text END AS item
+               ELSE trace_id::text END AS item,
+           CASE source_type
+               WHEN 'trace_session' THEN trace_session_id::text
+               ELSE coalesce(trace_id::text, observation_span_id) END AS whole
     FROM scores)
 SELECT 'read' AS part, NULL::uuid AS label_id, NULL::text AS a, NULL::text AS b,
        count(*) AS n, min(created_at) AS at
 FROM marked
 UNION ALL
-SELECT 'value', label_id, CASE WHEN in_range THEN 'now' ELSE 'before' END,
-       CASE WHEN label_id = ANY(%s::uuid[]) THEN NULL ELSE value::text END,
+SELECT 'said', label_id, CASE WHEN in_range THEN 'now' ELSE 'before' END, said,
        count(*), NULL::timestamptz
-FROM marked GROUP BY 2, 3, 4
+FROM (SELECT label_id, in_range, jsonb_agg(value ORDER BY value)::text AS said
+      FROM marked WHERE NOT label_id = ANY(%s::uuid[])
+      GROUP BY label_id, in_range, whole) AS sets
+GROUP BY 2, 3, 4
+UNION ALL
+SELECT 'texts', label_id, CASE WHEN in_range THEN 'now' ELSE 'before' END,
+       NULL::text, count(*), NULL::timestamptz
+FROM marked WHERE label_id = ANY(%s::uuid[]) GROUP BY 2, 3
 UNION ALL
 SELECT 'giver', label_id, score_source,
        CASE WHEN score_source = %s THEN annotator_id::text END,
@@ -126,6 +137,7 @@ def _read(queryset: Any, text_label_ids: list[str], start: datetime) -> list[tup
                 *params,
                 start,
                 text_label_ids,
+                text_label_ids,
                 ScoreSource.HUMAN.value,
                 ScoreSource.HUMAN.value,
                 text_label_ids,
@@ -134,6 +146,15 @@ def _read(queryset: Any, text_label_ids: list[str], start: datetime) -> list[tup
         )
         rows: list[tuple] = cursor.fetchall()
     return rows
+
+
+def _answers(traces: Counter[tuple[Any, ...]]) -> Counter[Any]:
+    """How often each answer was given, of traces counted by their answers."""
+    counts: Counter[Any] = Counter()
+    for values, n in traces.items():
+        for value in values:
+            counts[value] += n
+    return counts
 
 
 def _spread(label: Any, now: Counter[Any]) -> list[dict[str, Any]]:
@@ -177,14 +198,15 @@ def _spread(label: Any, now: Counter[Any]) -> list[dict[str, Any]]:
 
 def _row(
     label: Any,
-    now: Counter[Any],
-    before: Counter[Any],
+    traces: Counter[tuple[Any, ...]],
+    traces_before: Counter[tuple[Any, ...]],
     givers: list[tuple[str, str | None, int, datetime]],
     latest: str | None,
     before_complete: bool,
     differ: int,
 ) -> dict[str, Any]:
     kind = base.kind_of(label.type)
+    now = _answers(traces)
     n = sum(now.values())
     distribution: dict[str, Any] = {
         "kind": kind,
@@ -205,7 +227,7 @@ def _row(
         ]
     top = headline(label, distribution)
     earlier, change = (
-        compare_periods(label, top["category"], now, before)
+        compare_periods(label, top["category"], traces, traces_before)
         if before_complete
         else (None, None)
     )
@@ -325,14 +347,14 @@ def score_overview(
                 report["before_counted"] = False
                 if since > start:
                     report["counted_from"] = since
-        elif part == "value":
+        elif part == "said":
             label = by_id[key]
-            if b is None:
-                counts[key, a][None] += n
-                continue
-            value = parse_value(label, json.loads(b))
-            if value is not None:
-                counts[key, a][value] += n
+            parsed = (parse_value(label, value) for value in json.loads(b))
+            values = tuple(value for value in parsed if value is not None)
+            if values:
+                counts[key, a][values] += n
+        elif part == "texts":
+            counts[key, a][(None,)] += n
         elif part == "giver":
             given[key].append((a, b, n, at))
         elif part == "differ":

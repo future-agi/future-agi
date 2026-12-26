@@ -15,6 +15,7 @@ titles of the traces that are listed, and when the first scored one began.
 
 from __future__ import annotations
 
+import math
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -40,6 +41,7 @@ from tracer.services import score_analytics as base
 from tracer.services.score_stats import (
     mean_change,
     moments,
+    repeats,
     reviewer_agreement,
     share_change,
     unusual_means,
@@ -97,6 +99,27 @@ class Answer:
         if self.source_type == "trace_session":
             return (self.source_type, None, self.session_id)
         return (self.source_type, self.trace_id, None)
+
+    @property
+    def whole(self) -> str | None:
+        """The trace it is about, also where one of its spans was scored, or
+        the session: what answers that are alike have in common."""
+        if self.source_type == "trace_session":
+            return self.session_id
+        return self.trace_id or self.span_id
+
+
+def by_trace(answers: Iterable[Answer]) -> dict[str | None, list[Any]]:
+    """The values given to each trace or session."""
+    grouped: dict[str | None, list[Any]] = defaultdict(list)
+    for answer in answers:
+        grouped[answer.whole].append(answer.value)
+    return grouped
+
+
+def trace_counts(answers: Iterable[Answer]) -> Counter[tuple[Any, ...]]:
+    """How many traces and sessions were given just these answers."""
+    return Counter(tuple(values) for values in by_trace(answers).values())
 
 
 def _text(value: Any) -> str | None:
@@ -215,17 +238,32 @@ def trend_details(
     """Adds to each point the instants it covers (inside the asked range, so
     the list opened with them holds the same answers), what was scored, and
     whether its headline (``category`` is the one it names) is further from
-    the other points than chance explains."""
+    the other points than chance explains, each trace counted once."""
     grouped: dict[str, list[Answer]] = defaultdict(list)
     for answer in answers:
         grouped[day_of(answer.at).isoformat()].append(answer)
     given = [grouped.get(point["date"], []) for point in trend]
+    traces = [list(by_trace(day).values()) for day in given]
     unusual = [False] * len(given)
     if kind == "numeric":
-        unusual = unusual_means([[one.value for one in day] for day in given])
+        means = [
+            [base.stats.numeric_mean(values) for values in day] for day in traces
+        ]
+        unusual = unusual_means(
+            [[mean for mean in day if mean is not None] for day in means]
+        )
     elif kind == "categorical" and category is not None:
         unusual = unusual_shares(
-            [(sum(category in one.value for one in day), len(day)) for day in given]
+            [
+                (
+                    math.fsum(
+                        sum(category in chosen for chosen in values) / len(values)
+                        for values in day
+                    ),
+                    len(day),
+                )
+                for day in traces
+            ]
         )
     length = timedelta(days=7 if step == "week" else 1)
     for point, day_answers, stands_out in zip(trend, given, unusual, strict=True):
@@ -280,30 +318,55 @@ def higher_is_better(label: Any) -> bool:
 def compare_periods(
     label: Any,
     category: str | None,
-    now: Counter[Any],
-    before: Counter[Any],
+    now: Counter[tuple[Any, ...]],
+    before: Counter[tuple[Any, ...]],
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """``now`` and ``before`` count the parsed answers of each period. Returns
-    the headline of the period before and the change since."""
+    """``now`` and ``before`` count the traces of each period by the answers
+    they were given (``trace_counts``). Returns the headline of the period
+    before and the change since; the answers of one trace count as far as they
+    say something of their own."""
     kind = base.kind_of(label.type)
-    before_n = sum(before.values())
+    before_n = sum(len(values) * n for values, n in before.items())
     if kind == "text":
         return ({"n": before_n, "value": None} if before_n else None), None
-    if not before_n:
-        return None, None
+    if not before_n or (kind == "categorical" and category is None):
+        return ({"n": before_n, "value": None} if before_n else None), None
+
+    def numbers(counts: Counter[tuple[Any, ...]]) -> list[tuple[list[float], int]]:
+        if kind == "numeric":
+            return [(list(values), n) for values, n in counts.items()]
+        return [
+            ([float(category in chosen) for chosen in values], n)
+            for values, n in counts.items()
+        ]
+
+    now_numbers, before_numbers = numbers(now), numbers(before)
+    now_repeats, before_repeats = repeats(now_numbers), repeats(before_numbers)
+    now_moments, before_moments = (
+        moments((value, n) for values, n in period for value in values)
+        for period in (now_numbers, before_numbers)
+    )
     if kind == "numeric":
-        now_moments, before_moments = moments(now.items()), moments(before.items())
-        value, change = before_moments["mean"], mean_change(now_moments, before_moments)
+        value = before_moments["mean"]
+        change = mean_change(
+            now_moments,
+            before_moments,
+            now_repeats=now_repeats,
+            before_repeats=before_repeats,
+        )
     else:
-
-        def hits(counts: Counter[Any]) -> int:
-            return sum(n for chosen, n in counts.items() if category in chosen)
-
-        value = hits(before) / before_n if category is not None else None
-        change = (
-            share_change(hits(now), sum(now.values()), hits(before), before_n)
-            if category is not None
-            else None
+        now_hits, before_hits = (
+            sum(int(sum(values)) * n for values, n in period)
+            for period in (now_numbers, before_numbers)
+        )
+        value = before_hits / before_n
+        change = share_change(
+            now_hits,
+            sum(len(values) * n for values, n in now_numbers),
+            before_hits,
+            before_n,
+            now_repeats=now_repeats,
+            before_repeats=before_repeats,
         )
     if change is not None:
         change["better"] = (
@@ -971,8 +1034,8 @@ def score_report(
     before, change = compare_periods(
         label,
         top["category"],
-        Counter(answer.value for answer in answers),
-        Counter(answer.value for answer in answers_of(label, before_rows or ())),
+        trace_counts(answers),
+        trace_counts(answers_of(label, before_rows or ())),
     )
 
     queryset = scores(start, end)

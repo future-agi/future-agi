@@ -286,6 +286,53 @@ class TestOverview:
         # Two answers against two: shown, and never called clear.
         assert rows["stars"]["change"] == {"delta": 1.0, "clear": False, "better": None}
 
+    def test_answers_about_one_trace_are_one_piece_of_evidence(
+        self, auth_client, project, thumbs_label, star_label
+    ):
+        """100 answers are 60 % up after 40 % were: clear on 100 traces, and
+        not on 50 where two people each say the same."""
+
+        def scored(label, value_of, traces, at):
+            for index in range(100):
+                _score(
+                    label,
+                    value_of(index % traces),
+                    project=project,
+                    trace_id=uuid.uuid5(uuid.NAMESPACE_OID, f"{at}{index % traces}"),
+                    created_at=at,
+                )
+
+        def up_to(limit):
+            return lambda trace: {"value": "up" if trace < limit else "down"}
+
+        def change(label):
+            [row] = [
+                row
+                for row in _result(_overview(auth_client, project))["scores"]
+                if row["label"]["id"] == str(label.id)
+            ]
+            details = _one(auth_client, project, label)["details"]
+            # The list and the score's own page say the same.
+            assert row["change"] == details["change"]
+            assert row["before"] == details["before"]
+            return row["change"]
+
+        scored(thumbs_label, up_to(60), 100, DAY)
+        scored(thumbs_label, up_to(40), 100, BEFORE)
+        assert change(thumbs_label)["clear"] is True
+        Score.all_objects.filter(label=thumbs_label).delete()
+        scored(thumbs_label, up_to(30), 50, DAY)
+        scored(thumbs_label, up_to(20), 50, BEFORE)
+        assert change(thumbs_label)["delta"] == pytest.approx(0.2)
+        assert change(thumbs_label)["clear"] is False
+
+        def stars(limit):
+            return lambda trace: {"rating": 5 if trace < limit else 4}
+
+        scored(star_label, stars(30), 50, DAY)
+        scored(star_label, stars(20), 50, BEFORE)
+        assert change(star_label)["clear"] is False
+
     def test_one_read_whatever_the_number_of_scores(
         self, project, organization, workspace
     ):

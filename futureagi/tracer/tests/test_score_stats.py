@@ -6,6 +6,7 @@ from tracer.services.score_stats import (
     mean_change,
     mean_gap,
     moments,
+    repeats,
     reviewer_agreement,
     share_change,
     unusual_means,
@@ -42,6 +43,11 @@ class TestUnusualDays:
     def test_too_few_other_answers_say_nothing(self):
         assert unusual_shares([(10, 10), (0, 10)]) == [False, False]
         assert unusual_means([[5.0] * 10, [1.0] * 9]) == [False, False]
+
+    def test_half_a_trace_counts_towards_what_is_expected(self):
+        # A trace on which two people differ is half a thumbs up.
+        assert unusual_shares([(20, 30), (0.5, 7)])[-1] is False
+        assert unusual_shares([(20, 30), (0, 7)])[-1] is True
 
     def test_a_mean_is_measured_by_the_spread_of_the_other_days(self):
         usual = [[3.0, 4.0, 5.0, 4.0, 4.0]] * 6
@@ -103,6 +109,33 @@ class TestChange:
         assert result == {"n": 30, "mean": None, "variance": None}
         assert mean_change(result, moments([(1.0, 30)])) is None
         assert moments([]) == {"n": 0, "mean": None, "variance": None}
+
+
+class TestRepeats:
+    def test_answers_on_traces_of_their_own_each_count(self):
+        assert repeats([([1.0], 30), ([0.0], 20)]) == 1.0
+        assert repeats([]) == repeats([([4.0], 1)]) == 1.0
+
+    def test_two_people_who_always_agree_are_one_answer(self):
+        assert repeats([([1.0, 1.0], 30), ([0.0, 0.0], 20)]) == pytest.approx(2)
+        # Also where nobody ever said anything else.
+        assert repeats([([1.0, 1.0], 25)]) == pytest.approx(2)
+
+    def test_two_people_who_always_differ_do_not_count_for_more(self):
+        assert repeats([([1.0, 0.0], 30)]) == 1.0
+
+    def test_alike_answers_make_a_change_less_clear(self):
+        assert share_change(60, 100, 40, 100)["clear"] is True
+        together = share_change(60, 100, 40, 100, now_repeats=2, before_repeats=2)
+        assert together == {"delta": pytest.approx(0.2), "clear": False}
+        # Thirty answers that count as fifteen are too few to compare.
+        assert share_change(30, 30, 0, 30, now_repeats=2)["clear"] is False
+        four, three = moments([(4.0, 50), (5.0, 50)]), moments([(4.0, 70), (5.0, 30)])
+        assert mean_change(four, three)["clear"] is True
+        assert mean_change(four, three, now_repeats=2)["clear"] is False
+
+    def test_answers_too_large_for_a_float_do_not_fail_the_page(self):
+        assert repeats([([1e308, 1e308], 9), ([-1e308], 9)]) == 1.0
 
 
 class TestReviewers:

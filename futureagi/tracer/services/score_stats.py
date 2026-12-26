@@ -34,21 +34,62 @@ def finite(number: float | None) -> float | None:
     return number if number is not None and math.isfinite(number) else None
 
 
+def repeats(traces: Iterable[tuple[Sequence[float], int]]) -> float:
+    """How many answers count as one, because answers about the same trace are
+    alike: two people who both give a good trace four stars say less than the
+    same stars on two traces.
+
+    ``traces`` holds the answers of a trace, as numbers, and how many traces
+    were given just these. It is the ratio of the error of the mean with the
+    answers of a trace kept together to that of as many answers on their own
+    (the design effect), and never below 1."""
+    pairs = [(answers, count) for answers, count in traces if answers and count]
+    n = sum(len(answers) * count for answers, count in pairs)
+    if n < 2:
+        return 1.0
+    try:
+        mean = math.fsum(math.fsum(answers) * count for answers, count in pairs) / n
+        alone = math.fsum(
+            math.fsum((value - mean) ** 2 for value in answers) * count
+            for answers, count in pairs
+        )
+        together = math.fsum(
+            math.fsum(value - mean for value in answers) ** 2 * count
+            for answers, count in pairs
+        )
+        if alone > 0:
+            ratio = together / alone
+        else:
+            # Everybody said the same: a trace counts once.
+            ratio = sum(len(answers) ** 2 * count for answers, count in pairs) / n
+    except OverflowError:
+        return 1.0
+    return max(1.0, ratio) if math.isfinite(ratio) else 1.0
+
+
 def share_change(
-    now_hits: int, now_n: int, before_hits: int, before_n: int
+    now_hits: int,
+    now_n: int,
+    before_hits: int,
+    before_n: int,
+    *,
+    now_repeats: float = 1.0,
+    before_repeats: float = 1.0,
 ) -> dict[str, Any] | None:
-    """The difference of two shares, and whether chance alone would explain it."""
+    """The difference of two shares, and whether chance alone would explain it.
+    ``repeats`` says how many answers of each period count as one."""
     if not now_n or not before_n:
         return None
     delta = now_hits / now_n - before_hits / before_n
     pooled = (now_hits + before_hits) / (now_n + before_n)
-    smaller = min(now_n, before_n)
+    now_own, before_own = now_n / now_repeats, before_n / before_repeats
+    smaller = min(now_own, before_own)
     clear = False
     if (
         smaller >= MIN_ANSWERS_TO_COMPARE
         and smaller * min(pooled, 1 - pooled) >= MIN_EXPECTED
     ):
-        error = math.sqrt(pooled * (1 - pooled) * (1 / now_n + 1 / before_n))
+        error = math.sqrt(pooled * (1 - pooled) * (1 / now_own + 1 / before_own))
         clear = abs(delta) >= CLEAR_Z * error
     return {"delta": delta, "clear": clear}
 
@@ -78,41 +119,54 @@ def moments(counts: Iterable[tuple[float, int]]) -> dict[str, float | int | None
     return {"n": n, "mean": mean, "variance": variance}
 
 
-def mean_change(now: dict[str, Any], before: dict[str, Any]) -> dict[str, Any] | None:
+def mean_change(
+    now: dict[str, Any],
+    before: dict[str, Any],
+    *,
+    now_repeats: float = 1.0,
+    before_repeats: float = 1.0,
+) -> dict[str, Any] | None:
     """The difference of two means (``moments``), and whether chance alone
-    would explain it."""
+    would explain it. ``repeats`` says how many answers of each period count
+    as one."""
     if now["mean"] is None or before["mean"] is None:
         return None
     delta = finite(now["mean"] - before["mean"])
     if delta is None:
         return None
     clear = False
+    now_own, before_own = now["n"] / now_repeats, before["n"] / before_repeats
     if (
-        min(now["n"], before["n"]) >= MIN_ANSWERS_TO_COMPARE
+        min(now_own, before_own) >= MIN_ANSWERS_TO_COMPARE
         and now["variance"] is not None
         and before["variance"] is not None
     ):
-        error = math.sqrt(now["variance"] / now["n"] + before["variance"] / before["n"])
+        error = math.sqrt(now["variance"] / now_own + before["variance"] / before_own)
         clear = delta != 0 and abs(delta) >= CLEAR_Z * error
     return {"delta": delta, "clear": clear}
 
 
-def _at_least_as_far(hits: int, n: int, share: float) -> float:
+def _at_least_as_far(hits: float, n: int, share: float) -> float:
     """The chance that ``n`` answers with this ``share`` give a count as far
-    from what is expected as ``hits``, on either side."""
+    from what is expected as ``hits``, on either side. Half a hit, a trace on
+    which two people differ, counts towards what is expected."""
     if n > EXACT_UP_TO:
         z = abs(hits - n * share) / math.sqrt(n * share * (1 - share))
         return math.erfc(z / math.sqrt(2))
+    count = math.floor(hits) if hits > n * share else math.ceil(hits)
     chances = [
         math.comb(n, k) * share**k * (1 - share) ** (n - k) for k in range(n + 1)
     ]
-    return min(1.0, 2 * min(math.fsum(chances[: hits + 1]), math.fsum(chances[hits:])))
+    return min(
+        1.0, 2 * min(math.fsum(chances[: count + 1]), math.fsum(chances[count:]))
+    )
 
 
-def unusual_shares(days: Sequence[tuple[int, int]]) -> list[bool]:
-    """Which days, given as ``(hits, answers)``, are further from the other
-    days together than chance explains. A day of three answers can be: the
-    chance is counted, not read from a curve that needs many."""
+def unusual_shares(days: Sequence[tuple[float, int]]) -> list[bool]:
+    """Which days, given as ``(hits, how many)``, are further from the other
+    days together than chance explains. A day of three can be: the chance is
+    counted, not read from a curve that needs many. The caller counts traces,
+    not answers: those about one trace are alike."""
     hits = sum(day_hits for day_hits, _ in days)
     total = sum(n for _, n in days)
     flags = []
