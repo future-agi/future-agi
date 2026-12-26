@@ -860,7 +860,7 @@ _FACET_SQL = {
         "uniqExactIf(trace_id, parent_span_id = '' OR parent_span_id IS NULL) AS turns, "
         "dateDiff('millisecond', min(start_time), max(coalesce(end_time, start_time))) AS dur, "
         "max(status = 'ERROR') AS err, argMinIf(model, start_time, model != '') AS m, "
-        "argMinIf(substring(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s), "
+        "argMinIf(substringUTF8(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s), "
         "start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw, '' AS tid, '' AS kind, '' AS name, "
         # What a session read under several ids needs to be put together.
         "max(coalesce(end_time, start_time)) AS t_end, "
@@ -876,7 +876,7 @@ _FACET_SQL = {
         "anyIf(end_user_id, end_user_id IS NOT NULL) AS uid, toUInt64(0) AS turns, "
         "maxIf(latency_ms, parent_span_id = '' OR parent_span_id IS NULL) AS dur, "
         "max(status = 'ERROR') AS err, argMinIf(model, start_time, model != '') AS m, "
-        "argMinIf(substring(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s), "
+        "argMinIf(substringUTF8(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s), "
         "start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw, '' AS tid, '' AS kind, '' AS name "
         ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
         "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
@@ -885,7 +885,7 @@ _FACET_SQL = {
     "spans": (
         "SELECT id AS rid, any(start_time) AS t, min(created_at) AS source_created_at, any(end_user_id) AS uid, toUInt64(0) AS turns, "
         "any(latency_ms) AS dur, max(status = 'ERROR') AS err, any(model) AS m, "
-        "any(substring(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s)) AS raw, "
+        "any(substringUTF8(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s)) AS raw, "
         "any(trace_id) AS tid, any(observation_type) AS kind, any(name) AS name "
         ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
         "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
@@ -894,10 +894,10 @@ _FACET_SQL = {
 }
 
 
-# The excerpt source each facet read selects: the first bytes of a span's
+# The excerpt source each facet read selects: the first characters of a span's
 # ``input.value`` attribute, else of its input.
 _RAW_VALUE_SQL = (
-    "substring(if(attrs_string['input.value'] != '', attrs_string['input.value'], "
+    "substringUTF8(if(attrs_string['input.value'] != '', attrs_string['input.value'], "
     "input), 1, %(raw)s)"
 )
 
@@ -908,7 +908,7 @@ def _facet_sql(row_type: str, state=None) -> str:
     While the trajectory store is readable the excerpt source is a content
     ref (``trajectory_refs``) in the same aggregate, so it names the span the
     dev read would; ``read_facets`` turns it into the first ``_RAW_INPUT_CHARS``
-    bytes of that span's full input. A value taken from the ``input.value``
+    characters of that span's full input. A value taken from the ``input.value``
     attribute is marked inline: it is never compacted.
 
     ``state`` is the read state the caller hydrates under (``read_facets``
@@ -941,7 +941,7 @@ def _hydrate_excerpt_sources(
     rows: list[dict], state=None, *, project_id: str | None = None
 ) -> None:
     """Replace each row's excerpt-source ref with the first
-    ``_RAW_INPUT_CHARS`` bytes of the span's full input, in place (one
+    ``_RAW_INPUT_CHARS`` characters of the span's full input, in place (one
     batched items read).
 
     A side whose content is gone (an unreadable envelope, the kill switch,
@@ -959,7 +959,7 @@ def _hydrate_excerpt_sources(
         trajectory_read_state,
     )
     from tracer.services.clickhouse.v2.trajectory_refs import (
-        UNIT_BYTES,
+        UNIT_CHARS,
         analytics_items_query,
         hydrate_ref_prefixes,
         is_content_ref,
@@ -979,7 +979,7 @@ def _hydrate_excerpt_sources(
             [row["raw"] for row in refs],
             column="input",
             limit=_RAW_INPUT_CHARS,
-            unit=UNIT_BYTES,
+            unit=UNIT_CHARS,
             query_fn=analytics_items_query(V2AnalyticsQueryService()),
             state=state,
             surface="instant_eval_excerpt",

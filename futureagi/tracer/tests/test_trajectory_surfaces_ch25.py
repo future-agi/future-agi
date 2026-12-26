@@ -1389,7 +1389,7 @@ _FACET_IDS = {
 
 
 @pytest.mark.parametrize("row_type", ["traces", "sessions", "spans"])
-@pytest.mark.parametrize("cut", ["whole", "mid_code_point", "short"])
+@pytest.mark.parametrize("cut", ["whole", "ends_on_non_ascii", "short"])
 def test_instant_eval_row_excerpt_items_v1_equals_inline(
     ch, monkeypatch, cut, row_type
 ):
@@ -1398,8 +1398,8 @@ def test_instant_eval_row_excerpt_items_v1_equals_inline(
 
     limit = {
         "whole": 6000,
-        # Inside the two bytes of "é" in CONV3.
-        "mid_code_point": len(CONV3[0][: CONV3[0].index("é")].encode("utf-8")) + 1,
+        # Ends on the "é" of CONV3; a byte cut would split it.
+        "ends_on_non_ascii": CONV3[0].index("é") + 1,
         "short": 20,
     }[cut]
     monkeypatch.setattr(instant_eval_rows, "_RAW_INPUT_CHARS", limit)
@@ -1429,8 +1429,9 @@ def test_instant_eval_row_excerpt_items_v1_equals_inline(
     assert seen[COMPACT], "the facet read returned no rows"
     if row_type == "traces":
         raw_t3 = seen[COMPACT][T3][0]
-        if cut == "mid_code_point":
-            assert isinstance(raw_t3, bytes) or "é" not in str(raw_t3)
+        if cut == "ends_on_non_ascii":
+            assert isinstance(raw_t3, str) and raw_t3.endswith("é")
+            assert "\ufffd" not in raw_t3
         if cut == "whole":
             assert raw_t3 == CONV3[0]
 
