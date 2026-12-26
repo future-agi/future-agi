@@ -26,6 +26,7 @@ from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.query_builders import why_events as sql
 from tracer.services.why import events, explain, explanations, gate, lanes
 from tracer.services.why.collectors import eval as eval_lane
+from tracer.views.why_actions import pin_eval_version
 
 # The window starts at H0, a whole hour a day ago, so versions made during the
 # test fall inside it.
@@ -713,6 +714,81 @@ def test_a_hash_change_that_follows_a_new_version_is_that_version(
     assert [point["share"] for point in event["ramp"]] == [0.5, 1.0]
     assert event["diff"]["old_version_id"] == str(v3.id)
     assert (event["diff"]["old_hash"], event["diff"]["new_hash"]) == ("aaa", "bbb")
+
+
+def pin_before(config, pinned):
+    """Pins ``config`` a day before the window, so before any version made in it."""
+    CustomEvalConfig.no_workspace_objects.filter(id=config.id).update(
+        pinned_version=pinned, updated_at=H0 - timedelta(days=1)
+    )
+
+
+@pytest.mark.django_db
+def test_a_config_pinned_before_a_new_default_has_no_event_for_it(
+    observe_project, tone, explainer_on
+):
+    config, used, v3 = tone
+    pin_before(config, version(used, 2, at=H0 - timedelta(days=4)))
+    other = config_for(observe_project, used, name="Other")
+    version(used, 4, at=H1 + 10 * MINUTE, is_default=True)
+    found = eval_lane.collect(observe_project, *window(), reads())[1]
+    assert [(e["label"], e["diff"]["config_id"]) for e in found] == [
+        ("Other v4", str(other.id))
+    ]
+
+
+@pytest.mark.django_db
+def test_a_pin_set_before_the_new_default_turns_its_hash_change_into_settings(
+    observe_project, tone, explainer_on
+):
+    config, used, v3 = tone
+    pin_before(config, v3)
+    version(used, 4, at=H1 + 10 * MINUTE, is_default=True)
+    rows = [
+        hrow(H0, config, "aaa", 10),
+        hrow(H1, config, "aaa", 5),
+        hrow(H1, config, "bbb", 5, first_at=H1 + 20 * MINUTE),
+        hrow(H2, config, "bbb", 10),
+    ]
+    found = eval_lane.collect(observe_project, *window(), reads(rows))[1]
+    assert len(found) == 1
+    event = found[0]
+    assert event["label"] == "Tone settings"
+    assert [point["share"] for point in event["ramp"]] == [0.5, 1.0]
+    assert event["diff"]["new_version_id"] is None
+
+
+@pytest.mark.django_db
+def test_a_revert_after_the_new_default_keeps_its_event(
+    observe_project, tone, explainer_on
+):
+    config, used, v3 = tone
+    v4 = version(used, 4, at=H1 + 10 * MINUTE, is_default=True)
+    rows = [
+        hrow(H0, config, "aaa", 10),
+        hrow(H1, config, "aaa", 5),
+        hrow(H1, config, "bbb", 5, first_at=H1 + 20 * MINUTE),
+        hrow(H2, config, "bbb", 10),
+    ]
+    assert pin_eval_version(config, v3)
+    found = eval_lane.collect(observe_project, *window(), reads(rows))[1]
+    assert len(found) == 1
+    event = found[0]
+    assert event["label"] == "Tone v4"
+    assert event["diff"]["new_version_id"] == str(v4.id)
+    assert [point["share"] for point in event["ramp"]] == [0.5, 1.0]
+    assert (event["diff"]["old_hash"], event["diff"]["new_hash"]) == ("aaa", "bbb")
+
+
+@pytest.mark.django_db
+def test_a_stale_pin_still_reads_the_new_default(observe_project, tone, explainer_on):
+    config, used, v3 = tone
+    v2 = version(used, 2, at=H0 - timedelta(days=4))
+    pin_before(config, v2)
+    EvalTemplateVersion.objects.filter(id=v2.id).update(deleted=True)
+    version(used, 4, at=H1 + 10 * MINUTE, is_default=True)
+    found = eval_lane.collect(observe_project, *window(), reads())[1]
+    assert [e["label"] for e in found] == ["Tone v4"]
 
 
 @pytest.mark.django_db
