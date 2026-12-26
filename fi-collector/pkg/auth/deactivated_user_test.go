@@ -16,7 +16,7 @@ func (f routingFixture) user(org *string, isActive bool) string {
 
 func (f routingFixture) membership(userID, org string, isActive, deleted bool) {
 	f.exec(`INSERT INTO accounts_organization_membership VALUES ($1, $2, $3, $4, $5, $6, now())`,
-		uuid.NewString(), userID, org, "member", isActive, deleted)
+		uuid.NewString(), userID, org, "Owner", isActive, deleted)
 }
 
 func (f routingFixture) userKey(keyType, org string, workspace *string, userID *string) (apiKey, secretKey string) {
@@ -135,7 +135,8 @@ func TestValidateKeyStrictFailClosedParity(t *testing.T) {
 	// 4. User key whose active user has no membership row in the key org and
 	// whose own organization is another org -> refused. (A user whose own
 	// organization is the key org and who has no membership row there at all
-	// is a legacy account; owner_member_active accepts that key.)
+	// is a legacy account: owner_member_active accepts it, and only its
+	// unbound key is accepted; see pgresolver_workspace_grant_test.go.)
 	org := uuid.NewString()
 	ws := f.workspace(org, true, true, false)
 	otherOrg := uuid.NewString()

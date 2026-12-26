@@ -608,6 +608,34 @@ const systemKeyFounderQuery = `
 		ORDER BY u.created_at, u.id
 		LIMIT 1`
 
+// ownerWorkspaceWriteQuery mirrors Django's _key_workspace_permissions
+// (accounts/authentication.py) for $1 user, $2 org, $3 workspace: true when
+// the org membership reads as Admin or Owner (level_or_legacy in
+// accounts/models/organization_membership.py), or when an active grant on the
+// workspace is writable. Levels come from tfc/constants/levels.py and the
+// writable roles from RolePermissions.WRITE_ACCESS_ROLES in
+// tfc/constants/roles.py; keep them in step.
+const ownerWorkspaceWriteQuery = `
+		SELECT EXISTS (
+		  SELECT 1 FROM accounts_organization_membership m
+		  WHERE m.user_id = $1 AND m.organization_id = $2
+		    AND m.is_active = true AND m.deleted = false
+		    AND (
+		      CASE WHEN m.level IS NULL THEN m.role IN ('Owner', 'Admin')
+		           WHEN m.level = 8 AND m.role = 'workspace_admin' THEN false
+		           ELSE m.level IN (8, 15) END
+		      OR EXISTS (
+		        SELECT 1 FROM accounts_workspacemembership g
+		        WHERE g.user_id = $1 AND g.workspace_id = $3
+		          AND g.is_active = true AND g.deleted = false
+		          AND (g.organization_membership_id = m.id OR g.organization_membership_id IS NULL)
+		          AND CASE WHEN g.level = 1 THEN false
+		                   WHEN g.level IN (3, 8) THEN true
+		                   ELSE g.role IN ('Owner', 'Admin', 'Member', 'workspace_admin', 'workspace_member') END
+		      )
+		    )
+		)`
+
 func (r *PGResolver) shouldQueryScope(nowUnixNano int64) bool {
 	if r.columns != nil {
 		return r.columns.scopeState() != columnsMissing
@@ -827,6 +855,20 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 			return nil, fmt.Errorf("validate key workspace: %w", err)
 		}
 	}
+	// A personal key bound to a workspace writes only while its owner may
+	// write there. System keys act as the org founder (checked above); unbound
+	// keys use the org default workspace and are not checked here.
+	if bound && keyType != keyTypeSystem && userID != nil && *userID != "" {
+		ok, gErr := r.ownerCanWriteWorkspace(ctx, pool, orgID, *userID, effectiveWorkspace)
+		if gErr != nil {
+			// %v, not %w: an undefined-column error from this query must not
+			// reach the key-column fallback in ValidateKey.
+			return nil, fmt.Errorf("validate key workspace grant: %v", gErr)
+		}
+		if !ok {
+			return nil, nil
+		}
+	}
 	res := &ResolveResult{
 		OrgID: orgID, WorkspaceID: effectiveWorkspace,
 		KeyType: keyType, ExpiresAt: expiresAt, Projects: make(map[string]string),
@@ -871,6 +913,16 @@ func (r *PGResolver) systemKeyFounderActive(ctx context.Context, pool *pgxpool.P
 		return false, err
 	}
 	return isActive && hasActiveMembership, nil
+}
+
+// ownerCanWriteWorkspace reports whether userID may write to workspaceID of
+// orgID (see ownerWorkspaceWriteQuery). It reads the same pool as the key.
+func (r *PGResolver) ownerCanWriteWorkspace(ctx context.Context, pool *pgxpool.Pool, orgID, userID, workspaceID string) (bool, error) {
+	var ok bool
+	if err := pool.QueryRow(ctx, ownerWorkspaceWriteQuery, userID, orgID, workspaceID).Scan(&ok); err != nil {
+		return false, err
+	}
+	return ok, nil
 }
 
 // projectPIIRedactionExpr reads a tracer_project row's PII redaction setting,
