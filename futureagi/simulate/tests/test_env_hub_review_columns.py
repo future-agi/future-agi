@@ -1,4 +1,4 @@
-"""Tests for EnvHubVersion review columns and migration 0220_env_hub_review."""
+"""Tests for EnvHubVersion review columns and migration 0221_env_hub_review."""
 
 from __future__ import annotations
 
@@ -319,11 +319,11 @@ def test_reviewed_by_sets_null_when_reviewer_user_deleted(public_entry, organiza
 def test_review_migration_single_leaf_dependency_and_no_data_operations():
     loader = MigrationLoader(None, ignore_no_migrations=True)
     assert loader.graph.leaf_nodes("simulate") == [
-        ("simulate", "0220_env_hub_review")
+        ("simulate", "0221_env_hub_review")
     ]
 
-    migration = loader.disk_migrations[("simulate", "0220_env_hub_review")]
-    assert ("simulate", "0219_env_hub_evidence") in migration.dependencies
+    migration = loader.disk_migrations[("simulate", "0221_env_hub_review")]
+    assert ("simulate", "0220_env_hub_evidence") in migration.dependencies
     assert not any(
         isinstance(operation, (migrations.RunPython, migrations.RunSQL))
         for operation in migration.operations

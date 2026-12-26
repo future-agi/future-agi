@@ -9,7 +9,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0053_blockedemaildomain"),
         ("omega_hub", "0002_repair_pre_squash_schema"),
-        ("simulate", "0217_certification_campaigns"),
+        ("simulate", "0218_agentversion_activated_at"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
