@@ -25,8 +25,9 @@ import {
 } from "./scoreText";
 
 // Every score of the project, a row each: what people said, how the answers
-// spread, what changed, who gave it. A row opens its score. From md up it is
-// a table in columns; on a phone each row stacks.
+// spread, what changed, who gave it. A row opens its score, so to a screen
+// reader this is a list of links and each says its row. From md up the rows
+// stand in columns; on a phone each stacks.
 
 const COLUMNS = {
   md: "minmax(130px, 1.1fr) minmax(170px, 1.3fr) 120px 128px 64px minmax(110px, 1fr) 76px",
@@ -53,7 +54,6 @@ function HeadCell({ children, right }) {
   return (
     <Typography
       variant="caption"
-      role="columnheader"
       sx={{ color: "text.tertiary", textAlign: right ? "right" : "left" }}
     >
       {children}
@@ -93,11 +93,19 @@ function ScoreRow({ row, href, comparison, now }) {
   const change = changeCell(row, comparison);
   const givers = giversText(row);
   const isText = row.kind === "text";
+  const { figure, rest, quote } = headline(row);
+  const last = agoText(row.last_at, now);
   return (
     <Box
       component={RouterLink}
       to={href}
-      role="row"
+      aria-label={[
+        `${row.label.name}: ${isText ? quote || "written answers" : `${figure} ${rest}`}`,
+        plural(row.n, "score"),
+        change.text,
+        `given by ${givers.join(", ")}`,
+        `last ${last}`,
+      ].join(". ")}
       data-testid="score-row"
       sx={{
         ...ROW_SX,
@@ -105,14 +113,11 @@ function ScoreRow({ row, href, comparison, now }) {
         py: { xs: 1.25, md: 0.5 },
         color: "inherit",
         textDecoration: "none",
-        borderTop: "1px solid",
-        borderColor: "border.subtle",
         "&:hover": { bgcolor: "action.hover" },
         ...FOCUS_SX,
       }}
     >
       <Box
-        role="cell"
         sx={{
           display: "flex",
           alignItems: "center",
@@ -129,7 +134,6 @@ function ScoreRow({ row, href, comparison, now }) {
         </OverflowTooltip>
       </Box>
       <Box
-        role="cell"
         sx={{
           minWidth: 0,
           gridColumn: { xs: "1 / 3", md: isText ? "2 / 4" : "auto" },
@@ -140,7 +144,6 @@ function ScoreRow({ row, href, comparison, now }) {
       </Box>
       {!isText && (
         <Box
-          role="cell"
           sx={{
             gridColumn: { xs: "1 / 3", md: "auto" },
             gridRow: { xs: 3, md: "auto" },
@@ -151,7 +154,6 @@ function ScoreRow({ row, href, comparison, now }) {
         </Box>
       )}
       <Box
-        role="cell"
         sx={{
           gridColumn: { xs: 1, md: "auto" },
           gridRow: { xs: 4, md: "auto" },
@@ -167,7 +169,6 @@ function ScoreRow({ row, href, comparison, now }) {
         </CustomTooltip>
       </Box>
       <Typography
-        role="cell"
         sx={{
           ...text12,
           textAlign: "right",
@@ -184,7 +185,7 @@ function ScoreRow({ row, href, comparison, now }) {
           {row.n === 1 ? " score" : " scores"}
         </Box>
       </Typography>
-      <Box role="cell" sx={{ minWidth: 0, ...HIDE_ON_PHONE }}>
+      <Box sx={{ minWidth: 0, ...HIDE_ON_PHONE }}>
         <CustomTooltip
           show
           describeChild
@@ -205,7 +206,6 @@ function ScoreRow({ row, href, comparison, now }) {
         </CustomTooltip>
       </Box>
       <Typography
-        role="cell"
         noWrap
         sx={{
           ...text12,
@@ -215,7 +215,7 @@ function ScoreRow({ row, href, comparison, now }) {
           gridRow: { xs: 4, md: "auto" },
         }}
       >
-        {agoText(row.last_at, now)}
+        {last}
       </Typography>
     </Box>
   );
@@ -268,19 +268,15 @@ export default function ScoresOverview({ overview, scoreHref, now }) {
         </Typography>
       )}
       <Box
-        role="table"
-        aria-label="Scores of this project"
         sx={{
           border: "1px solid",
           borderColor: "divider",
           borderRadius: `${dsRadius.lg}px`,
           overflow: "hidden",
           bgcolor: "background.paper",
-          "& > [role=row]:first-of-type": { borderTop: 0 },
         }}
       >
         <Box
-          role="row"
           sx={{
             ...ROW_SX,
             display: { xs: "none", md: "grid" },
@@ -305,21 +301,37 @@ export default function ScoresOverview({ overview, scoreHref, now }) {
           <HeadCell>Given by</HeadCell>
           <HeadCell>Last</HeadCell>
         </Box>
-        {overview.scores.map((row) => (
-          <ScoreRow
-            key={row.label.id}
-            row={row}
-            href={scoreHref(row.label.id)}
-            comparison={comparison}
-            now={now}
-          />
-        ))}
+        <Box
+          component="ul"
+          aria-label="Scores of this project"
+          sx={{
+            m: 0,
+            p: 0,
+            listStyle: "none",
+            "& > li + li": {
+              borderTop: "1px solid",
+              borderColor: "border.subtle",
+            },
+          }}
+        >
+          {overview.scores.map((row) => (
+            <li key={row.label.id}>
+              <ScoreRow
+                row={row}
+                href={scoreHref(row.label.id)}
+                comparison={comparison}
+                now={now}
+              />
+            </li>
+          ))}
+        </Box>
       </Box>
       {overview.unscored.length > 0 && (
         <Typography
           sx={{ ...text12, color: "text.tertiary", mt: 1.5, maxWidth: "90ch" }}
         >
-          Nobody gave these in this range:{" "}
+          Nobody gave these{" "}
+          {overview.counted_from ? "since then" : "in this range"}:{" "}
           {overview.unscored.map((label, index) => (
             <React.Fragment key={label.id}>
               {index > 0 && ", "}

@@ -74,7 +74,13 @@ describe("all scores", () => {
     expect(
       screen.getByText(/9 traces, 2 spans and 1 session, given by 2 people/),
     ).toBeInTheDocument();
-    const [, thumbs, text] = screen.getAllByRole("row", { hidden: true });
+    const [thumbs, text] = within(
+      screen.getByRole("list", { name: "Scores of this project" }),
+    ).getAllByRole("link");
+    // Each link says its whole row.
+    expect(thumbs).toHaveAccessibleName(
+      "Helpful: 76% thumbs up. 1,208 scores. 8 points up. given by 5 people, end users. last 15 d ago",
+    );
     expect(thumbs).toHaveAttribute("href", "/scores?score=t");
     expect(thumbs).toHaveTextContent("76% thumbs up");
     expect(thumbs).toHaveTextContent("8 points up");
@@ -99,14 +105,16 @@ describe("all scores", () => {
         counted_from: "2026-11-14T09:12:00Z",
         before_counted: false,
         labels_truncated: true,
+        unscored: [label("s")],
       }),
     );
+    expect(screen.getByText(/Nobody gave these since then/)).toBeVisible();
     expect(screen.getByRole("note")).toHaveTextContent(
       /more scores than one page counts/,
     );
     expect(screen.getByText("not compared")).toBeInTheDocument();
     expect(screen.getByText(/more scores than are listed/)).toHaveTextContent(
-      /the first 1 by name/,
+      /the first 2 by name/,
     );
   });
 });
