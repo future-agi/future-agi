@@ -187,9 +187,9 @@ func TestStoppedStreamIsChargedItsFinalCost(t *testing.T) {
 }
 
 // sendSettlementTwice sends the next settlement twice and keeps the second answer, as
-// go-redis does when the first one is lost.
-func (l *lateCosts) sendSettlementTwice() {
-	l.ledger = creditsplugin.NewOrgLedger(&twiceLedger{Ledger: l.ledger.Ledger()})
+// go-redis does when the first one is lost. With an err, it sends it once and answers err.
+func (l *lateCosts) sendSettlementTwice(err error) {
+	l.ledger = creditsplugin.NewOrgLedger(&twiceLedger{Ledger: l.ledger.Ledger(), err: err})
 	l.credits.SetOrgLedger(l.ledger, true)
 }
 
@@ -210,11 +210,15 @@ func (s *takenOver) End(ctx context.Context, c *finalcost.Claim) error {
 type twiceLedger struct {
 	billing.Ledger
 	sent atomic.Bool
+	err  error
 }
 
 func (t *twiceLedger) Settle(ctx context.Context, org, hold string, rec billing.Settlement) (billing.SettleResult, error) {
 	res, err := t.Ledger.Settle(ctx, org, hold, rec)
 	if err == nil && t.sent.CompareAndSwap(false, true) {
+		if t.err != nil {
+			return billing.SettleResult{}, t.err
+		}
 		return t.Ledger.Settle(ctx, org, hold, rec)
 	}
 	return res, err
@@ -226,7 +230,7 @@ func TestLateSettlementSentTwiceCountsOnTheKeyBudget(t *testing.T) {
 		g, spent, keyBudget := newKeyBudgetGatewayWith(t, "1.00")
 		l := waitForCosts(t, g, ledger, keyBudget)
 		g.ledger.SetMicros("org-m", auth.USDToMicros(5))
-		l.sendSettlementTwice()
+		l.sendSettlementTwice(nil)
 		l.told["gen-1"] = 0.002
 		stopStream(g, surface, limitModel, 32_000, "gen-1", "gen-1")
 		for range 5 {

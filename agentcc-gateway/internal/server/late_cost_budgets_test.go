@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -27,9 +28,16 @@ func TestStoppedStreamCountsOnEveryBudget(t *testing.T) {
 	for _, surface := range managedSurfaces {
 		for name, tc := range map[string]struct {
 			told  float64
-			twice bool // the settlement is sent twice
-			taken bool // another gateway settles the call again
-		}{"its cost": {0.002, false, false}, "no cost": {0, false, false}, "its cost, sent twice": {0.002, true, false}, "its cost, taken over": {0.002, false, true}} {
+			twice bool  // the settlement is sent twice
+			late  error // the ledger settles it and answers this
+			taken bool  // another gateway settles the call again
+		}{
+			"its cost":                    {told: 0.002},
+			"no cost":                     {},
+			"its cost, sent twice":        {told: 0.002, twice: true},
+			"its cost, answered too late": {told: 0.002, twice: true, late: billing.ErrUnavailable},
+			"its cost, taken over":        {told: 0.002, taken: true},
+		} {
 			t.Run(surface+" "+name, func(t *testing.T) {
 				prefix := fmt.Sprintf("test:latebudget:%d:", time.Now().UnixNano())
 				client := r7AgentRedis(t, prefix)
@@ -53,7 +61,7 @@ func TestStoppedStreamCountsOnEveryBudget(t *testing.T) {
 				g.ledger.SetMicros("org-m", auth.USDToMicros(5))
 				l.told["gen-1"] = tc.told
 				if tc.twice {
-					l.sendSettlementTwice()
+					l.sendSettlementTwice(tc.late)
 				}
 				store := &takenOver{Store: l.store}
 				if tc.taken {

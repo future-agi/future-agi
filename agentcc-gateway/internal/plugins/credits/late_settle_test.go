@@ -178,7 +178,8 @@ func TestLateCallIsSettledOnce(t *testing.T) {
 		"the decision is not saved":       {func(l *lateLab, _ *brokenLedger) { l.store.Fail = once("update", down) }, false, lateFinal, []int64{lateFinal}},
 		"the answer to it is lost":        {func(l *lateLab, _ *brokenLedger) { l.store.Lose = once("update", down) }, false, lateFinal, []int64{lateFinal}},
 		"the settlement fails":            {func(_ *lateLab, b *brokenLedger) { b.fail = down }, false, lateFinal, []int64{lateFinal}},
-		"the settlement's answer is lost": {func(_ *lateLab, b *brokenLedger) { b.lose = down }, false, lateFinal, nil},
+		"the settlement's answer is lost": {func(_ *lateLab, b *brokenLedger) { b.lose = down }, false, lateFinal, []int64{lateFinal}},
+		"the settlement fails twice":      {func(_ *lateLab, b *brokenLedger) { b.fail, b.more = down, 1 }, false, lateFinal, []int64{lateFinal}},
 		"the call is not removed":         {func(l *lateLab, _ *brokenLedger) { l.store.Fail = once("end", down) }, false, lateFinal, []int64{lateFinal}},
 		"no cost": {func(l *lateLab, _ *brokenLedger) { l.cost = func() (int64, error) { return 0, inclusive.ErrNoCost } },
 			false, lateFallback, []int64{lateFallback}},
@@ -227,10 +228,19 @@ func TestLateCallIsSettledOnce(t *testing.T) {
 	}
 }
 
-// Redis runs the settlement, the connection breaks before the answer, and go-redis sends
-// the settlement again: credits charge the call once and its budgets count it once.
+// Redis runs the settlement, but the gateway does not get the answer: the connection
+// breaks and go-redis sends the settlement again, or the answer takes longer than the
+// gateway waits. Credits charge the call once and its budgets count it once.
 func TestLateSettlementSentTwiceIsCountedOnce(t *testing.T) {
-	for name, noCost := range map[string]bool{"at the final cost": false, "a void": true} {
+	for name, tc := range map[string]struct {
+		noCost bool
+		fault  fault
+	}{
+		"at the final cost":           {false, breakConnection},
+		"a void":                      {true, breakConnection},
+		"at the final cost, too late": {false, loseAnswer},
+		"a void, too late":            {true, loseAnswer},
+	} {
 		t.Run(name, func(t *testing.T) {
 			proxy, _, _ := newLossyRedis(t)
 			g := newManagedGateway(t, 0)
@@ -238,13 +248,13 @@ func TestLateSettlementSentTwiceIsCountedOnce(t *testing.T) {
 			g.ledger.SetMicros(testOrg, 1_000_000)
 			g.plugin.SetOrgLedger(g.ledger, true)
 			l, want := newLateLabOn(t, g), int64(lateFinal)
-			if noCost {
+			if tc.noCost {
 				want = 0
 				l.cost = func() (int64, error) { return 0, inclusive.ErrNoCost }
 				l.costsNothing()
 			}
 			l.end()
-			proxy.set(func(cmd string) bool { return strings.Contains(cmd, "\r\nlate") }, breakConnection, 1)
+			proxy.set(func(cmd string) bool { return strings.Contains(cmd, "\r\nlate") }, tc.fault, 1)
 			l.work(t)
 			if proxy.picked() != 1 {
 				t.Fatalf("%d settlements were sent again, want 1", proxy.picked())

@@ -177,6 +177,11 @@ func (p *Plugin) settleLate(ctx context.Context, rec finalcost.Record) error {
 		settle = p.orgLedger.Void
 	}
 	res, err := settle(ctx, rec.OrgID, rec.HoldID, s)
+	if err != nil {
+		// Redis may have settled it and answered too late. Only this attempt knows its
+		// LateID, so only it can still learn that and count the call on the budgets.
+		res, err = settle(ctx, rec.OrgID, rec.HoldID, s)
+	}
 	if err != nil || !res.Applied && !res.Late {
 		return err
 	}
