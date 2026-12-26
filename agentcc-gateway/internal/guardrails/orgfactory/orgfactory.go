@@ -23,6 +23,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/external"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/futureagi"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/hallucination"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/indirect"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/injection"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/language"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/leakage"
@@ -74,6 +75,13 @@ func build(name string, cfg map[string]interface{}, dialer *egress.Dialer) guard
 		return hallucination.New(cfg)
 	case "data-leakage-prevention":
 		return leakage.New(cfg)
+	case "indirect-prompt-injection":
+		// A custom check an org saved under this name (webhook, expression,
+		// provider) keeps its own implementation: it falls through to the
+		// config-typed builders below instead of being replaced.
+		if !isConfigTyped(cfg) {
+			return indirect.New(cfg)
+		}
 	}
 	if futureagi.IsFutureAGIConfig(cfg) {
 		return futureagi.New(name, cfg, dialer)
@@ -94,4 +102,12 @@ func build(name string, cfg map[string]interface{}, dialer *egress.Dialer) guard
 		return external.New(name, cfg, dialer)
 	}
 	return nil
+}
+
+// isConfigTyped reports whether cfg selects one of the config-typed
+// guardrails build makes under any check name.
+func isConfigTyped(cfg map[string]interface{}) bool {
+	return futureagi.IsFutureAGIConfig(cfg) || webhook.IsWebhookConfig(cfg) ||
+		expression.IsExpressionConfig(cfg) || toolperm.IsToolPermConfig(cfg) ||
+		mcpsec.IsMCPSecConfig(cfg) || external.IsExternalProviderConfig(cfg)
 }

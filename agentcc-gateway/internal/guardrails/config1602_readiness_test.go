@@ -32,7 +32,7 @@ func (g *config1602Check) ValidateSelectedThreshold(threshold float64) error {
 }
 
 func TestConfig1602SelectedValidationDispatch(t *testing.T) {
-	for _, name := range []string{"prompt-injection", "content-moderation", "keyword-blocklist", "pii-detection", "secret-detection", "language-detection", "topic-restriction", "input-validation", "deployed-custom"} {
+	for _, name := range []string{"prompt-injection", "indirect-prompt-injection", "content-moderation", "keyword-blocklist", "pii-detection", "secret-detection", "language-detection", "topic-restriction", "input-validation", "deployed-custom"} {
 		for _, stage := range []Stage{StagePre, StagePost} {
 			t.Run(fmt.Sprintf("%s/%v", name, stage), func(t *testing.T) {
 				g := &config1602Check{runtimeAdmissionCheck: runtimeAdmissionCheck{name: name, stage: stage}, configErr: errors.New("private-config-sentinel")}
