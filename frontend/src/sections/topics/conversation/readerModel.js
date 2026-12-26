@@ -26,6 +26,7 @@ import {
   titleOf,
   wantedOf,
 } from "./readerWords";
+import { hereName } from "./verdictWords";
 
 // What the transcript endpoint sends, as the reader shows it: the turns with
 // their messages, each quote of the reading tied to the message whose words
@@ -333,9 +334,10 @@ export function readConversation(data, { labels } = {}) {
 /** The number a turn is called by. */
 export const noOf = (model, n) => model.turns[n - 1].no;
 
-/** What a turn is called: "Turn 5 of 12, 02:12, broke here". */
-export const turnName = (model, x) =>
-  `Turn ${x.no} of ${model.of}${x.at ? `, ${clock(x.at)}` : ""}${x.n === model.brokeAt ? ", broke here" : ""}`;
+/** What a turn is called: "Turn 5 of 12, 02:12, broke here". `verdict` is
+ * what people say of the reading (readVerdict). */
+export const turnName = (model, x, verdict) =>
+  `Turn ${x.no} of ${model.of}${x.at ? `, ${clock(x.at)}` : ""}${hereName(model, x.n, verdict)}`;
 
 /** The quotes taken from these messages. */
 export const quotesOf = (model, msgs) =>
@@ -354,9 +356,12 @@ export function withQuotes(model, msgs) {
 }
 
 /** What a quote is, for its accessible name. */
-export function aboutQuote(model, v) {
+export function aboutQuote(model, v, verdict) {
   if (!v.msg) return "not found in the text";
-  return `${WHO[v.msg.role]}, turn ${noOf(model, v.msg.x)}${v.red ? ", where it broke" : ""}`;
+  const broke = verdict?.quiet
+    ? "where the reading says it broke"
+    : "where it broke";
+  return `${WHO[v.msg.role]}, turn ${noOf(model, v.msg.x)}${v.red ? `, ${broke}` : ""}`;
 }
 
 /** The marks a message carries: `[{q, n, red}]`; what the user repeats of
@@ -541,11 +546,12 @@ export function turnsAt(model, reading) {
 
 /**
  * Which turns a list has room for, in order; a negative number stands for a
- * gap and names the first turn it leaves out. First, last, the broken one
- * and the quoted ones always stay, then the one being read and the
- * neighbours of the broken one as far as there is room.
+ * gap and names the first turn it leaves out. First, last, the broken one,
+ * the one a person named (`also`) and the quoted ones always stay, then the
+ * one being read and the neighbours of the broken one as far as there is
+ * room.
  */
-export function chooseTurns(model, { cost, gap, room, reading }) {
+export function chooseTurns(model, { cost, gap, room, reading, also = null }) {
   const N = model.turns.length;
   const row = (set) => {
     const sorted = [...set].sort((p, q) => p - q);
@@ -566,6 +572,7 @@ export function chooseTurns(model, { cost, gap, room, reading }) {
     1,
     N,
     model.home,
+    also ?? model.home,
     ...model.ev.filter((v) => v.msg).map((v) => v.msg.x),
   ]);
   const add = (n) => {

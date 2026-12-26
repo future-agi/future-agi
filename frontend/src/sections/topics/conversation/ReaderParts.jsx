@@ -12,6 +12,7 @@ import { hideUntilFound, useReader } from "./readerContext";
 import { stretches } from "./readerMarks";
 import { aboutQuote, noOf } from "./readerModel";
 import { tidy } from "./readerText";
+import { useVerdict } from "./verdictContext";
 
 // The small parts every piece of the reader is made of.
 
@@ -45,6 +46,7 @@ Square.propTypes = { n: PropTypes.string, red: PropTypes.bool };
  * in the words back to the claim. */
 export function Letter({ v, to, red = v.red }) {
   const { model, act } = useReader();
+  const verdict = useVerdict();
   const words = tidy(v.q);
   const button = (
     <Press
@@ -53,7 +55,7 @@ export function Letter({ v, to, red = v.red }) {
       data-to={to}
       aria-label={
         to === "words"
-          ? `Quote ${v.n}, ${aboutQuote(model, v)}: ${words}`
+          ? `Quote ${v.n}, ${aboutQuote(model, v, verdict)}: ${words}`
           : `Quote ${v.n}: back to the reading`
       }
       onClick={(event) => {

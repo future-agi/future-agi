@@ -44,6 +44,7 @@ const h = vi.hoisted(() => ({
   examples: null,
   transcript: vi.fn(),
   walk: vi.fn(),
+  verdicts: vi.fn(),
   why: vi.fn(),
   plan: vi.fn(),
   units: vi.fn(),
@@ -93,6 +94,10 @@ vi.mock("../../api/topicSessionsApi", async (importOriginal) => ({
 vi.mock("../../../conversation/useConversationWalk", async (original) => ({
   ...(await original()),
   default: (...args) => h.walk(...args),
+}));
+// So does what people say of a reading.
+vi.mock("../../../conversation/useVerdicts", () => ({
+  default: (...args) => h.verdicts(...args),
 }));
 // Every change is a POST to the edits endpoint; the messages stay real.
 vi.mock("../../api/editsApi", async (importOriginal) => ({
@@ -467,6 +472,7 @@ const conversation = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   h.walk.mockImplementation(({ id }) => alone(id));
+  h.verdicts.mockReturnValue({ verdict: null, over: (row) => row });
   h.mode = "model";
   h.status = "live";
   h.lenses = undefined;
@@ -2888,6 +2894,50 @@ describe("live topic conversations", () => {
   // What the reader does with a conversation (folding, marks, the turns left
   // out) is tested with it, in topics/conversation; here, what the page
   // hands it.
+  it("says what people found of a reading, by who may change topics", () => {
+    const said = {
+      verdict: "wrong",
+      nothing_broke: true,
+      turn: null,
+      by: { id: "a", name: "Asha" },
+      mine: false,
+      at: "2026-12-26T14:02:00Z",
+    };
+    const data = {
+      unit_id: "u1",
+      outcome: "unresolved",
+      topic: { id: "t1", name: "Refund status", lens: "want" },
+      chips: [],
+      turns: [
+        { index: 0, turn: 1, role: "user", text: "Where is my refund?" },
+        { index: 1, turn: 1, role: "agent", text: "It is done.", broke: true },
+      ],
+      links: { session_url: null, trace_url: null },
+      diagnosis: READING,
+    };
+    h.transcript.mockReturnValue({ data, dataUpdatedAt: 7 });
+    h.verdicts.mockReturnValue({
+      verdict: { list: [said], newest: said, mine: null, can: false },
+      over: (row) => row,
+    });
+    h.canRun = false;
+    mount({ example: "u1" });
+    expect(h.verdicts).toHaveBeenLastCalledWith({
+      projectId: "p1",
+      topicId: "t1",
+      lens: "want",
+      id: "u1",
+      data,
+      at: 7,
+      can: false,
+    });
+    const drawer = screen.getByRole("dialog");
+    expect(drawer).toHaveAccessibleDescription(
+      /AI reading\. Asha ?: wrong, nothing broke\.$/,
+    );
+    expect(within(drawer).queryByRole("button", { name: "Right" })).toBeNull();
+  });
+
   it("opens a conversation with what its reading found, and its attributes", () => {
     h.transcript.mockReturnValue({
       data: {

@@ -12,6 +12,7 @@ import {
 } from "./readerWords";
 import { Press } from "./ReaderParts";
 import { WALK_PAGE } from "./useConversationWalk";
+import { rowWords, tally } from "./verdictWords";
 
 // The conversations of the topic. Beside two columns the list takes the
 // place of the claim, so the words that broke stay in sight, and the arrow
@@ -50,7 +51,11 @@ export const ConversationRow = React.forwardRef(function ConversationRow(
       <span className="t">
         {row ? nameOf(diagnosis, { ask: row.ask, id, one }) : "…"}
       </span>
-      <span className="o">{[outcome, day].filter(Boolean).join(", ")}</span>
+      <span className="o">
+        {[rowWords(diagnosis?.verdict, diagnosis?.broke_turn), outcome, day]
+          .filter(Boolean)
+          .join(", ")}
+      </span>
       {diagnosis?.failure_present && (
         <span className="y" dir="auto">
           {sentenceOf(diagnosis, one)}
@@ -142,6 +147,7 @@ export default function ReaderList({
     row?.scrollIntoView?.({ block: "nearest" });
   }, [line, from, to]);
 
+  const checks = tally(walk.checked, total);
   const seen = ids.filter((id) => opened.has(id)).length;
   const next =
     ids.find((id, k) => k > here && !opened.has(id)) ??
@@ -175,7 +181,10 @@ export default function ReaderList({
       onKeyDown={onKeyDown}
     >
       <div className="lh">
-        <p>{`${grouped(seen)} of ${grouped(total)} opened`}</p>
+        <div>
+          <p>{`${grouped(seen)} of ${grouped(total)} opened`}</p>
+          {checks && <p>{checks}</p>}
+        </div>
         {next && (
           <Press className="text" onClick={() => onPick(next)}>
             Next not opened

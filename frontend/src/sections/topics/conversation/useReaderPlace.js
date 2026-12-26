@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { noOf, turnName } from "./readerModel";
 import { tidy } from "./readerText";
 import { inWords } from "./readerWords";
+import { useVerdict } from "./verdictContext";
 
 // Where the reader stands in the words: opening on the break, going to a
 // turn or a quote, which turn is being read, and keeping the words still
@@ -95,6 +96,7 @@ export default function useReaderPlace({
   startAt,
   say,
 }) {
+  const verdict = useVerdict();
   const [reading, setReading] = useState(
     () => kept.reading || startAt || model.home || 1,
   );
@@ -344,7 +346,7 @@ export default function useReaderPlace({
       const reply = turn.querySelector(".here") ?? turn.querySelector(".reply");
       arrive(wait.at === "reply" && reply ? reply : turn, wait.n, wait);
       const x = model.turns[wait.n - 1];
-      say(turnName(model, x));
+      say(turnName(model, x, verdict));
       const goal = wait.focus ? find(wait.focus) : turn;
       if (goal) goal.focus({ preventScroll: true });
       else pending.current = { kind: "focus", focus: wait.focus };
