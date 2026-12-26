@@ -64,6 +64,7 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _validate_attribute_key,
     compile_span_attribute_row_predicate,
 )
+from tracer.services.clickhouse.query_builders.ttft import TTFT_FILTER_EXPRESSION
 from tracer.services.clickhouse.trace_project_scope import (
     latest_live_project_traces_sql,
 )
@@ -205,6 +206,9 @@ _AGENT_TALK_PERCENTAGE_ROOT_EXPR = (
     ]
 )
 
+# Derived numeric metrics that use NULL, not the empty string, for "no value".
+_NULL_ABSENT_METRICS = frozenset({"agent_talk_percentage", "time_to_first_token"})
+
 SYSTEM_METRICS: dict[str, tuple[str, str]] = {
     "project": ("spans", "project_id"),
     "latency": ("spans", "latency_ms"),
@@ -222,10 +226,8 @@ SYSTEM_METRICS: dict[str, tuple[str, str]] = {
         f"if(isFinite({_AGENT_TALK_PERCENTAGE_ROOT_EXPR}), "
         f"{_AGENT_TALK_PERCENTAGE_ROOT_EXPR}, null)",
     ),
-    "time_to_first_token": (
-        "spans",
-        "span_attr_num['gen_ai.server.time_to_first_token']",
-    ),
+    # NULL when the span carries no TTFT; seconds-unit spans read in ms.
+    "time_to_first_token": ("spans", TTFT_FILTER_EXPRESSION),
     "cost": ("spans", "cost"),
     "session_count": (
         "spans",
@@ -2096,9 +2098,9 @@ class DashboardQueryBuilder:
         )
         if metric_name == "latency":
             where_clauses.append("(parent_span_id IS NULL OR parent_span_id = '')")
-        elif metric_name == "agent_talk_percentage":
-            # count() ignores its operand: restrict this metric's population
-            # to finite canonical conversation-root values, including zero.
+        elif metric_name in _NULL_ABSENT_METRICS:
+            # count() ignores its operand: restrict the population to spans
+            # that carry a value, including zero.
             where_clauses.append(f"isNotNull({col_expr})")
 
         spans_flat = self._spans_source(
@@ -3375,6 +3377,15 @@ class DashboardQueryBuilder:
                     )
                     continue
 
+                if (
+                    filter_type == "system_metric"
+                    and filter_name.lower() in _NULL_ABSENT_METRICS
+                    and operation in ("is_set", "is_not_set")
+                ):
+                    null_test = "IS NOT NULL" if operation == "is_set" else "IS NULL"
+                    span_predicates.append(f"{expression} {null_test}")
+                    continue
+
                 if operation in (
                     "is_set",
                     "is_not_set",
@@ -4640,9 +4651,9 @@ class DashboardQueryBuilder:
                     logger.warning("Skipping unknown filter metric: %s", f_name)
                     continue
 
-                # This derived numeric value represents absence with NULL,
+                # These derived numeric values represent absence with NULL,
                 # not the empty string used by legacy system dimensions.
-                if f_name == "agent_talk_percentage" and op in ("is_set", "is_not_set"):
+                if f_name in _NULL_ABSENT_METRICS and op in ("is_set", "is_not_set"):
                     null_test = "IS NOT NULL" if op == "is_set" else "IS NULL"
                     clauses.append(f"{col} {null_test}")
                     continue
