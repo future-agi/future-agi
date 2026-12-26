@@ -74,17 +74,20 @@ export async function fetchNewestTraceId(projectId, now = Date.now()) {
   return response?.data?.result?.table?.[0]?.trace_id ?? null;
 }
 
-/** GET /tracer/score-analytics/written/ → the written answers or comments of
- * one score, a page at a time: `data.pages` of { total, written }. */
+/** GET /tracer/score-analytics/written/ → one page of the written answers or
+ * comments of a score, from `offset` on: { total, written }. */
+export const fetchScoreWritten = (projectId, params, offset) =>
+  axios
+    .get(endpoints.project.scoreWritten(), {
+      params: { project_id: projectId, ...params, offset },
+    })
+    .then((res) => res?.data?.result ?? { total: 0, written: [] });
+
+/** All of them, a page at a time: `data.pages`. */
 export function useScoreWritten(projectId, params, options = {}) {
   return useInfiniteQuery({
     queryKey: scoreAnalyticsKeys.written(projectId, params),
-    queryFn: ({ pageParam }) =>
-      axios
-        .get(endpoints.project.scoreWritten(), {
-          params: { project_id: projectId, ...params, offset: pageParam },
-        })
-        .then((res) => res?.data?.result ?? { total: 0, written: [] }),
+    queryFn: ({ pageParam }) => fetchScoreWritten(projectId, params, pageParam),
     initialPageParam: 0,
     getNextPageParam: (page, pages) => {
       const read = pages.reduce((sum, one) => sum + one.written.length, 0);

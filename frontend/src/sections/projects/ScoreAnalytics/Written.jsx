@@ -4,7 +4,10 @@ import { Box, Typography } from "@mui/material";
 import { format, isSameYear } from "date-fns";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { useDebounce } from "src/hooks/use-debounce";
-import { useScoreWritten } from "src/api/project/score-analytics";
+import {
+  fetchScoreWritten,
+  useScoreWritten,
+} from "src/api/project/score-analytics";
 import { ItemTitle } from "./Agreement";
 import { itemHref } from "./scoreLinks";
 import { ItemLink, OPENS_SX } from "./scoreParts";
@@ -45,19 +48,18 @@ export default function Written({ projectId, report, given }) {
   const [all, toggle] = useShown("written");
   const [search, setSearch] = useState("");
   const wanted = useDebounce(search.trim(), 300);
-  const query = useScoreWritten(
-    projectId,
-    {
-      label_id: label.id,
-      start_date: window.start,
-      end_date: window.end,
-      ...(given.source && { score_source: given.source }),
-      ...(given.person && { annotator_id: given.person.id }),
-      ...(wanted && { search: wanted }),
-      limit: PAGE,
-    },
-    { enabled: Boolean(total) && (all || Boolean(wanted)) },
-  );
+  const asked = {
+    label_id: label.id,
+    start_date: window.start,
+    end_date: window.end,
+    ...(given.source && { score_source: given.source }),
+    ...(given.person && { annotator_id: given.person.id }),
+    ...(wanted && { search: wanted }),
+    limit: PAGE,
+  };
+  const query = useScoreWritten(projectId, asked, {
+    enabled: Boolean(total) && (all || Boolean(wanted)),
+  });
   const pages = query.data?.pages;
   // The page before another search is no answer to this one.
   const isRead = Boolean(pages) && !query.isPlaceholderData;
@@ -86,10 +88,21 @@ export default function Written({ projectId, report, given }) {
       : `${total.toLocaleString()}`;
   const answerOf = (entry) =>
     isText ? "" : answerName(label.type, entry, scale).toLowerCase();
-  const entries = shown.map((entry) => ({
-    ...entry,
-    who: [writerOf(entry), answerOf(entry)].filter(Boolean).join(", "),
-  }));
+  const toOpen = (list) =>
+    list.map((entry) => ({
+      ...entry,
+      key: keyOf(entry),
+      who: [writerOf(entry), answerOf(entry)].filter(Boolean).join(", "),
+    }));
+  const entries = toOpen(shown);
+  // An opened one steps on through all there are, not only the listed.
+  const more = {
+    total: wanted ? matches ?? entries.length : total,
+    read: (offset) =>
+      fetchScoreWritten(projectId, asked, offset).then((page) =>
+        toOpen(page.written),
+      ),
+  };
   return (
     <Part
       title={isText ? "Answers" : "Comments"}
@@ -134,12 +147,13 @@ export default function Written({ projectId, report, given }) {
         {entries.map((entry, index) => (
           <Box
             component="li"
-            key={keyOf(entry)}
+            key={entry.key}
             sx={{ borderTop: "1px solid", borderColor: "border.subtle" }}
           >
             <ItemLink
               entries={entries}
               index={index}
+              more={more}
               href={itemHref(projectId, entry.item, details.items_from)}
               data-testid="score-written"
               sx={{
