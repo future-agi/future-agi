@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from model_hub.models.choices import AnnotationTypeChoices
+from tracer.serializers.score_analytics import ScoreAnalyticsQuerySerializer
 from tracer.services import score_analytics
 
 
@@ -80,3 +81,51 @@ def test_score_analytics_buckets_trend_in_request_window_timezone():
     assert [point["date"] for point in report["trend"]] == ["2026-11-01"]
     assert report["trend"][0]["n"] == 1
     assert report["trend"][0]["mean"] == 4.5
+
+
+def test_query_serializer_preserves_aware_offset_for_trend_bucketing():
+    serializer = ScoreAnalyticsQuerySerializer(
+        data={
+            "project_id": str(uuid.uuid4()),
+            "start_date": "2026-11-01T00:00:00.000+05:30",
+            "end_date": "2026-11-03T00:00:00.000+05:30",
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+    start = serializer.validated_data["start_date"]
+    end = serializer.validated_data["end_date"]
+    assert start.utcoffset() == timedelta(hours=5, minutes=30)
+    assert end.utcoffset() == timedelta(hours=5, minutes=30)
+
+    label = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Quality",
+        type=AnnotationTypeChoices.NUMERIC.value,
+        settings={"min": 0, "max": 5},
+    )
+    # 2026-11-01 20:00 UTC is 2026-11-02 01:30 +05:30
+    rows = [
+        (
+            {"value": 3.0},
+            datetime(2026, 11, 1, 20, 0, tzinfo=UTC),
+            uuid.uuid4(),
+            None,
+            "trace",
+        )
+    ]
+    with (
+        patch.object(score_analytics, "project_labels", return_value=([label], False)),
+        patch.object(score_analytics, "project_scores", return_value=[]),
+        patch.object(score_analytics, "_label_rows", return_value=rows),
+    ):
+        report = score_analytics.score_analytics(
+            project=SimpleNamespace(id=uuid.uuid4()),
+            organization=SimpleNamespace(id=uuid.uuid4()),
+            start=start,
+            end=end,
+            label=label,
+        )
+
+    assert [point["date"] for point in report["trend"]] == ["2026-11-02"]
+    assert report["trend"][0]["n"] == 1
+    assert report["trend"][0]["mean"] == 3.0
