@@ -184091,7 +184091,8 @@
                 "error_rate_pct",
                 "avg_latency_ms",
                 "unique_users",
-                "unique_api_keys"
+                "unique_api_keys",
+                "active_accounts"
             ],
             "type": "object",
             "properties": {
@@ -184130,6 +184131,10 @@
                 "unique_api_keys": {
                     "title": "Unique api keys",
                     "type": "integer"
+                },
+                "active_accounts": {
+                    "title": "Active accounts",
+                    "type": "integer"
                 }
             }
         },
@@ -184141,8 +184146,11 @@
                 "scope",
                 "requests",
                 "tokens",
+                "cached_tokens",
                 "cost_usd",
+                "error_count",
                 "error_rate_pct",
+                "last_used_at",
                 "top_model"
             ],
             "type": "object",
@@ -184172,13 +184180,27 @@
                     "title": "Tokens",
                     "type": "integer"
                 },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer"
+                },
                 "cost_usd": {
                     "title": "Cost usd",
                     "type": "number"
                 },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
                 "error_rate_pct": {
                     "title": "Error rate pct",
                     "type": "number"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "top_model": {
                     "title": "Top model",
@@ -184193,8 +184215,11 @@
                 "name",
                 "requests",
                 "tokens",
+                "cached_tokens",
                 "cost_usd",
+                "error_count",
                 "error_rate_pct",
+                "last_used_at",
                 "account_count"
             ],
             "type": "object",
@@ -184220,13 +184245,27 @@
                     "title": "Tokens",
                     "type": "integer"
                 },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer"
+                },
                 "cost_usd": {
                     "title": "Cost usd",
                     "type": "number"
                 },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
                 "error_rate_pct": {
                     "title": "Error rate pct",
                     "type": "number"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "account_count": {
                     "title": "Account count",
@@ -184241,8 +184280,11 @@
                 "key_prefix",
                 "requests",
                 "tokens",
+                "cached_tokens",
                 "cost_usd",
+                "error_count",
                 "error_rate_pct",
+                "last_used_at",
                 "account_count"
             ],
             "type": "object",
@@ -184268,13 +184310,27 @@
                     "title": "Tokens",
                     "type": "integer"
                 },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer"
+                },
                 "cost_usd": {
                     "title": "Cost usd",
                     "type": "number"
                 },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
                 "error_rate_pct": {
                     "title": "Error rate pct",
                     "type": "number"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "account_count": {
                     "title": "Account count",
