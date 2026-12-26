@@ -233,6 +233,10 @@ func TestStoppedStreamWithAFee(t *testing.T) {
 
 // stopStream sends a stream that its caller stops after the text.
 func stopStream(g *managedTestGateway, surface, model string, limit int64, headerID, chunkID string) {
+	stopStreamWith(g, surface, model, limit, headerID, chunkID, nil)
+}
+
+func stopStreamWith(g *managedTestGateway, surface, model string, limit int64, headerID, chunkID string, headers map[string]string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	up := lateCostUpstream(headerID, chunkID, func(w http.ResponseWriter, r *http.Request, model string) {
@@ -246,5 +250,8 @@ func stopStream(g *managedTestGateway, surface, model string, limit int64, heade
 	req.Header.Set("Authorization", "Bearer "+managedOrgKey)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("anthropic-version", "2023-06-01")
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
 	g.srv.httpServer.Handler.ServeHTTP(httptest.NewRecorder(), req)
 }

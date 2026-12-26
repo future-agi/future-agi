@@ -10,8 +10,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	ks "github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
+	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	keyscopeplugin "github.com/futureagi/agentcc-gateway/internal/plugins/keyscope"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/spendguard"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 )
 
@@ -22,6 +25,7 @@ func TestLateCostsAreWired(t *testing.T) {
 	keys := auth.NewKeyStore(cfg.Auth)
 	d := &wiringDeps{cfg: cfg, registry: &providers.Registry{}, plugins: []pipeline.Plugin{
 		creditsplugin.New(true, keys), keyscopeplugin.New(keys, ks.NewSpend(nil)),
+		budgetplugin.New(nil, nil, false, nil), agentbudget.New(agentbudget.Deps{}), spendguard.New(nil, nil),
 	}}
 	late := lateCosts(d)
 	s := cfg.Managed.StoppedStreams
@@ -33,8 +37,8 @@ func TestLateCostsAreWired(t *testing.T) {
 	for _, b := range late.Bookers {
 		names = append(names, b.Name())
 	}
-	if !slices.Equal(names, []string{"keyscope"}) {
-		t.Errorf("counted by %v, want keyscope", names)
+	if !slices.Equal(names, []string{"keyscope", "budget", "agentbudget", "spendguard"}) {
+		t.Errorf("counted by %v", names)
 	}
 	if _, err := late.Cost(context.Background(), finalcost.Record{Provider: "none"}); err == nil {
 		t.Error("a provider that is not configured told a cost")

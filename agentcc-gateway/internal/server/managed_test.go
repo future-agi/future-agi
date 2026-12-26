@@ -42,7 +42,7 @@ const upstreamCost = 0.007
 type recordingUpstream struct {
 	*httptest.Server
 	// costs, when set, answers the lookups of what a call cost.
-	costs atomic.Pointer[http.HandlerFunc]
+	costs         atomic.Pointer[http.HandlerFunc]
 	mu            sync.Mutex
 	models        []string
 	auths         []string
