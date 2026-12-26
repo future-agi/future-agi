@@ -117,7 +117,8 @@ Door.propTypes = {
 const ARROW = "solar:alt-arrow-right-linear";
 
 /** Everything folded looks the same: an arrow that points at what is inside,
- * then its name. */
+ * then its name. Copied with the words around it, it leaves not its name but
+ * a sign that something is missing there. */
 export const Fold = React.forwardRef(function Fold(
   { open = false, className = "more", children, ...props },
   ref,
@@ -126,6 +127,11 @@ export const Fold = React.forwardRef(function Fold(
     <Press ref={ref} className={className} aria-expanded={open} {...props}>
       <Iconify icon={ARROW} width={12} className="iconify arrow" />
       {children}
+      {!open && (
+        <span className="skips" aria-hidden="true">
+          {"[…]\n"}
+        </span>
+      )}
     </Press>
   );
 });

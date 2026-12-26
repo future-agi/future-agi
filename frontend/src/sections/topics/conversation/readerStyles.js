@@ -110,6 +110,21 @@ const frame = {
     clipPath: "inset(50%)",
     whiteSpace: "nowrap",
   },
+  // What one copies is what was said: not the letters, the numbers of the
+  // turns, the buttons and the heads of the reader. Where words are folded a
+  // sign says so.
+  "& .fn, & .no, & .foot, & .allrow, & .more, & .folded, & .md-codehead": {
+    userSelect: "none",
+  },
+  "& .skips": {
+    position: "absolute",
+    width: "1px",
+    height: "1px",
+    overflow: "hidden",
+    clipPath: "inset(50%)",
+    whiteSpace: "pre",
+    userSelect: "text",
+  },
 };
 
 const controls = {

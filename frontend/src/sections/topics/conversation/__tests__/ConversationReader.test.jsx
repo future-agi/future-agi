@@ -67,6 +67,9 @@ function mount(data, props = {}) {
 }
 
 const words = () => screen.getByRole("region", { name: /^The / });
+// What a button says, without the sign a copy of the words around it takes.
+const SKIPPED = "[…]\n";
+const says = (button) => button.textContent.replace(SKIPPED, "");
 const key = (name, target = document.body) =>
   fireEvent.keyDown(target, { key: name });
 
@@ -278,7 +281,7 @@ describe("a conversation that broke", () => {
     const rows = () =>
       within(tools)
         .getAllByRole("button")
-        .map((one) => one.textContent.replace(/^Tool: /, ""));
+        .map((one) => says(one).replace(/^Tool: /, ""));
     expect(rows()).toEqual([
       "6 more calls, 2 failed",
       "orders.lookupid 6Failed: not found",
@@ -403,7 +406,7 @@ describe("folding", () => {
     const reply = words().querySelector(".reply");
     const buttons = within(reply)
       .getAllByRole("button", { expanded: false })
-      .map((one) => one.textContent);
+      .map(says);
     expect(buttons[0]).toMatch(/^Items 1 to \d+$/);
     // The last item always shows: "59." alone proves it fell short.
     expect(reply.querySelector("ol > li:last-child")).not.toHaveAttribute(
@@ -447,7 +450,7 @@ describe("folding", () => {
     const folded = () =>
       within(words().querySelector(".reply"))
         .queryAllByRole("button", { expanded: false })
-        .map((one) => one.textContent);
+        .map(says);
     // What stands right before them stays.
     expect(folded()).toEqual(["Items 1 to 4"]);
     expect(screen.getByText("These are the mistakes:")).toBeVisible();
@@ -489,10 +492,12 @@ describe("folding", () => {
     const block = words().querySelector(".md-code");
     expect(block).toHaveTextContent("Python");
     const folds = within(block).getAllByRole("button", { expanded: false });
-    expect(folds.map((one) => one.textContent)).toEqual([
-      "Lines 4 to 143",
-      "Lines 157 to 200",
-    ]);
+    expect(folds.map(says)).toEqual(["Lines 4 to 143", "Lines 157 to 200"]);
+    // Copied across, the lines that are missing leave a sign, which nobody
+    // hears.
+    const sign = folds[0].querySelector(".skips");
+    expect(sign).toHaveTextContent("[…]");
+    expect(folds[0]).toHaveAccessibleName("Lines 4 to 143");
     expect(block.querySelector('[data-n="150"]')).toHaveTextContent(
       "value_150 = 149",
     );
