@@ -717,6 +717,7 @@ func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.
 			"request was answered internally but the response could not be formatted")
 		return
 	}
+	rc.Response.JoinAnswerParts() // a cached one can be a chat client's
 	out, err := translator.ResponseFromCanonical(rc.Response)
 	if err != nil {
 		h.setAgentccErrorHeaders(w, rc)
@@ -1134,6 +1135,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	}
 	if canonicalResp == nil {
 		canonicalResp = rc.Response
+		canonicalResp.JoinAnswerParts() // a cached one can be a chat client's
 	}
 	if canonicalResp == nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
@@ -1387,6 +1389,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		markStreamCallEnd(rc, upstreamEnded || translatorEnded || (stopRead && isServerShutdown(ctx)), ctx, opened.ctx, clientWriteFailed, streamFailure)
 		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, streamCutShouldBillHold(ctx, upstreamEnded || streamFailure.StreamEnded(), clientWriteFailed))
 		applyStreamFailureEvidence(rc, streamAttemptID, terminalEvidence)
+		markUnfinishedStream(ctx, rc, streamAttemptID, upstreamEnded, clientWriteFailed)
 		// After the usage: the tee has finished writing the capture.
 		giveChecksTheStreamedAnswer(rc, capture)
 		held.beforeChecks(rc, capture.complete())

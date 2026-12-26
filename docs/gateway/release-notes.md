@@ -132,6 +132,21 @@ Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
 **Who notices:** companies that make keys through the API with a limit. **What to do:**
 check the numbers that your program sends: they count now for each new key.
 
+### One agent run is found at once in a large request log
+
+- Opening one agent run read every request of the organization, and stopping one read
+  those of seven days. With millions of requests that took minutes. The request log has
+  two indexes for it now: one for the agent run, one for the budget scope.
+- The update builds them while the gateway goes on storing requests. A row without a run
+  and without a scope is in neither. Building took 15 and 10 seconds for five million rows
+  with a run, on a test machine; a slow disk takes longer. An update that is interrupted
+  meanwhile can be started again.
+
+Proof: `test_one_run_is_found_by_its_index`,
+`test_a_run_or_a_scope_is_found_by_both_indexes`.
+
+**Who notices:** companies with very many gateway requests. **What to do:** nothing.
+
 ### Gateway logs can be deleted by the days you enter
 
 - "Request log retention (days)" in the gateway settings could be saved before, but up to
@@ -165,7 +180,6 @@ Proof: `test_an_old_value_deletes_nothing_until_it_is_saved_again`,
 to start, tick "When I save, start deleting logs older than … days" beside the number and
 save, or send `privacy.retention.request_log_days` once more through `update-config`. To
 keep all logs, do nothing or clear the field.
-
 
 ### The key self-check says what the key's budget has spent
 
@@ -243,6 +257,24 @@ Proof: `test_no_call_turns_daily_caps_on`,
 
 **Who notices:** programs that switch daily caps on by API. **What to do:** limit
 spend with a budget for the organization, a team, a user or a key.
+
+### On Future AGI Cloud, the log storage mode `observe_100` cannot be turned on by API
+
+- `privacy.gateway_log_storage_mode: "observe_100"` is refused with HTTP `400` by
+  `update-config` and `org-configs`, unless the organization runs with it already. The
+  mode stores the same as `raw_050`, and Billing's "Data retention" does not offer it
+  either.
+- Where the mode is in use, nothing changes: it stays, and other settings can be saved
+  beside it.
+- An older version of the settings that has this mode is restored as a new version with
+  `raw_050`.
+- Self-hosted installs can still choose it.
+
+Proof: `test_no_call_turns_the_mode_on`, `test_who_runs_with_the_mode_keeps_it`,
+`test_an_older_version_is_restored_with_raw_logs`,
+`test_a_self_hosted_install_can_still_choose_it`.
+
+**Who notices:** programs that set this mode by API. **What to do:** send `raw_050`.
 
 ### An event from a connected app waits while its receiver is away
 
@@ -446,6 +478,20 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
   stay or go. A `base_url` of another host, or with a path of its own on this
   one, keeps its prefix.
 
+### The tool pages say what is wrong and what is missing
+
+- "Test connection" of an MCP server answered some failures with a code only, such as
+  "The server did not connect: egress_refused." Each of the gateway's codes has a
+  sentence now that says what to do, for example that the server wants a token.
+- With SIEM export switched off, the SIEM export drawer said that it could not be loaded.
+  It says now that export is off, and where the switch is.
+- With export switched on, the General page and the drawer say that deliveries leave when
+  the operator runs `agentcc_siem_deliver`. This has not changed; the pages did not say it.
+
+Proof: `catalog.test.js`, `SiemExportDrawer.test.jsx`, `GeneralTab.siem.test.jsx`.
+
+**Who notices:** Owners and Admins on the pages of tool servers. **What to do:** nothing.
+
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for
@@ -527,6 +573,39 @@ Proof: `TestLogFlusher_HoldsNoBodyAboveTheLimit`,
 
 **Who notices:** operators who switched `include_bodies` on, by the memory of a
 gateway with large calls. **What to do:** nothing.
+
+### A stopped stream on credits is charged what the provider reports for it
+
+- A caller can stop a streamed call, and a stream can break. The provider can then
+  report the cost only after the end. For a call on credits the gateway asks for
+  that cost and charges the call once. The first lookup is 2 seconds after the end
+  and the last planned one after 10 minutes, with the default settings.
+- Until the cost is known, the credits that the call holds stay held. The budgets of
+  the organization and the run hold the call too. A key's budget counts a stopped
+  stream when its cost is known.
+- The request log has the call at once, marked as waiting for its cost. The cost and
+  the estimated tokens follow in the same row. The call counts as one request.
+- An error answer that goes out before the cost is known gives no amount. It has
+  `x-agentcc-charge-known: false`.
+- When the provider reports no cost, the charge is an estimate. For a call that the
+  caller stopped, it can include output that was generated and not sent. It is never
+  above the credit that was held for the call.
+- A call to a provider without such a lookup, and a call on an own key, do not wait.
+- `managed.stopped_streams` in `config.yaml` sets the times and how many calls can
+  wait. An empty `cost_lookups` turns the lookups off. The lookups need Redis.
+
+**Who notices:** organizations on credits whose callers stop streams. They have nothing to do.
+With a small balance, the next call can be refused until the cost is known.
+Operators update the backend before the gateway. The gateway's own metrics, alerts and
+traces show such a call without a cost. After a rollback, credits held for
+stopped streams are free again after 20 minutes at most with the default settings. A
+customer with a very small balance can see a few refusals until then.
+
+Proof: `TestStoppedStreamIsChargedItsFinalCost`, `TestStreamWithoutAFinalCost`,
+`TestStoppedStreamNeverCostsMoreThanItsHold`,
+`TestBrokenStreamThatWaitsGivesNoAmount`,
+`TestStoppedStreamCountsOnEveryBudget`, `TestLateCostIsLogged`,
+`TestUnfinishedStreamOnTheCallersOwnKey`, `TestStoppedStreamsLoadFromYAML`.
 
 ### A webhook says when the cost of a request is not known
 
@@ -1563,6 +1642,25 @@ that were saved with the provider in another letter case and never ran; delete t
 that you do not want.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
+
+### Answers with reasoning from Mistral arrive whole
+
+- **Text was lost.** Mistral writes the content of an answer with reasoning as a list of
+  parts. In a stream every piece in that form was thrown away, also the one with the
+  first words of the answer, and a finish reason or token counts in it. In an answer that
+  is not streamed a Gemini client got no text at all, and `/v1/completions` the list as
+  JSON.
+- All of the text now arrives. A stream of chat completions also has the reasoning, in
+  `reasoning_content`. An answer of chat completions that is not streamed stays as Mistral
+  wrote it.
+- `reasoning_content` in the history goes back to Mistral in its own form, as its page
+  asks for. It is left out when `reasoning_effort` is `none` and for a model that is known
+  not to reason. Mistral has no field of that name.
+- A part of a kind that the gateway does not read, such as a picture, is left out with a
+  line in the log. The text beside it stays; in a stream it was lost, too.
+
+**Who notices:** clients of Mistral models that use `reasoning_effort`, and of Mistral
+Large 4 and the `zai-glm` models there, which always reason. **What to do:** nothing.
 
 ### A tool that Anthropic runs itself is no function of the client
 

@@ -83,10 +83,15 @@ function countServers(ids, configured, health) {
   const count = (tone) => tones.filter((other) => other === tone).length;
   if (!count("pending"))
     return { value: `${count("healthy")} of ${on.length}`, hint: "healthy" };
-  const broken = count("error");
   return {
     value: on.length,
-    hint: broken ? `configured, ${broken} unhealthy` : "configured",
+    hint: [
+      "configured",
+      count("healthy") && `${count("healthy")} healthy`,
+      count("error") && `${count("error")} unhealthy`,
+    ]
+      .filter(Boolean)
+      .join(", "),
   };
 }
 
@@ -186,6 +191,11 @@ export default function OverviewTab({ gatewayId }) {
   const serverIds = Object.keys(configured).sort();
   const health = useMemo(() => serversById(status), [status]);
   const serverCount = countServers(serverIds, configured, health);
+  // The total adds up what the servers' own lines show.
+  const lineCounts = serverIds
+    .map((id) => serverToolCount(health.get(id), toolCounts, id))
+    .filter(Boolean);
+  const toolTotal = lineCounts.reduce((sum, count) => sum + count, 0);
   const virtualSlugs = virtualServers
     ? Object.keys(mcp.virtual_servers || {}).sort()
     : [];
@@ -280,11 +290,13 @@ export default function OverviewTab({ gatewayId }) {
             }),
             kpi({
               label: "Tools",
-              value: toolsUnknown ? COUNT_UNKNOWN : tools.length,
-              hint: toolsUnknown
-                ? "Refresh needed"
-                : `from ${plural(toolCounts?.size, "server")}`,
-              loading: statusLoading || toolsLoading,
+              value:
+                toolsUnknown || configUnavailable ? COUNT_UNKNOWN : toolTotal,
+              hint:
+                toolsUnknown || configUnavailable
+                  ? "Refresh needed"
+                  : `from ${plural(lineCounts.length, "server")}`,
+              loading: configLoading || statusLoading || toolsLoading,
             }),
             virtualServers &&
               kpi({
