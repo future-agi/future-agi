@@ -48,6 +48,7 @@ _SPELLED = frozenset(
 )
 # The keys under these are names of tools and steps, not of settings.
 _KEYED = frozenset({"overrides", "per_tool", "step_profiles"})
+_CAPITAL = re.compile("[A-Z]")
 
 
 class RuleWouldGo(Exception):
@@ -457,7 +458,7 @@ def _one_spelling(value: Any, *, keyed: bool = False) -> Any:
     for key, item in value.items():
         name = key
         if not keyed and isinstance(key, str):
-            snake = re.sub("[A-Z]", lambda sign: f"_{sign[0].lower()}", key)
+            snake = _CAPITAL.sub(lambda sign: f"_{sign[0].lower()}", key)
             name = snake if snake in _SPELLED else key
         if name != key and name in value:
             continue
