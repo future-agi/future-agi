@@ -21,7 +21,7 @@ func (p *Plugin) finish(rc *models.RequestContext, st *runState) {
 		return
 	}
 	cost := callCost(rc)
-	if st.strict == nil && cost == 0 && !isManaged(rc) && served(rc) && st.estPriced && st.estMicros > 0 {
+	if st.strict == nil && cost == 0 && !isManaged(rc) && served(rc) && !orgCustomPriced(rc) && st.estPriced && st.estMicros > 0 {
 		// A BYOK call whose upstream cost is unknown counts at its catalog
 		// worst case, marked estimated.
 		cost = st.estMicros
@@ -159,4 +159,29 @@ func anySent(attempts []models.Attempt) bool {
 // served reports whether an upstream answered the call.
 func served(rc *models.RequestContext) bool {
 	return len(rc.Errors) == 0 && !rc.Flags.ShortCircuited && !rc.Flags.CacheHit
+}
+
+// orgCustomPriced reports whether the call's cost was explicitly priced by the
+// organization's own custom price so a $0 cost is treated as known free rather
+// than unknown.
+func orgCustomPriced(rc *models.RequestContext) bool {
+	if rc.Billing.CostSource == models.CostSourceOrgCustom {
+		return true
+	}
+	attempts := rc.AttemptsSnapshot()
+	if !anySent(attempts) {
+		return false
+	}
+	seenBillable := false
+	for i := range attempts {
+		a := &attempts[i]
+		if !a.Billable {
+			continue
+		}
+		seenBillable = true
+		if a.CostSource != models.CostSourceOrgCustom {
+			return false
+		}
+	}
+	return seenBillable
 }
