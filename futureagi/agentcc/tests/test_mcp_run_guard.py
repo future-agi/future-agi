@@ -11,6 +11,7 @@ from accounts.models import Organization, User
 from accounts.models.audit_log import AuditLog
 from accounts.models.organization_membership import OrganizationMembership
 from agentcc.models import AgentccRequestLog, AgentccToolCall
+from agentcc.services.gateway_client import GatewayClientError
 from agentcc.views.mcp_run_guard import (
     MCPRunGuardView,
     MCPRunResumeView,
@@ -291,3 +292,28 @@ def test_the_scope_of_a_tool_call_decides_before_the_request_logs():
     )
     assert response.status_code == 200
     assert client.stop_run.call_args.args == (str(org.pk), "tools-scope")
+
+
+@pytest.mark.parametrize(
+    "error, status, code",
+    [
+        ("run_guard_unavailable", 503, "run_guard_unavailable"),
+        ("internal_error", 502, "gateway_unreachable"),
+    ],
+)
+def test_a_gateway_without_a_store_for_stops_says_so(error, status, code):
+    org, admin = _make_org_and_user("rg-no-redis")
+    _log_model_call(org, "req-no-redis")
+    client = MagicMock()
+    refusal = GatewayClientError("refused", status_code=503, error_code=error)
+    client.get_run_guard.side_effect = client.stop_run.side_effect = refusal
+    for view, method in ((MCPRunGuardView, "get"), (MCPRunStopView, "post")):
+        request = getattr(APIRequestFactory(), method)("/", format="json")
+        request.organization = org
+        force_authenticate(request, user=admin)
+        with patch(
+            "agentcc.views.mcp_run_guard.get_gateway_client", return_value=client
+        ):
+            response = view.as_view()(request, run_id="run-models")
+        assert (response.status_code, response.data["code"]) == (status, code)
+    assert not AuditLog.objects.filter(organization=org).exists()

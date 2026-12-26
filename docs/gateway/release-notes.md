@@ -17,10 +17,13 @@ no test is not listed here as a feature.
   days. A request stands there a few seconds after it ended.
 - The run's own page (AI Gateway > Runs) has Stop run and Resume run, for an Owner or
   Admin, up to seven days after its last request.
+- A gateway without Redis, or whose Redis is away, cannot stop a run. The page and the
+  API say so (503 `run_guard_unavailable`). Before, they said that the gateway could
+  not be reached.
 
 Proof: `test_a_run_that_has_called_only_models_is_stopped_and_resumed`,
-`test_a_model_call_makes_a_run_only_for_its_organization_and_period`, and the flow
-GW-E2E-083.
+`test_a_model_call_makes_a_run_only_for_its_organization_and_period`,
+`test_a_gateway_without_a_store_for_stops_says_so`, and the flow GW-E2E-083.
 
 **Who notices:** Owners and Admins who stop a run. **What to do:** nothing.
 

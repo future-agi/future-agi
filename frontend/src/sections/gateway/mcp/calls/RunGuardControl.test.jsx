@@ -105,6 +105,15 @@ describe("RunGuardControl state", () => {
     );
   });
 
+  it("says plainly that a gateway without Redis cannot stop a run", async () => {
+    const message = "This gateway cannot stop or resume a run right now.";
+    routeGuard(httpError(503, { code: "run_guard_unavailable", message }));
+    renderMcp(<RunGuardControl runId={RUN} />);
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("says when the gateway does not answer the read", async () => {
     routeGuard(httpError(502, {}));
     renderMcp(<RunGuardControl runId={RUN} />);

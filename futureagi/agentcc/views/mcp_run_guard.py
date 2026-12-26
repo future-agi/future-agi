@@ -23,7 +23,7 @@ from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
 )
 from agentcc.services.agent_runs import DEFAULT_PERIOD
-from agentcc.services.gateway_client import get_gateway_client
+from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -31,6 +31,13 @@ logger = structlog.get_logger(__name__)
 
 GATEWAY_UNREACHABLE = "gateway_unreachable"
 GATEWAY_UNREACHABLE_MESSAGE = "The gateway could not be reached for MCP data."
+# The gateway keeps the stops in Redis: without one, or while it is away, it has
+# no run guard.
+RUN_GUARD_UNAVAILABLE = "run_guard_unavailable"
+RUN_GUARD_UNAVAILABLE_MESSAGE = (
+    "This gateway cannot stop or resume a run right now: the Redis that it keeps "
+    "the stops in is not available."
+)
 
 # Same character sets as ValidAgentID and the gateway stop endpoint.
 _RUN_ID_RE = re.compile(r"[A-Za-z0-9._:@/-]{1,128}")
@@ -238,6 +245,13 @@ class _RunGuardView(APIView):
                 command=command,
                 exception_type=type(exc).__name__,
             )
+            if (
+                isinstance(exc, GatewayClientError)
+                and exc.error_code == RUN_GUARD_UNAVAILABLE
+            ):
+                return self._gm.custom_error_response(
+                    503, RUN_GUARD_UNAVAILABLE_MESSAGE, code=RUN_GUARD_UNAVAILABLE
+                )
             return self._gm.custom_error_response(
                 502, GATEWAY_UNREACHABLE_MESSAGE, code=GATEWAY_UNREACHABLE
             )

@@ -43,13 +43,13 @@ test(
         "search for the quiet agent and see only its run",
         `page through the ${TEAM_RUNS} runs of a team while one of them goes on working, and see each run once`,
         "open the busy run by its id and read its summary",
-        "stop the busy run, which has called no tool, on its page, and resume it",
+        "read on the busy run's page, which has called no tool, that this stack's gateway, without Redis, cannot stop it",
       ],
       backendChecks: [
         "every request is stored in PG agentcc_request_log under the org",
         "the runs API lists both runs, newest first, with all of their requests counted",
         "a request that its caller stopped is counted as a request and not as an error",
-        "the run guard says that the run is stopped, and after Resume that it is not",
+        "the run guard finds the run by its model calls and answers 503 run_guard_unavailable, not 404",
       ],
     }),
   },
@@ -212,24 +212,19 @@ test(
       });
     });
 
-    await test.step("UI: a run that has called only models is stopped and resumed", async () => {
-      const guardPath = `/agentcc/mcp/runs/${encodeURIComponent(busy.runId)}/guard/`;
-      const stopped = async () =>
-        (await actor.api.get<{ stopped: boolean }>(guardPath)).stopped;
+    // The gateway of this stack has no Redis, where it keeps the stops. The unit
+    // tests of the page and of the API stop and resume a run.
+    await test.step("UI: the run is found by its model calls, and the page says why it cannot be stopped here", async () => {
       const guard = page.getByRole("region", { name: "Run guard" });
-      await expect(guard.getByText("Running", { exact: true })).toBeVisible({
-        timeout: UI_READY,
-      });
-      await guard.getByRole("button", { name: "Stop run" }).click();
-      await page
-        .getByRole("dialog")
-        .getByRole("button", { name: "Stop run" })
-        .click();
-      await expect(guard.getByText("Stopped", { exact: true })).toBeVisible();
-      expect(await stopped()).toBe(true);
-      await guard.getByRole("button", { name: "Resume run" }).click();
-      await expect(guard.getByText("Running", { exact: true })).toBeVisible();
-      expect(await stopped()).toBe(false);
+      await expect(
+        guard.getByText("This gateway cannot stop or resume a run right now"),
+      ).toBeVisible({ timeout: UI_READY });
+      await expect(guard.getByRole("alert")).toHaveCount(0);
+      const refused = await actor.api.request(
+        "get",
+        `/agentcc/mcp/runs/${encodeURIComponent(busy.runId)}/guard/`,
+      );
+      expect(refused.status).toBe(503);
     });
 
     await req.dispose();

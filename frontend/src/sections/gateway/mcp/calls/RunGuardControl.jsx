@@ -195,6 +195,9 @@ export default function RunGuardControl({ runId }) {
 
   const guard = isGuard(read.data) ? read.data : null;
   const notFound = statusOf(read.error) === 404;
+  // A gateway without Redis has no run guard: that is how it is set up, not a
+  // failure of this page, and Stop and Resume could do nothing.
+  const unavailable = bodyOf(read.error)?.code === "run_guard_unavailable";
   const pending = stop.isPending || resume.isPending;
   const known = Boolean(guard);
   const atLimit = known && hasLimit(guard) && guard.calls >= guard.max_calls;
@@ -262,7 +265,7 @@ export default function RunGuardControl({ runId }) {
           </Typography>
           {state && <GatewayStatusChip tone={state.tone} label={state.label} />}
         </Box>
-        {!notFound && (
+        {!notFound && !unavailable && (
           <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
             <GatewayAdminOnly allowed={canEdit}>
               <DisabledReason reason={resumeReason}>
@@ -312,7 +315,12 @@ export default function RunGuardControl({ runId }) {
           {`Reason: ${guard.stop_reason || "none given"}`}
         </Typography>
       )}
-      {read.isError && (
+      {unavailable && (
+        <Typography typography="s2" color="text.secondary">
+          {apiMessage(read.error)}
+        </Typography>
+      )}
+      {read.isError && !unavailable && (
         <Alert
           severity="error"
           action={
@@ -330,7 +338,7 @@ export default function RunGuardControl({ runId }) {
           {runGuardError(read.error, runId)}
         </Alert>
       )}
-      {!canEdit && !notFound && (
+      {!canEdit && !notFound && !unavailable && (
         <Typography typography="s2" color="text.secondary">
           {RUN_GUARD_ADMIN_ONLY}
         </Typography>
