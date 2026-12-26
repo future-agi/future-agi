@@ -129,11 +129,19 @@ describe("the list behind a number", () => {
     });
   });
 
-  it("survives the reading of the list as it was sent", () => {
+  it.each([
+    ["s", { lower: 2, upper: 2 }],
+    ["a", { lower: 0.3, upper: 0.4, isLast: true }],
+    ["t", { value: "down" }],
+    ["c", { value: "Yes, partly" }],
+    ["w", { value: "Too long" }],
+  ])("survives the reading of the list as it was sent (%s)", (id, bar) => {
+    const answer = barAnswer(label(id).type, bar);
     const { filter } = read(
-      itemsHref("p1", label("s"), traces, { ...RANGE, answer: [] }, NOW),
+      itemsHref("p1", label(id), traces, { ...RANGE, answer }, NOW),
     );
-    const sent = { ...filter };
+    expect(filter.filter_config.filter_value.answer).toEqual(answer);
+    const sent = structuredClone(filter);
     expect(hydrateStoredFilterList([filter])).toEqual([sent]);
   });
 
