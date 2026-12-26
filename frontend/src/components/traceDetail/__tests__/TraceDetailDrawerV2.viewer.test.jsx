@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   addTagsRendered: vi.fn(),
 }));
 
-vi.mock("react-router-dom", async (importOriginal) => ({
+vi.mock("react-router", async (importOriginal) => ({
   ...(await importOriginal()),
   useNavigate: () => mocks.navigate,
 }));
