@@ -1064,6 +1064,117 @@ class TestUserAlertMonitorDetailsAPI:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    def _seed_three_logs(self, monitor):
+        base = timezone.now() - timedelta(hours=3)
+        specs = [
+            ("latency high", "warning", base),
+            ("error spike", "critical", base + timedelta(hours=1)),
+            ("token burst", "critical", base + timedelta(hours=2)),
+        ]
+        logs = []
+        for message, log_type, ts in specs:
+            log = UserAlertMonitorLog.objects.create(
+                alert=monitor,
+                type=log_type,
+                message=message,
+                time_window_start=ts - timedelta(minutes=15),
+                time_window_end=ts,
+            )
+            UserAlertMonitorLog.objects.filter(pk=log.pk).update(created_at=ts)
+            log.refresh_from_db()
+            logs.append(log)
+        return logs
+
+    def test_details_search_text_filters_logs(self, auth_client, user_alert_monitor):
+        logs = self._seed_three_logs(user_alert_monitor)
+        response = auth_client.get(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/details/",
+            {"search_text": "spike", "page_number": 0, "page_size": 10},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["logs"]["metadata"]["total_rows"] == 1
+        assert [row["message"] for row in data["logs"]["results"]] == ["error spike"]
+        assert data["last_triggered_at"] is not None
+        assert data["window_start"] is not None
+        assert data["window_end"] is not None
+        assert len(logs) == 3
+
+    def test_details_sort_created_at_asc(self, auth_client, user_alert_monitor):
+        self._seed_three_logs(user_alert_monitor)
+        response = auth_client.get(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/details/",
+            {"sort_by": "created_at", "sort_direction": "asc"},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert [row["message"] for row in data["logs"]["results"]] == [
+            "latency high",
+            "error spike",
+            "token burst",
+        ]
+
+    def test_details_sort_message_asc_and_desc(self, auth_client, user_alert_monitor):
+        self._seed_three_logs(user_alert_monitor)
+        asc = auth_client.get(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/details/",
+            {"sort_by": "message", "sort_direction": "asc"},
+        )
+        assert asc.status_code == status.HTTP_200_OK
+        assert [row["message"] for row in get_result(asc)["logs"]["results"]] == [
+            "error spike",
+            "latency high",
+            "token burst",
+        ]
+
+        desc = auth_client.get(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/details/",
+            {"sort_by": "message", "sort_direction": "desc"},
+        )
+        assert desc.status_code == status.HTTP_200_OK
+        assert [row["message"] for row in get_result(desc)["logs"]["results"]] == [
+            "token burst",
+            "latency high",
+            "error spike",
+        ]
+
+    def test_details_default_and_unknown_sort_newest_first(
+        self, auth_client, user_alert_monitor
+    ):
+        self._seed_three_logs(user_alert_monitor)
+        for params in ({}, {"sort_by": "deleted", "sort_direction": "asc"}):
+            response = auth_client.get(
+                f"/tracer/user-alerts/{user_alert_monitor.id}/details/",
+                params,
+            )
+            assert response.status_code == status.HTTP_200_OK
+            data = get_result(response)
+            assert data["logs"]["metadata"]["total_rows"] == 3
+            assert [row["message"] for row in data["logs"]["results"]] == [
+                "token burst",
+                "error spike",
+                "latency high",
+            ]
+
+    def test_details_search_combines_with_type_and_pagination(
+        self, auth_client, user_alert_monitor
+    ):
+        self._seed_three_logs(user_alert_monitor)
+        response = auth_client.get(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/details/",
+            {
+                "search_text": "e",
+                "type": ["critical"],
+                "page_number": 0,
+                "page_size": 1,
+            },
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["logs"]["metadata"]["total_rows"] == 2
+        assert data["logs"]["metadata"]["total_pages"] == 2
+        assert len(data["logs"]["results"]) == 1
+
     def test_get_details_pass_fail_eval_keeps_choice_suffix(
         self, auth_client, organization, workspace, observe_project
     ):

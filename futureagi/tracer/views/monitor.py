@@ -88,6 +88,8 @@ from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
 
+_ALERT_LOG_SORT_FIELDS = frozenset({"created_at", "message"})
+
 
 def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
     """Parse pagination params, clamped to sane bounds.
@@ -317,6 +319,20 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
             if log_types:
                 logs_queryset = logs_queryset.filter(type__in=log_types)
+
+            search_text = (request.query_params.get("search_text") or "").strip()
+            if search_text:
+                logs_queryset = logs_queryset.filter(message__icontains=search_text)
+
+            sort_by = request.query_params.get("sort_by")
+            if sort_by in _ALERT_LOG_SORT_FIELDS:
+                prefix = (
+                    "" if request.query_params.get("sort_direction") == "asc" else "-"
+                )
+            else:
+                sort_by = "created_at"
+                prefix = "-"
+            logs_queryset = logs_queryset.order_by(f"{prefix}{sort_by}", "id")
 
             # Get total count before slicing
             total_logs = logs_queryset.count()
