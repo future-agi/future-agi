@@ -99,7 +99,7 @@ class TestRetentionOps:
         )
 
         with patch(
-            "agentcc.services.retention._saved_gateway_retention_days",
+            "agentcc.services.retention.resolve_org_gateway_log_policy_days",
             return_value=None,
         ):
             result = retention.purge_expired_request_records(now=now)
@@ -125,7 +125,7 @@ class TestRetentionOps:
 
         with (
             patch(
-                "agentcc.services.retention._saved_gateway_retention_days",
+                "agentcc.services.retention.resolve_org_gateway_log_policy_days",
                 return_value=None,
             ),
             patch(

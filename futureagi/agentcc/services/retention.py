@@ -9,7 +9,7 @@ only on installs that enforce it; the privacy TTL counts everywhere.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -56,23 +56,18 @@ def extract_privacy_request_log_days(privacy: Any) -> int | None:
 def resolve_org_gateway_log_policy_days(org_id: str) -> int | None:
     """Return the ``gateway_logs`` window this install enforces for the organization, in days.
 
-    ``None`` when there is none, when saved windows are not enforced here, and when
-    the lookup fails. The stored row must not be read instead: on a self-hosted
-    install it can hold days nobody chose, and logs it deletes are gone for good.
+    ``None`` when there is none, and when saved windows are not enforced here. The
+    stored row must not be read instead: on a self-hosted install it can hold days
+    nobody chose, and logs it deletes are gone for good. For the same reason a plan
+    that cannot be read raises.
     """
     try:
         from ee.usage.services.retention_policy import get_effective_retention_days
     except ImportError:
         return None
-    try:
-        return _positive_int(get_effective_retention_days(str(org_id), "gateway_logs"))
-    except Exception:  # noqa: BLE001 - without the window nothing is deleted by it
-        logger.warning(
-            "gateway_log_effective_retention_lookup_failed",
-            org_id=str(org_id),
-            exc_info=True,
-        )
-        return None
+    return _positive_int(
+        get_effective_retention_days(str(org_id), "gateway_logs", strict=True)
+    )
 
 
 def _entitlement_gateway_log_days(org_id: str) -> int | None:
@@ -132,9 +127,15 @@ def request_log_expired(org: Any, started_at: datetime | None) -> bool:
         .only("privacy")
         .first()
     )
-    days = resolve_org_gateway_log_retention_days(
-        str(org.pk), privacy=config.privacy if config else None
-    )
+    try:
+        days = resolve_org_gateway_log_retention_days(
+            str(org.pk), privacy=config.privacy if config else None
+        )
+    except Exception:  # noqa: BLE001 - a log is kept until its days are known
+        logger.warning(
+            "gateway_log_retention_lookup_failed", org_id=str(org.pk), exc_info=True
+        )
+        return False
     return days is not None and started_at < timezone.now() - timedelta(days=days)
 
 
@@ -332,7 +333,9 @@ def purge_expired_request_logs(
     """Delete gateway request logs past each org's effective retention window.
 
     Considers every organization that has either an ``AgentccOrgConfig`` or an
-    active ``OrganizationRetentionPolicy`` for ``gateway_logs``.
+    active ``OrganizationRetentionPolicy`` for ``gateway_logs``. One that fails is
+    left alone, also when its plan cannot be read; the others go on, and
+    ``RetentionPurgeError`` is raised at the end.
     """
     from agentcc.models import AgentccOrgConfig
 
@@ -347,6 +350,7 @@ def purge_expired_request_logs(
     ):
         privacy_by_org[str(cfg.organization_id)] = cfg.privacy
 
+    failed_orgs: set[str] = set()
     policy_org_ids: set[str] = set()
     entitlement_by_org: dict[str, int] = {}
     try:
@@ -362,25 +366,35 @@ def purge_expired_request_logs(
                 deleted=False,
             ).values_list("organization_id", flat=True)
         }
-        entitlement_by_org = plan_entitlement_retention_days_by_org("gateway_logs")
+        entitlement_by_org = plan_entitlement_retention_days_by_org(
+            "gateway_logs", failed=failed_orgs
+        )
     except ImportError:
         pass
 
     org_ids = sorted(set(privacy_by_org) | policy_org_ids | set(entitlement_by_org))
     results: dict[str, dict[str, int]] = {}
     for org_id in org_ids:
-        effective_days = resolve_org_gateway_log_retention_days(
-            org_id,
-            privacy=privacy_by_org.get(org_id),
-            entitlement_days=entitlement_by_org.get(org_id),
-        )
-        if effective_days is None:
+        if org_id in failed_orgs:
             continue
-        cutoff = current_time - timedelta(days=effective_days)
-        deleted = _delete_expired_request_logs_for_org(
-            org_id, cutoff, batch_size=batch_size
-        )
+        try:
+            effective_days = resolve_org_gateway_log_retention_days(
+                org_id,
+                privacy=privacy_by_org.get(org_id),
+                entitlement_days=entitlement_by_org.get(org_id),
+            )
+            if effective_days is None:
+                continue
+            cutoff = current_time - timedelta(days=effective_days)
+            deleted = _delete_expired_request_logs_for_org(
+                org_id, cutoff, batch_size=batch_size
+            )
+        except Exception:  # noqa: BLE001 - isolate per-org failures
+            logger.exception("gateway_log_retention_failed", org_id=org_id)
+            failed_orgs.add(org_id)
+            continue
         results[org_id] = {"request_logs": deleted}
+    _raise_if_any_failed(failed_orgs)
     return results
 
 
@@ -392,6 +406,13 @@ AUDIT_ACTION_RETENTION_PURGE = "agentcc.retention_purge"
 
 class RetentionPurgeError(Exception):
     """The purge failed for at least one org; every other org was purged."""
+
+
+def _raise_if_any_failed(failed_orgs: Collection[str]) -> None:
+    if failed_orgs:
+        raise RetentionPurgeError(
+            f"Retention purge failed for {len(failed_orgs)} org(s)"
+        )
 
 
 @dataclass(frozen=True)
@@ -429,18 +450,6 @@ def _stricter_days(first: int | None, second: int | None) -> int | None:
     return min(candidates) if candidates else None
 
 
-def _saved_gateway_retention_days(org_id: Any) -> int | None:
-    """Return the org's saved OrganizationRetentionPolicy window for gateway_logs, if any."""
-    try:
-        from ee.usage.services.retention_policy import get_effective_retention_days
-    except ImportError:
-        return None
-    try:
-        return _days(get_effective_retention_days(str(org_id), "gateway_logs"))
-    except Exception:  # noqa: BLE001 - optional ee.usage policy lookup
-        return None
-
-
 def purge_expired_request_records(
     *, now: datetime | None = None, batch_size: int = PURGE_BATCH_SIZE
 ) -> dict[str, dict[str, int]]:
@@ -464,13 +473,14 @@ def purge_expired_request_records(
     for cfg in configs:
         org = cfg.organization
         policy = retention_policy(cfg.privacy)
-        saved_days = _saved_gateway_retention_days(org.pk)
-        effective_log_days = _stricter_days(policy.request_log_days, saved_days)
-        effective_attempt_days = _stricter_days(policy.attempt_days, saved_days)
-        effective = RetentionPolicy(effective_log_days, effective_attempt_days)
-        if not effective.is_set:
-            continue
         try:
+            saved_days = resolve_org_gateway_log_policy_days(str(org.pk))
+            effective = RetentionPolicy(
+                _stricter_days(policy.request_log_days, saved_days),
+                _stricter_days(policy.attempt_days, saved_days),
+            )
+            if not effective.is_set:
+                continue
             counts = purge_org_request_records(
                 org, effective, now=current_time, batch_size=batch_size
             )
@@ -491,10 +501,7 @@ def purge_expired_request_records(
         except Exception:  # noqa: BLE001 - isolate per-org failures
             logger.exception("agentcc_retention_purge_failed", org_id=str(org.pk))
             failed_orgs.append(str(org.pk))
-    if failed_orgs:
-        raise RetentionPurgeError(
-            f"Retention purge failed for {len(failed_orgs)} org(s)"
-        )
+    _raise_if_any_failed(failed_orgs)
     return purged
 
 

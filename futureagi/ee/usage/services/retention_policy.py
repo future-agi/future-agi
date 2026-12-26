@@ -1510,7 +1510,7 @@ def _resolve_active_contract_retention_days(
 
 
 def _is_chosen_gateway_log_window(
-    org_id: str, days: int, plan_cfg: PlanRetentionConfig | None
+    org_id: str, days: int, plan_cfg: PlanRetentionConfig | None, *, strict: bool
 ) -> bool:
     """Whether the days of a ``gateway_logs`` row are a window somebody chose.
 
@@ -1521,17 +1521,23 @@ def _is_chosen_gateway_log_window(
     if plan_cfg is None:
         return False
     included = _resolve_stream_included_days(
-        org_id, RetentionDataTypeChoices.GATEWAY_LOGS, plan_cfg
+        org_id, RetentionDataTypeChoices.GATEWAY_LOGS, plan_cfg, strict=strict
     )
     return days > included or (days < included and plan_cfg.allow_custom_days)
 
 
-def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
+def get_effective_retention_days(
+    org_id: str, data_type: str, *, strict: bool = False
+) -> int | None:
     """Return active ``OrganizationRetentionPolicy.retention_days`` for an org+data_type if set,
     clamped strictly to the organization's current plan ceiling.
 
     A ``gateway_logs`` row can be there only for its log storage mode. Then it is
     no window, and the days are those of an organization without a row.
+
+    ``strict`` raises when the plan or the contract cannot be read. Whoever deletes
+    by the answer needs that: without it a smaller plan stands in, and its ceiling
+    cuts a longer window that the organization chose and pays for.
     """
     canonical = normalize_retention_data_type(data_type)
     if not canonical or not saved_retention_is_enforced():
@@ -1547,9 +1553,9 @@ def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
         .first()
     )
     if row is None:
-        plan_cfg = _resolve_plan_config_for_org_id(str(org_id))
+        # Reads the plan only when a contract names days for this data.
         return _resolve_active_contract_retention_days(
-            str(org_id), canonical, plan_cfg=plan_cfg
+            str(org_id), canonical, strict=strict
         )
     if (
         row.pending_days is not None
@@ -1560,13 +1566,15 @@ def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
     else:
         effective = row.retention_days
 
-    plan_cfg = _resolve_plan_config_for_org_id(str(org_id), row=row)
+    plan_cfg = _resolve_plan_config_for_org_id(str(org_id), row=row, strict=strict)
     if (
         canonical == RetentionDataTypeChoices.GATEWAY_LOGS
-        and not _is_chosen_gateway_log_window(str(org_id), effective, plan_cfg)
+        and not _is_chosen_gateway_log_window(
+            str(org_id), effective, plan_cfg, strict=strict
+        )
     ):
         return _resolve_active_contract_retention_days(
-            str(org_id), canonical, plan_cfg=plan_cfg
+            str(org_id), canonical, plan_cfg=plan_cfg, strict=strict
         )
     if plan_cfg is not None:
         effective = min(effective, _max_allowed_days(plan_cfg))

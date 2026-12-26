@@ -67,12 +67,15 @@ def test_resolve_org_gateway_log_retention_days_picks_stricter_window(
         )
 
 
-def test_a_failed_policy_lookup_deletes_nothing_by_the_stored_days():
-    with patch(
-        "ee.usage.services.retention_policy.get_effective_retention_days",
-        side_effect=RuntimeError("no database"),
+def test_a_failed_policy_lookup_is_an_error_and_never_the_stored_days():
+    with (
+        patch(
+            "ee.usage.services.retention_policy.get_effective_retention_days",
+            side_effect=RuntimeError("no database"),
+        ),
+        pytest.raises(RuntimeError, match="no database"),
     ):
-        assert gw_retention.resolve_org_gateway_log_policy_days("org-1") is None
+        gw_retention.resolve_org_gateway_log_policy_days("org-1")
 
 
 def test_purge_expired_request_logs_enforces_org_policy_even_without_org_config():
@@ -104,7 +107,9 @@ def test_purge_expired_request_logs_enforces_org_policy_even_without_org_config(
         ),
         patch(
             "ee.usage.services.retention_policy.get_effective_retention_days",
-            side_effect=lambda org_id, _data_type: {"org-a": 30, "org-b": 14}[org_id],
+            side_effect=lambda org_id, _data_type, **_: {"org-a": 30, "org-b": 14}[
+                org_id
+            ],
         ),
         patch(
             "ee.usage.services.data_retention_enforcement.plan_entitlement_retention_days_by_org",
