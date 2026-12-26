@@ -1242,15 +1242,15 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
     return True
 
 
-def _record_action_type(feedback, action_type) -> None:
+def _record_action_type(feedback, action_type, extra_fields=()) -> None:
     feedback.action_type = action_type
-    feedback.save(update_fields=["action_type", "value", "feedback_improvement"])
+    feedback.save(update_fields=["action_type", *extra_fields])
 
 
-def _accepted(feedback, action_type, properties) -> None:
+def _accepted(feedback, action_type, properties, extra_fields=()) -> None:
     """A Recalculate was accepted and its previous result retired: record
     the feedback's action and report the run as started."""
-    _record_action_type(feedback, action_type)
+    _record_action_type(feedback, action_type, extra_fields)
     track_mixpanel_event(MixpanelEvents.EVAL_RUN_STARTED.value, properties)
 
 
@@ -3150,7 +3150,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Error updating tags")
 
     def _recalculate(
-        self, request, observation_span, custom_eval_config, feedback, action_type
+        self,
+        request,
+        observation_span,
+        custom_eval_config,
+        feedback,
+        action_type,
+        extra_fields=(),
     ):
         """Retire the span's live result for the config and recompute it.
         Raises ``RecalculationRefused`` before writing anything (the
@@ -3208,7 +3214,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 eval_logger,
                 entry,
                 feedback_id,
-                accepted=lambda: _accepted(feedback, action_type, properties),
+                accepted=lambda: _accepted(
+                    feedback, action_type, properties, extra_fields
+                ),
             )
 
         # Two-phase: the result keeps its Error Feed memberships until its
@@ -3219,7 +3227,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         try:
             # Inside the guarded region: if it raises, the recalculation is
             # closed (the previous result put back) before the error goes on.
-            _accepted(feedback, action_type, properties)
+            _accepted(feedback, action_type, properties, extra_fields)
             if observation_span.project_version:
                 # Experiment spans: results carry no eval task, and the
                 # activity takes (span, config, feedback_id).
@@ -3293,14 +3301,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             except CustomEvalConfig.DoesNotExist:
                 raise Exception("Custom eval config not found")  # noqa: B904
 
+            edit_fields: list[str] = []
             if "value" in validated_data:
                 feedback.value = validated_data["value"]
+                edit_fields.append("value")
             if "explanation" in validated_data:
                 feedback.feedback_improvement = validated_data["explanation"]
+                edit_fields.append("feedback_improvement")
             if action_type != "recalculate":
                 # A Recalculate records it once it is accepted: a refused
                 # duplicate must not overwrite what the winning request wrote.
-                _record_action_type(feedback, action_type)
+                _record_action_type(feedback, action_type, edit_fields)
 
             if action_type == "retune":
                 pass  ### This is coz we are using mapping_fields fxn in utils
@@ -3317,6 +3328,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         custom_eval_config,
                         feedback,
                         action_type,
+                        extra_fields=edit_fields,
                     )
                 except RecalculationRefused as refused:
                     # Refused before anything changed: the feedback too.

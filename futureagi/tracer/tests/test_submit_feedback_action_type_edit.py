@@ -7,7 +7,7 @@ from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 
 import model_hub.tasks  # noqa: F401 -- initialize the existing task import cycle
-from accounts.models import OrganizationMembership
+from accounts.models.organization_membership import OrganizationMembership
 from model_hub.models.choices import FeedbackSourceChoices
 from model_hub.models.evals_metric import Feedback
 from tracer.models.eval_task import EvalTask
