@@ -52,7 +52,7 @@ const maxSessionIDLen = 255
 // Handlers holds dependencies for HTTP handlers.
 // Routing fields use atomic.Pointer for hot-reload support.
 type Handlers struct {
-	refusedSchemas refusedSchemas // added_parts.go
+	schemas        sentSchemas // added_parts.go
 	registry       *providers.Registry
 	engine         *pipeline.Engine
 	catalogue      *modeldb.Catalogue
@@ -1556,8 +1556,11 @@ func (h *Handlers) resolveTimeoutFor(rc *models.RequestContext, r *http.Request,
 // them: a stream that still arrives goes on, up to server.max_request_timeout
 // (middleware.Timeout) or the time the caller set itself, which bounds the
 // whole answer, also in a handler that is called without that middleware.
-func withRequestTimeout(ctx context.Context, r *http.Request, timeout time.Duration, stream bool) (context.Context, context.CancelFunc) {
-	if !stream {
+//
+// A whole answer that can be asked for in two forms (added_parts.go) is bounded the
+// same way, so that the second call has the whole time again (models.StreamAnew).
+func withRequestTimeout(ctx context.Context, r *http.Request, timeout time.Duration, streamOrForms bool) (context.Context, context.CancelFunc) {
+	if !streamOrForms {
 		return context.WithTimeout(ctx, timeout)
 	}
 	release := func() {}
@@ -1761,7 +1764,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 			outerTimeout = ot
 		}
 	}
-	ctx, cancel := withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, outerTimeout, req.Stream)
+	ctx, cancel := withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, outerTimeout, req.Stream || models.AnswerSchema(req.ResponseFormat) != nil)
 	defer cancel()
 
 	// --- Phase 12A: Advanced routing pipeline ---

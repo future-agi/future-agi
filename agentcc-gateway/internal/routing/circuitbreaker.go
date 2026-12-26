@@ -318,8 +318,8 @@ func (cb *CircuitBreaker) isFailure(err error) bool {
 		// bare HTTP 504 status error respects the configured code list.
 		if apiErr.Type == models.ErrTypeGatewayTimeout ||
 			apiErr.Status == 408 ||
-			upstreamStatusOf(apiErr) == 408 ||
-			upstreamStatusOf(apiErr) == 504 {
+			UpstreamStatus(apiErr) == 408 ||
+			UpstreamStatus(apiErr) == 504 {
 			return true
 		}
 		// Its status or its provider's own status (contract K5).

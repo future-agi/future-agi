@@ -104,7 +104,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, timeout, isStream)
+	ctx, cancel := withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, timeout, isStream || namesAnswerSchema(body))
 	defer cancel()
 
 	// An accepted native-only restriction binds before selection. Unrestricted

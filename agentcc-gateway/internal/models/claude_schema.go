@@ -44,7 +44,7 @@ func claudeAnswerSchema(req *ChatCompletionRequest, read claudeSchema) json.RawM
 		return nil
 	}
 	raw := AnswerSchema(req.ResponseFormat)
-	if raw == nil || req.TranslatedFrom == "" || req.AsBefore {
+	if raw == nil || req.TranslatedFrom == "" || req.SchemaAsBefore {
 		return raw
 	}
 	read.uses = map[string][]string{"": nil}

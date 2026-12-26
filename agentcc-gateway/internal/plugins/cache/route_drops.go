@@ -35,7 +35,7 @@ func withCarriage(resp *models.ChatCompletionResponse, route models.ChatRoute, s
 			extra[k] = v
 		}
 	}
-	switch before := sent != nil && sent.Request != nil && sent.Request.AsBefore; {
+	switch before := sent != nil && sent.Request != nil && sent.Request.SchemaAsBefore; {
 	case before || sent != nil && len(sent.LeftOut) > 0:
 		extra[carriageField], _ = json.Marshal(carriage{route, before, sent.LeftOut})
 	case route == models.RouteResponses:
@@ -99,11 +99,8 @@ func restoreCarriage(rc *models.RequestContext, resp *models.ChatCompletionRespo
 	// The request as the producing attempt sent it, so that this one's notes are
 	// about what the stored answer was given to.
 	sent := rc.Request
-	switch {
-	case mark.Before:
+	if mark.Before {
 		sent = models.WithoutAddedParts(sent)
-	case slices.Contains(mark.LeftOut, models.AnswerSchemaPart):
-		sent = models.WithoutSchema(sent)
 	}
 	rc.ChatRoute = mark.Route
 	drops := models.OmittedParams(mark.Route, sent)
