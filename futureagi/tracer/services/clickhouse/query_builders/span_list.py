@@ -558,6 +558,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                     "categorical",
                     "array",
                     "annotator",
+                    "score",
                 }
             ):
                 return item

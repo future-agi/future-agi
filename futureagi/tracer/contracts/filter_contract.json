@@ -116,6 +116,7 @@
         "is_null",
         "is_not_null"
       ],
+      "score": ["equals"],
       "array": ["contains", "not_contains", "is_null", "is_not_null"]
     }
   },
@@ -142,6 +143,7 @@
       "thumbs": "thumbs",
       "thumbs_up_down": "thumbs",
       "annotator": "annotator",
+      "score": "score",
       "array": "array",
       "list": "array",
       "json": "array",

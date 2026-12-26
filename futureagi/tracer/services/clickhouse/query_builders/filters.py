@@ -45,6 +45,7 @@ from tracer.utils.input_output_search import (
     INPUT_OUTPUT_SEARCH_COLUMN,
     validate_input_output_search,
 )
+from tracer.utils.score_filter import SCORE_FILTER_TYPE, parse_score_filter_value
 
 
 class FilterTranslationError(ValueError):
@@ -1049,6 +1050,47 @@ def thumbs_vote_sql_expr(col: str = "s.value") -> str:
     )
 
 
+def _build_score_parts_predicate(
+    filter_value: Any, *, bind: Callable[[str, Any], str]
+) -> str:
+    """One Score row that meets every part of a ``score`` filter.
+
+    The parts stay in one row predicate: a trace scored 1 by one person and 5
+    by another must not match "scored 1 by the second person". The score's time
+    is compared on the bare ``created_at``, which the table is partitioned by.
+    """
+    parts = parse_score_filter_value(filter_value)
+    conditions = [
+        "("
+        + build_annotation_value_predicate(
+            condition["filter_type"],
+            condition["filter_op"],
+            condition["filter_value"],
+            bind=bind,
+        )
+        + ")"
+        for condition in parts.get("answer", ())
+    ]
+    for field, sql_op in (("scored_from", ">="), ("scored_to", "<")):
+        if field in parts:
+            instant = parts[field].strftime("%Y-%m-%d %H:%M:%S.%f")
+            conditions.append(
+                f"s.created_at {sql_op} "
+                f"toDateTime64(%({bind('ann_at', instant)})s, 6, 'UTC')"
+            )
+    for field in ("source_type", "score_source"):
+        if field in parts:
+            conditions.append(f"s.{field} = %({bind('ann', parts[field])})s")
+    if "annotator_id" in parts:
+        if parts["annotator_id"] is None:
+            conditions.append("isNull(s.annotator_id)")
+        else:
+            conditions.append(
+                f"s.annotator_id = toUUID(%({bind('ann', parts['annotator_id'])})s)"
+            )
+    return " AND ".join(conditions)
+
+
 def build_annotation_value_predicate(
     filter_type: str,
     filter_op: str | None,
@@ -1071,6 +1113,11 @@ def build_annotation_value_predicate(
 
     def parameter(value: Any, prefix: str = "ann") -> str:
         return f"%({bind(prefix, value)})s"
+
+    if kind == SCORE_FILTER_TYPE:
+        if op != "equals":
+            raise ValueError("unsupported annotation score operation")
+        return _build_score_parts_predicate(filter_value, bind=bind)
 
     if kind == "number":
         expression = (
@@ -5173,6 +5220,7 @@ class ClickHouseFilterBuilder:
             "text",
             "array",
             "categorical",
+            SCORE_FILTER_TYPE,
         }:
 
             def bind(prefix: str, value: Any) -> str:

@@ -754,6 +754,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
                         "categorical",
                         "array",
                         "annotator",
+                        "score",
                     }
                 ):
                     candidates.append((1, index, item))
