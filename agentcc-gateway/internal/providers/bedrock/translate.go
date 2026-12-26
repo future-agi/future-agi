@@ -36,18 +36,31 @@ var sharedDownloadClient = &http.Client{
 // These types mirror the Anthropic format used by Bedrock's Messages API.
 
 type bedrockRequest struct {
-	AnthropicVersion string               `json:"anthropic_version"`
-	Model            string               `json:"-"` // Used in URL path, not body.
-	Messages         []bedrockMessage     `json:"messages"`
-	System           any                  `json:"system,omitempty"` // text, or blocks when one has a cache mark
-	MaxTokens        int                  `json:"max_tokens"`
-	Temperature      *float64             `json:"temperature,omitempty"`
-	TopP             *float64             `json:"top_p,omitempty"`
-	StopSequences    []string             `json:"stop_sequences,omitempty"`
-	Stream           bool                 `json:"-"` // Determined by endpoint, not body field.
-	Tools            []bedrockTool        `json:"tools,omitempty"`
-	ToolChoice       *bedrockToolChoice   `json:"tool_choice,omitempty"`
-	OutputConfig     *bedrockOutputConfig `json:"output_config,omitempty"`
+	AnthropicVersion string                `json:"anthropic_version"`
+	Model            string                `json:"-"` // Used in URL path, not body.
+	Messages         []bedrockMessage      `json:"messages"`
+	System           string                `json:"system,omitempty"`
+	SystemBlocks     []bedrockContentBlock `json:"-"` // the system text when a part of it has a cache mark
+	MaxTokens        int                   `json:"max_tokens"`
+	Temperature      *float64              `json:"temperature,omitempty"`
+	TopP             *float64              `json:"top_p,omitempty"`
+	StopSequences    []string              `json:"stop_sequences,omitempty"`
+	Stream           bool                  `json:"-"` // Determined by endpoint, not body field.
+	Tools            []bedrockTool         `json:"tools,omitempty"`
+	ToolChoice       *bedrockToolChoice    `json:"tool_choice,omitempty"`
+	OutputConfig     *bedrockOutputConfig  `json:"output_config,omitempty"`
+}
+
+// MarshalJSON writes the system text as blocks when one of them has a cache mark.
+func (r bedrockRequest) MarshalJSON() ([]byte, error) {
+	type plain bedrockRequest
+	if len(r.SystemBlocks) == 0 {
+		return json.Marshal(plain(r))
+	}
+	return json.Marshal(struct {
+		plain
+		System []bedrockContentBlock `json:"system"`
+	}{plain(r), r.SystemBlocks})
 }
 
 type bedrockOutputConfig struct {
@@ -261,7 +274,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 	}
 
 	if slices.ContainsFunc(systemBlocks, func(b bedrockContentBlock) bool { return b.CacheControl != nil }) {
-		br.System = systemBlocks
+		br.SystemBlocks = systemBlocks
 	} else if len(systemParts) > 0 {
 		br.System = strings.Join(systemParts, "\n\n")
 	}
@@ -474,8 +487,49 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 				},
 			})
 		}
+		if len(blocks) > before {
+			blocks[before].CacheControl = cacheControl(p.CacheControl)
+		}
 	}
 	return blocks
+}
+
+// cacheControl is the mark on a part of a content, nil for none. MessagesFor puts it
+// there, and takes it away where the model has none.
+func cacheControl(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	return raw
+}
+
+// textBlocks is the text of a content: one block for each part when one of them has a
+// cache mark, else one for all, or none for an empty one.
+func textBlocks(content json.RawMessage) []bedrockContentBlock {
+	var parts []struct {
+		Type         string          `json:"type"`
+		Text         string          `json:"text"`
+		CacheControl json.RawMessage `json:"cache_control"`
+	}
+	var blocks []bedrockContentBlock
+	marked := false
+	if json.Unmarshal(content, &parts) == nil {
+		for _, p := range parts {
+			if p.Type != "text" || p.Text == "" {
+				continue // an empty one is refused, also without a mark
+			}
+			mark := cacheControl(p.CacheControl)
+			marked = marked || mark != nil
+			blocks = append(blocks, bedrockContentBlock{Type: "text", Text: p.Text, CacheControl: mark})
+		}
+	}
+	if marked {
+		return blocks
+	}
+	if text := extractTextContent(content); text != "" {
+		return []bedrockContentBlock{{Type: "text", Text: text}}
+	}
+	return nil
 }
 
 func convertImageToBedrock(imageURL string) *bedrockContentBlock {

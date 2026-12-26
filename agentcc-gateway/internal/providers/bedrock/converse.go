@@ -76,8 +76,28 @@ type converseJSONSchema struct {
 	Description string `json:"description,omitempty"`
 }
 
+// converseSystemMsg is a text, or a cache point after one.
 type converseSystemMsg struct {
-	Text string `json:"text"`
+	Text       string              `json:"text,omitempty"`
+	CachePoint *converseCachePoint `json:"cachePoint,omitempty"`
+}
+
+// converseCachePoint keeps everything before it in the prompt cache:
+// https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_CachePointBlock.html
+type converseCachePoint struct {
+	Type string `json:"type"`
+	TTL  string `json:"ttl,omitempty"`
+}
+
+// cachePoint is the cache point of a mark (cache_control), nil for none.
+func cachePoint(mark json.RawMessage) *converseCachePoint {
+	var control struct {
+		TTL string `json:"ttl"`
+	}
+	if mark = cacheControl(mark); mark == nil || json.Unmarshal(mark, &control) != nil {
+		return nil
+	}
+	return &converseCachePoint{Type: "default", TTL: control.TTL}
 }
 
 type converseInference struct {
@@ -110,6 +130,15 @@ type converseContentPart struct {
 	Image      *converseImagePart  `json:"image,omitempty"`
 	ToolUse    *converseToolUse    `json:"toolUse,omitempty"`
 	ToolResult *converseToolResult `json:"toolResult,omitempty"`
+	CachePoint *converseCachePoint `json:"cachePoint,omitempty"`
+}
+
+// withCachePoint is parts with the cache point of a mark behind them, if there is one.
+func withCachePoint(parts []converseContentPart, mark json.RawMessage) []converseContentPart {
+	if point := cachePoint(mark); point != nil && len(parts) > 0 {
+		return append(parts, converseContentPart{CachePoint: point})
+	}
+	return parts
 }
 
 type converseImagePart struct {
@@ -138,8 +167,10 @@ type converseToolConfig struct {
 	ToolChoice map[string]any `json:"toolChoice,omitempty"`
 }
 
+// converseTool is a tool, or a cache point after one.
 type converseTool struct {
-	ToolSpec converseToolSpec `json:"toolSpec"`
+	ToolSpec   *converseToolSpec   `json:"toolSpec,omitempty"`
+	CachePoint *converseCachePoint `json:"cachePoint,omitempty"`
 }
 
 type converseToolSpec struct {
@@ -183,6 +214,8 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	modelID := askedModelID(req.Model)
 	cr := &converseRequest{}
 
+	marks := models.TakesCacheMarks(models.RouteBedrock, req)
+
 	cfg := converseInference{Temperature: req.Temperature, TopP: req.TopP}
 	switch {
 	case req.MaxTokens != nil:
@@ -207,8 +240,11 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 
 	for _, msg := range models.MessagesFor(models.RouteBedrock, req) {
 		if msg.Role == "system" {
-			if text := extractTextContent(msg.Content); text != "" {
-				cr.System = append(cr.System, converseSystemMsg{Text: text})
+			for _, block := range textBlocks(msg.Content) {
+				cr.System = append(cr.System, converseSystemMsg{Text: block.Text})
+				if point := cachePoint(block.CacheControl); point != nil {
+					cr.System = append(cr.System, converseSystemMsg{CachePoint: point})
+				}
 			}
 			continue
 		}
@@ -243,13 +279,18 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 				continue
 			}
 			tc.Tools = append(tc.Tools, converseTool{
-				ToolSpec: converseToolSpec{
+				ToolSpec: &converseToolSpec{
 					Name:        t.Function.Name,
 					Description: t.Function.Description,
 					InputSchema: converseSchema{JSON: t.Function.Parameters},
 					Strict:      t.Function.Strict,
 				},
 			})
+			if marks && models.BedrockTakesToolMark(modelID) {
+				if point := cachePoint(t.CacheMark.Control()); point != nil {
+					tc.Tools = append(tc.Tools, converseTool{CachePoint: point})
+				}
+			}
 		}
 		if len(tc.Tools) > 0 {
 			cr.ToolConfig = tc
@@ -313,14 +354,14 @@ func buildConverseMessage(msg models.Message) converseMessage {
 		}
 		return converseMessage{
 			Role:    "user",
-			Content: []converseContentPart{{ToolResult: toolResult}},
+			Content: withCachePoint([]converseContentPart{{ToolResult: toolResult}}, msg.BlockMark(0).Control()),
 		}
 	}
 
 	cm := converseMessage{Role: msg.Role, Content: buildConverseContentParts(msg.Content)}
 
 	if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
-		for _, tc := range msg.ToolCalls {
+		for i, tc := range msg.ToolCalls {
 			input := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
 			if !json.Valid(input) || string(input) == "null" {
 				input = json.RawMessage("{}")
@@ -330,6 +371,7 @@ func buildConverseMessage(msg models.Message) converseMessage {
 				Name:      tc.Function.Name,
 				Input:     input,
 			}})
+			cm.Content = withCachePoint(cm.Content, msg.BlockMark(i+1).Control())
 		}
 	}
 
@@ -344,12 +386,14 @@ func buildConverseContentParts(content json.RawMessage) []converseContentPart {
 	var blocks []converseContentPart
 
 	var parts []struct {
-		Type     string          `json:"type"`
-		Text     string          `json:"text"`
-		ImageURL json.RawMessage `json:"image_url"`
+		Type         string          `json:"type"`
+		Text         string          `json:"text"`
+		ImageURL     json.RawMessage `json:"image_url"`
+		CacheControl json.RawMessage `json:"cache_control"`
 	}
 	if err := json.Unmarshal(content, &parts); err == nil {
 		for _, p := range parts {
+			before := len(blocks)
 			switch p.Type {
 			case "text":
 				t := p.Text
@@ -363,6 +407,9 @@ func buildConverseContentParts(content json.RawMessage) []converseContentPart {
 						blocks = append(blocks, converseContentPart{Image: img})
 					}
 				}
+			}
+			if len(blocks) > before {
+				blocks = withCachePoint(blocks, p.CacheControl)
 			}
 		}
 		if len(blocks) > 0 {

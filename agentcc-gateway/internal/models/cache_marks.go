@@ -125,7 +125,9 @@ func withCacheMarks(messages []Message) []Message {
 	messages = slices.Clone(messages)
 	for i := range messages {
 		m := &messages[i]
-		outside := func(mark CacheMark) bool { return mark.Call > 0 || mark.End && (m.Role == "tool" || len(m.ToolCalls) > 0) }
+		outside := func(mark CacheMark) bool {
+			return mark.Call > 0 || mark.End && (m.Role == "tool" || len(m.ToolCalls) > 0)
+		}
 		within := slices.DeleteFunc(slices.Clone(m.CacheMarks), outside)
 		if len(within) > 0 {
 			m.Content = markedContent(m.Content, within)
