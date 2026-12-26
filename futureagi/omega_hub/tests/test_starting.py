@@ -133,6 +133,9 @@ def test_a_name_that_npm_does_not_have_needs_a_checkout_in_each_field(world, fie
         json.dumps({"scripts": {"deploy": "node x.mjs"}}),
         json.dumps({"scripts": {"test": "x", "Test": "x"}}),
         json.dumps({"scripts": ["node x.mjs"]}),
+        json.dumps({"bin": {"playwright": "x.mjs"}}),
+        json.dumps({"devEngines": {"packageManager": {"name": "pnpm"}}}),
+        json.dumps({"directories": {"bin": "tools"}}),
         "[]",
         "no json",
         "[" * 100_000,
@@ -163,6 +166,7 @@ def test_the_checker_and_the_registry_have_the_same_lists():
 
     assert names("SCRIPTS") == starting.SCRIPTS
     assert names("SETTINGS") | names("LOCKFILES") == starting.SETTINGS
+    assert names("STEERS") == set(starting.STEERS)
 
 
 def test_the_command_lists_versions_with_other_scripts(world):
