@@ -27,6 +27,27 @@ describe("an answer as the server stores it", () => {
     expect(storedValue(type, answerOf(type, stored))).toEqual(stored);
   });
 
+  it("reads what the API and older writers left as the page counts it", () => {
+    const stars = [{ value: 4 }, { rating: "4" }, { score: 4 }, 4, "4"];
+    stars.forEach((stored) =>
+      expect(answerOf("star", stored).value, JSON.stringify(stored)).toBe(4),
+    );
+    [
+      { value: "good" },
+      { rating: null, value: 4 },
+      { value: "" },
+      true,
+    ].forEach((stored) => expect(answerOf("numeric", stored).value).toBeNull());
+    expect(answerOf("thumbs_up_down", { value: "True" }).values).toEqual([
+      "up",
+    ]);
+    expect(answerOf("thumbs_up_down", false).values).toEqual(["down"]);
+    expect(answerOf("thumbs_up_down", { value: 1 }).values).toEqual([]);
+    expect(answerOf("categorical", ["Slow"]).values).toEqual(["Slow"]);
+    expect(answerOf("text", { value: "Too long" }).text).toBe("Too long");
+    expect(answerOf("text", { text: 5 }).text).toBe("");
+  });
+
   it("reads one choice stored without a list, and nothing from nothing", () => {
     expect(answerOf("categorical", { selected: "Slow" }).values).toEqual([
       "Slow",

@@ -31,8 +31,6 @@ from django.db.models import (
     Q,
     TextField,
 )
-from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from accounts.models.user import User
@@ -51,6 +49,7 @@ from tracer.services.score_stats import (
     unusual_means,
     unusual_shares,
 )
+from tracer.utils.score_filter import SCORE_ANSWER_KEYS_BY_TYPE
 
 logger = structlog.get_logger(__name__)
 
@@ -144,7 +143,7 @@ def parse_value(label: Any, value: Any) -> Any:
         return base.numeric_value(value, label.type)
     if kind == "categorical":
         return tuple(base.categorical_values(value, label.type)) or None
-    return base.stats.scalar(value, label.type)
+    return base.text_value(value)
 
 
 def _answer(label: Any, row: Sequence[Any]) -> Answer:
@@ -943,13 +942,16 @@ def said_most(answers: Iterable[Answer]) -> list[dict[str, Any]]:
     ]
 
 
-class _PlainJsonText(Func):
-    """The text of a JSON value that is nothing but a text."""
+def written_answer_sql(value: str) -> str:
+    """The SQL of ``base.text_value`` for the stored ``value``, a jsonb column:
+    NULL where it holds no text. A blank one is for the caller to leave out."""
+    keys = (f"{value} -> '{key}'" for key in SCORE_ANSWER_KEYS_BY_TYPE["text"])
+    held = f"coalesce({', '.join([*keys, value])})"
+    return f"(CASE WHEN jsonb_typeof({held}) = 'string' THEN {held} #>> '{{}}' END)"
 
-    template = (
-        "(CASE WHEN jsonb_typeof(%(expressions)s) = 'string'"
-        " THEN %(expressions)s #>> '{}' END)"
-    )
+
+class _WrittenAnswer(Func):
+    template = written_answer_sql("%(expressions)s")
     output_field = TextField()
 
 
@@ -957,9 +959,7 @@ def _with_words(label: Any, queryset: Any) -> Any:
     """The scores of ``label`` that carry words, as ``words``: the answers of a
     text score, the comments left beside the answers of any other."""
     words = (
-        Coalesce(KeyTextTransform("text", "value"), _PlainJsonText(F("value")))
-        if base.kind_of(label.type) == "text"
-        else F("notes")
+        _WrittenAnswer(F("value")) if base.kind_of(label.type) == "text" else F("notes")
     )
     return queryset.filter(label=label).annotate(words=words).filter(words__regex=r"\S")
 

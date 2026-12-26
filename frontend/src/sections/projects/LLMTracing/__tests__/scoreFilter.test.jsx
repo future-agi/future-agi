@@ -97,6 +97,8 @@ describe("the words of a score filter", () => {
       "text",
       "“Too long, and very very very very very very very very very…”",
     ],
+    // Any answer of its kind is no word in the chip.
+    [[{ filter_type: "text", filter_op: "is_not_null" }], "text", ""],
     [undefined, "star", ""],
   ])("reads the answer %j", (answer, type, words) => {
     expect(scoreAnswerText(answer, type)).toBe(words);

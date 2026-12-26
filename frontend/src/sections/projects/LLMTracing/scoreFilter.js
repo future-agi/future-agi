@@ -28,9 +28,10 @@ const COMPARE = {
 
 const trim = (number) => String(Number(Number(number).toFixed(4)));
 
-/** The answer a score filter asks for: "thumbs down", "2 stars", "40 to 50". */
+/** The answer a score filter asks for: "thumbs down", "2 stars", "40 to 50";
+ * "" where any will do. */
 export function scoreAnswerText(answer, outputType) {
-  if (!answer?.length) return "";
+  if (!answer?.length || answer[0].filter_op === "is_not_null") return "";
   const [first, second] = answer;
   if (first.filter_type === "thumbs")
     return first.filter_value === "up" ? "thumbs up" : "thumbs down";

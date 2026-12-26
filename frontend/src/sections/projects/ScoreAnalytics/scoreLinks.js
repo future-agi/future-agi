@@ -76,6 +76,19 @@ export function barAnswer(type, { value, lower, upper, isLast = false }) {
   ];
 }
 
+const ANSWER_TYPES = {
+  star: "number",
+  numeric: "number",
+  thumbs_up_down: "thumbs",
+  categorical: "categorical",
+  text: "text",
+};
+/** Any answer that can be read as one of the score's kind: the page counts no
+ * other, and a list without this would hold them. */
+const anyAnswer = (type) => [
+  { filter_type: ANSWER_TYPES[type], filter_op: "is_not_null" },
+];
+
 /** One score filter as the lists read it. `given` narrows the page's own
  * range and source: { from, to, source, person, answer }. Its name is what the
  * list's chip shows: with `count`, how many the page counted, "36 traces with
@@ -84,8 +97,10 @@ export function scoreFilterItem(label, kind, given, count) {
   const name = given.person?.name
     ? `${label.name} by ${given.person.name}`
     : label.name;
-  const value = { source_type: kind.source };
-  if (given.answer) value.answer = given.answer;
+  const value = {
+    source_type: kind.source,
+    answer: given.answer ?? anyAnswer(label.type),
+  };
   // As the server wrote them, to the microsecond: a Date holds none, and one
   // score more or less would be listed.
   if (given.from) value.scored_from = given.from;

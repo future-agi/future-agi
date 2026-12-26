@@ -45,7 +45,11 @@ from tracer.utils.input_output_search import (
     INPUT_OUTPUT_SEARCH_COLUMN,
     validate_input_output_search,
 )
-from tracer.utils.score_filter import SCORE_FILTER_TYPE, parse_score_filter_value
+from tracer.utils.score_filter import (
+    SCORE_ANSWER_KEYS_BY_TYPE,
+    SCORE_FILTER_TYPE,
+    parse_score_filter_value,
+)
 
 
 class FilterTranslationError(ValueError):
@@ -1050,6 +1054,41 @@ def thumbs_vote_sql_expr(col: str = "s.value") -> str:
     )
 
 
+def _score_answer_sql(kind: str) -> tuple[str, str]:
+    """The answer in one stored Score value, and whether it holds one, read as
+    the Annotation scores page reads it (``score_analytics.held_answer``) in
+    every shape a writer leaves: ``{"rating": 4}``, ``{"value": "4"}`` and a
+    bare ``4`` are four stars each. A list then holds what the page counted."""
+    keys = "".join(
+        f"JSONHas(s.value, '{key}'), JSONExtractRaw(s.value, '{key}'), "
+        for key in SCORE_ANSWER_KEYS_BY_TYPE[kind]
+    )
+    held = f"if(JSONType(s.value) = 'Object', multiIf({keys}''), s.value)"
+    text = f"if(JSONType({held}) = 'String', JSONExtractString({held}), '')"
+    if kind == "number":
+        number = (
+            f"ifNull(if(JSONType({held}) IN ('Int64', 'UInt64', 'Double'), "
+            f"JSONExtractFloat({held}), toFloat64OrNull(trimBoth({text}))), nan)"
+        )
+        return number, f"isFinite({number})"
+    if kind == "thumbs":
+        # The JSON of a Bool is its word.
+        word = f"if(JSONType({held}) = 'Bool', {held}, lowerUTF8(trimBoth({text})))"
+        vote = (
+            f"transform({word}, ['up', 'true', '1', 'down', 'false', '0'], "
+            "['up', 'up', 'up', 'down', 'down', 'down'], '')"
+        )
+        return vote, f"{vote} != ''"
+    if kind == "text":
+        return text, f"match({text}, '\\\\S')"
+    chosen = (
+        f"arrayFilter(x -> match(x, '\\\\S'), if(JSONType({held}) = 'Array', "
+        "arrayMap(x -> if(JSONType(x) = 'String', JSONExtractString(x), x), "
+        f"JSONExtractArrayRaw({held})), [{text}]))"
+    )
+    return chosen, f"notEmpty({chosen})"
+
+
 def _build_score_parts_predicate(
     filter_value: Any, *, bind: Callable[[str, Any], str]
 ) -> str:
@@ -1067,6 +1106,7 @@ def _build_score_parts_predicate(
             condition["filter_op"],
             condition["filter_value"],
             bind=bind,
+            every_shape=True,
         )
         + ")"
         for condition in parts.get("answer", ())
@@ -1097,11 +1137,14 @@ def build_annotation_value_predicate(
     filter_value: Any,
     *,
     bind: Callable[[str, Any], str],
+    every_shape: bool = False,
 ) -> str:
     """Shared Score value truth; callers retain entity/latest/presence scope.
 
     ``bind`` allocates a code-owned parameter name in the caller's namespace.
     Invalid operands raise ValueError so no caller can silently drop a leaf.
+    ``every_shape`` reads the value as the parts of a ``score`` filter do
+    (``_score_answer_sql``); the other annotation filters keep their reading.
     """
     kind = str(filter_type or "").strip().lower()
     op = normalize_filter_op(filter_op)
@@ -1119,15 +1162,17 @@ def build_annotation_value_predicate(
             raise ValueError("unsupported annotation score operation")
         return _build_score_parts_predicate(filter_value, bind=bind)
 
+    answer = _score_answer_sql(kind) if every_shape else None
+    if answer and op == "is_not_null":
+        return answer[1]
+
     if kind == "number":
-        expression = (
-            "if(JSONHas(s.value, 'rating'), JSONExtractFloat(s.value, 'rating'), "
-            "JSONExtractFloat(s.value, 'value'))"
-        )
         # JSONExtractFloat defaults absent/null/wrong-type payloads to zero.
-        domain = (
+        expression, domain = answer or (
+            "if(JSONHas(s.value, 'rating'), JSONExtractFloat(s.value, 'rating'), "
+            "JSONExtractFloat(s.value, 'value'))",
             "JSONType(s.value, if(JSONHas(s.value, 'rating'), 'rating', 'value')) "
-            "IN ('Int64', 'UInt64', 'Double')"
+            "IN ('Int64', 'UInt64', 'Double')",
         )
 
         def number(value: Any) -> float:
@@ -1192,9 +1237,9 @@ def build_annotation_value_predicate(
                 raise ValueError("invalid annotation thumbs value")
             if token not in tokens:
                 tokens.append(token)
-        expression = thumbs_vote_sql_expr("s.value")
+        vote = thumbs_vote_sql_expr("s.value")
         # Blank/null/wrong-type votes are not down votes or negative witnesses.
-        domain = f"{expression} IN ('up', 'down')"
+        expression, domain = answer or (vote, f"{vote} IN ('up', 'down')")
         if kind == "boolean":
             sql_op = "!=" if op in {"not_equals", "not_in"} else "="
             operand = parameter(tokens[0])
@@ -1204,7 +1249,8 @@ def build_annotation_value_predicate(
         return f"{domain} AND {expression} {sql_op} {operand}"
 
     if kind == "text":
-        expression = "JSONExtractString(s.value, 'text')"
+        written = "JSONExtractString(s.value, 'text')"
+        expression, domain = answer or (written, f"{written} != ''")
         if op in _LITERAL_TEXT_MATCH_OPS:
             name = bind("ann", str(filter_value))
             predicate = build_literal_text_predicate(
@@ -1224,7 +1270,7 @@ def build_annotation_value_predicate(
             )
         else:
             raise ValueError("unsupported annotation text operation")
-        return f"{expression} != '' AND {predicate}"
+        return f"{domain} AND {predicate}"
 
     if kind in {"array", "categorical"}:
         if op not in {
@@ -1245,19 +1291,24 @@ def build_annotation_value_predicate(
             "thumbs_up": "up",
             "thumbs_down": "down",
         }
+        chosen, domain = answer or (
+            "JSONExtract(s.value, 'selected', 'Array(String)')",
+            "",
+        )
         conditions = []
         for value in values:
-            condition = f"has(JSONExtract(s.value, 'selected', 'Array(String)'), {parameter(value)})"
+            condition = f"has({chosen}, {parameter(value)})"
             thumb = (
                 legacy_thumbs.get(value.strip().lower())
-                if isinstance(value, str)
+                if isinstance(value, str) and not answer
                 else None
             )
             if thumb is not None:
                 condition = f"({condition} OR {thumbs_vote_sql_expr('s.value')} = {parameter(thumb)})"
             conditions.append(condition)
         combined = "(" + " OR ".join(conditions) + ")"
-        return f"NOT {combined}" if negative else combined
+        matched = f"NOT {combined}" if negative else combined
+        return f"{domain} AND {matched}" if domain else matched
 
     raise ValueError(f"unsupported annotation filter type: {kind!r}")
 

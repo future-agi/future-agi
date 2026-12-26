@@ -9,6 +9,8 @@ Annotation scores page:
 ``answer``        one or two comparisons of the score's value, both of which
                   the same score must meet: ``{filter_type, filter_op,
                   filter_value}`` with the operators those types already have.
+                  ``is_not_null``, without a value, is any answer that can be
+                  read as one of that type: what the page counts.
 ``scored_from``   the score was given at or after this instant,
 ``scored_to``     and before this one. This is the time of the score, which
                   the list's own date range (the time of the trace) is not.
@@ -44,7 +46,16 @@ SCORE_FILTER_KEYS = frozenset(
         "annotator_id",
     }
 )
-SCORE_ANSWER_TYPES = frozenset({"number", "thumbs", "categorical", "text"})
+# Where a stored value holds its answer, by the type of the answer: under the
+# first of these keys that is there. The annotation forms write the first one;
+# the API, older writers and end users leave the others, or a bare answer.
+SCORE_ANSWER_KEYS_BY_TYPE = {
+    "number": ("rating", "value", "score"),
+    "thumbs": ("value",),
+    "categorical": ("selected",),
+    "text": ("text", "value"),
+}
+SCORE_ANSWER_TYPES = frozenset(SCORE_ANSWER_KEYS_BY_TYPE)
 SCORE_ANSWER_KEYS = frozenset({"filter_type", "filter_op", "filter_value"})
 # A histogram bar is a closed lower and an open upper bound.
 SCORE_ANSWER_MAX_CONDITIONS = 2
@@ -77,14 +88,15 @@ def _answer_condition(condition: Any) -> dict[str, Any]:
     filter_op = condition.get("filter_op")
     if filter_type not in SCORE_ANSWER_TYPES:
         raise ValueError(f"Unsupported answer type {filter_type!r}")
-    if filter_op in NO_VALUE_FILTER_OPS or not filter_op_is_allowed(
-        filter_type, filter_op
-    ):
+    if filter_op == "is_null" or not filter_op_is_allowed(filter_type, filter_op):
         raise ValueError(
             f"Unsupported answer operator {filter_op!r} for {filter_type!r}"
         )
     value = condition.get("filter_value")
-    if filter_op in RANGE_FILTER_OPS:
+    if filter_op in NO_VALUE_FILTER_OPS:
+        if value is not None:
+            raise ValueError(f"{filter_op!r} takes no value")
+    elif filter_op in RANGE_FILTER_OPS:
         if not isinstance(value, list) or len(value) != 2:
             raise ValueError(f"{filter_op!r} requires two values")
     elif filter_op in LIST_FILTER_OPS:

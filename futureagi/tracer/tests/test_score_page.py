@@ -205,6 +205,44 @@ class TestOverview:
         assert row["n"] == page["distribution"]["n"] == 5
         assert row["before"]["n"] == page["details"]["before"]["n"] == 1
 
+    def test_answers_count_in_every_shape_they_are_stored_in(
+        self, auth_client, project, star_label, text_label
+    ):
+        """The API and end users leave others than the annotation forms do."""
+        for label, stored in (
+            (star_label, {"rating": 1}),
+            (star_label, {"value": 1.0}),
+            (star_label, 1),
+            (star_label, {"value": "good"}),
+            (text_label, {"text": "Too long"}),
+            (text_label, {"value": "Too long"}),
+            (text_label, "Too long"),
+            (text_label, {"text": 5}),
+            (text_label, {"text": None, "value": "Too long"}),
+        ):
+            _score(
+                label,
+                stored,
+                project=project,
+                created_at=DAY,
+                score_source=ScoreSource.END_USER.value,
+            )
+        rows = _result(_overview(auth_client, project))["scores"]
+        assert {row["label"]["name"]: row["n"] for row in rows} == {
+            star_label.name: 3,
+            text_label.name: 3,
+        }
+        stars = _one(auth_client, project, star_label)
+        assert stars["distribution"]["buckets"][0]["count"] == 3
+        assert stars["distribution"]["bucket_items"][0]["traces"] == 3
+        assert stars["details"]["items"]["traces"] == 3
+        texts = _one(auth_client, project, text_label)
+        assert texts["distribution"]["n"] == 3
+        assert [entry["n"] for entry in texts["details"]["said_most"]] == [3]
+        words = _result(_words(auth_client, project, text_label))
+        assert words["total"] == 3
+        assert {entry["text"] for entry in words["written"]} == {"Too long"}
+
     def test_a_score_without_an_answer_in_the_range_is_named(
         self, auth_client, project, thumbs_label, star_label
     ):

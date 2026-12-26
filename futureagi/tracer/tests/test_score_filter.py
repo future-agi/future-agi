@@ -5,7 +5,9 @@ filter, so the list must hold exactly the rows that were counted.
 """
 
 import json
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid5
 
 import pytest
@@ -22,6 +24,7 @@ from tracer.services.clickhouse.v2.query_builders.session_list import (
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
+from tracer.services.score_details import parse_value
 from tracer.tests.test_annotation_value_predicate_parity import predicate
 from tracer.tests.test_relational_filter_native import (
     _drop_legacy_ch_spans_mvs,  # noqa: F401 -- disable external integration DDL
@@ -95,7 +98,8 @@ def test_every_part_is_typed():
         {"answer": []},
         {"answer": [number("equals", 1)] * 3},
         {"answer": [{"filter_type": "score", "filter_op": "equals"}]},
-        {"answer": [number("is_not_null", None)]},
+        {"answer": [number("is_null", None)]},
+        {"answer": [number("is_not_null", 1)]},
         {"answer": [number("equals", [1])]},
         {"answer": [number("between", [1])]},
         {"answer": [{**number("equals", 1), "extra": 1}]},
@@ -278,6 +282,126 @@ def test_the_other_kinds_of_answer(scores, answer, expected):
     trace("category", {"value": {"selected": ["Correct, mostly", "Long"]}})
     trace("text", {"value": {"text": "No refund date"}})
     assert found({"answer": [answer]}) == {expected}
+
+
+# What a stored value is an answer of, by the type of the answer: as the forms
+# write it, as the API, older writers and end users leave it, and what is none.
+NUMBERS = [
+    ({"rating": 4}, 4),
+    ({"rating": "4"}, 4),
+    ({"value": 4.0}, 4),
+    ({"value": " 4 "}, 4),
+    ({"score": 4}, 4),
+    (4, 4),
+    ("4", 4),
+    ({"rating": 2.5, "value": 4}, 2.5),
+    *(
+        (nothing, None)
+        for nothing in (
+            {"rating": None, "value": 4},
+            {"rating": True},
+            {"value": "good"},
+            {"value": "nan"},
+            {"value": ""},
+            {"value": [4]},
+            {"value": {"value": 4}},
+            {"other": 4},
+            {},
+            None,
+            False,
+        )
+    ),
+]
+SHAPES = {
+    ("star", "number"): NUMBERS,
+    ("numeric", "number"): NUMBERS,
+    ("thumbs_up_down", "thumbs"): [
+        ({"value": "up"}, ("up",)),
+        ({"value": "Down"}, ("down",)),
+        ({"value": "True"}, ("up",)),
+        ({"value": " false "}, ("down",)),
+        ({"value": True}, ("up",)),
+        ({"value": False}, ("down",)),
+        ({"value": "0"}, ("down",)),
+        ("up", ("up",)),
+        (False, ("down",)),
+        *(
+            (nothing, None)
+            for nothing in (
+                {"value": 1},
+                {"value": "yes"},
+                {"value": ""},
+                {"value": None},
+                {"selected": ["up"]},
+                {},
+            )
+        ),
+    ],
+    ("categorical", "categorical"): [
+        ({"selected": ["Correct", "Long"]}, ("Correct", "Long")),
+        ({"selected": "Correct"}, ("Correct",)),
+        (["Long"], ("Long",)),
+        ("Correct", ("Correct",)),
+        ({"selected": [1]}, ("1",)),
+        ({"selected": ["Correct, mostly"]}, ("Correct, mostly",)),
+        ({"selected": ["Thumbs up"]}, ("Thumbs up",)),
+        *(
+            (nothing, None)
+            for nothing in (
+                {"selected": []},
+                {"selected": [" "]},
+                {"selected": ""},
+                {"selected": None},
+                {"value": "Correct"},
+                {"value": "up"},
+                {},
+                5,
+            )
+        ),
+    ],
+    ("text", "text"): [
+        ({"text": "Too long"}, "Too long"),
+        ({"value": "Too long"}, "Too long"),
+        ("Too long", "Too long"),
+        ({"text": "No date", "value": "Too long"}, "No date"),
+        *(
+            (nothing, None)
+            for nothing in (
+                {"text": None, "value": "Too long"},
+                {"text": 5},
+                {"text": " \n"},
+                {"value": ""},
+                {"other": "Too long"},
+                ["Too long"],
+                {},
+            )
+        ),
+    ],
+}
+
+
+@pytest.mark.parametrize("scored_engine", ["Nullable(UUID)"], indirect=True)
+@pytest.mark.parametrize("types", SHAPES, ids="-".join)
+def test_a_list_holds_every_stored_shape_that_the_page_counts(scores, types):
+    trace, found = scores
+    label_type, filter_type = types
+    label = SimpleNamespace(type=label_type)
+    names = defaultdict(set)
+    for index, (stored, answer) in enumerate(SHAPES[types]):
+        assert parse_value(label, stored) == answer, stored
+        trace(f"shape-{index}", {"value": stored})
+        if answer is not None:
+            for value in answer if isinstance(answer, tuple) else [answer]:
+                names[value].add(f"shape-{index}")
+
+    def listed(op, **value):
+        asked = {"filter_type": filter_type, "filter_op": op, **value}
+        return found({"answer": [asked], "source_type": "trace"})
+
+    # The whole, and each answer.
+    assert listed("is_not_null") == set().union(*names.values())
+    for value, expected in names.items():
+        assert listed("equals", filter_value=value) == expected, value
 
 
 # ── the lists that read it ──────────────────────────────────────────────────

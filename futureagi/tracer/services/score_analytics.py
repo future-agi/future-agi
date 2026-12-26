@@ -7,8 +7,9 @@ one bounded Postgres read per requested score name: at most
 ``SCORE_ANALYTICS_MAX_DAYS`` days. A read past the bound fails closed rather
 than publishing statistics over a silently truncated sample.
 
-The answer shapes and agreement statistics are the ones the eval agreement
-report reads (``model_hub.services.eval_agreement_stats``).
+The agreement statistics are the ones the eval agreement report reads
+(``model_hub.services.eval_agreement_stats``). An answer is read in every shape
+it is stored in (``held_answer``).
 """
 
 import math
@@ -24,6 +25,7 @@ from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
 from model_hub.utils.annotation_queue_helpers import scores_in_their_own_organization
+from tracer.utils.score_filter import SCORE_ANSWER_KEYS_BY_TYPE
 
 _eval_agreement_stats: Any
 try:
@@ -216,8 +218,24 @@ def kind_of(label_type):
 # ── answer parsing ──────────────────────────────────────────────────────────
 
 
+def held_answer(value, answer_type):
+    """The answer in one stored value: under the first of its keys that is
+    there, or the value itself where it is bare. The ``score`` filter reads it
+    by the same keys, so the lists hold what is counted here."""
+    if not isinstance(value, dict):
+        return value
+    keys = SCORE_ANSWER_KEYS_BY_TYPE[answer_type]
+    return next((value[key] for key in keys if key in value), None)
+
+
 def numeric_value(value, label_type):
-    return stats.scalar(value, label_type)
+    number = held_answer(value, "number")
+    return None if isinstance(number, dict) else stats.scalar(number, label_type)
+
+
+def text_value(value):
+    text = held_answer(value, "text")
+    return text if stats.nonblank(text) else None
 
 
 def _thumb(answer):
@@ -235,9 +253,9 @@ def _thumb(answer):
 def categorical_values(value, label_type):
     """Every chosen value of one answer (a multi-choice answer has several)."""
     if label_type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
-        thumb = _thumb(value.get("value") if isinstance(value, dict) else value)
+        thumb = _thumb(held_answer(value, "thumbs"))
         return [thumb] if thumb else []
-    selected = value.get("selected") if isinstance(value, dict) else value
+    selected = held_answer(value, "categorical")
     if isinstance(selected, str):
         # One choice, as the score validator and agreement report read it;
         # an option label may itself contain a comma.
@@ -602,7 +620,7 @@ def distribution(label, rows, bins, day_of=utc_day):
     answered = [
         (created_at, None)
         for value, created_at, *_ in rows
-        if stats.scalar(value, label.type) is not None
+        if text_value(value) is not None
     ]
     result["n"] = len(answered)
     return result, daily_trend(answered, "text", day_of=day_of)

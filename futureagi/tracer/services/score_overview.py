@@ -34,6 +34,7 @@ from tracer.services.score_details import (
     parse_value,
     period_before,
     without_addresses,
+    written_answer_sql,
 )
 
 OVERVIEW_MAX_ROWS = 100_000
@@ -67,9 +68,7 @@ marked AS (
     FROM scores),
 worded AS (
     SELECT * FROM (
-        SELECT label_id, in_range, created_at,
-               CASE jsonb_typeof(value) WHEN 'string' THEN value #>> '{}'
-                   WHEN 'object' THEN value ->> 'text' END AS words
+        SELECT label_id, in_range, created_at, {written_answer} AS words
         FROM marked WHERE label_id = ANY(%s::uuid[])) AS texts
     WHERE words ~ '\\S')
 SELECT 'read' AS part, NULL::uuid AS label_id, NULL::text AS a, NULL::text AS b,
@@ -129,7 +128,9 @@ def _read(queryset: Any, text_label_ids: list[str], start: datetime) -> list[tup
     sql, params = limited.query.sql_with_params()
     with connections[queryset.db].cursor() as cursor:
         cursor.execute(
-            _SQL.replace("{scores}", sql),
+            _SQL.replace("{written_answer}", written_answer_sql("value")).replace(
+                "{scores}", sql
+            ),
             [
                 *params,
                 start,

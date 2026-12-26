@@ -10,18 +10,50 @@ export const itemKey = (item) =>
     .map((part) => part ?? "")
     .join("|");
 
+// Where a stored value holds its answer, the first key that is there: the page
+// counts what the API and older writers left too (score_filter.py).
+const NUMBER_KEYS = ["rating", "value", "score"];
+const KEYS = {
+  star: NUMBER_KEYS,
+  numeric: NUMBER_KEYS,
+  thumbs_up_down: ["value"],
+  categorical: ["selected"],
+  text: ["text", "value"],
+};
+const THUMB_WORDS = {
+  up: "up",
+  true: "up",
+  1: "up",
+  down: "down",
+  false: "down",
+  0: "down",
+};
+
+const heldIn = (stored, keys) =>
+  stored && typeof stored === "object" && !Array.isArray(stored)
+    ? stored[keys.find((key) => key in stored)]
+    : stored;
+
 /** The answer in a stored value, as the page's own answers are:
  * { value, values, text }. */
 export function answerOf(type, stored) {
-  const held = stored && typeof stored === "object" ? stored : {};
+  const held = heldIn(stored, KEYS[type]) ?? null;
+  const isText = typeof held === "string";
   const none = { value: null, values: [], text: "" };
-  if (type === "star") return { ...none, value: held.rating ?? null };
-  if (type === "numeric") return { ...none, value: held.value ?? null };
-  if (type === "text") return { ...none, text: held.text ?? "" };
-  const chosen = type === "categorical" ? held.selected : held.value;
+  if (type === "text") return { ...none, text: isText ? held : "" };
+  if (type === "star" || type === "numeric") {
+    const value = isText && held.trim() ? Number(held) : held;
+    return { ...none, value: Number.isFinite(value) ? value : null };
+  }
+  if (type === "thumbs_up_down") {
+    const thumb =
+      (isText || typeof held === "boolean") &&
+      THUMB_WORDS[String(held).trim().toLowerCase()];
+    return { ...none, values: thumb ? [thumb] : [] };
+  }
   return {
     ...none,
-    values: (Array.isArray(chosen) ? chosen : [chosen])
+    values: (Array.isArray(held) ? held : [held])
       .filter((one) => one != null)
       .map(String),
   };

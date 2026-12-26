@@ -145,6 +145,24 @@ describe("the list behind a number", () => {
     expect(hydrateStoredFilterList([filter])).toEqual([sent]);
   });
 
+  it.each([
+    ["s", "number"],
+    ["a", "number"],
+    ["t", "thumbs"],
+    ["c", "categorical"],
+    ["w", "text"],
+  ])(
+    "asks for an answer that was counted where it names none (%s)",
+    (id, type) => {
+      const { filter } = read(itemsHref("p1", label(id), traces, RANGE, NOW));
+      expect(filter.filter_config.filter_value.answer).toEqual([
+        { filter_type: type, filter_op: "is_not_null" },
+      ]);
+      const sent = structuredClone(filter);
+      expect(hydrateStoredFilterList([filter])).toEqual([sent]);
+    },
+  );
+
   it("opens spans and sessions in their own lists", () => {
     const span = read(itemsHref("p1", label("a"), spans, RANGE, NOW));
     expect(span.params.get("selectedTab")).toBe("spans");
