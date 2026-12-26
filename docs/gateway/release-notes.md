@@ -416,7 +416,7 @@ gateway with large calls. **What to do:** nothing.
 - `managed.stopped_streams` in `config.yaml` sets the times and how many calls can
   wait. An empty `cost_lookups` turns the lookups off. The lookups need Redis.
 
-Who notices: organizations on credits whose callers stop streams. They have nothing to do.
+**Who notices:** organizations on credits whose callers stop streams. They have nothing to do.
 With a small balance, the next call can be refused until the cost is known.
 Operators update the backend before the gateway. The gateway's own metrics, alerts and
 traces show such a call without a cost. After a rollback, credits held for
