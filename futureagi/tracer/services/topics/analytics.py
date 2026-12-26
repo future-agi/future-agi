@@ -76,11 +76,14 @@ OVERVIEW_CACHE_PREFIX = "topics-ov:v4"
 # the counts a kept row holds (one missing from an older copy would read as 0)
 # and with what a copy is kept under.
 SHARED_CACHE_PREFIX = "topics-shared:v5"
-# A read that finds the same read already running waits for its copy this
-# long (polling every SHARED_POLL_S) before reading by itself.
-SHARED_WAIT_S = 30.0
+# A read that finds the same read already running waits for its copy (polling
+# every SHARED_POLL_S) for as long as that read may hold its lock, and never
+# starts the same one beside it: on a database that is behind, where a read
+# takes minutes, every person who opened the page would add one more. A read
+# whose process died holds its lock LOCK_LIFE_S at most.
+SHARED_LOCK_S = 600
+SHARED_WAIT_S = float(SHARED_LOCK_S)
 SHARED_POLL_S = 0.05
-SHARED_LOCK_S = 120
 # A page's last build (``serve_last``) is served while one read in the
 # background builds the next, so nobody waits for a build of a page someone
 # read lately. Never one with anything in it read more than STALE_MAX_S ago
@@ -383,7 +386,7 @@ def shared_read(
     and the lens's ``data_stamp``, so the Topics list and its change cards
     (read beside each other on one window) and a switch of measure, compare
     or order read each grouped read once. A read that finds the same read
-    running waits up to SHARED_WAIT_S for its copy instead of reading the
+    running waits for its copy (up to SHARED_WAIT_S) instead of reading the
     same rows again; a cache outage only costs the read. The copy says when
     the oldest of it was read, and any part it is short of
     (``mark_degraded``), for the page built from it, and is kept for the
@@ -395,25 +398,43 @@ def shared_read(
     if found is not None:
         return cast(_T, found["value"])
     lock = f"{key}:running"
-    token, taken = _take(lock, LOCK_LIFE_S)
-    if taken is False:
-        deadline = time.monotonic() + SHARED_WAIT_S
-        while time.monotonic() < deadline:
-            time.sleep(SHARED_POLL_S)
-            # Read before the copy: a lock seen gone was let go after its copy
-            # was kept, so that copy is found below.
-            held = _cache_call("get", lock) is not None
-            found = _kept_copy(key)
-            if found is not None:
-                return cast(_T, found["value"])
-            if not held:
-                break
+    deadline = time.monotonic() + SHARED_WAIT_S
+    waited = False
+    while True:
+        # None (the cache is down): nobody can be waited for.
+        token, taken = _take(lock, LOCK_LIFE_S)
+        if taken is not False or time.monotonic() >= deadline:
+            break
+        found = _await_copy(key, lock, deadline)
+        if found is not None:
+            return cast(_T, found["value"])
+        # That read failed, or its process died: those that waited for it take
+        # turns, one reading while the others wait for its copy.
+        waited = True
     with _held(lock, token, SHARED_LOCK_S) if taken else nullcontext():
+        # Another that waited may have read it before this one's turn.
+        found = _kept_copy(key) if waited else None
+        if found is not None:
+            return cast(_T, found["value"])
         with freshness.building() as made_of:
             value = compute()
         kept = made_of.entry(value=value)
         _cache_call("set", key, kept, made_of.life(OVERVIEW_CACHE_S))
     return value
+
+
+def _await_copy(key: str, lock: str, deadline: float) -> dict | None:
+    """The copy (``_kept_copy``) of the read that holds ``lock``, once it is
+    there. None when the lock is let go without one, or at ``deadline``."""
+    while time.monotonic() < deadline:
+        time.sleep(SHARED_POLL_S)
+        # Read before the copy: a lock seen gone was let go after its copy
+        # was kept, so that copy is found below.
+        held = _cache_call("get", lock) is not None
+        found = _kept_copy(key)
+        if found is not None or not held:
+            return found
+    return None
 
 
 def _kept_copy(key: str) -> dict | None:
