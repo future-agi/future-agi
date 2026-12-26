@@ -114,8 +114,8 @@ test("stage 2: the printed link frames Studio, a run inside the frame is omega d
   });
 
   // The frame's API calls carry the key, as a header only.
-  const studioApi = records.filter((r) =>
-    r.url.startsWith(`${embedded.url}/studio/v1/`),
+  const studioApi = records.filter(
+    (r) => !r.isMainFrame && r.url.startsWith(`${embedded.url}/studio/v1/`),
   );
   expect(studioApi.length).toBeGreaterThan(1);
   expect(
@@ -124,11 +124,18 @@ test("stage 2: the printed link frames Studio, a run inside the frame is omega d
     ),
   ).toBe(true);
 
-  // Future AGI's page never calls Studio itself: only the frame does.
+  // Future AGI's page asks Studio nothing itself: only the frame does. It looks
+  // whether the server is still there, without the key and without an answer.
   const parentToStudio = records.filter(
     (r) => r.isMainFrame && r.url.startsWith(embedded.url),
   );
-  expect(parentToStudio.map((r) => r.url)).toEqual([]);
+  const looks = parentToStudio.filter(
+    (r) =>
+      r.method === "HEAD" &&
+      r.url === `${embedded.url}/studio/v1/openapi.json` &&
+      !r.headers.authorization,
+  );
+  expect(looks.length).toBe(parentToStudio.length);
 
   // Analytics ran and saw nothing of the link.
   await waitForAnalytics(records);
@@ -185,7 +192,7 @@ test("stage 2: the printed link frames Studio, a run inside the frame is omega d
         requestsRecorded: records.length,
         analyticsRequests: analyticsRecords(records).length,
         tokenLeaks: 0,
-        parentToStudio: 0,
+        parentLooks: looks.length,
       },
       null,
       2,
@@ -253,6 +260,34 @@ test("stage 2: the printed link frames Studio, a run inside the frame is omega d
     expect(holdsKey(storage, embedded.token), "key in storage").toBe(false);
   }
   expect(tokenLeaks(records, embedded.token, embedded.url)).toEqual([]);
+});
+
+test("the bar above Studio says when omega dev has stopped", async ({
+  page,
+  browserName,
+}) => {
+  const own = await startOmegaDev({
+    name: `stops-${browserName}`,
+    embedOrigins: [PARENT],
+  });
+  try {
+    await gotoWithKey(page, own.futureAgiLink);
+    await expect(status(page)).toHaveAttribute("data-state", "connected", {
+      timeout: 60_000,
+    });
+    // Longer than two looks: a server that runs is not said to be gone.
+    await page.waitForTimeout(12_000);
+    await expect(status(page)).toHaveAttribute("data-state", "connected");
+  } finally {
+    await own.stop();
+  }
+  await expect(status(page)).toHaveAttribute("data-state", "lost", {
+    timeout: 20_000,
+  });
+  await expect(status(page)).toContainText("Connection lost");
+  await page.screenshot({
+    path: path.join(SCREENS, "engines", `stopped-${browserName}.png`),
+  });
 });
 
 test("pasting the local link omega dev printed connects too, and keeps the key out of storage", async ({

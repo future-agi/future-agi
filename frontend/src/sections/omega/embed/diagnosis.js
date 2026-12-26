@@ -34,7 +34,7 @@ const LOCAL_NETWORK_PERMISSIONS = ["loopback-network", "local-network-access"];
 
 // "denied" when any local-network permission is denied, else "prompt" when one
 // still waits for the person, else undefined (granted or not this browser).
-async function localNetworkState(nav) {
+export async function localNetworkState(nav) {
   if (!nav?.permissions?.query) return undefined;
   let state;
   for (const name of LOCAL_NETWORK_PERMISSIONS) {
@@ -68,7 +68,7 @@ async function isBrave(nav) {
 
 // "answered", "refused" (it failed on its own) or "timeout" (no answer in
 // PROBE_TIMEOUT_MS, so it was aborted).
-async function probe(url, fetchImpl) {
+export async function probeServer(url, fetchImpl, method = "GET") {
   const controller =
     typeof AbortController === "undefined" ? null : new AbortController();
   let timedOut = false;
@@ -80,6 +80,7 @@ async function probe(url, fetchImpl) {
     : null;
   try {
     await fetchImpl(url, {
+      method,
       mode: "no-cors",
       credentials: "omit",
       cache: "no-store",
@@ -129,7 +130,7 @@ export async function diagnoseMissingHello({
     return result(DIAGNOSIS.safari);
   }
   if (probePath && fetchImpl) {
-    const answer = await probe(
+    const answer = await probeServer(
       new URL(probePath, url.origin).toString(),
       fetchImpl,
     );
