@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { fireEvent, render } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
-import { DASHBOARD_KEYS, useReorderWidgets } from "src/hooks/useDashboards";
+import { useReorderWidgets } from "src/hooks/useDashboards";
 
 vi.mock("src/utils/axios", async (importOriginal) => {
   const actual = await importOriginal();
@@ -54,7 +54,7 @@ describe("useReorderWidgets optimistic concurrency", () => {
       },
     );
     expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: DASHBOARD_KEYS.detail("dash-1"),
+      queryKey: ["dashboards", "detail", "dash-1"],
     });
   });
 });
@@ -66,46 +66,70 @@ describe("DashboardDetailView width resize isolation", () => {
     const updateWidgetMutate = vi.fn();
     const reorderWidgetsMutate = vi.fn();
 
-    vi.doMock("src/hooks/useDashboards", () => ({
-      useDashboardDetail: () => ({
-        data: {
-          id: "dash-1",
-          name: "Layout Test",
-          updated_at: "2026-12-23T10:00:00.000000Z",
-          widgets: [
-            { id: "w-a", name: "Widget A", position: 0, width: 6, height: 4 },
-            { id: "w-b", name: "Widget B", position: 1, width: 6, height: 4 },
-            { id: "w-c", name: "Widget C", position: 2, width: 12, height: 4 },
-          ],
-        },
-        isLoading: false,
-        isError: false,
-        error: null,
-        refetch: vi.fn(),
-      }),
-      useUpdateDashboard: () => ({ mutate: vi.fn() }),
-      useUpdateWidget: () => ({ mutate: updateWidgetMutate }),
-      useDeleteWidget: () => ({ mutate: vi.fn(), isPending: false }),
-      useDeleteDashboard: () => ({ mutate: vi.fn(), isPending: false }),
-      useExportDashboard: () => ({ mutateAsync: vi.fn(), isPending: false }),
-      useReorderWidgets: () => ({ mutate: reorderWidgetsMutate }),
-      useDuplicateWidget: () => ({ mutate: vi.fn() }),
-      useCreateWidget: () => ({ mutateAsync: vi.fn() }),
-    }));
+    const detailResult = {
+      data: {
+        id: "dash-1",
+        name: "Layout Test",
+        updated_at: "2026-12-23T10:00:00.000000Z",
+        widgets: [
+          { id: "w-a", name: "Widget A", position: 0, width: 6, height: 4 },
+          { id: "w-b", name: "Widget B", position: 1, width: 6, height: 4 },
+          { id: "w-c", name: "Widget C", position: 2, width: 12, height: 4 },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    };
+    const resolveWorkspaceResult = {
+      data: null,
+      isFetching: false,
+      error: null,
+      refetch: vi.fn(),
+    };
+    const updateDashboardMutation = { mutate: vi.fn() };
+    const updateWidgetMutation = { mutate: updateWidgetMutate };
+    const deleteWidgetMutation = { mutate: vi.fn(), isPending: false };
+    const deleteDashboardMutation = { mutate: vi.fn(), isPending: false };
+    const exportDashboardMutation = { mutateAsync: vi.fn(), isPending: false };
+    const reorderWidgetsMutation = { mutate: reorderWidgetsMutate };
+    const duplicateWidgetMutation = { mutate: vi.fn() };
+    const createWidgetMutation = { mutateAsync: vi.fn() };
+    const editPerms = {
+      canCreate: true,
+      canUpdate: true,
+      canDelete: true,
+      isReadOnly: false,
+    };
+    const routeParams = { dashboardId: "dash-1" };
+    const navigateFn = vi.fn();
+
+    vi.doMock("src/hooks/useDashboards", async (importOriginal) => {
+      const actual = await importOriginal();
+      return {
+        ...actual,
+        useDashboardDetail: () => detailResult,
+        useResolveDashboardWorkspace: () => resolveWorkspaceResult,
+        useUpdateDashboard: () => updateDashboardMutation,
+        useUpdateWidget: () => updateWidgetMutation,
+        useDeleteWidget: () => deleteWidgetMutation,
+        useDeleteDashboard: () => deleteDashboardMutation,
+        useExportDashboard: () => exportDashboardMutation,
+        useReorderWidgets: () => reorderWidgetsMutation,
+        useDuplicateWidget: () => duplicateWidgetMutation,
+        useCreateWidget: () => createWidgetMutation,
+      };
+    });
 
     vi.doMock("react-router-dom", async (orig) => ({
       ...(await orig()),
-      useParams: () => ({ dashboardId: "dash-1" }),
-      useNavigate: () => vi.fn(),
+      useParams: () => routeParams,
+      useNavigate: () => navigateFn,
     }));
 
     vi.doMock("../hooks/useCanEditDashboard", () => ({
-      default: () => ({
-        canCreate: true,
-        canUpdate: true,
-        canDelete: true,
-        isReadOnly: false,
-      }),
+      default: () => editPerms,
     }));
 
     vi.doMock("../WidgetChart", () => ({ default: () => null }));
