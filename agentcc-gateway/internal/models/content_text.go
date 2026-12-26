@@ -148,7 +148,8 @@ func (w *contentWalk) object(pos int, fields []string, inText bool) int {
 }
 
 // documentSource walks a document part's source object: for type "text" it
-// reads source.data, for type "content" it reads source.content, and for any
+// reads source.data, for type "content" or an untyped source it walks text
+// fields (such as source.content, without reading source.data), and for any
 // other source type (such as base64 or url) it skips the object so encoded
 // data is never read as text.
 func (w *contentWalk) documentSource(pos int) int {
@@ -165,7 +166,7 @@ func (w *contentWalk) documentSource(pos int) int {
 			}
 		}
 		return pos + 1
-	case "content":
+	case "content", "":
 		return w.object(pos, nil, false)
 	default:
 		return skipJSONValue(w.raw, pos)
