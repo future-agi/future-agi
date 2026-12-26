@@ -1,6 +1,7 @@
 package batch
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -78,6 +79,7 @@ type Processor struct {
 	unheldSince sync.Map
 	creditWait  creditWait // defaultCreditWait when zero
 	reads       readTurns
+	items       *sharedPlaces // nil: only its max_concurrency limits a batch
 }
 
 // Batch represents a group of requests processed together.
@@ -475,6 +477,7 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 		defer caller.giveRoomBack()
 	}
 	free := newPlaces(b.MaxConc, p.creditWait)
+	free.gate, free.tenant = p.items, cmp.Or(b.OrgID, b.KeyID)
 	var wg sync.WaitGroup
 
 	for i, req := range requests {
@@ -504,6 +507,9 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 					b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
 					b.mu.Unlock()
 					b.cancelled.Add(1)
+					if placed {
+						free.release(false)
+					}
 					return
 				}
 				if !placed {
