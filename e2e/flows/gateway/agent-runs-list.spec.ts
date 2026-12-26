@@ -43,11 +43,13 @@ test(
         "search for the quiet agent and see only its run",
         `page through the ${TEAM_RUNS} runs of a team while one of them goes on working, and see each run once`,
         "open the busy run by its id and read its summary",
+        "read on the busy run's page, which has called no tool, that this stack's gateway, without Redis, cannot stop it",
       ],
       backendChecks: [
         "every request is stored in PG agentcc_request_log under the org",
         "the runs API lists both runs, newest first, with all of their requests counted",
         "a request that its caller stopped is counted as a request and not as an error",
+        "the run guard finds the run by its model calls and answers 503 run_guard_unavailable, not 404",
       ],
     }),
   },
@@ -208,6 +210,21 @@ test(
         request_count: BUSY_CALLS,
         error_count: 0,
       });
+    });
+
+    // The gateway of this stack has no Redis, where it keeps the stops. The unit
+    // tests of the page and of the API stop and resume a run.
+    await test.step("UI: the run is found by its model calls, and the page says why it cannot be stopped here", async () => {
+      const guard = page.getByRole("region", { name: "Run guard" });
+      await expect(
+        guard.getByText("This gateway cannot stop or resume a run right now"),
+      ).toBeVisible({ timeout: UI_READY });
+      await expect(guard.getByRole("alert")).toHaveCount(0);
+      const refused = await actor.api.request(
+        "get",
+        `/agentcc/mcp/runs/${encodeURIComponent(busy.runId)}/guard/`,
+      );
+      expect(refused.status).toBe(503);
     });
 
     await req.dispose();

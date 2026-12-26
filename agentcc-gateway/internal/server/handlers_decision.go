@@ -125,6 +125,10 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 		models.WriteError(w, apiErr)
 		return
 	}
+	if refusal := h.stoppedRunRefusal(ctx, r, rc, body, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+		return
+	}
 	target, err := h.resolveDecision(r.Context(), r.Header, rc, req, providerKey, hasProviderKey, orgID, orgCfg)
 	if err != nil {
 		models.WriteErrorFromError(w, err)

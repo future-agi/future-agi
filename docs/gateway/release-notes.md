@@ -567,6 +567,78 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
   stay or go. A `base_url` of another host, or with a path of its own on this
   one, keeps its prefix.
 
+### An agent run that has called only models can be stopped
+
+- Stop and Resume now take a run by its model calls too. Before, they answered 404
+  "Run not found" until the run had called a tool, and the run went on. This holds
+  for `/agentcc/mcp/runs/<run id or budget scope>/guard/`, `/stop/` and `/resume/`
+  and for the Call log page.
+- A stopped run gets 402 `agent_run_stopped` on every API that sets a model to work:
+  chat completions, completions, Messages, Responses, Gemini, embeddings, rerank,
+  images, speech, transcription and translation, OCR, search, decisions, video,
+  speech relays and runs of the Assistants API. Before, only chat, Messages,
+  embeddings, rerank and tool calls were refused, and embeddings and rerank only when a
+  header named the run, not their body. Token counts are not refused: they cost nothing.
+- A call that is under way at the stop is finished, but nothing more is sent for it on any
+  of these APIs: no retry, and no fallback model. The caller gets the error of the call that
+  was made.
+- Embeddings and rerank also read the stop of a budget scope that only their body names,
+  beside a run in a header.
+- These APIs read the stop from Redis when a call names a run. Decisions, OCR, search,
+  video, speech relays and Assistants runs did not do that before: while Redis is away,
+  they answer such a call with 503 `budget_state_unavailable`, as chat does, unless the
+  organization sets `budgets.fail_mode` to `open`.
+- The request log names the run and its budget scope for each of these APIs that writes
+  one. Before, it did for chat, embeddings and rerank only, so a run of other calls was
+  not listed.
+- A run that has called no tool is looked for in the request logs of the last seven
+  days. A request stands there a few seconds after it ended, so a run cannot be stopped
+  while its first answer is still being written. An organization that does not store
+  request logs can stop only a run that has called a tool. The answer says which it is.
+- The look-up is held to the same time limit as the Logs page. After it, the answer is
+  400 `query_timeout`: "The run was not stopped: the look-up took too long."
+- A stop reaches every budget scope that the stored calls of the run have, those of its
+  tool calls and those of its model calls. Before, a run with several was refused with 409,
+  and a run whose tool calls had no scope was said to be stopped while its model calls went
+  on in theirs. The answer has two new fields: `stopped_scopes`, and `scopes_left` for
+  those whose stop the gateway did not confirm. `stopped` is `true` when none is left. A
+  budget scope can belong to other runs: they are stopped too, as before. The gateway is
+  asked for several scopes at a time and for 15 seconds at most. What is left then is
+  named, and another stop goes on with it.
+- When the gateway does not answer a stop or a resume in time, the answer 502 says that the
+  run may be stopped or resumed all the same, and the audit log keeps who asked for it.
+- Its state and Resume are for each scope by itself. For the run ID alone they answer 409
+  `run_scope_ambiguous`, as before, and name the scopes in `details.budget_scopes`. The page
+  offers each of them. In the API, a `~` before a budget scope asks for that very one, also
+  to stop it alone. The answer 409 says so too.
+- The run's own page (AI Gateway > Runs) has Stop run and Resume run, for an Owner or
+  Admin, up to seven days after its last request.
+- A gateway without Redis, or whose Redis is away, cannot stop a run. The page and the
+  API say so (503 `run_guard_unavailable`). Before, they said that the gateway could
+  not be reached.
+- The refusal names the page first where every run can be resumed: AI Gateway > Runs.
+
+Proof: `test_a_run_that_has_called_only_models_is_stopped_and_resumed`,
+`test_a_stop_reaches_the_scopes_of_the_tool_calls_and_of_the_model_calls`,
+`test_a_stop_names_the_scopes_that_it_could_not_reach`,
+`test_a_stop_reaches_thousands_of_scopes_in_time`,
+`TestAStopOfEachScopeOfARunHoldsOnEveryGateway`,
+`test_a_model_call_makes_a_run_only_for_its_organization_and_period`,
+`test_a_gateway_without_a_store_for_stops_says_so`,
+`test_each_budget_scope_of_a_run_is_stopped_by_itself`,
+`test_an_unknown_run_is_told_what_is_stored`,
+`test_a_look_up_that_takes_too_long_says_that_nothing_happened`,
+`TestAStoppedRunGetsNoAnswerOnAnyRoute`, `TestACallUnderWayAtTheStopIsNotTriedAgain`,
+`TestAMessagesCallUnderWayAtTheStopIsNotTriedAgain`,
+`TestAResponsesCallUnderWayAtTheStopIsNotTriedAgain`,
+`test_a_further_stop_goes_on_with_the_scopes_that_are_left`,
+`test_a_change_without_an_answer_is_said_and_recorded`,
+`TestTheLogNamesTheRunOnEveryRoute`.
+
+**Who notices:** Owners and Admins who stop a run, and agents that send
+`x-agentcc-run-id` on calls other than chat. **What to do:** a program that stops runs over
+the API reads `scopes_left`, and stops the run again when it is not empty.
+
 ### The tool pages say what is wrong and what is missing
 
 - "Test connection" of an MCP server answered some failures with a code only, such as
@@ -1438,6 +1510,16 @@ Proof: `TestRawBodyIsFreeWhileTheProviderWorks`,
 **Who notices:** a gateway with many large chat requests at the same time.
 **What to do:** nothing.
 
+### A seed reaches Gemini, Vertex and Cohere
+
+- `seed` of a chat request is now sent to Gemini, Vertex and Cohere. It was left
+  out before. Repeated requests with the same seed can now give the same answer,
+  as far as the provider promises it.
+- A seed that the provider does not take (a negative one for Cohere, one of more
+  than 32 bits for Gemini) is left out, and the answer names `seed_unsupported`.
+- When a provider refuses a request that has a seed, it is sent once more without it,
+  as before, and the answer names `seed_unsupported`.
+
 ### Requests with long lists take less memory
 
 - A request with a long list of messages, tools, tool calls, Responses input
@@ -1764,16 +1846,26 @@ Proof: `TestOwnKeyPrefixedModelReachesTheHostAsItsOwnID`, `TestGenAISlashNameIsH
   answer are no longer byte for byte those of a call that passes through.
 - A chain saved for the whole id still wins. `deepseek/deepseek-r1` on OpenRouter
   is a name of its own, as for model timeouts above.
-- `POST /v1/messages` to an Anthropic provider of your own is different: a call
-  under the whole id still goes to it as written, without a fallback, as before.
-  A chain saved for the whole id still runs there, and with it the request is
-  translated.
+- `POST /v1/messages` to an Anthropic provider of your own: a call under the whole id
+  runs the chain of the plain name too, and still goes out as it is written. When its
+  provider answers, the request and the answer are byte for byte those of a call without
+  a chain. The next model must have a provider that speaks the Messages API; another one
+  is passed over. With a maximum cost for a call (`managed_models.max_call_cost_usd`), or
+  for a request that needs computer use, no chain runs there. A chain saved for the whole
+  id still runs as before, and with it the request is translated.
+- A stream on `/v1/messages` that breaks before its first event asks the next model of
+  such a chain. When that fails too, the answer is an HTTP error, where a call without a
+  chain gets status 200 and an error event.
+- A refusal of a call with a chain on `/v1/messages`, not streamed, names the provider
+  that refused it in `x-agentcc-provider`, as one without a chain does.
 - The models a chain may reach do not change: the key's models, providers,
   groups and budgets are checked on every one of them, as before.
 
 Proof: `TestFallbackChainCoversTheModelNamedWithItsProvider`,
 `TestModelFallbackServesTheModelNamedWithItsProvider`,
-`TestMessagesUnderTheFullIDPassThroughAsWritten`
+`TestMessagesUnderTheFullIDPassThroughAsWritten`,
+`TestMessagesFallbackRunsForEitherNameOfTheModel`,
+`TestAPlainChainChangesNoMessagesAnswerThatItCannotHelp`
 
 **Who notices:** an organization with a chain that calls the model as
 `provider/model`: when that provider fails, the next model answers and its
@@ -1781,7 +1873,7 @@ price applies. That holds for a request with `provider.allow_fallbacks: false`
 too: it limits the providers of a model, not the chain. **What to do:** look for chains
 that were saved with the provider in another letter case and never ran; delete those
 that you do not want.
-To send a chat request without a fallback, add the header
+To send a request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
 
 ### The cache marks of a Messages client reach Claude and Nova on Amazon Bedrock
@@ -10211,14 +10303,15 @@ neither served nor named is dropped, as before.
   request that fires an alert waits for the channels to answer (each one up
   to 10 seconds) before its response is sent.
 - **Chat parameters the Anthropic, Gemini and Bedrock adapters do not send.**
-  A chat request translated for one of these providers loses these fields,
-  with no error or header to say so: on Anthropic and Bedrock, `n`, `seed`,
+  A chat request translated for one of these providers loses these fields, and
+  the answer names them in `x-agentcc-translation-drops` (all but `user`): on
+  Anthropic and Bedrock, `n`, `seed`,
   `presence_penalty`, `frequency_penalty`, `logit_bias`, `logprobs`,
   `top_logprobs`, `user`, `service_tier`, a `response_format` of type
   `json_object` (only `json_schema` is sent) and a request for extended
   thinking (`thinking`, `thinking_budget` or `reasoning_effort`); on Gemini,
-  `n`, `seed`, `presence_penalty`, `frequency_penalty`, `logit_bias`,
-  `logprobs`, `top_logprobs`, `user` and `service_tier` (`json_object`,
+  `n`, `presence_penalty`, `frequency_penalty`, `logit_bias`,
+  `logprobs`, `top_logprobs`, `user` and `service_tier` (`seed`, `json_object`,
   `json_schema`, `thinking_budget` and `reasoning_effort` are sent).
   Requests to OpenAI-format providers carry them as sent
   (`TestR7iChatParametersThisAdapterDoesNotSend` in each of the three

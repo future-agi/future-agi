@@ -6522,7 +6522,9 @@ export const AgentccAnalyticsOverviewQueryParams = zod.object({
   cache_savings: zod
     .boolean()
     .optional()
-    .describe("Add what the answers served from the cache had cost."),
+    .describe(
+      "Answer only what the answers served from the cache had cost, without the other figures.",
+    ),
 });
 
 export const AgentccAnalyticsOverviewResponseItem = zod.object({

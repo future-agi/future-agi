@@ -12,7 +12,7 @@ import { classify, readManagedRefusal } from "../managedRefusals";
 // same text, word for word, without the console's last sentence.
 const LABEL = "Start a new run in a new run scope";
 const HOW =
-  "Send a new x-agentcc-budget-scope header if the run sends one, else a new x-agentcc-run-id header. An agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope. Or an Owner or Admin can resume this run in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets.";
+  "Send a new x-agentcc-budget-scope header if the run sends one, else a new x-agentcc-run-id header. An agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope. Or an Owner or Admin can resume this run in AI Gateway > Runs, in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets.";
 const BODY = `${LABEL}. ${HOW} The console will not retry automatically.`;
 
 const stopped = (metadata = {}) => ({

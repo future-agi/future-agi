@@ -19,6 +19,7 @@ from agentcc.serializers.request_log import AgentccRequestLogSerializer
 from agentcc.serializers.request_queries import GatewayOverviewQuerySerializer
 from agentcc.services.analytics import (
     ChartWindowTooLarge,
+    get_cache_savings,
     get_cost_breakdown,
     get_error_breakdown,
     get_guardrail_overview,
@@ -111,12 +112,16 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
         """KPI cards with trend comparison."""
         try:
             period_start, period_end, _ = parse_time_range(request.query_params)
-            result = get_overview_kpis(
+            asked = (
+                get_cache_savings
+                if request.validated_query_data.get("cache_savings")
+                else get_overview_kpis
+            )
+            result = asked(
                 self.get_queryset(),
                 period_start,
                 period_end,
                 metric_buckets=self.get_metric_buckets(),
-                cache_savings=request.validated_query_data.get("cache_savings", False),
             )
             return self._gm.success_response(result)
         except Exception as e:
