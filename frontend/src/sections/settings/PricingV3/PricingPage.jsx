@@ -62,7 +62,7 @@ import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionC
 import PendingCancelNotice from "src/sections/settings/BillingV2/PendingCancelNotice";
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
 import BankPaymentNotice from "./BankPaymentNotice";
-import { goToTheBank, useBankPayment } from "./bankPayment";
+import { forgetBankPayment, goToTheBank, useBankPayment } from "./bankPayment";
 import CardProblemNotice from "./CardProblemNotice";
 import SalesPlanCard from "./SalesPlanCard";
 import PlanSetupNotice from "./PlanSetupNotice";
@@ -1597,6 +1597,7 @@ export default function PricingPage() {
             return;
           }
           if (handlePaymentConfirmation(result, bought)) return;
+          forgetBankPayment();
           enqueueSnackbar("Plan upgraded successfully!", {
             variant: "success",
           });
@@ -1765,6 +1766,7 @@ export default function PricingPage() {
       }
       // Chosen again, or another plan, while the page still waited.
       endPurchase();
+      forgetBankPayment();
       enqueueSnackbar("Plan updated successfully!", { variant: "success" });
       announceLimitOf(result);
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
@@ -1824,10 +1826,16 @@ export default function PricingPage() {
         return;
       }
       const result = res.data?.result;
-      if (handlePaymentConfirmation(result, { addon: plan })) {
+      const bought = {
+        addon: plan,
+        before: data?.plan_v2,
+        packs: data?.burst_packs,
+      };
+      if (handlePaymentConfirmation(result, bought)) {
         closeDialog();
         return;
       }
+      forgetBankPayment();
       // The reply's own `plan` is the plan the add-on sits on.
       const addonName = data?.addons?.find((a) => a.key === plan)?.display_name;
       enqueueSnackbar(`${addonName || "Add-on"} add-on activated!`, {
@@ -1858,6 +1866,7 @@ export default function PricingPage() {
       axios.post(endpoints.settings.v2.removeAddon, removeAddonRequest(plan)),
     meta: { errorHandled: true },
     onSuccess: (res, plan) => {
+      forgetBankPayment();
       const action = res?.data?.result?.action;
       const removedImmediately =
         plan === "security_pack" ||
@@ -1923,6 +1932,7 @@ export default function PricingPage() {
         : axios.post(endpoints.settings.v2.downgradeToFree, {}),
     meta: { errorHandled: true },
     onSuccess: (res) => {
+      forgetBankPayment();
       const { message, variant } = downgradeNotice(res?.data?.result);
       enqueueSnackbar(message, { variant });
     },
@@ -2059,7 +2069,7 @@ export default function PricingPage() {
   }, [purchase, isPlanThere]);
   // Bought by a colleague, or in another window, and not there yet.
   const setUpByOthers = purchase ? null : data?.plan_being_set_up;
-  const [bankPayment, closeBankPayment] = useBankPayment(data);
+  const bankPayment = useBankPayment(data);
   const isAnyPlanAwaited = Boolean(setUpByOthers || bankPayment);
   useEffect(() => {
     if (!isAnyPlanAwaited) return undefined;
@@ -2080,7 +2090,7 @@ export default function PricingPage() {
     />
   ) : (
     bankPayment && (
-      <BankPaymentNotice url={bankPayment.url} onClose={closeBankPayment} />
+      <BankPaymentNotice url={bankPayment.url} onClose={forgetBankPayment} />
     )
   );
   // Off only while the page can expect the answer. After that the purchase can

@@ -180,6 +180,78 @@ describe("a payment the bank wants confirmed", () => {
     expect(bankNotice()).not.toBeInTheDocument();
   });
 
+  describe("that another change has ended", () => {
+    // Business was chosen on Team, and its payment was left at the bank.
+    const leaveBusinessAtTheBank = async () => {
+      savePurchase({ plan: "business", before: "team" });
+      at("?upgrade=success&session_id=cs_1");
+      mockPut.mockResolvedValue(waiting({ checkout_url: INVOICE_URL }));
+      await renderPlans("team");
+      await waitFor(() => expect(bankNotice()).toBeInTheDocument());
+      cleanup();
+      at("");
+    };
+    const isGoneForGood = async (plan) => {
+      await waitFor(() => expect(bankNotice()).not.toBeInTheDocument());
+      cleanup();
+      await renderPlans(plan);
+      expect(bankNotice()).not.toBeInTheDocument();
+    };
+
+    it("goes when another plan was bought instead", async () => {
+      savePurchase({ plan: "business", before: "developer" });
+      at("?upgrade=success&session_id=cs_1");
+      mockPut.mockResolvedValue(waiting({ checkout_url: INVOICE_URL }));
+      await renderPlans("developer");
+      await waitFor(() => expect(bankNotice()).toBeInTheDocument());
+      cleanup();
+      at("");
+      await renderPlans("developer");
+      mockPost.mockResolvedValue({ data: { result: { plan: "team" } } });
+
+      fireEvent.click(screen.getByRole("button", { name: "Upgrade to Team" }));
+      const confirm = await screen.findByRole("button", {
+        name: "Confirm upgrade",
+      });
+      await waitFor(() => expect(confirm).toBeEnabled());
+      fireEvent.click(confirm);
+
+      await waitFor(() =>
+        expect(messages()).toContain("Plan updated successfully!"),
+      );
+      await isGoneForGood("developer");
+    });
+
+    it("goes when the plan was left", async () => {
+      await leaveBusinessAtTheBank();
+      await renderPlans("team");
+      expect(bankNotice()).toBeInTheDocument();
+      mockPost.mockResolvedValue({
+        data: { result: { action: "cancel_scheduled" } },
+      });
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Switch to Developer" }),
+      );
+      const confirm = await screen.findByRole("button", {
+        name: "Downgrade Plan",
+      });
+      await waitFor(() => expect(confirm).toBeEnabled());
+      fireEvent.click(confirm);
+
+      await isGoneForGood("team");
+    });
+
+    it("goes when a colleague has changed the plan", async () => {
+      await leaveBusinessAtTheBank();
+
+      await renderPlans("developer");
+
+      expect(bankNotice()).not.toBeInTheDocument();
+      await isGoneForGood("team");
+    });
+  });
+
   it("lets the person close the notice about an add-on", async () => {
     const location = at("");
     answerAdd(waiting({ hosted_invoice_url: INVOICE_URL }));
