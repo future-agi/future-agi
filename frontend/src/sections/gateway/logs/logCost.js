@@ -3,7 +3,8 @@
 // 0 for such a request; its cost_source column tells the two apart.
 //
 // - A request the gateway found no price for reads "—", titled "No price
-//   found" (isUnpriced).
+//   found" (isUnpriced). One whose cost the log does not have yet reads "—"
+//   too, titled "Cost not known yet" (isCostPending).
 // - "$0.00" only when a charge was computed and came to zero: the gateway
 //   priced the request (a cache hit, a free model) and says how with a cost
 //   source.

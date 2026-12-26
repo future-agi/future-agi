@@ -32,7 +32,20 @@ describe("SessionExplorer", () => {
     ["priced", "0.5", { cost_source: "catalog" }, "$0.50", null],
     ["free", 0, { cost_source: "org_custom" }, "$0.00", null],
     ["unpriced", 0, { cost_source: "unpriced" }, "—", "No price found"],
-    ["empty unpriced", null, { cost_source: "unpriced" }, "—", "No price found"],
+    [
+      "empty unpriced",
+      null,
+      { cost_source: "unpriced" },
+      "—",
+      "No price found",
+    ],
+    [
+      "waiting",
+      "0.000000",
+      { cost_source: "unpriced", cost_pending: true },
+      "—",
+      "Cost not known yet",
+    ],
     ["unknown source", 0, {}, "—", "No charge computed"],
   ])(
     "matches the drawer for a %s request",

@@ -92,6 +92,18 @@ const LEGACY_PRICED = {
   billing_mode: null,
 };
 
+// A stopped stream whose cost the log does not have yet.
+const WAITING = {
+  ...BASE,
+  id: "waiting",
+  request_id: "req-waiting",
+  status_code: 499,
+  cost: "0.000000",
+  cost_source: "unpriced",
+  billing_mode: "managed",
+  metadata: { cost_source: "unpriced", cost_pending: true },
+};
+
 const baseProps = {
   filters: {},
   setFilter: vi.fn(),
@@ -129,6 +141,14 @@ describe("a request's cost: no charge computed reads an em dash, a computed zero
     expect(costCell(refused)).not.toHaveTextContent("$0.00");
     expect(costCell(cacheHit)).toHaveTextContent("$0.00");
     expect(costCell(legacy)).toHaveTextContent("$0.001");
+  });
+
+  it("the Logs row reads — titled Cost not known yet for a stopped stream", () => {
+    state.rows = [WAITING];
+    render(<RequestTable {...baseProps} />);
+    const cell = costCell(gridRows()[0]);
+    expect(cell).toHaveTextContent(/^—$/);
+    expect(within(cell).getByTitle("Cost not known yet")).toBeVisible();
   });
 
   it("the drawer's Cost and Billed read — with No charge computed for a refused request", () => {

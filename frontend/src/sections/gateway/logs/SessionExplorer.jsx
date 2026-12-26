@@ -36,7 +36,7 @@ import {
   formatLogCostCell,
   noChargeComputed,
 } from "./logCost";
-import { EMPTY, NO_PRICE, costTooltip, isUnpriced } from "../utils/formatters";
+import { EMPTY, costTooltip, unknownCostText } from "../utils/formatters";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -174,9 +174,9 @@ function SessionDetail({ sessionId, onRequestClick }) {
                 {req.latency_ms != null ? `${req.latency_ms}ms` : EMPTY}
               </Typography>
             </TableCell>
-            {isUnpriced(req) || noChargeComputed(req) ? (
+            {unknownCostText(req) || noChargeComputed(req) ? (
               <TableCell
-                title={isUnpriced(req) ? NO_PRICE : NO_CHARGE}
+                title={unknownCostText(req) ?? NO_CHARGE}
                 sx={{ fontVariantNumeric: "tabular-nums" }}
               >
                 {EMPTY}

@@ -32,10 +32,9 @@ import { deniedToolOf } from "../logs/enforcement";
 import CostTotal from "../components/CostTotal";
 import {
   EMPTY,
-  NO_PRICE,
   formatCost,
   formatDuration,
-  isUnpriced,
+  unknownCostText,
 } from "../utils/formatters";
 import { CALLS_PAGE_SIZE, useRunCalls, useRunSummary } from "./hooks/useRuns";
 import { cleanCost } from "../utils/costNoise";
@@ -124,9 +123,9 @@ function CallRow({ call, axis, onOpen, first }) {
             </Typography>
             <Typography typography="s3" color="text.secondary" noWrap>
               {`${formatDuration(call.latency_ms)} · `}
-              {/* A call with no price reads as Logs does, never $0.00. */}
-              {isUnpriced(call) ? (
-                <Box component="span" title={NO_PRICE}>
+              {/* An unknown cost reads as Logs does, never $0.00. */}
+              {unknownCostText(call) ? (
+                <Box component="span" title={unknownCostText(call)}>
                   {EMPTY}
                 </Box>
               ) : (

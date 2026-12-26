@@ -85,6 +85,20 @@ export function isUnpriced(log) {
   return Number(log.cost) === 0;
 }
 
+/** What a request's cost reads while the log does not have it yet. */
+export const COST_PENDING = "Cost not known yet";
+
+/** Whether the log does not have the request's cost yet (only a real `true`). */
+export function isCostPending(log) {
+  return log?.metadata?.cost_pending === true;
+}
+
+/** Why a request's cost is unknown, or null when it is known. */
+export function unknownCostText(log) {
+  if (isCostPending(log)) return COST_PENDING;
+  return isUnpriced(log) ? NO_PRICE : null;
+}
+
 // A floor: the priced part of a total some of whose requests had no price.
 const AT_LEAST = "\u2265\u00a0";
 
