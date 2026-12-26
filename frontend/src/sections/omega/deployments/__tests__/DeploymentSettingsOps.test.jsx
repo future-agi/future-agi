@@ -284,6 +284,71 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     ).toHaveTextContent(/restart the app/);
   });
 
+  it("offers no model spend limit where the server gives apps no model access, and says what the app needs", async () => {
+    openResources(
+      {},
+      {
+        getModelSpendLimit: vi.fn(async () => ({
+          monthlyLimitMicros: null,
+          spentThisMonthMicros: null,
+          state: "none",
+          restartNeeded: false,
+          modelAccess: false,
+        })),
+      },
+    );
+    const card = await screen.findByTestId("settings-model-spend-limit");
+    expect(
+      await within(card).findByTestId("model-spend-limit-no-access"),
+    ).toHaveTextContent(
+      /gives apps no model access.*needs a model key of its own.*OPENAI_API_KEY/,
+    );
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("spinbutton")).not.toBeInTheDocument();
+  });
+
+  it("still removes a limit that is stored on such a server, after asking once", async () => {
+    const setModelSpendLimit = vi.fn(async () => ({
+      monthlyLimitMicros: null,
+      spentThisMonthMicros: null,
+      state: "none",
+      restartNeeded: false,
+      modelAccess: false,
+    }));
+    openResources(
+      {},
+      {
+        getModelSpendLimit: vi.fn(async () => ({
+          monthlyLimitMicros: 5_000_000,
+          spentThisMonthMicros: null,
+          state: "unavailable",
+          restartNeeded: false,
+          modelAccess: false,
+        })),
+        setModelSpendLimit,
+      },
+    );
+    const card = await screen.findByTestId("settings-model-spend-limit");
+    await within(card).findByText(/is\s+stored\. It limits nothing here/);
+    expect(card).not.toHaveTextContent(/could not be read/);
+    await userEvent.click(within(card).getByTestId("model-spend-limit-clear"));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      /It limits nothing while this server gives apps no model access/,
+    );
+    expect(setModelSpendLimit).not.toHaveBeenCalled();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Remove limit" }),
+    );
+    await waitFor(() =>
+      expect(setModelSpendLimit).toHaveBeenCalledWith(ID, {
+        monthlyLimitMicros: null,
+      }),
+    );
+    await waitFor(() =>
+      expect(card).not.toHaveTextContent(/It limits nothing here/),
+    );
+  });
+
   it.each([
     ["ok", 1_000_000, null],
     [
