@@ -255,7 +255,7 @@ type StoppedStreamsConfig struct {
 	// MaxPending is how many streams may wait, over all replicas. One more is charged
 	// at once.
 	MaxPending int `yaml:"max_pending" json:"max_pending"`
-	// MaxPendingPerOrg is the same for the streams of one organization.
+	// MaxPendingPerOrg is how many streams of one organization may wait.
 	MaxPendingPerOrg int `yaml:"max_pending_per_org" json:"max_pending_per_org"`
 	// MaxLookups is how many costs one replica asks for at the same time.
 	MaxLookups int `yaml:"max_lookups" json:"max_lookups"`

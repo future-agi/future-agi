@@ -610,6 +610,12 @@ managed:
 #     new_org_daily_cap_usd: 25  # each UTC day, for an org's first 7 days
 #     alert_usd_per_hour: 25     # managed_spend.anomaly alert past it (or on a 10x spike)
 #     auto_pause: false          # true: an anomaly also pauses the org (402 managed_spend_paused)
+#   stopped_streams:         # a stream on credits that ended before the provider reported its cost (needs Redis)
+#     cost_lookups: [2s, 5s, 10s, 20s, 40s, 1m, 2m, 5m, 10m]  # when to ask the provider for it, from the end of the stream;
+#                            # in rising order, at most 1h. [] asks for no cost: the text that was received is charged
+#     max_pending: 2000          # streams that may wait for their cost, over all replicas
+#     max_pending_per_org: 500
+#     max_lookups: 16            # how many costs one replica asks for at the same time
 
 # Explicit model-to-provider mapping (overrides provider-level models).
 # model_map:

@@ -398,6 +398,36 @@ Proof: `TestLogFlusher_HoldsNoBodyAboveTheLimit`,
 **Who notices:** operators who switched `include_bodies` on, by the memory of a
 gateway with large calls. **What to do:** nothing.
 
+### A stopped stream on credits is charged what the provider reports for it
+
+- A caller can stop a streamed call, and a stream can break. The provider can then
+  report the cost only after the end. For a call on credits the gateway asks for
+  that cost and charges the call once. The first lookup is 2 seconds after the end
+  and the last planned one after 10 minutes, with the default settings.
+- Until the cost is known, the credits that the call holds stay held. The budgets of
+  the organization and the run hold the call too. A key's budget counts a stopped
+  stream when its cost is known.
+- The request log has the call at once, marked as waiting for its cost. The cost and
+  the estimated tokens follow in the same row. The call counts as one request.
+- When the provider reports no cost, the charge is an estimate. For a call that the
+  caller stopped, it can include output that was generated and not sent. It is never
+  above the credit that was held for the call.
+- A call to a provider without such a lookup, and a call on an own key, do not wait.
+- `managed.stopped_streams` in `config.yaml` sets the times and how many calls can
+  wait. An empty `cost_lookups` turns the lookups off. The lookups need Redis.
+
+Who notices: organizations on credits whose callers stop streams. They have nothing to do.
+With a small balance, the next call can be refused until the cost is known.
+Operators update the backend before the gateway. The gateway's own metrics, alerts and
+traces show such a call without a cost. After a rollback, credits held for
+stopped streams are free again after 20 minutes at most with the default settings. A
+customer with a very small balance can see a few refusals until then.
+
+Proof: `TestStoppedStreamIsChargedItsFinalCost`, `TestStreamWithoutAFinalCost`,
+`TestStoppedStreamNeverCostsMoreThanItsHold`,
+`TestStoppedStreamCountsOnEveryBudget`, `TestLateCostIsLogged`,
+`TestUnfinishedStreamOnTheCallersOwnKey`, `TestStoppedStreamsLoadFromYAML`.
+
 ### A webhook says when the cost of a request is not known
 
 - `cost` in the payload of a gateway webhook is now `null` when no price is
