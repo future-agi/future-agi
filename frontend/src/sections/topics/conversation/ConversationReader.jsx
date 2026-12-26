@@ -1170,6 +1170,7 @@ export default function ConversationReader({
         ?.click();
       return;
     }
+    if (button?.matches(".md-copy")) say("Code copied");
     // Pressed with the mouse a button gives the focus back, one inside the
     // words to its turn, every other to the part that scrolls: then Space
     // and Page Down read on and never press it a second time. Pressed with a
@@ -1201,12 +1202,25 @@ export default function ConversationReader({
     () => (hasNext ? (stay) => goNext.current(stay) : null),
     [hasNext],
   );
+  // What confirms a copy on the screen stands outside the drawer, which hides
+  // everything else from a screen reader: it is said in here as well.
+  const copy = useRef(null);
+  copy.current = (no) => {
+    copyLink(no);
+    say(no ? `Link to turn ${no} copied` : "Link copied");
+  };
+  const canCopy = Boolean(copyLink);
+  const copyTurn = useMemo(
+    () => (canCopy ? (no) => copy.current(no) : undefined),
+    [canCopy],
+  );
   const copyId = {
     id: "id",
     text: `Copy ${one} ID`,
     onClick: () => {
       copyToClipboard(id);
       enqueueSnackbar(`${cap(one)} ID copied`, { variant: "success" });
+      say(`${cap(one)} ID copied`);
     },
   };
   return (
@@ -1237,12 +1251,12 @@ export default function ConversationReader({
         gone={status === "gone"}
         observe={observe}
         copyLink={
-          copyLink &&
+          copyTurn &&
           (() => {
             // The turn being read, when it is not the one it opens on.
             const n = kept().reading;
             const moved1 = model && n && n !== model.home;
-            copyLink(moved1 ? noOf(model, n) : null);
+            copyTurn(moved1 ? noOf(model, n) : null);
           })
         }
         menu={{ actions: moved ? [] : actions, more: [copyId, ...more] }}
@@ -1274,7 +1288,7 @@ export default function ConversationReader({
           actions={actions}
           moved={moved}
           observe={observe}
-          copyLink={copyLink}
+          copyLink={copyTurn}
           nextName={nameAt(1)}
           onNext={onNext}
           onMoved={passing.current ? undefined : seen}

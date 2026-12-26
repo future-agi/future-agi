@@ -633,6 +633,9 @@ describe("the keyboard", () => {
       within(first).getByRole("button", { name: "Copy link to turn 1" }),
     );
     expect(copyLink).toHaveBeenCalledWith(1);
+    expect(document.querySelector("[aria-live]")).toHaveTextContent(
+      "Link to turn 1 copied",
+    );
     expect(
       within(first).getByRole("link", { name: "Open trace" }),
     ).toHaveAttribute("href", "/dashboard/observe/p1/trace/t-1");
