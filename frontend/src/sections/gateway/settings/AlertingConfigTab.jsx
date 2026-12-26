@@ -1,6 +1,6 @@
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 /* eslint-disable react/prop-types */
-import React, { useState } from "react";
+import React from "react";
 import {
   Box,
   Stack,
@@ -32,6 +32,11 @@ import {
   isAlertDuration,
 } from "../constants/alerting";
 import SecretField, { isMaskedSecret } from "../components/SecretField";
+import {
+  extractAlertRules,
+  extractChannels,
+} from "../monitoring/alertingModel";
+import { useTyped } from "./typedEntries";
 
 const CONDITIONS = [
   { value: ">=", label: ">=" },
@@ -45,13 +50,20 @@ const CONDITIONS = [
 const durationInvalid = (value) =>
   typeof value === "string" && value.trim() !== "" && !isAlertDuration(value);
 
-const AlertingConfigTab = ({ alerting, onChange }) => {
+const AlertingConfigTab = ({
+  alerting,
+  onChange,
+  // What is typed and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
+}) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const config = alerting || {};
-  const rules = config.rules || [];
-  const channels = config.channels || [];
+  const rules = extractAlertRules({ alerting: config }).filter(Boolean);
+  const channels = extractChannels({ alerting: config }).filter(Boolean);
 
-  const [newChannelName, setNewChannelName] = useState("");
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
+  const newChannelName = typed.channel ?? "";
 
   const update = (key, value) => {
     onChange({ ...config, [key]: value });
@@ -104,7 +116,7 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
       ...channels,
       { name: newChannelName.trim(), type: "webhook", url: "" },
     ]);
-    setNewChannelName("");
+    type({ channel: "" });
   };
 
   const handleChannelChange = (idx, field, value) => {
@@ -255,7 +267,7 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                 size="small"
                 label="Channel name"
                 value={newChannelName}
-                onChange={(e) => setNewChannelName(e.target.value)}
+                onChange={(e) => type({ channel: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
