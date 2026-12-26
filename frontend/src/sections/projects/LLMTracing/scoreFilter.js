@@ -10,11 +10,6 @@ export const SCORE_FILTER_TYPE = "score";
 export const isScoreFilter = (filter) =>
   filter?.filter_config?.filter_type === SCORE_FILTER_TYPE;
 
-const TARGETS = {
-  trace: "on the trace",
-  observation_span: "on the span",
-  trace_session: "on the session",
-};
 const GIVERS = {
   human: "by people",
   end_user: "by end users",
@@ -85,7 +80,7 @@ export function scoredWhenText(from, to, now = new Date()) {
 }
 
 /** The chip of a score filter: { field: "Helpful", value: "thumbs down, given
- * 26 Nov to 26 Dec, by end users" }. */
+ * 26 Nov to 26 Dec, by end users" }. What was scored is what the list lists. */
 export function scoreFilterChip(filter, now) {
   const value = filter?.filter_config?.filter_value || {};
   const when = scoredWhenText(value.scored_from, value.scored_to, now);
@@ -93,7 +88,6 @@ export function scoreFilterChip(filter, now) {
     scoreAnswerText(value.answer, filter?.output_type),
     when && `given ${when}`,
     GIVERS[value.score_source],
-    TARGETS[value.source_type],
   ].filter(Boolean);
   return {
     field: filter?.display_name || "Annotation score",

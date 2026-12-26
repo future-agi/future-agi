@@ -121,7 +121,7 @@ describe("the words of a score filter", () => {
     ).toEqual({
       field: "Helpful",
       op: "",
-      value: "thumbs down, given 1 Dec to 7 Dec, by end users, on the trace",
+      value: "thumbs down, given 1 Dec to 7 Dec, by end users",
     });
     expect(
       scoreFilterChip({
@@ -141,7 +141,7 @@ describe("the chip in the list", () => {
       />,
     );
     expect(screen.getByText("Helpful")).toBeInTheDocument();
-    expect(screen.getByText("thumbs down, on the trace")).toBeInTheDocument();
+    expect(screen.getByText("thumbs down")).toBeInTheDocument();
     expect(screen.queryByText(/object Object/)).toBeNull();
   });
 
