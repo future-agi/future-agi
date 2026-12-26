@@ -258,6 +258,24 @@ Proof: `test_no_call_turns_daily_caps_on`,
 **Who notices:** programs that switch daily caps on by API. **What to do:** limit
 spend with a budget for the organization, a team, a user or a key.
 
+### On Future AGI Cloud, the log storage mode `observe_100` cannot be turned on by API
+
+- `privacy.gateway_log_storage_mode: "observe_100"` is refused with HTTP `400` by
+  `update-config` and `org-configs`, unless the organization runs with it already. The
+  mode stores the same as `raw_050`, and Billing's "Data retention" does not offer it
+  either.
+- Where the mode is in use, nothing changes: it stays, and other settings can be saved
+  beside it.
+- An older version of the settings that has this mode is restored as a new version with
+  `raw_050`.
+- Self-hosted installs can still choose it.
+
+Proof: `test_no_call_turns_the_mode_on`, `test_who_runs_with_the_mode_keeps_it`,
+`test_an_older_version_is_restored_with_raw_logs`,
+`test_a_self_hosted_install_can_still_choose_it`.
+
+**Who notices:** programs that set this mode by API. **What to do:** send `raw_050`.
+
 ### An event from a connected app waits while its receiver is away
 
 - The gateway keeps an accepted trigger event and sends it again until the
