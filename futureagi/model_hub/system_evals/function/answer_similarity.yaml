@@ -128,17 +128,19 @@ config:
                 if not word or not word[0].isalpha():
                     return "0000"
                 first_letter = word[0]
-                first_code = mapping.get(first_letter, '')
                 encoded = []
+                # H and W neither code nor separate equal codes. Vowels (and Y)
+                # separate them, so a repeated code after a vowel is kept:
+                # Tymczak -> T522, Honeyman -> H555, Baba -> B100.
+                previous_code = mapping.get(first_letter, '')
                 for char in word[1:]:
-                    code = mapping.get(char, '')
-                    if not code:
-                        continue
-                    if encoded and encoded[-1] == code:
-                        continue
-                    if not encoded and code == first_code:
-                        continue
-                    encoded.append(code)
+                    if char in mapping:
+                        code = mapping[char]
+                        if code != previous_code:
+                            encoded.append(code)
+                        previous_code = code
+                    elif char not in ('H', 'W'):
+                        previous_code = ''
                 return (first_letter + ''.join(encoded) + '000')[:4]
 
             tokens1 = set(soundex(w) for w in re.findall(r'\b\w+\b', response.lower()))
