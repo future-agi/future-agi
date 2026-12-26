@@ -82,23 +82,42 @@ describe("buildAutoCtx", () => {
       span_context: VERIFIED_SPAN,
     });
   });
-  it("sends only trace_id for Trace", () => {
+  it("sends trace_id and project_id for Trace when available", () => {
     expect(buildAutoCtx({ rowType: "Trace", currentRow: spanRow })).toEqual({
       trace_id: "t1",
+      project_id: "project-a",
+    });
+    expect(
+      buildAutoCtx({
+        rowType: "Trace",
+        currentRow: { trace_id: "t1" },
+        projectId: "project-b",
+      }),
+    ).toEqual({
+      trace_id: "t1",
+      project_id: "project-b",
     });
   });
   it("sends only session_id for Session", () => {
     expect(
       buildAutoCtx({
         rowType: "Session",
-        currentRow: { session_id: "sess1" },
+        currentRow: { session_id: "sess1", project_id: "project-a" },
+        projectId: "project-a",
       }),
     ).toEqual({ session_id: "sess1" });
   });
-  it("sends trace_id for VoiceCall", () => {
+  it("sends trace_id and project_id for VoiceCall when available", () => {
     expect(
       buildAutoCtx({ rowType: "VoiceCall", currentRow: { trace_id: "t1" } }),
     ).toEqual({ trace_id: "t1" });
+    expect(
+      buildAutoCtx({
+        rowType: "VoiceCall",
+        currentRow: { trace_id: "t1" },
+        projectId: "project-b",
+      }),
+    ).toEqual({ trace_id: "t1", project_id: "project-b" });
   });
   it("returns empty when currentRow is null", () => {
     expect(buildAutoCtx({ rowType: "Span", currentRow: null })).toEqual({});
@@ -248,6 +267,30 @@ describe("executeEvalForRow — single eval", () => {
       session_id: "sess1",
     });
   });
+
+  it.each(["Trace", "VoiceCall"])(
+    "includes project_id alongside trace_id for %s rows",
+    async (rowType) => {
+      POST.mockResolvedValueOnce({
+        data: { status: true, result: { score: 1 } },
+      });
+      await executeEvalForRow({
+        evalItem: { template_id: "tpl-1", model: "turing_large" },
+        rowType,
+        currentRow: { trace_id: "t1" },
+        spanDetail: { input: "hello" },
+        projectId: "project-a",
+        mapping: { question: "input" },
+      });
+      expect(POST).toHaveBeenCalledWith(
+        "/model-hub/eval-playground/",
+        expect.objectContaining({
+          trace_id: "t1",
+          project_id: "project-a",
+        }),
+      );
+    },
+  );
 
   it("does not trust an error payload carried by a successful response", async () => {
     POST.mockResolvedValueOnce({

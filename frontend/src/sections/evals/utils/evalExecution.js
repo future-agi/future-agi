@@ -51,7 +51,12 @@ export const normalizeRowType = (value) => {
 // A selected physical span is already authorized and verified by its detail
 // GET. Re-resolving a bare ID could evaluate a different service/hour/version.
 // Other row types retain their existing separate context contracts.
-export const buildAutoCtx = ({ rowType, currentRow, spanDetail }) => {
+export const buildAutoCtx = ({
+  rowType,
+  currentRow,
+  spanDetail,
+  projectId,
+}) => {
   const ctx = {};
   if (!currentRow) return ctx;
   const t = normalizeRowType(rowType);
@@ -61,9 +66,17 @@ export const buildAutoCtx = ({ rowType, currentRow, spanDetail }) => {
     };
   const traceId = currentRow.trace_id || currentRow.traceId;
   const sessionId = currentRow.session_id || currentRow.sessionId;
-  if (t === "Trace" && traceId) ctx.trace_id = traceId;
+  const resolvedProjectId =
+    projectId || currentRow.project_id || currentRow.projectId || null;
+  if (t === "Trace" && traceId) {
+    ctx.trace_id = traceId;
+    if (resolvedProjectId) ctx.project_id = resolvedProjectId;
+  }
   if (t === "Session" && sessionId) ctx.session_id = sessionId;
-  if (t === "VoiceCall" && traceId) ctx.trace_id = traceId;
+  if (t === "VoiceCall" && traceId) {
+    ctx.trace_id = traceId;
+    if (resolvedProjectId) ctx.project_id = resolvedProjectId;
+  }
   return ctx;
 };
 
@@ -235,6 +248,7 @@ export const executeEvalForRow = async ({
   rowType,
   currentRow,
   spanDetail,
+  projectId,
   mapping,
   rowFields,
   codeParams = evalItem?.config?.params ?? evalItem?.params,
@@ -348,7 +362,12 @@ export const executeEvalForRow = async ({
     // real DB); other row types send the locally-resolved `mapping` plus the
     // `mapping_paths` its values were read from, which let the server
     // re-check only the span sides those values were read from.
-    const autoCtx = buildAutoCtx({ rowType: t, currentRow, spanDetail });
+    const autoCtx = buildAutoCtx({
+      rowType: t,
+      currentRow,
+      spanDetail,
+      projectId,
+    });
     const singleConfig = { ...singleEvalConfigExtras };
     if (!isSession) singleConfig.mapping = resolvedMapping;
     if (codeParams && Object.keys(codeParams).length > 0) {

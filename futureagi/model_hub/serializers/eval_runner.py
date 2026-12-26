@@ -291,6 +291,7 @@ class EvalPlayGroundSerializer(serializers.Serializer):
     # Alternative: caller may pass IDs and the view will fetch the data.
     span_id = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     trace_id = serializers.UUIDField(required=False, allow_null=True)
+    project_id = serializers.UUIDField(required=False, allow_null=True)
     session_id = serializers.UUIDField(required=False, allow_null=True)
     call_id = serializers.UUIDField(required=False, allow_null=True)
     run_test_id = serializers.UUIDField(required=False, allow_null=True)

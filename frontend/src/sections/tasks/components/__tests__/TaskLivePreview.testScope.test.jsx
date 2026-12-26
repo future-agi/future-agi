@@ -164,6 +164,7 @@ describe("preview test ownership", () => {
       expect.objectContaining({
         currentRow: mocks.rows[0],
         spanDetail: mocks.rows[0],
+        projectId: "project-a",
       }),
     );
     await complete(pending, run, success("A"));
