@@ -30,6 +30,7 @@ BILLING_V2_OPERATOR_COMMANDS = frozenset(
         "older_wallet_payments",
         "provision_billing_v2_stripe",
         "reconcile_usage_from_event_log",
+        "retake_refused_usage",
         "retie_month_invoices",
         "rights_without_security_pack",
         "run_contract_invoicing",

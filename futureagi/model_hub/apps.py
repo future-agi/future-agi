@@ -167,6 +167,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "older_wallet_payments",
         "provision_billing_v2_stripe",
         "reconcile_usage_from_event_log",
+        # Takes refused usage events again (shows only, without --apply).
+        "retake_refused_usage",
         # Ties month rows to their own Stripe invoice (shows only, without --apply).
         "retie_month_invoices",
         # Only a list: rights that stayed after the Security Pack was removed.
