@@ -166,6 +166,9 @@ type RequestContext struct {
 	// Sent is what the latest attempt sent (added_parts.go), nil for an attempt
 	// that sent the request as it stands.
 	Sent *SentForms
+	// RefusedForms names each provider and model that refused, in this request, what
+	// the gateway adds: another try asks it as before at once.
+	RefusedForms []string
 
 	// GuardrailRequest and GuardrailResponse carry the text of a request and
 	// its response, chat-shaped, on the routes that forward the client's own
@@ -620,7 +623,7 @@ func (rc *RequestContext) Release() {
 	clear(rc.removedSecretFingerprints)
 	rc.removedSecretFingerprints = rc.removedSecretFingerprints[:0]
 	rc.TranslationDrops = nil
-	rc.Sent = nil
+	rc.Sent, rc.RefusedForms = nil, nil
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
 	rc.SelectedGuardrailRequest = nil
@@ -915,6 +918,20 @@ func (rc *RequestContext) RecordTiming(name string, d time.Duration) {
 	rc.mu.Lock()
 	rc.Timings[name] = d
 	rc.mu.Unlock()
+}
+
+// SetOutputLimits puts the output limits that the gateway sends for the caller
+// into rc.Request. A guardrail policy that has checked the request keeps its
+// decision (InspectionState.Amend).
+func (rc *RequestContext) SetOutputLimits(maxTokens, maxCompletionTokens *int) {
+	same := func(a, b *int) bool { return a == b || a != nil && b != nil && *a == *b }
+	req := rc.Request
+	if req == nil || same(req.MaxTokens, maxTokens) && same(req.MaxCompletionTokens, maxCompletionTokens) {
+		return
+	}
+	rc.Inspection.Amend(InspectionInput, func() {
+		req.MaxTokens, req.MaxCompletionTokens = maxTokens, maxCompletionTokens
+	})
 }
 
 // SetMetadata sets a metadata key. Thread-safe for parallel post-plugins.

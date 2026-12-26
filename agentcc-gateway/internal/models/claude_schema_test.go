@@ -73,22 +73,16 @@ func TestClaudeAnswerSchema(t *testing.T) {
 	}
 }
 
-// Bedrock takes half as many optional fields as Anthropic, for every model but
-// the Claude models after 5.5, which have no such limit on either.
+// Claude takes 24 optional fields. The models after 5.5 have no such limit.
 func TestLimitsOfAnAnswerSchema(t *testing.T) {
 	for _, tc := range []struct {
 		model  string
-		route  ChatRoute
 		fields int
 		taken  bool
 	}{
-		{"claude-haiku-4-5", RouteMessages, 24, true},
-		{"claude-haiku-4-5", RouteMessages, 25, false},
-		{"claude-sonnet-5-6", RouteMessages, 60, true},
-		{"us.anthropic.claude-haiku-4-5-20251001-v1:0", RouteBedrock, 12, true},
-		{"us.anthropic.claude-haiku-4-5-20251001-v1:0", RouteBedrock, 13, false},
-		{"openai.gpt-oss-20b-1:0", RouteBedrock, 13, false},
-		{"anthropic.claude-opus-5-6", RouteBedrock, 60, true},
+		{"claude-haiku-4-5", 24, true},
+		{"claude-haiku-4-5", 25, false},
+		{"claude-sonnet-5-6", 60, true},
 	} {
 		fields := make([]string, tc.fields)
 		for i := range fields {
@@ -96,13 +90,8 @@ func TestLimitsOfAnAnswerSchema(t *testing.T) {
 		}
 		schema := `{"schema":{"type":"object","properties":{` + strings.Join(fields, ",") + `}}}`
 		req := &ChatCompletionRequest{Model: tc.model, TranslatedFrom: "google", ResponseFormat: &ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(schema)}}
-		if taken := len(OmittedParams(tc.route, req)) == 0; taken != tc.taken {
-			t.Errorf("%s over %s, %d fields: taken = %v", tc.model, tc.route, tc.fields, taken)
+		if taken := len(OmittedParams(RouteMessages, req)) == 0; taken != tc.taken {
+			t.Errorf("%s, %d fields: taken = %v", tc.model, tc.fields, taken)
 		}
-	}
-	length := &ChatCompletionRequest{TranslatedFrom: "google", ResponseFormat: &ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(
-		`{"schema":{"type":"object","properties":{"a":{"type":"string","maxLength":9}},"required":["a"]}}`)}}
-	if BedrockAnswerSchema(length) != nil {
-		t.Error("Bedrock refuses a limit on a text's length")
 	}
 }

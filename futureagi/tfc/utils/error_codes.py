@@ -2394,6 +2394,20 @@ def positive_retry_after(value):
     return int(seconds) if seconds == seconds.to_integral_value() else float(seconds)
 
 
+def _with_held_credit_reason(status, code, body, wait, headers):
+    """The gateway's internal listener removes a refusal's metadata. For this
+    code it sends a wait only when other running calls hold the credit."""
+    if (
+        (status, code) == (402, _MANAGED_CREDITS_INSUFFICIENT)
+        and "metadata" not in body
+        and wait is not None
+        and headers.get("x-agentcc-dispatched") == "false"
+    ):
+        reason = {"limit_source": "agentcc_in_flight", "remedy_hint": "retry"}
+        return {**body, "metadata": reason}
+    return body
+
+
 def managed_refusal_parts(item):
     """Read one SDK envelope; never take its code from attributes or prose."""
     response = getattr(item, "response", None)
@@ -2423,6 +2437,7 @@ def managed_refusal_parts(item):
             wait = positive_retry_after(values[0])
     except (AttributeError, TypeError, ValueError):
         pass
+    inner = _with_held_credit_reason(status, code, inner, wait, headers)
     return status, code, inner, wait
 
 

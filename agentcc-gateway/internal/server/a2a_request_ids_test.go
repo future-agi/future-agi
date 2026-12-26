@@ -346,7 +346,7 @@ func (wh *requestLogWebhook) waitFor(n int) []requestLogEntry {
 // going to wh, and returns it for the engine.
 func startRequestLog(t *testing.T, wh *requestLogWebhook, tenants *tenant.Store) *loggingplugin.Plugin {
 	t.Helper()
-	flusher := loggingplugin.NewLogFlusher(wh.srv.URL, "", time.Hour, 1)
+	flusher := loggingplugin.NewLogFlusher(wh.srv.URL, "", 10*time.Millisecond, 64)
 	ctx, cancel := context.WithCancel(context.Background())
 	go flusher.Run(ctx)
 	logging := loggingplugin.New(config.RequestLoggingConfig{Enabled: true, Workers: 1}, tenants)

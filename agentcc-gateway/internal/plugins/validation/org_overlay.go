@@ -102,7 +102,7 @@ func checkOrgOverride(rc *models.RequestContext, ov *tenant.ModelOverrideOrgConf
 					field, asked, limit, rc.Model),
 			}
 		case req.MaxTokens == nil && req.MaxCompletionTokens == nil:
-			req.MaxTokens = &limit
+			rc.SetOutputLimits(&limit, nil)
 		}
 	}
 	return nil
@@ -176,7 +176,7 @@ func hasRole(r *models.ChatCompletionRequest, roles ...string) bool {
 // hasPart reports whether a message's content is an array with a part of one
 // of types.
 func hasPart(r *models.ChatCompletionRequest, types ...string) bool {
-	for _, m := range r.Messages {
+	for _, m := range r.RequiredMessages() {
 		trimmed := bytes.TrimSpace(m.Content)
 		if len(trimmed) == 0 || trimmed[0] != '[' {
 			continue

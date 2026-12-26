@@ -37,6 +37,7 @@ import { isModelTimeout, lowerTimeoutLimits } from "./modelTimeoutLimits";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
 import { atFieldSx, fieldRowSx } from "../components/frame/fieldRow";
+import { NOTHING_TYPED } from "./typedEntries";
 
 // ---------- Section wrapper for collapsible cards ----------
 // The header is a button that says whether the section is open; Enter or
@@ -119,6 +120,9 @@ const RoutingConfigTab = ({
   onChange,
   managedOffered = true,
   gatewayConfig,
+  // What is typed and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
@@ -228,10 +232,14 @@ const RoutingConfigTab = ({
   const providerLock = config.provider_lock || config.providerLock || {};
 
   // ---------- Provider lock list handlers ----------
-  const [newAllowed, setNewAllowed] = useState("");
-  const [newDenied, setNewDenied] = useState("");
+  const [ownTyped, setOwnTyped] = useState(NOTHING_TYPED);
+  const typed = editorTyped ?? ownTyped;
+  const type = (values) =>
+    (onTypedChange ?? setOwnTyped)({ ...typed, ...values });
+  const newAllowed = typed.allowedProvider ?? "";
+  const newDenied = typed.deniedProvider ?? "";
 
-  const handleAddToList = (listField, value, setter) => {
+  const handleAddToList = (listField, value, field) => {
     if (!value.trim()) return;
     const current = providerLock[listField] || [];
     if (!current.includes(value.trim())) {
@@ -240,7 +248,7 @@ const RoutingConfigTab = ({
         value.trim(),
       ]);
     }
-    setter("");
+    type({ [field]: "" });
   };
 
   const handleRemoveFromList = (listField, idx) => {
@@ -808,14 +816,14 @@ const RoutingConfigTab = ({
                   size="small"
                   label="Provider name"
                   value={newAllowed}
-                  onChange={(e) => setNewAllowed(e.target.value)}
+                  onChange={(e) => type({ allowedProvider: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
                       handleAddToList(
                         "allowed_providers",
                         newAllowed,
-                        setNewAllowed,
+                        "allowedProvider",
                       );
                     }
                   }}
@@ -828,7 +836,7 @@ const RoutingConfigTab = ({
                     handleAddToList(
                       "allowed_providers",
                       newAllowed,
-                      setNewAllowed,
+                      "allowedProvider",
                     )
                   }
                 >
@@ -870,14 +878,14 @@ const RoutingConfigTab = ({
                   size="small"
                   label="Provider name"
                   value={newDenied}
-                  onChange={(e) => setNewDenied(e.target.value)}
+                  onChange={(e) => type({ deniedProvider: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
                       handleAddToList(
                         "deny_providers",
                         newDenied,
-                        setNewDenied,
+                        "deniedProvider",
                       );
                     }
                   }}
@@ -887,7 +895,11 @@ const RoutingConfigTab = ({
                   size="small"
                   variant="outlined"
                   onClick={() =>
-                    handleAddToList("deny_providers", newDenied, setNewDenied)
+                    handleAddToList(
+                      "deny_providers",
+                      newDenied,
+                      "deniedProvider",
+                    )
                   }
                 >
                   Add

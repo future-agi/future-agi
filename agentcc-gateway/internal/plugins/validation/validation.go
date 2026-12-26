@@ -154,7 +154,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, _ *models.RequestContext) pi
 // content is handled via the old char-count path.
 func estimateTokens(req *models.ChatCompletionRequest) int {
 	totalBytes := 0
-	for _, msg := range req.Messages {
+	for _, msg := range req.RequiredMessages() {
 		if len(msg.Content) > 0 {
 			totalBytes += estimateContentBytes(msg.Content)
 		}

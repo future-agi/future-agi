@@ -59,6 +59,8 @@ type converseRequest struct {
 	// effort there:
 	// https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html
 	AdditionalModelRequestFields *converseModelFields `json:"additionalModelRequestFields,omitempty"`
+
+	leftOut []string // of its messages
 }
 
 type converseModelFields struct {
@@ -98,6 +100,8 @@ type converseInference struct {
 type converseMessage struct {
 	Role    string                `json:"role"`
 	Content []converseContentPart `json:"content"`
+
+	leftOut []string // the kinds of parts that have no place or could not be read (models.LeaveOut)
 }
 
 // messageHasToolResult reports whether any content part in the message is a
@@ -221,6 +225,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 			continue
 		}
 		cm := buildConverseMessage(msg)
+		cr.leftOut = append(cr.leftOut, cm.leftOut...)
 
 		// Bedrock Converse API requires alternating user/assistant roles.
 		// We merge consecutive same-role messages ONLY when BOTH sides are
@@ -264,11 +269,8 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 		}
 	}
 
-	if schema := models.BedrockAnswerSchema(req); schema != nil {
-		// A translated schema keeps the order of its fields: the model writes the
-		// answer in it. Any other goes out as before.
-		ordered := req.TranslatedFrom != "" && !req.SchemaAsBefore
-		cr.OutputConfig = &converseOutputConfig{TextFormat: buildConverseOutputFormat(req.ResponseFormat, schema, ordered)}
+	if format := buildConverseOutputFormat(req.ResponseFormat); format != nil {
+		cr.OutputConfig = &converseOutputConfig{TextFormat: format}
 	}
 	if effort := models.BedrockClaudeEffort(req); effort != "" {
 		cr.AdditionalModelRequestFields = &converseModelFields{OutputConfig: &bedrockOutputConfig{Effort: effort}}
@@ -285,35 +287,47 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	return cr, modelID
 }
 
-// buildConverseOutputFormat is schema, the one in rf, with the name and the
-// description that rf gives it.
-func buildConverseOutputFormat(rf *models.ResponseFormat, schema json.RawMessage, ordered bool) *converseTextFormat {
-	var wrapper struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
+func buildConverseOutputFormat(rf *models.ResponseFormat) *converseTextFormat {
+	if rf == nil || rf.Type != "json_schema" || len(rf.JSONSchema) == 0 {
+		return nil
 	}
-	_ = json.Unmarshal(rf.JSONSchema, &wrapper)
+	var wrapper struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		Schema      json.RawMessage `json:"schema"`
+	}
+	schema := rf.JSONSchema
+	name := ""
+	description := ""
+	if json.Unmarshal(rf.JSONSchema, &wrapper) == nil {
+		if len(wrapper.Schema) > 0 {
+			schema = wrapper.Schema
+		}
+		name = wrapper.Name
+		description = wrapper.Description
+	}
 	// Bedrock's Converse outputConfig requires `additionalProperties: false` on
 	// every `object` schema. Inject it transparently so callers can ship
 	// OpenAI-shape json_schema without provider-specific tweaks.
-	schema = ensureObjectAdditionalPropertiesFalse(schema, ordered)
+	schema = ensureObjectAdditionalPropertiesFalse(schema)
 	return &converseTextFormat{
 		Type: "json_schema",
 		Structure: converseTextStructure{
 			JSONSchema: converseJSONSchema{
 				Schema:      string(schema),
-				Name:        wrapper.Name,
-				Description: wrapper.Description,
+				Name:        name,
+				Description: description,
 			},
 		},
 	}
 }
 
 func buildConverseMessage(msg models.Message) converseMessage {
+	content, leftOut := buildConverseContentParts(msg.Content)
 	if msg.Role == "tool" {
 		toolResult := &converseToolResult{
 			ToolUseID: msg.ToolCallID,
-			Content:   buildConverseContentParts(msg.Content),
+			Content:   content,
 		}
 		if len(toolResult.Content) == 0 {
 			empty := ""
@@ -325,10 +339,11 @@ func buildConverseMessage(msg models.Message) converseMessage {
 		return converseMessage{
 			Role:    "user",
 			Content: []converseContentPart{{ToolResult: toolResult}},
+			leftOut: leftOut,
 		}
 	}
 
-	cm := converseMessage{Role: msg.Role, Content: buildConverseContentParts(msg.Content)}
+	cm := converseMessage{Role: msg.Role, Content: content, leftOut: leftOut}
 
 	if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
 		for _, tc := range msg.ToolCalls {
@@ -351,9 +366,7 @@ func buildConverseMessage(msg models.Message) converseMessage {
 	return cm
 }
 
-func buildConverseContentParts(content json.RawMessage) []converseContentPart {
-	var blocks []converseContentPart
-
+func buildConverseContentParts(content json.RawMessage) (blocks []converseContentPart, leftOut []string) {
 	var parts []struct {
 		Type     string          `json:"type"`
 		Text     string          `json:"text"`
@@ -369,24 +382,27 @@ func buildConverseContentParts(content json.RawMessage) []converseContentPart {
 				var iu struct {
 					URL string `json:"url"`
 				}
-				if json.Unmarshal(p.ImageURL, &iu) == nil {
-					if img := dataURLToConverseImage(iu.URL); img != nil {
-						blocks = append(blocks, converseContentPart{Image: img})
-					}
+				_ = json.Unmarshal(p.ImageURL, &iu)
+				if img := dataURLToConverseImage(iu.URL); img != nil {
+					blocks = append(blocks, converseContentPart{Image: img})
+				} else {
+					leftOut = append(leftOut, "image")
 				}
+			case "file":
+				leftOut = append(leftOut, "file")
 			}
 		}
 		if len(blocks) > 0 {
-			return blocks
+			return blocks, leftOut
 		}
 	}
 
 	if text := extractTextContent(content); text != "" {
 		t := text
-		return []converseContentPart{{Text: &t}}
+		return []converseContentPart{{Text: &t}}, leftOut
 	}
 
-	return nil
+	return nil, leftOut
 }
 
 func dataURLToConverseImage(dataURL string) *converseImagePart {
@@ -482,6 +498,7 @@ func translateConverseResponse(resp *converseResponse, model string) *models.Cha
 
 func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	cr, modelID := buildConverseRequest(req)
+	models.LeaveOut(ctx, req, cr.leftOut...)
 
 	body, err := json.Marshal(cr)
 	if err != nil {
@@ -540,6 +557,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 		defer close(errs)
 
 		cr, modelID := buildConverseRequest(req)
+		models.LeaveOut(ctx, req, cr.leftOut...)
 
 		body, err := json.Marshal(cr)
 		if err != nil {
@@ -767,28 +785,25 @@ func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*mode
 // `additionalProperties: false` to every `object` node that lacks it. Bedrock's
 // Converse API rejects object schemas missing this field. Callers ship
 // OpenAI-shape json_schema (where the field is optional) and we normalize here.
-func ensureObjectAdditionalPropertiesFalse(raw json.RawMessage, ordered bool) json.RawMessage {
-	if ordered {
-		schema := models.ReadSchema(raw)
-		if schema == nil || !closeObjects(schema) {
-			return raw
-		}
-		return schema.JSON()
+func ensureObjectAdditionalPropertiesFalse(schema json.RawMessage) json.RawMessage {
+	if len(schema) == 0 {
+		return schema
 	}
-	var node any
-	if json.Unmarshal(raw, &node) != nil {
-		return raw
+	var node interface{}
+	if err := json.Unmarshal(schema, &node); err != nil {
+		return schema
 	}
-	out, err := json.Marshal(walkSchemaAddObjectAP(node))
+	walked := walkSchemaAddObjectAP(node)
+	out, err := json.Marshal(walked)
 	if err != nil {
-		return raw
+		return schema
 	}
 	return out
 }
 
-func walkSchemaAddObjectAP(n any) any {
+func walkSchemaAddObjectAP(n interface{}) interface{} {
 	switch v := n.(type) {
-	case map[string]any:
+	case map[string]interface{}:
 		if t, ok := v["type"].(string); ok && t == "object" {
 			if _, has := v["additionalProperties"]; !has {
 				v["additionalProperties"] = false
@@ -797,25 +812,13 @@ func walkSchemaAddObjectAP(n any) any {
 		for k, vv := range v {
 			v[k] = walkSchemaAddObjectAP(vv)
 		}
-	case []any:
+		return v
+	case []interface{}:
 		for i, x := range v {
 			v[i] = walkSchemaAddObjectAP(x)
 		}
+		return v
+	default:
+		return n
 	}
-	return n
-}
-
-func closeObjects(node *models.Value) (added bool) {
-	kind := node.Field("type")
-	if kind != nil && string(kind.Raw) == `"object"` && node.Field("additionalProperties") == nil {
-		node.Fields = append(node.Fields, models.Member{Name: "additionalProperties", Value: models.RawValue("false")})
-		added = true
-	}
-	for _, field := range node.Fields {
-		added = closeObjects(field.Value) || added
-	}
-	for _, item := range node.List {
-		added = closeObjects(item) || added
-	}
-	return added
 }

@@ -99,7 +99,7 @@ var omittedParams = map[ChatRoute]map[string]bool{
 		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
 	RouteMiniMax: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
-	RouteBedrock: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteBedrock: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
 	RouteGemini: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "is_error", "image"),
@@ -114,10 +114,9 @@ var someSent = map[ChatRoute]map[string]func(*ChatCompletionRequest) bool{
 	RouteMessages: {"json_schema": claudeTakesSchema,
 		"reasoning_effort": func(r *ChatCompletionRequest) bool { return ClaudeEffort(r) != "" }},
 	RouteMiniMax: {"json_schema": claudeTakesSchema},
-	RouteBedrock: {"json_schema": func(r *ChatCompletionRequest) bool { return BedrockAnswerSchema(r) != nil },
-		"reasoning_effort": func(r *ChatCompletionRequest) bool { return BedrockClaudeEffort(r) != "" }},
-	RouteCohere: {"json_schema": func(r *ChatCompletionRequest) bool { return CohereAnswerSchema(r) != nil }, "seed": CohereTakesSeed},
-	RouteGemini: {"seed": GeminiTakesSeed},
+	RouteBedrock: {"reasoning_effort": func(r *ChatCompletionRequest) bool { return BedrockClaudeEffort(r) != "" }},
+	RouteCohere:  {"json_schema": func(r *ChatCompletionRequest) bool { return CohereAnswerSchema(r) != nil }, "seed": CohereTakesSeed},
+	RouteGemini:  {"seed": GeminiTakesSeed},
 }
 
 // CohereTakesSeed is false for a negative seed, which Cohere refuses:
@@ -160,8 +159,8 @@ func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
 			left = left && !takesErrorMark(route, req)
 		case "image":
 			left = left && partsLeft(route, req, "image_url") > 0
-		case "file":
-			left = left || partsLeft(route, req, "file") > 0
+		case "file", "input_audio":
+			left = left || partsLeft(route, req, param.name) > 0
 		}
 		if left {
 			params = append(params, param.name)

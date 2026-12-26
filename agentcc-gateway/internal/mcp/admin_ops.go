@@ -221,18 +221,24 @@ func (s *Server) AdminTools(orgID, vs string) (*gatewayadmin.MCPAdminTools, erro
 	return out, nil
 }
 
-// AdminResource is one item of GET /-/mcp/resources?org_id=.
+// AdminResource is one item of GET /-/mcp/resources?org_id=. Ref is what
+// POST /-/mcp/resources/read takes to read this one, also when another server
+// lists the same URI.
 type AdminResource struct {
 	URI         string `json:"uri"`
+	Ref         string `json:"ref"`
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	MIMEType    string `json:"mimeType,omitempty"`
 	ServerID    string `json:"server_id"`
 }
 
-// AdminPrompt is one item of GET /-/mcp/prompts?org_id=.
+// AdminPrompt is one item of GET /-/mcp/prompts?org_id=. Ref is what
+// POST /-/mcp/prompts/get takes to render this one, also when another server
+// lists a prompt of the same name.
 type AdminPrompt struct {
 	Name        string           `json:"name"`
+	Ref         string           `json:"ref"`
 	Description string           `json:"description,omitempty"`
 	Arguments   []PromptArgument `json:"arguments,omitempty"`
 	ServerID    string           `json:"server_id"`
@@ -247,7 +253,11 @@ func (s *Server) AdminResources(orgID string) ([]AdminResource, error) {
 	out := []AdminResource{}
 	for _, ps := range v.pool.Servers() {
 		for _, r := range ps.Resources {
-			out = append(out, AdminResource{URI: r.URI, Name: r.Name, Description: r.Description, MIMEType: r.MIMEType, ServerID: ps.ID})
+			ref := r.URI
+			if v.vsNames {
+				ref = resourceName(ps.ID, r.URI)
+			}
+			out = append(out, AdminResource{URI: r.URI, Ref: ref, Name: r.Name, Description: r.Description, MIMEType: r.MIMEType, ServerID: ps.ID})
 		}
 	}
 	return out, nil
@@ -262,7 +272,11 @@ func (s *Server) AdminPrompts(orgID string) ([]AdminPrompt, error) {
 	out := []AdminPrompt{}
 	for _, ps := range v.pool.Servers() {
 		for _, p := range ps.Prompts {
-			out = append(out, AdminPrompt{Name: p.Name, Description: p.Description, Arguments: p.Arguments, ServerID: ps.ID})
+			ref := p.Name
+			if v.vsNames {
+				ref = vserver.EncodePrefixed(ps.ID, p.Name)
+			}
+			out = append(out, AdminPrompt{Name: p.Name, Ref: ref, Description: p.Description, Arguments: p.Arguments, ServerID: ps.ID})
 		}
 	}
 	return out, nil
@@ -481,8 +495,8 @@ func (s *Server) testResult(cc *CallContext, serverID string) TestToolResult {
 	}
 	if d := cc.Decision; d != nil {
 		out.Error, out.Code, out.IsError = d.Error(), d.Code, cc.Executed || d.Code == "upstream_error"
+		out.Rule = adminRule(d)
 		if meta, ok := d.Metadata.(map[string]any); ok {
-			out.Rule, _ = meta["rule"].(string)
 			out.Attribution, _ = meta["attribution"].(string)
 		}
 		switch d.Code {
@@ -586,6 +600,8 @@ type AdminReadResourceResult struct {
 	ServerID   string            `json:"server_id,omitempty"`
 	Code       string            `json:"code,omitempty"`
 	DurationMs float64           `json:"duration_ms"`
+	// Rule is the access rule behind Code, as in TestToolResult.
+	Rule string `json:"rule,omitempty"`
 }
 
 // AdminGetPromptResult is the admin hub's view of an org-scoped prompts/get call.
@@ -596,6 +612,15 @@ type AdminGetPromptResult struct {
 	ServerID    string          `json:"server_id,omitempty"`
 	Code        string          `json:"code,omitempty"`
 	DurationMs  float64         `json:"duration_ms"`
+	// Rule is the access rule behind Code, as in TestToolResult.
+	Rule string `json:"rule,omitempty"`
+}
+
+// adminRule is the rule in a refusal's metadata, or "".
+func adminRule(d *Denial) string {
+	meta, _ := d.Metadata.(map[string]any)
+	rule, _ := meta["rule"].(string)
+	return rule
 }
 
 // resolvePoolResourceURI maps an unqualified resource URI returned by
@@ -672,8 +697,7 @@ func (s *Server) AdminReadResource(r *http.Request, orgID, uri string) (AdminRea
 		out.ServerID = cc.legacy.resource.Server
 	}
 	if d := cc.Decision; d != nil {
-		out.Code = d.Code
-		out.Error = d.Error()
+		out.Code, out.Error, out.Rule = d.Code, d.Error(), adminRule(d)
 		return out, nil
 	}
 	if cc.legacy.readResult != nil {
@@ -716,8 +740,7 @@ func (s *Server) AdminGetPrompt(r *http.Request, orgID, name string, args map[st
 		out.ServerID = cc.legacy.prompt.Server
 	}
 	if d := cc.Decision; d != nil {
-		out.Code = d.Code
-		out.Error = d.Error()
+		out.Code, out.Error, out.Rule = d.Code, d.Error(), adminRule(d)
 		return out, nil
 	}
 	if cc.legacy.promptResult != nil {

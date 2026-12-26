@@ -88,7 +88,11 @@ func adapterFeatures(spec endpointSpec, p Provider) Features {
 		if native {
 			return messagesNative
 		}
-		return chat.and(messagesTranslated)
+		f := chat.and(messagesTranslated)
+		if canonicalFormat(p.APIFormat) == "bedrock" {
+			f.JSONSchema = false // providers.DocumentsAnswerSchemas says why
+		}
+		return f
 	case kindGenAI:
 		if native {
 			return genAINative

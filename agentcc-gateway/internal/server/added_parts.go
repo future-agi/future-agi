@@ -28,8 +28,9 @@ import (
 type attemptForms struct {
 	first   models.SentForm
 	earlier *models.SentForm
-	schema  *schemaSent // the schema that the first form adds, if it does
-	alone   bool        // the schema is all that the first form adds
+	asked   schemaSent
+	schema  bool // the first form adds the schema
+	more    bool // it adds other parts
 }
 
 // schemaAdder is an adapter that sends the schema of a chat client's own request in
@@ -45,39 +46,37 @@ type partsAdder interface {
 
 func (h *Handlers) formsOf(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) attemptForms {
 	first, earlier := models.SentForm{Request: req}, models.SentForm{Request: models.WithoutAddedParts(req)}
-	forms := attemptForms{}
+	forms := attemptForms{asked: schemaSentOf(rc, provider, req)}
 	adder, _ := provider.(schemaAdder)
 	translated := req.TranslatedFrom != "" && !models.SameFormat(req.ResponseFormat, req.FormatBefore)
 	if translated || adder != nil && adder.AddsSchema(req) {
 		if models.AnswerSchema(req.ResponseFormat) != nil && models.AnswerSchema(earlier.Request.ResponseFormat) == nil {
 			earlier.LeftOut = []string{models.AnswerSchemaPart}
 		}
-		schema := schemaSentOf(rc, provider, req)
-		if !h.schemas.documentedBy(provider) || h.schemas.refused(schema) || translated && !h.takesSchema(rc, provider, req) {
+		if !h.schemas.documentedBy(provider) || h.schemas.refused(forms.asked) || translated && !h.takesSchema(rc, provider, req) {
 			first = models.SentForm{Request: models.WithEarlierSchema(req), LeftOut: slices.Clone(earlier.LeftOut)}
 		} else {
-			forms.schema = &schema
+			forms.schema = true
 		}
 	}
-	more := false
 	if req.TranslatedFrom == "google" { // its translation left the pictures out
 		if without := models.WithoutResultPictures(first.Request); without != first.Request {
 			earlier.LeftOut = append(earlier.LeftOut, models.ResultPicturesPart)
-			if more = h.takesPictures(rc, req); !more {
+			if forms.more = h.takesPictures(rc, req); !forms.more {
 				first = models.SentForm{Request: without, LeftOut: append(first.LeftOut, models.ResultPicturesPart)}
 			}
 		}
 	}
-	if parts, ok := provider.(partsAdder); ok && parts.AddsParts(first.Request) {
-		more = true
+	if parts, ok := provider.(partsAdder); ok {
+		forms.more = parts.AddsParts(first.Request)
 	}
 	switch {
-	case forms.schema == nil && !more: // nothing is added
+	case !forms.schema && !forms.more: // nothing is added
 		return attemptForms{first: first}
-	case routing.LastTry(ctx):
+	case routing.LastTry(ctx) || refusedHere(rc, req) || forms.more && h.schemas.refused(forms.asked.anyPart()):
 		return attemptForms{first: earlier}
 	}
-	forms.first, forms.earlier, forms.alone = first, &earlier, !more
+	forms.first, forms.earlier = first, &earlier
 	return forms
 }
 
@@ -99,9 +98,11 @@ func refusesRequest(err error) bool {
 		status = routing.UpstreamStatus(refusal)
 	}
 	switch status {
-	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusRequestTimeout, http.StatusTooManyRequests,
-		http.StatusServiceUnavailable, http.StatusGatewayTimeout, statusOverloaded:
+	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusRequestTimeout, http.StatusGatewayTimeout:
 		return false
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable, statusOverloaded:
+		// With words that make it the request's fault it is a refusal: no retry follows.
+		return refusal.Status == http.StatusBadRequest
 	}
 	return true
 }
@@ -109,9 +110,8 @@ func refusesRequest(err error) bool {
 const statusOverloaded = 529 // Anthropic's
 
 // sendsEarlier reports whether the earlier form goes out after err, which ended the
-// first before any output. When the attempt's time ran out there is none left for it:
-// the next request goes out as before at once, whatever its schema is. Some callers
-// write a new one for each request.
+// first before any output. When the attempt's time ran out there is none left for it,
+// and the next requests go out as before at once (tookTooLong).
 func (h *Handlers) sendsEarlier(ctx context.Context, forms attemptForms, err error) bool {
 	if err == nil {
 		return false
@@ -119,10 +119,23 @@ func (h *Handlers) sendsEarlier(ctx context.Context, forms attemptForms, err err
 	if ctx.Err() == nil && refusesRequest(err) {
 		return true
 	}
-	if forms.schema != nil && (routing.IsProviderTimeout(err) || errors.Is(ctx.Err(), context.DeadlineExceeded)) {
-		h.schemas.refuse(forms.schema.anySchema(), schemaKept)
+	if routing.IsProviderTimeout(err) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		h.tookTooLong(forms)
 	}
 	return false
+}
+
+// tookTooLong remembers that a request with what forms adds was not answered in time.
+// Nobody knows how long the model would have needed without it, so for a while nothing
+// of the kind is sent there: no schema, whatever it is, for some callers write a new
+// one for each request, and no other part, for a picture stays in the conversation.
+func (h *Handlers) tookTooLong(forms attemptForms) {
+	if forms.schema {
+		h.schemas.refuse(forms.asked.anySchema(), schemaKept)
+	}
+	if forms.more {
+		h.schemas.refuse(forms.asked.anyPart(), schemaKept)
+	}
 }
 
 // sendChat makes an attempt's call, and once more in the earlier form when the
@@ -131,6 +144,7 @@ func (h *Handlers) sendChat(ctx context.Context, rc *models.RequestContext, prov
 	call func(context.Context, *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error)) (*models.ChatCompletionResponse, error) {
 	forms, sent := h.formsOf(ctx, rc, provider, req), sentFormsOf(rc)
 	sent.Set(forms.first)
+	ctx = models.WithSentForms(ctx, sent)
 	resp, err := call(ctx, forms.first.Request)
 	if forms.earlier == nil {
 		return resp, err
@@ -173,6 +187,7 @@ func (h *Handlers) startStream(begin, live context.Context, rc *models.RequestCo
 	open streamCall, wait func(context.Context, <-chan models.StreamChunk, <-chan error) error) error {
 	forms, sent := h.formsOf(begin, rc, provider, req), sentFormsOf(rc)
 	sent.Set(forms.first)
+	live = models.WithSentForms(live, sent)
 	if forms.earlier == nil {
 		chunks, errs := open(live, forms.first.Request)
 		return wait(begin, chunks, errs)
@@ -209,11 +224,19 @@ type schemaSent struct {
 	model    string
 	tools    bool
 	schema   [sha256.Size]byte
+	other    bool // it stands for the other parts that the gateway adds
 }
 
-// anySchema stands for each schema that is sent there.
+// anySchema stands for each schema that is sent there, and anyPart for each picture and
+// whatever else is added.
 func (s schemaSent) anySchema() schemaSent {
 	s.tools, s.schema = false, [sha256.Size]byte{}
+	return s
+}
+
+func (s schemaSent) anyPart() schemaSent {
+	s = s.anySchema()
+	s.other = true
 	return s
 }
 
@@ -222,7 +245,8 @@ func schemaSentOf(rc *models.RequestContext, provider providers.Provider, req *m
 	if rc != nil {
 		org = rc.Metadata["org_id"]
 	}
-	return schemaSent{org, provider, req.Model, len(req.Tools) > 0, sha256.Sum256(models.AnswerSchema(req.ResponseFormat))}
+	return schemaSent{org: org, provider: provider, model: req.Model, tools: len(req.Tools) > 0,
+		schema: sha256.Sum256(models.AnswerSchema(req.ResponseFormat))}
 }
 
 const (
@@ -277,20 +301,31 @@ func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms
 	provider := ""
 	if rc != nil {
 		provider = rc.Provider
+		rc.RefusedForms = append(rc.RefusedForms, askedOf(rc, forms.first.Request))
 	}
 	slog.Info("a request went out once more as before, without what the gateway had added", "provider", provider,
 		"model", forms.earlier.Request.Model, "first_status", routing.AttemptStatus(first), "answered", second == nil)
-	if forms.schema == nil || !forms.alone || second != nil && !routing.IsProviderTimeout(second) || tooLong(first) {
+	if second != nil && routing.IsProviderTimeout(second) { // the refusal came too late for the answer
+		h.tookTooLong(forms)
 		return
 	}
-	sent, keep := *forms.schema, schemaKept
-	switch {
-	case second != nil: // the refusal came too late for the answer
-		sent = sent.anySchema()
-	case routing.AttemptStatus(first)/100 != 4:
+	if !forms.schema || forms.more || second != nil || tooLong(first) {
+		return
+	}
+	keep := schemaKept
+	if routing.AttemptStatus(first)/100 != 4 {
 		keep = afterFailure
 	}
-	h.schemas.refuse(sent, keep)
+	h.schemas.refuse(forms.asked, keep)
+}
+
+func askedOf(rc *models.RequestContext, req *models.ChatCompletionRequest) string {
+	return rc.Provider + "\x00" + req.Model
+}
+
+// refusedHere reports whether the provider refused a first form in this request already.
+func refusedHere(rc *models.RequestContext, req *models.ChatCompletionRequest) bool {
+	return rc != nil && slices.Contains(rc.RefusedForms, askedOf(rc, req))
 }
 
 // tooLong reports whether a refusal speaks of the length of the whole request.

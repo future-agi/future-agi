@@ -139,24 +139,6 @@ func TestBuildConverseRequest_ResponseFormatJSONSchema(t *testing.T) {
 	}
 }
 
-// Objects are closed for Converse, and their fields keep the order in which the
-// model is to write them.
-func TestConverseSchemaKeepsTheOrderOfItsFields(t *testing.T) {
-	const zeta = `{"type":"object","properties":{"zeta":{"type":"string"},"alpha":{"type":"object","properties":{"y":{"type":"string"},"b":{"type":"string"}}}},"required":["zeta"]}`
-	const want = `{"type":"object","properties":{"zeta":{"type":"string"},"alpha":{"type":"object","properties":{"y":{"type":"string"},"b":{"type":"string"}},"additionalProperties":false}},"required":["zeta"],"additionalProperties":false}`
-	if got := string(ensureObjectAdditionalPropertiesFalse(json.RawMessage(zeta), true)); got != want {
-		t.Errorf("got  %s\nwant %s", got, want)
-	}
-	if got := string(ensureObjectAdditionalPropertiesFalse(json.RawMessage(want), true)); got != want {
-		t.Errorf("a closed schema was changed: %s", got)
-	}
-	// A chat client's own goes out as it always did.
-	const before = `{"additionalProperties":false,"properties":{"alpha":{"additionalProperties":false,"properties":{"b":{"type":"string"},"y":{"type":"string"}},"type":"object"},"zeta":{"type":"string"}},"required":["zeta"],"type":"object"}`
-	if got := string(ensureObjectAdditionalPropertiesFalse(json.RawMessage(zeta), false)); got != before {
-		t.Errorf("got  %s\nwant %s", got, before)
-	}
-}
-
 // The Converse toolSpec carries strict as given; an unset value stays out.
 func TestBuildConverseRequest_ToolStrictForwarded(t *testing.T) {
 	strictTrue, strictFalse := true, false
