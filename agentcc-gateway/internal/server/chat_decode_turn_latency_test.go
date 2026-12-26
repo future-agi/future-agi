@@ -29,7 +29,7 @@ func (p *decodeTurnDelayProvider) ChatCompletion(ctx context.Context, req *model
 	return &models.ChatCompletionResponse{
 		ID:      "resp-1",
 		Model:   req.Model,
-		Choices: []models.Choice{{Index: 0, Message: &models.Message{Role: "assistant"}}},
+		Choices: []models.Choice{{Index: 0, Message: models.Message{Role: "assistant"}}},
 	}, nil
 }
 func (p *decodeTurnDelayProvider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
