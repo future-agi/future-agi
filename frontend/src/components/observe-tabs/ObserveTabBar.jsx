@@ -87,7 +87,7 @@ const FIXED_TABS = [
   {
     key: "score-analytics",
     label: "Annotation scores",
-    icon: "solar:chart-2-linear",
+    icon: "solar:star-linear",
   },
   // Letter shortcut so the digit shortcuts of saved views don't shift.
   // Insights is Enterprise: without it the tab is marked and opens its gate.

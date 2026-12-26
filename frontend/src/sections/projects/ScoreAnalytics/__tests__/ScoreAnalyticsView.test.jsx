@@ -1,38 +1,52 @@
 import React from "react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
-import { render } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  BrowserRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import ScoreAnalyticsView from "../ScoreAnalyticsView";
+import {
+  label,
+  overview,
+  overviewRow,
+  starReport,
+  thumbsReport,
+} from "./fixtures";
 
-const hook = vi.hoisted(() => ({ calls: [], response: null }));
+const hook = vi.hoisted(() => ({ one: [], all: [], report: null, list: null }));
 vi.mock("src/api/project/score-analytics", () => ({
-  useScoreAnalytics: (projectId, params) => {
-    hook.calls.push({ projectId, params });
-    return hook.response;
+  useScoreAnalytics: (projectId, params, options) => {
+    if (!options.enabled) return {};
+    hook.one.push({ projectId, params });
+    return hook.report;
+  },
+  useScoreOverview: (projectId, params, options) => {
+    if (!options.enabled) return {};
+    hook.all.push({ projectId, params });
+    return hook.list;
   },
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock("src/components/imagine/widgets/WidgetBarChart", () => ({
-  default: () => <div data-testid="bar-chart" />,
+vi.mock("src/hooks/useSdkUrls", () => ({
+  useSdkUrls: () => ({ apiUrl: "https://api.own.example" }),
 }));
-vi.mock("src/components/imagine/widgets/WidgetLineChart", () => ({
-  default: () => <div data-testid="line-chart" />,
-}));
-vi.mock("src/components/imagine/widgets/WidgetHeatmap", () => ({
-  default: () => <div data-testid="heatmap-chart" />,
-}));
-vi.mock("src/sections/projects/DateTimeRangePicker", () => ({
-  default: ({ setParentDateFilter, setDateOption }) => (
+vi.mock("../../LLMTracing/DateRangePill", () => ({
+  default: ({ setDateFilter }) => (
     <button
       type="button"
-      onClick={() => {
-        setDateOption("Custom");
-        setParentDateFilter(["2026-10-01 00:00:00", "2026-10-08 00:00:00"]);
-      }}
+      onClick={() =>
+        setDateFilter({
+          dateFilter: ["2026-10-01 00:00:00", "2026-10-08 00:00:00"],
+          dateOption: "Custom",
+        })
+      }
     >
       Pick range
     </button>
@@ -40,190 +54,260 @@ vi.mock("src/sections/projects/DateTimeRangePicker", () => ({
 }));
 
 const theme = createTheme({ palette: palette("light"), typography });
+const PAGE = "/dashboard/observe/p1/score-analytics";
+const ok = (data) => ({ isLoading: false, isError: false, data });
 
-const LABELS = [
-  { id: "a", name: "helpfulness", type: "numeric" },
-  { id: "b", name: "accuracy", type: "numeric" },
-];
+function Address() {
+  const { search } = useLocation();
+  return <div data-testid="address">{search}</div>;
+}
+const address = () =>
+  new URLSearchParams(screen.getByTestId("address").textContent);
 
-const okResponse = {
-  isLoading: false,
-  isError: false,
-  data: {
-    labels: LABELS,
-    window: { start: "x", end: "y" },
-    distribution: {
-      label: LABELS[0],
-      kind: "numeric",
-      n: 4,
-      mean: 6.25,
-      min: 2,
-      max: 10,
-      buckets: [{ lower: 0, upper: 10, count: 4 }],
-      categories: [],
-    },
-    trend: [{ date: "2026-11-01", n: 4, mean: 6.25, ratios: [] }],
-    agreement: null,
-  },
-};
-
-const renderView = (route = "/dashboard/observe/p1/score-analytics") =>
-  render(
+// The address-state hook writes on top of window.location, so this needs the
+// browser's own router.
+const renderView = (route = PAGE, extra = null) => {
+  window.history.replaceState({}, "", route);
+  return render(
     <ThemeProvider theme={theme}>
-      <MemoryRouter initialEntries={[route]}>
+      <BrowserRouter>
+        {extra}
         <Routes>
           <Route
             path="/dashboard/observe/:observeId/score-analytics"
-            element={<ScoreAnalyticsView />}
+            element={
+              <>
+                <ScoreAnalyticsView />
+                <Address />
+              </>
+            }
           />
         </Routes>
-      </MemoryRouter>
+      </BrowserRouter>
     </ThemeProvider>,
   );
-
-const lastParams = () => hook.calls[hook.calls.length - 1].params;
+};
+const lastOne = () => hook.one.at(-1);
+const lastAll = () => hook.all.at(-1);
+const days = ({ params }) =>
+  Math.round(
+    (new Date(params.end_date) - new Date(params.start_date)) / 86400000,
+  );
 
 beforeEach(() => {
-  hook.calls = [];
-  hook.response = okResponse;
+  hook.one = [];
+  hook.all = [];
+  hook.report = ok(thumbsReport());
+  hook.list = ok(overview([overviewRow("t"), overviewRow("c")]));
 });
+afterEach(() => window.history.replaceState({}, "", "/"));
 
-describe("ScoreAnalyticsView", () => {
-  it("defaults to the first score and the Observe date window", () => {
+describe("Annotation scores", () => {
+  it("opens on all scores, over the last month, with one request", () => {
     renderView();
-    expect(hook.calls[hook.calls.length - 1].projectId).toBe("p1");
-    expect(lastParams().label_id).toBe("a");
-    expect(lastParams().start_date).toMatch(/Z$/);
-    expect(lastParams().end_date).toMatch(/Z$/);
-    expect(lastParams().compare_label_id).toBeUndefined();
-    expect(screen.getByTestId("bar-chart")).toBeInTheDocument();
-    expect(screen.getByTestId("line-chart")).toBeInTheDocument();
-    expect(
-      screen.getByText(/Pick a second score to compare/i),
-    ).toBeInTheDocument();
+    expect(lastAll().projectId).toBe("p1");
+    expect(lastAll().params).not.toHaveProperty("label_id");
+    expect(days(lastAll())).toBeGreaterThanOrEqual(29);
+    expect(hook.one).toHaveLength(0);
+    expect(screen.getAllByTestId("score-row")).toHaveLength(2);
   });
 
-  it("reads the score and comparison from the URL", () => {
-    renderView("/dashboard/observe/p1/score-analytics?score=b&compare=a");
-    expect(lastParams().label_id).toBe("b");
-    expect(lastParams().compare_label_id).toBe("a");
-  });
-
-  it("drops a score id the project doesn't have", () => {
-    renderView(
-      "/dashboard/observe/p1/score-analytics?score=gone&compare=gone2",
+  it("opens the score of a row, and leads back, with source and dates", () => {
+    const dates = encodeURIComponent(
+      JSON.stringify({
+        dateFilter: ["2026-10-01 00:00:00", "2026-10-08 00:00:00"],
+        dateOption: "Custom",
+      }),
     );
-    expect(lastParams().label_id).toBe("a");
-    expect(lastParams().compare_label_id).toBeUndefined();
+    renderView(`${PAGE}?source=human&scoreDateFilter=${dates}`);
+    fireEvent.click(screen.getAllByTestId("score-row")[0]);
+    expect(address().get("score")).toBe("t");
+    expect(lastOne().params).toMatchObject({
+      label_id: "t",
+      score_source: "human",
+      start_date: new Date(2026, 9, 1).toISOString(),
+      end_date: new Date(2026, 9, 8).toISOString(),
+    });
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "75% thumbs up, from 4 answers",
+    );
+
+    const crumb = screen.getByRole("navigation", { name: "Annotation scores" });
+    expect(crumb).toHaveTextContent("Annotation scores/Helpful");
+    fireEvent.click(
+      within(crumb).getByRole("link", { name: "Annotation scores" }),
+    );
+    expect(address().has("score")).toBe(false);
+    expect(address().get("source")).toBe("human");
+    expect(address().has("scoreDateFilter")).toBe(true);
+    expect(screen.getAllByTestId("score-row")).toHaveLength(2);
   });
 
-  it("recovers from a not-found score in the URL", () => {
-    hook.response = {
+  it("reads the score and comparison from the address", () => {
+    renderView(`${PAGE}?score=t&compare=c`);
+    expect(lastOne().params).toMatchObject({
+      label_id: "t",
+      compare_label_id: "c",
+    });
+    // The days are the reader's own.
+    expect(lastOne().params.timezone).toBeTruthy();
+    expect(hook.all).toHaveLength(0);
+  });
+
+  it("does not compare a score with itself", () => {
+    renderView(`${PAGE}?score=t&compare=t`);
+    expect(lastOne().params).not.toHaveProperty("compare_label_id");
+  });
+
+  it("falls back to all scores when the project does not have the one named", () => {
+    hook.report = {
       isLoading: false,
       isError: true,
       error: { code: "not_found", result: "Score not found." },
       data: undefined,
     };
-    renderView("/dashboard/observe/p1/score-analytics?score=gone");
-    expect(lastParams().label_id).toBeUndefined();
+    renderView(`${PAGE}?score=gone&compare=gone2`);
+    expect(address().has("score")).toBe(false);
+    expect(address().has("compare")).toBe(false);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "That score is not in this project",
+    );
+    expect(screen.getAllByTestId("score-row")).toHaveLength(2);
+  });
+
+  it("does not show another score's numbers while one loads", () => {
+    // What the hook keeps from the score shown before.
+    renderView(`${PAGE}?score=c`);
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
   });
 
   it("sends a picked date range", () => {
     renderView();
     fireEvent.click(screen.getByRole("button", { name: "Pick range" }));
-    expect(lastParams().start_date).toBe(
-      new Date(2026, 9, 1, 0, 0, 0).toISOString(),
+    expect(lastAll().params.start_date).toBe(
+      new Date(2026, 9, 1).toISOString(),
     );
-    expect(lastParams().end_date).toBe(
-      new Date(2026, 9, 8, 0, 0, 0).toISOString(),
-    );
+    expect(lastAll().params.end_date).toBe(new Date(2026, 9, 8).toISOString());
   });
 
-  it("filters by score source", () => {
+  it("filters by who gave the scores", () => {
     renderView();
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Source" }));
+    const field = screen.getByRole("combobox", { name: "Given by: Everyone" });
+    expect(field).toHaveTextContent("Given by Everyone");
+    fireEvent.mouseDown(field);
     fireEvent.click(
       within(screen.getByRole("listbox")).getByRole("option", {
-        name: "End user",
+        name: "End users",
       }),
     );
-    expect(lastParams().score_source).toBe("end_user");
+    expect(lastAll().params.score_source).toBe("end_user");
   });
 
-  it("compares with a second score", () => {
-    renderView();
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Compare with" }));
-    fireEvent.click(
-      within(screen.getByRole("listbox")).getByRole("option", {
-        name: "accuracy",
-      }),
-    );
-    expect(lastParams().compare_label_id).toBe("b");
-  });
-
-  it("shows an empty state when the project has no scores", () => {
-    hook.response = {
-      ...okResponse,
-      data: { ...okResponse.data, labels: [], distribution: null, trend: [] },
+  it("compares with a second score, and stops", () => {
+    hook.report = ok(starReport([1, 0, 0, 1, 2]));
+    renderView(`${PAGE}?score=s`);
+    const pick = (name) => {
+      fireEvent.mouseDown(
+        screen.getByRole("combobox", { name: "Compare with" }),
+      );
+      fireEvent.click(
+        within(screen.getByRole("listbox")).getByRole("option", { name }),
+      );
     };
+    pick("accuracy");
+    expect(lastOne().params.compare_label_id).toBe("b");
+    pick("No comparison");
+    expect(lastOne().params).not.toHaveProperty("compare_label_id");
+  });
+
+  it("says what scores are, and how to begin, where there are none", () => {
+    hook.list = ok(overview([], { n: 0 }));
     renderView();
     expect(
-      screen.getByText(/No scores in this project yet/i),
+      screen.getByText("No scores in this project yet"),
     ).toBeInTheDocument();
+    expect(screen.getByText(/A score is what a person/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Annotate a trace" }),
+    ).toHaveAttribute(
+      "href",
+      expect.stringContaining("/observe/p1/llm-tracing"),
+    );
+    expect(
+      screen.getByRole("link", { name: "Set up an annotation queue" }),
+    ).toHaveAttribute("href", "/dashboard/annotations/queues");
+    // The request goes to this install.
+    expect(
+      screen.getByText(/https:\/\/api\.own\.example\/model-hub\/scores\//),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("score-row")).toBeNull();
+    // Nothing to narrow down.
+    expect(screen.queryByRole("combobox", { name: /^Given by/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pick range" })).toBeNull();
+  });
+
+  it("offers the range that has scores where this one has none", () => {
+    hook.list = ok(overview([], { n: 0, last_at: "2026-09-10T08:00:00Z" }));
+    renderView();
+    expect(
+      screen.getByText("The last one was given on 10 September 2026."),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Show \d+ Aug to 10 Sep 2026$/ }),
+    );
+    const { start_date: start, end_date: end } = lastAll().params;
+    const last = new Date("2026-09-10T08:00:00Z");
+    expect(new Date(start) < last && last < new Date(end)).toBe(true);
+    expect(address().has("scoreDateFilter")).toBe(true);
+  });
+
+  it("offers everyone's scores where the chosen source gave none", () => {
+    hook.list = ok(overview([], { n: 0 }));
+    renderView(`${PAGE}?source=api`);
+    fireEvent.click(screen.getByRole("button", { name: /everyone/i }));
+    expect(address().has("source")).toBe(false);
+    expect(lastAll().params).not.toHaveProperty("score_source");
+  });
+
+  it("names the one score that has none in this range", () => {
+    hook.report = ok(
+      thumbsReport({
+        distribution: { n: 0, categories: [], category_items: [] },
+        details: { last_at: "2026-09-10T08:00:00Z" },
+      }),
+    );
+    renderView(`${PAGE}?score=t`);
+    expect(screen.getAllByText(/Helpful/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: /^Show/ })).toBeInTheDocument();
   });
 
   it("shows loading and error states", () => {
-    hook.response = { isLoading: true, isError: false, data: undefined };
+    hook.list = { isLoading: true, isError: false, data: undefined };
     const { unmount } = renderView();
     expect(screen.getByRole("progressbar")).toBeInTheDocument();
     unmount();
-    hook.response = {
+    const refetch = vi.fn();
+    hook.list = {
       isLoading: false,
       isError: true,
       error: { result: "Too many scores; narrow the date range." },
       data: undefined,
-      refetch: vi.fn(),
+      refetch,
     };
     renderView();
     expect(screen.getByText(/narrow the date range/i)).toBeInTheDocument();
-  });
-  it("says the Observe filters do not narrow the scores", () => {
-    renderView();
-    expect(
-      screen.getByText(/Unfiltered: the Observe filters do not apply here/i),
-    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /retry|try again/i }));
+    expect(refetch).toHaveBeenCalled();
   });
 
-  it("says when the score name list or the categories are cut", () => {
-    hook.response = {
-      ...okResponse,
-      data: {
-        ...okResponse.data,
-        labels_truncated: true,
-        distribution: {
-          ...okResponse.data.distribution,
-          kind: "categorical",
-          categories: [
-            { value: "pass", count: 3 },
-            { value: "fail", count: 1 },
-          ],
-          categories_truncated: true,
-        },
-      },
-    };
+  it("says that the dates are the scores' own and list filters do not apply", () => {
     renderView();
     expect(
-      screen.getByText(/Only the first 2 score names are listed/i),
+      screen.getByLabelText(
+        /when a score was given.*filters of the Trace list do not apply/,
+      ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Only the 2 most frequent values are shown/i),
-    ).toBeInTheDocument();
-  });
-
-  it("shows no truncation notes when nothing was cut", () => {
-    renderView();
-    expect(screen.queryByText(/score names are listed/i)).toBeNull();
-    expect(screen.queryByText(/most frequent values/i)).toBeNull();
   });
 
   it("starts from the new project's scores after a project switch", () => {
@@ -238,74 +322,16 @@ describe("ScoreAnalyticsView", () => {
         </button>
       );
     }
+    renderView(`${PAGE}?score=t`, <ProjectSwitcher />);
+    expect(lastOne()).toMatchObject({
+      projectId: "p1",
+      params: { label_id: "t" },
+    });
 
-    render(
-      <ThemeProvider theme={theme}>
-        <MemoryRouter initialEntries={["/dashboard/observe/p1/score-analytics"]}>
-          <ProjectSwitcher />
-          <Routes>
-            <Route
-              path="/dashboard/observe/:observeId/score-analytics"
-              element={<ScoreAnalyticsView />}
-            />
-          </Routes>
-        </MemoryRouter>
-      </ThemeProvider>,
-    );
-
-    expect(lastParams().label_id).toBe("a");
-
-    const p2Label = { id: "c", name: "groundedness", type: "numeric" };
-    hook.response = {
-      ...okResponse,
-      data: {
-        ...okResponse.data,
-        labels: [p2Label],
-        distribution: { ...okResponse.data.distribution, label: p2Label },
-      },
-    };
-
+    hook.list = ok(overview([overviewRow("t", { label: label("s") })]));
     fireEvent.click(screen.getByRole("button", { name: "Switch project" }));
-
-    const firstP2Call = hook.calls.find((call) => call.projectId === "p2");
-    expect(firstP2Call).toBeDefined();
-    expect(firstP2Call.params.label_id).toBeUndefined();
-
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Score" }));
-    const listbox = screen.getByRole("listbox");
-    expect(
-      within(listbox).queryByRole("option", { name: "helpfulness" }),
-    ).toBeNull();
-    expect(
-      within(listbox).getByRole("option", { name: "groundedness" }),
-    ).toBeInTheDocument();
-  });
-
-  it("drops an auto-selected score the project no longer has", () => {
-    const buildTree = () => (
-      <ThemeProvider theme={theme}>
-        <MemoryRouter initialEntries={["/dashboard/observe/p1/score-analytics"]}>
-          <Routes>
-            <Route
-              path="/dashboard/observe/:observeId/score-analytics"
-              element={<ScoreAnalyticsView />}
-            />
-          </Routes>
-        </MemoryRouter>
-      </ThemeProvider>
-    );
-
-    const { rerender } = render(buildTree());
-    expect(lastParams().label_id).toBe("a");
-
-    hook.response = {
-      isLoading: false,
-      isError: true,
-      error: { statusCode: 404, result: "Score not found." },
-      data: undefined,
-    };
-
-    rerender(buildTree());
-    expect(lastParams().label_id).toBeUndefined();
+    expect(lastAll().projectId).toBe("p2");
+    expect(hook.one.every((call) => call.projectId === "p1")).toBe(true);
+    expect(screen.getByTestId("score-row")).toHaveTextContent("Quality");
   });
 });
