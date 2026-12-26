@@ -153,21 +153,13 @@ func enforceCallerMetadataLimits(maxBodySize int64) func(http.Handler) http.Hand
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			keys := make(map[string]struct{})
 
-			if headerMeta := r.Header.Get("x-agentcc-metadata"); headerMeta != "" {
-				var parsed map[string]json.RawMessage
-				if err := json.Unmarshal([]byte(headerMeta), &parsed); err == nil && parsed != nil {
-					if apiErr := validateCallerMetadataMap(parsed, keys); apiErr != nil {
-						models.WriteError(w, apiErr)
-						return
-					}
-				}
+			if apiErr := headerMetadataError(r, keys); apiErr != nil {
+				models.WriteError(w, apiErr)
+				return
 			}
 
 			if r.Method == http.MethodPost && r.Body != nil && shouldInspectMetadataBody(r.URL.Path, r.Header.Get("Content-Type")) {
-				limit := maxBodySize
-				if limit <= 0 {
-					limit = 10 << 20 // 10 MiB safety bound
-				}
+				limit := bodyReadLimit(maxBodySize)
 				raw, err := peekBody(r, limit)
 				if err != nil {
 					models.WriteError(w, bodyReadRefusal(err, "invalid_request", "failed to read request body"))
@@ -191,13 +183,37 @@ func enforceCallerMetadataLimits(maxBodySize int64) func(http.Handler) http.Hand
 	}
 }
 
-func shouldInspectMetadataBody(path, contentType string) bool {
-	if !strings.HasPrefix(path, "/v1/") {
-		return false
+// headerMetadataError is the refusal of the x-agentcc-metadata header of r, if any.
+// It adds the header's keys to keys.
+func headerMetadataError(r *http.Request, keys map[string]struct{}) *models.APIError {
+	headerMeta := r.Header.Get("x-agentcc-metadata")
+	if headerMeta == "" {
+		return nil
 	}
+	var parsed map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(headerMeta), &parsed); err != nil || parsed == nil {
+		return nil
+	}
+	return validateCallerMetadataMap(parsed, keys)
+}
+
+// bodyReadLimit is the most of a body that is read in front of its handler.
+func bodyReadLimit(maxBodySize int64) int64 {
+	if maxBodySize <= 0 {
+		return 10 << 20
+	}
+	return maxBodySize
+}
+
+func shouldInspectMetadataBody(path, contentType string) bool {
 	if contentType != "" && !strings.Contains(strings.ToLower(contentType), "application/json") {
 		return false
 	}
+	return isModelCallPath(path)
+}
+
+// isModelCallPath: the calls whose JSON body can be a long prompt.
+func isModelCallPath(path string) bool {
 	switch path {
 	case "/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/messages", "/v1/embeddings":
 		return true

@@ -48,6 +48,7 @@ import {
   resolveVisibleSeries,
   seriesHasDataPoints,
   toAxisConfigPayload,
+  getTableDateFormat,
 } from "../widgetUtils";
 import { ALL_AGGREGATIONS } from "../constants";
 
@@ -2450,5 +2451,16 @@ describe("formatUtcBucketTimestamp", () => {
     expect(formatUtcBucketTimestamp(null, "MMM d")).toBe("");
     expect(formatUtcBucketTimestamp("", "MMM d")).toBe("");
     expect(formatUtcBucketTimestamp("not-a-date", "MMM d")).toBe("");
+  });
+});
+
+describe("getTableDateFormat", () => {
+  it("maps each granularity to its expected table/header date pattern", () => {
+    expect(getTableDateFormat("minute")).toBe("HH:mm");
+    expect(getTableDateFormat("hour")).toBe("MMM d, HH:mm");
+    expect(getTableDateFormat("week")).toBe("'W'w MMM d");
+    expect(getTableDateFormat("month")).toBe("MMM yyyy");
+    expect(getTableDateFormat("day")).toBe("MMM d");
+    expect(getTableDateFormat(undefined)).toBe("MMM d");
   });
 });

@@ -130,8 +130,7 @@ export const useAlertSheetView = () => {
   const handleCancelSelection = useCallback(() => {
     if (store?.gridRef.current) {
       store?.gridRef.current.api.deselectAll();
-      store.setSelectedRows([]);
-      store.setSelectedAll(false);
+      store.resetSelection();
     }
   }, [store]);
 

@@ -37,7 +37,8 @@ var kpRedactRoutes = []struct {
 	{"responses with tools", "/v1/responses", `{"model":"gpt-5.5","stream":%s,"tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{}}}],"input":[{"role":"user","content":[{"type":"input_text","text":"ssn ` + kpRedactSSN + ` mail ` + kpRedactEmail + `"}]}]}`, true, false},
 	{"responses tool output", "/v1/responses", `{"model":"gpt-5.5","stream":%s,"input":[{"type":"function_call","call_id":"c1","name":"lookup","arguments":"{\"ssn\":\"` + kpRedactSSN + `\"}"},{"type":"function_call_output","call_id":"c1","output":"mail ` + kpRedactEmail + `"}]}`, false, false},
 	{"responses code interpreter", "/v1/responses", `{"model":"gpt-5.5","stream":%s,"input":[{"role":"user","content":"hi"},{"type":"code_interpreter_call","id":"ci1","code":"x = '` + kpRedactSSN + `'","container_id":"c","status":"completed","outputs":[{"type":"logs","logs":"mail ` + kpRedactEmail + `"}]}]}`, false, false},
-	{"responses mcp approval reason", "/v1/responses", `{"model":"gpt-5.5","stream":%s,"input":[{"role":"user","content":"hi"},{"type":"mcp_approval_response","approval_request_id":"a1","approve":false,"reason":"ssn ` + kpRedactSSN + ` mail ` + kpRedactEmail + `"}]}`, false, true},
+	{"responses mcp approval reason", "/v1/responses", `{"model":"gpt-5.5","stream":%s,"input":[{"role":"user","content":"hi"},{"type":"mcp_approval_response","approval_request_id":"a1","approve":false,"reason":"ssn ` + kpRedactSSN + ` mail ` + kpRedactEmail + `"}]}`, false, false},
+	{"responses mcp list tools error", "/v1/responses", `{"model":"gpt-5.5","stream":%s,"input":[{"role":"user","content":"hi"},{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"ssn ` + kpRedactSSN + ` mail ` + kpRedactEmail + `"}]}`, false, true},
 	{"messages native", "/v1/messages", `{"model":"claude-sonnet-5-5","stream":%s,"max_tokens":16,"system":"reply to ` + kpRedactEmail + `","messages":[{"role":"user","content":"ssn ` + kpRedactSSN + `"}]}`, true, false},
 	{"genai native", "/v1beta/models/gemini-3.8-flash:generateContent", `{"contents":[{"role":"user","parts":[{"text":"ssn ` + kpRedactSSN + ` mail ` + kpRedactEmail + `"}]}]}`, false, false},
 	{"embeddings", "/v1/embeddings", `{"model":"text-embedding-3-small","input":"ssn ` + kpRedactSSN + ` mail ` + kpRedactEmail + `"}`, false, false},
@@ -166,7 +167,7 @@ func TestKeyPolicyRedactReachesPassThroughUpstream(t *testing.T) {
 						// A projection with tools or tool items is incomplete, so the
 						// policy's check records why it could not run, not "redacted".
 						// The action redact records its run on the body sent.
-						if !found && (tc.action == "redact" || !strings.Contains(route.name, "tool") && !strings.Contains(route.name, "code")) {
+						if !found && (tc.action == "redact" || !strings.Contains(route.name, "tool") && !strings.Contains(route.name, "code") && !strings.Contains(route.name, "mcp")) {
 							t.Fatalf("missing redacted attribution: %+v", audit.results)
 						}
 					}

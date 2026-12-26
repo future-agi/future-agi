@@ -41,6 +41,13 @@ from tracer.models.project import Project
 from tracer.models.trace import Trace
 
 
+@pytest.fixture(autouse=True)
+def _saved_windows_are_enforced():
+    """As on Cloud: a build without ``ee.cloud`` deletes by no saved window."""
+    with patch.object(rp, "saved_retention_is_enforced", return_value=True):
+        yield
+
+
 def _make_org_context(suffix: str) -> tuple[Organization, Workspace, User]:
     org = Organization.objects.create(name=f"Retention Org {suffix}")
     ws = Workspace.objects.create(name=f"WS {suffix}", organization=org)
@@ -642,9 +649,9 @@ def test_contract_lookup_error_aborts_retention_purge_without_deleting_data():
             rp.resolve_entitlement_retention_days(str(org.id), "eval_results")
         with pytest.raises(DatabaseError, match="contract lookup unavailable"):
             rp.resolve_entitlement_retention_days(str(org.id), "gateway_logs")
-        with pytest.raises(DatabaseError, match="contract lookup unavailable"):
+        with pytest.raises(dre.RetentionLookupError):
             dre.purge_expired_eval_results(now=now)
-        with pytest.raises(DatabaseError, match="contract lookup unavailable"):
+        with pytest.raises(gw_retention.RetentionPurgeError):
             gw_retention.purge_expired_request_logs(now=now)
 
     eval_row.refresh_from_db()
@@ -704,9 +711,9 @@ def test_plan_lookup_error_aborts_retention_purge_without_deleting_data():
             rp.resolve_entitlement_retention_days(str(org.id), "eval_results")
         with pytest.raises(DatabaseError, match="subscription lookup unavailable"):
             rp.resolve_entitlement_retention_days(str(org.id), "gateway_logs")
-        with pytest.raises(DatabaseError, match="subscription lookup unavailable"):
+        with pytest.raises(dre.RetentionLookupError):
             dre.purge_expired_eval_results(now=now)
-        with pytest.raises(DatabaseError, match="subscription lookup unavailable"):
+        with pytest.raises(gw_retention.RetentionPurgeError):
             gw_retention.purge_expired_request_logs(now=now)
 
     eval_row.refresh_from_db()

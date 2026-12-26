@@ -10,7 +10,13 @@ import { apiFilterHasValue } from "src/sections/annotations/queues/utils/filter-
 
 // Helper function to format y-axis values with proper precision
 const formatYAxisValue = (value, money = false) => {
-  if (money) return formatExactMoney(value, { prefix: "" });
+  if (money)
+    return formatExactMoney(
+      typeof value === "number" && Number.isFinite(value)
+        ? Number(value.toPrecision(12))
+        : value,
+      { prefix: "" },
+    );
   if (value == null) return "0.00";
 
   const absValue = Math.abs(value);
@@ -882,6 +888,23 @@ const conditionMetricName = (alertObj) =>
 const conditionValue = (value, label) =>
   value == null && label ? { value, valueLabel: label } : { value };
 
+// Where an alert's notifications go, from the details response's flags.
+export function alertNotificationAction(alertObj) {
+  const targets = [
+    alertObj?.slackConfigured && "Slack",
+    alertObj?.webhookConfigured && "the webhook",
+    alertObj?.pagerdutyConfigured && "PagerDuty",
+    alertObj?.dynatraceConfigured && "Dynatrace",
+    alertObj?.notificationEmails?.length > 0 && "these emails",
+  ].filter(Boolean);
+  if (!targets.length) return "No notification channel is set";
+  const list =
+    targets.length === 1
+      ? targets[0]
+      : `${targets.slice(0, -1).join(", ")} and ${targets.at(-1)}`;
+  return `Then send a notification to ${list}`;
+}
+
 export function transformAlertToConditions(alertObj) {
   if (!alertObj || typeof alertObj !== "object") return [];
 
@@ -899,6 +922,7 @@ export function transformAlertToConditions(alertObj) {
     "=";
 
   const conditions = [];
+  const action = alertNotificationAction(alertObj);
   const rule = {
     metric: metricName,
     operator,
@@ -918,7 +942,7 @@ export function transformAlertToConditions(alertObj) {
       id: 1,
       condition: { ...rule, ...critical },
       description: "A critical issue is created",
-      action: "Then send a notification to these emails",
+      action,
     });
   }
 
@@ -931,7 +955,7 @@ export function transformAlertToConditions(alertObj) {
       id: 2,
       condition: { ...rule, ...warning },
       description: "A warning issue is created",
-      action: "Then send a notification to these emails",
+      action,
     });
   }
 

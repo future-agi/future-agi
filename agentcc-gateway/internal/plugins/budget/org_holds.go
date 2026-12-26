@@ -2,6 +2,7 @@ package budget
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"strings"
 	"sync"
@@ -49,6 +50,7 @@ type orgHold struct {
 	counter  *orgBudgetCounter
 	orgID    string
 	level    string
+	counted  string // the counter in the shared ledger; level names the budget
 	key      string
 	period   string
 	limit    float64 // 0: the level limits single models only
@@ -129,14 +131,24 @@ func (r *orgBudgetReservation) Release() {
 		model := h.model
 		h.place(0, model)
 		if r.durable != nil && h.id != "" {
-			r.durable.ReleaseHold(h.orgID, h.level, redisKeyPart(h.key), h.period, model, h.id)
+			r.durable.ReleaseHold(h.orgID, h.counted, redisKeyPart(h.key), h.period, model, h.id)
 		}
 	}
+}
+
+// keepShared leaves the holds in the shared ledger to the call's settlement (Book).
+func (r *orgBudgetReservation) keepShared() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.durable = nil
 }
 
 func (p *Plugin) releaseOrgHolds(rc *models.RequestContext) {
 	if v, ok := p.orgHolds.LoadAndDelete(rc); ok {
 		if res, ok := v.(*orgBudgetReservation); ok {
+			if rc.Billing.WaitsForCost {
+				res.keepShared()
+			}
 			res.Release()
 		}
 	}
@@ -169,7 +181,7 @@ func servedOnCredits(rc *models.RequestContext) bool {
 	for _, a := range rc.AttemptsSnapshot() {
 		if a.Outcome == models.OutcomeSuccess {
 			paid, answered = a.CredentialType, true
-		} else if !answered && a.Outcome != models.OutcomeSkipped && a.Outcome != models.OutcomeCircuitOpen {
+		} else if !answered && !a.NeverSent() {
 			paid = a.CredentialType
 		}
 	}
@@ -188,6 +200,7 @@ func (bc *orgBudgetCounter) roll(period string, now time.Time) {
 	}
 	bc.totalSpend = 0
 	bc.modelSpend = make(map[string]float64)
+	bc.doubts = budgetpkg.Doubts{}
 	bc.periodStart = start
 }
 
@@ -297,7 +310,7 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 		if amount <= 0 || (h.limit <= 0 && h.modelLimit() <= 0) {
 			continue
 		}
-		if !p.reserveShared(res, h, amount, h.model, h.limit, h.modelLimit(), e.strict(admit), now) {
+		if !p.reserveShared(res, h, amount, h.model, h.limit, h.modelLimit(), e.strict(admit)) {
 			res.Release()
 			limit := h.limit
 			if limit <= 0 {
@@ -320,14 +333,14 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 // ledger, and reports false when it does not fit there. A limit of 0 is not
 // checked. The ledger's silence is not a refusal: the script may still have
 // run, so the id is kept and the release takes back what it may hold.
-func (p *Plugin) reserveShared(res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool, now time.Time) bool {
+func (p *Plugin) reserveShared(res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool) bool {
 	if res.durable == nil {
 		return true
 	}
 	if h.id == "" {
-		h.id = fmt.Sprintf("obh-%p-%d-%d", p, now.UnixNano(), p.orgHoldSeq.Add(1))
+		h.id = "obh-" + rand.Text() // no other gateway on this ledger may have it
 	}
-	_, allowed, ok := res.durable.ReserveHold(h.orgID, h.level, redisKeyPart(h.key), h.period, model, h.id, float64(amount)/1e6, limit, modelLimit, time.Until(res.expires), !strict)
+	_, allowed, ok := res.durable.ReserveHold(h.orgID, h.counted, redisKeyPart(h.key), h.period, model, h.id, float64(amount)/1e6, limit, modelLimit, time.Until(res.expires), !strict)
 	return allowed || !ok
 }
 
@@ -388,15 +401,15 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 			limit = 0
 		}
 		err := p.judgeMove(rc, res, h, amount, booked, limit, modelLimit, e, now)
-		if err == nil && !p.reserveShared(res, h, amount, booked, limit, modelLimit, e.strict(res.admit), now) {
+		if err == nil && !p.reserveShared(res, h, amount, booked, limit, modelLimit, e.strict(res.admit)) {
 			err = holdsFullRefusal(rc, h.level, h.key, h.period, max(limit, modelLimit), now)
 		}
 		if err != nil {
 			for _, m := range moved {
 				if m.amount > 0 {
-					p.reserveShared(res, m.hold, m.amount, m.model, 0, 0, false, now)
+					p.reserveShared(res, m.hold, m.amount, m.model, 0, 0, false)
 				} else if res.durable != nil {
-					res.durable.ReleaseHold(m.hold.orgID, m.hold.level, redisKeyPart(m.hold.key), m.hold.period, m.hold.model, m.hold.id)
+					res.durable.ReleaseHold(m.hold.orgID, m.hold.counted, redisKeyPart(m.hold.key), m.hold.period, m.hold.model, m.hold.id)
 				}
 				m.hold.place(m.amount, m.model)
 			}
@@ -414,7 +427,7 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 // is not checked.
 func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, e CallEstimate, now time.Time) *models.APIError {
 	strict := e.strict(res.admit)
-	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(h.counter, h.orgID, h.level, h.key, h.period, now)
+	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(h.counter, h.orgID, h.counted, h.key, h.period, now)
 	if res.admit && !ledgerOK {
 		return ledgerUnreadableRefusal(h.level, h.key)
 	}

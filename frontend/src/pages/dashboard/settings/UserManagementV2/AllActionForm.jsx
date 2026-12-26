@@ -13,7 +13,7 @@ import {
 } from "@mui/material";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import ActionForm from "./ActionForm";
-import { enqueueSnackbar } from "notistack";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useWorkspacesList } from "src/api/workspaces/list";
 import { Controller, useForm } from "react-hook-form";
@@ -541,21 +541,54 @@ const AllActionForm = ({
       },
     });
 
+  // Offered after a renewal without a link; the form is closed by then.
+  const sendInviteEmail = async (inviteId) => {
+    try {
+      await axios.post(endpoints.rbac.inviteResend, { invite_id: inviteId });
+      enqueueSnackbar("Email sent.", { variant: "success" });
+    } catch (error) {
+      enqueueSnackbar(
+        (!error?.attr && error?.result) || "The email could not be sent",
+        { variant: "error" },
+      );
+    }
+  };
+
   // Resend invite (new RBAC endpoint)
   const { mutate: resendInviteMutate, isPending: isResendPending } =
     useMutation({
       meta: { errorHandled: true },
       mutationFn: (data) => axios.post(endpoints.rbac.inviteResend, data),
-      onSuccess: (response) => {
-        enqueueSnackbar(
-          response?.data?.result?.message || "Invitation updated",
-          { variant: "success" },
-        );
+      onSuccess: (response, sent) => {
+        const result = response?.data?.result;
+        enqueueSnackbar(result?.message || "Invitation updated", {
+          variant: "success",
+          // Without a link the email is this person's only way in.
+          ...(result?.can_send_email === true && {
+            autoHideDuration: 20000,
+            action: (key) => (
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => {
+                  closeSnackbar(key);
+                  sendInviteEmail(sent.invite_id);
+                }}
+              >
+                Send the email
+              </Button>
+            ),
+          }),
+        });
         refetchData();
         handleOnClose();
       },
       onError: (error) => {
-        enqueueSnackbar(error?.result || "Failed to resend invite", {
+        // With `attr` the server's words are the name of a request field.
+        const message = error?.attr
+          ? "The server did not accept this change of the invitation. It may be older than this page."
+          : error?.result;
+        enqueueSnackbar(message || "Failed to resend invite", {
           variant: "error",
         });
       },

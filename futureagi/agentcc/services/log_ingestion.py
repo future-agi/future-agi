@@ -18,14 +18,26 @@ from agentcc.models import (
     AgentccRequestOutcome,
     AgentccSession,
 )
-from agentcc.services.cost_pricing import is_unpriced
+from agentcc.services.cost_pricing import COST_PENDING, is_unpriced, waits_for_cost
 from agentcc.services.key_metadata import (
-    KEY_BILLING_METADATA,
     PLATFORM_FUNDED_BILLING,
     RL_SESSION_METERING_PURPOSE,
 )
+from agentcc.services.metered_requests import (
+    CACHE_MISS,
+    CONDITIONAL_HITS,
+    EXACT_HITS,
+    KEY_BILLING_LOG_METADATA,
+    SEMANTIC_HITS,
+    USAGE_REFUSAL_CODES,
+)
+from agentcc.services.metered_requests import COST_CAME_FIRST as _COST_CAME_FIRST
 from agentcc.services.notification_filters import entry_is_error as _entry_is_error
-from agentcc.services.request_metrics import settles_request
+from agentcc.services.request_metrics import request_id_of, settles_request
+from model_hub.services.credit_ledger_port import (
+    CODE_CREDITS_INSUFFICIENT,
+    CREDIT_REPEAT_TAG,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -45,12 +57,11 @@ MAX_UNPRICED_MODELS_LOGGED = 20
 # request's period; the entry falls back to the per-day key.
 _BUDGET_PERIOD_SKEW = timedelta(days=1)
 
-# Marks a row that holds the late cost of a request whose own entry has not
-# come yet. Only ingestion writes it.
-_COST_CAME_FIRST = "cost_came_first"
 # Internal retention/control metadata keys that callers must never be able to
 # inject via x-agentcc-metadata or request body metadata.
-RESERVED_LOG_METADATA_KEYS = frozenset({"gateway_log_storage_mode", _COST_CAME_FIRST})
+RESERVED_LOG_METADATA_KEYS = frozenset(
+    {"gateway_log_storage_mode", _COST_CAME_FIRST, COST_PENDING}
+)
 # What the late cost of a request sets on the request's row, with its metadata.
 _LATE_COST_FIELDS = (
     "resolved_model",
@@ -702,8 +713,11 @@ def _warn_unpriced_models(org, models: set[str]) -> None:
 def _compute_cost(entry, unpriced_models: set[str] | None = None):
     """Return the cost of one request, 0 when nothing prices it.
 
-    A model without a known price is added to ``unpriced_models``.
+    A model without a known price is added to ``unpriced_models``. A request
+    that waits for its cost is not priced here.
     """
+    if waits_for_cost(entry):
+        return 0
     gateway_cost = entry.get("cost", 0)
     metadata = entry.get("metadata") or {}
     if not isinstance(metadata, dict):
@@ -1119,13 +1133,13 @@ def _classify_cache_hit(entry) -> str:
         .strip()
         .lower()
     )
-    if cache_status in ("hit_semantic", "semantic", "l2", "vector", "semantic_vector"):
+    if cache_status in SEMANTIC_HITS:
         return "hit_semantic"
-    if cache_status in ("hit_conditional", "conditional", "304"):
+    if cache_status in CONDITIONAL_HITS:
         return "hit_conditional"
-    if cache_status in ("hit_exact", "exact", "l1", "prompt", "provider_prompt"):
+    if cache_status in EXACT_HITS:
         return "hit_exact"
-    if cache_status == "miss":
+    if cache_status == CACHE_MISS:
         return "miss"
 
     if not entry.get("cache_hit"):
@@ -1146,7 +1160,7 @@ def _classify_cache_hit(entry) -> str:
         .strip()
         .lower()
     )
-    if cache_kind in ("semantic", "l2", "vector", "semantic_vector"):
+    if cache_kind in SEMANTIC_HITS:
         return "hit_semantic"
     if cache_kind in ("conditional", "304"):
         return "hit_conditional"
@@ -1231,15 +1245,12 @@ def _rl_metering_key_ids(key_ids) -> set[str]:
     )
 
 
-_KEY_BILLING_LOG_METADATA = f"key_{KEY_BILLING_METADATA}"
-
-
 def _is_platform_funded_entry(entry: Any) -> bool:
     """True when the gateway stamped ``key_billing=platform_funded`` from a key."""
     metadata = entry.get("metadata") if isinstance(entry, dict) else None
     if not isinstance(metadata, dict):
         return False
-    return metadata.get(_KEY_BILLING_LOG_METADATA) == PLATFORM_FUNDED_BILLING
+    return metadata.get(KEY_BILLING_LOG_METADATA) == PLATFORM_FUNDED_BILLING
 
 
 def emit_gateway_log_bytes(
@@ -1284,6 +1295,9 @@ def _request_log_row(org, entry, unpriced_models: set[str]) -> AgentccRequestLog
     # reader counts refusals by metadata.error_code.
     if entry.get("error_code") in BUDGET_ERROR_CODES:
         metadata["error_code"] = entry["error_code"]
+    stored_metadata = _sanitize_entry_metadata(metadata)
+    if waits_for_cost(entry):
+        stored_metadata[COST_PENDING] = True
 
     row = AgentccRequestLog(
         organization=org,
@@ -1313,7 +1327,7 @@ def _request_log_row(org, entry, unpriced_models: set[str]) -> AgentccRequestLog
         user_id=entry.get("user_id", ""),
         session_id=_sanitize_session_id(entry.get("session_id", "")),
         routing_strategy=entry.get("routing_strategy", ""),
-        metadata=_sanitize_entry_metadata(metadata),
+        metadata=stored_metadata,
         request_body=_truncate_json(entry.get("request_body")),
         response_body=_truncate_json(entry.get("response_body")),
         request_headers=_sanitize_headers(entry.get("request_headers")),
@@ -1380,16 +1394,18 @@ def _ingest_org_logs(org, logs):
                     log_count=len(objects),
                 )
 
-    if entries:
+    # A call that waits for held credit is reported once, by its first refusal.
+    reported = [e for e in entries if not _is_refused_credit_repeat(e)]
+    if reported:
         # One read of the batch's key names, shared by webhooks and alerts.
-        keys = _EntryKeys(org, entries)
+        keys = _EntryKeys(org, reported)
         try:
-            _dispatch_webhook_events(org, entries, keys)
+            _dispatch_webhook_events(org, reported, keys)
         except Exception:  # noqa: BLE001 - webhook delivery failure must not break ingestion
             logger.exception("webhook_dispatch_failed", org_id=str(org.id))
 
         try:
-            _send_email_alerts(org, entries, keys)
+            _send_email_alerts(org, reported, keys)
         except Exception:  # noqa: BLE001 - email alert failure must not break ingestion
             logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
 
@@ -1402,16 +1418,20 @@ def _ingest_org_logs(org, logs):
         for o, e in zip(objects, entries, strict=True)
         if o.api_key_id not in metering_keys and not _is_platform_funded_entry(e)
     ]
-    billed_objects = [o for o, _ in billed_pairs]
     billed_entries = [e for _, e in billed_pairs]
     stored_bytes = (
-        sum(_stored_payload_bytes(o) for o in billed_objects)
+        sum(
+            _stored_payload_bytes(o)
+            for o, e in billed_pairs
+            if not _is_refused_credit_repeat(e)
+        )
         if storage_mode in STORED_LOG_MODES
         else 0
     )
     _meter_requests(
         org,
         entries=billed_entries,
+        logged=entries,
         stored_bytes=stored_bytes,
         storage_mode=storage_mode,
     )
@@ -1490,7 +1510,8 @@ def _save_late_costs(org, entries) -> None:
 
 
 def _set_late_cost(org, late: AgentccRequestLog) -> bool:
-    """Set the values of ``late`` on its request's row; whether there is one."""
+    """Set the values of ``late`` on its request's row, which waits no longer;
+    whether there is one."""
     with transaction.atomic():
         return bool(
             AgentccRequestLog.no_workspace_objects.filter(
@@ -1500,7 +1521,7 @@ def _set_late_cost(org, late: AgentccRequestLog) -> bool:
                 metadata=models.Func(
                     models.F("metadata"),
                     models.Value(late.metadata, output_field=models.JSONField()),
-                    template="%(expressions)s",
+                    template=f"(%(expressions)s) - '{COST_PENDING}'::text",
                     arg_joiner=" || ",
                 ),
                 updated_at=timezone.now(),
@@ -1530,6 +1551,7 @@ def _complete_rows_whose_cost_came_first(org, objects) -> set[uuid.UUID]:
                 setattr(obj, field, getattr(row, field))
             obj.metadata = {**obj.metadata, **row.metadata}
             del obj.metadata[_COST_CAME_FIRST]
+            obj.metadata.pop(COST_PENDING, None)
             obj.save(force_update=True)
             completed.add(obj.id)
     return completed
@@ -1570,6 +1592,7 @@ def _ingest_unstored_logs(org, logs):
     _meter_requests(
         org,
         entries=billed_entries,
+        logged=entries,
         stored_bytes=0,
         storage_mode="off",
     )
@@ -1587,10 +1610,8 @@ def _ingest_unstored_logs(org, logs):
     return 0
 
 
-# The codes the gateway refuses a request with when the plan's own request
-# allowance is used up or a usage budget has paused requests
-# (plugins/quota/quota.go). It checks both before it calls a provider.
-_USAGE_REFUSAL_CODES = frozenset({"quota_exceeded", "usage_paused"})
+# The origin the gateway stamps on a request that the platform itself sent.
+_INTERNAL_SERVICE_ORIGIN = "fa_internal_service"
 
 
 def _refused_by_usage_limit(entry) -> bool:
@@ -1600,20 +1621,41 @@ def _refused_by_usage_limit(entry) -> bool:
     the error has to be the gateway's own.
     """
     return (
-        _text(entry.get("error_code")) in _USAGE_REFUSAL_CODES
+        _text(entry.get("error_code")) in USAGE_REFUSAL_CODES
         and _error_source(entry) == "gateway"
         and _error_category(entry) != "provider"
     )
 
 
-def _meter_requests(org, *, entries, stored_bytes, storage_mode):
+def _is_credit_repeat(entry) -> bool:
+    """The platform sent this call before and waited for held credit.
+
+    One call is one use, however often it is sent. Only the gateway writes the
+    origin, so the same tag on a customer's request changes nothing.
+    """
+    if _text(entry.get("request_origin")) != _INTERNAL_SERVICE_ORIGIN:
+        return False
+    return CREDIT_REPEAT_TAG in (_tags(entry.get("tags")) or ())
+
+
+def _is_refused_credit_repeat(entry) -> bool:
+    return (
+        _is_credit_repeat(entry)
+        and str(entry.get("error_code")) == CODE_CREDITS_INSUFFICIENT
+    )
+
+
+def _meter_requests(org, *, entries, logged, stored_bytes, storage_mode):
     """Emit usage events for gateway requests, semantic cache hits, and stored payload bytes.
+
+    ``logged`` are all new entries of the batch, also those of the platform's own
+    keys: the gateway can keep a place for each (``held_requests``).
 
     The entries were not seen before, by request id. Their events get an id of
     their own, so they are kept while Redis is away (see ``emit``). An entry
     without a request id can come again, and nothing tells.
     """
-    if not entries and stored_bytes <= 0:
+    if not logged and stored_bytes <= 0:
         return
     try:
         try:
@@ -1626,28 +1668,37 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
 
         from ee.usage.schemas.event_types import BillingEventType
         from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services import held_requests
         from ee.usage.services.emitter import emit
 
         def own_id() -> dict[str, Any]:
             named = all(str(e.get("request_id") or "").strip() for e in entries)
             return {"event_id": str(uuid.uuid4())} if named else {}
 
-        semantic_hits = sum(1 for e in entries if _is_semantic_cache_hit(e))
+        calls = [e for e in entries if not _is_credit_repeat(e)]
+        semantic_hits = sum(1 for e in calls if _is_semantic_cache_hit(e))
         exact_or_cond_hits = sum(
             1
-            for e in entries
+            for e in calls
             if _classify_cache_hit(e) in ("hit_exact", "hit_conditional")
         )
         # A refused try is not a use. Counted, it would push the usage further
         # over the very limit that refused it.
-        regular_requests = sum(
-            1
-            for e in entries
+        counted = [
+            e
+            for e in calls
             if not _is_semantic_cache_hit(e) and not _refused_by_usage_limit(e)
+        ]
+        held = held_requests.settle(
+            str(org.id),
+            logged=map(request_id_of, logged),
+            counted=map(request_id_of, counted),
         )
 
-        if regular_requests > 0:
+        if counted:
             props: dict[str, Any] = {"batch_size": len(entries)}
+            if held:
+                props[held_requests.EVENT_PROPERTY] = held
             if exact_or_cond_hits > 0:
                 props["exact_or_conditional_cache_hits"] = exact_or_cond_hits
             if stored_bytes > 0:
@@ -1656,7 +1707,7 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
                 UsageEvent(
                     org_id=str(org.id),
                     event_type=BillingEventType.GATEWAY_REQUEST,
-                    amount=regular_requests,
+                    amount=len(counted),
                     properties=props,
                     **own_id(),
                 )
@@ -1876,6 +1927,7 @@ _SHORTENED_COLUMNS = frozenset(
 def _retention_cutoff(org, now=None):
     """Return the request-log retention cutoff for ``org``, or ``None``."""
     from agentcc.models.org_config import AgentccOrgConfig
+    from agentcc.services.retention import entered_log_days
 
     config = (
         AgentccOrgConfig.no_workspace_objects.filter(
@@ -1884,17 +1936,8 @@ def _retention_cutoff(org, now=None):
         .only("privacy")
         .first()
     )
-    if config is None or not isinstance(config.privacy, dict):
-        return None
-    retention = config.privacy.get("retention")
-    if not isinstance(retention, dict):
-        return None
-    days = retention.get("request_log_days")
-    if isinstance(days, float) and days.is_integer():
-        days = int(days)
-    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
-        return None
-    return (now or timezone.now()) - timedelta(days=days)
+    days = entered_log_days(org.pk, config.privacy) if config else None
+    return (now or timezone.now()) - timedelta(days=days) if days else None
 
 
 def _fit_to_columns(row, names=None):

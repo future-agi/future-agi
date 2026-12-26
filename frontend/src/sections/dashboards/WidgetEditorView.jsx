@@ -162,6 +162,7 @@ import {
   resolveWidgetAxisPlan,
   resolveSavedSelection,
   toAxisConfigPayload,
+  getTableDateFormat,
 } from "./widgetUtils";
 import {
   AGGREGATION_PREPARING_MESSAGE,
@@ -2736,7 +2737,9 @@ function WidgetEditorBody() {
   };
 
   const [timePreset, setTimePreset] = useState(incomingTimePreset || "30D");
-  const [granularity, setGranularity] = useState("day");
+  const [granularity, setGranularity] = useState(
+    () => PRESET_DEFAULT_GRANULARITY[incomingTimePreset || "30D"] || "day",
+  );
   const [chartType, setChartType] = useState("line");
   const [metrics, setMetrics] = useState([]);
   const [filters, setFilters] = useState([]);
@@ -2854,9 +2857,6 @@ function WidgetEditorBody() {
           return def;
         });
       }
-    } else {
-      const def = PRESET_DEFAULT_GRANULARITY[timePreset] || "day";
-      setGranularity(def);
     }
   }, [timePreset, customDays]);
 
@@ -5705,6 +5705,9 @@ function WidgetEditorBody() {
                       setIsDatePickerOpen(true);
                     } else {
                       setTimePreset(p.value);
+                      setGranularity(
+                        PRESET_DEFAULT_GRANULARITY[p.value] || "day",
+                      );
                     }
                   }}
                   sx={{
@@ -6385,14 +6388,9 @@ function WidgetEditorBody() {
                         // minute granularity, so empty buckets are dropped and
                         // the remainder capped (TH-7757).
                         const bucketPlan = getTableBucketPlan(chartSeries);
-                        const dateFmt =
-                          granularity === "minute"
-                            ? "HH:mm"
-                            : granularity === "hour"
-                              ? "MMM d, HH:mm"
-                              : granularity === "month"
-                                ? "MMM yyyy"
-                                : "MMM d";
+                        const dateFmt = getTableDateFormat(
+                          previewResult?.granularity || granularity,
+                        );
                         return (
                           <Box
                             sx={{
@@ -7031,11 +7029,10 @@ function WidgetEditorBody() {
                                   ? pt.x
                                   : format(
                                       new Date(pt.x),
-                                      granularity === "minute"
-                                        ? "HH:mm"
-                                        : granularity === "hour"
-                                          ? "MMM d HH:mm"
-                                          : "MMM d",
+                                      getTableDateFormat(
+                                        previewResult?.granularity ||
+                                          granularity,
+                                      ),
                                     )}
                               </th>
                             ))}

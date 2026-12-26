@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useId, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -9,6 +9,14 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { DEPLOYMENT_TIER_LIMITS } from "src/sections/settings/PricingV3/constants";
+
+import { buildStepsOf } from "../lib/bundle";
+import { TRACES_NOT_SENT } from "../lib/observeState";
+import {
+  pythonIsMissing,
+  startCommandOf,
+  startsWithPython,
+} from "../lib/pythonAgent";
 
 /**
  * What the engine builds: a project with omega.studio.json, omega.workflow.json
@@ -67,7 +75,8 @@ const parsed = (text) => {
 
 const isStudioProject = (text) =>
   /omega\.(?:studio|workflow|agent)\.json/.test(text) ||
-  parsed(text)?.entries?.[0]?.id !== undefined;
+  parsed(text)?.entries?.[0]?.id !== undefined ||
+  startCommandOf(parsed(text)).length > 0;
 
 const isDockerfile = (text) =>
   /^(?:(?:#|ARG\s)[^\n]*\n\s*)*FROM\s+\S/i.test(text);
@@ -104,8 +113,20 @@ export function detectFromInput(text) {
           : "Need more info: paste the graph entries too (.py or .ts/.js).",
     };
   }
-  if (isStudioProject(trimmed))
-    return { id: "omega", evidence: "omega.studio.json manifest" };
+  if (isStudioProject(trimmed)) {
+    const project = parsed(trimmed);
+    return {
+      id: "omega",
+      evidence: "omega.studio.json manifest",
+      // Of the project's other files nothing is known here.
+      ...(startsWithPython(project, () => undefined)
+        ? {
+            python: true,
+            buildSteps: buildStepsOf(() => new TextEncoder().encode(trimmed)),
+          }
+        : {}),
+    };
+  }
   if (/^https?:\/\/(?:www\.)?github\.com\/[^/\s]+\/[^/\s#?]+/i.test(trimmed))
     return {
       id: null,
@@ -119,7 +140,12 @@ export function detectFromInput(text) {
 }
 
 /** The answer to a pasted text, as plain facts: { severity, text }. */
-function answerTo(detected, offered, langgraphReleased) {
+function answerTo(detected, offered, langgraphReleased, server) {
+  if (pythonIsMissing(detected, server))
+    return {
+      severity: "warning",
+      text: "This project's agent is started with Python, and agents on this server have only Node.js. A deploy of it will be refused, unless the project brings its own Python, for example in .venv.",
+    };
   const project = offered.find(({ id }) => id === detected.id);
   if (project)
     return {
@@ -147,9 +173,14 @@ function answerTo(detected, offered, langgraphReleased) {
 export default function AnyAgentFrameworkPanel({
   tracingEnabled: controlledTracing,
   onToggleTracing,
+  tracesSent,
+  tracingSavedOn = false,
+  installsPackages,
+  hasPython,
   cliReleased = false,
   langgraphReleased = false,
 }) {
+  const notSentId = useId();
   const [detectInput, setDetectInput] = useState("");
   const [showLimits, setShowLimits] = useState(false);
   const [internalTracing, setInternalTracing] = useState(false);
@@ -162,7 +193,12 @@ export default function AnyAgentFrameworkPanel({
   const offered = PROJECTS.filter(
     ({ id }) => id !== "langgraph-js" || langgraphReleased,
   );
-  const answer = detected && answerTo(detected, offered, langgraphReleased);
+  const answer =
+    detected &&
+    answerTo(detected, offered, langgraphReleased, {
+      hasPython,
+      installsPackages,
+    });
 
   const handleTracingChange = (checked) => {
     setInternalTracing(checked);
@@ -208,6 +244,27 @@ export default function AnyAgentFrameworkPanel({
               A project folder with its project file at the top level. Paste a
               project file to check it first.
             </Typography>
+            {installsPackages === false && (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                data-testid="no-packages-note"
+              >
+                This server adds no packages to a project: one whose
+                package.json names some that it needs cannot be deployed here.
+              </Typography>
+            )}
+            {hasPython === false && (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                data-testid="no-python-note"
+              >
+                Agents here run on Node.js: a project whose agent is started
+                with Python cannot be deployed here, unless it brings its own
+                Python.
+              </Typography>
+            )}
           </Box>
           {cliReleased && (
             <Typography
@@ -334,8 +391,15 @@ export default function AnyAgentFrameworkPanel({
               <Checkbox
                 size="small"
                 checked={tracingEnabled}
+                disabled={
+                  tracesSent === false && !tracingEnabled && !tracingSavedOn
+                }
                 onChange={(e) => handleTracingChange(e.target.checked)}
-                inputProps={{ "data-testid": "preflight-tracing-checkbox" }}
+                inputProps={{
+                  "data-testid": "preflight-tracing-checkbox",
+                  "aria-describedby":
+                    tracesSent === false ? notSentId : undefined,
+                }}
               />
             }
             label="Send a trace of every run to Observe"
@@ -350,6 +414,16 @@ export default function AnyAgentFrameworkPanel({
             {showLimits ? "Hide plan limits" : "View plan limits"}
           </Button>
         </Box>
+        {tracesSent === false && (
+          <Typography
+            id={notSentId}
+            typography="s2"
+            color="text.secondary"
+            data-testid="preflight-tracing-not-sent"
+          >
+            {TRACES_NOT_SENT}
+          </Typography>
+        )}
 
         {showLimits && (
           <Box
@@ -420,6 +494,13 @@ export default function AnyAgentFrameworkPanel({
 AnyAgentFrameworkPanel.propTypes = {
   tracingEnabled: PropTypes.bool,
   onToggleTracing: PropTypes.func,
+  /** Whether traces can reach Observe (lib/observeState.js). */
+  tracesSent: PropTypes.bool,
+  /** The deployment this is a new version of has tracing on. */
+  tracingSavedOn: PropTypes.bool,
+  /** Whether the server installs packages; undefined when it does not say. */
+  installsPackages: PropTypes.bool,
+  hasPython: PropTypes.bool,
   cliReleased: PropTypes.bool,
   /** LangGraph.js projects deploy here (OMEGA_PART.DEPLOY_LANGGRAPH_JS). */
   langgraphReleased: PropTypes.bool,

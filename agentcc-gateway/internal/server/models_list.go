@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,11 +71,7 @@ func (h *Handlers) deprecationNow() time.Time {
 }
 
 func (h *Handlers) isModelShutDown(orgCfg *tenant.OrgConfig, providerID, model string) bool {
-	if h.deprecations == nil || model == "" {
-		return false
-	}
-	bare := strings.TrimPrefix(model, providerID+"/")
-	_, gone := h.deprecations.ShutDown(h.deprecationHost(orgCfg, providerID), bare, h.deprecationNow())
+	_, gone := h.endedModel(orgCfg, providerID, model)
 	return gone
 }
 
@@ -177,7 +174,13 @@ func (h *Handlers) unscopedModelObjects(r *http.Request) []models.EnrichedModelO
 	enriched := make([]models.EnrichedModelObject, 0, len(allModels))
 	for _, m := range allModels {
 		if h.isModelShutDown(orgCfg, m.OwnedBy, m.ID) {
-			continue
+			// Another provider of the name can go on.
+			others := h.registry.ProvidersFor(m.ID)
+			i := slices.IndexFunc(others, func(id string) bool { return !h.isModelShutDown(orgCfg, id, m.ID) })
+			if i < 0 {
+				continue
+			}
+			m.OwnedBy = others[i]
 		}
 		em := models.EnrichedModelObject{
 			ID:      m.ID,
@@ -510,7 +513,7 @@ func (h *Handlers) managedModelObjects(orgs ...*tenant.OrgConfig) []models.Enric
 		for _, m := range snap.Sorted() {
 			listing := catalog.Listing{ProviderID: snap.ProviderID, Source: snap.CatalogSource, Model: m}
 			verdict, ok := managedOffer(listing, org, h.catalog.Now(), len(orgs) == 0, h)
-			if !ok {
+			if !ok || h.isModelShutDown(org, snap.ProviderID, m.ID) {
 				continue
 			}
 			price := cheapestOfferPrices(offerEndpoints(listing, &verdict))

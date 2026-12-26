@@ -29,10 +29,14 @@ import SandboxIcon from "../components/SandboxIcon";
 import { LoadingRows } from "../components/SessionGate";
 import StatePanel from "../components/StatePanel";
 import { formatDateTime, formatDuration, shortId, timeAgo } from "../lib/format";
+import { isAgentComputer } from "../lib/agentComputer";
 import { sandboxPath } from "../lib/links";
+import { networkRefusalText } from "../lib/networkPolicy";
 import { sandboxErrorText } from "../lib/offerCopy";
 import { deletedLine, deleteEach, lateLine } from "../lib/oldSnapshots";
+import { onlyPath, snapshotTitle } from "../lib/snapshotWhat";
 import DeleteOldSnapshots from "./DeleteOldSnapshots";
+import RestoreNetwork, { useRestoreNetwork } from "./RestoreNetwork";
 import SnapshotTimelineSpine from "./SnapshotTimelineSpine";
 import useStartOnce from "./useStartOnce";
 
@@ -60,7 +64,7 @@ function retentionLine(snapshot) {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-function RestoreDialog({ sandbox, snapshot, onClose }) {
+function RestoreDialog({ sandbox, caps, snapshot, onClose }) {
   const navigate = useNavigate();
   const [name, setName] = useState(`${sandbox.name} (restored)`.slice(0, 120));
   const notify = useLinkNotice();
@@ -81,8 +85,38 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
       },
     },
   );
+  const content = useRef(null);
+  const refusal = useRef(null);
+  const network = useRestoreNetwork({
+    sandbox,
+    caps,
+    error: restore.error,
+    sending: restore.isPending,
+  });
+  // A button that is off while it sends, or a choice that goes away, takes the
+  // keyboard's place with it: go on at the refusal, else at the first choice.
+  const said = restore.error;
+  const offered = network.choice?.choices.join() ?? "";
+  const before = useRef({ said, offered });
+  useEffect(() => {
+    const { current } = before;
+    before.current = { said, offered };
+    const place = document.activeElement;
+    const isLost =
+      !place ||
+      place === document.body ||
+      place.disabled ||
+      place.contains(content.current);
+    if (!isLost) return;
+    if (said && said !== current.said) refusal.current?.focus();
+    else if (current.offered && offered && offered !== current.offered)
+      content.current?.querySelector("[aria-pressed]")?.focus();
+  }, [said, offered]);
   const submit = () =>
-    restore.press(name.trim() ? { name: name.trim() } : {});
+    restore.press({
+      ...(name.trim() ? { name: name.trim() } : {}),
+      ...network.body,
+    });
   return (
     <ClosableDialog
       open
@@ -93,12 +127,18 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
       <DialogTitle sx={{ typography: "m3" }}>
         Restore as a new sandbox
       </DialogTitle>
-      <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+      <DialogContent
+        ref={content}
+        sx={{ display: "flex", flexDirection: "column", gap: 2 }}
+      >
         <Typography typography="s1" color="text.secondary">
-          A new sandbox starts with this snapshot&apos;s files, {sandbox.name}
-          &apos;s image and its limits.
+          {snapshot.subpath
+            ? `A restore of this snapshot gives back only ${onlyPath(snapshot)}. A new sandbox starts with that and no other files,`
+            : "A new sandbox starts with this snapshot\u2019s files,"}{" "}
+          {sandbox.name}&apos;s image and its limits.
           {` ${snapshot.statement}`}
         </Typography>
+        <RestoreNetwork {...network} name={sandbox.name} />
         <TextField
           size="small"
           label="Name"
@@ -106,16 +146,20 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
           onChange={(event) => setName(event.target.value)}
           inputProps={{ maxLength: 120, "data-testid": "restore-name" }}
         />
-        {restore.error && (
+        {restore.error && !network.refusalIsOld && (
           <Typography
             typography="s2"
             color={isMade(restore.error) ? "text.secondary" : "error.main"}
+            ref={refusal}
+            tabIndex={-1}
+            sx={{ outline: "none" }}
             data-testid="restore-error"
           >
-            {makeErrorText(restore.error, {
-              what: "The new sandbox",
-              where: "the list of sandboxes",
-            })}
+            {networkRefusalText(restore.error) ??
+              makeErrorText(restore.error, {
+                what: "The new sandbox",
+                where: "the list of sandboxes",
+              })}
           </Typography>
         )}
       </DialogContent>
@@ -126,6 +170,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
         <LoadingButton
           variant="contained"
           loading={restore.isPending}
+          disabled={!network.ready}
           onClick={submit}
           data-testid="restore-confirm"
         >
@@ -138,6 +183,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
 
 RestoreDialog.propTypes = {
   sandbox: PropTypes.object.isRequired,
+  caps: PropTypes.object,
   snapshot: PropTypes.object.isRequired,
   onClose: PropTypes.func.isRequired,
 };
@@ -183,7 +229,8 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
           <Box component="span" sx={mono}>
             {snapshot.id}
           </Box>
-          ? This cannot be undone.
+          {snapshot.subpath && ` of only ${onlyPath(snapshot)}`}? This cannot be
+          undone.
         </Typography>
         {(error || unsure || isLate) && (
           <Typography
@@ -223,7 +270,7 @@ DeleteSnapshotDialog.propTypes = {
   onDeleted: PropTypes.func,
 };
 
-export default function SnapshotsTab({ sandbox }) {
+export default function SnapshotsTab({ sandbox, caps }) {
   const { enqueueSnackbar } = useSnackbar();
   const snapshots = useSnapshots(sandbox.id, !sandbox.readOnly);
   const [restoring, setRestoring] = useState(null);
@@ -249,6 +296,9 @@ export default function SnapshotsTab({ sandbox }) {
       ),
   });
   const statement = sandbox.provider?.snapshotStatement;
+  // The server refuses one then.
+  const noneWhileItRuns =
+    sandbox.state === "active" && isAgentComputer(sandbox);
   const list = useMemo(
     () =>
       Array.isArray(snapshots.data)
@@ -310,7 +360,9 @@ export default function SnapshotsTab({ sandbox }) {
         <Tooltip
           title={
             sandbox.state === "active"
-              ? ""
+              ? noneWhileItRuns
+                ? "The computer of an agent can't be saved as a snapshot while it runs"
+                : ""
               : sandbox.state === "destroyed"
                 ? "A deleted sandbox can't take snapshots. Retained snapshots can be restored as a new sandbox only before the original sandbox's lifetime expires."
                 : "Resume the sandbox to take a snapshot"
@@ -322,7 +374,7 @@ export default function SnapshotsTab({ sandbox }) {
               variant="outlined"
               color="inherit"
               loading={take.isPending}
-              disabled={sandbox.state !== "active"}
+              disabled={sandbox.state !== "active" || noneWhileItRuns}
               onClick={() => {
                 takeOne();
               }}
@@ -391,7 +443,7 @@ export default function SnapshotsTab({ sandbox }) {
                   typography="s1"
                   title={formatDateTime(snapshot.createdAt)}
                 >
-                  Files snapshot · {timeAgo(snapshot.createdAt)}
+                  {snapshotTitle(snapshot)} · {timeAgo(snapshot.createdAt)}
                 </Typography>
                 <Typography
                   typography="s2"
@@ -443,6 +495,7 @@ export default function SnapshotsTab({ sandbox }) {
       {restoring && (
         <RestoreDialog
           sandbox={sandbox}
+          caps={caps}
           snapshot={restoring}
           onClose={() => setRestoring(null)}
         />
@@ -459,4 +512,7 @@ export default function SnapshotsTab({ sandbox }) {
   );
 }
 
-SnapshotsTab.propTypes = { sandbox: PropTypes.object.isRequired };
+SnapshotsTab.propTypes = {
+  sandbox: PropTypes.object.isRequired,
+  caps: PropTypes.object,
+};

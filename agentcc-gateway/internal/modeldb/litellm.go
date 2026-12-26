@@ -141,6 +141,9 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 		if mode == ModeChat && IsSafetyClassifierModel(key) {
 			mode = ModeModeration
 		}
+		if mode == ModeChat && isRealtimeAPIModel(key) {
+			mode = ModeRealtime
+		}
 
 		if strict && !statesRate(rawEntry) {
 			if zero != nil && declaredPrice(rawEntry, nil) == priceNonzero {
@@ -151,7 +154,7 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 		}
 
 		if zero != nil {
-			if mode == ModeChat || mode == ModeEmbedding {
+			if mode == ModeChat || mode == ModeEmbedding || mode == ModeRealtime {
 				state := priceNonzero
 				if isZeroPricing(mode, entry) {
 					state = declaredPrice(rawEntry, nil)
@@ -206,7 +209,7 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 				AudioInput:        entry.SupportsAudioInput,
 				AudioOutput:       entry.SupportsAudioOutput,
 				PDFInput:          entry.SupportsPDFInput,
-				Streaming:         mode == ModeChat,
+				Streaming:         mode == ModeChat || mode == ModeRealtime,
 				ResponseSchema:    stated(entry.SupportsResponseSchema),
 				SystemMessages:    entry.SupportsSystemMessages,
 				PromptCaching:     entry.SupportsPromptCaching,
@@ -232,12 +235,22 @@ func stated(flag *bool) bool {
 	return flag != nil && *flag
 }
 
+// isRealtimeAPIModel is for OpenAI's Realtime models that the price table lists as chat.
+// It is asked for the table's own names only: elsewhere the word can be in any name.
+func isRealtimeAPIModel(key string) bool {
+	name := key[strings.LastIndexByte(key, '/')+1:]
+	return strings.HasPrefix(name, "gpt-4o-realtime-preview") || strings.HasPrefix(name, "gpt-4o-mini-realtime-preview") ||
+		strings.HasPrefix(name, "gpt-realtime")
+}
+
 func mapMode(s string) ModelMode {
 	switch s {
 	case "chat", "completion":
 		return ModeChat
 	case "embedding":
 		return ModeEmbedding
+	case "realtime":
+		return ModeRealtime
 	case "image_generation", "image_edit":
 		return ModeImageGeneration
 	case "audio_transcription":
@@ -378,7 +391,7 @@ func statesRate(raw json.RawMessage) bool {
 
 func isZeroPricing(mode ModelMode, entry liteLLMEntry) bool {
 	switch mode {
-	case ModeChat:
+	case ModeChat, ModeRealtime:
 		return entry.InputCostPerToken == 0
 	case ModeEmbedding:
 		return entry.InputCostPerToken == 0 && entry.OutputCostPerToken == 0

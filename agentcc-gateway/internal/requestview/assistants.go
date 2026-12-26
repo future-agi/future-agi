@@ -366,7 +366,7 @@ func assistantsTools(b *builder, o map[string]json.RawMessage, at path) error {
 		}
 		kind, _ := stringField(t, iat, "type")
 		if kind != "function" {
-			b.tool(kind, "", nil)
+			b.tool(kind, "", nil, nil, "")
 			continue
 		}
 		fn, ok := b.d.object(t["function"])
@@ -378,7 +378,7 @@ func assistantsTools(b *builder, o map[string]json.RawMessage, at path) error {
 			return err
 		}
 		description, _ := stringField(fn, iat.to("function"), "description")
-		b.tool(name, description, fn["parameters"])
+		b.tool(name, description, fn["parameters"], iat.to("function"), "parameters")
 	}
 	return nil
 }

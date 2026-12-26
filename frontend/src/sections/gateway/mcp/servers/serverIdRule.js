@@ -8,6 +8,9 @@ export const SERVER_ID_MAX_LENGTH = 48;
 export const SERVER_ID_RULE =
   "Lowercase letters, digits, - and _; up to 48 characters; starts with a letter or digit.";
 
+export const SERVER_ID_TAKEN =
+  "A server with this ID exists already. Choose another ID, or edit that server.";
+
 export function isServerIdAllowed(serverId) {
   return typeof serverId === "string" && SERVER_ID_PATTERN.test(serverId);
 }

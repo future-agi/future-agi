@@ -41,6 +41,9 @@ func orgAdmissionEstimator(
 		if model == "" {
 			model = sentModel(rc, req)
 		}
+		if rc.Request != nil {
+			req = rc.FirstForm(a.Provider, model)
+		}
 		// What each return says of the call's price and size, for model.
 		estimate := func(state budgetplugin.EstimateState, usd float64) budgetplugin.CallEstimate {
 			return budgetplugin.CallEstimate{State: state, USD: usd, Model: model}
@@ -73,13 +76,17 @@ func orgAdmissionEstimator(
 		}
 		sized, output := *req, 0
 		if !embeds(rc.EndpointType) {
-			reserve := reserveDefaultOutput
-			if reserve <= 0 && (!a.FullOutput || maxOut <= 0) {
-				// 0 sets no default for credit holds; here it would hold no output,
-				// unless the whole of a model's known limit counts.
-				reserve = config.DefaultReserveOutputTokens
+			if a.FullOutput && maxOut > 0 {
+				output = maxOut
+			} else {
+				reserve := reserveDefaultOutput
+				if reserve <= 0 {
+					// 0 sets no default for credit holds; here it would hold no output,
+					// unless the whole of a model's known limit counts.
+					reserve = config.DefaultReserveOutputTokens
+				}
+				output = billing.DefaultMaxOut(maxOut, reserve)
 			}
-			output = billing.DefaultMaxOut(maxOut, reserve)
 			if !a.FullOutput {
 				held := min(billing.OutputCap(req, output), output)
 				sized.MaxTokens, sized.MaxCompletionTokens = &held, nil

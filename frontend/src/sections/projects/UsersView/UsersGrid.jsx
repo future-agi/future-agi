@@ -329,7 +329,7 @@ const UsersGrid = React.forwardRef(
       return result;
     }, [columns, includeProject]);
 
-    const requestedProjection = useMemo(() => {
+    const projectionKey = useMemo(() => {
       // Zustand starts with an empty list and is hydrated in an effect. AG Grid
       // may ask its initial datasource for rows before that effect-driven store
       // update is visible, so derive the first projection from the canonical
@@ -345,17 +345,25 @@ const UsersGrid = React.forwardRef(
       const visible = projectionColumns.filter(
         (column) => column?.isVisible !== false,
       );
-      return {
+      return JSON.stringify({
         requestedColumns: visible
           .filter((column) => column?.groupBy !== "Custom Columns")
           .map((column) => column.id)
-          .filter(Boolean),
+          .filter(Boolean)
+          .sort(),
         attributeKeys: visible
           .filter((column) => column?.groupBy === "Custom Columns")
           .map((column) => column.id)
-          .filter((key) => Boolean(key) && !isUnsupportedUsersAttributeKey(key)),
-      };
+          .filter((key) => Boolean(key) && !isUnsupportedUsersAttributeKey(key))
+          .sort(),
+      });
     }, [columns, includeProject]);
+
+    // Column order is display-only; the server projection is a set.
+    const requestedProjection = useMemo(
+      () => JSON.parse(projectionKey),
+      [projectionKey],
+    );
 
     const dataSource = useMemo(() => {
       cursorPagination.current.reset();

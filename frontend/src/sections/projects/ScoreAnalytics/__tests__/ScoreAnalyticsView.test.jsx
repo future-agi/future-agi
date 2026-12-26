@@ -1,7 +1,7 @@
 import React from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { render } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
@@ -224,5 +224,88 @@ describe("ScoreAnalyticsView", () => {
     renderView();
     expect(screen.queryByText(/score names are listed/i)).toBeNull();
     expect(screen.queryByText(/most frequent values/i)).toBeNull();
+  });
+
+  it("starts from the new project's scores after a project switch", () => {
+    function ProjectSwitcher() {
+      const navigate = useNavigate();
+      return (
+        <button
+          type="button"
+          onClick={() => navigate("/dashboard/observe/p2/score-analytics")}
+        >
+          Switch project
+        </button>
+      );
+    }
+
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={["/dashboard/observe/p1/score-analytics"]}>
+          <ProjectSwitcher />
+          <Routes>
+            <Route
+              path="/dashboard/observe/:observeId/score-analytics"
+              element={<ScoreAnalyticsView />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(lastParams().label_id).toBe("a");
+
+    const p2Label = { id: "c", name: "groundedness", type: "numeric" };
+    hook.response = {
+      ...okResponse,
+      data: {
+        ...okResponse.data,
+        labels: [p2Label],
+        distribution: { ...okResponse.data.distribution, label: p2Label },
+      },
+    };
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch project" }));
+
+    const firstP2Call = hook.calls.find((call) => call.projectId === "p2");
+    expect(firstP2Call).toBeDefined();
+    expect(firstP2Call.params.label_id).toBeUndefined();
+
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Score" }));
+    const listbox = screen.getByRole("listbox");
+    expect(
+      within(listbox).queryByRole("option", { name: "helpfulness" }),
+    ).toBeNull();
+    expect(
+      within(listbox).getByRole("option", { name: "groundedness" }),
+    ).toBeInTheDocument();
+  });
+
+  it("drops an auto-selected score the project no longer has", () => {
+    const buildTree = () => (
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={["/dashboard/observe/p1/score-analytics"]}>
+          <Routes>
+            <Route
+              path="/dashboard/observe/:observeId/score-analytics"
+              element={<ScoreAnalyticsView />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+
+    const { rerender } = render(buildTree());
+    expect(lastParams().label_id).toBe("a");
+
+    hook.response = {
+      isLoading: false,
+      isError: true,
+      error: { statusCode: 404, result: "Score not found." },
+      data: undefined,
+    };
+
+    rerender(buildTree());
+    expect(lastParams().label_id).toBeUndefined();
   });
 });

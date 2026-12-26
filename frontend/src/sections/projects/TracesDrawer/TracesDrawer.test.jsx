@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
   loading: false,
   fetchingNext: false,
   noData: false,
+  pages: null,
   refetch: vi.fn(),
   params: {},
   totalCost: undefined,
@@ -44,23 +45,27 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
         isPlaceholderData: state.placeholder,
         isLoading: state.loading,
         isFetchingNextPage: state.fetchingNext,
-        data: state.noData ? undefined : {
-          pages: [
-            {
-              data: {
-                result: {
-                  response: [{ id: "cached-row" }],
-                  capture_coverage: state.captureCoverage,
-                  session_metadata: {
-                    next_session_id: "session-2",
-                    previous_session_id: "session-0",
-                    total_cost: state.totalCost,
+        data: state.noData
+          ? undefined
+          : state.pages
+            ? { pages: state.pages }
+            : {
+                pages: [
+                  {
+                    data: {
+                      result: {
+                        response: [{ id: "cached-row" }],
+                        capture_coverage: state.captureCoverage,
+                        session_metadata: {
+                          next_session_id: "session-2",
+                          previous_session_id: "session-0",
+                          total_cost: state.totalCost,
+                        },
+                      },
+                    },
                   },
-                },
+                ],
               },
-            },
-          ],
-        },
         fetchNextPage: state.fetchNext,
         hasNextPage: state.hasNext,
         isError: state.isError,
@@ -165,6 +170,7 @@ describe("Session drawer navigation request", () => {
     state.loading = false;
     state.fetchingNext = false;
     state.noData = false;
+    state.pages = null;
     state.refetch.mockReset();
     state.params = {};
     state.totalCost = undefined;
@@ -515,6 +521,7 @@ describe("Session conversation paging", () => {
     state.loading = false;
     state.fetchingNext = false;
     state.noData = false;
+    state.pages = null;
     state.refetch.mockReset();
     state.params = {};
     state.totalCost = undefined;
@@ -1008,4 +1015,43 @@ describe("Session conversation paging", () => {
       expect(state.annotator.canEdit).toBe(canEdit);
     },
   );
+
+  it("disables window-focus refetching on the infinite session query", () => {
+    render(
+      <TracesDrawer
+        open
+        onClose={vi.fn()}
+        projectId="p1"
+        rowData={{ session_id: "session-1" }}
+      />,
+    );
+    expect(state.options.refetchOnWindowFocus).toBe(false);
+  });
+
+  it("caps scroll-end and load-all paging at 200 loaded traces", async () => {
+    state.hasNext = true;
+    state.pages = Array.from({ length: 20 }, (_, pageIndex) => ({
+      data: {
+        result: {
+          response: Array.from({ length: 10 }, (_, rowIndex) => ({
+            id: `row-${pageIndex}-${rowIndex}`,
+          })),
+          next: true,
+        },
+      },
+    }));
+    render(
+      <TracesDrawer
+        open
+        onClose={vi.fn()}
+        projectId="p1"
+        rowData={{ session_id: "session-1" }}
+      />,
+    );
+    state.scroll();
+    await act(async () => {
+      await state.history.onLoadAll();
+    });
+    expect(state.fetchNext).not.toHaveBeenCalled();
+  });
 });

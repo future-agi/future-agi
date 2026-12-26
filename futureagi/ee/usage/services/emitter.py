@@ -124,26 +124,21 @@ def emit(event: UsageEvent) -> None:
         except Exception:
             logger.debug("usage_consumer_start_deferred")
 
-    try:
-        _send(event)
-    except Exception as error:  # noqa: BLE001 - metering must not fail the action
-        # Every error of Redis can pass (away, loading, read-only, full), so the
-        # event waits for it. Any other error would come again.
-        kept = (
-            isinstance(error, redis.RedisError | OSError)
-            and "event_id" in event.model_fields_set
-            and _unsent.keep(
-                Unsent(
-                    event.org_id,
-                    event.event_type,
-                    event.amount,
-                    lambda: _send(event),
-                )
+    usage = Unsent(event.org_id, event.event_type, event.amount, lambda: _send(event))
+    with _unsent.first_try(usage):
+        try:
+            usage.send()
+        except Exception as error:  # noqa: BLE001 - metering must not fail the action
+            # Every error of Redis can pass (away, loading, read-only, full), so the
+            # event waits for it. Any other error would come again.
+            kept = (
+                isinstance(error, redis.RedisError | OSError)
+                and "event_id" in event.model_fields_set
+                and _unsent.keep(usage)
             )
-        )
-        _report_unsent(
-            logger.exception, event.org_id, event.event_type, event.amount, kept
-        )
+            _report_unsent(
+                logger.exception, event.org_id, event.event_type, event.amount, kept
+            )
 
 
 def close_unsent_usage() -> None:
@@ -187,7 +182,10 @@ _DEFAULT_EMIT = emit
 
 
 def emit_with_ack(event: UsageEvent) -> bool:
-    """Emit a usage event and return True iff it was written to the Redis Stream."""
+    """Emit a usage event and return True iff it was written to the Redis Stream.
+
+    False also when Redis does not answer in time. It may have taken the event, so
+    the caller reports it again under the same id."""
     current_emit = sys.modules[__name__].__dict__.get("emit")
     if callable(current_emit) and current_emit is not _DEFAULT_EMIT:
         res: object = current_emit(event)
@@ -210,7 +208,7 @@ def emit_with_ack(event: UsageEvent) -> bool:
             if value is not None:
                 data[key] = str(value)
 
-        get_redis().xadd(STREAM_KEY, data, maxlen=settings.USAGE_EVENTS_MAX_LEN)
+        _get_stream_redis().xadd(STREAM_KEY, data, maxlen=settings.USAGE_EVENTS_MAX_LEN)
         return True
     except (redis.RedisError, OSError, RuntimeError, ValueError, TypeError):
         logger.error(

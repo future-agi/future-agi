@@ -60,6 +60,7 @@ from agentcc.services.config_push import (
     field_input_names,
     push_only_secret_paths,
 )
+from agentcc.services.guardrail_mistakes import guardrail_notes, new_check_error
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     mask_guardrail_secrets,
@@ -777,7 +778,11 @@ def validate_inline_key_policies(
     policies = guardrails.get(field)
     if not isinstance(policies, list):
         return
-    context = {"organization": organization, "lookups": lookups}
+    context = {
+        "organization": organization,
+        "lookups": lookups,
+        "policy_in_settings": True,
+    }
     for index, policy in enumerate(policies):
         if isinstance(policy, dict):
             _validate_inline_key_policy(policy, f"guardrails.{field}[{index}]", context)
@@ -1051,6 +1056,10 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["guardrail_remediation_error"] = guardrails_remediation_error(
             data["guardrails"]
         )
+        # Read-only too: the rules and patterns with a mistake, and what comes of it.
+        data["guardrail_notes"] = guardrail_notes(
+            data["guardrails"], org_id=getattr(instance, "organization_id", None)
+        )
         # Mask any guardrail secrets (both nested config.* and one-level-up
         # fields) on all org-config reads and gateway config responses.
         data["guardrails"] = mask_guardrail_secrets(data["guardrails"])
@@ -1117,6 +1126,13 @@ class OrgConfigActivationSerializer(serializers.Serializer):
     )
 
 
+class OrgConfigGuardrailChangeSerializer(serializers.Serializer):
+    at = serializers.DateTimeField()
+    by = serializers.CharField(
+        allow_null=True, help_text="Who it was, by the same rule as last_activation.by."
+    )
+
+
 class OrgConfigVersionSerializer(AgentccOrgConfigSerializer):
     """A version as the history lists it (org_config_history.with_history)."""
 
@@ -1131,12 +1147,19 @@ class OrgConfigVersionSerializer(AgentccOrgConfigSerializer):
         help_text="The last time the version was put back into use, null when it "
         "never was.",
     )
+    last_guardrail_change = OrgConfigGuardrailChangeSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The last time a guardrail policy changed the checks of the "
+        "version while it was in use, which saves no new one. Null when none did.",
+    )
 
     class Meta(AgentccOrgConfigSerializer.Meta):
         fields = [
             *AgentccOrgConfigSerializer.Meta.fields,
             "created_by_name",
             "last_activation",
+            "last_guardrail_change",
         ]
 
 
@@ -1214,7 +1237,9 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(reason)
         if reason := guardrails_remediation_error(value):
             raise serializers.ValidationError(reason)
-        if reason := guardrails_empty_pattern_error(value):
+        if reason := guardrails_empty_pattern_error(value) or new_check_error(
+            value, self.context.get("organization")
+        ):
             raise serializers.ValidationError(reason)
         validate_inline_key_policies(
             value, organization=self.context.get("organization"), lookups=lookups
@@ -1806,7 +1831,7 @@ def _go_glob(pattern):
     escapes. None for a malformed pattern, which path.Match matches nothing
     with. Python's fnmatch differs (a literal \\, [!...] negation), so it is
     not used for a glob the gateway also reads."""
-    out = []
+    pieces = [""]  # what stands between the stars
     i = 0
     while i < len(pattern):
         char = pattern[i]
@@ -1815,17 +1840,24 @@ def _go_glob(pattern):
             if parsed is None:
                 return None
             regex, i = parsed
-            out.append(regex)
+            pieces[-1] += regex
             continue
         if char == "\\":
             i += 1
             if i == len(pattern):
                 return None
-            out.append(re.escape(pattern[i]))
+            pieces[-1] += re.escape(pattern[i])
+        elif char == "*":
+            pieces.append("")
         else:
-            out.append({"*": "[^/]*", "?": "[^/]"}.get(char) or re.escape(char))
+            pieces[-1] += "[^/]" if char == "?" else re.escape(char)
         i += 1
-    return re.compile("".join(out), re.DOTALL)
+    regex, *others = pieces
+    if others:
+        # Compared from left to right, as path.Match does.
+        *between, end = others
+        regex += "".join(f"(?>[^/]*?{piece})" for piece in between) + f"[^/]*{end}"
+    return re.compile(regex, re.DOTALL)
 
 
 def _go_glob_class(pattern, i):
@@ -2308,6 +2340,28 @@ def refuse_misplaced_oauth_kind(value, stored=None):
             "an active account: remove its stored key, or sign its account out, first.",
             code=MCP_CREDENTIAL_KIND_INVALID,
         )
+
+
+def changed_mcp_server_error(value, stored) -> str | None:
+    """Why a server that ``value`` (an mcp section) adds or changes would, once
+    it is stored, block every save of the others, or None. update-config and
+    POST org-configs/ ask this, because they do not run enforce_mcp_write, which
+    checks the whole section on each save of one server. A bad one that is
+    stored already is left alone, so a request can still change or remove
+    another one."""
+    held = _section_servers(stored if isinstance(stored, Mapping) else {})
+    for server_id, entry in _section_servers(value).items():
+        if server_id in held and entry == held[server_id]:
+            continue
+        section = {"servers": {server_id: entry}}
+        try:
+            refuse_misplaced_oauth_kind(section)
+            # Against itself: as the next save of another server finds it.
+            _checked_mcp(section, section)
+        except serializers.ValidationError as exc:
+            detail = exc.detail
+            return str(detail[0] if isinstance(detail, list) else detail)
+    return None
 
 
 def _credential_entries(mcp) -> dict:

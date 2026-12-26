@@ -2,8 +2,10 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math/bits"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,6 +20,16 @@ const (
 	// usageWriteTimeout bounds one Redis write of usage events (a worker
 	// batch, or a synchronous write).
 	usageWriteTimeout = 2 * time.Second
+	// maxKeptUsage bounds the events that Redis did not take and that wait to be
+	// sent again (keptUsage), as the app's own queue does.
+	maxKeptUsage = 10_000
+	// The next try comes after firstKeptWait, then after twice as long each
+	// time, up to longestKeptWait.
+	firstKeptWait   = time.Second
+	longestKeptWait = 5 * time.Second
+	// maxUsageRefusals is how often Redis can refuse an event while it takes
+	// others, before the event is given up: it is the event then, not Redis.
+	maxUsageRefusals = 3
 	// usageLossInterval is how often the loss reporter compares the dropped
 	// and failed totals with its previous reading.
 	usageLossInterval = 60 * time.Second
@@ -80,7 +92,8 @@ func addIngestCounter(totals map[string]int64, c *ingestBytesDelta) {
 
 // Each queued closure holds only immutable billing inputs, never the OTLP payload
 // or request context. One worker writes queued events in submission order
-// without blocking ingest. A claimed event that cannot be queued (full queue,
+// without blocking ingest; those that Redis does not take wait and are sent again
+// (keptUsage). A claimed event that cannot be queued (full queue,
 // or the worker closing) is written synchronously by its caller instead, so it
 // can reach the stream ahead of events queued before it.
 type usageWorker struct {
@@ -94,6 +107,7 @@ type usageWorker struct {
 	dropped     atomic.Uint64
 	written     atomic.Uint64
 	failed      atomic.Uint64
+	kept        atomic.Int64
 	// claimedInlineAttempted counts claimed events sent outside the
 	// worker's batches instead of being dropped: synchronously by the
 	// caller (queue full, or the worker closing), or still queued at the
@@ -101,7 +115,7 @@ type usageWorker struct {
 	// its entry id.
 	claimedInlineAttempted atomic.Uint64
 	claimedInlineWritten   atomic.Uint64
-	// Claimed events whose write failed, by where the write ran. Each is
+	// Claimed events that were lost, by where their write ran. Each is
 	// also in failed.
 	claimedFailedBatch  atomic.Uint64
 	claimedFailedInline atomic.Uint64
@@ -115,8 +129,11 @@ type usageWorker struct {
 // UsageSnapshot reports the current queue depth (excluding the in-flight batch)
 // and process-lifetime outcomes for the buffered billing worker.
 type UsageSnapshot struct {
-	Queued  int    `json:"queued"`
+	Queued int `json:"queued"`
+	// Kept: events that Redis did not take, waiting to be sent again.
+	Kept    int    `json:"kept"`
 	Written uint64 `json:"written"`
+	// Failed: events lost after a write that failed. One that is kept is not.
 	Failed  uint64 `json:"failed"`
 	Dropped uint64 `json:"dropped"`
 	// ClaimedInlineAttempted: claimed events sent outside the worker's
@@ -125,9 +142,10 @@ type UsageSnapshot struct {
 	// XADD returned its entry id. Both are also in Written/Failed.
 	ClaimedInlineAttempted uint64 `json:"claimed_inline_attempted"`
 	ClaimedInlineWritten   uint64 `json:"claimed_inline_written"`
-	// Claimed events whose write failed, by where the write ran: a worker
-	// batch, the caller's synchronous write, or the write of the claimed
-	// events still queued at the close deadline. Each is also in Failed and
+	// Claimed events that were lost, by where their write ran: a worker
+	// batch (and no later try succeeded), the caller's synchronous write, or
+	// the write of the claimed events still queued at the close deadline.
+	// Each is also in Failed and
 	// is reported by the loss reporter with its own reason.
 	ClaimedFailedBatch  uint64 `json:"claimed_failed_batch"`
 	ClaimedFailedInline uint64 `json:"claimed_failed_inline"`
@@ -167,6 +185,7 @@ func (u *UsageEmitter) UsageSnapshot() UsageSnapshot {
 	inlineWritten := w.claimedInlineWritten.Load()
 	return UsageSnapshot{
 		Queued:                 len(w.queue),
+		Kept:                   int(w.kept.Load()),
 		Written:                w.written.Load(),
 		Failed:                 w.failed.Load(),
 		Dropped:                w.dropped.Load(),
@@ -223,36 +242,158 @@ func newBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 		// those whose claim was first and whose XADD returned its entry id
 		// are then flushed under the same deadline, outside the MULTI/EXEC.
 		var leftover []queuedUsage
-		for first := range w.queue {
-			if ctx.Err() != nil {
-				if first.claimKey == "" {
+		kept := newKeptUsage()
+		defer kept.next.Stop()
+		for open := true; open; {
+			select {
+			case first, ok := <-w.queue:
+				switch {
+				case !ok:
+					open = false
+				case ctx.Err() != nil && first.claimKey == "":
 					u.dropUsage()
-					continue
+				case ctx.Err() != nil:
+					if fields := first.evaluate(); fields != nil {
+						leftover = append(leftover, queuedUsage{fields: fields, claimKey: first.claimKey, claimTTL: first.claimTTL, counter: first.counter})
+					}
+				case kept.away:
+					u.keepUnsent(kept, first)
+				default:
+					var failed []queuedUsage
+					failed, kept.away = u.writeBatch(ctx, first)
+					u.keep(kept, failed)
 				}
-				if fields := first.evaluate(); fields != nil {
-					leftover = append(leftover, queuedUsage{fields: fields, claimKey: first.claimKey, claimTTL: first.claimTTL, counter: first.counter})
-				}
-				continue
+			case <-kept.next.C:
+				u.sendKept(ctx, kept)
 			}
-			u.writeBatch(ctx, first)
 		}
+		if len(leftover) == 0 && len(kept.events) == 0 {
+			return
+		}
+		lctx, lcancel := context.WithTimeout(context.Background(), usageWriteTimeout)
+		defer lcancel()
 		if len(leftover) > 0 {
-			lctx, lcancel := context.WithTimeout(context.Background(), usageWriteTimeout)
 			leftoverCounters := make(map[string]int64)
-			failed := u.writeClaimedBatch(lctx, leftover, leftoverCounters)
+			failed := uint64(len(u.writeClaimedBatch(lctx, leftover, leftoverCounters)))
+			w.failed.Add(failed)
 			w.claimedFailedClose.Add(failed)
 			u.noteClaimedInline(uint64(len(leftover)), uint64(len(leftover))-failed)
 			if len(leftoverCounters) > 0 {
 				u.flushIngestCounters(lctx, leftoverCounters)
 			}
-			lcancel()
 		}
+		// One more try for what waited, then it is lost.
+		u.sendKept(lctx, kept)
+		u.loseUsage(kept.events)
+		w.kept.Store(0)
 	}()
 	return u
 }
 
-// Drain only the available backlog: an isolated event never waits to form a batch.
-func (u *UsageEmitter) writeBatch(parent context.Context, first usageEntry) {
+// keptUsage is what Redis did not take. Its events are evaluated, so each keeps
+// its event_id on every try: the consumer counts it once, also when Redis had
+// taken it and only the answer was lost. Only the worker's goroutine uses it. It
+// is in memory: what waits when the process is killed is lost.
+type keptUsage struct {
+	events []queuedUsage
+	// away: Redis took nothing of the last batch. New events then join the
+	// waiting ones, because a write of their own would take its time, fail, and
+	// let the queue run full meanwhile.
+	away bool
+	wait time.Duration
+	next *time.Timer
+}
+
+func newKeptUsage() *keptUsage {
+	k := &keptUsage{next: time.NewTimer(longestKeptWait)}
+	k.next.Stop()
+	return k
+}
+
+// keep lets events that a write did not get to Redis wait for the next try.
+func (u *UsageEmitter) keep(kept *keptUsage, events []queuedUsage) {
+	if len(events) == 0 {
+		return
+	}
+	if len(kept.events) == 0 {
+		u.log.Warn("usage events kept: Redis did not take them", "events", len(events))
+		kept.wait = firstKeptWait
+		kept.next.Reset(kept.wait)
+	}
+	room := min(len(events), max(0, maxKeptUsage-len(kept.events)))
+	kept.events = append(kept.events, events[:room]...)
+	u.loseUsage(events[room:])
+	u.worker.kept.Store(int64(len(kept.events)))
+}
+
+// keepUnsent keeps an event that no write was tried for. Its byte counter was not
+// touched either, so it goes with the event. When too many wait it is let go.
+func (u *UsageEmitter) keepUnsent(kept *keptUsage, entry usageEntry) {
+	fields := entry.evaluate()
+	if fields == nil {
+		return
+	}
+	if entry.claimKey == "" && len(kept.events) >= maxKeptUsage {
+		u.dropUsage()
+		return
+	}
+	u.keep(kept, []queuedUsage{{fields: fields, claimKey: entry.claimKey, claimTTL: entry.claimTTL, counter: entry.counter}})
+}
+
+// sendKept writes the waiting events, a batch at a time, until Redis takes nothing
+// of a batch. What it did not take of the others goes behind them, so that one event
+// that it refuses does not hold them up; that one is given up after a few tries.
+func (u *UsageEmitter) sendKept(parent context.Context, kept *keptUsage) {
+	sent := 0
+	var again []queuedUsage
+	waiting := kept.events
+	kept.away = false
+	for len(waiting) > 0 && !kept.away {
+		n := min(usageBatchSize, len(waiting))
+		ctx, cancel := context.WithTimeout(parent, usageWriteTimeout)
+		counterTotals := make(map[string]int64)
+		failed := u.writeEvents(ctx, waiting[:n], counterTotals)
+		if len(counterTotals) > 0 {
+			u.flushIngestCounters(ctx, counterTotals)
+		}
+		cancel()
+		sent += n - len(failed)
+		kept.away = len(failed) == n
+		waiting = waiting[n:]
+		for _, q := range failed {
+			if q.refused >= maxUsageRefusals {
+				u.loseUsage([]queuedUsage{q})
+				continue
+			}
+			again = append(again, q)
+		}
+	}
+	kept.events = append(waiting, again...)
+	u.worker.kept.Store(int64(len(kept.events)))
+	if sent > 0 {
+		u.log.Info("kept usage events sent", "events", sent, "waiting", len(kept.events))
+	}
+	if len(kept.events) > 0 {
+		kept.wait = min(2*kept.wait, longestKeptWait)
+		kept.next.Reset(kept.wait)
+	}
+}
+
+// loseUsage counts events that are given up after their write failed.
+func (u *UsageEmitter) loseUsage(events []queuedUsage) {
+	u.worker.failed.Add(uint64(len(events)))
+	for _, q := range events {
+		if q.claimKey != "" {
+			u.worker.claimedFailedBatch.Add(1)
+		}
+	}
+}
+
+// writeBatch writes the available backlog: an isolated event never waits to form a
+// batch. It returns the events that Redis did not take, and whether it took none.
+// The byte counters of unclaimed ones are not theirs any more: they were tried here,
+// and a second try could count bytes twice.
+func (u *UsageEmitter) writeBatch(parent context.Context, first usageEntry) (failed []queuedUsage, away bool) {
 	ctx, cancel := context.WithTimeout(parent, usageWriteTimeout)
 	defer cancel()
 	var batch []queuedUsage
@@ -302,39 +443,62 @@ collect:
 		// its MULTI/EXEC.
 		cctx, ccancel := context.WithTimeout(context.WithoutCancel(parent), usageWriteTimeout)
 		defer ccancel()
-		u.worker.claimedFailedBatch.Add(u.writeClaimedBatch(cctx, batch, counterTotals))
+		failed = u.writeClaimedBatch(cctx, batch, counterTotals)
 		if len(counterTotals) > 0 {
 			u.flushIngestCounters(cctx, counterTotals)
 		}
-		return
+		return failed, len(failed) > 0 && len(failed) == len(batch)
+	}
+	failed = u.writeEvents(ctx, batch, nil)
+	if len(counterTotals) > 0 {
+		u.flushIngestCounters(ctx, counterTotals)
+	}
+	return failed, len(failed) > 0 && len(failed) == len(batch)
+}
+
+// writeEvents writes a batch and returns the events that Redis did not take. An
+// event with a byte counter adds it to counterTotals when it was written.
+func (u *UsageEmitter) writeEvents(ctx context.Context, batch []queuedUsage, counterTotals map[string]int64) (failed []queuedUsage) {
+	for _, q := range batch {
+		if q.claimKey != "" {
+			return u.writeClaimedBatch(ctx, batch, counterTotals)
+		}
+	}
+	if len(batch) == 0 {
+		return nil
 	}
 	pipe := u.rdb.Pipeline()
 	for _, q := range batch {
 		pipe.XAdd(ctx, u.xaddArgs(q.fields))
 	}
 	cmds, err := pipe.Exec(ctx)
-	if len(counterTotals) > 0 {
-		u.flushIngestCounters(ctx, counterTotals)
+	// A command-level Redis error doesn't invalidate successful sibling replies,
+	// and a pipeline-level failure without replies is not a confirmed write.
+	notWritten := func(cmd redis.Cmder) bool { return cmd.Err() != nil }
+	none := err != nil && !slices.ContainsFunc(cmds, notWritten)
+	for i, q := range batch {
+		if none || notWritten(cmds[i]) {
+			failed = append(failed, q.afterError(cmds[i].Err()))
+			continue
+		}
+		addIngestCounter(counterTotals, q.counter)
 	}
-	if err == nil {
-		u.worker.written.Add(uint64(len(cmds)))
-		return
+	return u.written(batch, failed, err)
+}
+
+// written counts the outcome of a batch and returns what was not written. An event
+// that Redis answered with an error while it took others is refused once more.
+func (u *UsageEmitter) written(batch, failed []queuedUsage, err error) []queuedUsage {
+	if err != nil {
+		u.log.Warn("usage batch emit failed", "err", err, "failed", len(failed))
 	}
-	// A command-level Redis error doesn't invalidate successful sibling replies.
-	var failed uint64
-	for _, cmd := range cmds {
-		if err := cmd.Err(); err != nil {
-			failed++
-			u.log.Warn("usage event emit failed", "err", err)
+	u.worker.written.Add(uint64(len(batch) - len(failed)))
+	for i := range failed {
+		if failed[i].answered && len(failed) < len(batch) {
+			failed[i].refused++
 		}
 	}
-	if failed == 0 {
-		// A pipeline-level failure without replies is not a confirmed write.
-		failed = uint64(len(cmds))
-		u.log.Warn("usage batch emit failed", "err", err)
-	}
-	u.worker.failed.Add(failed)
-	u.worker.written.Add(uint64(len(cmds)) - failed)
+	return failed
 }
 
 func (u *UsageEmitter) flushIngestCounters(ctx context.Context, totals map[string]int64) {
@@ -390,27 +554,38 @@ func (u *UsageEmitter) flushEntryCounter(entry usageEntry) {
 	u.flushIngestCounters(ctx, map[string]int64{key: bytes})
 }
 
-// queuedUsage is an evaluated usageEntry in a worker batch. counter is set
-// only for a claimed entry (see writeClaimedBatch); the caller adds an
-// unclaimed entry's counter itself.
+// queuedUsage is an evaluated usageEntry in a worker batch. counter is set for a
+// claimed entry (see writeClaimedBatch), and for an unclaimed one that was kept
+// before any write was tried (keepUnsent); otherwise the caller adds an unclaimed
+// entry's counter itself.
 type queuedUsage struct {
 	fields   map[string]any
 	claimKey string
 	claimTTL time.Duration
 	counter  *ingestBytesDelta
+	// answered: Redis itself answered the last write with an error. refused: how
+	// often it did that while it took other events of the same batch.
+	answered bool
+	refused  int
+}
+
+func (q queuedUsage) afterError(err error) queuedUsage {
+	var answer redis.Error
+	q.answered = errors.As(err, &answer)
+	return q
 }
 
 // writeClaimedBatch writes a batch holding at least one claimed event as one
 // MULTI/EXEC, in submission order, each claim just before its XADD. Only
 // XADDs are counted; an XADD counts as written only when it returned its
 // entry id (a transport failure can leave every command without its own
-// error). It returns how many of the batch's claimed events failed; the
-// caller counts them under the reason for its path. Each claimed event whose
+// error). It returns the events that were not written; the caller keeps them, or
+// counts them under the reason for its path. Each claimed event whose
 // claim was first and whose XADD returned its entry id adds its byte counter
 // to counterTotals, which the caller flushes after this write; a duplicate
-// claim, or a claim set while its XADD failed, adds nothing. Unclaimed
-// events' counters are left to the caller.
-func (u *UsageEmitter) writeClaimedBatch(ctx context.Context, batch []queuedUsage, counterTotals map[string]int64) (claimedFailed uint64) {
+// claim, or a claim set while its XADD failed, adds nothing. So does a written
+// unclaimed event that has one.
+func (u *UsageEmitter) writeClaimedBatch(ctx context.Context, batch []queuedUsage, counterTotals map[string]int64) (failed []queuedUsage) {
 	pipe := u.rdb.TxPipeline()
 	claims := make([]*redis.BoolCmd, len(batch))
 	xadds := make([]*redis.StringCmd, 0, len(batch))
@@ -421,26 +596,16 @@ func (u *UsageEmitter) writeClaimedBatch(ctx context.Context, batch []queuedUsag
 		xadds = append(xadds, pipe.XAdd(ctx, u.xaddArgs(q.fields)))
 	}
 	_, err := pipe.Exec(ctx)
-	var failed uint64
 	for i, cmd := range xadds {
 		if cmd.Err() != nil || cmd.Val() == "" {
-			failed++
-			if batch[i].claimKey != "" {
-				claimedFailed++
-			}
+			failed = append(failed, batch[i].afterError(cmd.Err()))
 			continue
 		}
-		// claimFirst(nil) is true, so an unclaimed event is excluded here.
-		if claims[i] != nil && claimFirst(claims[i]) {
+		if claimFirst(claims[i]) {
 			addIngestCounter(counterTotals, batch[i].counter)
 		}
 	}
-	if err != nil {
-		u.log.Warn("usage batch emit failed", "err", err, "failed", failed, "claimed_failed", claimedFailed)
-	}
-	u.worker.failed.Add(failed)
-	u.worker.written.Add(uint64(len(xadds)) - failed)
-	return claimedFailed
+	return u.written(batch, failed, err)
 }
 
 // writeClaimedNow writes one claimed event synchronously (claim and XADD in
@@ -739,9 +904,10 @@ func (r *usageLossReporter) report() {
 }
 
 // usageLossReasons names each claimed-event failure counter. A claimed event
-// is billing that ingestion promised never to drop; a failed write is not
-// retried or spooled (as with ordinary usage when Redis is unavailable), so
-// each one is a loss reported with the path whose write failed.
+// is billing that ingestion promised never to drop. One of a worker batch waits
+// for Redis (keptUsage) and is a loss only when it is given up; a failed write on
+// another path is not tried again, so each one is a loss. Both are reported with
+// the path whose write failed.
 var usageLossReasons = []struct {
 	reason string
 	count  func(UsageSnapshot) uint64
@@ -806,7 +972,8 @@ func (u *UsageEmitter) dropUsage() {
 // and allows the worker's current pipeline (up to two seconds) plus a further
 // two-second drain budget to finish. Unclaimed events still queued after that
 // budget are dropped and counted; claimed events still queued are written in
-// one further MULTI/EXEC (up to two more seconds). A batch holding a claimed
+// one further MULTI/EXEC, and events that wait for Redis are tried once more (up to
+// two more seconds for both). A batch holding a claimed
 // event that is in flight when the budget ends keeps its own two-second write
 // deadline, so Close can take up to about six seconds. Late unclaimed emissions
 // are counted as dropped instead of racing a closed channel; late claimed

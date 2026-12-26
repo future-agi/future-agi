@@ -91,8 +91,12 @@ func TestGreenPTRegistryDiscoveryAndInference(t *testing.T) {
 	}))
 	defer server.Close()
 
+	// GreenPT is a hosted service. The stand-in's loopback address alone would make it a
+	// local provider, which the start also asks for its models in the background, to log
+	// whether it can be reached: a second call, before or after the count below.
+	hosted := false
 	registry, err := NewRegistry(&config.Config{Providers: map[string]config.ProviderConfig{
-		"greenpt": {Type: "greenpt", BaseURL: server.URL, APIKey: "synthetic-greenpt-key"},
+		"greenpt": {Type: "greenpt", BaseURL: server.URL, APIKey: "synthetic-greenpt-key", Local: &hosted},
 	}})
 	if err != nil {
 		t.Fatal(err)

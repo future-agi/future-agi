@@ -1,11 +1,13 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/httppath"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -159,20 +161,32 @@ func MaxInFlightPerOrg(share, maxInFlight int, hardCap bool, exempt ...func(*htt
 // inFlightTenant is the tenant a request counts for, "" when nothing names one,
 // whether a hard cap applies to it, and whether it is the backend's own key.
 func inFlightTenant(r *http.Request) (key string, capped, backend bool) {
-	if id, ok := KeyIdentity(r.Context()); ok {
-		switch {
-		case id.OrgID != "":
-			return "org:" + id.OrgID, true, false
-		case id.KeyID != "":
-			backend = id.Internal && id.FromConfig
-			return "key:" + id.KeyID, !backend, backend
+	return inFlightTenantOf(r.Context())
+}
+
+func inFlightTenantOf(ctx context.Context) (key string, capped, backend bool) {
+	if id, ok := KeyIdentity(ctx); ok {
+		if key, capped, backend = tenantOfKey(id); key != "" {
+			return key, capped, backend
 		}
 	}
-	if c := GetLicenseClaims(r.Context()); c != nil {
+	if c := GetLicenseClaims(ctx); c != nil {
 		if c.CustomerID != "" {
 			return "customer:" + c.CustomerID, true, false
 		}
 		return "license:" + c.LicenseID, true, false
+	}
+	return "", false, false
+}
+
+// tenantOfKey is inFlightTenant for a request of the key id.
+func tenantOfKey(id auth.Identity) (key string, capped, backend bool) {
+	switch {
+	case id.OrgID != "":
+		return "org:" + id.OrgID, true, false
+	case id.KeyID != "":
+		backend = id.Internal && id.FromConfig
+		return "key:" + id.KeyID, !backend, backend
 	}
 	return "", false, false
 }

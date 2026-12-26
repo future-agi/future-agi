@@ -157,3 +157,19 @@ func TestMaxInFlightBodyBytesOperatorValues(t *testing.T) {
 		})
 	}
 }
+
+func TestBatchesRunHalfOfMaxInFlight(t *testing.T) {
+	for _, tc := range []struct{ all, org, items, ofOrg int }{
+		{all: 1024, items: 512},
+		{all: 1024, org: 100, items: 512, ofOrg: 50},
+		{all: 10, org: 100, items: 5, ofOrg: 5},
+		{all: 1, org: 1, items: 1, ofOrg: 1},
+		{all: 1024, org: -1, items: 512},
+		{all: 0, org: 100},
+		{all: -1},
+	} {
+		if items, ofOrg := (ServerConfig{MaxInFlight: tc.all, MaxInFlightPerOrg: tc.org}).MaxBatchItemsInFlight(); items != tc.items || ofOrg != tc.ofOrg {
+			t.Errorf("max_in_flight %d and per org %d: %d items and %d of one organization, want %d and %d", tc.all, tc.org, items, ofOrg, tc.items, tc.ofOrg)
+		}
+	}
+}

@@ -55,6 +55,7 @@ import { toBackendFilters } from "../LLMTracing/common";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { SESSION_FILTER_FIELDS } from "../observeFilterConfig";
 import { viewSeed } from "../observeScope";
+import { carryUserDetailDateWindow } from "../UsersView/CrossProjectUserDetailPage/userDetailDateWindow";
 
 // Lazy-load graph
 const CompareGraphPair = lazy(
@@ -1202,9 +1203,21 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   const setTopicColumnVisible = topicColumn.setVisible;
   // View columns lists the Topic column too; its choice is the viewer's
   // own, never sent with the project's column visibility.
+  const userHiddenColumnsRef = useRef(new Set());
+  useEffect(() => {
+    userHiddenColumnsRef.current = new Set();
+  }, [observeId, userIdForUserMode, activeViewTabId]);
+
   const handleSessionColumnVisibility = useCallback(
     (data) => {
       const { topic, rest } = splitTopicVisibility(data);
+      for (const [colId, visible] of Object.entries(rest || {})) {
+        if (visible === false) {
+          userHiddenColumnsRef.current.add(colId);
+        } else if (visible === true) {
+          userHiddenColumnsRef.current.delete(colId);
+        }
+      }
       if (topic !== undefined) {
         setTopicColumnVisible(topic);
         getLiveSessionGridApi(sessionGridApiRef)?.setColumnsVisible?.(
@@ -1231,6 +1244,19 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       ? [...listed, topicColumnEntry(topicColumn.visible)]
       : listed;
   }, [sessionColumns, updateObj, showTopicColumn, topicColumn.visible]);
+
+  const handleHideSessionColumn = useCallback(
+    (colId) => {
+      if (!colId) return;
+      const next = {};
+      for (const col of displayColumns) {
+        next[col.id] = col.id === colId ? false : Boolean(col.isVisible);
+      }
+      next[colId] = false;
+      handleSessionColumnVisibility(next);
+    },
+    [displayColumns, handleSessionColumnVisibility],
+  );
 
   // --- Custom columns ---
   const [openCustomColumn, setOpenCustomColumn] = useState(false);
@@ -1358,6 +1384,10 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
             if (key !== "none" && key !== "trace" && key !== "span") return;
             const params = new URLSearchParams({ userTab: "traces" });
             if (key === "span") params.set("selectedTab", "spans");
+            carryUserDetailDateWindow(
+              params,
+              new URLSearchParams(window.location.search),
+            );
             navigate({
               pathname: `/dashboard/users/${encodeURIComponent(
                 userIdForUserMode,
@@ -1572,6 +1602,8 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           isOnSavedView={Boolean(activeViewConfig)}
           userIdForUserMode={userIdForUserMode}
           topicColumn={topicColumn}
+          onHideColumn={handleHideSessionColumn}
+          hiddenColumnsRef={userHiddenColumnsRef}
         />
       </Box>
 

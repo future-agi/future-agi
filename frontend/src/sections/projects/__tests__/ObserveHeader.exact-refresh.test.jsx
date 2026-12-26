@@ -74,6 +74,13 @@ vi.mock("../LLMTracing/common", () => ({
 vi.mock("../LLMTracing/states", () => ({
   resetTraceGridStore: vi.fn(),
   resetSpanGridStore: vi.fn(),
+  useLLMTracingStore: {
+    getState: () => ({
+      resetStates: vi.fn(),
+      initUrlState_traceDetailDrawerOpen: vi.fn(),
+      initUrlState_spanDetailDrawerOpen: vi.fn(),
+    }),
+  },
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },

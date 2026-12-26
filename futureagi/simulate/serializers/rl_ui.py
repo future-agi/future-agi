@@ -92,6 +92,10 @@ class RlUiRunRowSerializer(serializers.Serializer):
     credits = serializers.CharField(allow_null=True)
     credits_partial = serializers.BooleanField()
     held_out = RlUiHeldOutSummarySerializer(allow_null=True)
+    reward_versions = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+    )
     started_at = serializers.DateTimeField()
     ended_at = serializers.DateTimeField(allow_null=True)
 
