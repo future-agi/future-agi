@@ -341420,189 +341420,6 @@
                 }
             }
         },
-        "EnvHubCatalogLicense": {
-            "required": [
-                "scope",
-                "spdx",
-                "holder",
-                "source_url",
-                "attribution"
-            ],
-            "type": "object",
-            "properties": {
-                "scope": {
-                    "title": "Scope",
-                    "type": "string",
-                    "enum": [
-                        "package",
-                        "data"
-                    ]
-                },
-                "spdx": {
-                    "title": "Spdx",
-                    "type": "string"
-                },
-                "holder": {
-                    "title": "Holder",
-                    "type": "string"
-                },
-                "source_url": {
-                    "title": "Source url",
-                    "type": "string"
-                },
-                "attribution": {
-                    "title": "Attribution",
-                    "type": "string"
-                }
-            }
-        },
-        "EnvHubCatalogSplitCounts": {
-            "type": "object",
-            "properties": {
-                "train": {
-                    "title": "Train",
-                    "type": "integer"
-                },
-                "test": {
-                    "title": "Test",
-                    "type": "integer"
-                }
-            }
-        },
-        "EnvHubCatalogCertification": {
-            "required": [
-                "status",
-                "certified_at"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "none",
-                        "pending",
-                        "certifying",
-                        "certified",
-                        "rejected"
-                    ]
-                },
-                "certified_at": {
-                    "title": "Certified at",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            }
-        },
-        "EnvHubCatalogWithheld": {
-            "required": [
-                "test_tasks",
-                "kinds"
-            ],
-            "type": "object",
-            "properties": {
-                "test_tasks": {
-                    "title": "Test tasks",
-                    "type": "integer"
-                },
-                "kinds": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                }
-            }
-        },
-        "EnvHubCatalogDigests": {
-            "required": [
-                "package_digest",
-                "environment_digest",
-                "suite_digest"
-            ],
-            "type": "object",
-            "properties": {
-                "package_digest": {
-                    "title": "Package digest",
-                    "type": "string"
-                },
-                "environment_digest": {
-                    "title": "Environment digest",
-                    "type": "string"
-                },
-                "suite_digest": {
-                    "title": "Suite digest",
-                    "type": "string"
-                }
-            }
-        },
-        "EnvHubPublicTaskCard": {
-            "required": [
-                "id",
-                "title",
-                "split",
-                "instruction",
-                "category",
-                "modalities",
-                "tools"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "title": {
-                    "title": "Title",
-                    "type": "string"
-                },
-                "split": {
-                    "title": "Split",
-                    "type": "string",
-                    "enum": [
-                        "train"
-                    ]
-                },
-                "instruction": {
-                    "title": "Instruction",
-                    "type": "string"
-                },
-                "category": {
-                    "title": "Category",
-                    "type": "string"
-                },
-                "modalities": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "tools": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                }
-            }
-        },
-        "EnvHubPublicPreview": {
-            "required": [
-                "tasks"
-            ],
-            "type": "object",
-            "properties": {
-                "tasks": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/EnvHubPublicTaskCard"
-                    }
-                }
-            }
-        },
         "EnvHubPublicEvalCard": {
             "required": [
                 "id",
@@ -341842,6 +341659,189 @@
                 "has_media": {
                     "title": "Has media",
                     "type": "boolean"
+                }
+            }
+        },
+        "EnvHubCatalogLicense": {
+            "required": [
+                "scope",
+                "spdx",
+                "holder",
+                "source_url",
+                "attribution"
+            ],
+            "type": "object",
+            "properties": {
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "package",
+                        "data"
+                    ]
+                },
+                "spdx": {
+                    "title": "Spdx",
+                    "type": "string"
+                },
+                "holder": {
+                    "title": "Holder",
+                    "type": "string"
+                },
+                "source_url": {
+                    "title": "Source url",
+                    "type": "string"
+                },
+                "attribution": {
+                    "title": "Attribution",
+                    "type": "string"
+                }
+            }
+        },
+        "EnvHubCatalogSplitCounts": {
+            "type": "object",
+            "properties": {
+                "train": {
+                    "title": "Train",
+                    "type": "integer"
+                },
+                "test": {
+                    "title": "Test",
+                    "type": "integer"
+                }
+            }
+        },
+        "EnvHubCatalogCertification": {
+            "required": [
+                "status",
+                "certified_at"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "pending",
+                        "certifying",
+                        "certified",
+                        "rejected"
+                    ]
+                },
+                "certified_at": {
+                    "title": "Certified at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "EnvHubCatalogWithheld": {
+            "required": [
+                "test_tasks",
+                "kinds"
+            ],
+            "type": "object",
+            "properties": {
+                "test_tasks": {
+                    "title": "Test tasks",
+                    "type": "integer"
+                },
+                "kinds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "EnvHubCatalogDigests": {
+            "required": [
+                "package_digest",
+                "environment_digest",
+                "suite_digest"
+            ],
+            "type": "object",
+            "properties": {
+                "package_digest": {
+                    "title": "Package digest",
+                    "type": "string"
+                },
+                "environment_digest": {
+                    "title": "Environment digest",
+                    "type": "string"
+                },
+                "suite_digest": {
+                    "title": "Suite digest",
+                    "type": "string"
+                }
+            }
+        },
+        "EnvHubPublicTaskCard": {
+            "required": [
+                "id",
+                "title",
+                "split",
+                "instruction",
+                "category",
+                "modalities",
+                "tools"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "split": {
+                    "title": "Split",
+                    "type": "string",
+                    "enum": [
+                        "train"
+                    ]
+                },
+                "instruction": {
+                    "title": "Instruction",
+                    "type": "string"
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string"
+                },
+                "modalities": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "EnvHubPublicPreview": {
+            "required": [
+                "tasks"
+            ],
+            "type": "object",
+            "properties": {
+                "tasks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EnvHubPublicTaskCard"
+                    }
                 }
             }
         },
