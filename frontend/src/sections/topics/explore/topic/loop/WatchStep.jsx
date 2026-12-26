@@ -368,7 +368,13 @@ export default function WatchStep({
         title="Track"
         meta={meta}
         done={watching}
-        doneText={tooFew ? "On · too few to judge yet" : "On · hourly"}
+        doneText={
+          !tooFew
+            ? "On · hourly"
+            : level.judged_from
+              ? "On · too early to judge"
+              : "On · too few to judge yet"
+        }
         quiet={tooFew}
         tip={tip}
         unavailable={closed}

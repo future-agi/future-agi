@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import threading
 import uuid
+from datetime import timedelta
 
 import pytest
 from django.db import connection
+from django.utils import timezone
 from rest_framework import status
 
 from tracer.models.monitor import UserAlertMonitor
@@ -529,10 +531,14 @@ def test_what_an_alert_would_judge_is_told_before_it_is_saved(
 
     response = asked(viewer(organization, workspace), kind="measure_above")
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json()["result"] == {
-        "value": 0.61,
-        "level": {"judged": True, "units": 100, "needed": 30, "days": 1},
+    judged = {
+        "judged": True,
+        "units": 100,
+        "needed": 30,
+        "days": 1,
+        "judged_from": None,
     }
+    assert response.json()["result"] == {"value": 0.61, "level": judged}
     saved = create(auth_client, observe_project, topic_id=str(refunds.id)).json()
     assert saved["result"]["alert"]["level"] == response.json()["result"]["level"]
 
@@ -541,8 +547,14 @@ def test_what_an_alert_would_judge_is_told_before_it_is_saved(
     counted = asked(kind="volume_below", threshold=2).json()["result"]
     assert counted == {
         "value": None,
-        "level": {"judged": False, "units": 9, "needed": 30, "days": 14},
+        "level": {**judged, "judged": False, "units": 9, "days": 14},
     }
+    # A project whose traffic only began says from when a count is judged.
+    began = timezone.now() - timedelta(days=2)
+    monkeypatch.setattr(alerts, "traffic_began", lambda *args: began)
+    early = asked(kind="volume_below", threshold=60).json()["result"]["level"]
+    assert early["judged"] is False
+    assert early["judged_from"] == (began + timedelta(days=8)).isoformat()
 
     assert asked(kind="volume_below", threshold=0).status_code == 400
     assert asked(kind="new_topic").status_code == 400

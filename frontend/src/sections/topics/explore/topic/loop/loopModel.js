@@ -759,11 +759,14 @@ export const daysWords = (days) =>
   days > 1 ? `the last ${days} days` : "the last 24 hours";
 
 /**
- * Why an alert stays quiet for now: too few to judge. `level` is what the
- * check found, `counts` whether it counts units a day.
+ * Why an alert stays quiet for now: too few to judge, or no full week yet to
+ * compare a count with. `level` is what the check found, `counts` whether it
+ * counts units a day.
  */
 export function tooFewWords(units, { counts = false, level = null } = {}) {
   const many = units?.many || "sessions";
+  if (counts && level?.judged_from)
+    return `A count is judged against a full week of all ${many} before it, and there is none yet. The alert stays quiet until ${shortDay(level.judged_from)}.`;
   if (counts)
     return `A line this low is ${JUDGED_UNITS} ${many} in ${JUDGED_DAYS} days or fewer: one quiet day would cross it. The alert stays quiet; from about ${Math.ceil(JUDGED_UNITS / JUDGED_DAYS)} a day it tells you.`;
   const has = Number.isFinite(level?.units)

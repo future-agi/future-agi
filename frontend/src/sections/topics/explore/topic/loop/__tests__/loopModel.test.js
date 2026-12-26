@@ -584,6 +584,11 @@ describe("Track", () => {
     expect(tooFewWords(runs, { counts: true })).toMatch(
       /one quiet day would cross it.*from about 3 a day it tells you/,
     );
+    // A project whose sessions only began has no usual week to compare with.
+    const level = { judged: false, judged_from: "2026-12-29T07:00:00+00:00" };
+    expect(tooFewWords(runs, { counts: true, level })).toBe(
+      "A count is judged against a full week of all runs before it, and there is none yet. The alert stays quiet until Dec 29.",
+    );
   });
 
   it("says in words which lines and addresses it takes", () => {

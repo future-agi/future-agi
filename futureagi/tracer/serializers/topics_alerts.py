@@ -129,6 +129,9 @@ class TopicAlertLevelSerializer(serializers.Serializer):
     units = serializers.IntegerField()
     needed = serializers.IntegerField()
     days = serializers.IntegerField()
+    # When a count is judged at the earliest: it takes a full week of the
+    # project's units before the days it reads. Null once there is one.
+    judged_from = serializers.CharField(allow_null=True)
 
 
 class TopicAlertLevelQuerySerializer(serializers.Serializer):

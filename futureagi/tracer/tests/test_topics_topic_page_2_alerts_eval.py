@@ -22,7 +22,7 @@ import pytest
 from django.utils import timezone
 
 from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
-from tracer.models.topics import TopicReviewItem, TopicStatus
+from tracer.models.topics import TopicReviewItem, TopicSessionFact, TopicStatus
 from tracer.services.topics import alerts
 from tracer.tests._topics import live, topic
 from tracer.utils import monitor as monitor_utils
@@ -191,7 +191,9 @@ def test_too_few_units_are_skipped(observe_project, monkeypatch, senders):
     assert fired(watch) == 0
     # The alert's own row says why it stays quiet.
     row = alerts.alert_row(UserAlertMonitor.objects.get(id=watch.id), now=NOW)
-    assert row["level"] == {"judged": False, "units": 29, "needed": 30, "days": 14}
+    level = row["level"]
+    assert (level["judged"], level["units"], level["needed"]) == (False, 29, 30)
+    assert (level["days"], level["judged_from"]) == (14, None)
     assert (row["last_value"], row["fires_now"]) == (None, False)
 
 
@@ -287,15 +289,18 @@ def test_measure_above_fires_only_on_the_change_to_above(
     assert "back above 87%" in senders.messages[0]
 
 
-def traffic(monkeypatch, daily, usual=None):
-    """The project's units a day, in the days that end now and before them."""
+def traffic(monkeypatch, daily, usual=None, *, began=NOW - timedelta(days=60)):
+    """The project's units a day, in the days that end now and before them, from
+    the day its traffic began."""
     rate = {"now": daily, "usual": daily if usual is None else usual}
 
     def units(project, config, window):
-        days = (window[1] - window[0]) / timedelta(days=1)
-        return round(rate["now" if window[1] == Store.now else "usual"] * days)
+        days = (window[1] - max(window[0], began)) / timedelta(days=1)
+        a_day = rate["now" if window[1] == Store.now else "usual"]
+        return round(a_day * max(0, days))
 
     monkeypatch.setattr(alerts, "all_units", units)
+    monkeypatch.setattr(alerts, "traffic_began", lambda project, config: began)
     return rate
 
 
@@ -388,6 +393,54 @@ def test_volume_below_says_nothing_of_days_quiet_for_every_topic(
     assert watch.logs[-1]["state"] == "over"
     row = alerts.alert_row(watch, now=Store.now)
     assert row["fires_now"] is False
+
+
+def test_volume_below_waits_for_a_full_week_to_compare_with(
+    observe_project, monkeypatch, senders
+):
+    """Traffic that began five days ago says nothing of a usual week: quiet
+    days of the whole project would pass for a topic that got better."""
+    live(observe_project)
+    tool = topic(observe_project, "Said it was done but the tool failed")
+    store = Store(monkeypatch, day=1000)
+    began = NOW - timedelta(days=5)
+    rate = traffic(monkeypatch, 5000, began=began)
+    watch = monitor_for(observe_project, tool, "volume_below", 640, lens="short")
+    run(watch)
+
+    store.counts["day"], rate["now"] = 500, 2500
+    for hour in (1, 13, 25, 37):
+        watch = run(watch, NOW + timedelta(hours=hour))
+    assert fired(watch) == 0
+    # Nothing was judged, and the row says from when it is.
+    assert watch.logs == []
+    level = alerts.alert_row(watch, now=Store.now)["level"]
+    assert level["judged"] is False
+    assert level["judged_from"] == (began + timedelta(days=8)).isoformat()
+
+    # With a week before the day it reads, it compares: half of everything.
+    for hour in (80, 92, 105):
+        watch = run(watch, NOW + timedelta(hours=hour))
+    assert fired(watch) == 0
+    assert watch.logs[-1]["state"] == "over"
+
+
+def test_a_projects_traffic_begins_with_its_thirtieth_unit(observe_project):
+    """A few sessions sent to try it out are no traffic yet."""
+    config = live(observe_project)
+    assert alerts.traffic_began(observe_project, config) is None
+    first = NOW - timedelta(days=20)
+    TopicSessionFact.objects.bulk_create(
+        TopicSessionFact(
+            project=observe_project,
+            unit="sessions",
+            unit_id=f"s{n}",
+            started_at=first if n < 5 else first + timedelta(days=n),
+        )
+        for n in range(34)
+    )
+    began = alerts.traffic_began(observe_project, config)
+    assert began == first + timedelta(days=29)
 
 
 @pytest.mark.parametrize(

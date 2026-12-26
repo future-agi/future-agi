@@ -353,6 +353,19 @@ def all_units(project, config, window) -> int:
     return count
 
 
+def traffic_began(project, config) -> datetime | None:
+    """When the project's traffic began: the start of its MIN_UNITS-th unit,
+    for a few sent to try it out are no traffic yet. None while it has fewer."""
+    from tracer.services.topics import store
+
+    unit = getattr(config, "unit", None) or "sessions"
+    starts = store.facts(project, unit=unit).order_by("started_at")
+    began: datetime | None = (
+        starts.values_list("started_at", flat=True)[MIN_UNITS - 1 : MIN_UNITS]
+    ).first()
+    return began
+
+
 def current_reading(
     project, topic_id: str | None, lens: str, measure_id: str, window
 ) -> tuple[float | None, int]:
@@ -379,12 +392,15 @@ class LevelReading(NamedTuple):
     """What a level alert judges: the measure (or the units a day) over the
     topic's ``units`` in the last ``span``; None when even the longest span
     holds too few of them, with how many it holds. ``line`` is what a count is
-    held against: the alert's own, less where the project had fewer units."""
+    held against: the alert's own, less where the project had fewer units.
+    ``judged_from`` is when a count can be judged at the earliest, where the
+    project's traffic is too young to say what is usual."""
 
     value: float | None
     units: int
     span: timedelta
     line: float | None = None
+    judged_from: datetime | None = None
 
     @property
     def judged(self) -> bool:
@@ -420,11 +436,18 @@ def count_reading(
 
     Days that brought the project fewer units than usual (a day of the busier
     of the two weeks before them) lower the line as much: a quiet day has fewer
-    of every topic. Busier days never raise it."""
+    of every topic. Busier days never raise it. What is usual takes a full week
+    before them, so nothing is judged until there is one."""
+    began = traffic_began(project, config)
     units, span = 0, LEVEL_WINDOWS[-1]
     for span in LEVEL_WINDOWS:
         since = now - span
         units = unit_count(project, topic_id, lens, (since, now))
+        if line * span.days < MIN_UNITS:
+            continue
+        if began is None or began > since - WEEK:
+            ready = None if began is None else began + WEEK + span
+            return LevelReading(None, units, span, judged_from=ready)
         daily = all_units(project, config, (since, now)) / span.days
         usual = (
             max(
@@ -495,12 +518,15 @@ def judged_now(
 
 
 def level_row(level: LevelReading) -> dict:
-    """Whether the topic holds enough units to judge, and on how many days."""
+    """Whether the topic holds enough units to judge, and on how many days;
+    or from when it is judged, where the project's traffic is too young."""
+    ready = level.judged_from
     return {
         "judged": level.judged,
         "units": level.units,
         "needed": MIN_UNITS,
         "days": level.span.days,
+        "judged_from": None if ready is None else ready.isoformat(),
     }
 
 
@@ -1094,7 +1120,8 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
     link = _topic_url(monitor.project_id, lens, topic_id, days=window)
 
     if kind in LEVEL_KINDS:
-        value, n, span, _ = level_reading(project, topic_id, lens, measure_id, now)
+        level = level_reading(project, topic_id, lens, measure_id, now)
+        value, n, span = level.value, level.units, level.span
         if value is None:
             return None
         window_start = now - span
@@ -1180,9 +1207,8 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
 
     if kind == "volume_below":
         assert topic_id is not None  # a TOPIC_ONLY kind, checked above
-        value, _, span, line = count_reading(
-            project, config, topic_id, lens, threshold, now
-        )
+        level = count_reading(project, config, topic_id, lens, threshold, now)
+        value, span, line = level.value, level.span, level.line
         # Too few to judge, or nothing arrived or was read: neither is fewer.
         # A project that stopped sending would else be told it got better.
         if value is None or line is None:
