@@ -673,6 +673,9 @@ func parseProviderError(status int, body []byte, secrets ...string) *models.APIE
 	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
 	e := models.ErrUpstreamProvider(status, fmt.Sprintf("provider error (HTTP %d): %s", status, msg))
 	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
+	if common.IsRefusedRequest(status, body) {
+		e.Status, e.Type = status, models.ErrTypeInvalidRequest
+	}
 	return e
 }
 
