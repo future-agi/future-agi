@@ -86,7 +86,7 @@ describe("Close the loop's steps", () => {
     expect(fixLine(run)).toBe("fix 84%");
     expect(fixLine(null)).toBeNull();
     expect(fixTip(run)).toBe(
-      "Test run in Simulate, not live: 84% of 50 of this topic's failing sessions pass with the fix, against 31% without it.",
+      "Test run in Simulate, not live: 84% of 50 of this topic's failing sessions pass with the fix, against 31% without it. Click to open it.",
     );
   });
 

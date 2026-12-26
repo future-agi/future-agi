@@ -330,14 +330,29 @@ export default function LiveCloseLoop({
                 describeChild
                 title={fixTip(simulation, units.many)}
               >
-                <Box
-                  component="span"
-                  tabIndex={0}
+                <Link
+                  component="button"
+                  type="button"
+                  variant="s1"
+                  fontWeight={600}
+                  underline="hover"
                   data-testid="close-loop-fix"
-                  sx={{ color: "status.success.fg", fontWeight: 600 }}
+                  onClick={() =>
+                    navigate(
+                      paths.dashboard.simulate.environments.improvement(
+                        simulation.environment_id,
+                        simulation.fix_run_id,
+                      ),
+                    )
+                  }
+                  sx={{
+                    color: "status.success.fg",
+                    verticalAlign: "baseline",
+                    whiteSpace: "pre",
+                  }}
                 >
                   {` · ${fix}`}
-                </Box>
+                </Link>
               </Tooltip>
             )}
           </Typography>

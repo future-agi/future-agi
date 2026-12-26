@@ -118,7 +118,7 @@ export function fixTip(simulation, many = "sessions") {
   const cases = Number.isFinite(simulation?.cases)
     ? `${formatCount(simulation.cases)} of this topic's failing ${many}`
     : `this topic's failing ${many}`;
-  return `Test run in Simulate, not live: ${formatPercent(simulation.with_fix)} of ${cases} pass with the fix, against ${formatPercent(simulation.was)} without it.`;
+  return `Test run in Simulate, not live: ${formatPercent(simulation.with_fix)} of ${cases} pass with the fix, against ${formatPercent(simulation.was)} without it. Click to open it.`;
 }
 
 // ---- The goal line ---------------------------------------------------------

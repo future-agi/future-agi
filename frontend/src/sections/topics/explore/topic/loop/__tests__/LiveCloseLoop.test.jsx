@@ -406,7 +406,14 @@ describe("Close the loop's head", () => {
       data: {
         results: [
           { topic_id: "other", with_fix: 0.5, was: 0.2, cases: 10 },
-          { topic_id: "t1", with_fix: 0.84, was: 0.31, cases: 50 },
+          {
+            topic_id: "t1",
+            with_fix: 0.84,
+            was: 0.31,
+            cases: 50,
+            environment_id: "env-1",
+            fix_run_id: "fix-1",
+          },
         ],
       },
     });
@@ -424,7 +431,11 @@ describe("Close the loop's head", () => {
     expect(tile("Build tests")).toHaveAttribute("data-step-done", "false");
     fireEvent.mouseOver(fix);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Test run in Simulate, not live: 84% of 50 of this topic's failing sessions pass with the fix, against 31% without it.",
+      "Test run in Simulate, not live: 84% of 50 of this topic's failing sessions pass with the fix, against 31% without it. Click to open it.",
+    );
+    fireEvent.click(fix);
+    expect(where()).toBe(
+      "/dashboard/simulate/environments/env-1/improvements/fix-1",
     );
   });
 
