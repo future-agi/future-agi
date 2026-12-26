@@ -91,6 +91,7 @@ class ProviderConfig(GatewayAdminContractModel):
     enabled: bool | None = None
     max_concurrent: int | None = Field(None, validation_alias=AliasChoices('max_concurrent', 'maxConcurrent'))
     conn_pool_size: int | None = Field(None, validation_alias=AliasChoices('conn_pool_size', 'connPoolSize'))
+    pass_unknown_options: bool | None = Field(None, validation_alias=AliasChoices('pass_unknown_options', 'passUnknownOptions'))
     aws_access_key_id: str | None = Field(None, validation_alias=AliasChoices('aws_access_key_id', 'awsAccessKeyId', 'awsAccessKeyID'))
     aws_secret_access_key: str | None = Field(None, validation_alias=AliasChoices('aws_secret_access_key', 'awsSecretAccessKey'))
     aws_region: str | None = Field(None, validation_alias=AliasChoices('aws_region', 'awsRegion'))

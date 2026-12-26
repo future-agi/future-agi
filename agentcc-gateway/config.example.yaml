@@ -87,6 +87,12 @@ server:
 #   max_job_timeout: 60s     # default: the longest of server.default_request_timeout,
 #                            # routing.model_timeouts and providers.*.default_timeout
 
+# Fields of a picture or sound call that the gateway does not know. OpenAI and Azure get
+# those that they document, any other host none. An entry for a proxy or a server of your
+# own can ask for all of them, as they came:
+#   pass_unknown_options: true
+# What such a field costs there is not in the cost that the gateway records.
+
 # Upstream concurrency, per provider entry and per gateway replica. Each
 # provider below may set:
 #   max_concurrent  upstream calls in flight at once (a stream holds its slot

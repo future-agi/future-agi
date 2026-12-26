@@ -57,6 +57,7 @@ type ProviderConfig struct {
 	Enabled            *bool    `json:"enabled,omitempty"`
 	MaxConcurrent      *int     `json:"max_concurrent,omitempty"`
 	ConnPoolSize       *int     `json:"conn_pool_size,omitempty"`
+	PassUnknownOptions *bool    `json:"pass_unknown_options,omitempty"`
 	AWSAccessKeyID     *string  `json:"aws_access_key_id,omitempty"`
 	AWSSecretAccessKey *string  `json:"aws_secret_access_key,omitempty"`
 	AWSRegion          *string  `json:"aws_region,omitempty"`
