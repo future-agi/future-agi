@@ -246,9 +246,7 @@ def test_failed_recalculate_keeps_edit_and_restores_result(
         "tracer.views.observation_span.track_mixpanel_event", lambda *a, **k: None
     )
     assert evaluate_observation_span_observe._original_func(span.id, config.id) is True
-    previous = EvalLogger.objects.get(
-        observation_span=span, custom_eval_config=config
-    )
+    previous = EvalLogger.objects.get(observation_span=span, custom_eval_config=config)
 
     def _boom(*_args, **_kwargs):
         raise RuntimeError("recompute exploded")
@@ -286,9 +284,7 @@ def test_failed_recalculate_keeps_edit_and_restores_result(
     assert feedback.feedback_improvement == "new note"
 
 
-def test_blank_value_rejected(
-    observation_span, custom_eval_config, user, auth_client
-):
+def test_blank_value_rejected(observation_span, custom_eval_config, user, auth_client):
     feedback = _make_feedback(observation_span, custom_eval_config, user)
     response = auth_client.post(
         ENDPOINT,
