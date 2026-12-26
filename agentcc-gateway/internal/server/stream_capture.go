@@ -283,7 +283,7 @@ func (cc *capturedChoice) toolsComplete() bool {
 	if !cc.hasCalls() {
 		return true
 	}
-	if cc.finishReason == "" || cc.finishReason == "length" || cc.finishReason == "content_filter" {
+	if cc.finishReason == "" || cc.finishReason == "content_filter" || cc.finishReason == "length" && !cc.callsAreWhole() {
 		return false
 	}
 	for _, tool := range cc.tools {
@@ -295,6 +295,19 @@ func (cc *capturedChoice) toolsComplete() bool {
 		}
 	}
 	return cc.function == nil || (cc.function.name.Len() > 0 && !cc.function.nameIsLate())
+}
+
+// callsAreWhole says whether the token limit, which cut the answer, cut no call:
+// the arguments of each are a whole JSON object. Gemini sends a call only whole.
+func (cc *capturedChoice) callsAreWhole() bool {
+	calls := cc.tools
+	if cc.function != nil {
+		calls = append(slices.Clip(calls), cc.function)
+	}
+	return !slices.ContainsFunc(calls, func(call *capturedTool) bool {
+		arguments := strings.TrimSpace(call.arguments.String())
+		return !strings.HasPrefix(arguments, "{") || !json.Valid([]byte(arguments))
+	})
 }
 
 func (cc *capturedChoice) hasCalls() bool { return len(cc.tools) > 0 || cc.function != nil }

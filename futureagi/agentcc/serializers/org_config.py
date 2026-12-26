@@ -2324,6 +2324,28 @@ def refuse_misplaced_oauth_kind(value, stored=None):
         )
 
 
+def changed_mcp_server_error(value, stored) -> str | None:
+    """Why a server that ``value`` (an mcp section) adds or changes would, once
+    it is stored, block every save of the others, or None. update-config and
+    POST org-configs/ ask this, because they do not run enforce_mcp_write, which
+    checks the whole section on each save of one server. A bad one that is
+    stored already is left alone, so a request can still change or remove
+    another one."""
+    held = _section_servers(stored if isinstance(stored, Mapping) else {})
+    for server_id, entry in _section_servers(value).items():
+        if server_id in held and entry == held[server_id]:
+            continue
+        section = {"servers": {server_id: entry}}
+        try:
+            refuse_misplaced_oauth_kind(section)
+            # Against itself: as the next save of another server finds it.
+            _checked_mcp(section, section)
+        except serializers.ValidationError as exc:
+            detail = exc.detail
+            return str(detail[0] if isinstance(detail, list) else detail)
+    return None
+
+
 def _credential_entries(mcp) -> dict:
     """``{server_id: credential}`` for each server entry with a credential."""
     servers = mcp.get("servers") if isinstance(mcp, dict) else None

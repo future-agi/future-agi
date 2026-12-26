@@ -34,7 +34,7 @@ import {
   resetReplaySessionsStore,
   resetSessionsGridStore,
 } from "./SessionsView/ReplaySessions/store";
-import { resetTraceGridStore } from "./LLMTracing/states";
+import { resetTraceGridStore, useLLMTracingStore } from "./LLMTracing/states";
 import { resetTabStore } from "./LLMTracing/tabStore";
 import { withLiveGridApi } from "src/utils/gridApi";
 import { startObserveTabTimer } from "./LLMTracing/observeActionTimers";
@@ -386,6 +386,10 @@ const ObservePage = React.memo(() => {
       resetReplaySessionsStore();
       resetSessionsGridStore();
       resetTraceGridStore();
+      const tracing = useLLMTracingStore.getState();
+      tracing.resetStates();
+      tracing.initUrlState_traceDetailDrawerOpen();
+      tracing.initUrlState_spanDetailDrawerOpen();
       resetTabStore();
       withLiveGridApi(headerConfig?.gridApi, (api) => api.deselectAll?.());
     };

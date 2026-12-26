@@ -430,7 +430,7 @@ describe("local agents through the Studio bridge", () => {
       expect(BRIDGE_TIMEOUT_MS).toBe(12_000);
     });
 
-    it("reads as unavailable when Studio never answers", async () => {
+    it("reads as an Omega that cannot share its agents when Studio is there and never answers", async () => {
       vi.useFakeTimers();
       const local = registry();
       const pending = local.list().catch((error) => error);
@@ -441,7 +441,18 @@ describe("local agents through the Studio bridge", () => {
       await vi.advanceTimersByTimeAsync(200);
       const error = await pending;
       expect(error).toBeInstanceOf(LocalRegistryError);
-      expect(error.kind).toBe(LOCAL_PROBLEM.unavailable);
+      expect(error.kind).toBe(LOCAL_PROBLEM.notShared);
+    });
+
+    it("reads as unavailable when Studio came late and there was little time to answer", async () => {
+      vi.useFakeTimers();
+      const local = registry();
+      const pending = local.list().catch((error) => error);
+      const { peer } = await hiddenStudioPeer();
+      await vi.advanceTimersByTimeAsync(BRIDGE_TIMEOUT_MS - 2_000);
+      peer.hello();
+      await vi.advanceTimersByTimeAsync(2_100);
+      expect((await pending).kind).toBe(LOCAL_PROBLEM.unavailable);
     });
 
     it("reads as unavailable when the frame never says hello", async () => {

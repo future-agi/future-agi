@@ -23,7 +23,7 @@ INITIAL_SECRET_NAMES=(SECRET_KEY FI_API_SECRET_PEPPER AGENTCC_INTERNAL_API_KEY A
   PEERDB_SERVER_PASSWORD PEERDB_UI_PASSWORD PEERDB_UI_NEXTAUTH_SECRET
   PROPERTY_CATALOG_API_PASSWORD
   PROPERTY_CATALOG_CONSUMER_PASSWORD OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY
-  INTEGRATION_ENCRYPTION_KEY EE_LICENSE_KEY RECAPTCHA_SECRET_KEY MAILGUN_API_KEY
+  INTEGRATION_ENCRYPTION_KEY GATEWAY_POOL_MASTER_KEY EE_LICENSE_KEY RECAPTCHA_SECRET_KEY MAILGUN_API_KEY
   AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY FUTURE_AGI_CLOUD_API_KEY
   GOOGLE_APPLICATION_CREDENTIALS CODE_EXECUTOR_API_TOKEN FI_COLLECTOR_ADMIN_TOKEN)
 
@@ -177,6 +177,9 @@ retired_with() { # RETIRED VALUE
   printf '%s' "$list"
 }
 
+# 32 random bytes, URL-safe base64, as bin/install makes it (bin/lib/secrets.sh, gen_fernet_key).
+new_pool_key() { python3 -I -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())'; }
+
 append_setting() { # NAME VALUE
   if [[ -s "$ENV_FILE" && -n "$(tail -c 1 "$ENV_FILE")" ]]; then printf '\n' >> "$ENV_FILE"; fi
   { printf '%s=' "$1"; dotenv_literal "$2"; printf '\n'; } >> "$ENV_FILE"
@@ -210,6 +213,11 @@ if [[ -f "$ENV_FILE" ]]; then
     CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-$(openssl rand -hex 32)}
     append_setting CODE_EXECUTOR_API_TOKEN "$CODE_EXECUTOR_API_TOKEN"
     ok "Added the missing CODE_EXECUTOR_API_TOKEN to $ENV_FILE; every other setting is unchanged."
+    added=1
+  fi
+  if setting_missing GATEWAY_POOL_MASTER_KEY; then
+    append_setting GATEWAY_POOL_MASTER_KEY "${GATEWAY_POOL_MASTER_KEY:-$(new_pool_key)}"
+    ok "Added the missing GATEWAY_POOL_MASTER_KEY to $ENV_FILE, so accounts connected in the LLM gateway can be read after a restart; every other setting is unchanged."
     added=1
   fi
   if (( ! added )); then
@@ -274,6 +282,8 @@ else
   AGENTCC_WEBHOOK_SECRET=${AGENTCC_WEBHOOK_SECRET:-$(openssl rand -hex 32)}
   # Shared by code-executor and the backends; code-executor runs nothing without it.
   CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-$(openssl rand -hex 32)}
+  # Encrypts the accounts people connect in the LLM gateway; without it they are lost at every start.
+  GATEWAY_POOL_MASTER_KEY=${GATEWAY_POOL_MASTER_KEY:-$(new_pool_key)}
   # Required for fi-collector /metrics and detailed /healthz endpoints.
   FI_COLLECTOR_ADMIN_TOKEN=${FI_COLLECTOR_ADMIN_TOKEN:-$(openssl rand -hex 32)}
   PG_PASSWORD=${PG_PASSWORD:-$(openssl rand -hex 24)}

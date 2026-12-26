@@ -49,23 +49,6 @@ def _positive_int(value: Any) -> int | None:
     return parsed if parsed > 0 else None
 
 
-def _effective_days_for_policy_row(
-    row: OrganizationRetentionPolicy, *, now: datetime
-) -> int | None:
-    effective = _positive_int(
-        get_effective_retention_days(str(row.organization_id), str(row.data_type))
-    )
-    if effective is not None:
-        return effective
-    if (
-        row.pending_days is not None
-        and row.pending_effective_at is not None
-        and row.pending_effective_at <= now
-    ):
-        return _positive_int(row.pending_days)
-    return _positive_int(row.retention_days)
-
-
 _RETENTION_ENTITLEMENT_FEATURES: dict[str, str] = {
     RetentionDataTypeChoices.TRACES: "retention_traces_days",
     RetentionDataTypeChoices.GATEWAY_LOGS: "retention_gateway_logs_days",
@@ -104,26 +87,19 @@ def plan_entitlement_retention_days_by_org(data_type: str) -> dict[str, int]:
     return windows
 
 
-def active_retention_days_by_org(
-    data_type: str, *, now: datetime | None = None
-) -> dict[str, int]:
-    """Return ``{org_id: retention_days}`` combining saved policies and Cloud ``PlanEntitlement`` windows."""
-    current_time = now or timezone.now()
+def active_retention_days_by_org(data_type: str) -> dict[str, int]:
+    """Return ``{org_id: retention_days}`` combining saved policies and Cloud ``PlanEntitlement`` windows.
+
+    Both sources are empty where this install does not enforce saved windows.
+    """
     windows: dict[str, int] = plan_entitlement_retention_days_by_org(data_type)
-    rows = OrganizationRetentionPolicy.objects.filter(
+    org_ids = OrganizationRetentionPolicy.objects.filter(
         data_type=data_type,
         deleted=False,
-    ).only(
-        "organization_id",
-        "data_type",
-        "retention_days",
-        "pending_days",
-        "pending_effective_at",
-    )
-    for row in rows:
-        days = _effective_days_for_policy_row(row, now=current_time)
+    ).values_list("organization_id", flat=True)
+    for org_id in map(str, org_ids):
+        days = _positive_int(get_effective_retention_days(org_id, data_type))
         if days is not None:
-            org_id = str(row.organization_id)
             prev = windows.get(org_id)
             windows[org_id] = days if prev is None else min(prev, days)
     return windows
@@ -139,9 +115,7 @@ def purge_expired_eval_results(
     from tracer.services.eval_tasks.entries import soft_delete_eval_results
 
     current_time = now or timezone.now()
-    windows = active_retention_days_by_org(
-        RetentionDataTypeChoices.EVAL_RESULTS, now=current_time
-    )
+    windows = active_retention_days_by_org(RetentionDataTypeChoices.EVAL_RESULTS)
     manager = getattr(EvalLogger, "no_workspace_objects", None) or EvalLogger.objects
     summary: dict[str, dict[str, int]] = {}
 
@@ -400,7 +374,7 @@ def purge_expired_simulation_recordings(
 
     current_time = now or timezone.now()
     windows = active_retention_days_by_org(
-        RetentionDataTypeChoices.SIMULATION_RECORDINGS, now=current_time
+        RetentionDataTypeChoices.SIMULATION_RECORDINGS
     )
     delete_fn = delete_object_fn or delete_managed_recording_object
     call_manager = (

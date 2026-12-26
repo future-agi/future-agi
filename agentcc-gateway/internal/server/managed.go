@@ -69,6 +69,13 @@ func (h *Handlers) ManagedContextLength(providerID, model string) int {
 	return 0
 }
 
+// ManagedNoFiles reports whether the catalog lists a model's inputs, and a file is
+// none of them.
+func (h *Handlers) ManagedNoFiles(providerID, model string) bool {
+	m, ok := h.catalog.Load().Get(providerID, model)
+	return ok && len(m.InputModalities) > 0 && !m.Accepts("file")
+}
+
 func roundPrice(f float64) float64 { return math.Round(f*1e6) / 1e6 }
 
 // --- Admin endpoints -------------------------------------------------------
