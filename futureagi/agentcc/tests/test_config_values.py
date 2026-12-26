@@ -8,6 +8,7 @@ import pytest
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.config_values import BadConfigValue, reject_changed_bad_values
+from agentcc.services.org_config_writer import write_config_version_with
 
 HOOK = {"name": "ops", "type": "webhook", "url": "https://hooks.example/a"}
 LOG = {"name": "dock", "type": "log"}
@@ -225,6 +226,44 @@ class TestSaving:
         # Another price below zero is still refused.
         worse = {"cost_tracking": _custom("input_per_mtok", -2)}
         assert auth_client.post(url, worse, format="json").status_code == 400
+
+    def test_a_switch_that_was_sent_as_null_holds_up_no_later_save(
+        self, auth_client, organization
+    ):
+        url = "/agentcc/gateways/default/update-config/"
+        prices = {"m": {"input_per_mtok": -1}}
+        for sections in (
+            {"cost_tracking": {"enabled": None, "custom_pricing": prices}},
+            {"rate_limiting": {"enabled": True, "global_rpm": 60}},
+        ):
+            answer = auth_client.post(url, sections, format="json")
+            assert answer.status_code == 200, answer.content
+
+    def test_nor_does_a_missing_one_in_the_writer_behind_the_other_calls(
+        self, organization, user
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            cost_tracking={"custom_pricing": {"m": {"input_per_mtok": -1}}},
+        )
+
+        def change(config):
+            config.rate_limiting = {"enabled": True, "global_rpm": 60}
+
+        write_config_version_with(
+            organization,
+            change,
+            description="a rate limit",
+            user=user,
+            push=lambda _saved: True,
+            ledger_status="unknown",
+        )
+        active = AgentccOrgConfig.no_workspace_objects.get(
+            organization=organization, is_active=True
+        )
+        assert active.version == 2
 
     def test_a_stored_one_does_not_hold_up_another_change(
         self, auth_client, organization
