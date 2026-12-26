@@ -31,7 +31,7 @@ type removedContentView struct {
 	Responses int    `json:"responses"`
 	Batches   int    `json:"batches"`
 	// TriggerEvents counts the events of its connector triggers that were not
-	// delivered yet.
+	// delivered yet, and those that were kept to be sent again.
 	TriggerEvents int `json:"trigger_events"`
 	// DamagedLeft counts the damaged records in the state folder that do not
 	// say whose they are.

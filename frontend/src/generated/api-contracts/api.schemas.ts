@@ -5686,6 +5686,8 @@ export interface GatewayMutationResultApi {
   action?: string;
   provider?: string;
   guardrail?: string;
+  /** Saved checks with a mistake, and what each does all the same. */
+  guardrail_notes?: string[];
   budget?: string;
   server?: string;
   enabled?: boolean;
@@ -6057,6 +6059,8 @@ export interface GatewayMCPServerUpdateResultApi {
   action?: string;
   provider?: string;
   guardrail?: string;
+  /** Saved checks with a mistake, and what each does all the same. */
+  guardrail_notes?: string[];
   budget?: string;
   server?: string;
   enabled?: boolean;
@@ -6479,6 +6483,8 @@ export interface ManagedCreditEntryApi {
   markup_bps: number;
   cost_source: string;
   stripe_ref: string;
+  /** The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry. */
+  payment_id: string;
 }
 
 export interface ManagedCreditWriteApi {
@@ -110810,6 +110816,23 @@ export type UsageLedgerV1InvoicesList200InvoicesItem = {
   created_at: string;
 };
 
+export type UsageLedgerV1InvoicesList200NotIncludedItemWhat =
+  (typeof UsageLedgerV1InvoicesList200NotIncludedItemWhat)[keyof typeof UsageLedgerV1InvoicesList200NotIncludedItemWhat];
+
+export const UsageLedgerV1InvoicesList200NotIncludedItemWhat = {
+  platform_usage: "platform_usage",
+  invoices: "invoices",
+} as const;
+
+export type UsageLedgerV1InvoicesList200NotIncludedItem = {
+  what: UsageLedgerV1InvoicesList200NotIncludedItemWhat;
+  /**
+   * The address that has it; null where this server has none.
+   * @pattern ^/usage/v2/[a-z-]+/$
+   */
+  read: string;
+};
+
 export type UsageLedgerV1InvoicesList200 = {
   /** @maxItems 100 */
   invoices: UsageLedgerV1InvoicesList200InvoicesItem[];
@@ -110818,6 +110841,11 @@ export type UsageLedgerV1InvoicesList200 = {
    * @pattern ^[A-Za-z0-9_-]{1,1024}$
    */
   next_cursor: string;
+  /**
+   * What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.
+   * @maxItems 2
+   */
+  not_included?: UsageLedgerV1InvoicesList200NotIncludedItem[];
 };
 
 export type UsageLedgerV1InvoicesList400ErrorCode =
@@ -111137,6 +111165,23 @@ export type UsageLedgerV1UsageList200Totals = {
   funded: UsageLedgerV1UsageList200TotalsFunded;
 };
 
+export type UsageLedgerV1UsageList200NotIncludedItemWhat =
+  (typeof UsageLedgerV1UsageList200NotIncludedItemWhat)[keyof typeof UsageLedgerV1UsageList200NotIncludedItemWhat];
+
+export const UsageLedgerV1UsageList200NotIncludedItemWhat = {
+  platform_usage: "platform_usage",
+  invoices: "invoices",
+} as const;
+
+export type UsageLedgerV1UsageList200NotIncludedItem = {
+  what: UsageLedgerV1UsageList200NotIncludedItemWhat;
+  /**
+   * The address that has it; null where this server has none.
+   * @pattern ^/usage/v2/[a-z-]+/$
+   */
+  read: string;
+};
+
 export type UsageLedgerV1UsageList200 = {
   /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
   org_id: string;
@@ -111161,6 +111206,11 @@ export type UsageLedgerV1UsageList200 = {
   /** @maxItems 5000 */
   rows: UsageLedgerV1UsageList200RowsItem[];
   totals: UsageLedgerV1UsageList200Totals;
+  /**
+   * What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.
+   * @maxItems 2
+   */
+  not_included?: UsageLedgerV1UsageList200NotIncludedItem[];
 };
 
 export type UsageLedgerV1UsageList400ErrorCode =
@@ -111864,6 +111914,23 @@ export type UsageLedgerV1WorkspacesUsageList200Totals = {
   funded: UsageLedgerV1WorkspacesUsageList200TotalsFunded;
 };
 
+export type UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat =
+  (typeof UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat)[keyof typeof UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat];
+
+export const UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat = {
+  platform_usage: "platform_usage",
+  invoices: "invoices",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList200NotIncludedItem = {
+  what: UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat;
+  /**
+   * The address that has it; null where this server has none.
+   * @pattern ^/usage/v2/[a-z-]+/$
+   */
+  read: string;
+};
+
 export type UsageLedgerV1WorkspacesUsageList200 = {
   /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
   org_id: string;
@@ -111888,6 +111955,11 @@ export type UsageLedgerV1WorkspacesUsageList200 = {
   /** @maxItems 5000 */
   rows: UsageLedgerV1WorkspacesUsageList200RowsItem[];
   totals: UsageLedgerV1WorkspacesUsageList200Totals;
+  /**
+   * What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.
+   * @maxItems 2
+   */
+  not_included?: UsageLedgerV1WorkspacesUsageList200NotIncludedItem[];
 };
 
 export type UsageLedgerV1WorkspacesUsageList400ErrorCode =

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -26,7 +25,7 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 	rc.EndpointType = "rerank"
 	rc.Metadata["client_ip"] = middleware.ClientIP(r)
 	rc.RequestHeaders = cloneRequestHeaders(r)
-	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
+	body, err := takeBody(r, h.maxBodySize)
 	if err != nil {
 		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return

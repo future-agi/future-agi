@@ -1,6 +1,7 @@
 import React, { useId, useMemo, useState } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
 import Table from "@mui/material/Table";
@@ -147,7 +148,10 @@ export default function CreditStatement() {
                   <TableCell align="right">{formatAmount(amount)}</TableCell>
                 </TableRow>
               ))}
-              {(Array.isArray(data.spend_by_model) ? data.spend_by_model : []).map((line) => (
+              {(Array.isArray(data.spend_by_model)
+                ? data.spend_by_model
+                : []
+              ).map((line) => (
                 <TableRow
                   key={`${line.model || "unknown"}-${Boolean(line.estimated)}`}
                 >
@@ -174,6 +178,12 @@ export default function CreditStatement() {
             </TableBody>
           </Table>
         </TableContainer>
+      )}
+      {Number(data?.credits_by_kind?.topup) > 0 && (
+        <Typography typography="s2" color="text.secondary">
+          Receipts for top-ups are in the{" "}
+          <Link href="#billing-invoices">invoice history</Link>.
+        </Typography>
       )}
     </Box>
   );

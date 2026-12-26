@@ -1,6 +1,7 @@
 import React, { useId, useMemo, useRef, useState } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
 import Table from "@mui/material/Table";
@@ -19,6 +20,9 @@ import GatewayFilterBar from "src/sections/gateway/components/frame/GatewayFilte
 import GatewayStatusChip from "src/sections/gateway/components/frame/GatewayStatusChip";
 import { GATEWAY_MONO } from "src/sections/gateway/utils/fonts";
 import { MANAGED_PROVIDER_LABEL } from "src/sections/gateway/utils/providerLabel";
+import { replayBlockProps } from "src/utils/replay-block";
+
+import { useInvoiceHistory } from "../useInvoiceHistory";
 
 import { creditKeys, downloadCreditCsv, fetchCreditEntries } from "./api";
 import { amountTooltip, formatAmountCell } from "./format";
@@ -90,7 +94,7 @@ const time = (value) => {
 // minimum. Time holds a time like "Oct 20, 10:10:05 AM"; Kind holds its
 // longest name, "Dispute release", whole in its badge; Amount holds an exact
 // signed spend like -$0.000664 in tabular figures; Provider holds "Future AGI".
-// Spare width goes to the model id first. Model and Request ID show whole on
+// Spare width goes to the model id first. Model and Reference show whole on
 // hover. A spend's Amount is the one number the organization paid: the charge
 // on Future AGI credits.
 export const LEDGER_COLUMNS = [
@@ -138,11 +142,27 @@ export const LEDGER_COLUMNS = [
     minWidth: 94,
     valueGetter: (p) => (p.data?.provider ? MANAGED_PROVIDER_LABEL : ""),
   },
+  // A call's request, and for a top-up its receipt, or the payment that the
+  // receipt can be asked for by.
   {
     field: "request_id",
-    headerName: "Request ID",
+    headerName: "Reference",
     minWidth: 104,
     tooltipField: "request_id",
+    cellRenderer: (p) =>
+      p.data.receipt_url ? (
+        <Link
+          {...replayBlockProps()}
+          href={p.data.receipt_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Receipt of the top-up of ${time(p.data.occurred_at)}`}
+        >
+          Receipt
+        </Link>
+      ) : (
+        p.value
+      ),
     cellStyle: { fontFamily: GATEWAY_MONO },
   },
 ];
@@ -158,6 +178,8 @@ const MIN_TABLE_WIDTH = LEDGER_COLUMNS.reduce(
   0,
 );
 
+const isPaidTopup = (row) => row.kind === "topup" && Boolean(row.payment_id);
+
 // Every entry in the ledger (KIND_LABEL), newest first, a page at a time;
 // CSV of every matching entry.
 export default function CreditLedger() {
@@ -171,24 +193,42 @@ export default function CreditLedger() {
     getNextPageParam: (page) => page.next_cursor || undefined,
     retry: false,
   });
-  const rows = useMemo(
-    () =>
+  // The payment provider makes the receipt, so only the invoice list has it.
+  const hasTopup = Boolean(
+    entries.data?.pages.some((page) => page.entries?.some(isPaidTopup)),
+  );
+  const { data: history } = useInvoiceHistory({ enabled: hasTopup });
+  const rows = useMemo(() => {
+    const receipts = new Map(
+      (history?.invoices || [])
+        .filter((invoice) => invoice.payment_id && invoice.receipt_url)
+        .map((invoice) => [invoice.payment_id, invoice.receipt_url]),
+    );
+    return (
       entries.data?.pages.flatMap((page) =>
         (page.entries || []).map((row) => ({
           ...row,
+          receipt_url: isPaidTopup(row)
+            ? receipts.get(row.payment_id)
+            : undefined,
           occurred_at:
-            row.occurred_at || row.created_at || row.timestamp || row.time || "",
+            row.occurred_at ||
+            row.created_at ||
+            row.timestamp ||
+            row.time ||
+            "",
           request_id:
             row.request_id ||
             row.requestId ||
             row.trace_id ||
             row.reference_id ||
+            row.payment_id ||
             row.id ||
             "",
         })),
-      ) ?? undefined,
-    [entries.data],
-  );
+      ) ?? undefined
+    );
+  }, [entries.data, history]);
   // While a newly picked Kind loads (no rows yet) the table keeps the layout
   // it last settled on, so a long ledger does not shrink to the loading
   // skeleton and grow back. The first load starts sized to its rows.
@@ -260,7 +300,8 @@ export default function CreditLedger() {
             overflowX: "auto",
             overflowY: fitsRows ? "visible" : "auto",
             maxHeight: fitsRows ? "none" : `${GRID_HEIGHT}px`,
-            height: !fitsRows && entries.isLoading ? `${GRID_HEIGHT}px` : "auto",
+            height:
+              !fitsRows && entries.isLoading ? `${GRID_HEIGHT}px` : "auto",
             minHeight: fitsRows && entries.isLoading ? "150px" : 0,
             bgcolor: "background.paper",
           }}
@@ -298,87 +339,94 @@ export default function CreditLedger() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {entries.isLoading ? (
-                Array.from({ length: 3 }, (_, idx) => (
-                  <TableRow
-                    key={`loading-${idx}`}
-                    data-testid={
-                      idx === 0 ? "credit-ledger-loading" : undefined
-                    }
-                  >
-                    {LEDGER_COLUMNS.map((col) => (
-                      <TableCell
-                        key={col.field || col.colId}
-                        sx={{ borderBottom: 1, borderColor: "divider", py: 1.25 }}
-                      >
-                        <Skeleton variant="text" width="80%" height={18} />
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))
-              ) : (
-                (rows || []).map((row) => (
-                  <TableRow
-                    key={row.id}
-                    hover
-                    sx={{ "&:last-child td": { borderBottom: 0 } }}
-                  >
-                    {LEDGER_COLUMNS.map((col) => {
-                      const colKey = col.field || col.colId;
-                      const rawValue = col.valueGetter
-                        ? col.valueGetter({ data: row })
-                        : row[col.field];
-                      const tooltip = col.tooltipValueGetter
-                        ? col.tooltipValueGetter({ value: rawValue, data: row })
-                        : col.tooltipField
-                          ? row[col.tooltipField] || undefined
-                          : undefined;
-                      const content = col.cellRenderer
-                        ? col.cellRenderer({ value: rawValue, data: row })
-                        : col.valueFormatter
-                          ? col.valueFormatter({ value: rawValue, data: row })
-                          : rawValue ?? "";
-                      return (
+              {entries.isLoading
+                ? Array.from({ length: 3 }, (_, idx) => (
+                    <TableRow
+                      key={`loading-${idx}`}
+                      data-testid={
+                        idx === 0 ? "credit-ledger-loading" : undefined
+                      }
+                    >
+                      {LEDGER_COLUMNS.map((col) => (
                         <TableCell
-                          key={colKey}
-                          data-col={colKey}
-                          align={col.type === "rightAligned" ? "right" : "left"}
-                          title={tooltip || undefined}
+                          key={col.field || col.colId}
                           sx={{
-                            minWidth: col.minWidth,
-                            whiteSpace: "nowrap",
-                            fontSize: 11,
-                            color: "text.primary",
                             borderBottom: 1,
                             borderColor: "divider",
-                            py: 1,
-                            ...(col.type === "rightAligned"
-                              ? { fontVariantNumeric: "tabular-nums" }
-                              : undefined),
-                            ...(col.cellStyle || undefined),
-                            ...(col.flex
-                              ? {
-                                  maxWidth: 260,
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                }
-                              : undefined),
-                            ...(colKey === "request_id"
-                              ? {
-                                  maxWidth: 160,
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                }
-                              : undefined),
+                            py: 1.25,
                           }}
                         >
-                          {content}
+                          <Skeleton variant="text" width="80%" height={18} />
                         </TableCell>
-                      );
-                    })}
-                  </TableRow>
-                ))
-              )}
+                      ))}
+                    </TableRow>
+                  ))
+                : (rows || []).map((row) => (
+                    <TableRow
+                      key={row.id}
+                      hover
+                      sx={{ "&:last-child td": { borderBottom: 0 } }}
+                    >
+                      {LEDGER_COLUMNS.map((col) => {
+                        const colKey = col.field || col.colId;
+                        const rawValue = col.valueGetter
+                          ? col.valueGetter({ data: row })
+                          : row[col.field];
+                        const tooltip = col.tooltipValueGetter
+                          ? col.tooltipValueGetter({
+                              value: rawValue,
+                              data: row,
+                            })
+                          : col.tooltipField
+                            ? row[col.tooltipField] || undefined
+                            : undefined;
+                        const content = col.cellRenderer
+                          ? col.cellRenderer({ value: rawValue, data: row })
+                          : col.valueFormatter
+                            ? col.valueFormatter({ value: rawValue, data: row })
+                            : rawValue ?? "";
+                        return (
+                          <TableCell
+                            key={colKey}
+                            data-col={colKey}
+                            align={
+                              col.type === "rightAligned" ? "right" : "left"
+                            }
+                            title={tooltip || undefined}
+                            sx={{
+                              minWidth: col.minWidth,
+                              whiteSpace: "nowrap",
+                              fontSize: 11,
+                              color: "text.primary",
+                              borderBottom: 1,
+                              borderColor: "divider",
+                              py: 1,
+                              ...(col.type === "rightAligned"
+                                ? { fontVariantNumeric: "tabular-nums" }
+                                : undefined),
+                              ...(col.cellStyle || undefined),
+                              ...(col.flex
+                                ? {
+                                    maxWidth: 260,
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                  }
+                                : undefined),
+                              ...(colKey === "request_id"
+                                ? {
+                                    maxWidth: 160,
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                  }
+                                : undefined),
+                            }}
+                          >
+                            {content}
+                          </TableCell>
+                        );
+                      })}
+                    </TableRow>
+                  ))}
             </TableBody>
           </Table>
         </TableContainer>
