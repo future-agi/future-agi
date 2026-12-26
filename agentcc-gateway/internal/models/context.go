@@ -198,8 +198,15 @@ type RequestContext struct {
 	// that sent the request as it stands.
 	Sent *SentForms
 	// FailedForms names each provider and model where, in this request, a call with what
-	// the gateway adds failed. Its other tries there go out as before.
-	FailedForms []string
+	// the gateway adds failed. Its other tries there go out as before. After a time-out
+	// that is so for all of them (FormTimedOut): the request has no time for another one.
+	FailedForms  []string
+	FormTimedOut bool
+	// FormAt answers FirstForm, nil for a request to which the gateway adds nothing
+	// before its cost is known. HeldWithout is what it left out because it was refused
+	// lately: no attempt of the request sends that, for it is not in the hold.
+	FormAt      func(providerID, model string) *ChatCompletionRequest `json:"-"`
+	HeldWithout map[any]bool                                          `json:"-"`
 
 	// GuardrailRequest and GuardrailResponse carry the text of a request and
 	// its response, chat-shaped, on the routes that forward the client's own
@@ -440,6 +447,9 @@ type RequestFlags struct {
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
+	// PlaceTaken is set while the request counts against its organization's
+	// request limit and the platform has not counted it yet (quota plugin).
+	PlaceTaken bool
 	// CacheBypass is set by a handler whose wire response cannot be rebuilt
 	// from a cached entry: the cache key does not cover the option that
 	// shapes it (native /v1/completions echo, best_of and a list of prompts).
@@ -661,7 +671,8 @@ func (rc *RequestContext) Release() {
 	clear(rc.removedSecretFingerprints)
 	rc.removedSecretFingerprints = rc.removedSecretFingerprints[:0]
 	rc.TranslationDrops = nil
-	rc.Sent, rc.FailedForms = nil, nil
+	rc.Sent, rc.FailedForms, rc.FormTimedOut = nil, nil, false
+	rc.FormAt, rc.HeldWithout = nil, nil
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
 	rc.SelectedGuardrailRequest = nil
