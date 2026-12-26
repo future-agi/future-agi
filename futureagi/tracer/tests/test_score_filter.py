@@ -390,6 +390,11 @@ def test_other_session_reads_keep_their_seed():
     scored = {"answer": ONE_STAR, "source_type": "trace_session"}
     assert "model_hub_score" in session_seed(scored)[0]
     assert "model_hub_score" not in session_seed({"answer": ONE_STAR})[0]
+    # One that cannot be read is left to the classifier, which matches nothing.
+    unread = {**scored, "annotator_id": "asha"}
+    sql, params = session_seed(unread)
+    assert "model_hub_score" not in sql
+    assert not [name for name in params if name.startswith("seed_ann")]
     assert (
         "model_hub_score"
         not in session_seed(scored, project_id=None, project_ids=[PROJECT])[0]

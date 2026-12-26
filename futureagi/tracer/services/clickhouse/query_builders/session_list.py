@@ -1332,18 +1332,25 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             ):
                 continue
 
+            bound_here: dict[str, Any] = {}
+
             def bind(prefix: str, bound: Any) -> str:
-                name = f"seed_{prefix}_{len(params) + 1}"
-                params[name] = bound
+                name = f"seed_{prefix}_{len(params) + len(bound_here) + 1}"
+                bound_here[name] = bound
                 return name
 
             label = bind("ann_label", item.get("column_id") or item.get("columnId"))
-            predicate = build_annotation_value_predicate(
-                SCORE_FILTER_TYPE,
-                config.get("filter_op") or config.get("filterOp"),
-                value,
-                bind=bind,
-            )
+            try:
+                predicate = build_annotation_value_predicate(
+                    SCORE_FILTER_TYPE,
+                    config.get("filter_op") or config.get("filterOp"),
+                    value,
+                    bind=bind,
+                )
+            except ValueError:
+                # Not a filter this can read: the classifier matches nothing.
+                continue
+            params.update(bound_here)
             scored = (
                 "SELECT s.trace_session_id FROM model_hub_score AS s "
                 "WHERE s.tracer_project_id = toUUID(%(project_id)s) "
