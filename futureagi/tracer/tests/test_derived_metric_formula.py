@@ -198,6 +198,24 @@ def test_span_units_do_not_duplicate_session_target_evaluations(settings):
     assert "toUInt8(e.target_type = 'session') = t.session_target" in compact
 
 
+def test_start_floor_bounds_the_span_read_and_nothing_else(settings):
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
+    end = datetime(2026, 3, 10, tzinfo=UTC)
+    start = end - timedelta(days=1)
+    scope = Scope(uuid4(), uuid4(), uuid4())
+    args = (definition(), scope, start, end, end, [], "")
+
+    sql, params = snapshot_select(*args)
+    bounded_sql, bounded_params = snapshot_select(
+        *args, start_floor=start - timedelta(days=2)
+    )
+
+    bound = " AND start_time >= toDateTime64(%(start_floor)s, 6, 'UTC')"
+    assert bounded_sql.count(bound) == 1
+    assert bounded_sql.replace(bound, "") == sql
+    assert bounded_params == {**params, "start_floor": "2026-03-07 00:00:00.000000"}
+
+
 def test_rollups_are_weighted_sums_not_means_of_ratios():
     formula = compile_formula("ratio(resolved == 1, resolved >= 0)", ["resolved"])
     sql = aggregate_select("SELECT * FROM frozen", formula, rollup="user")

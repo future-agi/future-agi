@@ -717,6 +717,11 @@ class EmbeddingManager:
                 try:
                     db_client.create_table(table_name)
                     for metadata in batch:
+                        # data_formatter gives a row without an item id a new
+                        # one. No stored row can hold it, so there is nothing
+                        # to replace, and each replacement is a mutation over
+                        # the whole shared table.
+                        may_replace = "item_id" in metadata
                         try:
                             vectors, metadata_list = self.data_formatter(
                                 row_dict=metadata,
@@ -745,6 +750,7 @@ class EmbeddingManager:
                                 vectors=vectors,
                                 metadata_list=metadata_list,
                                 unique_keys=["item_id"],
+                                mark_existing_deleted=may_replace,
                             )
                         except Exception as upsert_exc:
                             logger.error(

@@ -165,11 +165,16 @@ def snapshot_select(
     quarter_ambiguity: bool = False,
     sampling_context: str | None = None,
     ambiguity_only: bool = False,
+    start_floor: datetime | None = None,
 ) -> tuple[str, dict]:
     """Freeze one row per canonical selection unit, independently reducing inputs.
 
     Session evals join a distinct session membership relation, never spans. Each
     input then groups by unit_id BEFORE the final left joins (no score fanout).
+
+    ``start_floor`` keeps the span read off the project's older history. It must
+    come from span_window_floor_select, which proves that no older revision can
+    change the window's spans.
     """
     params = {
         **scope.parameters(),
@@ -268,6 +273,10 @@ def snapshot_select(
     # then apply the window below. Unit reads may push only their immutable source
     # identity candidate predicate into PREWHERE; start/end are not a unit bound.
     source_prewhere = unit_predicate or "1"
+    start_bound = ""
+    if start_floor is not None:
+        params["start_floor"] = utc_timestamp(start_floor)
+        start_bound = " AND start_time >= toDateTime64(%(start_floor)s, 6, 'UTC')"
     member_window = (
         ""
         if unit_predicate
@@ -281,7 +290,7 @@ def snapshot_select(
             latency_ms, cost, total_tokens, prompt_tokens, completion_tokens,
             attrs_number, attrs_bool, attrs_string
         FROM spans
-        PREWHERE project_id = %(project_id)s AND ({source_prewhere})
+        PREWHERE project_id = %(project_id)s AND ({source_prewhere}){start_bound}
         WHERE (org_id = %(org_id)s OR isNull(org_id)) AND created_at <= %(as_of)s AND updated_at <= %(as_of)s
         ORDER BY _version DESC LIMIT 1 BY project_id, trace_id, id
     )""",

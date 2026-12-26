@@ -44,6 +44,7 @@ class HealthCheckClient(ClickHouseClient):
             port=source.port,
             user=source.user,
             password=source.password,
+            token_file=source.token_file,
             database=source.database,
             server_enforced_readonly=source.server_enforced_readonly,
             allow_query_settings_with_server_readonly=(
