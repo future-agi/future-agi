@@ -31,7 +31,14 @@ type LateCosts struct {
 	// Payer describes rc's request for Log, without a key or a text of the call. Log
 	// logs what a call that waited is charged.
 	Payer func(rc *models.RequestContext) (json.RawMessage, error)
-	Log   func(ctx context.Context, payer json.RawMessage, s billing.Settlement) error
+	Log   func(ctx context.Context, rec finalcost.Record, s billing.Settlement) error
+	// Marks keeps what a call that was sent is charged when nothing settles it. nil
+	// keeps nothing: such a call is not charged.
+	Marks finalcost.Marks
+	// Connections is how many connections Marks shares with the ledger.
+	Connections int
+	// Price prices a request that ends before the cost plugin saw it.
+	Price func(rc *models.RequestContext)
 	Now   func() time.Time // nil is time.Now
 }
 
@@ -41,9 +48,9 @@ func (p *Plugin) SetLateCosts(l LateCosts) {
 	if l.Now == nil {
 		l.Now = time.Now
 	}
-	p.late = &l
+	p.late, p.markWrites = &l, make(chan struct{}, markPlaces(l.Connections))
 	p.lateWorker = &finalcost.Worker{
-		Store: l.Store, Lookups: l.Lookups, MaxLookups: max(l.MaxLookups, 1), Now: l.Now,
+		Store: l.Store, Marks: l.Marks, Lookups: l.Lookups, MaxLookups: max(l.MaxLookups, 1), Now: l.Now,
 		Cost: l.Cost, AtCost: atFinalCost, Keep: p.keepWaiting, Settle: p.settleLate,
 	}
 }
@@ -101,6 +108,7 @@ func (p *Plugin) waitForCost(rc *models.RequestContext, org string) bool {
 		return false
 	}
 	now := p.late.Now()
+	endMark(rc) // a mark that is written after the save would stay
 	rec, err := p.waitingRecord(rc, org, a, lookup, now)
 	if err == nil {
 		err = p.late.Store.Save(context.Background(), rec, now.Add(max(p.late.Lookups[0], firstLookup)), p.late.Limits)
@@ -169,10 +177,14 @@ func withoutCost(rc *models.RequestContext) {
 // settleLate settles rec at rec.Decided. Only the settlement that the ledger applied
 // is counted by the bookers, so that no budget counts a call twice. When a worker had
 // settled the call before and stopped, its cost is logged again: the request log keeps
-// one. A call that its request settled is in the log already.
+// one. A call that its request settled is in the log already, and so is one from Marks
+// (finalcost.Record.Unsettled) that was settled as a call that waited.
 func (p *Plugin) settleLate(ctx context.Context, rec finalcost.Record) error {
 	s := *rec.Decided
 	s.LateID = rand.Text()
+	if rec.Unsettled {
+		s.LateID = billing.MarkLateID + s.LateID
+	}
 	settle := p.orgLedger.Settle
 	if s.BilledMicros <= 0 {
 		settle = p.orgLedger.Void
@@ -190,7 +202,7 @@ func (p *Plugin) settleLate(ctx context.Context, rec finalcost.Record) error {
 		p.bookLate(ctx, rec, s)
 	}
 	if p.late.Log != nil {
-		if err := p.late.Log(ctx, rec.Payer, s); err != nil {
+		if err := p.late.Log(ctx, rec, s); err != nil {
 			slog.Error("managed credits: the cost of a call that waited for it is not in the request log",
 				"request_id", rec.HoldID, "org_id", rec.OrgID, "micros", s.BilledMicros, "error", err)
 		}
@@ -240,25 +252,34 @@ func (p *Plugin) waitingRecord(rc *models.RequestContext, org string, a models.A
 		AttemptID: a.AttemptID, AttemptLandedMicros: a.LandedCostMicros,
 		UpstreamFeeBps: a.UpstreamFeeBps, ProcessingFeeBps: a.ProcessingFeeBps,
 		Provider: a.Provider, GenerationID: lookup.GenerationID, Credential: lookup.Credential,
-		EndedAt: endedAt, Bookings: map[string]json.RawMessage{},
+		EndedAt: endedAt,
 	}
 	p.chargeStopped(rc, &a, &rec)
-	for _, b := range p.late.Bookers {
-		booking, err := b.Booking(rc)
-		if err != nil {
-			return rec, fmt.Errorf("%s: %w", b.Name(), err)
-		}
-		if booking != nil {
-			rec.Bookings[b.Name()] = booking
-		}
+	var err error
+	if rec.Bookings, err = p.bookings(rc); err != nil {
+		return rec, err
 	}
 	if p.late.Payer != nil {
-		var err error
 		if rec.Payer, err = p.late.Payer(rc); err != nil {
 			return rec, fmt.Errorf("payer: %w", err)
 		}
 	}
 	return rec, nil
+}
+
+// bookings are what the bookers need to count rc's call later.
+func (p *Plugin) bookings(rc *models.RequestContext) (map[string]json.RawMessage, error) {
+	all := map[string]json.RawMessage{}
+	for _, b := range p.late.Bookers {
+		booking, err := b.Booking(rc)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", b.Name(), err)
+		}
+		if booking != nil {
+			all[b.Name()] = booking
+		}
+	}
+	return all, nil
 }
 
 // stoppedCharge is what a, a stream that its caller stopped, is charged when its cost

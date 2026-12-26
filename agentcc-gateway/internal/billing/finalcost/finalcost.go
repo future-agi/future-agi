@@ -53,6 +53,9 @@ type Record struct {
 	// Decided is what the call is settled at. It is saved before the call is
 	// settled, so that a worker that takes over settles the same.
 	Decided *billing.Settlement `json:"decided,omitempty"`
+
+	// Unsettled is set for a call from Marks: Fallback is what it is charged.
+	Unsettled bool `json:"-"`
 }
 
 // Booker counts the cost of calls against a limit of its own, such as a budget. It
@@ -90,6 +93,29 @@ var (
 	ErrNotReadable = errors.New("finalcost: this gateway cannot read the call")
 )
 
+// Mark says what a call that was sent is charged when nobody settles it.
+type Mark struct {
+	OrgID, HoldID string
+	// Record is a Record as JSON with that charge as its Fallback. One of 0 charges
+	// nothing.
+	Record []byte
+	SentAt time.Time
+	// Due is when the call is charged. It is after the last try to settle the call.
+	Due time.Time
+	// Number orders the marks of one call: the store keeps the highest.
+	Number int64
+}
+
+// Marks keeps the marks of the calls that run. The settlement of a call ends its mark
+// (billing.Settlement.Marked), and so does Store.Save. One that is left over charges
+// nothing: the ledger settles a hold once.
+type Marks interface {
+	Put(ctx context.Context, m Mark) error
+	// Claim and End are those of Store.
+	Claim(ctx context.Context, now, leaseEnd time.Time) (*Claim, error)
+	End(ctx context.Context, c *Claim) error
+}
+
 // Limits are how many calls may wait, over all replicas.
 type Limits struct {
 	Pending       int
@@ -99,7 +125,7 @@ type Limits struct {
 // Store keeps the calls that wait. Every operation is atomic.
 type Store interface {
 	// Save adds rec, due at due, unless as many calls wait as limits allow. A second
-	// Save of the same hold changes nothing.
+	// Save of the same hold changes nothing. It ends the call's mark (Marks).
 	Save(ctx context.Context, rec Record, due time.Time, limits Limits) error
 	// Claim takes the call that is due first, or returns nil when none is due by
 	// now. Another worker can take the call from leaseEnd on. It puts a call that it

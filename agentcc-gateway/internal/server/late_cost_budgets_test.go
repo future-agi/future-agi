@@ -21,8 +21,8 @@ import (
 )
 
 // The budget of the organization, the budget of a run and the spend guard hold a stopped
-// stream while it waits, and count it once, with what credits charge. Messages does not
-// count in a run.
+// stream while it waits, and count it once, with what credits charge. So they do for a
+// call that ends by a panic. Messages does not count in a run.
 func TestStoppedStreamCountsOnEveryBudget(t *testing.T) {
 	const holdMicros = 50_000
 	for _, surface := range managedSurfaces {
@@ -31,7 +31,9 @@ func TestStoppedStreamCountsOnEveryBudget(t *testing.T) {
 			twice bool  // the settlement is sent twice
 			late  error // the ledger settles it and answers this
 			taken bool  // another gateway settles the call again
+			panic bool  // a call without a stream, which panics when its answer is there
 		}{
+			"a panic":                     {panic: true},
 			"its cost":                    {told: 0.002},
 			"no cost":                     {},
 			"its cost, sent twice":        {told: 0.002, twice: true},
@@ -56,7 +58,11 @@ func TestStoppedStreamCountsOnEveryBudget(t *testing.T) {
 				estimate := func(*models.RequestContext) int64 { return holdMicros }
 				guard := spendguard.New(spendguard.NewGuard(redisstate.NewSpendGuardStore(client, prefix), config.SpendGuardConfig{}), estimate)
 
-				g := newManagedTestGatewayWith(t, org, managedGatewayOptions{extraPlugins: []pipeline.Plugin{budget, run, guard}})
+				plugins := []pipeline.Plugin{budget, run, guard}
+				if tc.panic {
+					plugins = append(plugins, broken{priority: 1})
+				}
+				g := newManagedTestGatewayWith(t, org, managedGatewayOptions{extraPlugins: plugins})
 				l := waitForCosts(t, g, "redis", []finalcost.Booker{budget, run, guard}...)
 				g.ledger.SetMicros("org-m", auth.USDToMicros(5))
 				l.told["gen-1"] = tc.told
@@ -107,7 +113,13 @@ func TestStoppedStreamCountsOnEveryBudget(t *testing.T) {
 				if surface == managedSurfaces[0] {
 					headers = map[string]string{"x-agentcc-budget-scope": "run-1", "x-agentcc-budget-usd": "5"}
 				}
-				stopStreamWith(g, surface, limitModel, 32_000, "gen-1", "gen-1", headers)
+				if tc.panic {
+					answer := markedAnswer(false)
+					l.upstream(false, &answer)
+					g.send(surface, markBody(surface, false), headers)
+				} else {
+					stopStreamWith(g, surface, limitModel, 32_000, "gen-1", "gen-1", headers)
+				}
 				expect("while it waits", 0, holdMicros)
 				for range 5 {
 					if l.after(20 * time.Second); store.ends == 1 {
@@ -118,7 +130,9 @@ func TestStoppedStreamCountsOnEveryBudget(t *testing.T) {
 					t.Fatalf("the call was settled %d times, want 2", store.ends)
 				}
 				charged := int64(2_100)
-				if tc.told == 0 {
+				if tc.panic {
+					charged = 105
+				} else if tc.told == 0 {
 					charged = holdAt(4_096)
 				}
 				l.expect(t, "at the end", charged, false)

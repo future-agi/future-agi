@@ -27,6 +27,9 @@ const (
 // Worker settles the calls in Store. Every replica runs one.
 type Worker struct {
 	Store Store
+	// Marks are the calls that were sent and that nobody settled. They are charged after
+	// the calls that wait, without a lookup. nil for none.
+	Marks Marks
 	// Lookups are the times after a call's end at which its cost is asked for. The
 	// last one is the longest wait: the first lookup after it decides. With none, a
 	// call that still waits is asked for once.
@@ -104,6 +107,11 @@ func (w *Worker) Step(ctx context.Context) bool {
 func (w *Worker) claim(ctx context.Context) (c *Claim, more bool) {
 	now := w.now()
 	c, err := w.Store.Claim(ctx, now, now.Add(lease))
+	if err == nil && c == nil && w.Marks != nil {
+		if c, err = w.Marks.Claim(ctx, now, now.Add(lease)); c != nil {
+			c.Unsettled, c.Decided = true, &c.Fallback
+		}
+	}
 	if err == nil {
 		return c, false
 	}
@@ -132,11 +140,14 @@ func (w *Worker) work(ctx context.Context, c *Claim) bool {
 // have to wait for their turn too.
 func (w *Worker) advance(running context.Context, c *Claim) (more bool, err error) {
 	ctx := context.WithoutCancel(running) // a gateway that stops ends what it has begun
+	if c.Unsettled && c.Fallback.BilledMicros <= 0 {
+		return true, w.end(ctx, c)
+	}
 	if w.now().Sub(c.EndedAt) > MaxAge {
 		LogDropped(c.Record, "too old to be settled only once")
-		return true, w.Store.End(ctx, c)
+		return true, w.end(ctx, c)
 	}
-	if w.Keep != nil {
+	if w.Keep != nil && !c.Unsettled {
 		w.Keep(ctx, c.Record)
 	}
 	if c.Decided == nil {
@@ -148,7 +159,15 @@ func (w *Worker) advance(running context.Context, c *Claim) (more bool, err erro
 	if err := w.Settle(ctx, c.Record); err != nil {
 		return true, err
 	}
-	return true, w.Store.End(ctx, c)
+	return true, w.end(ctx, c)
+}
+
+// end removes c from where it was claimed.
+func (w *Worker) end(ctx context.Context, c *Claim) error {
+	if c.Unsettled {
+		return w.Marks.End(ctx, c)
+	}
+	return w.Store.End(ctx, c)
 }
 
 // LogDropped logs a call that is removed without a charge, with what a person needs to

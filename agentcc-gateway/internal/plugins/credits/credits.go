@@ -71,6 +71,9 @@ type Plugin struct {
 	lateWorker  *finalcost.Worker
 	lateRunning sync.WaitGroup
 	lateWarned  atomic.Int64 // when warnNotWaiting last logged
+	// markWrites has a place for each mark that is being written.
+	markWrites chan struct{}
+	markWarned atomic.Int64 // when warnMark last logged
 	// unknownMax is the models whose missing maximum output was logged.
 	unknownMax sync.Map
 }
@@ -111,7 +114,7 @@ func (p *Plugin) SetOrgLedger(l *OrgLedger, requireCredits bool) {
 			MaxAge:    p.settings.holdTTL(),
 			MaxQueue:  maxWaitingVoids,
 		})
-		p.pendingSettlements = billing.NewSettlementRetryQueue(l, billing.SettlementRetryOptions{
+		p.pendingSettlements = billing.NewSettlementRetryQueue(settlementReplayer{l}, billing.SettlementRetryOptions{
 			Component: "managed_credits",
 			Store:     p.settlementStore,
 		})

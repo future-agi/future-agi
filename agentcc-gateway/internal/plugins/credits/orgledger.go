@@ -96,6 +96,17 @@ func (v voidReplayer) Settle(ctx context.Context, org, holdID string, rec billin
 	return v.Void(ctx, org, holdID, rec)
 }
 
+// settlementReplayer settles what the queue of settlements replays, or voids it when it
+// is the void of a call with a mark.
+type settlementReplayer struct{ *OrgLedger }
+
+func (s settlementReplayer) Settle(ctx context.Context, org, holdID string, rec billing.Settlement) (billing.SettleResult, error) {
+	if rec.Kind == billing.KindVoid {
+		return s.Void(ctx, org, holdID, rec)
+	}
+	return s.OrgLedger.Settle(ctx, org, holdID, rec)
+}
+
 // Grant is billing.Ledger.Grant.
 func (o *OrgLedger) Grant(ctx context.Context, org string, push billing.GrantPush) (billing.GrantResult, error) {
 	if o.l == nil {

@@ -169,6 +169,14 @@ func (c *Client) SetCooldown(d time.Duration) {
 	}
 }
 
+// PoolSize is how many connections c and every client on its pool share.
+func (c *Client) PoolSize() int {
+	if rdb, ok := c.rdb.(*redis.Client); ok {
+		return rdb.Options().PoolSize
+	}
+	return 0
+}
+
 // Redis returns the underlying go-redis client for direct use.
 func (c *Client) Redis() redis.UniversalClient { return c.rdb }
 

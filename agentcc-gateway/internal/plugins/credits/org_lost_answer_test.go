@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
@@ -206,6 +207,110 @@ func TestVoidIsDroppedWhenItsHoldHasEnded(t *testing.T) {
 	time.Sleep(60 * time.Millisecond)
 	if left := p.voidQueue().Flush(context.Background()); left != 0 {
 		t.Errorf("%d voids wait after the hold's end", left)
+	}
+}
+
+// The void of a call with a mark waits as a settlement does: after its hold's end, and in
+// the next gateway, which reads it from its file. An older gateway settles it at 0.
+func TestVoidOfAMarkedCallOutlivesItsHoldAndItsGateway(t *testing.T) {
+	bg := context.Background()
+	for name, tc := range map[string]struct {
+		older, expired bool
+		kind           string
+	}{
+		"the next gateway":               {kind: billing.KindVoid},
+		"the next gateway, hold expired": {kind: billing.KindVoid, expired: true},
+		"an older gateway":               {kind: billing.KindSpend, older: true},
+		"an older gateway, hold expired": {kind: billing.KindSpend, older: true, expired: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			proxy, _, _ := newLossyRedis(t)
+			prefix := fmt.Sprintf("test:marked-void:%d:", time.Now().UnixNano())
+			ledger := NewOrgLedger(redisstate.NewManagedCreditStore(proxy.client, prefix))
+			ledger.SetMicros(testOrg, 20_000)
+			p := newManagedGateway(t, 0).plugin
+			if tc.expired {
+				s := p.settings
+				s.HoldTTL = 50 * time.Millisecond
+				p.SetSettings(s)
+			}
+			dir := t.TempDir()
+			spool, err := billing.NewFileSettlementSpool(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.SetSettlementStore(spool)
+			p.SetOrgLedger(ledger, true)
+			rc, status := orgCall(p, "req-1")
+			if status != http.StatusOK {
+				t.Fatalf("HTTP %d", status)
+			}
+			marks := redisstate.NewCallMarkStore(proxy.client, prefix)
+			record := fmt.Appendf(nil, `{"version":%d,"org_id":%q,"hold_id":"req-1","fallback":{"BilledMicros":100}}`, finalcost.RecordVersion, testOrg)
+			due := time.Now().Add(time.Hour)
+			if err := marks.Put(bg, finalcost.Mark{OrgID: testOrg, HoldID: "req-1", Record: record, Due: due, Number: 1}); err != nil {
+				t.Fatal(err)
+			}
+			rc.Billing.Mark = &callMark{ended: make(chan struct{}), stored: true}
+			rc.Billing.UpstreamMicros, rc.Billing.BilledMicros = 90, 100
+			proxy.set(carries("void"), refuseWrite, 100)
+			p.void(rc, testOrg, "test")
+			if spends, voids := p.PendingSettlementCount(), p.voidQueue().PendingCount(); spends != 1 || voids != 0 {
+				t.Fatalf("%d wait as settlements and %d as voids, want 1 and 0", spends, voids)
+			}
+			proxy.set(carries("void"), refuseWrite, 0)
+			if tc.expired {
+				time.Sleep(60 * time.Millisecond)
+			}
+
+			var replayer billing.SettlementReplayer = settlementReplayer{ledger}
+			if tc.older {
+				replayer = ledger
+			}
+			next := billing.NewSettlementRetryQueue(replayer, billing.SettlementRetryOptions{Store: spool})
+			if err := next.Load(bg); err != nil || next.PendingCount() != 1 {
+				t.Fatalf("the next gateway has %d (%v), want 1", next.PendingCount(), err)
+			}
+			if left := next.Flush(bg); left != 0 {
+				t.Fatalf("%d wait after the replay", left)
+			}
+			if files, err := spool.LoadAll(bg); err != nil || len(files) != 0 {
+				t.Errorf("%d files left (%v)", len(files), err)
+			}
+			if a, err := ledger.Account(bg, testOrg); err != nil || a.SpentMicros != 0 || a.HeldMicros != 0 {
+				t.Errorf("account %+v (%v)", a, err)
+			}
+			out, err := proxy.client.Redis().XRange(bg, prefix+"mc:{"+testOrg+"}:outbox", "-", "+").Result()
+			if err != nil || len(out) != 1 || out[0].Values["kind"] != tc.kind || out[0].Values["billed_micros"] != "0" || out[0].Values["upstream_micros"] != "0" {
+				t.Errorf("records %+v (%v), want one %s of 0", out, err, tc.kind)
+			}
+			if left, err := marks.Claim(bg, due.Add(time.Minute), due.Add(time.Hour)); err != nil || left != nil {
+				t.Errorf("a mark is left: %+v (%v)", left, err)
+			}
+			late, err := ledger.Settle(bg, testOrg, "req-1", billing.Settlement{OrgID: testOrg, RequestID: "req-1", BilledMicros: 100})
+			if a, _ := ledger.Account(bg, testOrg); err != nil || late.Applied || a.SpentMicros != 0 {
+				t.Errorf("a later charge: %+v (%v), account %+v", late, err, a)
+			}
+		})
+	}
+}
+
+// The void of a call with a mark waits as long as a settlement also when many wait: its
+// call is charged without it.
+func TestVoidOfAMarkedCallWaitsBesideManySettlements(t *testing.T) {
+	p, proxy := newLossyOrg(t, 20_000)
+	rc, status := orgCall(p, "req-1")
+	if status != http.StatusOK {
+		t.Fatalf("HTTP %d", status)
+	}
+	for i := range maxWaitingVoids / 2 {
+		p.settlementQueue().Enqueue(testOrg, fmt.Sprintf("other-%d", i), billing.Settlement{}, billing.ErrUnavailable)
+	}
+	proxy.set(carries("void"), refuseWrite, 100)
+	rc.Billing.Mark, rc.Billing.HoldUnconfirmed = &callMark{ended: make(chan struct{}), stored: true}, true
+	p.void(rc, testOrg, "test")
+	if spends, voids := p.PendingSettlementCount(), p.voidQueue().PendingCount(); spends != maxWaitingVoids/2+1 || voids != 0 {
+		t.Errorf("%d wait as settlements and %d as voids, want %d and 0", spends, voids, maxWaitingVoids/2+1)
 	}
 }
 

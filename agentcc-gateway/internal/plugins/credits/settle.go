@@ -254,6 +254,7 @@ func (p *Plugin) settle(rc *models.RequestContext, org string) {
 }
 
 func (p *Plugin) settleRecord(rc *models.RequestContext, org string, rec billing.Settlement) {
+	rec.Marked = endMark(rc)
 	res, err := p.orgLedger.Settle(context.Background(), org, rc.RequestID, rec)
 	if err != nil {
 		res, err = p.orgLedger.Settle(context.Background(), org, rc.RequestID, rec)
@@ -274,7 +275,8 @@ func (p *Plugin) settleRecord(rc *models.RequestContext, org string, rec billing
 }
 
 // void releases the request's hold and writes a void record, once. A void that
-// fails is sent again (pendingVoids).
+// fails is sent again: until the hold expires (pendingVoids), and that of a call with a
+// mark for as long as a settlement, or the mark would charge the call.
 func (p *Plugin) void(rc *models.RequestContext, org, reason string) {
 	if rc.Billing.InclusiveDispatched {
 		p.settleInclusiveOnExit(rc, org)
@@ -282,16 +284,19 @@ func (p *Plugin) void(rc *models.RequestContext, org, reason string) {
 	}
 	rc.Billing.Reserved = false
 	rec := settlementOf(rc, org)
+	rec.Marked = endMark(rc)
 	res, err := p.orgLedger.Void(context.Background(), org, rc.RequestID, rec)
 	if err != nil {
 		q := p.voidQueue()
-		if rc.Billing.HoldUnconfirmed && q.PendingCount() >= maxWaitingVoids/2 {
+		if rec.Marked {
+			q, rec = p.settlementQueue(), rec.AsVoid()
+		} else if rc.Billing.HoldUnconfirmed && q.PendingCount() >= maxWaitingVoids/2 {
 			slog.Error("managed credits: void of an unconfirmed hold failed and too many wait; the hold, if there is one, expires",
 				"request_id", rc.RequestID, "org_id", org, "error", err)
 			return
 		}
 		q.Enqueue(org, rc.RequestID, rec, err)
-		slog.Error("managed credits: void failed; it is sent again until the hold expires", "request_id", rc.RequestID,
+		slog.Error("managed credits: void failed; it is sent again", "request_id", rc.RequestID,
 			"org_id", org, "reason", reason, "error", err)
 		return
 	}
@@ -301,16 +306,19 @@ func (p *Plugin) void(rc *models.RequestContext, org, reason string) {
 	}
 }
 
-// voidOnExit is the request finalizer: it voids a hold that nothing settled
-// or voided (a panic, a timeout, an exit path without post-plugins). It runs
-// on its own context, as the request's may be done.
+// voidOnExit is the request finalizer: it ends a hold that nothing settled or voided (a
+// panic, an exit path without post-plugins). A call that was sent is charged
+// (chargeMarked), any other hold is voided. It runs on its own context, as the
+// request's may be done.
 func (p *Plugin) voidOnExit(rc *models.RequestContext, org string) {
 	if rc.Billing.Reserved {
 		if rc.Billing.InclusiveDispatched {
 			p.settleInclusiveOnExit(rc, org)
 			return
 		}
-		p.void(rc, org, "finalizer")
+		if !p.chargeMarked(rc, org) {
+			p.void(rc, org, "finalizer")
+		}
 	}
 }
 
