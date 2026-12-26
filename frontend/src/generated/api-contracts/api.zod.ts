@@ -11182,6 +11182,11 @@ export const AgentccManagedCreditsAdjustCreateResponse = zod.object({
         ),
       cost_source: zod.string(),
       stripe_ref: zod.string(),
+      payment_id: zod
+        .string()
+        .describe(
+          "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
+        ),
     }),
     created: zod
       .boolean()
@@ -11377,6 +11382,11 @@ export const AgentccManagedCreditsEntriesListResponse = zod.object({
           ),
         cost_source: zod.string(),
         stripe_ref: zod.string(),
+        payment_id: zod
+          .string()
+          .describe(
+            "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
+          ),
       }),
     ),
     next_cursor: zod.string().min(1),
@@ -11464,6 +11474,11 @@ export const AgentccManagedCreditsGrantCreateResponse = zod.object({
         ),
       cost_source: zod.string(),
       stripe_ref: zod.string(),
+      payment_id: zod
+        .string()
+        .describe(
+          "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
+        ),
     }),
     created: zod
       .boolean()
@@ -11571,6 +11586,11 @@ export const AgentccManagedCreditsRefundCreateResponse = zod.object({
         ),
       cost_source: zod.string(),
       stripe_ref: zod.string(),
+      payment_id: zod
+        .string()
+        .describe(
+          "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
+        ),
     }),
     created: zod
       .boolean()

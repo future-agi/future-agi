@@ -6469,6 +6469,8 @@ export interface ManagedCreditEntryApi {
   markup_bps: number;
   cost_source: string;
   stripe_ref: string;
+  /** The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry. */
+  payment_id: string;
 }
 
 export interface ManagedCreditWriteApi {
