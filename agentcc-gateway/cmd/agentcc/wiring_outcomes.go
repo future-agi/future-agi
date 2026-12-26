@@ -52,13 +52,14 @@ func initOutcomes(d *wiringDeps) error {
 }
 
 // newSignalStores returns the affinity and outcome stores, on Redis when the
-// gateway has it, every key there under prefix.
+// gateway has it, every key there under prefix. They have their own circuit breaker:
+// without their Redis calls they use memory, but the other stores refuse calls.
 func newSignalStores(redis *redisstate.Client, prefix string) (*affinity.Store, *outcomes.Store) {
 	if redis == nil {
 		return affinity.NewStore(nil, affinity.DefaultMemoryEntries, nil),
 			outcomes.NewStore(nil, affinity.DefaultMemoryEntries, nil)
 	}
-	backend := redisstate.NewAgentSignalStore(redis, prefix)
+	backend := redisstate.NewAgentSignalStore(redis.WithOwnBreaker(), prefix)
 	return affinity.NewStore(backend, affinity.DefaultMemoryEntries, nil),
 		outcomes.NewStore(backend, affinity.DefaultMemoryEntries, nil)
 }

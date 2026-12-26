@@ -22,10 +22,11 @@ import (
 // refusingSchemas answers like a provider that takes no schema at all, whatever its
 // pages say: 400 to a request with one, and answer or stream to any other.
 type refusingSchemas struct {
-	server *httptest.Server
-	status atomic.Int32
-	takes  atomic.Bool // schemas after all
-	bodies chan string
+	server  *httptest.Server
+	status  atomic.Int32
+	takes   atomic.Bool // schemas after all
+	refuses func(body string) bool
+	bodies  chan string
 }
 
 // newSchemaBridge is newCachedResponsesBridgeServer for stand-ins whose pages say that
@@ -40,13 +41,20 @@ func newSchemaBridge(t *testing.T) *Server {
 }
 
 func newRefusingSchemas(t *testing.T, answer, stream string) *refusingSchemas {
-	r := &refusingSchemas{bodies: make(chan string, 100)}
+	return newRefusing(t, answer, stream, func(body string) bool {
+		return strings.Contains(body, "Schema") || strings.Contains(body, "json_schema")
+	})
+}
+
+// newRefusing is a provider that refuses what refuses says.
+func newRefusing(t *testing.T, answer, stream string, refuses func(body string) bool) *refusingSchemas {
+	r := &refusingSchemas{bodies: make(chan string, 100), refuses: refuses}
 	r.status.Store(http.StatusBadRequest)
 	r.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		body, _ := io.ReadAll(req.Body)
 		r.bodies <- string(body)
 		w.Header().Set("Content-Type", "application/json")
-		if !r.takes.Load() && (strings.Contains(string(body), "Schema") || strings.Contains(string(body), "json_schema")) {
+		if !r.takes.Load() && r.refuses(string(body)) {
 			w.WriteHeader(int(r.status.Load()))
 			_, _ = io.WriteString(w, `{"error":{"message":"I take no schema","type":"invalid_request_error","code":400,"status":"INVALID_ARGUMENT"},"message":"I take no schema"}`)
 			return

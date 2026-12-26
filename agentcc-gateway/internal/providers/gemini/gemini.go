@@ -279,11 +279,24 @@ func (p *Provider) releaseSemaphore(ctx context.Context) {
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
-// AddsParts reports whether a schema goes out in another field than before
-// (server/added_parts.go).
-func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
+// AddsSchema reports whether a schema goes out in another field than before, and
+// AddsParts whether a tool result does with more than before (server/added_parts.go).
+func (p *Provider) AddsSchema(req *models.ChatCompletionRequest) bool {
 	schema := models.AnswerSchema(req.ResponseFormat)
 	return schema != nil && p.ServesNativeGenAI(req.Model) && !genaifmt.FitsResponseSchema(schema)
+}
+
+func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
+	api, model := p.modelTarget(req.Model)
+	if api == vertexGemini {
+		return models.AddsParts(models.RouteGemini, req)
+	}
+	partner, ok := p.partners[api].(interface {
+		AddsParts(*models.ChatCompletionRequest) bool
+	})
+	asked := *req
+	asked.Model = model
+	return ok && partner.AddsParts(&asked)
 }
 
 // ChatRouteDrops reports drops only for an otherwise valid Gemini attempt.

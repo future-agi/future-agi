@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -54,6 +55,20 @@ var chatParams = []chatParam{
 	{"parallel_tool_calls", func(r *ChatCompletionRequest) bool {
 		return r.ParallelToolCalls != nil && !*r.ParallelToolCalls && len(r.Tools) > 0 && !toolChoiceIsNone(r.ToolChoice)
 	}},
+	{"is_error", func(r *ChatCompletionRequest) bool {
+		return slices.ContainsFunc(r.Messages, func(m Message) bool { return m.IsError })
+	}},
+	{"input_audio", hasPart("input_audio")},
+	{"file", hasPart("file")},
+	{"image", hasPart("image_url")},
+}
+
+func hasPart(kind string) func(*ChatCompletionRequest) bool {
+	return func(r *ChatCompletionRequest) bool {
+		return slices.ContainsFunc(r.Messages, func(m Message) bool {
+			return slices.ContainsFunc(m.ParsedContent().Parts, func(p ContentPartSummary) bool { return p.Type == kind })
+		})
+	}
 }
 
 func extraSet(name string) func(*ChatCompletionRequest) bool {
@@ -77,18 +92,19 @@ func extraNumber(name string, neutral float64) func(*ChatCompletionRequest) bool
 // a response-cache hit, which reports about the request it answers.
 var omittedParams = map[ChatRoute]map[string]bool{
 	RouteResponses: names("stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n",
-		"prediction", "web_search_options", "data_sources", "user_security_context"),
+		"prediction", "web_search_options", "data_sources", "user_security_context", "is_error", "image"),
+	RouteChat: names("is_error", "image"),
 	RouteMessages: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier"),
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
 	RouteMiniMax: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier"),
+		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
 	RouteBedrock: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier"),
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
 	RouteGemini: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "thinking", "verbosity", "service_tier"),
+		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "is_error", "image"),
 	RouteCohere: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
-		"parallel_tool_calls"),
+		"parallel_tool_calls", "is_error", "input_audio", "file", "image"),
 }
 
 // someSent holds the settings on a route's list of which the provider takes some
@@ -116,12 +132,22 @@ func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
 	if req == nil || omitted == nil {
 		return nil
 	}
+	req = asRead(route, req)
 	var params []string
 	for _, param := range chatParams {
 		if sent := someSent[route][param.name]; sent != nil && sent(req) {
 			continue
 		}
-		if omitted[param.name] && param.set(req) {
+		left := omitted[param.name] && param.set(req)
+		switch param.name { // these depend on the route and on the form
+		case "is_error":
+			left = left && !takesErrorMark(route, req)
+		case "image":
+			left = left && partsLeft(route, req, "image_url") > 0
+		case "file", "input_audio":
+			left = left || partsLeft(route, req, param.name) > 0
+		}
+		if left {
 			params = append(params, param.name)
 		}
 	}
@@ -140,7 +166,9 @@ type ChatRoute string
 
 const (
 	RouteResponses ChatRoute = "responses"
-	RouteGemini    ChatRoute = "gemini"
+	// RouteChat is chat completions for a request that came in another dialect.
+	RouteChat   ChatRoute = "chat"
+	RouteGemini ChatRoute = "gemini"
 	// RouteMessages is Anthropic's Messages API; RouteMiniMax the same API at
 	// MiniMax, which is sent the caller's thinking settings.
 	RouteMessages ChatRoute = "messages"
