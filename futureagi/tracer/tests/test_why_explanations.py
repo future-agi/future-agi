@@ -43,7 +43,15 @@ from tracer.models.why import (
     WhyExplanation,
 )
 from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
-from tracer.services.why import events, explain, explanations, gate, lanes, series
+from tracer.services.why import (
+    events,
+    explain,
+    explanations,
+    gate,
+    lanes,
+    pairs,
+    series,
+)
 from tracer.tests.test_instant_eval_insights_roles import _signed_in
 from tracer.views import why as why_views
 
@@ -228,6 +236,7 @@ def services(monkeypatch):
         "compare": [],
         "decompose": [],
         "behaviour": [],
+        "outcome": [],
     }
 
     def build(project, metric, start, end, bucket, run=None, now=None):
@@ -251,8 +260,9 @@ def services(monkeypatch):
         rows = [{"kind": "value", "key": name} for name in ("checkout", "search")]
         return {"unit": "%", "delta": 20.0, "even": True, "segments": rows}
 
-    def summarise(project, start, end, candidate, run=None):
+    def summarise(project, start, end, candidate, run=None, *, outcome=None):
         calls["behaviour"].append((start, end, candidate))
+        calls["outcome"].append(outcome)
         return {
             "a": {"label": "Other versions"},
             "b": {"label": candidate["label"]},
@@ -388,6 +398,37 @@ def test_a_run_goes_through_every_stage_and_saves_its_snapshot(
     assert result["behaviour"]["event_id"] == PROMPT_EVENT["id"]
     assert result["behaviour"]["summary"]["b"]["label"] == "Support v2"
     assert services["behaviour"][0][:2] == (T0, END)
+    # A system metric's pairs flip on the span error flag.
+    assert services["outcome"] == [None]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("reverse_output", "pass_fail"), [(False, True), (True, False)]
+)
+def test_an_eval_explanation_flips_its_pairs_on_the_evals_pass(
+    observe_project, eval_template, services, reverse_output, pass_fail
+):
+    """The behaviour part of an eval explanation flips its matched pairs on
+    the eval's pass, as the behaviour page does; a reversed eval has no
+    failing side."""
+    explanation = _explanation(observe_project)
+    behaviour_at = RUNS.index(explanations.summarise_behaviour)
+    for run in RUNS[:behaviour_at]:
+        run(str(explanation.id))
+    # The stages before it lead with the prompt change; the behaviour stage
+    # then reads the eval the explanation is about.
+    config = _eval_config(observe_project, eval_template)
+    metric = {"type": "eval_metric", "id": str(config.id), "output": PASS_FAIL}
+    if reverse_output:
+        metric["reverse_output"] = True
+    explanation.refresh_from_db()
+    explanation.request = {**explanation.request, "metric": metric}
+    explanation.save(update_fields=["request"])
+    explanations.summarise_behaviour(str(explanation.id))
+    explanation.refresh_from_db()
+    assert explanation.result["behaviour"]["event_id"] == PROMPT_EVENT["id"]
+    assert services["outcome"] == [pairs.eval_outcome(config.id, pass_fail)]
 
 
 @pytest.mark.django_db

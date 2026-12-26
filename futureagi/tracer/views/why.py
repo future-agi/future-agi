@@ -80,7 +80,6 @@ from tracer.models.why import (
 from tracer.serializers.filters import SessionFilterListField
 from tracer.services.clickhouse.query_builders.eval_metrics import (
     CHOICES,
-    PASS_FAIL,
     normalize_eval_output_type,
 )
 from tracer.services.clickhouse.read_budget import (
@@ -1302,7 +1301,9 @@ class WhyBehaviourView(InsightsLicenseRequired, APIView):
             if config is None:
                 return self._gm.not_found("Eval not found")
             output = normalize_eval_output_type(eval_output_type_for_config(config))
-            outcome = pairs.eval_outcome(config.id, output == PASS_FAIL)
+            outcome = pairs.outcome_for_metric(
+                {"id": config.id, "output": output, "reverse_output": _reverses(config)}
+            )
         return _read(
             self._gm,
             lambda: pairs.shown(
@@ -1810,10 +1811,15 @@ def _explained_metric(gm, project, metric):
     saved: dict = {**metric, "output": output}
     # Kept only when set: the page reads no better side into the pass rate
     # of an eval whose verdict is reversed.
-    template_config = getattr(config.eval_template, "config", None) or {}
-    if template_config.get("reverse_output"):
+    if _reverses(config):
         saved["reverse_output"] = True
     return saved, label, None
+
+
+def _reverses(config: CustomEvalConfig) -> bool:
+    """Whether an eval config's verdict is reversed."""
+    template_config = getattr(config.eval_template, "config", None) or {}
+    return bool(template_config.get("reverse_output"))
 
 
 # Not read-only: starting an explanation writes, so Viewers get the

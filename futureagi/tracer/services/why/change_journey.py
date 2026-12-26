@@ -22,7 +22,13 @@ from django.db.models.lookups import IsNull, Range
 from tracer.models.why import SENT_KINDS, ChangeMarker
 from tracer.services.topics import measures
 from tracer.services.topics.change_dimensions import CHANGE_KEYS, canonical_dimensions
-from tracer.services.why import deployment_sample, lanes, series, topic_series
+from tracer.services.why import (
+    deployment_sample,
+    lanes,
+    pairs,
+    series,
+    topic_series,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -158,7 +164,7 @@ def _records(explanation, start, end):
             project, metric, start, end, ROW_LIMIT + 1
         )
         for record in records:
-            if metric.get("reverse_output") or metric.get("output") != "PASS_FAIL":
+            if not pairs.flips_on_pass(metric):
                 record["failed"] = None
             elif record.get("failed"):
                 record["symptoms"] = ["evaluation_failed"]
@@ -282,7 +288,7 @@ def _direction(metric, delta):
             return "movement"
         return "regression" if delta > 0 else "improvement"
     if metric["type"] == series.EVAL_METRIC:
-        if metric.get("output") != "PASS_FAIL" or metric.get("reverse_output"):
+        if not pairs.flips_on_pass(metric):
             return "movement"
         return "regression" if delta < 0 else "improvement"
     hib = metric.get("higher_is_better")
