@@ -203,7 +203,12 @@ def add_bare(user, *, digest=None, bundle_sha256=None, category, note) -> Blocke
 
 @transaction.atomic
 def lift(user, block_id) -> BlockedDigest:
-    row = BlockedDigest.objects.filter(pk=block_id).first()
+    # Locked, so that of two presses at once the second sees the lift of the first and records nothing.
+    row = (
+        BlockedDigest.objects.select_for_update(of=("self",))
+        .filter(pk=block_id)
+        .first()
+    )
     if row is None:
         raise HubError("OMEGA_HUB_NOT_FOUND", 404)
     if row.lifted_at is None:
