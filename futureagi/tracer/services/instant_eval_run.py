@@ -583,7 +583,11 @@ def _sync_before_count(task, run) -> None:
     status = _status(task, run)
     # Comparing a finished run's answers with the eval logger counts every
     # entry, so it is done once per answers version, not once per time zone.
-    check = status in TERMINAL and not cache.get(_checked_key(run))
+    check = (
+        status in (*TERMINAL, "cancelled")
+        and not _has_in_flight(task)
+        and not cache.get(_checked_key(run))
+    )
     ensure_synced(run, check=check)
     if check:
         cache.set(_checked_key(run), 1, ANSWERS_CHECKED_TTL)
@@ -598,12 +602,13 @@ def summary_finished(status: str) -> bool:
 def _keep_summary(task, run, view, payload) -> float:
     """Keep a counted summary; returns when it was counted."""
     at = time.time()
+    finished = summary_finished(payload["status"]) and not view.live
     cache.set(
         _summary_key(task, run, payload["status"], view),
         {"payload": payload, "at": at},
         # A finished run never changes until something bumps its answers
-        # version; a live or stalled one is counted again shortly.
-        FINISHED_SUMMARY_TTL if summary_finished(payload["status"]) else 60,
+        # version; a live, stalled or draining run is counted again shortly.
+        FINISHED_SUMMARY_TTL if finished else 60,
     )
     return at
 
