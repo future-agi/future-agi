@@ -1636,6 +1636,47 @@ describe("Track", () => {
     });
   });
 
+  it("says what a count's line is taken for on days quiet for every topic", async () => {
+    h.level.mockReturnValue({
+      value: 404,
+      level: { judged: true, units: 5656, needed: 30, days: 14, line: 320 },
+    });
+    mount(short);
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    expect(panel).toHaveTextContent(
+      "404 a day over the last 14 days. All sessions are down, so the line counts as 320 now. The alert sends once it stayed under this for a day.",
+    );
+  });
+
+  it("says so of the alert that is on, and of another line for it", async () => {
+    h.alerts.mockReturnValue({
+      data: {
+        alerts: [
+          {
+            id: "a2",
+            kind: "volume_below",
+            threshold: 640,
+            status: "on",
+            last_value: 404,
+            level: { judged: true, units: 5656, days: 14, line: 320 },
+          },
+        ],
+      },
+    });
+    mount(short);
+    fireEvent.click(tile("Track"));
+    const view = await screen.findByRole("dialog", { name: /back under 640/ });
+    expect(view).toHaveTextContent("so the line counts as 320 now.");
+    click(view, "Change alert");
+    const panel = await drawer("Track");
+    fireEvent.change(
+      within(panel).getByLabelText("Sessions a day back under"),
+      { target: { value: "500" } },
+    );
+    expect(panel).toHaveTextContent("so the line counts as 250 now.");
+  });
+
   it("counts a falls-short topic too small for a goal as well", async () => {
     // 70 a week and no goal from the server: a fifth fewer than now.
     mount({

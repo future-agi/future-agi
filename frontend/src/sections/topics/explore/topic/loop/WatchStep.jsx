@@ -24,6 +24,7 @@ import {
   isEmail,
   lineProblem,
   makerWords,
+  quietLine,
   tooFewWords,
   watchCondition,
   watchKind,
@@ -190,9 +191,22 @@ export default function WatchStep({
     threshold: value,
     units,
   });
+  // On days quiet for every topic a count is held against less than its line.
+  const lineOf = shownAlert ? shownAlert.threshold : line ?? value;
+  const quietWords = (of) => {
+    const now = counts ? quietLine(level, lineOf, of) : null;
+    return now === null
+      ? null
+      : `All ${units.many} are down, so the line counts as ${daily(now)} now.`;
+  };
   const watchNote =
     kind === COUNT_KIND
-      ? "The alert sends once it stayed under this for a day."
+      ? [
+          quietWords(value),
+          "The alert sends once it stayed under this for a day.",
+        ]
+          .filter(Boolean)
+          .join(" ")
       : kind === "measure_above"
         ? errors
           ? "The alert sends once it is above this."
@@ -509,9 +523,9 @@ export default function WatchStep({
           onUndo={undo}
           undoText={`${makerWords(shownAlert?.made_by, user)}This removes it from Alerts. Nobody is told about “${topic.name}” any more.`}
         >
-          {tooFew && (
+          {(tooFew || quietWords(savedValue)) && (
             <Typography variant="s1" color="text.secondary">
-              {few}
+              {tooFew ? few : quietWords(savedValue)}
             </Typography>
           )}
         </CreatedDrawer>

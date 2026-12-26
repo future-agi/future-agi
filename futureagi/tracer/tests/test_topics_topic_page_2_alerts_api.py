@@ -537,6 +537,7 @@ def test_what_an_alert_would_judge_is_told_before_it_is_saved(
         "needed": 30,
         "days": 1,
         "judged_from": None,
+        "line": None,
     }
     assert response.json()["result"] == {"value": 0.61, "level": judged}
     saved = create(auth_client, observe_project, topic_id=str(refunds.id)).json()

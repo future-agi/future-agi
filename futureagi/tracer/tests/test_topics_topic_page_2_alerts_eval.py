@@ -393,6 +393,8 @@ def test_volume_below_says_nothing_of_days_quiet_for_every_topic(
     assert watch.logs[-1]["state"] == "over"
     row = alerts.alert_row(watch, now=Store.now)
     assert row["fires_now"] is False
+    # The row says what it was held against: half its line.
+    assert (row["threshold"], row["level"]["line"]) == (640, 320)
 
 
 def test_volume_below_waits_for_a_full_week_to_compare_with(

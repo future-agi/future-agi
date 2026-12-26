@@ -519,7 +519,8 @@ def judged_now(
 
 def level_row(level: LevelReading) -> dict:
     """Whether the topic holds enough units to judge, and on how many days;
-    or from when it is judged, where the project's traffic is too young."""
+    from when it is judged, where the project's traffic is too young; and what
+    a count is held against now, less than its line on days quiet for all."""
     ready = level.judged_from
     return {
         "judged": level.judged,
@@ -527,6 +528,7 @@ def level_row(level: LevelReading) -> dict:
         "needed": MIN_UNITS,
         "days": level.span.days,
         "judged_from": None if ready is None else ready.isoformat(),
+        "line": None if level.line is None else round(level.line, 2),
     }
 
 

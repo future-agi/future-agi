@@ -775,6 +775,20 @@ export function tooFewWords(units, { counts = false, level = null } = {}) {
   return `A rate needs ${JUDGED_UNITS} ${many} within ${JUDGED_DAYS} days to be judged. ${has}, so the alert stays quiet until there are more.`;
 }
 
+// The server says that all sessions moved from a tenth on (growth.ALL_MOVED).
+const QUIET = 0.9;
+
+/**
+ * What a count's line of `value` a day is taken for now, or null where it is
+ * taken as it is: on days quiet for every topic the check lowers it as much.
+ * `level` is what the check found for a line of `of`.
+ */
+export function quietLine(level, of, value) {
+  if (!level?.judged || !Number.isFinite(level.line)) return null;
+  const share = level.line / of;
+  return share <= QUIET ? share * value : null;
+}
+
 /** Why a line can't be saved, in words, or null for one that can. */
 export function lineProblem(text, counts) {
   const value = Number(text);

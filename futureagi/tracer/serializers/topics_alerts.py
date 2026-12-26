@@ -132,6 +132,9 @@ class TopicAlertLevelSerializer(serializers.Serializer):
     # When a count is judged at the earliest: it takes a full week of the
     # project's units before the days it reads. Null once there is one.
     judged_from = serializers.CharField(allow_null=True)
+    # What a count is held against now: its line, less while the project has
+    # fewer units than usual. Null for a measure, or where none is judged.
+    line = serializers.FloatField(allow_null=True)
 
 
 class TopicAlertLevelQuerySerializer(serializers.Serializer):
