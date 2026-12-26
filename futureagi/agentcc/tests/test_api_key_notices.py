@@ -246,3 +246,59 @@ def test_a_versioned_notice_carries_its_version_as_a_query_parameter():
     assert update.kwargs["params"] == {"sync_version": "5"}
     assert update.kwargs["json_body"] == {"name": "n"}
     assert plain.args == ("DELETE", "/-/keys/gw-1") and plain.kwargs == {}
+
+
+def test_sweep_resends_immediately_when_key_narrows_in_flight(organization, workspace):
+    key = _confirmed(organization, workspace, "gw-notice-rollout")
+    _rows().filter(pk=key.pk).update(allowed_models=["gpt-4o", "claude-3"])
+    v_wide, _ = _versions(key.pk)
+
+    applied_models = []
+
+    def simulate_older_gateway_update(gateway_key_id, **kwargs):
+        # Older gateway ignores sync_version and applies the payload as received.
+        applied_models.append((kwargs["sync_version"], list(kwargs["models"])))
+        if kwargs["sync_version"] == v_wide:
+            # Concurrent narrowing commit lands while the wider notice is in flight.
+            _rows().filter(pk=key.pk).update(allowed_models=["gpt-4o"])
+        return {}
+
+    client = _client()
+    client.update_key.side_effect = simulate_older_gateway_update
+
+    summary = key_notices.sweep(client)
+
+    v_narrow, notified = _versions(key.pk)
+    assert v_narrow > v_wide
+    assert notified == v_narrow
+    assert summary["sent"] == 2
+    assert summary["acked"] == 2
+    assert applied_models == [
+        (v_wide, ["gpt-4o", "claude-3"]),
+        (v_narrow, ["gpt-4o"]),
+    ]
+
+
+def test_sweep_exhausting_version_resends_does_not_fail_or_abort(
+    organization, workspace
+):
+    key = _confirmed(organization, workspace, "gw-notice-churn")
+    _rows().filter(pk=key.pk).update(allowed_models=["m0"])
+    calls = 0
+
+    def churn_during_send(gateway_key_id, **kwargs):
+        nonlocal calls
+        calls += 1
+        _rows().filter(pk=key.pk).update(allowed_models=[f"m{calls}"])
+        return {}
+
+    client = _client()
+    client.update_key.side_effect = churn_during_send
+
+    summary = key_notices.sweep(client)
+
+    expected = key_notices.MAX_VERSION_RESENDS + 1
+    assert summary["sent"] == expected
+    assert summary["acked"] == expected
+    assert summary["failed"] == 0
+    assert summary["ended_early"] is False
