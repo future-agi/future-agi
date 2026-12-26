@@ -4679,6 +4679,24 @@ With Redis, the gateway serves the tools of MCP servers whose shared token or
 API key is kept in the credential vault. Without Redis, a removal holds on the
 gateway that got it.
 
+### A changed MCP tool is noticed at the first reading
+
+- The gateway reads the tools of an MCP server again after its **Tools cache TTL**, and at
+  once when the server announces a change. What it read was acted on one interval later:
+  for up to 10 minutes, with the usual 5, agents still got the old description and a
+  changed tool was not held for review. It is acted on right away now. A tool that was
+  changed back is free as early. The same holds for accounts that each person connects.
+- With an empty or 0 interval, which means 5 minutes, a change was acted on only after the
+  server was connected again.
+- A new interval counts from the moment it is saved. It was used only after the server was
+  connected again.
+
+Proof: `TestThePoolTakesOverEachReadingOfTheLists`, `TestASavedIntervalCountsAtOnce`,
+`TestANewIntervalAndEachReadingAreTold`.
+
+**Who notices:** organizations with MCP servers of their own, above all with tool review.
+**What to do:** nothing.
+
 ### MCP: tool approvals and tool call limits work on every virtual server
 
 - A virtual server that is created or changed in the console now gets an id, and

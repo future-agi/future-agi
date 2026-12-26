@@ -1087,6 +1087,33 @@ func TestTTLRefresh(t *testing.T) {
 	waitTools(t, events, 2, 2*time.Second)
 }
 
+// A new interval counts from then on, on the connection that is there, and whoever keeps
+// a copy of the lists hears of each reading.
+func TestANewIntervalAndEachReadingAreTold(t *testing.T) {
+	f := newFakeUpstream(t, "/mcp", nil)
+	c := connectFake(t, f, ClientConfig{ToolsCacheTTL: time.Hour})
+	read := make(chan struct{}, 64)
+	c.SetOnListsRead(func() { read <- struct{}{} })
+	time.Sleep(200 * time.Millisecond)
+	if len(read) != 0 {
+		t.Fatalf("%d readings before the interval was over", len(read))
+	}
+	for _, d := range []time.Duration{time.Minute, 50 * time.Millisecond} {
+		c.SetToolsCacheTTL(d)
+	}
+	for range 3 {
+		select {
+		case <-read:
+		case <-time.After(2 * time.Second):
+			t.Fatal("no reading at the new interval")
+		}
+	}
+	c.SetToolsCacheTTL(0)
+	if got := time.Duration(c.toolsCacheTTL.Load()); got != defaultToolsCacheTTL {
+		t.Errorf("an empty interval is %v, want %v", got, defaultToolsCacheTTL)
+	}
+}
+
 // TestPerCallAuthOverride: CallOptions.Auth replaces the server's configured
 // credential for that call only; the next call is sent with the configured
 // one again.

@@ -103,6 +103,10 @@ type Client struct {
 	refresh  chan struct{}                // a coalesced list refresh request
 
 	onToolsChanged atomic.Pointer[func(serverID string, tools []Tool)]
+	onListsRead    atomic.Pointer[func()]
+	// toolsCacheTTL is the config's, or what SetToolsCacheTTL gave since then.
+	toolsCacheTTL atomic.Int64
+	newTTL        chan struct{}
 
 	cfg ClientConfig
 	// fault is why the client does not serve as it should (Fault).
@@ -173,13 +177,15 @@ type CallSettings struct {
 // DefaultMaxResultBytes is mcp.max_result_bytes' default.
 const DefaultMaxResultBytes = 8 << 20
 
+const defaultToolsCacheTTL = 5 * time.Minute
+
 // NewClient creates a new MCP client for an upstream server.
 func NewClient(cfg ClientConfig) *Client {
 	if cfg.PingInterval <= 0 {
 		cfg.PingInterval = 30 * time.Second
 	}
 	if cfg.ToolsCacheTTL <= 0 {
-		cfg.ToolsCacheTTL = 5 * time.Minute
+		cfg.ToolsCacheTTL = defaultToolsCacheTTL
 	}
 	if cfg.BaseEnv == nil {
 		cfg.BaseEnv = DefaultStdioBaseEnv()
@@ -203,7 +209,9 @@ func NewClient(cfg ClientConfig) *Client {
 		reconnectBase: time.Second,
 		tokens:        wire.NewTokens(),
 		refresh:       make(chan struct{}, 1),
+		newTTL:        make(chan struct{}, 1),
 	}
+	c.toolsCacheTTL.Store(int64(cfg.ToolsCacheTTL))
 	c.SetCallSettings(cfg.Call)
 	parent := cfg.Lifetime
 	if parent == nil {
@@ -1241,18 +1249,43 @@ func (c *Client) requestRefresh() {
 // refreshLoop refreshes the lists every ToolsCacheTTL and on request (an
 // upstream list_changed), until t's monitors end.
 func (c *Client) refreshLoop(ctx context.Context, t Transport) {
-	ttl := time.NewTicker(c.cfg.ToolsCacheTTL)
+	ttl := time.NewTicker(time.Duration(c.toolsCacheTTL.Load()))
 	defer ttl.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-c.newTTL:
+			ttl.Reset(time.Duration(c.toolsCacheTTL.Load()))
+			continue
 		case <-ttl.C:
 		case <-c.refresh:
 		}
 		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		c.refreshLists(rctx, t)
 		cancel()
+		if fn := c.onListsRead.Load(); fn != nil {
+			(*fn)()
+		}
+	}
+}
+
+// SetOnListsRead sets a callback for each time that the lists were read again, whether
+// they changed or not. A pool takes them over then, and needs no clock of its own.
+func (c *Client) SetOnListsRead(fn func()) { c.onListsRead.Store(&fn) }
+
+// SetToolsCacheTTL makes d the time between two readings of the lists, from now on. 0 is
+// the default.
+func (c *Client) SetToolsCacheTTL(d time.Duration) {
+	if d <= 0 {
+		d = defaultToolsCacheTTL
+	}
+	if c.toolsCacheTTL.Swap(int64(d)) == int64(d) {
+		return
+	}
+	select {
+	case c.newTTL <- struct{}{}:
+	default: // the loop has not read the one before yet, and reads this one with it
 	}
 }
 
