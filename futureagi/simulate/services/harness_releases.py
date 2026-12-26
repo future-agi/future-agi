@@ -57,7 +57,12 @@ from simulate.models import (
 )
 from simulate.models.harness_release import PUBLISHED_VISIBILITIES
 from simulate.selectors.agent_environments import in_scope
-from simulate.services.connected_agent_config import is_http_url
+from simulate.services.connected_agent_config import (
+    PROCESS_NEEDS_CODE,
+    chat_transport_fields,
+    chat_transport_of,
+    is_chat_url,
+)
 from simulate.services.harness_credentials import ANY_WORKSPACE
 from simulate.services.harness_storage import put_private
 from simulate.services.harness_versioning.world_sqlite import (
@@ -1666,12 +1671,19 @@ def declared_agent_digest(config: Mapping[str, Any]) -> str:
 
 
 def http_chat_profile(config: Mapping[str, Any]) -> dict[str, Any]:
-    """Normalized sanitized profile matching ALK `fi.alk.harness.adaptation.profile.http_chat_profile`."""
+    """Normalized sanitized profile matching ALK `fi.alk.harness.adaptation.profile.http_chat_profile`.
+
+    A plain HTTP endpoint's profile is unchanged; any other transport is named in it."""
     url = str(config.get("url") or config.get("source_target_id") or "").strip()
-    if not url.startswith(("http://", "https://")):
+    transport = chat_transport_of(config)
+    if transport == "process":
+        raise _error("adaptation_profile_invalid", PROCESS_NEEDS_CODE)
+    if not is_chat_url(url, transport):
         raise _error(
             "adaptation_profile_invalid",
-            "http chat agent requires an http:// or https:// url",
+            "websocket chat agent requires a ws:// or wss:// url"
+            if transport == "websocket"
+            else "http chat agent requires an http:// or https:// url",
         )
     profile: dict[str, Any] = {
         "provider": "http",
@@ -1679,6 +1691,8 @@ def http_chat_profile(config: Mapping[str, Any]) -> dict[str, Any]:
         "url": url,
         "tools": [],
     }
+    if transport != "http":
+        profile["transport"] = transport
     model = str(config.get("model") or "").strip()
     if model:
         profile["model"] = model
@@ -2176,11 +2190,12 @@ def adaptation_of(job: HostedHarnessJob) -> dict[str, Any] | None:
 
 
 def chat_endpoint_config(agent_version: AgentVersion) -> dict[str, Any] | None:
-    """The config a run reaches a version's HTTP chat endpoint with: the URL and model its
-    runtime pins, each falling back to the agent's, and the agent's prompt. A version that
-    pins an HTTP chat connector is a chat endpoint whatever its agent now says; one that
-    pins none is when its agent is an "others" text agent. None for any other version. The
-    URL is returned as found, unchecked."""
+    """The config a run reaches a version's chat endpoint with: the URL and model its
+    runtime pins, each falling back to the agent's, the agent's prompt, and how it is talked
+    to (`transport` and its mapping, when the runtime pins one). A version that pins an HTTP
+    chat connector is a chat endpoint whatever its agent now says; one that pins none is when
+    its agent is an "others" text agent. None for any other version. The URL is returned as
+    found, unchecked."""
     definition = agent_version.agent_definition
     runtime = (
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
@@ -2208,6 +2223,7 @@ def chat_endpoint_config(agent_version: AgentVersion) -> dict[str, Any] | None:
     prompt_text = str(definition.description or "").strip()
     if prompt_text:
         config["target_system_prompt"] = prompt_text
+    config.update(chat_transport_fields(pinned))
     return config
 
 
@@ -2229,10 +2245,15 @@ def connected_agent_connection(
     agent_type = str(definition.agent_type or "").strip().lower()
     config = chat_endpoint_config(agent_version)
     if config is not None:
-        if not is_http_url(config["url"]):
+        transport = chat_transport_of(config)
+        if transport == "process":
+            raise _error("adaptation_agent_unsupported", PROCESS_NEEDS_CODE, 409)
+        if not is_chat_url(config["url"], transport):
             raise _error(
                 "adaptation_agent_unsupported",
-                "the chat endpoint agent needs an http:// or https:// endpoint URL; reconnect it on the Agents page",
+                "the WebSocket chat agent needs a ws:// or wss:// endpoint URL; reconnect it on the Agents page"
+                if transport == "websocket"
+                else "the chat endpoint agent needs an http:// or https:// endpoint URL; reconnect it on the Agents page",
                 409,
             )
         secret_values: dict[str, str] = {}

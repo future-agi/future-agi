@@ -1,6 +1,7 @@
 from typing import Any
 
 from django.core.exceptions import ObjectDoesNotExist
+from django.core.validators import URLValidator
 from rest_framework import serializers
 
 from simulate.constants.agent_filters import (
@@ -25,7 +26,12 @@ from simulate.serializers.requests.production_project import (
     ProductionProjectFieldsMixin,
 )
 from simulate.services.connected_agent_config import (
+    PROCESS_NEEDS_CODE,
+    ChatTransportError,
     ConnectionFieldError,
+    chat_transport_config,
+    chat_transport_of,
+    is_websocket_url,
     validate_connection,
 )
 from simulate.services.livekit_url_policy import (
@@ -213,6 +219,24 @@ def _validate_credential_input(value: Any) -> Any:
     return value
 
 
+class ChatEndpointUrlField(serializers.URLField):
+    """A URL field that also takes ws:// and wss:// (a WebSocket chat agent's URL); every
+    scheme it took before still passes."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.validators = [
+            validator
+            for validator in self.validators
+            if not isinstance(validator, URLValidator)
+        ] + [
+            URLValidator(
+                schemes=[*URLValidator.schemes, "ws", "wss"],
+                message=self.error_messages["invalid"],
+            )
+        ]
+
+
 class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
     """
     Request serializer for POST /agent-definitions/create/.
@@ -287,11 +311,30 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
         required=False, allow_blank=True, allow_null=True, default=None
     )
     model_details = serializers.JSONField(required=False, allow_null=True, default=None)
-    websocket_url = serializers.URLField(
+    # An http(s) URL, or a ws(s) URL for a chat agent connected with transport websocket.
+    websocket_url = ChatEndpointUrlField(
         required=False, allow_blank=True, allow_null=True, default=None
     )
     websocket_headers = serializers.JSONField(
         required=False, allow_null=True, default=None
+    )
+    chat_transport = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "How a chat endpoint is talked to: transport (http, sse, websocket or "
+            "process) and its mapping: request_template, response_path, sse or frames "
+            "(completion and text rules), session_path. Omit for plain HTTP."
+        ),
+    )
+    check_connection = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Chat endpoints only: run the two-turn connection check against the "
+            "endpoint and return its result as connection_check, without saving."
+        ),
     )
     replay_session_id = serializers.UUIDField(
         required=False, allow_null=True, default=None
@@ -401,11 +444,30 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
     def validate_livekit_url(self, value):
         return validate_livekit_url_value(value)
 
+    def validate_chat_transport(self, value):
+        try:
+            return chat_transport_config(value)
+        except ChatTransportError as exc:
+            raise serializers.ValidationError({exc.field: str(exc)}) from exc
+
     # -- Cross-field validation --
 
     def validate(self, attrs):
         """Object-level validations that depend on multiple fields."""
         attrs = super().validate(attrs)
+        transport = chat_transport_of(attrs.get("chat_transport") or {})
+        if transport == "process":
+            raise serializers.ValidationError({"chat_transport": PROCESS_NEEDS_CODE})
+        if is_websocket_url(attrs.get("websocket_url")) != (
+            transport == "websocket"
+        ) and (attrs.get("websocket_url") or transport == "websocket"):
+            raise serializers.ValidationError(
+                {
+                    "websocket_url": "Use a ws:// or wss:// URL for a WebSocket agent"
+                    if transport == "websocket"
+                    else "Enter a valid URL."
+                }
+            )
         agent_type = attrs.get("agent_type")
         contact_number = attrs.get("contact_number")
         inbound = attrs.get("inbound", True)

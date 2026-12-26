@@ -1125,6 +1125,14 @@ CODE_NODE_TEST_RUN_USER_THROTTLE_RATE = os.getenv(
 CODE_NODE_TEST_RUN_ORG_CONCURRENCY = max(
     1, int(os.getenv("CODE_NODE_TEST_RUN_ORG_CONCURRENCY", "3") or "3")
 )
+# "Check connection" on a chat endpoint (Agents > Connect): request budgets
+# (DRF-style rates). Each check holds a web worker for up to two turns.
+CHAT_ENDPOINT_CHECK_ORG_THROTTLE_RATE = os.getenv(
+    "CHAT_ENDPOINT_CHECK_ORG_THROTTLE_RATE", "30/min"
+)
+CHAT_ENDPOINT_CHECK_USER_THROTTLE_RATE = os.getenv(
+    "CHAT_ENDPOINT_CHECK_USER_THROTTLE_RATE", "10/min"
+)
 
 # How Jev evaluators reach TypeSafe, always on the org's own key. "gateway"
 # (default) sends them to the AgentCC gateway's /v1/systemone on
