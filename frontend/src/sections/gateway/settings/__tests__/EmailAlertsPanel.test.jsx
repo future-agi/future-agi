@@ -34,6 +34,9 @@ vi.mock("../EmailAlertDialog", () => ({
     ) : null;
   },
 }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 15 }),
+}));
 vi.mock("../hooks/useEmailAlerts", () => ({
   useEmailAlerts: () => ({ data: state.alerts, isLoading: state.isLoading }),
   useUpdateEmailAlert: () => ({ mutate: state.update }),

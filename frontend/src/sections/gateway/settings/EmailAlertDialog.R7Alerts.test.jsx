@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import EmailAlertDialog from "./EmailAlertDialog";
+import { GatewayContext } from "../context/GatewayContext";
 import EmailAlertsCard from "./EmailAlertsCard";
 
 // The alerts are listed on the gateway grid; its stand-in draws each alert
@@ -45,6 +46,16 @@ async function fillRequired(user) {
   await user.type(screen.getByLabelText(/API key/i), "sg.test");
   await user.type(screen.getByLabelText(/From email/), "alerts@example.com");
 }
+
+const mockOrganization = vi.hoisted(() => ({ orgLevel: 8 }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => mockOrganization,
+}));
+const mockGateway = vi.hoisted(() => ({ config: undefined }));
+vi.mock("../providers/hooks/useGatewayConfig", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useGatewayConfig: () => ({ data: mockGateway.config }),
+}));
 
 describe("EmailAlertDialog (R7 alerts)", () => {
   beforeEach(() => {
@@ -263,5 +274,68 @@ describe("EmailAlertsCard (R7 alerts)", () => {
     expect(budget.getByText(/Never sent/)).toBeInTheDocument();
     expect(budget.getByText(/Last delivery failed/)).toBeInTheDocument();
     expect(budget.getByText(/HTTP 401/)).toBeInTheDocument();
+  });
+
+  const alert = {
+    id: "a1",
+    name: "Errors",
+    recipients: ["ops@example.com"],
+    events: ["error.occurred"],
+    provider: "smtp",
+    is_active: true,
+    cooldown_minutes: 5,
+  };
+
+  it("leaves a Viewer nothing to press, and says why", () => {
+    mockAlerts.data = [alert];
+    mockOrganization.orgLevel = 1;
+    render(<EmailAlertsCard />);
+    for (const name of [
+      "Add alert",
+      "Send a test email for Errors",
+      "Edit Errors",
+      "Delete Errors",
+    ]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    expect(
+      screen.getByRole("checkbox", { name: "Errors active" }),
+    ).toBeDisabled();
+    expect(
+      screen.getAllByLabelText("Owner, Admin or Member only").length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("lets a Member change alerts, as the server does", () => {
+    mockAlerts.data = [alert];
+    mockOrganization.orgLevel = 3;
+    render(<EmailAlertsCard />);
+    expect(screen.getByRole("button", { name: "Add alert" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Send a test email for Errors" }),
+    ).toBeEnabled();
+  });
+
+  it("says that no email comes while request logging is off", () => {
+    mockAlerts.data = [alert];
+    mockOrganization.orgLevel = 8;
+    mockGateway.config = { gateway_log_storage_mode: "off" };
+    const card = (
+      <GatewayContext.Provider value={{ gatewayId: "gw-1" }}>
+        <EmailAlertsCard />
+      </GatewayContext.Provider>
+    );
+    const { unmount } = render(card);
+    expect(
+      screen.getByTestId("gateway-email-alerts-log-storage-off"),
+    ).toHaveTextContent(
+      "Request logging is off, so requests, errors, guardrails and budgets send no emails. Send test still works. Check Gateway settings.",
+    );
+    unmount();
+    mockGateway.config = { gateway_log_storage_mode: "raw_050" };
+    render(card);
+    expect(
+      screen.queryByTestId("gateway-email-alerts-log-storage-off"),
+    ).toBeNull();
   });
 });

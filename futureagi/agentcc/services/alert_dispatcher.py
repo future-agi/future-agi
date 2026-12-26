@@ -258,39 +258,47 @@ def _record(alert_ids, events):
     return changed
 
 
-def record_request_events(org, events):
-    """Record request-level events for the org's alerts and start a send.
+def record_request_events(org, events_by_alert):
+    """Record the request-level events of each alert and start a send.
 
-    Called by ingestion after its rows are committed. Best effort: a failure is
-    logged, never raised. The send runs on Temporal; when the start fails, the
-    every-minute evaluator sends the pending events instead.
+    ``events_by_alert``: alert id -> its events (_record's), those of REQUEST_EVENTS that
+    its filters let through. Called by ingestion after its rows are committed. Best effort: a failure
+    is logged, never raised. The send runs on Temporal. The events of an alert in its
+    cooldown wait for the every-minute evaluator, and so do all of them when the start
+    fails.
     """
-    events = [e for e in events if e.get("event") in REQUEST_EVENTS]
-    if not events:
+    changed = []
+    for alert_id, events in events_by_alert.items():
+        try:
+            changed += _record([alert_id], events)
+        except Exception:
+            logger.exception(
+                "email_alert_record_failed", org_id=str(org.id), alert_id=str(alert_id)
+            )
+    if not changed:
         return 0
-    wanted = {e["event"] for e in events}
-    try:
-        alert_ids = [
-            alert_id
-            for alert_id, subscribed in AgentccEmailAlert.no_workspace_objects.filter(
-                organization=org, is_active=True
-            ).values_list("id", "events")
-            if wanted & set(subscribed or [])
-        ]
-        if not alert_ids:
-            return 0
-        changed = _record(alert_ids, events)
-    except Exception:
-        logger.exception("email_alert_record_failed", org_id=str(org.id))
-        return 0
-    if changed:
+    now = timezone.now()
+    due = [
+        alert.id
+        for alert in AgentccEmailAlert.no_workspace_objects.filter(id__in=changed).only(
+            "id", "cooldown_minutes", "last_triggered_at"
+        )
+        if not _cooling(alert, now)
+    ]
+    if due:
         org_id = str(org.id)
-        transaction.on_commit(lambda: start_dispatch(org_id))
+        transaction.on_commit(lambda: start_dispatch(org_id, due))
     return len(changed)
 
 
-def start_dispatch(org_id):
-    """Start the org's send on Temporal; on failure the next tick sends."""
+def start_dispatch(org_id, alert_ids=()):
+    """Start the org's send on Temporal. On failure the next tick sends, and
+    ``alert_ids`` show until then why no email went out."""
+    from agentcc.services.email_sender import (
+        dispatch_error_message,
+        record_delivery_error,
+    )
+
     try:
         from tfc.temporal.drop_in import runner
 
@@ -302,8 +310,12 @@ def start_dispatch(org_id):
         )
     except Exception as exc:  # noqa: BLE001 - boundary exception handling
         logger.warning(
-            "email_alert_dispatch_start_failed", org_id=str(org_id), error=str(exc)
+            "email_alert_dispatch_start_failed",
+            org_id=str(org_id),
+            error_type=type(exc).__name__,
         )
+        for alert_id in alert_ids:
+            record_delivery_error(alert_id, dispatch_error_message(exc))
 
 
 # --- sending --------------------------------------------------------------------

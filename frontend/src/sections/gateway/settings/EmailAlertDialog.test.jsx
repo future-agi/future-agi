@@ -214,6 +214,17 @@ describe("EmailAlertDialog", () => {
     },
   );
 
+  it("says at the end of the form which recipient keeps Create off", async () => {
+    const user = userEvent.setup();
+    render(<EmailAlertDialog open onClose={vi.fn()} />);
+    await user.type(screen.getByLabelText(/Recipients/), "ops@{Enter}");
+    await user.tab();
+    expect(
+      await screen.findByText("Recipients: Not a valid email: ops@"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+  });
+
   it("keeps Create off until the required fields are valid, with the reason next to each", async () => {
     const user = userEvent.setup();
     render(<EmailAlertDialog open onClose={vi.fn()} />);

@@ -5,6 +5,7 @@ import ssl
 from datetime import UTC, datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email.utils import formatdate, make_msgid, parseaddr
 
 import requests
 
@@ -103,62 +104,15 @@ def alert_email_worker_available():
     return available
 
 
-def send_alert_email(
-    alert, event_type, context=None, recipient_override=None, check_cooldown=True
-):
-    """Send an alert email using the configured provider.
-
-    Args:
-        alert: AgentccEmailAlert instance.
-        event_type: The event type string that triggered this alert.
-        context: Optional dict with event-specific details.
-        recipient_override: Optional single email address for test sends.
-        check_cooldown: False when the caller has already started the cooldown.
-
-    Returns:
-        dict with success status and any error message.
-    """
-    recipients = [recipient_override] if recipient_override else alert.recipients
-    if not recipients:
-        return {"success": False, "error": "No recipients configured."}
-
-    # Decrypt provider config
-    config = {}
-    if alert.encrypted_config:
-        try:
-            config = CredentialManager.decrypt(bytes(alert.encrypted_config))
-        except Exception:
-            return {"success": False, "error": "Invalid provider configuration."}
-
-    # Check cooldown
-    if check_cooldown and not recipient_override and alert.last_triggered_at:
-        elapsed = (datetime.now(UTC) - alert.last_triggered_at).total_seconds()
-        if elapsed < alert.cooldown_minutes * 60:
-            return {"success": False, "error": "Alert is in cooldown period."}
-
+def send_alert_email(alert, event_type, context=None):
+    """Send one event as an email of its own (send_alert_email_activity)."""
     subject = f"[Agentcc] Alert: {event_type.replace('.', ' ').title()}"
     body = _render_email_body(alert.name, event_type, context or {})
-
-    try:
-        if alert.provider == "sendgrid":
-            result = _send_via_sendgrid(config, recipients, subject, body)
-        elif alert.provider == "resend":
-            result = _send_via_resend(config, recipients, subject, body)
-        elif alert.provider == "smtp":
-            result = _send_via_smtp(config, recipients, subject, body)
-        else:
-            return {"success": False, "error": f"Unknown provider: {alert.provider}"}
-
-        # Update last_triggered_at on success (skip for test sends)
-        if result.get("success") and not recipient_override:
-            alert.last_triggered_at = datetime.now(UTC)
-            alert.save(update_fields=["last_triggered_at"])
-
-        return result
-
-    except Exception as e:  # noqa: BLE001 - alert delivery is best-effort
-        logger.warning("Failed to send alert email (%s)", type(e).__name__)
-        return {"success": False, "error": EMAIL_DELIVERY_ERROR}
+    result = deliver_email(alert, alert.recipients, subject, body)
+    if result.get("success"):
+        alert.last_triggered_at = datetime.now(UTC)
+        alert.save(update_fields=["last_triggered_at"])
+    return result
 
 
 def _render_email_body(alert_name, event_type, context):
@@ -289,6 +243,9 @@ def _send_via_smtp(config, recipients, subject, body):
     msg["Subject"] = subject
     msg["From"] = from_email
     msg["To"] = ", ".join(recipients)
+    msg["Date"] = formatdate(usegmt=True)
+    domain = parseaddr(from_email)[1].rpartition("@")[2]
+    msg["Message-ID"] = make_msgid(domain=domain or None)
     msg.attach(MIMEText(body, "html"))
 
     server = None
@@ -304,7 +261,7 @@ def _send_via_smtp(config, recipients, subject, body):
     except OSError as exc:
         # smtplib.SMTPException and ssl.SSLError subclass OSError.
         logger.warning("Failed to send alert email via SMTP (%s)", type(exc).__name__)
-        return {"success": False, "error": EMAIL_DELIVERY_ERROR}
+        return {"success": False, "error": _failure_reason("smtp", exc)}
     finally:
         if server:
             try:
@@ -317,10 +274,10 @@ def _send_via_smtp(config, recipients, subject, body):
 def send_alert_email_activity(alert_id, event_type, context):
     """Send one alert email off the request path.
 
-    Log ingestion started the alert's cooldown when it fired, so this sends
-    without checking it again, and a provider that fails is not retried until
-    the cooldown ends. A failed send is kept on the alert as its last delivery
-    error; a sent one clears it.
+    Nothing starts it any more (alert_dispatcher sends the events of the log): it
+    sends what a version before that had queued when the server was updated. Its
+    cooldown had started then. A failed send is kept on the alert as its last
+    delivery error; a sent one clears it.
     """
     from agentcc.models import AgentccEmailAlert
 
@@ -329,7 +286,7 @@ def send_alert_email_activity(alert_id, event_type, context):
     ).first()
     if alert is None:
         return
-    result = send_alert_email(alert, event_type, context, check_cooldown=False)
+    result = send_alert_email(alert, event_type, context)
     if result.get("success"):
         clear_delivery_error(alert.id)
         return
@@ -386,14 +343,18 @@ _PUBLIC_ERRORS = frozenset(
         PROVIDER_REFUSED,
         PROVIDER_UNREACHABLE,
         SEND_FAILED,
+        SMTP_PRIVATE_HOST_ERROR,
     }
 )
 
 
 def public_error(error):
     """What a user may be shown, and last_error may hold, for a failed send:
-    this module's fixed message for it, else SEND_FAILED. Never the provider's
-    or the server's own text (an older last_error may still hold one)."""
+    this module's fixed message for it, a provider's HTTP status, else SEND_FAILED.
+    Never the provider's or the server's own text (an older last_error may still hold
+    one)."""
+    if _PROVIDER_HTTP_ERROR.match(str(error or "")):
+        return safe_delivery_error(error)
     return error if error in _PUBLIC_ERRORS else SEND_FAILED
 
 
@@ -436,6 +397,22 @@ def send_alert_digest(alert, pending):
     return deliver_email(alert, alert.recipients, subject, body)
 
 
+def send_test_email(alert, recipient=None):
+    """Send a test email through the alert's stored provider now, to its recipients or
+    to ``recipient``. The cooldown neither stops it nor starts with it: the first real
+    event after a test is sent."""
+    return deliver_email(
+        alert,
+        [recipient] if recipient else alert.recipients,
+        f"[Agentcc] Alert: {event_label('test.email')}",
+        _render_email_body(
+            alert.name,
+            "test.email",
+            {"message": "This is a test email from Agentcc Gateway."},
+        ),
+    )
+
+
 def event_label(event_type):
     from agentcc.models.email_alert import AgentccEmailAlert
 
@@ -476,11 +453,8 @@ def deliver_email(alert, recipients, subject, body):
                 "detail": f"Unknown provider: {alert.provider}",
             }
     except Exception as e:
-        logger.warning(
-            "alert_email_provider_failed",
-            extra={"alert_id": str(alert.id), "provider": alert.provider},
-            exc_info=True,
-        )
+        # The class only: the text, which can quote a password, is for the caller.
+        logger.warning("Failed to send alert email (%s)", type(e).__name__)
         return {
             "success": False,
             "error": _failure_reason(alert.provider, e),

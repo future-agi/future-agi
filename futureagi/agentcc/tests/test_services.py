@@ -1352,10 +1352,14 @@ class TestLogIngestion:
             ("budget.exceeded", "budget-refused")
         ]
 
-    @patch("agentcc.services.email_sender.send_alert_email_activity.apply_async")
+    @patch("tfc.temporal.drop_in.runner.start_activity")
     @patch("agentcc.services.webhook_delivery.deliver_webhook_events")
-    def test_email_alert_starts_once_per_cooldown_off_the_request(
-        self, mock_deliver_webhook_events, mock_start, organization
+    def test_email_alert_events_are_recorded_and_sent_off_the_request(
+        self,
+        mock_deliver_webhook_events,
+        mock_start,
+        organization,
+        django_capture_on_commit_callbacks,
     ):
         AgentccAPIKey.objects.create(
             gateway_key_id="test-key-for-email-alert",
@@ -1377,42 +1381,55 @@ class TestLogIngestion:
         }
         failed = {**entry, "status_code": 500, "error_message": "upstream failed"}
 
-        ingest_request_logs([{**entry, "request_id": "email-ok", "status_code": 200}])
+        def ingest(*logs):
+            with django_capture_on_commit_callbacks(execute=True):
+                ingest_request_logs(list(logs))
+            alert.refresh_from_db()
+            return (alert.dispatch_state.get("pending") or {}).get("error.occurred")
+
+        assert ingest({**entry, "request_id": "email-ok", "status_code": 200}) is None
         assert mock_start.call_count == 0
 
-        # One send for the batch, naming the first failed request, started in
-        # the background; ingestion does not wait on the mail provider.
-        ingest_request_logs(
-            [
-                {**failed, "request_id": "email-failed-1"},
-                {**failed, "request_id": "email-failed-2"},
-            ]
+        # One send for the batch, started in the background; ingestion does not wait
+        # on the mail provider. It counts both and names the last one.
+        waiting = ingest(
+            {**failed, "request_id": "email-failed-1"},
+            {**failed, "request_id": "email-failed-2"},
         )
+        assert waiting["count"] == 2
+        assert waiting["context"]["request_id"] == "email-failed-2"
         assert mock_start.call_count == 1
-        alert_id, event_type, context = mock_start.call_args.kwargs["args"]
-        assert (alert_id, event_type) == (str(alert.id), "error.occurred")
-        assert context["request_id"] == "email-failed-1"
-        assert mock_start.call_args.kwargs["dispatch_timeout_seconds"] == 5
-        alert.refresh_from_db()
-        assert alert.last_triggered_at is not None
+        assert mock_start.call_args.args == ("dispatch_agentcc_email_alerts_activity",)
+        assert mock_start.call_args.kwargs["args"] == (str(organization.id),)
+        assert mock_start.call_args.kwargs["dispatch_timeout_seconds"] == 2
 
-        # The cooldown started when the alert fired, whatever the send does.
-        ingest_request_logs([{**failed, "request_id": "email-failed-3"}])
+        # In the cooldown the events wait, and nothing is started for them.
+        AgentccEmailAlert.no_workspace_objects.filter(id=alert.id).update(
+            last_triggered_at=timezone.now()
+        )
+        assert ingest({**failed, "request_id": "email-failed-3"})["count"] == 3
         assert mock_start.call_count == 1
 
         AgentccEmailAlert.no_workspace_objects.filter(id=alert.id).update(
             last_triggered_at=timezone.now() - timedelta(minutes=6)
         )
-        ingest_request_logs([{**failed, "request_id": "email-failed-4"}])
+        assert ingest({**failed, "request_id": "email-failed-4"})["count"] == 4
         assert mock_start.call_count == 2
 
-    @patch("agentcc.services.email_sender.send_alert_email_activity.apply_async")
+    @patch(
+        "tfc.temporal.drop_in.runner.start_activity",
+        side_effect=RuntimeError("no Temporal"),
+    )
     @patch("agentcc.services.webhook_delivery.deliver_webhook_events")
-    def test_email_alert_keeps_its_cooldown_when_the_send_cannot_start(
-        self, mock_deliver_webhook_events, mock_start, organization
+    def test_email_alert_keeps_its_event_when_the_send_cannot_start(
+        self,
+        mock_deliver_webhook_events,
+        mock_start,
+        organization,
+        django_capture_on_commit_callbacks,
     ):
-        """TH-15427: with no Temporal the dispatch raises, and the alert must
-        not lose its cooldown to a send that never started."""
+        """With no Temporal the start raises: the alert keeps the event and says why
+        nothing was sent, and its cooldown does not start."""
         AgentccAPIKey.objects.create(
             gateway_key_id="test-key-for-email-dispatch",
             name="email-dispatch-key",
@@ -1428,32 +1445,24 @@ class TestLogIngestion:
             cooldown_minutes=5,
             last_triggered_at=previous,
         )
-        failed = {
-            "model": "gpt-5.5",
-            "auth_key_id": "test-key-for-email-dispatch",
-            "metadata": {"org_id": str(organization.id)},
-            "status_code": 500,
-            "error_message": "upstream failed",
-        }
-
-        mock_start.side_effect = RuntimeError("temporal unavailable")
-        ingest_request_logs([{**failed, "request_id": "dispatch-down"}])
+        with django_capture_on_commit_callbacks(execute=True):
+            ingest_request_logs(
+                [
+                    {
+                        "model": "gpt-5.5",
+                        "auth_key_id": "test-key-for-email-dispatch",
+                        "metadata": {"org_id": str(organization.id)},
+                        "request_id": "email-dispatch-1",
+                        "status_code": 500,
+                        "error_message": "upstream failed",
+                    }
+                ]
+            )
         assert mock_start.call_count == 1
         alert.refresh_from_db()
         assert alert.last_triggered_at == previous
-
-        # The next event, still inside what would have been the cooldown,
-        # sends once dispatch works again.
-        mock_start.side_effect = None
-        ingest_request_logs([{**failed, "request_id": "dispatch-up"}])
-        assert mock_start.call_count == 2
-        assert mock_start.call_args.kwargs["args"][2]["request_id"] == "dispatch-up"
-        alert.refresh_from_db()
-        assert alert.last_triggered_at > previous
-
-        # A successful send starts the cooldown as before.
-        ingest_request_logs([{**failed, "request_id": "dispatch-cooling"}])
-        assert mock_start.call_count == 2
+        assert alert.dispatch_state["pending"]["error.occurred"]["count"] == 1
+        assert "could not be queued (RuntimeError)" in alert.last_error
 
     @patch(
         "agentcc.services.email_sender._send_via_sendgrid",

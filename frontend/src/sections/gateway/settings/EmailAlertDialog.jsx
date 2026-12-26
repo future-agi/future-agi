@@ -724,6 +724,17 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       </DialogContent>
 
       <DialogActions sx={{ px: 3, py: 2 }}>
+        {/* The form is long: the field that keeps the button off can be out of
+            sight. */}
+        {formState.errors.recipients && (
+          <Typography
+            typography="s3"
+            color="error.main"
+            sx={{ mr: "auto", minWidth: 0, overflowWrap: "anywhere" }}
+          >
+            {`Recipients: ${formState.errors.recipients.message}`}
+          </Typography>
+        )}
         {isEdit && (
           <LoadingButton
             variant="outlined"

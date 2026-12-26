@@ -11,7 +11,7 @@ from structlog.testing import capture_logs
 
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.serializers.email_alert import SMTP_PASSWORD_REQUIRED
-from agentcc.services.email_sender import EMAIL_DELIVERY_ERROR
+from agentcc.services.email_sender import SEND_FAILED, SMTP_CONNECT_FAILED
 from agentcc.services.url_safety import SMTP_PRIVATE_HOST_ERROR
 from agentcc.views.email_alert import TEST_EMAIL_DELIVERY_ERROR
 from integrations.services.credentials import CredentialManager
@@ -303,27 +303,30 @@ def test_test_action_refuses_unsafe_saved_smtp_target_before_connecting(
 
 
 @pytest.mark.parametrize(
-    ("exc", "expected_class", "secret_text"),
+    ("exc", "expected_class", "secret_text", "reason"),
     [
         (
             OSError("secret-banner-10.20.30.40-refused"),
             "OSError",
             "secret-banner-10.20.30.40-refused",
+            SMTP_CONNECT_FAILED,
         ),
         (
             smtplib.SMTPConnectError(421, b"internal-relay-secret-detail"),
             "SMTPConnectError",
             "internal-relay-secret-detail",
+            SMTP_CONNECT_FAILED,
         ),
         (
             RuntimeError("secret-sender-runtime-detail"),
             "RuntimeError",
             "secret-sender-runtime-detail",
+            SEND_FAILED,
         ),
     ],
 )
 def test_smtp_connection_failure_returns_fixed_message_and_logs_class_only(
-    auth_client, organization, caplog, exc, expected_class, secret_text
+    auth_client, organization, caplog, exc, expected_class, secret_text, reason
 ):
     alert = _create_saved_alert(
         organization,
@@ -349,7 +352,7 @@ def test_smtp_connection_failure_returns_fixed_message_and_logs_class_only(
 
     body = json.dumps(response.json())
     assert response.status_code == 400
-    assert EMAIL_DELIVERY_ERROR in body
+    assert reason in body
     assert secret_text not in body
     assert expected_class in caplog.text
     assert secret_text not in caplog.text
@@ -375,7 +378,7 @@ def test_test_action_exception_returns_fixed_message_and_logs_class_only(
     with (
         capture_logs() as struct_logs,
         patch(
-            "agentcc.views.email_alert.send_alert_email",
+            "agentcc.views.email_alert.send_test_email",
             side_effect=RuntimeError(secret_text),
         ),
     ):
