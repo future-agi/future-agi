@@ -95,7 +95,16 @@ def parse_value(label: Any, value: Any) -> Any:
 
 def answers_of(label: Any, rows: Iterable[Sequence[Any]]) -> list[Answer]:
     answers = []
-    for value, at, trace_id, span_id, source_type, session_id, annotator, source in rows:
+    for (
+        value,
+        at,
+        trace_id,
+        span_id,
+        source_type,
+        session_id,
+        annotator,
+        source,
+    ) in rows:
         parsed = parse_value(label, value)
         if parsed is None:
             continue

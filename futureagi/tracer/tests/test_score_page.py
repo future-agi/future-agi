@@ -1,3 +1,4 @@
+# ruff: noqa: F811 -- the fixtures of test_score_analytics
 """The Annotation scores page: every score at once, and one in full.
 
 ``test_score_analytics`` pins the distribution, trend and two-score agreement.
@@ -44,11 +45,11 @@ BEFORE = DAY - timedelta(days=7)
 NO_ITEMS = {"traces": 0, "spans": 0, "sessions": 0}
 
 
-def _overview(client, project, **params):  # noqa: F811
+def _overview(client, project, **params):
     return client.get(OVERVIEW, {"project_id": str(project.id), **WEEK, **params})
 
 
-def _one(client, project, label, **params):  # noqa: F811
+def _one(client, project, label, **params):
     return _result(_get(client, project, label_id=str(label.id), **WEEK, **params))
 
 
@@ -62,7 +63,7 @@ def _options(*names):
     }
 
 
-def _session_score(label, value, *, project, at=DAY, annotator=None):  # noqa: F811
+def _session_score(label, value, *, project, at=DAY, annotator=None):
     score = Score.no_workspace_objects.create(
         source_type="trace_session",
         trace_session_id=uuid.uuid4(),
@@ -78,7 +79,7 @@ def _session_score(label, value, *, project, at=DAY, annotator=None):  # noqa: F
 
 
 @pytest.fixture
-def text_label(organization, workspace, project):  # noqa: F811
+def text_label(organization, workspace, project):
     return _label(
         organization, workspace, project, "why", AnnotationTypeChoices.TEXT.value
     )
@@ -101,7 +102,7 @@ def make_reviewer(organization):
 @pytest.fixture(autouse=True)
 def no_titles(monkeypatch):
     """Titles come from ClickHouse; the tests that want them set their own."""
-    monkeypatch.setattr(score_details, "add_titles", lambda project, refs: None)
+    monkeypatch.setattr(score_details, "add_titles", lambda *_: None)
 
 
 # ── the overview ────────────────────────────────────────────────────────────
@@ -111,10 +112,10 @@ class TestOverview:
     def test_one_row_per_score_with_the_number_read_first(
         self,
         auth_client,
-        project,  # noqa: F811
-        thumbs_label,  # noqa: F811
-        star_label,  # noqa: F811
-        category_label,  # noqa: F811
+        project,
+        thumbs_label,
+        star_label,
+        category_label,
         text_label,
         user,
     ):
@@ -159,7 +160,7 @@ class TestOverview:
         assert result["last_at"] is None
 
     def test_a_score_without_an_answer_in_the_range_is_named(
-        self, auth_client, project, thumbs_label, star_label  # noqa: F811
+        self, auth_client, project, thumbs_label, star_label
     ):
         _score(thumbs_label, {"value": "up"}, project=project, created_at=DAY)
         _score(
@@ -175,7 +176,7 @@ class TestOverview:
         assert result["last_at"] is None
 
     def test_a_project_whose_scores_lie_outside_the_range(
-        self, auth_client, project, thumbs_label  # noqa: F811
+        self, auth_client, project, thumbs_label
     ):
         long_ago = DAY - timedelta(days=90)
         _score(
@@ -189,14 +190,12 @@ class TestOverview:
         assert result["n"] == 0
         assert datetime.fromisoformat(result["last_at"]) == long_ago
 
-    def test_a_project_without_scores(self, auth_client, project):  # noqa: F811
+    def test_a_project_without_scores(self, auth_client, project):
         result = _result(_overview(auth_client, project))
         assert (result["n"], result["scores"], result["unscored"]) == (0, [], [])
         assert result["last_at"] is None
 
-    def test_who_gave_it(
-        self, auth_client, project, thumbs_label, make_reviewer  # noqa: F811
-    ):
+    def test_who_gave_it(self, auth_client, project, thumbs_label, make_reviewer):
         asha, ben = make_reviewer("Asha"), make_reviewer("Ben")
         for person in (asha, asha, ben):
             _score(
@@ -233,7 +232,7 @@ class TestOverview:
         assert datetime.fromisoformat(row["last_at"]) == DAY + timedelta(hours=3)
 
     def test_change_against_the_period_before(
-        self, auth_client, project, thumbs_label, star_label, numeric_label  # noqa: F811
+        self, auth_client, project, thumbs_label, star_label, numeric_label
     ):
         for index in range(60):
             _score(
@@ -279,7 +278,7 @@ class TestOverview:
         assert rows["stars"]["change"] == {"delta": 1.0, "clear": False, "better": None}
 
     def test_one_read_whatever_the_number_of_scores(
-        self, project, organization, workspace  # noqa: F811
+        self, project, organization, workspace
     ):
         def queries(number_of_labels):
             for index in range(number_of_labels):
@@ -307,7 +306,7 @@ class TestOverview:
         assert queries(27) == (30, 3)
 
     def test_more_scores_than_are_read_says_from_when_it_counts(
-        self, auth_client, project, thumbs_label, monkeypatch  # noqa: F811
+        self, auth_client, project, thumbs_label, monkeypatch
     ):
         monkeypatch.setattr(score_overview, "OVERVIEW_MAX_ROWS", 3)
         for hour in range(5):
@@ -328,7 +327,7 @@ class TestOverview:
         assert result["scores"][0]["change"] is None
 
     def test_older_scores_than_are_counted_are_not_read(
-        self, auth_client, project, thumbs_label, monkeypatch  # noqa: F811
+        self, auth_client, project, thumbs_label, monkeypatch
     ):
         monkeypatch.setattr(score_overview, "OVERVIEW_MAX_ROWS", 3)
         for hour in range(5):
@@ -347,7 +346,7 @@ class TestOverview:
         assert f'"created_at" >= \'{cut}' in statement
 
     def test_a_filter_looks_through_more_and_says_from_when(
-        self, auth_client, project, thumbs_label, monkeypatch  # noqa: F811
+        self, auth_client, project, thumbs_label, monkeypatch
     ):
         monkeypatch.setattr(score_overview, "OVERVIEW_MAX_FILTERED_ROWS", 3)
         for hour, source in enumerate(("human", "human", "api", "human", "api")):
@@ -372,7 +371,7 @@ class TestOverview:
         assert _result(_overview(auth_client, project))["counted_from"] is None
 
     def test_a_cut_period_before_is_not_compared(
-        self, auth_client, project, thumbs_label, monkeypatch  # noqa: F811
+        self, auth_client, project, thumbs_label, monkeypatch
     ):
         monkeypatch.setattr(score_overview, "OVERVIEW_MAX_ROWS", 3)
         for at in (DAY, DAY, BEFORE, BEFORE, BEFORE):
@@ -383,9 +382,7 @@ class TestOverview:
         assert result["before_counted"] is False
         assert result["scores"][0]["change"] is None
 
-    def test_the_source_filter(
-        self, auth_client, project, thumbs_label  # noqa: F811
-    ):
+    def test_the_source_filter(self, auth_client, project, thumbs_label):
         _score(thumbs_label, {"value": "up"}, project=project, created_at=DAY)
         _score(
             thumbs_label,
@@ -401,7 +398,7 @@ class TestOverview:
         assert row["headline"] == {"value": 0.0, "category": "up"}
 
     def test_many_categories_end_in_one_bar(
-        self, auth_client, project, organization, workspace  # noqa: F811
+        self, auth_client, project, organization, workspace
     ):
         label = _label(
             organization,
@@ -412,16 +409,14 @@ class TestOverview:
             _options("t0", "t1"),
         )
         for index in range(9):
-            _score(
-                label, {"selected": [f"t{index}"]}, project=project, created_at=DAY
-            )
+            _score(label, {"selected": [f"t{index}"]}, project=project, created_at=DAY)
         [row] = _result(_overview(auth_client, project))["scores"]
         assert len(row["spread"]) == score_overview.OVERVIEW_CATEGORIES + 1
         assert row["spread"][-1]["value"] is None
         assert sum(bar["count"] for bar in row["spread"]) == 9
 
     def test_answers_too_far_apart_to_draw_do_not_fail_the_page(
-        self, auth_client, project, numeric_label, thumbs_label  # noqa: F811
+        self, auth_client, project, numeric_label, thumbs_label
     ):
         for value in (-1.5e308, 1.5e308):
             _score(numeric_label, {"value": value}, project=project, created_at=DAY)
@@ -438,7 +433,7 @@ class TestOverview:
 
 class TestTenancy:
     def test_another_organization_reads_nothing(
-        self, auth_client, project, thumbs_label  # noqa: F811
+        self, auth_client, project, thumbs_label
     ):
         other_org = Organization.objects.create(name="Elsewhere")
         owner = User.objects.create_user(
@@ -477,7 +472,7 @@ class TestTenancy:
         assert result["items"]["traces"] == 1
 
     def test_scores_of_a_sibling_project_are_not_mixed_in(
-        self, auth_client, project, organization, workspace, thumbs_label  # noqa: F811
+        self, auth_client, project, organization, workspace, thumbs_label
     ):
         sibling = Project.objects.create(
             name="Sibling",
@@ -495,12 +490,10 @@ class TestTenancy:
         )
         assert _result(_overview(auth_client, project))["n"] == 0
 
-    def test_unauthenticated(self, api_client, project):  # noqa: F811
+    def test_unauthenticated(self, api_client, project):
         assert _overview(api_client, project).status_code in (401, 403)
 
-    def test_a_deleted_score_is_not_counted(
-        self, auth_client, project, thumbs_label  # noqa: F811
-    ):
+    def test_a_deleted_score_is_not_counted(self, auth_client, project, thumbs_label):
         _score(thumbs_label, {"value": "up"}, project=project, created_at=DAY)
         gone = _score(thumbs_label, {"value": "down"}, project=project, created_at=DAY)
         Score.all_objects.filter(pk=gone.pk).update(deleted=True)
@@ -513,7 +506,7 @@ class TestTenancy:
 
 class TestOneScore:
     def test_each_bar_says_how_many_traces_spans_and_sessions_it_opens(
-        self, auth_client, project, star_label, make_reviewer  # noqa: F811
+        self, auth_client, project, star_label, make_reviewer
     ):
         shared = uuid.uuid4()
         for person in (make_reviewer("Asha"), make_reviewer("Ben")):
@@ -554,7 +547,7 @@ class TestOneScore:
         assert result["details"]["items"] == {"traces": 1, "spans": 1, "sessions": 1}
 
     def test_an_answer_on_an_edge_is_in_the_bar_that_names_it(
-        self, auth_client, project, organization, workspace  # noqa: F811
+        self, auth_client, project, organization, workspace
     ):
         """A list filtered by a bar asks for ``lower <= answer < upper``. The
         edges are what people can type, so 0.3 is at the edge 0.3 and not
@@ -582,9 +575,7 @@ class TestOneScore:
             assert len(inside) == bucket["count"], bucket
         assert [bucket["count"] for bucket in buckets] == [1] * 9 + [2]
 
-    def test_categories_say_what_they_open(
-        self, auth_client, project, category_label  # noqa: F811
-    ):
+    def test_categories_say_what_they_open(self, auth_client, project, category_label):
         both = uuid.uuid4()
         _score(
             category_label,
@@ -602,9 +593,7 @@ class TestOneScore:
             )
         ] == [("pass", 2, 2), ("fail", 1, 1)]
 
-    def test_a_day_is_the_readers_day(
-        self, auth_client, project, numeric_label  # noqa: F811
-    ):
+    def test_a_day_is_the_readers_day(self, auth_client, project, numeric_label):
         # 20:00 in London on the 3rd is 01:30 on the 4th in Kolkata.
         late = datetime(2026, 11, 3, 20, 0, tzinfo=UTC)
         _score(numeric_label, {"value": 4}, project=project, created_at=late)
@@ -623,7 +612,7 @@ class TestOneScore:
         assert local["items"] == {"traces": 1, "spans": 0, "sessions": 0}
 
     def test_a_day_at_the_edge_covers_only_the_asked_range(
-        self, auth_client, project, numeric_label  # noqa: F811
+        self, auth_client, project, numeric_label
     ):
         _score(numeric_label, {"value": 4}, project=project, created_at=DAY)
         result = _result(
@@ -643,9 +632,7 @@ class TestOneScore:
             2026, 11, 3, 12, tzinfo=UTC
         )
 
-    def test_an_unknown_time_zone_is_refused(
-        self, auth_client, project, numeric_label  # noqa: F811
-    ):
+    def test_an_unknown_time_zone_is_refused(self, auth_client, project, numeric_label):
         response = _get(
             auth_client,
             project,
@@ -655,7 +642,7 @@ class TestOneScore:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     def test_a_long_range_is_drawn_by_the_week(
-        self, auth_client, project, numeric_label  # noqa: F811
+        self, auth_client, project, numeric_label
     ):
         monday = datetime(2026, 11, 2, 9, tzinfo=UTC)
         for offset in (0, 6, 7):
@@ -694,9 +681,7 @@ class TestOneScore:
         end = datetime(2026, 11, 30, tzinfo=UTC)
         assert score_details.trend_step(end - timedelta(days=days), end, n) == step
 
-    def test_the_period_before_and_the_change(
-        self, auth_client, project, thumbs_label  # noqa: F811
-    ):
+    def test_the_period_before_and_the_change(self, auth_client, project, thumbs_label):
         for index in range(50):
             _score(
                 thumbs_label,
@@ -717,7 +702,7 @@ class TestOneScore:
         assert details["change"]["better"] is False
 
     def test_too_many_scores_before_leave_the_range_itself_standing(
-        self, auth_client, project, thumbs_label, monkeypatch  # noqa: F811
+        self, auth_client, project, thumbs_label, monkeypatch
     ):
         monkeypatch.setattr(score_analytics, "SCORE_ANALYTICS_MAX_ROWS", 2)
         for at in (DAY, BEFORE, BEFORE, BEFORE):
@@ -726,9 +711,7 @@ class TestOneScore:
         assert details["before_too_many"] is True
         assert details["before"] is None and details["change"] is None
 
-    def test_who_scored(
-        self, auth_client, project, thumbs_label, make_reviewer  # noqa: F811
-    ):
+    def test_who_scored(self, auth_client, project, thumbs_label, make_reviewer):
         asha, ben = make_reviewer("Asha"), make_reviewer("Ben")
         for person, value in ((asha, "up"), (asha, "up"), (ben, "down")):
             _score(
@@ -760,7 +743,7 @@ class TestOneScore:
         assert details["people_total"] == 3
 
     def test_a_person_without_a_name_is_their_address(
-        self, auth_client, project, thumbs_label, make_reviewer  # noqa: F811
+        self, auth_client, project, thumbs_label, make_reviewer
     ):
         person = make_reviewer("Nameless")
         User.objects.filter(pk=person.pk).update(name="  ")
@@ -775,7 +758,7 @@ class TestOneScore:
         assert entry["name"] == person.email
 
     def test_an_empty_range_says_when_the_last_score_was_given(
-        self, auth_client, project, thumbs_label, numeric_label  # noqa: F811
+        self, auth_client, project, thumbs_label, numeric_label
     ):
         long_ago = DAY - timedelta(days=200)
         _score(thumbs_label, {"value": "up"}, project=project, created_at=long_ago)
@@ -794,13 +777,11 @@ class TestOneScore:
         assert details["headline"] == {"value": None, "category": None}
         assert details["people"] == []
 
-    def test_no_score_named_no_details(
-        self, auth_client, project, thumbs_label  # noqa: F811
-    ):
+    def test_no_score_named_no_details(self, auth_client, project, thumbs_label):
         assert _result(_get(auth_client, project))["details"] is None
 
     def test_the_reads_do_not_grow_with_the_scores(
-        self, project, organization, thumbs_label, make_reviewer  # noqa: F811
+        self, project, organization, thumbs_label, make_reviewer
     ):
         def queries():
             with CaptureQueriesContext(connection) as captured:
@@ -839,7 +820,7 @@ class TestOneScore:
 
 
 class TestReviewers:
-    def _both(self, label, project, people, values, at=DAY, **kwargs):  # noqa: F811
+    def _both(self, label, project, people, values, at=DAY, **kwargs):
         trace_id = uuid.uuid4()
         for person, value in zip(people, values, strict=True):
             _score(
@@ -854,7 +835,7 @@ class TestReviewers:
         return trace_id
 
     def test_agreement_in_counts_and_where_they_differ(
-        self, auth_client, project, thumbs_label, make_reviewer  # noqa: F811
+        self, auth_client, project, thumbs_label, make_reviewer
     ):
         people = [make_reviewer("Asha"), make_reviewer("Ben")]
         up, down = {"value": "up"}, {"value": "down"}
@@ -890,7 +871,7 @@ class TestReviewers:
         ]
 
     def test_numbers_differ_by_how_far_they_are_apart(
-        self, auth_client, project, star_label, make_reviewer  # noqa: F811
+        self, auth_client, project, star_label, make_reviewer
     ):
         people = [make_reviewer("Asha"), make_reviewer("Ben")]
         near = self._both(
@@ -909,7 +890,7 @@ class TestReviewers:
         assert found["typical_gap"] == pytest.approx(5 / 3)
 
     def test_the_latest_answer_of_a_person_counts(
-        self, auth_client, project, thumbs_label, make_reviewer  # noqa: F811
+        self, auth_client, project, thumbs_label, make_reviewer
     ):
         """One person may score a trace in two queues: their last word is it."""
         people = [make_reviewer("Asha"), make_reviewer("Ben")]
@@ -939,7 +920,7 @@ class TestReviewers:
         assert (found["n"], found["agreed"]) == (1, 1)
 
     def test_end_users_and_the_api_are_not_reviewers(
-        self, auth_client, project, thumbs_label, make_reviewer  # noqa: F811
+        self, auth_client, project, thumbs_label, make_reviewer
     ):
         trace_id = uuid.uuid4()
         asha = make_reviewer("Asha")
@@ -964,7 +945,7 @@ class TestReviewers:
         assert (found["n"], found["differ"]) == (0, 0)
 
     def test_a_trace_and_its_span_are_two_things(
-        self, auth_client, project, thumbs_label, make_reviewer  # noqa: F811
+        self, auth_client, project, thumbs_label, make_reviewer
     ):
         trace_id = uuid.uuid4()
         asha, ben = make_reviewer("Asha"), make_reviewer("Ben")
@@ -989,7 +970,7 @@ class TestReviewers:
         assert found["n"] == 0
 
     def test_two_scores_compared_name_the_items_they_differ_on_first(
-        self, auth_client, project, category_label, organization, workspace  # noqa: F811
+        self, auth_client, project, category_label, organization, workspace
     ):
         other = _label(
             organization,
@@ -1035,7 +1016,7 @@ class TestReviewers:
 
 class TestWritten:
     def test_the_latest_written_answers(
-        self, auth_client, project, text_label, make_reviewer, monkeypatch  # noqa: F811
+        self, auth_client, project, text_label, make_reviewer, monkeypatch
     ):
         monkeypatch.setattr(score_details, "MAX_WRITTEN", 2)
         asha = make_reviewer("Asha")
@@ -1059,9 +1040,7 @@ class TestWritten:
         assert written[0]["item"]["trace_id"] == str(traces[2])
         assert result["details"]["reviewers"] is None
 
-    def test_comments_beside_other_answers(
-        self, auth_client, project, thumbs_label  # noqa: F811
-    ):
+    def test_comments_beside_other_answers(self, auth_client, project, thumbs_label):
         plain = _score(thumbs_label, {"value": "up"}, project=project, created_at=DAY)
         noted = _score(
             thumbs_label,
@@ -1109,7 +1088,7 @@ class TestTitles:
     def _ref(self, trace_id, session_id=None):
         return {"trace_id": trace_id, "session_id": session_id, "title": None}
 
-    def test_the_message_a_trace_began_with(self, project, monkeypatch):  # noqa: F811
+    def test_the_message_a_trace_began_with(self, project, monkeypatch):
         class Span:
             trace_id, name = "t1", "support.reply"
             input = '[{"role": "user", "content": "Where is  my refund?"}]'
@@ -1131,7 +1110,7 @@ class TestTitles:
         assert trace_ids == ["t1", "t2", "t3"]
         assert kwargs["project_id"] == str(project.id)
 
-    def test_the_message_a_session_began_with(self, project, monkeypatch):  # noqa: F811
+    def test_the_message_a_session_began_with(self, project, monkeypatch):
         def root(session, trace):
             return SimpleNamespace(trace_session_id=session, trace_id=trace)
 
@@ -1154,9 +1133,7 @@ class TestTitles:
         assert first["project_id"] == str(project.id)
         assert trace_ids == ["t1", "t9"]
 
-    def test_sessions_of_very_many_traces_keep_their_ids(
-        self, project, monkeypatch  # noqa: F811
-    ):
+    def test_sessions_of_very_many_traces_keep_their_ids(self, project, monkeypatch):
         sessions = [
             SimpleNamespace(trace_session_id="s1", trace_id=trace)
             for trace in ("t1", "t2")
@@ -1168,13 +1145,13 @@ class TestTitles:
         assert refs[0]["title"] is None
         assert calls[0][1]["limit"] == 2
 
-    def test_the_page_stands_without_titles(self, project, monkeypatch):  # noqa: F811
+    def test_the_page_stands_without_titles(self, project, monkeypatch):
         self._reader(monkeypatch, error=RuntimeError("clickhouse is away"))
         refs = [self._ref("t1")]
         score_details.add_titles(project, refs)
         assert refs[0]["title"] is None
 
-    def test_nothing_to_name_reads_nothing(self, project, monkeypatch):  # noqa: F811
+    def test_nothing_to_name_reads_nothing(self, project, monkeypatch):
         calls = self._reader(monkeypatch)
         score_details.add_titles(project, [self._ref(None)])
         assert calls == []

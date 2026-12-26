@@ -153,7 +153,8 @@ def reviewer_agreement(
         return result
     by_size = Counter(len(group) for group in groups)
     result["expected"] = math.fsum(
-        how_many * _expected_all_same(counts, size) for size, how_many in by_size.items()
+        how_many * _expected_all_same(counts, size)
+        for size, how_many in by_size.items()
     )
     total = len(pool)
     try:

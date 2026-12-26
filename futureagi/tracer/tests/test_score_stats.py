@@ -105,9 +105,7 @@ class TestReviewers:
 
     def test_mean_gap_is_the_mean_of_every_pair(self):
         values = [1.0, 4.0, 6.0, 9.0]
-        pairs = [
-            abs(a - b) for i, a in enumerate(values) for b in values[i + 1 :]
-        ]
+        pairs = [abs(a - b) for i, a in enumerate(values) for b in values[i + 1 :]]
         assert mean_gap(values) == pytest.approx(sum(pairs) / len(pairs))
         assert mean_gap([3.0]) is None
 

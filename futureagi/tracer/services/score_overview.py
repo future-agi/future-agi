@@ -238,7 +238,9 @@ def score_overview(
         return report
 
     by_id = {str(label.id): label for label in labels}
-    text_ids = [key for key, label in by_id.items() if base.kind_of(label.type) == "text"]
+    text_ids = [
+        key for key, label in by_id.items() if base.kind_of(label.type) == "text"
+    ]
     cut = _cut_at(
         project,
         start=before_start,

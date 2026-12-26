@@ -118,9 +118,10 @@ def test_anything_else_is_refused_and_matches_nothing(value):
 def test_the_public_filter_list_takes_it_for_annotations_only():
     item = score_leaf({"answer": ONE_STAR, "source_type": "trace"})
     [validated] = FilterListField().run_validation([item])
-    assert validated["filter_config"]["filter_value"] == item["filter_config"][
-        "filter_value"
-    ]
+    assert (
+        validated["filter_config"]["filter_value"]
+        == item["filter_config"]["filter_value"]
+    )
     for col_type in ("SYSTEM_METRIC", "SPAN_ATTRIBUTE", "EVAL_METRIC"):
         with pytest.raises(serializers.ValidationError):
             FilterItemField().run_validation(
@@ -300,9 +301,12 @@ def test_the_trace_and_span_lists_start_from_the_scores():
     predicate_sql, params = traces._positive_relational_seed()
     assert "model_hub_score" in predicate_sql
     assert "trace" in params.values()
-    assert SpanListQueryBuilder(
-        project_id=PROJECT, filters=[window, item]
-    )._positive_annotation_seed_filter() == item
+    assert (
+        SpanListQueryBuilder(
+            project_id=PROJECT, filters=[window, item]
+        )._positive_annotation_seed_filter()
+        == item
+    )
 
 
 def test_the_lists_that_cannot_read_it_match_nothing():
