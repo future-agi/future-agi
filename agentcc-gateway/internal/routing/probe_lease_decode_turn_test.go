@@ -11,6 +11,7 @@ import (
 
 func TestProbeLeaseSuccessWhenProviderFinishedBeforeDecodeTurnDeadline(t *testing.T) {
 	cfg := probeLeaseConfig(1)
+	cfg.SuccessThreshold = 1
 	cfg.OnStatusCodes = []int{500}
 	cb := NewCircuitBreaker("p", cfg, nil)
 	recordAdmittedFailure(t, cb, serverErr())
