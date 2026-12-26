@@ -207,7 +207,7 @@ func (p *Provider) SystemOne(ctx context.Context, req *models.DecisionRequest) (
 		return nil, models.DecisionTransportError(ctx, err, vendor)
 	}
 	defer resp.Body.Close()
-	data, err := answer.Read(resp.Body, models.MaxDecisionResponseBytes+1)
+	data, err := answer.Read(ctx, resp.Body, models.MaxDecisionResponseBytes+1)
 	if err != nil {
 		if errors.Is(err, answer.ErrTooManyEntries) {
 			return nil, models.DecisionInvalidResponse(vendor)
@@ -222,7 +222,9 @@ func (p *Provider) SystemOne(ctx context.Context, req *models.DecisionRequest) (
 	if len(data) > models.MaxDecisionResponseBytes {
 		return nil, models.DecisionInvalidResponse(vendor)
 	}
-	parsed, ok := models.ParseDecisionResponse(data)
+	var parsed *models.DecisionResponse
+	var ok bool
+	answer.InTurn(ctx, len(data), func() { parsed, ok = models.ParseDecisionResponse(data) })
 	if !ok {
 		return nil, models.DecisionInvalidResponse(vendor)
 	}

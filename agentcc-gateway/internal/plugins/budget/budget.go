@@ -1,6 +1,7 @@
 package budget
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -50,6 +51,7 @@ type Plugin struct {
 	redisBudget  RedisBudgetBackend // nil = local-only
 	orgCounters  sync.Map           // orgID -> *orgHierarchyCounters
 	now          func() time.Time   // the clock; time.Now outside tests
+	countsSince  time.Time          // when this gateway began to count
 
 	// estimate is the worst-case cost of a call (SetAdmissionEstimator).
 	estimate    Estimator
@@ -229,6 +231,7 @@ func New(tracker *budgetpkg.Tracker, pricing *PricingLookup, enabled bool, tenan
 		enabled:     enabled,
 		tenantStore: tenantStore,
 		now:         time.Now,
+		countsSince: time.Now().UTC(),
 		defaultHold: config.DefaultBudgetHoldUSD,
 	}
 }
@@ -277,6 +280,8 @@ type orgHierarchyCounters struct {
 	users      map[string]*orgBudgetCounter
 	keys       map[string]*orgBudgetCounter
 	tags       map[string]*orgBudgetCounter
+	// requestTags are the counters of LevelRequestTag.
+	requestTags map[string]*orgBudgetCounter
 }
 
 func newOrgHierarchyCounters() *orgHierarchyCounters {
@@ -285,6 +290,8 @@ func newOrgHierarchyCounters() *orgHierarchyCounters {
 		users: make(map[string]*orgBudgetCounter),
 		keys:  make(map[string]*orgBudgetCounter),
 		tags:  make(map[string]*orgBudgetCounter),
+
+		requestTags: make(map[string]*orgBudgetCounter),
 	}
 }
 
@@ -318,6 +325,11 @@ func (h *orgHierarchyCounters) getOrCreateCounter(level, key string) *orgBudgetC
 			h.tags[key] = &orgBudgetCounter{modelSpend: make(map[string]float64)}
 		}
 		return h.tags[key]
+	case LevelRequestTag:
+		if _, ok := h.requestTags[key]; !ok {
+			h.requestTags[key] = &orgBudgetCounter{modelSpend: make(map[string]float64)}
+		}
+		return h.requestTags[key]
 	}
 	return nil
 }
@@ -447,11 +459,13 @@ type levelThrottle struct {
 // orgLevelCheck is one level's budget check.
 type orgLevelCheck struct {
 	orgID, level, key, period string
-	limit                     float64
-	action                    string
-	rpm                       int
-	warn                      float64
-	perModel                  map[string]float64
+	// counted is the counter it is held to, when that is not named as the level.
+	counted  string
+	limit    float64
+	action   string
+	rpm      int
+	warn     float64
+	perModel map[string]float64
 
 	// admit is budgets.admission_estimate: the level reads the ledger fail
 	// closed and a block level counts an estimated worst case against what
@@ -461,6 +475,9 @@ type orgLevelCheck struct {
 }
 
 func (c orgLevelCheck) blocks() bool { return c.action == tenant.BudgetActionBlock }
+
+// counter is the name of the counter the level is held to.
+func (c orgLevelCheck) counter() string { return cmp.Or(c.counted, c.level) }
 
 // enforcedLevel reports whether lc has a limit to hold calls to: its own, or
 // one for a model.
@@ -500,7 +517,7 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 			admit: budgets.AdmissionEstimate,
 		})
 	}
-	level := func(name, key string, lc *tenant.BudgetLevelConfig) {
+	level := func(name, counted, key string, lc *tenant.BudgetLevelConfig) {
 		if !enforcedLevel(lc) {
 			return
 		}
@@ -509,25 +526,32 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 			period = defaultPeriod
 		}
 		checks = append(checks, orgLevelCheck{
-			orgID: orgID, level: name, key: key, period: period, limit: lc.Limit,
+			orgID: orgID, level: name, counted: counted, key: key, period: period, limit: lc.Limit,
 			action: lc.LevelAction(), rpm: lc.LevelThrottleRPM(),
 			warn: lc.LevelWarnFraction(warnThreshold), perModel: lc.PerModel,
 			admit: budgets.AdmissionEstimate,
 		})
 	}
 	if id.team != "" {
-		level("team", id.team, budgets.Teams[id.team])
+		level("team", "", id.team, budgets.Teams[id.team])
 	}
 	// The request's user and the key's owner (K4).
 	for _, user := range id.users {
-		level("user", user, budgets.Users[user])
+		level("user", "", user, budgets.Users[user])
 	}
 	// Key name, gateway key ID, and key prefix.
 	for _, keyKey := range id.keyKeys() {
-		level("key", keyKey, budgets.Keys[keyKey])
+		level("key", "", keyKey, budgets.Keys[keyKey])
 	}
 	for _, tagKey := range id.tagKeys() {
-		level("tag", tagKey, budgets.Tags[tagKey])
+		level(levelTag, "", tagKey, budgets.Tags[tagKey])
+	}
+	if len(budgets.Tags) > 0 {
+		for _, tagKey := range RequestTagKeys(rc) {
+			if lc := budgets.Tags[tagKey]; lc.HoldsRequestTags() {
+				level(levelTag, LevelRequestTag, tagKey, lc)
+			}
+		}
 	}
 
 	// Read before the lock, and only when it is needed: it reads the whole
@@ -598,8 +622,8 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 			return err
 		}
 	}
-	bc := hc.getOrCreateCounter(c.level, c.key)
-	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(bc, c.orgID, c.level, c.key, c.period, now)
+	bc := hc.getOrCreateCounter(c.counter(), c.key)
+	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(bc, c.orgID, c.counter(), c.key, c.period, now)
 	if c.admit && !ledgerOK && c.blocks() {
 		return ledgerUnreadableRefusal(c.level, c.key)
 	}
@@ -710,7 +734,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	}
 
 	if c.blocks() {
-		h := &orgHold{counter: bc, orgID: c.orgID, level: c.level, key: c.key, period: c.period,
+		h := &orgHold{counter: bc, orgID: c.orgID, level: c.level, counted: c.counter(), key: c.key, period: c.period,
 			limit: max(c.limit, 0), perModel: c.perModel}
 		h.model = h.bookedModel(rc)
 		*holds = append(*holds, h)
@@ -1024,7 +1048,10 @@ func spendLevels(budgets *tenant.BudgetsConfig, rc *models.RequestContext) []spe
 	}
 	if budgets.Tags != nil {
 		for _, tagKey := range id.tagKeys() {
-			record("tag", tagKey, budgets.Tags[tagKey])
+			record(levelTag, tagKey, budgets.Tags[tagKey])
+		}
+		for _, tagKey := range RequestTagKeys(rc) {
+			record(LevelRequestTag, tagKey, budgets.Tags[tagKey])
 		}
 	}
 	return levels
@@ -1404,7 +1431,7 @@ func (id identity) tagKeys() []string {
 }
 
 func extractTags(rc *models.RequestContext) map[string]string {
-	// Budget tags can come from key metadata prefixed with "tag:".
+	// The tags of metadata named "tag:<name>" (levelTag).
 	tags := make(map[string]string)
 	for k, v := range rc.Metadata {
 		if len(k) > 4 && k[:4] == "tag:" {

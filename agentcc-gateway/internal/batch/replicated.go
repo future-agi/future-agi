@@ -1,6 +1,7 @@
 package batch
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -852,6 +853,7 @@ func (p *Processor) runShared(l Lease) {
 
 	limits := p.limitsFor(m.CreatedAt)
 	free := newPlaces(maxInt(1, minInt(len(requests), p.concurrency(l.ID))), p.creditWait)
+	free.gate, free.tenant = p.items, cmp.Or(m.Owner, m.KeyID)
 	var wg sync.WaitGroup
 	for i, req := range requests {
 		if results[i] {

@@ -217,7 +217,7 @@ func (a *Adapter) Fetch(ctx context.Context, ref video.ProviderRef, idx int) (io
 		return nil, video.FetchMeta{}, classified
 	}
 	if resp.StatusCode != http.StatusOK {
-		body, _ := answer.Read(resp.Body, maxResponseBytes)
+		body, _ := answer.Read(ctx, resp.Body, maxResponseBytes)
 		resp.Body.Close()
 		cancel()
 		return nil, video.FetchMeta{}, upstreamError(resp, body, false)

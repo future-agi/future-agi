@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from agentic_eval.core_evals.fi_utils import token_count_helper
+from evaluations.tests.activity_usage_support import ids_by_run
 from tracer.tasks import error_analysis
 
 
@@ -149,3 +150,22 @@ def test_no_unknown_price_warning_is_logged_for_a_cost_nobody_collected(events):
     with patch.object(token_count_helper, "logger") as logger:
         _run()
     logger.warning.assert_not_called()
+
+
+@pytest.fixture
+def event_id_of_a_step():
+    """Read before ``events`` puts its stubs in place."""
+    from ee.usage.schemas.events import stable_evaluation_event_id
+
+    return stable_evaluation_event_id
+
+
+@pytest.mark.requires_ee
+def test_the_event_keeps_its_id_when_the_task_runs_again(event_id_of_a_step, events):
+    stub = sys.modules["ee.usage.schemas.events"]
+    stub.stable_evaluation_event_id = event_id_of_a_step
+    ids = ids_by_run(_run, events)
+    assert ids.first_try == ids.second_try
+    every = ids.first_try | ids.scheduled_once_more | ids.new_run
+    assert None not in every and len(every) == 3
+    assert ids.outside == {None}

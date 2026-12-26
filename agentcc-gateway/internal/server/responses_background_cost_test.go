@@ -122,6 +122,7 @@ type costGateways struct {
 	logs     *capcoreLogSink
 	flusher  *loggingplugin.LogFlusher
 	redis    redis.UniversalClient
+	prefix   string // of all they store in redis
 }
 
 var costHeaders = map[string]string{"Content-Type": "application/json", "X-AgentCC-Metadata": `{"tag:env":"prod"}`}
@@ -148,7 +149,7 @@ func newCostGateways(t *testing.T, store string, org *tenant.OrgConfig) *costGat
 			t.Skip("TEST_REDIS_ADDR not set")
 		}
 		client, prefix = batchtest.RedisNamespace(t, addr)
-		g.redis = client.Redis()
+		g.redis, g.prefix = client.Redis(), prefix
 	}
 	gateway := func() *Server {
 		s, _ := newSharedStoreReplica(t, g.up.URL, client, prefix)
@@ -473,7 +474,7 @@ func (p failingBooking) ProcessResponse(ctx context.Context, rc *models.RequestC
 func TestBackgroundCost_OnlyTheTakeCanHoldBackTheAnswer(t *testing.T) {
 	g := newCostGateways(t, "redis", ownProvider(backgroundOrgKey, nil))
 	created := g.create(g.a, `,"background":true`)
-	keys, err := g.redis.Keys(t.Context(), "*{alpha:resp_bg}:resp").Result()
+	keys, err := g.redis.Keys(t.Context(), g.prefix+"*{alpha:resp_bg}:resp").Result()
 	if err != nil || len(keys) != 1 {
 		t.Fatalf("records: %v, err=%v", keys, err)
 	}
@@ -617,7 +618,7 @@ func TestBackgroundCost_PayerHoldsNoSecretAndNoPrompt(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
-	keys, err := g.redis.Keys(t.Context(), "*{alpha:resp_bg}:resp").Result()
+	keys, err := g.redis.Keys(t.Context(), g.prefix+"*{alpha:resp_bg}:resp").Result()
 	if err != nil || len(keys) != 1 {
 		t.Fatalf("records: %v, err=%v", keys, err)
 	}

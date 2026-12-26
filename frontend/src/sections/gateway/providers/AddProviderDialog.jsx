@@ -34,6 +34,7 @@ import { useTheme } from "@mui/material/styles";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClosableDialog } from "src/components/custom-dialog";
 import ConfirmDialog from "../components/ConfirmDialog";
+import SwitchComponent from "src/components/Switch/SwitchComponent";
 import Iconify from "src/components/iconify";
 import { LogoMark } from "../components/frame";
 import { groupHeadingSx } from "../components/groupHeadingSx";
@@ -300,6 +301,9 @@ const FIELD_LABELS = {
   maxConcurrent: "Max concurrent",
 };
 
+const PASS_UNKNOWN_OPTIONS_HELP =
+  "For a proxy or a server of your own, such as LiteLLM. Each field of a picture, speech or transcription request is sent as it came, and the gateway tries no call again without one that is refused. When this is off, only OpenAI and Azure get such options, and only those that they document.";
+
 // Names the endpoint a model is served on. It rides with the ID so the warning
 // follows the model from the dropdown into the selected chip.
 const EndpointTag = ({ label }) => (
@@ -471,6 +475,7 @@ const AddProviderDialog = ({
   const [models, setModels] = useState([]);
   const [timeoutVal, setTimeoutVal] = useState("");
   const [maxConcurrent, setMaxConcurrent] = useState("");
+  const [passUnknownOptions, setPassUnknownOptions] = useState(false);
   const [advancedExpanded, setAdvancedExpanded] = useState(false);
   const [advancedFocus, setAdvancedFocus] = useState(null);
   const advancedInputRefs = useRef({});
@@ -752,6 +757,9 @@ const AddProviderDialog = ({
           ? String(maxConcurrentRaw)
           : "",
       );
+      setPassUnknownOptions(
+        (c.pass_unknown_options ?? c.passUnknownOptions) === true,
+      );
       const vertexSettings = vertexSettingsFromUrl(c.base_url ?? c.baseUrl);
       setGcpProject(vertexSettings.project);
       setGcpLocation(vertexSettings.location);
@@ -802,6 +810,7 @@ const AddProviderDialog = ({
     models,
     timeoutVal,
     maxConcurrent,
+    passUnknownOptions,
     awsAccessKeyId,
     awsSecretAccessKey,
     awsRegion,
@@ -831,6 +840,8 @@ const AddProviderDialog = ({
 
   const isAwsAuth = PROVIDER_PRESETS[name]?.authType === "aws";
   const isVertexAuth = PROVIDER_PRESETS[name]?.authType === "gcp";
+  // The other formats have no such request, or none with options.
+  const canPassUnknownOptions = apiFormat === "openai" || apiFormat === "azure";
   const isSystemOne = isSystemOneFormat(apiFormat);
   // Azure lists catalogue models, not the deployment names a call must use.
   const requiresDeploymentIds = apiFormat === "azure";
@@ -1041,6 +1052,7 @@ const AddProviderDialog = ({
     setHasFetched(false);
     setTimeoutVal("");
     setMaxConcurrent("");
+    setPassUnknownOptions(false);
     setAwsAccessKeyId("");
     setAwsSecretAccessKey("");
     setAwsRegion("us-east-1");
@@ -1470,6 +1482,9 @@ const AddProviderDialog = ({
         config.max_concurrent = parsedMaxConcurrent;
       }
     }
+    // Left out is off: a save replaces the setting.
+    if (canPassUnknownOptions && passUnknownOptions)
+      config.pass_unknown_options = true;
 
     const providerName =
       !isEditMode && name === "custom" ? customName.trim() : name;
@@ -1622,7 +1637,8 @@ const AddProviderDialog = ({
       apiPathPrefix !==
         (presetEndpoint.apiPathPrefix ?? DEFAULT_API_PATH_PREFIX)) ||
     Boolean(timeoutVal.trim()) ||
-    Boolean(maxConcurrent);
+    Boolean(maxConcurrent) ||
+    (canPassUnknownOptions && passUnknownOptions);
   const timeoutSeconds = parseTimeoutSeconds(timeoutVal);
   // An empty Timeout or Max concurrent reads as the number that gets saved.
   // Never repeat a possibly credentialed URL in the summary. Draft overrides
@@ -1640,6 +1656,9 @@ const AddProviderDialog = ({
       : []),
     `Timeout: ${timeoutVal.trim() ? (timeoutSeconds === null ? "needs correction" : `${timeoutSeconds}s`) : `${PROVIDER_FIELD_DEFAULTS.timeoutSeconds}s`}`,
     `Concurrency: ${maxConcurrent || PROVIDER_FIELD_DEFAULTS.maxConcurrent}`,
+    ...(canPassUnknownOptions && passUnknownOptions
+      ? ["All picture and sound options"]
+      : []),
   ].join(" · ");
 
   const baseUrlField = (
@@ -2613,6 +2632,29 @@ const AddProviderDialog = ({
                       sx={{ flex: 1 }}
                     />
                   </Stack>
+                  {canPassUnknownOptions && (
+                    <Box>
+                      <SwitchComponent
+                        label="Send all picture and sound options"
+                        labelPlacement="end"
+                        checked={passUnknownOptions}
+                        onChange={(e) =>
+                          setPassUnknownOptions(e.target.checked)
+                        }
+                        inputProps={{
+                          "aria-describedby": `${advancedId}-options`,
+                        }}
+                      />
+                      <Typography
+                        id={`${advancedId}-options`}
+                        typography="s3"
+                        color="text.secondary"
+                        sx={{ display: "block" }}
+                      >
+                        {PASS_UNKNOWN_OPTIONS_HELP}
+                      </Typography>
+                    </Box>
+                  )}
                 </Stack>
               </Box>
             </Box>

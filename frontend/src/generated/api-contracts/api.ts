@@ -1354,6 +1354,7 @@ import type {
   InviteCreateApi,
   InviteCreateResponseApi,
   InviteResendApi,
+  InviteResendResponseApi,
   IssuedLicenseResponseApi,
   IterateRequestApi,
   IterateResponseApi,
@@ -1472,6 +1473,7 @@ import type {
   MCPRevisionListResponseApi,
   MCPRunGuardStateApi,
   MCPRunStopRequestApi,
+  MCPRunStopResultApi,
   MCPSessionListResponseApi,
   MCPSessionRevokeResponseApi,
   MCPToolCallRequestApi,
@@ -7523,7 +7525,7 @@ export const accountsOrganizationInviteCancelDelete = async (
 };
 
 export type accountsOrganizationInviteResendCreateResponse200 = {
-  data: RBACMessageResponseApi;
+  data: InviteResendResponseApi;
   status: 200;
 };
 
@@ -7582,7 +7584,8 @@ export const getAccountsOrganizationInviteResendCreateUrl = () => {
 
 /**
  * POST /accounts/organization/invite/resend/
-Resets expiration and resends the invite email.
+Resets expiration and resends the invite email. With ``send_email`` false
+no email goes out, and an invite link the members list shows is replaced.
  */
 export const accountsOrganizationInviteResendCreate = async (
   inviteResendApi: InviteResendApi,
@@ -26678,7 +26681,7 @@ export const agentccMcpRunsResumeCreate = async (
 };
 
 export type agentccMcpRunsStopCreateResponse200 = {
-  data: MCPRunGuardStateApi;
+  data: MCPRunStopResultApi;
   status: 200;
 };
 
