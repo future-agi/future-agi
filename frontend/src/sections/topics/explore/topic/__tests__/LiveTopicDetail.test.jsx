@@ -1294,6 +1294,33 @@ describe("live topic facts", () => {
     expect(search().get("action")).toBeNull();
   });
 
+  it("says when an alert can't be judged yet, and changes a count where it was made", () => {
+    const count = {
+      id: "a1",
+      kind: "volume_below",
+      measure: "topic_volume",
+      threshold: 9,
+      status: "on",
+      frequency_min: 60,
+      level: { judged: false, units: 12, needed: 30, days: 14 },
+    };
+    h.detail.mockReturnValue({ data: detail({ alert: count }) });
+    h.alerts.mockReturnValue({ data: { alerts: [count] } });
+    mount();
+    fireEvent.click(screen.getByText("Alert on"));
+    const view = screen.getByRole("dialog", { name: "Alert: Refund status" });
+    expect(
+      within(view).getByText("On · too few to judge yet"),
+    ).toBeInTheDocument();
+    expect(view).toHaveTextContent("one quiet day would cross it");
+    // The Track drawer holds rates and growth, so Close the loop's step opens.
+    fireEvent.click(within(view).getByRole("button", { name: "Edit alert" }));
+    expect(
+      screen.queryByRole("dialog", { name: "Alert on Refund status" }),
+    ).toBeNull();
+    expect(search().get("action")).toBe("watch");
+  });
+
   it("names and reads an alert by its own measure, not the page's", () => {
     h.detail.mockReturnValue({
       data: detail({

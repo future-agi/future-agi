@@ -88,7 +88,7 @@ import {
   valueSlice,
 } from "../topicSessionsLink";
 import LiveCloseLoop from "./loop/LiveCloseLoop";
-import { fixPlanTip } from "./loop/loopModel";
+import { COUNT_KIND, fixPlanTip } from "./loop/loopModel";
 import { useLoopSteps } from "./loop/useLoopSteps";
 import { CLOSE_LOOP_ID } from "./CloseLoop";
 import TopicConversations from "./TopicConversations";
@@ -1333,11 +1333,18 @@ function ScopedTopic({
         onUndone: () => navigate(path(topicId)),
       },
     );
-  // Alert me and Edit alert open the Track drawer (topic.js:661-714); Close
-  // the loop keeps its own Watch after release step.
-  const openAlert = () => {
+  // Alert me and Edit alert open the Track drawer (topic.js:661-714), which
+  // holds rates and growth. A count a day is made and changed in Close the
+  // loop's own Track step.
+  const openAlert = (alert = data.alert) => {
     setAlertView(false);
-    setTracking(true);
+    if (alert?.kind !== COUNT_KIND) {
+      setTracking(true);
+      return;
+    }
+    const next = new URLSearchParams(params);
+    next.set("action", "watch");
+    setParams(next, { replace: true });
   };
   const alertable =
     canRun && !cohort && (topic.sessions > 0 || Boolean(data.alert));
@@ -1900,7 +1907,7 @@ function ScopedTopic({
             askDenied={denied}
             onAsk={() => handoff(true)}
             onReport={() => handoff(false)}
-            onAlert={openAlert}
+            onAlert={() => openAlert()}
             onEdit={editTopic}
             onRemove={unsorted ? removeTopic : undefined}
             openOnMount={editing}

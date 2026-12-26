@@ -4,6 +4,7 @@ import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import SideDrawer from "src/components/side-drawer";
 import { useTopicAlerts } from "../api/alertsApi";
 import { metric } from "../exploreModel";
+import { quietAlert } from "./loop/loopModel";
 import {
   alertMeasureLabel,
   alertStatus,
@@ -82,6 +83,8 @@ export default function TopicAlertView({
   const query = useTopicAlerts(projectId, topic.id);
   const alerts = query.data?.alerts ?? [];
   const lead = leadAlert(alerts, measure);
+  // As Close the loop says it of the same alert.
+  const quiet = quietAlert(lead, { many: units });
   const line =
     lead?.kind === "measure_below" || lead?.kind === "measure_above"
       ? lead.threshold
@@ -127,7 +130,7 @@ export default function TopicAlertView({
     ["Topic", `${topic.name}${lensName ? ` (${lensName})` : ""}`],
     ["When", when || "–"],
     ["Send to", sendTo || "–"],
-    ["Status", lead ? alertStatus(lead) : "–"],
+    ["Status", quiet ? `On · ${quiet.state}` : lead ? alertStatus(lead) : "–"],
   ];
   const title = `Alert: ${topic.name}`;
   return (
@@ -175,6 +178,11 @@ export default function TopicAlertView({
               </React.Fragment>
             ))}
           </Box>
+          {quiet && (
+            <Typography variant="s1" color="text.secondary">
+              {quiet.words}
+            </Typography>
+          )}
         </Stack>
       )}
       <Stack
@@ -184,7 +192,11 @@ export default function TopicAlertView({
         sx={{ mt: "auto", pt: 2 }}
       >
         {onEdit && (
-          <Button variant="outlined" color="inherit" onClick={onEdit}>
+          <Button
+            variant="outlined"
+            color="inherit"
+            onClick={() => onEdit(lead)}
+          >
             Edit alert
           </Button>
         )}
@@ -202,6 +214,7 @@ TopicAlertView.propTypes = {
   // The page's measure now, as a fraction.
   now: PropTypes.number,
   units: PropTypes.string,
+  // Called with the alert the view leads with.
   onEdit: PropTypes.func,
   onClose: PropTypes.func.isRequired,
 };

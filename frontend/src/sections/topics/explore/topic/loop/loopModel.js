@@ -857,6 +857,31 @@ export function pastLine(level, value, above) {
   return { percent, within: percent >= 0 && percent <= 100 };
 }
 
+/**
+ * Why an alert that is on tells nothing for now, `{state, words}`, or null
+ * while it is judged: `alert` is its row, `units` the project's word for
+ * what it counts.
+ */
+export function quietAlert(alert, units) {
+  const level = alert?.level;
+  if (!level || alert.status !== "on") return null;
+  const counts = alert.kind === COUNT_KIND;
+  const above = alert.kind === "measure_above";
+  const line = Math.round(100 * alert.threshold);
+  const past = counts ? null : pastLine(level, line, above);
+  const outOfReach = past !== null && !past.within;
+  if (level.judged && !outOfReach) return null;
+  return {
+    state: level.judged_from ? "too early to judge" : "too few to judge yet",
+    words: tooFewWords(units, {
+      counts,
+      level,
+      line: outOfReach ? line : null,
+      above,
+    }),
+  };
+}
+
 /** Why a line can't be saved, in words, or null for one that can. */
 export function lineProblem(text, counts) {
   const value = Number(text);
