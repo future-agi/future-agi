@@ -61,6 +61,11 @@ RESERVED_KEY_METADATA_MESSAGE = (
 PLATFORM_SPEECH_RELAY = "auth_platform_speech"
 PLATFORM_BYOK_RELAY = "auth_platform_byok"
 PLATFORM_ALLOWED_IPS = "auth_allowed_ips"
+# The limits in a key's metadata, and beside them the names of those that the gateway
+# holds the key to, with commas between. Keys made before it did have the numbers
+# alone, and they stay notes.
+KEY_LIMITS = ("rate_limit_rpm", "rate_limit_tpm")
+KEY_LIMITS_ENFORCED = "rate_limits_enforced"
 KEY_BILLING_METADATA = "billing"
 PLATFORM_FUNDED_BILLING = "platform_funded"
 # The ``purpose`` of an RL session's own key in the platform's organization: its log rows are
@@ -105,6 +110,34 @@ def key_allowed_ips(metadata):
     if not isinstance(raw, list):
         return []
     return [str(item) for item in raw if isinstance(item, str) and item.strip()]
+
+
+def held_limits(metadata):
+    """The limits in a key's metadata that the gateway holds the key to."""
+    if not isinstance(metadata, dict):
+        return {}
+    held = str(metadata.get(KEY_LIMITS_ENFORCED) or "").split(",")
+    return {
+        name: str(metadata[name])
+        for name in KEY_LIMITS
+        if name in held and metadata.get(name)
+    }
+
+
+def with_held_limits(metadata, stored):
+    """``metadata`` for a key that has ``stored``, with the limits it is held to.
+
+    An edit that does not name such a limit keeps it. One that does changes it, and
+    "0" takes it off.
+    """
+    held = held_limits(stored)
+    if not held:
+        return metadata
+    kept = {**held, **metadata, KEY_LIMITS_ENFORCED: ",".join(held)}
+    for name in held:
+        if not str(kept[name]).strip().isdecimal():
+            raise ValueError(f"{name} must be a whole number, 0 for no limit.")
+    return kept
 
 
 def platform_speech_marker(gateway_key_id):

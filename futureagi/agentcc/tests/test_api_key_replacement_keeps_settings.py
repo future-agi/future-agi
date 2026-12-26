@@ -433,3 +433,100 @@ def test_a_change_to_a_key_that_was_replaced_meanwhile_is_refused(
     assert response.status_code == 400, response.json()
     old_key.refresh_from_db()
     assert old_key.metadata["auth_allowed_ips"] == ["203.0.113.0/24"]
+
+
+HELD = {
+    "rate_limit_rpm": "2",
+    "rate_limit_tpm": "500",
+    "rate_limits_enforced": "rate_limit_rpm,rate_limit_tpm",
+}
+
+
+def _limits(metadata):
+    return {name: value for name, value in metadata.items() if name.startswith("rate_")}
+
+
+def _hold(key):
+    key.metadata = {**key.metadata, **HELD}
+    key.save(update_fields=["metadata"])
+
+
+@pytest.mark.parametrize(
+    "given, limits",
+    [
+        (
+            {"rate_limit_rpm": 2},
+            {"rate_limit_rpm": "2", "rate_limits_enforced": "rate_limit_rpm"},
+        ),
+        ({"rate_limit_rpm": 2, "rate_limit_tpm": 500}, HELD),
+        # A note of the caller's own, as before.
+        ({"metadata": {"rate_limit_rpm": "2"}}, {"rate_limit_rpm": "2"}),
+        ({}, {}),
+    ],
+)
+def test_the_gateway_is_told_which_limits_hold_a_new_key(
+    gateway, client_of, workspace, given, limits
+):
+    client, _ = client_of("member", workspace)
+    response = client.post(KEYS, {"name": "kiosk-app", **given}, format="json")
+    assert response.status_code == 201, response.json()
+    assert _limits(gateway.made[0]["metadata"]) == limits
+    assert _limits(_new_key().metadata) == limits
+
+
+def test_a_replacement_is_held_to_what_held_the_old_key(
+    gateway, client_of, workspace, old_key
+):
+    client, _ = client_of("admin", workspace)
+    _hold(old_key)
+    assert _replace(client, old_key).status_code == 201
+    assert _limits(gateway.made[0]["metadata"]) == HELD
+
+
+def test_a_note_of_an_old_key_does_not_hold_the_new_one(
+    gateway, client_of, workspace, old_key
+):
+    client, _ = client_of("admin", workspace)
+    assert _replace(client, old_key, rate_limit_tpm=900).status_code == 201
+    assert _limits(gateway.made[0]["metadata"]) == {
+        "rate_limit_rpm": "2",
+        "rate_limit_tpm": "900",
+        "rate_limits_enforced": "rate_limit_tpm",
+    }
+
+
+@pytest.mark.parametrize("given", [{"rate_limit_rpm": 9}, {"rate_limit_rpm": None}])
+def test_a_member_does_not_lift_a_limit_by_a_replacement(
+    gateway, client_of, workspace, old_key, given
+):
+    client, person = client_of("member", workspace)
+    _hold(old_key)
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(user=person)
+    assert _replace(client, old_key, **given).status_code == 403
+    assert gateway.made == []
+
+
+@pytest.mark.parametrize(
+    "role, metadata, status, limits",
+    [
+        ("member", {"env": "test"}, 200, HELD),
+        ("member", {"rate_limit_rpm": "2"}, 200, HELD),
+        ("member", {"rate_limit_rpm": "9"}, 403, HELD),
+        ("admin", {"rate_limit_rpm": "9"}, 200, {**HELD, "rate_limit_rpm": "9"}),
+        ("admin", {"rate_limit_rpm": "0"}, 200, {**HELD, "rate_limit_rpm": "0"}),
+        ("admin", {"rate_limit_rpm": "many"}, 400, HELD),
+        ("admin", {"rate_limits_enforced": ""}, 200, HELD),
+    ],
+)
+def test_an_edit_keeps_or_changes_a_limit_that_holds(
+    gateway, client_of, workspace, old_key, role, metadata, status, limits
+):
+    client, person = client_of(role, workspace)
+    _hold(old_key)
+    AgentccAPIKey.no_workspace_objects.filter(pk=old_key.pk).update(user=person)
+    response = client.patch(
+        f"{KEYS}{old_key.pk}/", {"metadata": metadata}, format="json"
+    )
+    assert response.status_code == status, response.json()
+    old_key.refresh_from_db()
+    assert _limits(old_key.metadata) == limits

@@ -132,6 +132,19 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.TenantStore != nil && id.OrgID != "" {
+		if orgCfg := s.TenantStore.Get(id.OrgID); orgCfg != nil && orgCfg.RateLimiting != nil && orgCfg.RateLimiting.Enabled {
+			// The limit that holds: the organization's per key, where the key has none of
+			// its own or a looser one.
+			every := orgCfg.RateLimiting.ResolveBucket(tenant.RateLimitScopeKey, key.ID, key.Name, key.KeyPrefix)
+			held := func(own, every int) int {
+				if own == 0 || every > 0 && every < own && key.LimitsOnlyTighten() {
+					return every
+				}
+				return own
+			}
+			info.RateLimits.RPM = held(info.RateLimits.RPM, int(every.RPM))
+			info.RateLimits.TPM = held(info.RateLimits.TPM, int(every.TPM))
+		}
 		if orgCfg := s.TenantStore.Get(id.OrgID); orgCfg != nil && orgCfg.Budgets != nil {
 			if budgetKey, keyBudget := lookupOrgKeyBudget(orgCfg.Budgets, key); keyBudget != nil {
 				period := keyBudget.Period

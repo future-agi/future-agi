@@ -7,6 +7,34 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A request or token limit given to a new key holds
+
+- A key made with `rate_limit_rpm` or `rate_limit_tpm` (`POST /agentcc/api-keys/`) is
+  held to it by the gateway: the next request in the same minute gets 429, as with
+  the limits of a key in the config file. Before, the limit was stored and shown and
+  limited nothing.
+- **Keys that exist stay as they are.** Their number is a note that nobody enforced,
+  and the key's page says "not enforced" beside it. To hold such a key to a limit,
+  make a new one, or replace it and give the limit. A replacement without one keeps
+  the note a note.
+- The limit cannot lift the organization's limit per key or the node's: the tighter
+  one counts. A key of the config file keeps its own limit instead of theirs, as
+  before.
+- An Owner or Admin changes the limit through the key's `metadata`
+  (`{"rate_limit_rpm": "10"}`), and `"0"` takes it off. An edit of the metadata that
+  does not name it keeps it. A member cannot change it.
+- `GET /v1/key` names the limit that holds, also when it is the organization's limit
+  per key. Before, it said 0 for both.
+- The metadata entry `rate_limits_enforced` names the limits that hold. A gateway of an
+  older version ignores it, and then the limit holds once the gateway is updated.
+
+Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
+`test_the_gateway_is_told_which_limits_hold_a_new_key`,
+`test_an_edit_keeps_or_changes_a_limit_that_holds`.
+
+**Who notices:** companies that make keys through the API with a limit. **What to do:**
+check the numbers that your program sends: they count now for each new key.
+
 ### A changed gateway key takes effect on every gateway
 
 - Where several gateways, or one with Redis, serve an install, a gateway leaves a copy
@@ -5735,8 +5763,8 @@ response carries the warnings.
   `org_id` (other than the key's own org), `access_groups`, `type`,
   `key_type`, `role`, `allow_policy_override`, `team`, `id`, `name` and
   `owner`. `log_content` is set through its own field, not through
-  `metadata`. `rate_limit_rpm`, `rate_limit_tpm` and `allowed_ips` are
-  refused either way (C22). `type`, `name` and `team` are plausible labels of
+  `metadata`. `rate_limit_rpm`, `rate_limit_tpm` and `allowed_ips` were
+  refused either way (C22; not so any more). `type`, `name` and `team` are plausible labels of
   your own: rename them.
   At the next key sync, the gateway drops reserved entries that keys already
   hold.
@@ -6017,7 +6045,9 @@ included), now fails with 400 `key_limit_not_enforced`, which names the
 fields, and nothing is saved. Before, a key could carry them in its
 `metadata`, where the gateway never applied them. Reads no longer show the
 three names in a key's `metadata`; a value stored before stays in the row,
-unused.
+unused. **Not so any more:** the fields are accepted, `allowed_ips` holds,
+and the two limits hold for keys made since "A request or token limit given to a new
+key holds" above.
 
 **C23. One timeout ceiling holds every request.**
 `server.max_request_timeout` (unset: `server.write_timeout`, 300 s by
@@ -7381,7 +7411,7 @@ take the key past its limit, and an answer served from the response cache
 is charged nothing. This window is the key's own, apart from its request
 limit, and is counted on each replica (Known limits). Before,
 `rate_limit_tpm` was read and limited nothing. Keys made through the
-platform cannot carry it (C22); the organization's `global_tpm` and
+platform could not carry it then (C22); the organization's `global_tpm` and
 `per_key_tpm` (C66) hold every key of the organization, one without a
 limit of its own included.
 

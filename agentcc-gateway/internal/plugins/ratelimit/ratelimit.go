@@ -250,7 +250,10 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}()
 	}
 
-	// Determine key ID and config-file key limits.
+	orgID := requestOrgID(rc)
+	orgRL := p.resolveOrgConfig(rc, orgID)
+
+	// Determine key ID and the key's own limits.
 	keyID := rc.Metadata["auth_key_id"]
 	keyOwnRPM := 0
 	keyOwnTPM := 0
@@ -258,6 +261,10 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		if key := p.keyStore.Get(keyID); key != nil {
 			keyOwnRPM = key.RateLimitRPM
 			keyOwnTPM = key.RateLimitTPM
+			if (keyOwnRPM > 0 || keyOwnTPM > 0) && key.LimitsOnlyTighten() {
+				rpm, tpm := p.limitsOfEveryKey(rc, orgRL)
+				keyOwnRPM, keyOwnTPM = unlessLooser(keyOwnRPM, rpm), unlessLooser(keyOwnTPM, tpm)
+			}
 		}
 	}
 
@@ -273,9 +280,6 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			return res
 		}
 	}
-
-	orgID := requestOrgID(rc)
-	orgRL := p.resolveOrgConfig(rc, orgID)
 
 	// Run unified multi-scope enforcement when the org has active limits, or
 	// when unified key-own TPM needs Redis-backed reservation & settlement.
@@ -317,6 +321,29 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	}
 
 	return pipeline.ResultContinue()
+}
+
+// limitsOfEveryKey is what a key without limits of its own is held to: its
+// organization's limits per key, else the node's requests per minute. 0 is none.
+func (p *Plugin) limitsOfEveryKey(rc *models.RequestContext, orgRL *tenant.RateLimitConfig) (rpm, tpm int) {
+	if orgRL != nil {
+		b := orgRL.ResolveBucket(tenant.RateLimitScopeKey, keyLookupKeys(rc)...)
+		rpm, tpm = int(b.RPM), int(b.TPM)
+	} else {
+		rpm = int(stampedLimit(rc, metaPerKeyRPM))
+	}
+	if rpm == 0 {
+		rpm = p.cfg.GlobalRPM
+	}
+	return rpm, tpm
+}
+
+// unlessLooser is own, or 0 when every is a tighter limit.
+func unlessLooser(own, every int) int {
+	if every > 0 && every < own {
+		return 0
+	}
+	return own
 }
 
 // requestWindowKey and tokenWindowKey namespace a standalone key's request and
