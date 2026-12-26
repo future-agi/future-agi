@@ -13,6 +13,7 @@ from typing import Any
 import structlog
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.paginator import EmptyPage, InvalidPage
 from django.db import (
     DatabaseError,
     IntegrityError,
@@ -37,6 +38,7 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -3678,6 +3680,41 @@ class AnnotationQueuePagination(ExtendedPageNumberPagination):
         return super().get_page_size(request)
 
 
+class AnnotationQueueListPagination(AnnotationQueuePagination):
+    """Clamp numeric out-of-range pages to the valid range for queue listings."""
+
+    def paginate_queryset(self, queryset, request, view=None):
+        page_size = self.get_page_size(request)
+        if not page_size:
+            return None
+
+        paginator = self.django_paginator_class(queryset, page_size)
+        page_number = self.get_page_number(request, paginator)
+        try:
+            self.page = paginator.page(page_number)
+        except EmptyPage:
+            try:
+                numeric_page = int(page_number)
+            except (TypeError, ValueError) as exc:
+                msg = self.invalid_page_message.format(
+                    page_number=page_number, message=str(exc)
+                )
+                raise NotFound(msg) from exc
+            clamped = 1 if numeric_page < 1 else paginator.num_pages
+            self.page = paginator.page(clamped)
+        except InvalidPage as exc:
+            msg = self.invalid_page_message.format(
+                page_number=page_number, message=str(exc)
+            )
+            raise NotFound(msg) from exc
+
+        if paginator.num_pages > 1 and self.template is not None:
+            self.display_page_controls = True
+
+        self.request = request
+        return list(self.page)
+
+
 QUEUE_EXPORT_CSV_HEADER = [
     "item_id",
     "source_type",
@@ -3960,7 +3997,7 @@ def _annotation_queue_integrity_error_message(exc: IntegrityError) -> str | None
 class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     serializer_class = AnnotationQueueSerializer
     permission_classes = [IsAuthenticated]
-    pagination_class = AnnotationQueuePagination
+    pagination_class = AnnotationQueueListPagination
     queryset = AnnotationQueue.no_workspace_objects.all()
     _gm = GeneralMethods()
 
