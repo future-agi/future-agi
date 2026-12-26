@@ -1,21 +1,13 @@
+import { createTheme } from "@mui/material/styles";
 import { describe, expect, it } from "vitest";
+import { palette } from "src/theme/palette";
 import {
   computeStaticChartBounds,
   getSimpleLineChartConfig,
 } from "../common";
 import { staticThresholdBands } from "../alertThresholdBands";
 
-const mockTheme = {
-  palette: {
-    mode: "light",
-    text: { primary: "rgb(0, 0, 0)", tertiary: "rgb(100, 100, 100)" },
-    error: { main: "rgb(200, 0, 0)" },
-    warning: { main: "rgb(200, 150, 0)" },
-    success: { main: "rgb(0, 150, 0)" },
-    primary: { main: "rgb(0, 100, 200)" },
-    charts: { series: ["rgb(0, 100, 200)"] },
-  },
-};
+const mockTheme = createTheme({ palette: palette("light") });
 
 describe("static alert chart y-axis bounds", () => {
   it("expands y-axis max to show Critical and Warning thresholds above the data", () => {
