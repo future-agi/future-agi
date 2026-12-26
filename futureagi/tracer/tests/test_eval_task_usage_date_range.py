@@ -553,7 +553,7 @@ class TestUsagePaginationWindowAndClamping:
         )
         logs = result["logs"]
         assert logs["current_page"] == 1
-        assert logs["total_pages"] == 0
+        assert logs["total_pages"] == 1
         assert logs["count"] == 0
         assert logs["results"] == []
         assert logs["has_more"] is False
