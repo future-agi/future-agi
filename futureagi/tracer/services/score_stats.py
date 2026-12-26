@@ -20,6 +20,14 @@ MIN_ANSWERS_TO_COMPARE = 20
 # The normal approximation of a share needs this many expected answers of each
 # kind in each period.
 MIN_EXPECTED = 5
+# A day is called unusual at three standard deviations, as control charts do:
+# a line of a hundred days on which nothing happened shows none.
+UNUSUAL_Z = 3.0
+UNUSUAL_CHANCE = 0.0027
+# The mean of fewer answers than this follows no normal curve.
+MIN_ANSWERS_OF_A_MEAN = 5
+# Up to this many answers a day the chance is counted term by term.
+EXACT_UP_TO = 200
 
 
 def finite(number: float | None) -> float | None:
@@ -87,6 +95,66 @@ def mean_change(now: dict[str, Any], before: dict[str, Any]) -> dict[str, Any] |
         error = math.sqrt(now["variance"] / now["n"] + before["variance"] / before["n"])
         clear = delta != 0 and abs(delta) >= CLEAR_Z * error
     return {"delta": delta, "clear": clear}
+
+
+def _at_least_as_far(hits: int, n: int, share: float) -> float:
+    """The chance that ``n`` answers with this ``share`` give a count as far
+    from what is expected as ``hits``, on either side."""
+    if n > EXACT_UP_TO:
+        z = abs(hits - n * share) / math.sqrt(n * share * (1 - share))
+        return math.erfc(z / math.sqrt(2))
+    chances = [
+        math.comb(n, k) * share**k * (1 - share) ** (n - k) for k in range(n + 1)
+    ]
+    return min(1.0, 2 * min(math.fsum(chances[: hits + 1]), math.fsum(chances[hits:])))
+
+
+def unusual_shares(days: Sequence[tuple[int, int]]) -> list[bool]:
+    """Which days, given as ``(hits, answers)``, are further from the other
+    days together than chance explains. A day of three answers can be: the
+    chance is counted, not read from a curve that needs many."""
+    hits = sum(day_hits for day_hits, _ in days)
+    total = sum(n for _, n in days)
+    flags = []
+    for day_hits, n in days:
+        rest = total - n
+        if not n or rest < MIN_ANSWERS_TO_COMPARE:
+            flags.append(False)
+            continue
+        # Half an answer of each kind more: others that all said the same do
+        # not make a first different answer impossible.
+        share = (hits - day_hits + 0.5) / (rest + 1)
+        flags.append(_at_least_as_far(day_hits, n, share) < UNUSUAL_CHANCE)
+    return flags
+
+
+def unusual_means(days: Sequence[Sequence[float]]) -> list[bool]:
+    """Which days, given as their answers, have a mean further from that of
+    the other days together than chance explains."""
+    total = sum(len(day) for day in days)
+    quiet = [False] * len(days)
+    if total < MIN_ANSWERS_TO_COMPARE:
+        return quiet
+    try:
+        center = math.fsum(value for day in days for value in day) / total
+        sums = [math.fsum(value - center for value in day) for day in days]
+        squares = [math.fsum((value - center) ** 2 for value in day) for day in days]
+        all_squares = math.fsum(squares)
+    except OverflowError:
+        return quiet
+    all_sum = math.fsum(sums)
+    flags = []
+    for index, day in enumerate(days):
+        n, rest = len(day), total - len(day)
+        if n < MIN_ANSWERS_OF_A_MEAN or rest < MIN_ANSWERS_TO_COMPARE:
+            flags.append(False)
+            continue
+        rest_mean = (all_sum - sums[index]) / rest
+        variance = (all_squares - squares[index] - rest * rest_mean**2) / (rest - 1)
+        apart = abs(sums[index] / n - rest_mean)
+        error = math.sqrt(max(variance, 0.0) * (1 / n + 1 / rest))
+        flags.append(error > 0 and apart > UNUSUAL_Z * error)
+    return flags
 
 
 def _expected_all_same(counts: Sequence[int], answers: int) -> float:

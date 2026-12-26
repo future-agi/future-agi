@@ -161,7 +161,11 @@ from tracer.views.run_summary import (
     ProjectRunSummaryView,
 )
 from tracer.views.saved_view import SavedViewViewSet
-from tracer.views.score_analytics import ScoreAnalyticsView, ScoreOverviewView
+from tracer.views.score_analytics import (
+    ScoreAnalyticsView,
+    ScoreOverviewView,
+    ScoreWrittenView,
+)
 from tracer.views.shared_link import (
     SharedIssueSidebarView,
     SharedLinkViewSet,
@@ -288,6 +292,11 @@ urlpatterns = [
         "score-analytics/overview/",
         ScoreOverviewView.as_view(),
         name="score-analytics-overview",
+    ),
+    path(
+        "score-analytics/written/",
+        ScoreWrittenView.as_view(),
+        name="score-analytics-written",
     ),
     path(
         "observe-comments/",

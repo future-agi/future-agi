@@ -1,8 +1,8 @@
 """Every score of an Observe project at once, for the Annotation scores page.
 
-One Postgres statement answers it, however many scores the project has: it
-reads the latest ``OVERVIEW_MAX_ROWS`` scores of the range and of the equally
-long period before it, and groups those. Where they begin is one probe of the
+One Postgres statement counts, however many scores the project has: it reads
+the latest ``OVERVIEW_MAX_ROWS`` scores of the range and of the equally long
+period before it, and groups those. Where they begin is one probe of the
 index on the project and the time, so what lies before is never read. A project
 with more than that is not refused: the answer says from when on it counts.
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -22,9 +23,11 @@ from tracer.services import score_analytics as base
 from tracer.services.score_details import (
     ITEM_KINDS,
     compare_periods,
+    given_by,
     headline,
     label_scale,
     last_scored_at,
+    named_givers,
     parse_value,
     period_before,
 )
@@ -37,11 +40,20 @@ OVERVIEW_BINS = 10
 OVERVIEW_CATEGORIES = 6
 MAX_LATEST_TEXT = 200
 
-# ``scores`` is read once and grouped four ways. The value of a text score is
+# ``scores`` is read once and grouped five ways. The value of a text score is
 # left out of the grouping: each is its own, and only the latest is shown.
+# 'differ' is one row for each thing on which the people who scored it, by their
+# latest answers, did not all store the same value.
 _SQL = """
 WITH scores AS MATERIALIZED ({scores}),
-marked AS (SELECT *, created_at >= %s AS in_range FROM scores)
+marked AS (
+    SELECT *, created_at >= %s AS in_range,
+           CASE source_type
+               WHEN 'observation_span'
+                   THEN concat(trace_id::text, '/', observation_span_id)
+               WHEN 'trace_session' THEN trace_session_id::text
+               ELSE trace_id::text END AS item
+    FROM scores)
 SELECT 'read' AS part, NULL::uuid AS label_id, NULL::text AS a, NULL::text AS b,
        count(*) AS n, min(created_at) AS at
 FROM marked
@@ -56,13 +68,19 @@ SELECT 'giver', label_id, score_source,
        count(*), max(created_at)
 FROM marked WHERE in_range GROUP BY 2, 3, 4
 UNION ALL
-SELECT 'item', NULL::uuid, source_type, NULL::text,
-       count(DISTINCT CASE source_type
-           WHEN 'observation_span' THEN concat(trace_id::text, '/', observation_span_id)
-           WHEN 'trace_session' THEN trace_session_id::text
-           ELSE trace_id::text END),
+SELECT 'item', NULL::uuid, source_type, NULL::text, count(DISTINCT item),
        NULL::timestamptz
 FROM marked WHERE in_range GROUP BY 3
+UNION ALL
+SELECT 'differ', label_id, NULL::text, jsonb_agg(DISTINCT value)::text, 1,
+       NULL::timestamptz
+FROM (SELECT DISTINCT ON (label_id, source_type, item, annotator_id)
+             label_id, source_type, item, value
+      FROM marked
+      WHERE in_range AND score_source = %s AND annotator_id IS NOT NULL
+        AND NOT label_id = ANY(%s::uuid[])
+      ORDER BY label_id, source_type, item, annotator_id, created_at DESC) AS said
+GROUP BY label_id, source_type, item HAVING count(DISTINCT value) > 1
 UNION ALL
 (SELECT DISTINCT ON (label_id) 'text', label_id, NULL::text, value::text, 1, created_at
  FROM marked WHERE in_range AND label_id = ANY(%s::uuid[])
@@ -109,6 +127,8 @@ def _read(queryset: Any, text_label_ids: list[str], start: datetime) -> list[tup
                 start,
                 text_label_ids,
                 ScoreSource.HUMAN.value,
+                ScoreSource.HUMAN.value,
+                text_label_ids,
                 text_label_ids,
             ],
         )
@@ -162,6 +182,7 @@ def _row(
     givers: list[tuple[str, str | None, int, datetime]],
     latest: str | None,
     before_complete: bool,
+    differ: int,
 ) -> dict[str, Any]:
     kind = base.kind_of(label.type)
     n = sum(now.values())
@@ -202,12 +223,40 @@ def _row(
         "before": earlier,
         "change": change,
         "people": len({person for source, person, *_ in givers if person}),
+        "differ": differ,
         "sources": [
             {"score_source": source, "n": count}
             for source, count in sources.most_common()
         ],
         "last_at": max(at for *_, at in givers),
     }
+
+
+def _everyone(
+    project: Any,
+    organization: Any,
+    label_ids: Iterable[str],
+    before_start: datetime,
+    start: datetime,
+    end: datetime,
+    filters: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Who gave the scores the page counts when nobody is picked: the choices
+    of whose scores to look at stay while one is chosen."""
+    cut = _cut_at(project, start=before_start, end=end, rows=OVERVIEW_MAX_ROWS)
+    return given_by(
+        base.project_scores(
+            project,
+            organization,
+            start=max(start, cut) if cut else start,
+            end=end,
+            filters={
+                key: value
+                for key, value in filters.items()
+                if key not in ("score_source", "annotator_id")
+            },
+        ).filter(label_id__in=list(label_ids))
+    )
 
 
 def score_overview(
@@ -229,6 +278,7 @@ def score_overview(
         "items": dict.fromkeys(ITEM_KINDS.values(), 0),
         "people": 0,
         "sources": [],
+        "given_by": [],
         "counted_from": None,
         "before_counted": True,
         "scores": [],
@@ -263,6 +313,7 @@ def score_overview(
     counts: dict[tuple[str, str], Counter[Any]] = defaultdict(Counter)
     given: dict[str, list[tuple[str, str | None, int, datetime]]] = defaultdict(list)
     latest: dict[str, str] = {}
+    differ: Counter[str] = Counter()
     before_complete = True
     for part, label_id, a, b, n, at in rows:
         key = str(label_id) if label_id else ""
@@ -284,6 +335,12 @@ def score_overview(
                 counts[key, a][value] += n
         elif part == "giver":
             given[key].append((a, b, n, at))
+        elif part == "differ":
+            # One choice can be stored in two ways; the page compares answers.
+            label = by_id[key]
+            said = {parse_value(label, value) for value in json.loads(b)}
+            said = {tuple(sorted(v)) if isinstance(v, tuple) else v for v in said}
+            differ[key] += len(said - {None}) > 1
         elif part == "item":
             report["items"][ITEM_KINDS[a]] = n
         elif part == "text":
@@ -293,6 +350,7 @@ def score_overview(
 
     sources: Counter[str] = Counter()
     people: set[str] = set()
+    everyone: Counter[tuple[str, str | None]] = Counter()
     for key, label in by_id.items():
         now = counts[key, "now"]
         if not sum(now.values()):
@@ -306,15 +364,22 @@ def score_overview(
                 given[key],
                 latest.get(key),
                 before_complete,
+                differ[key],
             )
         )
         for source, person, n, _ in given[key]:
             sources[source] += n
+            everyone[source, person] += n
             if person:
                 people.add(person)
     report["scores"].sort(key=lambda row: (-row["n"], row["label"]["name"].lower()))
     report["n"] = sum(row["n"] for row in report["scores"])
     report["people"] = len(people)
+    report["given_by"] = (
+        _everyone(project, organization, by_id, before_start, start, end, filters)
+        if filters
+        else named_givers(everyone)
+    )
     report["sources"] = [
         {"score_source": source, "n": n} for source, n in sources.most_common()
     ]

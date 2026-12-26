@@ -2,25 +2,36 @@
 
 ``score_analytics`` counts a score's answers; this says what a person needs to
 act on them, from the same rows: what each bar and day opens, the period
-before, who scored, where the people who scored the same thing differ, and the
-latest written answers or comments.
+before, who scored, where the people who scored the same thing differ, from
+each other and from the end users, and the latest written answers or comments.
 
 Reads for one request, whatever the volume: the rows of the window and of the
-period before (each at most ``SCORE_ANALYTICS_MAX_ROWS``), the names of the
-people, the latest comments, and one ClickHouse point read for the titles of
-the traces that are listed.
+period before (each at most ``SCORE_ANALYTICS_MAX_ROWS``), the scores of the
+same traces and spans under other names (none where the project has more than
+``MAX_SCORES_TO_PAIR`` in the window), the names of the people, the latest
+comments and how many there are, and two bounded ClickHouse reads by id: the
+titles of the traces that are listed, and when the first scored one began.
 """
 
 from __future__ import annotations
 
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any
 
 import structlog
+from django.db.models import (
+    Count,
+    F,
+    Func,
+    Q,
+    TextField,
+)
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from accounts.models.user import User
@@ -31,17 +42,26 @@ from tracer.services.score_stats import (
     moments,
     reviewer_agreement,
     share_change,
+    unusual_means,
+    unusual_shares,
 )
 
 logger = structlog.get_logger(__name__)
 
 # People, differences and written answers listed; the counts beside them cover all.
 MAX_PEOPLE = 50
-MAX_DIFFERENCES = 50
+MAX_DIFFERENCES = 200
 MAX_WRITTEN = 20
 MAX_TITLE_LENGTH = 160
+# Equal written answers listed with how often each was given.
+MAX_SAID_MOST = 6
 # Listed sessions are named by their first trace, found among at most so many.
 MAX_SESSION_TRACES = 5_000
+# When the first scored trace began is looked up for at most so many of them.
+MAX_ITEMS_TO_DATE = 5_000
+# Which other scores share traces with this one is read only where the project
+# has no more scores than this in the window.
+MAX_SCORES_TO_PAIR = 100_000
 # The trend goes by the week over a longer range than this, and over one of
 # four weeks or more whose days would hold fewer answers than this each: a
 # line through days of one or two answers shows chance, not a trend.
@@ -93,34 +113,24 @@ def parse_value(label: Any, value: Any) -> Any:
     return base.stats.scalar(value, label.type)
 
 
+def _answer(label: Any, row: Sequence[Any]) -> Answer:
+    """One read row; its ``value`` is None when it holds no usable answer."""
+    value, at, trace_id, span_id, source_type, session_id, annotator, source = row
+    return Answer(
+        value=parse_value(label, value),
+        at=at,
+        source_type=source_type,
+        trace_id=_text(trace_id),
+        span_id=_text(span_id),
+        session_id=_text(session_id),
+        annotator_id=_text(annotator),
+        score_source=source,
+    )
+
+
 def answers_of(label: Any, rows: Iterable[Sequence[Any]]) -> list[Answer]:
-    answers = []
-    for (
-        value,
-        at,
-        trace_id,
-        span_id,
-        source_type,
-        session_id,
-        annotator,
-        source,
-    ) in rows:
-        parsed = parse_value(label, value)
-        if parsed is None:
-            continue
-        answers.append(
-            Answer(
-                value=parsed,
-                at=at,
-                source_type=source_type,
-                trace_id=_text(trace_id),
-                span_id=_text(span_id),
-                session_id=_text(session_id),
-                annotator_id=_text(annotator),
-                score_source=source,
-            )
-        )
-    return answers
+    answers = (_answer(label, row) for row in rows)
+    return [answer for answer in answers if answer.value is not None]
 
 
 def count_items(answers: Iterable[Answer]) -> dict[str, int]:
@@ -194,6 +204,8 @@ def trend_details(
     trend: Sequence[dict[str, Any]],
     answers: Iterable[Answer],
     *,
+    kind: str,
+    category: str | None,
     day_of: Callable[[datetime], date],
     tz: tzinfo,
     step: str,
@@ -201,16 +213,27 @@ def trend_details(
     end: datetime,
 ) -> None:
     """Adds to each point the instants it covers (inside the asked range, so
-    the list opened with them holds the same answers) and what was scored."""
+    the list opened with them holds the same answers), what was scored, and
+    whether its headline (``category`` is the one it names) is further from
+    the other points than chance explains."""
     grouped: dict[str, list[Answer]] = defaultdict(list)
     for answer in answers:
         grouped[day_of(answer.at).isoformat()].append(answer)
+    given = [grouped.get(point["date"], []) for point in trend]
+    unusual = [False] * len(given)
+    if kind == "numeric":
+        unusual = unusual_means([[one.value for one in day] for day in given])
+    elif kind == "categorical" and category is not None:
+        unusual = unusual_shares(
+            [(sum(category in one.value for one in day), len(day)) for day in given]
+        )
     length = timedelta(days=7 if step == "week" else 1)
-    for point in trend:
+    for point, day_answers, stands_out in zip(trend, given, unusual, strict=True):
         day = date.fromisoformat(point["date"])
         point["start"] = max(_instant(day, tz), start)
         point["end"] = min(_instant(day + length, tz), end)
-        point["items"] = count_items(grouped.get(point["date"], ()))
+        point["items"] = count_items(day_answers)
+        point["unusual"] = stands_out
 
 
 # ── the number read first, and the period before ────────────────────────────
@@ -359,19 +382,61 @@ def givers(
     return entries
 
 
+def given_by(queryset: Any) -> list[dict[str, Any]]:
+    """Who gave the scores of ``queryset`` and how many: each person, then the
+    end users, the API and the rest as one giver each. One grouped read."""
+    counts: Counter[tuple[str, str | None]] = Counter()
+    for source, annotator_id, n in (
+        queryset.order_by()
+        .values_list("score_source", "annotator_id")
+        .annotate(n=Count("pk"))
+    ):
+        person = source == ScoreSource.HUMAN.value and annotator_id
+        counts[source, str(annotator_id) if person else None] += n
+    return named_givers(counts)
+
+
+def named_givers(
+    counts: Mapping[tuple[str, str | None], int],
+) -> list[dict[str, Any]]:
+    """``counts`` by source and person, with the people's names: the choices
+    of whose scores to look at."""
+    names = user_names(person for _, person in counts if person)
+    human = ScoreSource.HUMAN.value
+    entries = [
+        {
+            "score_source": source,
+            "annotator_id": person,
+            "name": names.get(person) if person else None,
+            "n": n,
+        }
+        for (source, person), n in counts.items()
+    ]
+    entries.sort(
+        key=lambda entry: (
+            entry["score_source"] != human,
+            -entry["n"],
+            entry["name"] or entry["score_source"],
+        )
+    )
+    return _listed(entries)
+
+
+def _listed(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The people who gave most and every other giver, of entries that start
+    with the people."""
+    people = sum(
+        entry["score_source"] == ScoreSource.HUMAN.value for entry in entries
+    )
+    return entries[: min(people, MAX_PEOPLE)] + entries[people:]
+
+
 # ── do they agree ───────────────────────────────────────────────────────────
 
 
-def reviewers(
-    label: Any, answers: Iterable[Answer], names: dict[str, str]
-) -> dict[str, Any] | None:
-    """How the people who scored the same trace, span or session agree, and
-    where they differ. Each person counts once per item, with their latest
-    answer. End users and the API are not reviewers. None for text."""
-    kind = base.kind_of(label.type)
-    if kind == "text":
-        return None
-    numeric = kind == "numeric"
+def _latest_by_person(answers: Iterable[Answer]) -> dict[Any, dict[str, Answer]]:
+    """What each reviewer said of each item, their latest answer. End users
+    and the API are not reviewers."""
     by_item: dict[Any, dict[str, Answer]] = defaultdict(dict)
     for answer in answers:
         if answer.score_source != ScoreSource.HUMAN.value or not answer.annotator_id:
@@ -380,14 +445,71 @@ def reviewers(
         known = by_person.get(answer.annotator_id)
         if known is None or answer.at > known.at:
             by_person[answer.annotator_id] = answer
-    shared = [
-        list(by_person.values()) for by_person in by_item.values() if len(by_person) > 1
+    return by_item
+
+
+def _comparable(answer: Answer) -> Any:
+    """What two answers are compared by: the choices of one in any order."""
+    if isinstance(answer.value, tuple):
+        return tuple(sorted(answer.value))
+    return answer.value
+
+
+def _differences(
+    differing: list[tuple[float, float | None, list[Answer]]], names: dict[str, str]
+) -> list[dict[str, Any]]:
+    """The items to look at first: those with the highest first number, then
+    the ones scored last. The second is how far the answers are apart."""
+    differing.sort(
+        key=lambda entry: (entry[0], max(answer.at for answer in entry[2])),
+        reverse=True,
+    )
+    human = ScoreSource.HUMAN.value
+
+    def order(answer: Answer) -> tuple[bool, str]:
+        return answer.score_source != human, names.get(answer.annotator_id or "", "")
+
+    return [
+        {
+            "item": _item_ref(given[0]),
+            "at": max(answer.at for answer in given),
+            "gap": gap,
+            "answers": [
+                {
+                    "score_source": answer.score_source,
+                    "annotator_id": answer.annotator_id
+                    if answer.score_source == human
+                    else None,
+                    "name": names.get(answer.annotator_id or "")
+                    if answer.score_source == human
+                    else None,
+                    "value": answer.value if isinstance(answer.value, float) else None,
+                    "values": list(answer.value)
+                    if isinstance(answer.value, tuple)
+                    else [],
+                }
+                for answer in sorted(given, key=order)
+            ],
+        }
+        for _, gap, given in differing[:MAX_DIFFERENCES]
     ]
 
-    def comparable(answer: Answer) -> Any:
-        return answer.value if numeric else tuple(sorted(answer.value))
 
-    groups = [[comparable(answer) for answer in given] for given in shared]
+def reviewers(
+    label: Any, answers: Iterable[Answer], names: dict[str, str]
+) -> dict[str, Any] | None:
+    """How the people who scored the same trace, span or session agree, and
+    where they differ. None for text."""
+    kind = base.kind_of(label.type)
+    if kind == "text":
+        return None
+    numeric = kind == "numeric"
+    shared = [
+        list(by_person.values())
+        for by_person in _latest_by_person(answers).values()
+        if len(by_person) > 1
+    ]
+    groups = [[_comparable(answer) for answer in given] for given in shared]
     result = reviewer_agreement(groups, numeric=numeric)
     result["min_overlap"] = base.MIN_OVERLAP
     result["items"] = count_items(given[0] for given in shared)
@@ -395,32 +517,134 @@ def reviewers(
     for given, values in zip(shared, groups, strict=True):
         if len(set(values)) == 1:
             continue
-        differing.append((max(values) - min(values) if numeric else None, given))
-    differing.sort(
-        key=lambda entry: (entry[0] or 0, max(answer.at for answer in entry[1])),
-        reverse=True,
-    )
+        gap = max(values) - min(values) if numeric else None
+        differing.append((gap or 0.0, gap, given))
     result["differ"] = len(differing)
-    result["differences"] = [
-        {
-            "item": _item_ref(given[0]),
-            "at": max(answer.at for answer in given),
-            "gap": gap,
-            "answers": [
-                {
-                    "annotator_id": answer.annotator_id,
-                    "name": names.get(answer.annotator_id or ""),
-                    "value": answer.value if numeric else None,
-                    "values": [] if numeric else list(answer.value),
-                }
-                for answer in sorted(
-                    given, key=lambda answer: names.get(answer.annotator_id or "", "")
-                )
-            ],
-        }
-        for gap, given in differing[:MAX_DIFFERENCES]
-    ]
+    result["differences"] = _differences(differing, names)
     return result
+
+
+def reviewers_and_end_users(
+    label: Any, answers: Sequence[Answer], names: dict[str, str]
+) -> dict[str, Any] | None:
+    """What reviewers said of the things an end user scored too, against what
+    the end user said (their latest answer). None for text, and where no thing
+    has both.
+
+    ``opposed`` counts where every reviewer said one thing and the end user
+    another; where the reviewers differ among themselves it says nothing."""
+    kind = base.kind_of(label.type)
+    if kind == "text":
+        return None
+    numeric = kind == "numeric"
+    users: dict[Any, Answer] = {}
+    for answer in answers:
+        if answer.score_source != ScoreSource.END_USER.value:
+            continue
+        known = users.get(answer.item)
+        if known is None or answer.at > known.at:
+            users[answer.item] = answer
+    shared = [
+        (list(by_person.values()), users[item])
+        for item, by_person in _latest_by_person(answers).items()
+        if item in users
+    ]
+    if not shared:
+        return None
+    same = 0
+    opposed: Counter[tuple[Any, Any]] = Counter()
+    review_means: list[float] = []
+    differing = []
+    for given, user in shared:
+        said, asked = {_comparable(answer) for answer in given}, _comparable(user)
+        gap = None
+        if numeric:
+            mean = base.stats.numeric_mean([answer.value for answer in given])
+            if mean is not None:
+                review_means.append(mean)
+                gap = abs(mean - user.value)
+        if said == {asked}:
+            same += 1
+            continue
+        if len(said) == 1:
+            opposed[next(iter(said)), asked] += 1
+        first = gap if numeric else float(len(said) == 1)
+        differing.append((first or 0.0, gap, [*given, user]))
+    return {
+        "n": len(shared),
+        "items": count_items(user for _, user in shared),
+        "same": same,
+        "differ": len(differing),
+        "reviewers_mean": base.stats.numeric_mean(review_means) if numeric else None,
+        "end_users_mean": base.stats.numeric_mean([user.value for _, user in shared])
+        if numeric
+        else None,
+        "opposed": []
+        if numeric
+        else [
+            {"reviewers": list(theirs), "end_user": list(asked), "n": n}
+            for (theirs, asked), n in opposed.most_common()
+        ],
+        "differences": _differences(differing, names),
+    }
+
+
+# ── which other scores can be set against it ────────────────────────────────
+
+
+def compare_with(
+    label: Any,
+    labels: Iterable[Any],
+    rows: Sequence[Sequence[Any]],
+    queryset: Any,
+) -> list[dict[str, Any]]:
+    """The scores that can be compared with ``label``, those with the most
+    traces and spans in common first and none that shares too few. ``n`` is
+    None for all of them where the project has more scores than are paired.
+
+    ``queryset`` holds the project's scores in the window, ``rows`` the ones
+    of ``label``."""
+    others = [
+        other
+        for other in labels
+        if other.id != label.id and base._comparable(label, other)
+    ]
+    mine = base.per_item(label, rows) if others else {}
+    if not mine:
+        return []
+    recent = queryset.order_by("-created_at").values_list("pk")
+    if recent[MAX_SCORES_TO_PAIR : MAX_SCORES_TO_PAIR + 1].exists():
+        return [{**base.label_summary(other), "n": None} for other in others]
+    own = queryset.filter(label=label).order_by()
+    found: dict[Any, list[Any]] = defaultdict(list)
+    for label_id, *row in (
+        queryset.filter(label__in=others)
+        .filter(
+            Q(
+                source_type="trace",
+                trace_id__in=own.filter(source_type="trace").values("trace_id"),
+            )
+            | Q(
+                source_type="observation_span",
+                observation_span_id__in=own.filter(
+                    source_type="observation_span"
+                ).values("observation_span_id"),
+            )
+        )
+        .order_by()
+        .values_list("label_id", *base.ROW_FIELDS)
+    ):
+        found[label_id].append(row)
+    entries = [
+        {
+            **base.label_summary(other),
+            "n": len(mine.keys() & base.per_item(other, found[other.id]).keys()),
+        }
+        for other in others
+    ]
+    entries = [entry for entry in entries if entry["n"] >= base.MIN_OVERLAP]
+    entries.sort(key=lambda entry: (-entry["n"], entry["name"].lower()))
+    return entries
 
 
 # ── what they wrote ─────────────────────────────────────────────────────────
@@ -429,7 +653,7 @@ def reviewers(
 def _written(answer: Answer, text: str, names: dict[str, str]) -> dict[str, Any]:
     value = answer.value
     return {
-        "text": text,
+        "text": text.strip(),
         "value": value if isinstance(value, (int, float)) else None,
         "values": list(value) if isinstance(value, tuple) else [],
         "score_source": answer.score_source,
@@ -449,21 +673,89 @@ def written_answers(
     return [_written(answer, answer.value, names) for answer in latest]
 
 
-def comments(label: Any, queryset: Any) -> list[tuple[Answer, str]]:
-    """The latest comments left beside the answers of any other score."""
-    rows = list(
-        queryset.filter(label=label)
-        .exclude(notes__isnull=True)
-        .exclude(notes="")
-        .order_by("-created_at", "-id")
-        .values_list(*base.ROW_FIELDS, "notes")[:MAX_WRITTEN]
+def said_most(answers: Iterable[Answer]) -> list[dict[str, Any]]:
+    """Written answers given more than once, the most frequent first, so a
+    text score too says what was said most. Capitals make no difference, as
+    they make none to the filter that lists the traces behind one."""
+    grouped: dict[str, list[Answer]] = defaultdict(list)
+    for answer in answers:
+        grouped[answer.value.lower()].append(answer)
+    repeated = [given for given in grouped.values() if len(given) > 1]
+    repeated.sort(
+        key=lambda given: (len(given), max(answer.at for answer in given)),
+        reverse=True,
     )
-    result = []
-    for *row, notes in rows:
-        parsed = answers_of(label, [row])
-        if parsed and str(notes).strip():
-            result.append((parsed[0], str(notes).strip()))
-    return result
+    return [
+        {
+            "text": max(given, key=lambda answer: answer.at).value,
+            "n": len(given),
+            "items": count_items(given),
+        }
+        for given in repeated[:MAX_SAID_MOST]
+    ]
+
+
+class _PlainJsonText(Func):
+    """The text of a JSON value that is nothing but a text."""
+
+    template = (
+        "(CASE WHEN jsonb_typeof(%(expressions)s) = 'string'"
+        " THEN %(expressions)s #>> '{}' END)"
+    )
+    output_field = TextField()
+
+
+def _with_words(label: Any, queryset: Any) -> Any:
+    """The scores of ``label`` that carry words, as ``words``: the answers of a
+    text score, the comments left beside the answers of any other."""
+    words = (
+        Coalesce(KeyTextTransform("text", "value"), _PlainJsonText(F("value")))
+        if base.kind_of(label.type) == "text"
+        else F("notes")
+    )
+    return (
+        queryset.filter(label=label).annotate(words=words).filter(words__regex=r"\S")
+    )
+
+
+def _words_page(
+    label: Any, queryset: Any, offset: int, limit: int
+) -> list[tuple[Answer, str]]:
+    rows = queryset.order_by("-created_at", "-id").values_list(
+        *base.ROW_FIELDS, "words"
+    )[offset : offset + limit]
+    return [(_answer(label, row), str(words).strip()) for *row, words in rows]
+
+
+def written_page(
+    project: Any,
+    organization: Any,
+    label: Any,
+    *,
+    start: datetime,
+    end: datetime,
+    filters: dict[str, Any],
+    search: str = "",
+    offset: int = 0,
+    limit: int = MAX_WRITTEN,
+) -> dict[str, Any]:
+    """The written answers or comments of one score, the latest first, from
+    ``offset`` on; with ``search`` only those that contain it."""
+    queryset = _with_words(
+        label,
+        base.project_scores(
+            project, organization, start=start, end=end, filters=filters
+        ),
+    )
+    if search:
+        queryset = queryset.filter(words__icontains=search)
+    noted = _words_page(label, queryset, offset, limit)
+    names = user_names(
+        answer.annotator_id for answer, _ in noted if answer.annotator_id
+    )
+    written = [_written(answer, text, names) for answer, text in noted]
+    add_titles(project, [entry["item"] for entry in written])
+    return {"total": queryset.count(), "written": written}
 
 
 # ── titles ──────────────────────────────────────────────────────────────────
@@ -539,6 +831,41 @@ def add_titles(project: Any, refs: Sequence[dict[str, Any]]) -> None:
         ref["title"] = titles.get(trace_id) if trace_id else None
 
 
+# ── where the lists have to begin ───────────────────────────────────────────
+
+
+def first_item_at(project: Any, answers: Iterable[Answer]) -> datetime | None:
+    """When the first of the scored traces, spans and sessions began. A trace
+    can be scored long after it ran, so the lists behind the page's numbers
+    look from here on. None when there are too many to look up, or the read
+    fails: the page then lets the lists look far back."""
+    trace_ids: set[str] = set()
+    session_ids: set[str] = set()
+    for answer in answers:
+        if answer.source_type == "trace_session":
+            if answer.session_id:
+                session_ids.add(answer.session_id)
+        elif answer.trace_id:
+            trace_ids.add(answer.trace_id)
+    if not 0 < len(trace_ids) + len(session_ids) <= MAX_ITEMS_TO_DATE:
+        return None
+    from tracer.services.clickhouse.v2 import get_reader
+
+    try:
+        with get_reader() as reader:
+            began: datetime | None = reader.earliest_start(
+                project_id=str(project.id),
+                trace_ids=trace_ids,
+                session_ids=session_ids,
+            )
+            return began
+    except Exception:
+        logger.warning(
+            "score_first_item_unavailable", project_id=str(project.id), exc_info=True
+        )
+        return None
+
+
 # ── the last score, when the range holds none ───────────────────────────────
 
 
@@ -574,26 +901,57 @@ def score_report(
     bins: int = base.DEFAULT_BINS,
     tz: tzinfo,
 ) -> dict[str, Any]:
-    """``score_analytics`` with the details above for the score in ``label``."""
+    """``score_analytics`` with the details above for the score in ``label``.
+
+    A score given more often in the range than one read covers is not refused:
+    its latest answers are counted, and ``counted_from`` (also the start of
+    ``window``) says from when on."""
     filters = filters or {}
+    labels = base.project_labels(project, organization)
     rows: list[Any] = []
-    report: dict[str, Any] = base.score_analytics(
-        project,
-        organization,
-        start=start,
-        end=end,
-        label=label,
-        compare_label=compare_label,
-        filters=filters,
-        bins=bins,
-        days_of=lambda n: day_grouper(tz, trend_step(start, end, n)),
-        rows_out=rows,
-    )
+
+    def scores(start: datetime | None, end: datetime | None) -> Any:
+        return base.project_scores(
+            project, organization, start=start, end=end, filters=filters
+        )
+
+    def counted(start: datetime) -> dict[str, Any]:
+        rows.clear()
+        result: dict[str, Any] = base.score_analytics(
+            project,
+            organization,
+            start=start,
+            end=end,
+            label=label,
+            compare_label=compare_label,
+            filters=filters,
+            bins=bins,
+            days_of=lambda n: day_grouper(tz, trend_step(start, end, n)),
+            rows_out=rows,
+            labels=labels,
+        )
+        return result
+
+    counted_from = None
+    try:
+        report = counted(start)
+    except base.ScoreAnalyticsReadBoundExceeded:
+        counted_from = base.latest_rows_begin(scores(start, end), label)
+        # None: it is the score compared with that has too many.
+        if counted_from is None:
+            raise
+        start = counted_from
+        report = counted(start)
+        # Too many given at one instant: there is no later one to count from.
+        if not rows:
+            raise
     step = trend_step(start, end, len(rows))
-    report.update(trend_step=step, details=None)
+    report.update(trend_step=step, counted_from=counted_from, details=None)
     if label is None:
         return report
 
+    if report["agreement"] is not None:
+        report["agreement"]["scale"] = label_scale(compare_label)
     distribution = report["distribution"]
     answers = answers_of(label, rows)
     numeric = distribution["kind"] == "numeric"
@@ -604,9 +962,12 @@ def score_report(
     distribution["category_items"] = (
         category_items(distribution["categories"], answers) if categorical else []
     )
+    top = headline(label, distribution)
     trend_details(
         report["trend"],
         answers,
+        kind=distribution["kind"],
+        category=top["category"],
         day_of=day_grouper(tz, step),
         tz=tz,
         step=step,
@@ -614,19 +975,9 @@ def score_report(
         end=end,
     )
 
-    top = headline(label, distribution)
     before_start, before_end = period_before(start, end)
     try:
-        before_rows = base._label_rows(
-            base.project_scores(
-                project,
-                organization,
-                start=before_start,
-                end=before_end,
-                filters=filters,
-            ),
-            label,
-        )
+        before_rows = base._label_rows(scores(before_start, before_end), label)
     except base.ScoreAnalyticsReadBoundExceeded:
         # The range itself is within the bound: it stands without a comparison.
         before_rows = None
@@ -637,11 +988,12 @@ def score_report(
         Counter(answer.value for answer in answers_of(label, before_rows or ())),
     )
 
-    queryset = base.project_scores(
-        project, organization, start=start, end=end, filters=filters
-    )
+    queryset = scores(start, end)
     is_text = distribution["kind"] == "text"
-    noted = [] if is_text else comments(label, queryset)
+    with_words = None if is_text else _with_words(label, queryset)
+    noted = (
+        [] if with_words is None else _words_page(label, with_words, 0, MAX_WRITTEN)
+    )
     names = user_names(
         {
             answer.annotator_id
@@ -651,18 +1003,26 @@ def score_report(
     )
     people = givers(label, top["category"], answers, names)
     agreement = reviewers(label, answers, names)
-    written = (
-        written_answers(answers, names)
-        if is_text
-        else [_written(answer, text, names) for answer, text in noted]
-    )
+    against_users = reviewers_and_end_users(label, answers, names)
+    if is_text:
+        written, written_total = written_answers(answers, names), len(answers)
+    else:
+        written = [_written(answer, text, names) for answer, text in noted]
+        written_total = len(noted)
+        if with_words is not None and written_total == MAX_WRITTEN:
+            written_total = with_words.count()
     add_titles(
         project,
         [
-            *(entry["item"] for entry in written),
-            *(entry["item"] for entry in (agreement or {}).get("differences", ())),
+            entry["item"]
+            for entry in (
+                *written,
+                *(agreement or {}).get("differences", ()),
+                *(against_users or {}).get("differences", ()),
+            )
         ],
     )
+    narrowed = filters.get("score_source") or filters.get("annotator_id")
     report["details"] = {
         "headline": top,
         "scale": label_scale(label),
@@ -671,21 +1031,34 @@ def score_report(
         "before_window": {"start": before_start, "end": before_end},
         "before_too_many": before_rows is None,
         "change": change,
-        "people": people[:MAX_PEOPLE],
+        "people": _listed(people),
         "people_total": len(people),
-        "reviewers": agreement,
-        "written": written,
-        "last_at": None
-        if answers
-        else last_scored_at(
+        # The choices of whose answers to look at stay while one is chosen.
+        "given_by": given_by(
             base.project_scores(
                 project,
                 organization,
-                start=None,
-                end=None,
-                filters=filters,
-            ),
-            label,
-        ),
+                start=start,
+                end=end,
+                filters={
+                    key: value
+                    for key, value in filters.items()
+                    if key not in ("score_source", "annotator_id")
+                },
+            ).filter(label=label)
+        )
+        if narrowed
+        else [
+            {key: entry[key] for key in ("score_source", "annotator_id", "name", "n")}
+            for entry in _listed(people)
+        ],
+        "reviewers": agreement,
+        "end_users": against_users,
+        "said_most": said_most(answers) if is_text else [],
+        "written": written,
+        "written_total": written_total,
+        "compare_with": compare_with(label, labels[0], rows, queryset),
+        "items_from": first_item_at(project, answers),
+        "last_at": None if answers else last_scored_at(scores(None, None), label),
     }
     return report

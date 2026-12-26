@@ -53,6 +53,13 @@ def _one(client, project, label, **params):
     return _result(_get(client, project, label_id=str(label.id), **WEEK, **params))
 
 
+def _words(client, project, label, **params):
+    return client.get(
+        "/tracer/score-analytics/written/",
+        {"project_id": str(project.id), "label_id": str(label.id), **WEEK, **params},
+    )
+
+
 def _options(*names):
     return {
         "options": [{"label": name} for name in names],
@@ -101,8 +108,10 @@ def make_reviewer(organization):
 
 @pytest.fixture(autouse=True)
 def no_titles(monkeypatch):
-    """Titles come from ClickHouse; the tests that want them set their own."""
+    """Titles, and when the first trace began, come from ClickHouse; the tests
+    that want them set their own."""
     monkeypatch.setattr(score_details, "add_titles", lambda *_: None)
+    monkeypatch.setattr(score_details, "first_item_at", lambda *_: None)
 
 
 # ── the overview ────────────────────────────────────────────────────────────
@@ -396,6 +405,101 @@ class TestOverview:
         ]
         assert row["n"] == 1
         assert row["headline"] == {"value": 0.0, "category": "up"}
+
+    def test_the_choice_of_givers_stays_while_one_is_chosen(
+        self, auth_client, project, thumbs_label, star_label, make_reviewer
+    ):
+        asha, ben = make_reviewer("Asha"), make_reviewer("Ben")
+        for label, value, person in (
+            (thumbs_label, {"value": "up"}, asha),
+            (star_label, {"rating": 4}, asha),
+            (thumbs_label, {"value": "down"}, ben),
+        ):
+            _score(
+                label, value, project=project, created_at=DAY, annotator=person
+            )
+        for source in (ScoreSource.END_USER.value, ScoreSource.API.value):
+            _score(
+                thumbs_label,
+                {"value": "up"},
+                project=project,
+                created_at=DAY,
+                score_source=source,
+            )
+        # Given before the range: no choice in it.
+        _score(
+            thumbs_label,
+            {"value": "up"},
+            project=project,
+            created_at=BEFORE,
+            score_source=ScoreSource.IMPORTED.value,
+        )
+        everyone = _result(_overview(auth_client, project))["given_by"]
+        assert [(entry["score_source"], entry["name"], entry["n"]) for entry in everyone][
+            :2
+        ] == [("human", "Asha", 2), ("human", "Ben", 1)]
+        assert sorted(entry["score_source"] for entry in everyone[2:]) == [
+            "api",
+            "end_user",
+        ]
+        chosen = _result(
+            _overview(
+                auth_client, project, score_source="human", annotator_id=str(asha.id)
+            )
+        )
+        assert chosen["n"] == 2
+        assert chosen["given_by"] == everyone
+        one = _one(auth_client, project, thumbs_label, score_source="end_user")
+        assert one["distribution"]["n"] == 1
+        assert [
+            (entry["score_source"], entry["name"], entry["n"])
+            for entry in one["details"]["given_by"][:2]
+        ] == [("human", "Asha", 1), ("human", "Ben", 1)]
+        assert len(one["details"]["given_by"]) == 4
+
+    def test_on_how_many_the_reviewers_differ(
+        self, auth_client, project, thumbs_label, category_label, make_reviewer
+    ):
+        """The same number as the score's own page gives."""
+        asha, ben = make_reviewer("Asha"), make_reviewer("Ben")
+
+        def both(label, first, second, at=DAY):
+            trace_id = uuid.uuid4()
+            for person, value in ((asha, first), (ben, second)):
+                _score(
+                    label,
+                    value,
+                    project=project,
+                    trace_id=trace_id,
+                    created_at=at,
+                    annotator=person,
+                )
+            return trace_id
+
+        both(thumbs_label, {"value": "up"}, {"value": "down"})
+        both(thumbs_label, {"value": "up"}, {"value": "up"})
+        both(thumbs_label, {"value": "up"}, {"value": "down"}, at=BEFORE)
+        # The same choices, stored in two orders.
+        both(category_label, {"selected": ["a", "b"]}, {"selected": ["b", "a"]})
+        both(category_label, {"selected": ["a"]}, {"selected": ["b"]})
+        # An end user is not a reviewer.
+        noted = both(thumbs_label, {"value": "down"}, {"value": "down"})
+        _score(
+            thumbs_label,
+            {"value": "up"},
+            project=project,
+            trace_id=noted,
+            created_at=DAY,
+            score_source=ScoreSource.END_USER.value,
+        )
+        rows = {
+            row["label"]["id"]: row["differ"]
+            for row in _result(_overview(auth_client, project))["scores"]
+        }
+        assert rows == {str(thumbs_label.id): 1, str(category_label.id): 1}
+        for label in (thumbs_label, category_label):
+            found = _one(auth_client, project, label)["details"]["reviewers"]
+            assert found["differ"] == rows[str(label.id)]
 
     def test_many_categories_end_in_one_bar(
         self, auth_client, project, organization, workspace
@@ -711,6 +815,133 @@ class TestOneScore:
         assert details["before_too_many"] is True
         assert details["before"] is None and details["change"] is None
 
+    def test_more_answers_than_one_read_covers_are_counted_from_the_latest(
+        self, auth_client, project, thumbs_label, monkeypatch
+    ):
+        monkeypatch.setattr(score_analytics, "SCORE_ANALYTICS_MAX_ROWS", 3)
+        for hour, value in enumerate(("down", "down", "up", "up", "up")):
+            _score(
+                thumbs_label,
+                {"value": value},
+                project=project,
+                created_at=DAY + timedelta(hours=hour),
+            )
+        result = _one(auth_client, project, thumbs_label)
+        assert result["distribution"]["n"] == 3
+        assert result["details"]["headline"]["value"] == 1.0
+        begins = datetime.fromisoformat(result["counted_from"])
+        # The bars open lists that begin where the count does.
+        assert datetime.fromisoformat(result["window"]["start"]) == begins
+        assert DAY + timedelta(hours=1) < begins <= DAY + timedelta(hours=2)
+        assert _one(auth_client, project, thumbs_label, score_source="api")[
+            "counted_from"
+        ] is None
+
+    def test_a_score_compared_with_that_has_too_many_is_refused(
+        self, auth_client, project, thumbs_label, organization, workspace, monkeypatch
+    ):
+        other = _label(
+            organization,
+            workspace,
+            project,
+            "other thumbs",
+            AnnotationTypeChoices.THUMBS_UP_DOWN.value,
+        )
+        monkeypatch.setattr(score_analytics, "SCORE_ANALYTICS_MAX_ROWS", 2)
+        _score(thumbs_label, {"value": "up"}, project=project, created_at=DAY)
+        for _ in range(3):
+            _score(other, {"value": "up"}, project=project, created_at=DAY)
+        response = _get(
+            auth_client,
+            project,
+            label_id=str(thumbs_label.id),
+            compare_label_id=str(other.id),
+            **WEEK,
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["code"] == "too_many_scores"
+
+    def test_a_day_further_off_than_chance_explains_is_marked(
+        self, auth_client, project, thumbs_label, star_label
+    ):
+        for day in range(6):
+            at = datetime(2026, 11, 1 + day, 9, tzinfo=UTC)
+            for index in range(10):
+                bad = day == 3 or index == 0
+                _score(
+                    thumbs_label,
+                    {"value": "down" if bad else "up"},
+                    project=project,
+                    created_at=at,
+                )
+                _score(
+                    star_label,
+                    {"rating": 1 if day == 3 else 4 + index % 2},
+                    project=project,
+                    created_at=at,
+                )
+        for label in (thumbs_label, star_label):
+            trend = _one(auth_client, project, label)["trend"]
+            assert [point["unusual"] for point in trend] == [
+                False,
+                False,
+                False,
+                True,
+                False,
+                False,
+            ]
+
+    def test_only_scores_that_share_enough_traces_can_be_compared(
+        self,
+        auth_client,
+        project,
+        organization,
+        workspace,
+        star_label,
+        numeric_label,
+        thumbs_label,
+        monkeypatch,
+    ):
+        few = _label(
+            organization,
+            workspace,
+            project,
+            "few",
+            AnnotationTypeChoices.NUMERIC.value,
+            {"min": 0, "max": 10, "step_size": 1, "display_type": "slider"},
+        )
+        for index in range(7):
+            trace_id = uuid.uuid4()
+            for label, value in (
+                (star_label, {"rating": 4}),
+                (numeric_label, {"value": index}),
+                (thumbs_label, {"value": "up"}),
+                *([(few, {"value": 1})] if index < 4 else []),
+            ):
+                _score(
+                    label, value, project=project, trace_id=trace_id, created_at=DAY
+                )
+        # Scores of other traces do not make one in common.
+        for _ in range(9):
+            _score(few, {"value": 2}, project=project, created_at=DAY)
+        offered = _one(auth_client, project, star_label)["details"]["compare_with"]
+        assert [(entry["id"], entry["n"]) for entry in offered] == [
+            (str(numeric_label.id), 7)
+        ]
+        agreement = _one(
+            auth_client, project, star_label, compare_label_id=str(numeric_label.id)
+        )["agreement"]
+        assert agreement["n"] == 7
+        assert agreement["scale"] == {"min": 0.0, "max": 10.0}
+        # Too many scores in the range to pair: all that can be, without a count.
+        monkeypatch.setattr(score_details, "MAX_SCORES_TO_PAIR", 5)
+        offered = _one(auth_client, project, star_label)["details"]["compare_with"]
+        assert {entry["id"] for entry in offered} == {
+            str(numeric_label.id),
+            str(few.id),
+        }
+        assert {entry["n"] for entry in offered} == {None}
+
     def test_who_scored(self, auth_client, project, thumbs_label, make_reviewer):
         asha, ben = make_reviewer("Asha"), make_reviewer("Ben")
         for person, value in ((asha, "up"), (asha, "up"), (ben, "down")):
@@ -857,12 +1088,14 @@ class TestReviewers:
         ]
         assert found["differences"][0]["answers"] == [
             {
+                "score_source": "human",
                 "annotator_id": str(people[0].id),
                 "name": "Asha",
                 "value": None,
                 "values": ["down"],
             },
             {
+                "score_source": "human",
                 "annotator_id": str(people[1].id),
                 "name": "Ben",
                 "value": None,
@@ -943,6 +1176,94 @@ class TestReviewers:
             )
         found = _one(auth_client, project, thumbs_label)["details"]["reviewers"]
         assert (found["n"], found["differ"]) == (0, 0)
+
+    def test_reviewers_and_end_users(
+        self, auth_client, project, thumbs_label, make_reviewer
+    ):
+        people = [make_reviewer("Asha"), make_reviewer("Ben")]
+        up, down = {"value": "up"}, {"value": "down"}
+
+        def scored(reviewed, asked, at=DAY):
+            trace_id = self._both(thumbs_label, project, people, reviewed, at=at)
+            _score(
+                thumbs_label,
+                asked,
+                project=project,
+                trace_id=trace_id,
+                created_at=at,
+                score_source=ScoreSource.END_USER.value,
+            )
+            return str(trace_id)
+
+        scored((up, up), up)
+        pleased = [
+            scored((down, down), up, at=DAY + timedelta(hours=hour))
+            for hour in range(2)
+        ]
+        scored((up, up), down)
+        split = scored((up, down), up, at=DAY + timedelta(hours=9))
+        # Without an end user, and an end user alone: nothing to compare.
+        self._both(thumbs_label, project, people, (up, down))
+        _score(
+            thumbs_label,
+            down,
+            project=project,
+            created_at=DAY,
+            score_source=ScoreSource.END_USER.value,
+        )
+        details = _one(auth_client, project, thumbs_label)["details"]
+        found = details["end_users"]
+        assert (found["n"], found["same"], found["differ"]) == (5, 1, 4)
+        assert found["items"] == {"traces": 5, "spans": 0, "sessions": 0}
+        assert found["opposed"] == [
+            {"reviewers": ["down"], "end_user": ["up"], "n": 2},
+            {"reviewers": ["up"], "end_user": ["down"], "n": 1},
+        ]
+        listed = [entry["item"]["trace_id"] for entry in found["differences"]]
+        # Where the reviewers are of one mind first, the latest of those first.
+        assert listed[:2] == pleased[::-1]
+        assert listed[-1] == split
+        assert [
+            (answer["score_source"], answer["name"], answer["values"])
+            for answer in found["differences"][0]["answers"]
+        ] == [
+            ("human", "Asha", ["down"]),
+            ("human", "Ben", ["down"]),
+            ("end_user", None, ["up"]),
+        ]
+        # Asked of one side only there is nothing to say.
+        for source in ("human", "end_user"):
+            narrowed = _one(auth_client, project, thumbs_label, score_source=source)
+            assert narrowed["details"]["end_users"] is None
+
+    def test_reviewers_and_end_users_in_numbers(
+        self, auth_client, project, star_label, make_reviewer
+    ):
+        people = [make_reviewer("Asha"), make_reviewer("Ben")]
+        traces = []
+        for reviewed, asked in (((3, 4), 5), ((1, 1), 5), ((4, 4), 4)):
+            trace_id = self._both(
+                star_label,
+                project,
+                people,
+                tuple({"rating": rating} for rating in reviewed),
+            )
+            traces.append(str(trace_id))
+            _score(
+                star_label,
+                {"rating": asked},
+                project=project,
+                trace_id=trace_id,
+                created_at=DAY,
+                score_source=ScoreSource.END_USER.value,
+            )
+        found = _one(auth_client, project, star_label)["details"]["end_users"]
+        assert (found["n"], found["same"], found["differ"]) == (3, 1, 2)
+        assert found["reviewers_mean"] == pytest.approx((3.5 + 1 + 4) / 3)
+        assert found["end_users_mean"] == pytest.approx(14 / 3)
+        assert [
+            (entry["item"]["trace_id"], entry["gap"]) for entry in found["differences"]
+        ] == [(traces[1], 4.0), (traces[0], 1.5)]
 
     def test_a_trace_and_its_span_are_two_things(
         self, auth_client, project, thumbs_label, make_reviewer
@@ -1051,10 +1372,81 @@ class TestWritten:
         )
         Score.all_objects.filter(pk=plain.pk).update(notes="")
         Score.all_objects.filter(pk=noted.pk).update(notes=" No answer at all. ")
-        [entry] = _one(auth_client, project, thumbs_label)["details"]["written"]
+        details = _one(auth_client, project, thumbs_label)["details"]
+        [entry] = details["written"]
         assert entry["text"] == "No answer at all."
         assert entry["values"] == ["down"]
         assert (entry["score_source"], entry["name"]) == ("end_user", None)
+        assert details["written_total"] == 1
+        assert details["said_most"] == []
+
+    def test_all_of_them_a_page_at_a_time(
+        self, auth_client, project, text_label, thumbs_label, monkeypatch
+    ):
+        monkeypatch.setattr(score_details, "MAX_WRITTEN", 2)
+        for index in range(5):
+            at = DAY + timedelta(hours=index)
+            _score(
+                text_label, {"text": f"Answer {index}"}, project=project, created_at=at
+            )
+            noted = _score(
+                thumbs_label, {"value": "up"}, project=project, created_at=at
+            )
+            Score.all_objects.filter(pk=noted.pk).update(notes=f"Answer {index}")
+        # Blank ones are none, and one outside the range is not counted.
+        _score(text_label, {"text": "  "}, project=project, created_at=DAY)
+        _score(text_label, {"text": "Answer 9"}, project=project, created_at=BEFORE)
+        for label in (text_label, thumbs_label):
+            details = _one(auth_client, project, label)["details"]
+            assert details["written_total"] == 5
+            assert [entry["text"] for entry in details["written"]] == [
+                "Answer 4",
+                "Answer 3",
+            ]
+            page = _result(_words(auth_client, project, label, offset=2, limit=2))
+            assert page["total"] == 5
+            assert [entry["text"] for entry in page["written"]] == [
+                "Answer 2",
+                "Answer 1",
+            ]
+            found = _result(_words(auth_client, project, label, search="answer 3"))
+            assert found["total"] == 1
+            assert [entry["text"] for entry in found["written"]] == ["Answer 3"]
+            nothing = _result(_words(auth_client, project, label, search="100%"))
+            assert nothing == {"total": 0, "written": []}
+
+    def test_words_of_another_project_or_score_are_not_found(
+        self, auth_client, project, text_label
+    ):
+        _score(text_label, {"text": "Ours"}, project=project, created_at=DAY)
+        response = _words(auth_client, project, SimpleNamespace(id=uuid.uuid4()))
+        assert response.status_code == 404
+        elsewhere = SimpleNamespace(id=uuid.uuid4())
+        assert _words(auth_client, elsewhere, text_label).status_code == 404
+
+    def test_what_was_written_most(self, auth_client, project, text_label):
+        for index, text in enumerate(
+            ("Too long", "too long", "Wrong order", "Too long", "Wrong order", "Once")
+        ):
+            _score(
+                text_label,
+                {"text": text},
+                project=project,
+                created_at=DAY + timedelta(hours=index),
+            )
+        said = _one(auth_client, project, text_label)["details"]["said_most"]
+        assert said == [
+            {
+                "text": "Too long",
+                "n": 3,
+                "items": {"traces": 3, "spans": 0, "sessions": 0},
+            },
+            {
+                "text": "Wrong order",
+                "n": 2,
+                "items": {"traces": 2, "spans": 0, "sessions": 0},
+            },
+        ]
 
 
 # ── titles ──────────────────────────────────────────────────────────────────
@@ -1155,3 +1547,64 @@ class TestTitles:
         calls = self._reader(monkeypatch)
         score_details.add_titles(project, [self._ref(None)])
         assert calls == []
+
+
+class TestFirstItem:
+    BEGAN = datetime(2026, 9, 1, tzinfo=UTC)
+
+    @pytest.fixture
+    def asked(self, monkeypatch):
+        calls = []
+
+        class Reader:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def earliest_start(self, **kwargs):
+                calls.append(kwargs)
+                return TestFirstItem.BEGAN
+
+        monkeypatch.undo()
+        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)
+        return calls
+
+    def _answer(self, source_type="trace", trace_id=None, session_id=None):
+        return SimpleNamespace(
+            source_type=source_type, trace_id=trace_id, session_id=session_id
+        )
+
+    def test_traces_spans_and_sessions_each_by_their_id(self, project, asked):
+        answers = [
+            self._answer(trace_id="t1"),
+            self._answer("observation_span", trace_id="t2"),
+            self._answer("trace_session", session_id="s1"),
+        ]
+        assert score_details.first_item_at(project, answers) == self.BEGAN
+        assert asked == [
+            {
+                "project_id": str(project.id),
+                "trace_ids": {"t1", "t2"},
+                "session_ids": {"s1"},
+            }
+        ]
+
+    def test_too_many_or_none_are_not_looked_up(self, project, asked, monkeypatch):
+        monkeypatch.setattr(score_details, "MAX_ITEMS_TO_DATE", 1)
+        answers = [self._answer(trace_id="t1"), self._answer(trace_id="t2")]
+        assert score_details.first_item_at(project, answers) is None
+        assert score_details.first_item_at(project, []) is None
+        assert asked == []
+
+    def test_the_page_stands_when_the_read_fails(self, project, asked, monkeypatch):
+        class Away:
+            def __enter__(self):
+                raise RuntimeError("clickhouse is away")
+
+            def __exit__(self, *exc):
+                return False
+
+        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Away)
+        assert score_details.first_item_at(project, [self._answer(trace_id="t")]) is None

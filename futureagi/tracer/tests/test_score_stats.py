@@ -8,9 +8,56 @@ from tracer.services.score_stats import (
     moments,
     reviewer_agreement,
     share_change,
+    unusual_means,
+    unusual_shares,
 )
 
 pytestmark = pytest.mark.unit
+
+
+class TestUnusualDays:
+    def test_a_day_of_few_answers_swings_without_being_unusual(self):
+        # 65 % thumbs up over a month; a day of four with one of them up is
+        # 40 points off, and one month in every eight has such a day.
+        days = [(10, 16)] * 30 + [(1, 4)]
+        assert unusual_shares(days) == [False] * 31
+
+    def test_as_low_a_share_of_more_answers_is(self):
+        days = [(10, 16)] * 30 + [(3, 16)]
+        assert unusual_shares(days) == [False] * 30 + [True]
+
+    def test_the_exact_and_the_approximate_chance_agree(self):
+        for hits in (150, 155, 170):
+            days = [(700, 1000)] * 5
+            exact = unusual_shares([*days, (hits, 200)])[-1]
+            nearly = unusual_shares([*days, (hits, 201)])[-1]
+            assert exact == nearly
+        assert unusual_shares([(700, 1000)] * 5 + [(110, 200)])[-1] is True
+        assert unusual_shares([(700, 1000)] * 5 + [(110, 201)])[-1] is True
+
+    def test_a_first_different_answer_is_not_impossible(self):
+        assert unusual_shares([(30, 30), (0, 1)]) == [False, False]
+        assert unusual_shares([(30, 30), (0, 3)])[-1] is True
+
+    def test_too_few_other_answers_say_nothing(self):
+        assert unusual_shares([(10, 10), (0, 10)]) == [False, False]
+        assert unusual_means([[5.0] * 10, [1.0] * 9]) == [False, False]
+
+    def test_a_mean_is_measured_by_the_spread_of_the_other_days(self):
+        usual = [[3.0, 4.0, 5.0, 4.0, 4.0]] * 6
+        assert unusual_means([*usual, [1.0] * 5]) == [False] * 6 + [True]
+        assert unusual_means([*usual, [4.0, 5.0, 5.0, 4.0, 4.0]]) == [False] * 7
+        # The mean of four answers follows no normal curve.
+        assert unusual_means([*usual, [1.0] * 4])[-1] is False
+        # Answers that never vary give nothing to measure by.
+        assert unusual_means([[4.0] * 20, [4.0] * 20]) == [False, False]
+
+    def test_answers_too_large_for_a_float_do_not_fail_the_page(self):
+        assert unusual_means([[1e308] * 20, [-1e308] * 20, [1e308] * 5]) == [
+            False,
+            False,
+            False,
+        ]
 
 
 class TestChange:
@@ -108,6 +155,9 @@ class TestReviewers:
         pairs = [abs(a - b) for i, a in enumerate(values) for b in values[i + 1 :]]
         assert mean_gap(values) == pytest.approx(sum(pairs) / len(pairs))
         assert mean_gap([3.0]) is None
+
+    def test_nothing_shared_at_all(self):
+        assert unusual_shares([]) == unusual_means([]) == []
 
     def test_nothing_shared(self):
         result = reviewer_agreement([], numeric=True)

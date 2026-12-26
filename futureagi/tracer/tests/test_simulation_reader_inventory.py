@@ -2565,6 +2565,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             row="tracer.EvalTask",
         ),
+        "CHSpanReader.earliest_start": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.first_span_by_type": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.get": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.has_root_spans_of_type": _DEAD_SPAN_READER,

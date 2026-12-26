@@ -13,6 +13,9 @@ from tracer.services.score_analytics import (
 )
 
 DEFAULT_WINDOW_DAYS = 30
+# Written answers and comments are paged; far down one searches instead.
+MAX_WRITTEN_PAGE = 50
+MAX_WRITTEN_OFFSET = 10_000
 
 
 def validate_score_window(attrs):
@@ -197,6 +200,10 @@ class ScoreAnalyticsTrendPointSerializer(serializers.Serializer):
     start = serializers.DateTimeField()
     end = serializers.DateTimeField()
     items = ScoreItemCountsSerializer()
+    unusual = serializers.BooleanField(
+        help_text="Whether the average, or the share of the headline's category, "
+        "is further from the other points than chance would explain."
+    )
 
 
 class ScoreAnalyticsPointSerializer(serializers.Serializer):
@@ -215,8 +222,16 @@ class ScoreAnalyticsPairSerializer(serializers.Serializer):
     span_id = serializers.CharField(allow_null=True)
 
 
+class ScoreScaleSerializer(serializers.Serializer):
+    """The lowest and highest answer the score allows, where it says so."""
+
+    min = serializers.FloatField(allow_null=True)
+    max = serializers.FloatField(allow_null=True)
+
+
 class ScoreAnalyticsAgreementSerializer(serializers.Serializer):
     label = ScoreAnalyticsLabelSerializer()  # type: ignore[assignment]  # shadows Field.label
+    scale = ScoreScaleSerializer()
     kind = serializers.ChoiceField(choices=["numeric", "categorical", "incompatible"])
     status = serializers.ChoiceField(
         choices=["ok", "insufficient_overlap", "incompatible"]
@@ -254,8 +269,21 @@ class ScoreGiverSerializer(serializers.Serializer):
     last_at = serializers.DateTimeField()
 
 
+class ScoreGivenBySerializer(serializers.Serializer):
+    """One person, or all end users, API calls or imports together: a choice
+    of whose scores to look at (``score_source`` and ``annotator_id``)."""
+
+    score_source = serializers.CharField()
+    annotator_id = serializers.CharField(allow_null=True)
+    name = serializers.CharField(allow_null=True)
+    n = serializers.IntegerField()
+
+
 class ScoreReviewerAnswerSerializer(serializers.Serializer):
-    annotator_id = serializers.CharField()
+    """What one person, or the end user, said of a listed item."""
+
+    score_source = serializers.CharField()
+    annotator_id = serializers.CharField(allow_null=True)
     name = serializers.CharField(allow_null=True)
     value = serializers.FloatField(allow_null=True)
     values = serializers.ListField(child=serializers.CharField())
@@ -286,6 +314,52 @@ class ScoreReviewersSerializer(serializers.Serializer):
     differences = ScoreDifferenceSerializer(many=True)
 
 
+class ScoreOpposedSerializer(serializers.Serializer):
+    reviewers = serializers.ListField(child=serializers.CharField())
+    end_user = serializers.ListField(child=serializers.CharField())
+    n = serializers.IntegerField()
+
+
+class ScoreEndUsersSerializer(serializers.Serializer):
+    """What reviewers said of the things an end user scored too, against what
+    the end user said."""
+
+    n = serializers.IntegerField()
+    items = ScoreItemCountsSerializer()
+    same = serializers.IntegerField(
+        help_text="On how many the reviewers and the end user all said the same."
+    )
+    differ = serializers.IntegerField()
+    reviewers_mean = serializers.FloatField(allow_null=True)
+    end_users_mean = serializers.FloatField(allow_null=True)
+    opposed = ScoreOpposedSerializer(
+        many=True,
+        help_text="Where every reviewer gave one answer and the end user another.",
+    )
+    differences = ScoreDifferenceSerializer(many=True)
+
+
+class ScoreSaidMostSerializer(serializers.Serializer):
+    """A written answer given more than once."""
+
+    text = serializers.CharField()
+    n = serializers.IntegerField()
+    items = ScoreItemCountsSerializer()
+
+
+class ScoreCompareWithSerializer(serializers.Serializer):
+    """A score that can be set against this one."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    type = serializers.CharField()
+    n = serializers.IntegerField(
+        allow_null=True,
+        help_text="How many traces and spans have both; null where the range "
+        "holds too many scores to count them.",
+    )
+
+
 class ScoreWrittenSerializer(serializers.Serializer):
     """A written answer, or the comment left beside another answer."""
 
@@ -298,13 +372,6 @@ class ScoreWrittenSerializer(serializers.Serializer):
     item = ScoreItemRefSerializer()
 
 
-class ScoreScaleSerializer(serializers.Serializer):
-    """The lowest and highest answer the score allows, where it says so."""
-
-    min = serializers.FloatField(allow_null=True)
-    max = serializers.FloatField(allow_null=True)
-
-
 class ScoreDetailsSerializer(serializers.Serializer):
     headline = ScoreHeadlineSerializer()
     scale = ScoreScaleSerializer()
@@ -315,9 +382,56 @@ class ScoreDetailsSerializer(serializers.Serializer):
     change = ScoreChangeSerializer(allow_null=True)
     people = ScoreGiverSerializer(many=True)
     people_total = serializers.IntegerField()
+    given_by = ScoreGivenBySerializer(
+        many=True, help_text="Everyone who gave this score in the range, unfiltered."
+    )
     reviewers = ScoreReviewersSerializer(allow_null=True)
+    end_users = ScoreEndUsersSerializer(allow_null=True)
+    said_most = ScoreSaidMostSerializer(many=True)
     written = ScoreWrittenSerializer(many=True)
+    written_total = serializers.IntegerField()
+    compare_with = ScoreCompareWithSerializer(many=True)
+    items_from = serializers.DateTimeField(
+        allow_null=True,
+        help_text="When the first of the scored traces, spans and sessions began: "
+        "from when on a list has to look to hold them. Null when it is unknown.",
+    )
     last_at = serializers.DateTimeField(allow_null=True)
+
+
+class ScoreWrittenQuerySerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+    label_id = serializers.UUIDField()
+    start_date = serializers.DateTimeField(required=False)
+    end_date = serializers.DateTimeField(required=False)
+    score_source = serializers.ChoiceField(
+        choices=[source.value for source in ScoreSource], required=False
+    )
+    source_type = serializers.ChoiceField(
+        choices=list(OBSERVE_SOURCE_TYPES), required=False
+    )
+    annotator_id = serializers.UUIDField(required=False)
+    search = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        default="",
+        help_text="Only answers or comments that contain this text.",
+    )
+    offset = serializers.IntegerField(
+        required=False, min_value=0, max_value=MAX_WRITTEN_OFFSET, default=0
+    )
+    limit = serializers.IntegerField(
+        required=False, min_value=1, max_value=MAX_WRITTEN_PAGE, default=20
+    )
+
+    def validate(self, attrs):
+        return validate_score_window(attrs)
+
+
+class ScoreWrittenPageSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    written = ScoreWrittenSerializer(many=True)
 
 
 class ScoreAnalyticsResponseSerializer(serializers.Serializer):
@@ -327,6 +441,11 @@ class ScoreAnalyticsResponseSerializer(serializers.Serializer):
     distribution = ScoreAnalyticsDistributionSerializer(allow_null=True)
     trend = ScoreAnalyticsTrendPointSerializer(many=True)
     trend_step = serializers.ChoiceField(choices=["day", "week"])
+    counted_from = serializers.DateTimeField(
+        allow_null=True,
+        help_text="Set when the range holds more answers than are read: the "
+        "report covers those given from then on, and ``window`` starts there.",
+    )
     agreement = ScoreAnalyticsAgreementSerializer(allow_null=True)
     details = ScoreDetailsSerializer(allow_null=True)
 
@@ -352,6 +471,10 @@ class ScoreOverviewRowSerializer(serializers.Serializer):
     before = ScoreBeforeSerializer(allow_null=True)
     change = ScoreChangeSerializer(allow_null=True)
     people = serializers.IntegerField()
+    differ = serializers.IntegerField(
+        help_text="On how many traces, spans and sessions the people who "
+        "scored them gave different answers."
+    )
     sources = ScoreSourceCountSerializer(many=True)
     last_at = serializers.DateTimeField()
 
@@ -364,6 +487,9 @@ class ScoreOverviewResponseSerializer(serializers.Serializer):
     items = ScoreItemCountsSerializer()
     people = serializers.IntegerField()
     sources = ScoreSourceCountSerializer(many=True)
+    given_by = ScoreGivenBySerializer(
+        many=True, help_text="Everyone who gave a score in the range, unfiltered."
+    )
     counted_from = serializers.DateTimeField(
         allow_null=True,
         help_text="Set when the range holds more scores than are read: the "

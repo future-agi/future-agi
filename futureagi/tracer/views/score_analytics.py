@@ -15,13 +15,15 @@ from tracer.serializers.score_analytics import (
     ScoreAnalyticsResponseSerializer,
     ScoreOverviewQuerySerializer,
     ScoreOverviewResponseSerializer,
+    ScoreWrittenPageSerializer,
+    ScoreWrittenQuerySerializer,
 )
 from tracer.services.score_analytics import (
     ScoreAnalyticsInvalidData,
     ScoreAnalyticsReadBoundExceeded,
     project_label,
 )
-from tracer.services.score_details import score_report
+from tracer.services.score_details import score_report, written_page
 from tracer.services.score_overview import score_overview
 from tracer.utils.workspace_scope import (
     get_request_organization,
@@ -96,6 +98,39 @@ class ScoreAnalyticsView(APIView):
             logger.info("score_analytics_invalid_data", project_id=str(project.id))
             return gm.bad_request(str(exc))
         return gm.success_response(ScoreAnalyticsResponseSerializer(report).data)
+
+
+class ScoreWrittenView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        query_serializer=ScoreWrittenQuerySerializer,
+        responses={200: ScoreWrittenPageSerializer, **ERROR_RESPONSES},
+        operation_id="score_analytics_written",
+    )
+    def get(self, request):
+        """The written answers of a text score, or the comments left beside
+        the answers of any other: the latest first, a page at a time."""
+        gm = GeneralMethods(request=request)
+        query = request.validated_query_data
+        organization, project = _project_for(request, query["project_id"])
+        if organization is None or project is None:
+            return gm.not_found(PROJECT_NOT_FOUND)
+        label = project_label(project, organization, query["label_id"])
+        if label is None:
+            return gm.not_found(SCORE_NOT_FOUND)
+        page = written_page(
+            project,
+            organization,
+            label,
+            start=query["start_date"],
+            end=query["end_date"],
+            filters=_score_filters(query),
+            search=query["search"],
+            offset=query["offset"],
+            limit=query["limit"],
+        )
+        return gm.success_response(ScoreWrittenPageSerializer(page).data)
 
 
 class ScoreOverviewView(APIView):

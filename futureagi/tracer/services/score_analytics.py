@@ -14,7 +14,7 @@ report reads (``model_hub.services.eval_agreement_stats``).
 import math
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from datetime import UTC
+from datetime import UTC, timedelta
 from typing import Any
 
 from django.db.models import Exists, OuterRef, Q
@@ -181,6 +181,9 @@ DEFAULT_BINS = 10
 MAX_BINS = 50
 MAX_SCATTER_POINTS = 500
 MAX_CATEGORIES = 100
+
+# The smallest step a stored time takes.
+_NEXT_INSTANT = timedelta(microseconds=1)
 
 # Scores on Observe objects; dataset rows, prompt runs and calls are not here.
 OBSERVE_SOURCE_TYPES = ("trace", "observation_span", "trace_session")
@@ -481,6 +484,19 @@ def _label_rows(queryset, label):
     return rows
 
 
+def latest_rows_begin(queryset, label):
+    """From when on the scores of ``label`` fit into one read; None when all
+    of them do."""
+    times = (
+        queryset.filter(label=label)
+        .order_by("-created_at")
+        .values_list("created_at", flat=True)
+    )
+    limit = SCORE_ANALYTICS_MAX_ROWS
+    first_left_out = next(iter(times[limit : limit + 1]), None)
+    return None if first_left_out is None else first_left_out + _NEXT_INSTANT
+
+
 def label_summary(label):
     return {"id": str(label.id), "name": label.name, "type": label.type}
 
@@ -699,13 +715,15 @@ def score_analytics(
     bins=DEFAULT_BINS,
     days_of=None,
     rows_out=None,
+    labels=None,
 ):
     """For a caller that says more about the scores (``score_details``):
     ``days_of``, given how many rows there are, returns what day an instant
-    counts for (UTC's without it), and ``rows_out``, a list, is filled with
-    the rows read for ``label``."""
+    counts for (UTC's without it), ``rows_out``, a list, is filled with the
+    rows read for ``label``, and ``labels`` is what ``project_labels`` returned
+    when the caller has read it."""
     filters = filters or {}
-    labels, labels_truncated = project_labels(project, organization)
+    labels, labels_truncated = labels or project_labels(project, organization)
     report = {
         "labels": [label_summary(item) for item in labels],
         "labels_truncated": labels_truncated,
