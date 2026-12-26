@@ -826,6 +826,47 @@ def add_widget(actor, project_id, saved_id, dashboard_id):
     )
 
 
+def live_sql_widget_presentation(
+    widgets: list[DashboardWidget],
+) -> dict[str, tuple[str, dict]]:
+    """The name and chart to show for each of one dashboard's widgets.
+
+    An SQL widget shows its saved query's live name and chart, within the same
+    scope as ``add_widget``. Every other widget, and an SQL widget whose query
+    is deleted, private or outside the dashboard's workspace, shows its stored
+    copy. The dashboard is read only when an SQL widget needs it.
+    """
+    shown = {str(w.id): (w.name, w.chart_config) for w in widgets}
+    refs = {}
+    for widget in widgets:
+        config = widget.query_config if isinstance(widget.query_config, dict) else {}
+        if config.get("source") != "sql":
+            continue
+        saved_id = object_id(config.get("saved_query_id"))
+        project_id = object_id(config.get("project_id"))
+        if saved_id and project_id:
+            refs[str(widget.id)] = (widget, saved_id, project_id)
+    if not refs:
+        return shown
+    dashboard = next(iter(refs.values()))[0].dashboard
+    live = {
+        (row.id, row.project_id): row
+        for row in SavedSQLQuery.no_workspace_objects.filter(
+            id__in={saved_id for _, saved_id, _ in refs.values()},
+            deleted=False,
+            visibility="project",
+            project__workspace_id=dashboard.workspace_id,
+            project__organization_id=dashboard.workspace.organization_id,
+            project__trace_type="observe",
+        ).only("id", "project_id", "name", "chart")
+    }
+    for widget_id, (widget, saved_id, project_id) in refs.items():
+        row = live.get((saved_id, project_id))
+        if row is not None and widget.dashboard_id == dashboard.id:
+            shown[widget_id] = (row.name, row.chart)
+    return shown
+
+
 def export_result(actor, project_id, job_id, format):
     job = execution(actor, project_id, job_id)
     from .metric_retention import guard_result
