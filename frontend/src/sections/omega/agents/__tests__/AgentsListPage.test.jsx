@@ -61,7 +61,7 @@ describe("Agents list page", () => {
     expect(screen.getByTestId("omega-tab-agents")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Every agent in this workspace, hosted and local, with its environments and the last day of runs.",
+        "The agents of this workspace, with their environments and the last day of runs.",
       ),
     ).toBeInTheDocument();
   });
@@ -464,11 +464,13 @@ describe("Agents list page", () => {
   });
 
   describe("local server not usable", () => {
-    it("asks to connect an Omega server when none is connected", async () => {
+    it("leads to Studio when none is connected", async () => {
       renderAgents(<AgentsListPage />, { local: disconnectedLocal() });
       const status = await screen.findByTestId("source-status-local");
       expect(
-        within(status).getByText("Connect an Omega server to see local agents"),
+        within(status).getByText(
+          "The agents of an Omega server on your computer are shown in Studio",
+        ),
       ).toBeInTheDocument();
       expect(
         within(status).getByRole("link", { name: "Open Studio" }),

@@ -151,7 +151,7 @@ export default function AgentsListPage() {
       testId="omega-tab-agents"
       title="Agents"
       badge={agents.length > 0 ? agents.length : null}
-      description="Every agent in this workspace, hosted and local, with its environments and the last day of runs."
+      description="The agents of this workspace, with their environments and the last day of runs."
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <AgentFilters
