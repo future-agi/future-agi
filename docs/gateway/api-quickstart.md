@@ -172,9 +172,10 @@ console.log(response.output_text);
 
 The API tab also offers cURL and the other SDK language for both recipes. A
 registered endpoint does not promise every model, native beta field, tool shape
-or managed route supports that dialect. Messages routing translation can refuse
-native-only fields with `messages_routing_translation_unsupported`; use the
-provider's documentation for anything beyond simple text. These snippets are
+or managed route supports that dialect. For a model of a provider that does not
+speak the Messages API, `/v1/messages` can refuse native-only fields with
+`messages_routing_translation_unsupported`; use the provider's documentation for
+anything beyond simple text. These snippets are
 not a report of an executed SDK call.
 
 ## When a provider call fails: `metadata.error_class`

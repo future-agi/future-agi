@@ -53,6 +53,9 @@ func dispatchChatCompletion(ctx context.Context, rc *models.RequestContext, prov
 	if rc != nil && rc.Flags.AdmissionDryRun != nil {
 		return nil, nil
 	}
+	if chain := messagesChainFrom(ctx); chain != nil {
+		return chain.call(ctx, rc, provider, req.Model)
+	}
 	req = withOutputLimit(rc, req)
 	if translatesDialect(rc) {
 		return translatedChatCompletion(ctx, provider, req)
@@ -67,6 +70,9 @@ func dispatchStreamChatCompletion(ctx context.Context, rc *models.RequestContext
 		close(chunks)
 		close(errs)
 		return chunks, errs
+	}
+	if chain := messagesChainFrom(ctx); chain != nil {
+		return chain.begin(ctx, rc, provider, req.Model)
 	}
 	req = withOutputLimit(rc, req)
 	if translatesDialect(rc) {

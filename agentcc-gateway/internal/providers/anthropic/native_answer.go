@@ -22,3 +22,15 @@ func AnswerFromNative(body []byte) (*models.ChatCompletionResponse, error) {
 func FinishReason(stopReason string) string {
 	return mapStopReason(stopReason)
 }
+
+// NativeError is the provider's refusal of a native call, an answer with status and
+// body, as a chat call of this adapter reports it: with the status and the code by
+// which retries and failover judge it. secrets are removed from its text.
+func NativeError(status int, body []byte, secrets ...string) *models.APIError {
+	return parseAnthropicError(status, body, secrets...)
+}
+
+// NativeStreamError is NativeError for an error event of a native stream.
+func NativeStreamError(data []byte, secrets ...string) *models.APIError {
+	return parseStreamError(data, secrets...)
+}
