@@ -125,26 +125,27 @@ def ask_fingerprint(report_module, unit, monkeypatch) -> str:
 # most (summary.SHORT_TITLE_WORDS) and for the examples that call for each fix
 # of an action (summary.action_text), and say that a quote is shown on one
 # line, the changes made to them on purpose. The reading prompts since then say
-# whose cut a note marks, that a message is shown on one line, what shows a
-# mistake, and that a sentiment is taken from the user's own words.
+# whose cut a note marks, that a message is shown on one line and that a code
+# block or a numbered list asked for and not given counts all the same, what
+# shows a mistake, and that a sentiment is taken from the user's own words.
 GOLDEN = {
     "traces": {
         "summary_system": "5fa7ded7f42fd498",
         "summary_prompt": "8e2144e84aee3466",
         "read_system": "aef8091b14483a53",
-        "read_prompt": "9119535ba1322725",
+        "read_prompt": "95798f896f747ba3",
     },
     "sessions": {
         "summary_system": "5fa7ded7f42fd498",
         "summary_prompt": "ac23028629e56190",
         "read_system": "65ee2943a51b63e0",
-        "read_prompt": "4310ecf047c35e7a",
+        "read_prompt": "bf08c55b1e62f2c6",
     },
     "users": {
         "summary_system": "5fa7ded7f42fd498",
         "summary_prompt": "12f00c01eeb77c73",
         "read_system": "a36235d3147a89ae",
-        "read_prompt": "9119535ba1322725",
+        "read_prompt": "95798f896f747ba3",
     },
 }
 

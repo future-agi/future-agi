@@ -15,6 +15,7 @@ import pytest
 from ee.agenthub.insights import billing, facets, llm, statements, summary, units
 from ee.agenthub.insights.facets import backed, included, normalise
 from ee.agenthub.insights.tests import seeded_support as seed
+from ee.agenthub.topics import summarise
 from tracer.utils import pii_scrubber
 
 
@@ -1045,6 +1046,42 @@ class TestQuotes:
             assert "Say nothing of either, for or against the agent" in system
         judged = statements._system("sessions", "")
         assert "answer 'no' to a part that rests on them alone" in judged
+
+    # A code block the user asked for and did not get was in no failure.
+    def test_only_a_reports_reading_is_told_that_an_asked_for_layout_counts(
+        self, monkeypatch
+    ):
+        sent = []
+
+        def chat_json(system, prompt, **_):
+            sent.append(f"{system}\n{prompt}")
+            return {}
+
+        monkeypatch.setattr(facets, "chat_json", chat_json)
+        monkeypatch.setattr(summarise, "chat_json", chat_json)
+        content = "[Turn 1] User: Give me it in a code block.\nAssistant: ls -la"
+        facets.extract(
+            "sessions",
+            content,
+            lens_key="failures",
+            question="",
+            agent_description="",
+            instructions="",
+            attributes=[],
+        )
+        summarise.summarise(content, ["want", "short"])
+        report, topics = sent
+        assert (
+            "Where the user asked for a code block or a numbered list and the "
+            "agent's text has no ``` or numbers, it was not given: that is a "
+            "mistake to name." in report
+        )
+        assert "What the user says of a message's layout counts" in report
+        assert facets.LAYOUT_ASKED in report and facets.LAYOUT_ASKED not in topics
+        assert "it was not given" not in topics
+        # What a line break would have shown is judged by neither.
+        for told in sent:
+            assert "Say nothing of either, for or against the agent" in told
 
     @pytest.mark.parametrize(
         "answer",
