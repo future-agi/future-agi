@@ -50,6 +50,12 @@ func TestACallHasOneForm(t *testing.T) {
 			`{"id":"c","type":"custom","custom":{"name":"x","input":"y"}}`},
 		"a custom call without a type": {`{"id":"c","custom":{"name":"x","input":"y"}}`,
 			`{"id":"c","type":"custom","custom":{"name":"x","input":"y"}}`},
+		"a function with a text named custom": {`{"id":"c","type":"function","function":{"name":"f","arguments":"{}"},"custom":""}`,
+			`{"id":"c","type":"function","function":{"name":"f","arguments":"{}"}}`},
+		"a custom call that cannot be read": {`{"id":"c","type":"custom","custom":false}`,
+			`{"id":"c","type":"custom","custom":{"name":"","input":""}}`},
+		"an input that is no text": {`{"id":"c","type":"custom","custom":{"name":"x","input":{"a":1}}}`,
+			`{"id":"c","type":"custom","custom":{"name":"x","input":"{\"a\":1}"}}`},
 		"a signature": {`{"id":"c","type":"custom","custom":{"name":"x","input":"y"},"extra_content":{"a":1}}`,
 			`{"id":"c","type":"custom","custom":{"name":"x","input":"y"},"extra_content":{"a":1}}`},
 	} {
@@ -61,9 +67,19 @@ func TestACallHasOneForm(t *testing.T) {
 			t.Errorf("%s: written as %s, want %s", name, got, tc.want)
 		}
 	}
-	var d ToolCallDelta
-	if err := json.Unmarshal([]byte(`{"index":0,"type":"function","function":{"name":"f","arguments":""},"custom":{"name":"x","input":"y"}}`), &d); err != nil || d.Custom || d.Function.Name != "f" {
-		t.Errorf("a part of a function call is read as %+v (%v)", d, err)
+	for part, want := range map[string]string{
+		`{"index":0,"type":"function","function":{"name":"f","arguments":""},"custom":{"name":"x","input":"y"}}`: `{"index":0,"type":"function","function":{"name":"f","arguments":""}}`,
+		`{"index":0,"type":"function","function":{"name":"f","arguments":""},"custom":false}`:                    `{"index":0,"type":"function","function":{"name":"f","arguments":""}}`,
+		`{"index":0,"id":"c","type":"function","custom":""}`:                                                     `{"index":0,"id":"c","type":"function"}`,
+		`{"index":0,"custom":{"input":{"a":1}}}`:                                                                 `{"index":0,"custom":{"input":"{\"a\":1}"}}`,
+	} {
+		var d ToolCallDelta
+		if err := json.Unmarshal([]byte(part), &d); err != nil {
+			t.Errorf("%s: %v", part, err)
+		}
+		if got, _ := json.Marshal(d); string(got) != want {
+			t.Errorf("%s: written as %s, want %s", part, got, want)
+		}
 	}
 }
 
@@ -79,7 +95,8 @@ func TestACustomToolIsKnownByItsOwnName(t *testing.T) {
 		"the name of a built-in": {tool: `{"type":"custom","custom":{"name":"googleSearch"}}`, own: "googleSearch", capability: "googleSearch", custom: true},
 		"another spelling after": {tool: `{"type":"custom","custom":{"name":"run_code","Name":"other"},"Custom":{"name":"other"}}`, own: "run_code", capability: "run_code", custom: true},
 		"two names":              {tool: `{"type":"custom","name":"other","custom":{"name":"run_code"}}`, own: "run_code", capability: "run_code", custom: true, contradicts: true},
-		"a function's name too":  {tool: `{"type":"custom","function":{"name":"other"},"custom":{"name":"run_code"}}`, own: "other", capability: "other", custom: true, contradicts: true},
+		"a function's name too":  {tool: `{"type":"custom","function":{"name":"other"},"custom":{"name":"run_code"}}`, own: "run_code", capability: "run_code", custom: true, contradicts: true},
+		"only a function's name": {tool: `{"type":"custom","function":{"name":"other"}}`, capability: "custom", contradicts: true},
 		"no name":                {tool: `{"type":"custom","custom":{}}`, capability: "custom", custom: true},
 		"a function":             {tool: `{"type":"function","function":{"name":"f"}}`, own: "f", capability: "f"},
 		"a built-in":             {tool: `{"type":"web_search_20250305","name":"web_search"}`, capability: "web_search_20250305"},

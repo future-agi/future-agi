@@ -25,19 +25,37 @@ type customCall struct {
 	Input string `json:"input"`
 }
 
+// readCustomCall reads the member "custom" of a call. A host can write anything there, so
+// what is no text stays as it was written; ok is false when it is no object.
+func readCustomCall(raw json.RawMessage) (call customCall, ok bool) {
+	var members map[string]json.RawMessage
+	if json.Unmarshal(raw, &members) != nil || members == nil {
+		return customCall{}, false
+	}
+	text := func(member json.RawMessage) (s string) {
+		if json.Unmarshal(member, &s) != nil {
+			return string(member)
+		}
+		return s
+	}
+	return customCall{Name: text(members["name"]), Input: text(members["input"])}, true
+}
+
 // UnmarshalJSON reads a custom call into the fields of a function call.
 func (c *ToolCall) UnmarshalJSON(data []byte) error {
 	type fields ToolCall
 	var w struct {
 		fields
-		Custom *customCall `json:"custom"`
+		Custom json.RawMessage `json:"custom"`
 	}
 	if err := json.Unmarshal(data, &w); err != nil {
 		return err
 	}
 	*c = ToolCall(w.fields)
-	if w.Custom != nil && (c.IsCustom() || c.Type == "" && c.Function == (FunctionCall{})) {
-		c.Type, c.Function = ToolTypeCustom, FunctionCall{Name: w.Custom.Name, Arguments: w.Custom.Input}
+	if c.IsCustom() || c.Type == "" && c.Function == (FunctionCall{}) {
+		if custom, ok := readCustomCall(w.Custom); ok {
+			c.Type, c.Function = ToolTypeCustom, FunctionCall{Name: custom.Name, Arguments: custom.Input}
+		}
 	}
 	return nil
 }
@@ -67,14 +85,16 @@ func (d *ToolCallDelta) UnmarshalJSON(data []byte) error {
 	type fields ToolCallDelta
 	var w struct {
 		fields
-		CustomPart *customCallDelta `json:"custom"`
+		CustomPart json.RawMessage `json:"custom"`
 	}
 	if err := json.Unmarshal(data, &w); err != nil {
 		return err
 	}
 	*d = ToolCallDelta(w.fields)
-	if w.CustomPart != nil && (d.Function == nil || d.Type == ToolTypeCustom) {
-		d.Custom, d.Function = true, &FunctionCallDelta{Name: w.CustomPart.Name, Arguments: w.CustomPart.Input}
+	if d.Type == ToolTypeCustom || d.Type == "" && d.Function == nil {
+		if custom, ok := readCustomCall(w.CustomPart); ok {
+			d.Custom, d.Function = true, &FunctionCallDelta{Name: custom.Name, Arguments: custom.Input}
+		}
 	}
 	return nil
 }
@@ -130,12 +150,13 @@ func (t Tool) Custom() (tool CustomTool, ok bool) {
 
 // OwnName is the name that the application gave the tool: a function's, or that of
 // a custom tool in OpenAI's form or in Anthropic's ({"type":"custom","name":...}).
-// It is "" for a tool that the provider runs itself.
+// It is "" for a tool that the provider runs itself. Of an entry with several names it is
+// the one that goes with its type (ContradictsItsType).
 func (t Tool) OwnName() string {
-	if t.Type != ToolTypeCustom || t.Function.Name != "" {
+	if t.Type != ToolTypeCustom {
 		return t.Function.Name
 	}
-	if custom, ok := t.Custom(); ok && custom.Name != "" {
+	if custom, ok := t.Custom(); ok {
 		return custom.Name
 	}
 	return t.memberName()

@@ -339,6 +339,9 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 		if err != nil {
 			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
+		if common.OnlyCustomTools(prepared.Tools) {
+			return nil, common.ErrNoCustomTools("gemini")
+		}
 	} else {
 		prepared.Tools = slices.Clone(req.Tools)
 	}

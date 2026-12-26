@@ -4002,18 +4002,22 @@ and the limits of keys that make such calls; they are used up faster than before
   `x-agentcc-translation-drops` and the metadata of the request in **Logs** say so now:
   `custom_tools_unsupported`. Where the provider refused the request, for a custom tool at
   Anthropic and for a call of one in the history, the gateway refuses it with a 400
-  `unsupported_tool` that says why.
+  `unsupported_tool` that says why. MiniMax gets such a tool as it was sent, as before.
+- In a chain of models or targets, a provider that would refuse the request for its custom
+  tools is not asked while another one is left. The caller gets that 400 only when there is
+  none, and after an outage the error of the outage.
 
 Proof: `TestACustomCallReachesTheClientAndTheLogWhole`, `TestTheChecksReadCustomTools`,
 `TestAnswerCheck_ACustomCallIsRead`, `TestCustomToolsAreSentLeftOutOrRefused`,
 `TestAListOfAllowedToolsAdmitsACustomTool`, `TestACustomToolGoesOverTheResponsesAPI`,
 `TestACustomCallComesBackFromTheResponsesAPI`,
-`TestCustomToolsFollowTheRouteOfTheModel`.
+`TestCustomToolsFollowTheRouteOfTheModel`,
+`TestAProviderWithoutCustomToolsEndsNoChain`.
 
-**Who notices:** callers with custom tools; and owners of a tool permission: a
-list that allows only some tools now needs the custom tool's name (or
-`custom`), and a list that forbids one by its name now holds. **What to do:** add the
-names of your custom tools to a list of allowed tools that lacks them.
+**Who notices:** callers with custom tools; and owners of a tool permission: a list that
+forbids a custom tool by its name now holds, and a list that allows only some tools can
+name one. Before, such a list let custom tools through only with the entry `custom`, which
+still means all of them. **What to do:** nothing.
 
 ### A limit refusal says which limit it is, also with a guardrail
 

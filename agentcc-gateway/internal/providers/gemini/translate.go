@@ -375,6 +375,8 @@ func rejectUnsupportedTools(tools []models.Tool, warnMixed bool) *models.APIErro
 	switch {
 	case served == len(tools):
 		return nil
+	case served == 0 && common.OnlyCustomTools(tools):
+		return common.ErrNoCustomTools("gemini")
 	case served == 0:
 		return UnsupportedToolError()
 	case warnMixed:

@@ -335,7 +335,17 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	if unanswered {
 		markDispatchedWithoutUsage(rc, attemptID)
 	}
-	return resp, err
+	return resp, afterLackedTool(prev, err)
+}
+
+// afterLackedTool is err of an attempt after one that ended with prev. A provider that was
+// passed over because it lacks a tool says nothing about the request, so the caller reads
+// what happened before.
+func afterLackedTool(prev, err error) error {
+	if prev != nil && routing.LacksTool(err) {
+		return routing.SkipHop(prev, models.ReasonPolicy)
+	}
+	return err
 }
 
 // dispatchTrace observes, through net/http's client trace, whether an

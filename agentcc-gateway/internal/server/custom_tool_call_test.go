@@ -3,11 +3,15 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/mcpsec"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
@@ -199,18 +203,28 @@ func TestRequestCheck_ACustomCallOfTheHistoryIsRead(t *testing.T) {
 // Anthropic's.
 func TestRequestCheck_CustomToolsAreHeldToTheToolRules(t *testing.T) {
 	for tools, allowed := range map[string]bool{
-		`[{"type":"custom","custom":{"name":"lookup"}}]`:                                true,
-		`[{"type":"custom","custom":{"name":"delete_all"}}]`:                            false,
-		`[{"type":"custom","name":"delete_all","input_schema":{"type":"object"}}]`:      false,
-		`[{"type":"custom","custom":{"name":"lookup"},"name":"delete_all"}]`:            true, // the provider reads the first
-		`[{"type":"custom","Custom":{"name":"lookup"},"custom":{"name":"delete_all"}}]`: false,
+		`[{"type":"custom","custom":{"name":"lookup"}}]`:                                  true,
+		`[{"type":"custom","custom":{"name":"delete_all"}}]`:                              false,
+		`[{"type":"custom","name":"delete_all","input_schema":{"type":"object"}}]`:        false,
+		`[{"type":"custom","custom":{"name":"lookup"},"name":"delete_all"}]`:              false,
+		`[{"type":"custom","custom":{"name":"delete_all"},"function":{"name":"lookup"}}]`: false,
+		`[{"type":"custom","custom":{"name":"delete_all"},"Function":{"name":"lookup"}}]`: false,
+		`[{"type":"custom","Custom":{"name":"lookup"},"custom":{"name":"delete_all"}}]`:   false,
 	} {
-		g, calls := newRequestCheckGateway(t, toolPermissionsSetup())
-		code, body := g.do(t, "/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}],"tools":`+tools+`}`)
-		if !allowed {
-			assertRequestRefused(t, g, calls, openaiWire, code, body, toolPermissions)
-		} else if code != http.StatusOK || calls.count() != 1 || !strings.Contains(calls.bodies[0], tools) {
-			t.Errorf("%s: status %d, body %s, sent %v; want the tool sent as it is", tools, code, body, calls.bodies)
+		for _, mode := range []string{"allowlist", "denylist"} {
+			for _, stream := range []string{"false", "true"} {
+				setup := toolPermissionsSetup()
+				if setup.orgChecks[toolPermissions].Config["mode"] = mode; mode == "denylist" {
+					setup.orgChecks[toolPermissions].Config["tools"] = "delete_all"
+				}
+				g, calls := newRequestCheckGateway(t, setup)
+				code, body := g.do(t, "/v1/chat/completions", `{"model":"gpt-4o","stream":`+stream+`,"messages":[{"role":"user","content":"hi"}],"tools":`+tools+`}`)
+				if !allowed {
+					assertRequestRefused(t, g, calls, openaiWire, code, body, toolPermissions)
+				} else if code != http.StatusOK || calls.count() != 1 || !strings.Contains(calls.bodies[0], tools) {
+					t.Errorf("%s, stream %s, %s: status %d, body %s, sent %v; want the tool sent as it is", mode, stream, tools, code, body, calls.bodies)
+				}
+			}
 		}
 	}
 }
@@ -266,6 +280,105 @@ func TestAnAnswerWithACustomCallSaysSomething(t *testing.T) {
 		}
 		if got := saysNothing(&answer); got != nothing {
 			t.Errorf("%s: says nothing = %v, want %v", body, got, nothing)
+		}
+	}
+}
+
+// A provider without custom tools is passed over while another model or target is left. The
+// caller reads that refusal only when there is none, and an outage as an outage.
+func TestAProviderWithoutCustomToolsEndsNoChain(t *testing.T) {
+	const (
+		tool = `,"tools":[{"type":"custom","custom":{"name":"run_code"}}]`
+		call = `{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"custom","custom":{"name":"run_code","input":"1"}}]},{"role":"tool","tool_call_id":"c1","content":"1"},`
+	)
+	for name, tc := range map[string]struct {
+		chain       []string
+		history     string
+		status      int
+		says        string
+		down, serve int // calls of the model that is down, and of the one that serves
+	}{
+		"after an outage, and another is left":  {[]string{"down", "claude", "serves"}, "", http.StatusOK, "ok", 1, 1},
+		"after an outage, and it is the last":   {[]string{"down", "claude"}, "", http.StatusBadGateway, "is down", 1, 0},
+		"it is the first":                       {[]string{"claude", "serves"}, "", http.StatusOK, "ok", 0, 1},
+		"it is the first, then an outage":       {[]string{"claude", "down"}, "", http.StatusBadGateway, "is down", 1, 0},
+		"it is alone":                           {[]string{"claude"}, "", http.StatusBadRequest, "anthropic has no custom tools", 0, 0},
+		"neither has them":                      {[]string{"claude", "gemini"}, "", http.StatusBadRequest, "anthropic has no custom tools", 0, 0},
+		"a call in the history, for Gemini":     {[]string{"down", "gemini", "serves"}, call, http.StatusOK, "ok", 1, 1},
+		"two without them, and another is left": {[]string{"gemini", "claude", "serves"}, call, http.StatusOK, "ok", 0, 1},
+	} {
+		for _, stream := range []bool{false, true} {
+			for _, targets := range []bool{false, true} { // the chain is of targets of one model
+				t.Run(fmt.Sprintf("%s/stream=%t/targets=%t", name, stream, targets), func(t *testing.T) {
+					var down, served, never atomic.Int32
+					stand := func(calls *atomic.Int32, answer http.HandlerFunc) string {
+						upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							if r.Method == http.MethodPost {
+								calls.Add(1)
+							}
+							answer(w, r)
+						}))
+						t.Cleanup(upstream.Close)
+						return upstream.URL
+					}
+					outage := stand(&down, func(w http.ResponseWriter, _ *http.Request) {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						_, _ = io.WriteString(w, `{"error":{"message":"the model is down"}}`)
+					})
+					serves := stand(&served, func(w http.ResponseWriter, _ *http.Request) {
+						if stream {
+							w.Header().Set("Content-Type", "text/event-stream")
+							_, _ = io.WriteString(w, chatStream)
+							return
+						}
+						_, _ = io.WriteString(w, chatAnswer)
+					})
+					without := stand(&never, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) })
+
+					cfg := config.DefaultConfig()
+					entries := map[string]config.ProviderConfig{
+						"down":   {BaseURL: outage, APIFormat: "openai"},
+						"serves": {BaseURL: serves, APIFormat: "openai"},
+						"claude": {BaseURL: without, APIFormat: "anthropic"},
+						"gemini": {BaseURL: without, APIFormat: "gemini"},
+					}
+					cfg.Providers = map[string]config.ProviderConfig{}
+					cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 4, OnStatusCodes: []int{502, 503}}
+					cfg.Routing.DefaultStrategy = "round-robin"
+					var chain []string
+					var order []config.RoutingTargetConfig
+					for i, id := range tc.chain {
+						entry := entries[id]
+						if entry.APIKey, entry.Models = "k", []string{"model-" + id}; targets {
+							entry.Models = []string{"m"}
+						}
+						cfg.Providers[id] = entry
+						chain = append(chain, "model-"+id)
+						order = append(order, config.RoutingTargetConfig{Provider: id, Weight: 1, Priority: i + 1})
+					}
+					model := "m"
+					if targets {
+						cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"m": order}
+					} else {
+						model = chain[0]
+						cfg.Routing.ModelFallbacks = map[string][]string{model: chain[1:]}
+					}
+					_, gateway := adaptiveServer(t, cfg)
+					resp, err := gateway.Client().Post(gateway.URL+"/v1/chat/completions", "application/json",
+						strings.NewReader(fmt.Sprintf(`{"model":%q,"stream":%t,"messages":[%s{"role":"user","content":"go"}]%s}`, model, stream, tc.history, tool)))
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer resp.Body.Close()
+					body, _ := io.ReadAll(resp.Body)
+					if resp.StatusCode != tc.status || !strings.Contains(string(body), tc.says) {
+						t.Errorf("status %d: %s; want %d with %q", resp.StatusCode, body, tc.status, tc.says)
+					}
+					if int(down.Load()) != tc.down || int(served.Load()) != tc.serve || never.Load() != 0 {
+						t.Errorf("%d calls of the one that is down, %d of the one that serves, %d of those without custom tools", down.Load(), served.Load(), never.Load())
+					}
+				})
+			}
 		}
 	}
 }

@@ -6,11 +6,17 @@ import (
 	"fmt"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // translateRequest preserves MiniMax's thinking options and client-side history
 // when the gateway translates a chat request to the Messages API.
 func (p *Provider) translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, error) {
+	if !p.minimax { // MiniMax gets such a tool as it was sent
+		if err := common.RefuseCustomTools("anthropic", req); err != nil {
+			return nil, err
+		}
+	}
 	ar, err := translateRequest(req)
 	if err != nil || !p.minimax {
 		return ar, err

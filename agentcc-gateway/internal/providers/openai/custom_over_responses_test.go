@@ -152,3 +152,25 @@ func TestCustomToolsFollowTheRouteOfTheModel(t *testing.T) {
 		t.Error("a tool of another kind left chat completions")
 	}
 }
+
+// Hosts count their calls from call_0 in each answer: a result is of the latest call.
+func TestAResultIsOfTheLatestCallWithItsID(t *testing.T) {
+	req := chatRequest(t, `{"model":"gpt-6.3-astra","messages":[
+		{"role":"user","content":"go"},
+		{"role":"assistant","content":null,"tool_calls":[{"id":"call_0","type":"custom","custom":{"name":"run_code","input":"1"}}]},
+		{"role":"tool","tool_call_id":"call_0","content":"1"},
+		{"role":"assistant","content":null,"tool_calls":[{"id":"call_0","type":"function","function":{"name":"lookup","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"call_0","content":"found"},
+		{"role":"assistant","content":null,"tool_calls":[{"id":"call_0","type":"custom","custom":{"name":"run_code","input":"2"}}]},
+		{"role":"tool","tool_call_id":"call_0","content":"2"}]}`)
+	var kinds []string
+	for _, item := range mustResponsesRequest(t, req).Input[1:] {
+		raw, _ := json.Marshal(item)
+		var it struct{ Type string }
+		_ = json.Unmarshal(raw, &it)
+		kinds = append(kinds, it.Type)
+	}
+	if got, want := strings.Join(kinds, " "), "custom_tool_call custom_tool_call_output function_call function_call_output custom_tool_call custom_tool_call_output"; got != want {
+		t.Errorf("sent %s, want %s", got, want)
+	}
+}

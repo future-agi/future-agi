@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -142,9 +143,10 @@ func (g *MCPSecGuardrail) Check(ctx context.Context, input *guardrails.CheckInpu
 			violations = append(violations, "the functions this request offers cannot be read: each needs a name")
 		}
 		for _, tool := range offered {
-			name := tool.OwnName()
-			if g.isBlockedTool(name) {
-				violations = append(violations, fmt.Sprintf("blocked tool: %s", name))
+			for _, name := range slices.Compact([]string{tool.OwnName(), tool.Function.Name}) {
+				if g.isBlockedTool(name) {
+					violations = append(violations, fmt.Sprintf("blocked tool: %s", name))
+				}
 			}
 		}
 

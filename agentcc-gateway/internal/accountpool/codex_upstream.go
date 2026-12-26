@@ -185,7 +185,10 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 	}
 	for i, m := range req.Messages {
 		if slices.ContainsFunc(m.ToolCalls, models.ToolCall.IsCustom) {
-			return CodexResponsesRequest{}, codexUnsupported("unsupported_tool", fmt.Sprintf("messages[%d].tool_calls", i), "a call of a custom tool")
+			lacks := models.ErrProviderLacksTool("unsupported_tool", "a call of a custom tool is not supported for Codex subscription accounts")
+			param := fmt.Sprintf("messages[%d].tool_calls", i)
+			lacks.Param = &param
+			return CodexResponsesRequest{}, lacks
 		}
 	}
 	// 1 is the backend's own default, so dropping it changes nothing.

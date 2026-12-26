@@ -181,12 +181,16 @@ func (h *Handlers) recordCrossModeSkip(rc *models.RequestContext, kind models.At
 // began), the error of the last attempt it made, last. A refused candidate is
 // never sent, so the last same-mode attempt's error is the request's. last is
 // also the answer when the run before the chain sent nothing, only skipped its
-// targets, and the chain did send an attempt.
+// targets, and the chain did send an attempt, or when the first provider only lacks a
+// tool that a later one has.
 func chainError(rc *models.RequestContext, skipsBefore int, first, last error) error {
 	if rc.SkippedHopCount() > skipsBefore {
 		return last
 	}
 	if _, prev, skipped := routing.SkippedHop(first); skipped && prev == nil && sentAttempt(rc) {
+		return last
+	}
+	if routing.LacksTool(first) && !routing.LacksTool(last) {
 		return last
 	}
 	return first

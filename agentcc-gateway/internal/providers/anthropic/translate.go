@@ -159,9 +159,6 @@ type anthropicErrorDetail struct {
 // --- Translation functions ---
 
 func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, error) {
-	if err := common.RefuseCustomTools("anthropic", req); err != nil {
-		return nil, err
-	}
 	ar := &anthropicRequest{
 		Model:       resolveModelName(req.Model),
 		Temperature: req.Temperature,

@@ -111,7 +111,7 @@ func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletio
 	}
 	converse := usesConverse(askedModelID(req.Model))
 	prepared, err := common.PrepareDirectToolPolicy(normalized, common.ToolPolicySupport{
-		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true,
+		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true, NoCustomTools: true,
 	})
 	if err != nil || !converse {
 		return prepared, err

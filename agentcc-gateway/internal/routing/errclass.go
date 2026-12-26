@@ -576,6 +576,9 @@ func isBadRequestAuthError(e *models.APIError) bool {
 // client cancellations, content-filter refusals, gateway refusals, and genuine
 // client payload errors do not.
 func ShouldAutoFallback(err error) bool {
+	if LacksTool(err) {
+		return true
+	}
 	if err == nil || DispatchRejection(err) != nil || IsGatewayToolRefusal(err) {
 		return false
 	}

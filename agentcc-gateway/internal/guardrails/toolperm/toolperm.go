@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -126,6 +127,13 @@ func (g *ToolPermGuardrail) Check(ctx context.Context, input *guardrails.CheckIn
 				Pass:    false,
 				Score:   1.0,
 				Message: "tool permission cannot read the functions this request offers: each needs a name",
+			}
+		}
+		if g.mode != "audit" && slices.ContainsFunc(offered, models.Tool.ContradictsItsType) {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: "tool permission cannot tell which tool an entry in tools means: it has two types or two names",
 			}
 		}
 		for _, tool := range offered {

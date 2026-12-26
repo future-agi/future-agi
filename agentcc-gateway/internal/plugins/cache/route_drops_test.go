@@ -240,3 +240,22 @@ func TestCarriageUpstreamFieldIsRewritten(t *testing.T) {
 	}
 	assertNoCarriageField(t, "hit", rc.Response)
 }
+
+// An answer of a subscription account names the custom tool that was left out on a hit too.
+func TestCarriageOfAnAccountNamesTheCustomTool(t *testing.T) {
+	p := New(newJSONBackend(), time.Minute)
+	ask := func() *models.RequestContext {
+		rc := models.AcquireRequestContext()
+		t.Cleanup(rc.Release)
+		rc.Request, rc.Model = makeReq("gpt-5.6-terra", "weather in Paris"), "gpt-5.6-terra"
+		if err := json.Unmarshal([]byte(`[{"type":"custom","custom":{"name":"run_code"}}]`), &rc.Request.Tools); err != nil {
+			t.Fatal(err)
+		}
+		p.ProcessRequest(context.Background(), rc)
+		return rc
+	}
+	first := ask()
+	first.Response, first.ChatRoute = makeResp("resp-1"), models.RouteAccount
+	p.ProcessResponse(context.Background(), first)
+	wantHitNotes(t, "a hit", ask(), "custom_tools_unsupported")
+}

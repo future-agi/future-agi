@@ -269,9 +269,12 @@ func (f *Failover) IsEnabled() bool {
 }
 
 // ShouldFailover returns true if the error should trigger a failover
-// attempt: the failover list names its status (MatchesFailoverStatus), or it
-// is a provider timeout and on_timeout is set.
+// attempt: the failover list names its status (MatchesFailoverStatus), it is a
+// provider timeout and on_timeout is set, or the provider has no such tool (LacksTool).
 func (f *Failover) ShouldFailover(err error) bool {
+	if LacksTool(err) {
+		return true
+	}
 	if err == nil || DispatchRejection(err) != nil || IsGatewayToolRefusal(err) {
 		return false
 	}

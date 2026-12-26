@@ -459,20 +459,17 @@ func responsesRequestFor(req *models.ChatCompletionRequest, stream bool, model s
 	out.ToolChoice = choice
 	messages := models.NormalizeLegacyFunctionCalls(req.Messages)
 	// The result of a custom call is an item of its own kind, and a tool message does
-	// not say of which kind its call was.
+	// not say of which kind its call was. Hosts use an id again: the latest call counts.
 	customCalls := map[string]bool{}
 	for _, m := range messages {
 		if m.Role == "assistant" {
 			for _, tc := range m.ToolCalls {
-				if tc.IsCustom() {
-					customCalls[tc.ID] = true
-				} else if tc.Type != "" && tc.Type != "function" {
+				if !tc.IsCustom() && tc.Type != "" && tc.Type != "function" {
 					return nil, unsupportedToolOverResponses("a tool call that is neither a function's nor a custom tool's")
 				}
+				customCalls[tc.ID] = tc.IsCustom()
 			}
 		}
-	}
-	for _, m := range messages {
 		items, err := responsesInput(m, customCalls)
 		if err != nil {
 			return nil, err
@@ -598,7 +595,7 @@ func responsesTextFormat(rf *models.ResponseFormat) json.RawMessage {
 }
 
 // responsesInput translates one chat message into Responses input items. customCalls
-// has the ids of the request's calls of custom tools.
+// says of the ids of the calls before m which are custom tools'.
 func responsesInput(m models.Message, customCalls map[string]bool) ([]any, *models.APIError) {
 	switch m.Role {
 	case "tool":

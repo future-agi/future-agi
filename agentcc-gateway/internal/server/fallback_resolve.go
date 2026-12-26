@@ -175,6 +175,9 @@ func shouldTryModelFallback(fo *routing.Failover, rc *models.RequestContext, org
 	if trigger, decided := requestFallbackDecision(rc, orgCfg, err); decided {
 		return trigger
 	}
+	if routing.LacksTool(err) {
+		return true
+	}
 	if noBudgetRoom(rc, err) && !requestFallbacksEnabled(orgCfg) {
 		return false
 	}

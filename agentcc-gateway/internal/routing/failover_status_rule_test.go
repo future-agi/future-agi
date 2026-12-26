@@ -79,3 +79,21 @@ func TestShouldFailoverJudgesTheProvidersOwnStatus(t *testing.T) {
 		})
 	}
 }
+
+// A provider that lacks a tool of the request is left for the next one, whatever statuses a
+// list names, and is not asked again. Another refusal of the gateway's own ends the run.
+func TestAProviderThatLacksAToolIsLeft(t *testing.T) {
+	f := &Failover{cfg: config.FailoverConfig{Enabled: true, OnStatusCodes: []int{503}}}
+	r := &Retryer{codes: map[int]bool{400: true}}
+	for name, tc := range map[string]struct {
+		err  error
+		next bool
+	}{
+		"it lacks the tool": {models.ErrProviderLacksTool("unsupported_tool", "no custom tools"), true},
+		"any other refusal": {models.ErrToolRefusal("invalid_tool_choice", "no such function"), false},
+	} {
+		if f.ShouldFailover(tc.err) != tc.next || ShouldAutoFallback(tc.err) != tc.next || LacksTool(tc.err) != tc.next || r.ShouldRetry(tc.err) || !IsGatewayToolRefusal(tc.err) {
+			t.Errorf("%s: failover %v, auto %v, retry %v", name, f.ShouldFailover(tc.err), ShouldAutoFallback(tc.err), r.ShouldRetry(tc.err))
+		}
+	}
+}

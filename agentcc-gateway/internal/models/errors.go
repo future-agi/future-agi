@@ -155,6 +155,8 @@ type APIError struct {
 
 	// Set only by ErrToolRefusal, never from the wire.
 	toolRefusal bool
+	// lacksTool marks the error of ErrProviderLacksTool.
+	lacksTool bool
 	// streamEnded marks the error of ErrStreamEnded.
 	streamEnded bool
 
@@ -177,6 +179,9 @@ func (e *APIError) IsLocalAdmission() bool { return e.localAdmission }
 // call, because the request's tool settings cannot be carried faithfully. An
 // upstream error with the same code does not qualify.
 func (e *APIError) IsToolRefusal() bool { return e.toolRefusal }
+
+// LacksTool reports whether e is the error of ErrProviderLacksTool.
+func (e *APIError) LacksTool() bool { return e != nil && e.lacksTool }
 
 // StreamEnded reports whether e is the error of ErrStreamEnded.
 func (e *APIError) StreamEnded() bool { return e != nil && e.streamEnded }
@@ -244,6 +249,15 @@ func ErrStreamEnded(message string) *APIError {
 func ErrToolRefusal(code, message string) *APIError {
 	err := ErrBadRequest(code, message)
 	err.toolRefusal = true
+	return err
+}
+
+// ErrProviderLacksTool is ErrToolRefusal for a kind of tool that this one provider does
+// not have. Another one may have it, so the request moves on to the next model or target,
+// and the caller reads this error only when there is none.
+func ErrProviderLacksTool(code, message string) *APIError {
+	err := ErrToolRefusal(code, message)
+	err.lacksTool = true
 	return err
 }
 

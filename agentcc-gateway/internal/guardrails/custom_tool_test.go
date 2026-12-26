@@ -24,12 +24,13 @@ func TestTheChecksReadCustomTools(t *testing.T) {
 		tool, call      string // JSON; "" for none
 		cleanTool, okay string
 	}{
-		"tool permissions, the tool":   {check: toolperm.New("p", map[string]any{"mode": "denylist", "tools": "run_*"}), tool: `{"name":"run_code"}`, cleanTool: `{"name":"lookup"}`},
-		"tool permissions, all tools":  {check: toolperm.New("p", map[string]any{"mode": "denylist", "tools": "custom"}), tool: `{"name":"run_code"}`},
-		"allowed tools, one not named": {check: toolperm.New("p", map[string]any{"mode": "allowlist", "tools": "lookup"}), tool: `{"name":"run_code"}`, cleanTool: `{"name":"lookup"}`},
-		"allowed tools, no custom one": {check: toolperm.New("p", map[string]any{"mode": "allowlist", "tools": "lookup"}), tool: `{"name":"custom_lookup"}`},
-		"tool security, the tool":      {check: security(map[string]any{"blocked_tools": "run_code"}), tool: `{"name":"run_code"}`, cleanTool: `{"name":"lookup"}`},
-		"tool security, the call":      {check: security(map[string]any{"blocked_tools": "run_code"}), call: `{"name":"run_code","input":"x"}`, okay: `{"name":"lookup","input":"x"}`},
+		"tool permissions, the tool":                 {check: toolperm.New("p", map[string]any{"mode": "denylist", "tools": "run_*"}), tool: `{"name":"run_code"}`, cleanTool: `{"name":"lookup"}`},
+		"tool permissions, all tools":                {check: toolperm.New("p", map[string]any{"mode": "denylist", "tools": "custom"}), tool: `{"name":"run_code"}`},
+		"allowed tools, one not named":               {check: toolperm.New("p", map[string]any{"mode": "allowlist", "tools": "lookup"}), tool: `{"name":"run_code"}`, cleanTool: `{"name":"lookup"}`},
+		"allowed tools, no custom one":               {check: toolperm.New("p", map[string]any{"mode": "allowlist", "tools": "lookup"}), tool: `{"name":"custom_lookup"}`},
+		"tool security, the tool":                    {check: security(map[string]any{"blocked_tools": "run_code"}), tool: `{"name":"run_code"}`, cleanTool: `{"name":"lookup"}`},
+		"tool security, a function's name beside it": {check: security(map[string]any{"blocked_tools": "run_code"}), tool: `{"name":"lookup"},"function":{"name":"run_code"}`, cleanTool: `{"name":"lookup"}`},
+		"tool security, the call":                    {check: security(map[string]any{"blocked_tools": "run_code"}), call: `{"name":"run_code","input":"x"}`, okay: `{"name":"lookup","input":"x"}`},
 		"tool security, the input": {check: security(map[string]any{"validate_inputs": true}), call: `{"name":"run_code","input":"x'; DROP ` + `TABLE users; --"}`,
 			okay: `{"name":"run_code","input":"print(1)"}`},
 		"secrets, the tool's text": {check: secrets.New(nil), tool: `{"name":"run_code","description":"Use ` + secret + `."}`, cleanTool: `{"name":"run_code","description":"Runs code."}`},
