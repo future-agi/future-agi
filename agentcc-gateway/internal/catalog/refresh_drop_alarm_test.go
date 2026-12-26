@@ -48,7 +48,13 @@ func makeOpenRouterList(t *testing.T, total, unpriced int) []byte {
 			"completion": "0.000002",
 		}
 		if i < unpriced {
-			pricing["unknown_future_line"] = "0.000005"
+			// An unknown price line next to zero prompt/completion makes the
+			// model unpriced (completePricing returns false, ManagedBillable=false).
+			pricing = map[string]string{
+				"prompt":              "0",
+				"completion":          "0",
+				"unknown_future_line": "0.000005",
+			}
 		}
 		list = append(list, modelEntry{
 			ID:      fmt.Sprintf("acme/model-%d", i),
