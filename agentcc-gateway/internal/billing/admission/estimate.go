@@ -35,7 +35,7 @@ type Estimate struct {
 // Token-only endpoint selection, arithmetic and rounding remain billing's
 // existing HighestCard/EstimateWorstCaseMicros path.
 func WorstCase(rc *models.RequestContext, providerID, model string, prices models.PriceLookup, markupBps, defaultMaxOut int) Estimate {
-	return WorstCaseOf(rc, rc.Request, providerID, model, prices, markupBps, defaultMaxOut)
+	return WorstCaseOf(rc, rc.FirstForm(providerID, model), providerID, model, prices, markupBps, defaultMaxOut)
 }
 
 // WorstCaseOf is WorstCase for req in place of rc.Request: the chat shape of a

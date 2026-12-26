@@ -286,6 +286,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	canonicalReq.TranslatedFrom = "anthropic"
+	h.tellsFirstForm(ctx, rc)
 	canonicalReq.Model = upstreamModel
 	canonicalReq.Stream = isStream
 	drops = anthropictrans.ApplyGemini4Thinking(body, upstreamModel, canonicalReq, drops)

@@ -18,7 +18,12 @@ import (
 
 // WithoutAddedParts is req in the earlier form. req is not changed.
 func WithoutAddedParts(req *ChatCompletionRequest) *ChatCompletionRequest {
-	before := *WithEarlierSchema(req)
+	return WithoutOtherParts(WithEarlierSchema(req))
+}
+
+// WithoutOtherParts is req without any part that the gateway adds, but for its schema.
+func WithoutOtherParts(req *ChatCompletionRequest) *ChatCompletionRequest {
+	before := *req
 	before.AsBefore = true
 	if req.TranslatedFrom == "google" {
 		return WithoutResultPictures(&before)
@@ -109,6 +114,15 @@ func (rc *RequestContext) SentRequest() *ChatCompletionRequest {
 		return sent.Request
 	}
 	return rc.Request
+}
+
+// FirstForm is the request as it goes out first to a model of a provider, for a hold or
+// an estimate of what it costs: a part that is left out there at once is not paid.
+func (rc *RequestContext) FirstForm(providerID, model string) *ChatCompletionRequest {
+	if rc.FormAt == nil || rc.Request == nil {
+		return rc.Request
+	}
+	return rc.FormAt(providerID, model)
 }
 
 // Get is the latest form, or nil when nothing was sent.

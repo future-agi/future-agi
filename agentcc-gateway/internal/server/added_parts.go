@@ -48,7 +48,25 @@ type partsAdder interface {
 	AddsParts(*models.ChatCompletionRequest) bool
 }
 
+// hop is where an attempt goes: the provider, by its name in the request's context, and
+// whether it asks another model than the request named.
+type hop struct {
+	provider string
+	fallback bool
+}
+
+func hopOf(rc *models.RequestContext) hop {
+	if rc == nil {
+		return hop{}
+	}
+	return hop{rc.Provider, onFallbackModel(rc)}
+}
+
 func (h *Handlers) formsOf(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) attemptForms {
+	return h.formsAt(ctx, rc, hopOf(rc), provider, req)
+}
+
+func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at hop, provider providers.Provider, req *models.ChatCompletionRequest) attemptForms {
 	first, earlier := models.SentForm{Request: req}, models.SentForm{Request: models.WithoutAddedParts(req)}
 	forms := attemptForms{started: time.Now(), within: timeOf(ctx)}
 	adder, _ := provider.(schemaAdder)
@@ -58,7 +76,7 @@ func (h *Handlers) formsOf(ctx context.Context, rc *models.RequestContext, provi
 		if models.AnswerSchema(req.ResponseFormat) != nil && models.AnswerSchema(earlier.Request.ResponseFormat) == nil {
 			earlier.LeftOut = []string{models.AnswerSchemaPart}
 		}
-		if !h.schemas.documentedBy(provider) || h.schemas.refused(forms.asked, forms.within) || translated && !h.takesSchema(rc, provider, req) {
+		if !h.schemas.documentedBy(provider) || h.leftOut(rc, forms.asked, forms.within) || translated && !h.takesSchema(rc, at, provider, req) {
 			first = models.SentForm{Request: models.WithEarlierSchema(req), LeftOut: slices.Clone(earlier.LeftOut)}
 		} else {
 			forms.schema = true
@@ -67,7 +85,7 @@ func (h *Handlers) formsOf(ctx context.Context, rc *models.RequestContext, provi
 	if req.TranslatedFrom == "google" { // its translation left the pictures out
 		if without := models.WithoutResultPictures(first.Request); without != first.Request {
 			earlier.LeftOut = append(earlier.LeftOut, models.ResultPicturesPart)
-			if forms.more = h.takesPictures(rc, req); !forms.more {
+			if forms.more = h.takesPictures(rc, at, req); !forms.more {
 				first = models.SentForm{Request: without, LeftOut: append(first.LeftOut, models.ResultPicturesPart)}
 			}
 		}
@@ -75,33 +93,57 @@ func (h *Handlers) formsOf(ctx context.Context, rc *models.RequestContext, provi
 	if parts, ok := provider.(partsAdder); ok {
 		forms.more = parts.AddsParts(first.Request)
 	}
+	if forms.more {
+		forms.asked = schemaSentOf(rc, provider, req)
+		if h.leftOut(rc, forms.asked.anyPart(), forms.within) { // the schema can stay
+			without := slices.DeleteFunc(slices.Clone(earlier.LeftOut), func(part string) bool { return forms.schema && part == models.AnswerSchemaPart })
+			first, forms.more = models.SentForm{Request: models.WithoutOtherParts(first.Request), LeftOut: without}, false
+		}
+	}
 	if !forms.schema && !forms.more { // nothing is added
 		return attemptForms{first: first}
 	}
-	if forms.more {
-		forms.asked = schemaSentOf(rc, provider, req)
-	}
-	if failedHere(rc, req) || forms.more && h.schemas.refused(forms.asked.anyPart(), forms.within) {
+	if failedHere(rc, at, req) {
 		return attemptForms{first: earlier}
 	}
 	forms.first, forms.earlier = first, &earlier
 	return forms
 }
 
-// FirstForm is rc's request as it goes out first to a model of a provider, for an estimate
-// of its cost: what is left out there at once is not paid.
-func (h *Handlers) FirstForm(ctx context.Context, rc *models.RequestContext, providerID, model string) *models.ChatCompletionRequest {
-	if rc.Request == nil || rc.Request.TranslatedFrom == "" || h.registry == nil {
-		return rc.Request
+// tellsFirstForm lets the holds and estimates of a translated request ask how it goes out
+// (RequestContext.FirstForm).
+func (h *Handlers) tellsFirstForm(ctx context.Context, rc *models.RequestContext) {
+	rc.FormAt = func(providerID, model string) *models.ChatCompletionRequest {
+		if h.registry == nil {
+			return rc.Request
+		}
+		provider, _ := h.registry.GetProvider(providerID)
+		orgID, orgCfg := h.resolveOrgConfig(rc)
+		if provider = h.applyOrgProviderOverride(orgID, orgCfg, providerID, provider, true); provider == nil {
+			return rc.Request
+		}
+		asked := *rc.Request
+		asked.Model = model
+		return h.formsAt(ctx, rc, hop{providerID, onFallbackModel(rc) || model != rc.Request.Model}, provider, &asked).first.Request
 	}
-	provider, _ := h.registry.GetProvider(providerID)
-	orgID, orgCfg := h.resolveOrgConfig(rc)
-	if provider = h.applyOrgProviderOverride(orgID, orgCfg, providerID, provider, true); provider == nil {
-		return rc.Request
+}
+
+// leftOut reports whether sent stays behind because it was refused lately, or needed more
+// time than within. It then does for the whole request: its cost may be held without it.
+func (h *Handlers) leftOut(rc *models.RequestContext, sent schemaSent, within time.Duration) bool {
+	if rc == nil {
+		return h.schemas.refused(sent, within)
 	}
-	asked := *rc.Request
-	asked.Model = model
-	return h.formsOf(ctx, rc, provider, &asked).first.Request
+	if !rc.HeldWithout[sent] {
+		if !h.schemas.refused(sent, within) {
+			return false
+		}
+		if rc.HeldWithout == nil {
+			rc.HeldWithout = map[any]bool{}
+		}
+		rc.HeldWithout[sent] = true
+	}
+	return true
 }
 
 // statusOverloaded is Anthropic's.
@@ -116,7 +158,9 @@ const statusOverloaded = 529
 //   - After a limit or an overload a retry has to wait. When one follows, it goes out in
 //     the earlier form, and else this one does.
 //   - When the attempt's time ran out there is none left. That is remembered (tookTooLong),
-//     and so is a provider that gave up by itself, which leaves time for the earlier form.
+//     and the request's other tries go out as before, wherever they go: one time limit for
+//     what the gateway added is enough. So they do after a provider that gave up by itself,
+//     which leaves time for the earlier form (noteEarlierForm).
 //
 // Whatever it was, the request's other tries at this provider go out as before.
 func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, forms attemptForms, err error) bool {
@@ -124,13 +168,19 @@ func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, 
 		return false
 	}
 	if rc != nil {
-		rc.FailedForms = append(rc.FailedForms, askedOf(rc, forms.first.Request))
+		rc.FailedForms = append(rc.FailedForms, askedOf(hopOf(rc), forms.first.Request))
 	}
 	status, answered := statusOf(err)
+	over := ctx.Err() != nil || !answered
 	if ranOutOfTime(err) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		h.tookTooLong(forms)
+		if rc != nil {
+			rc.FormTimedOut = true
+		}
+		if over { // nothing more is learnt about it
+			h.tookTooLong(forms, schemaKept)
+		}
 	}
-	if ctx.Err() != nil || !answered {
+	if over {
 		return false
 	}
 	switch status {
@@ -182,16 +232,16 @@ func timeOf(ctx context.Context) time.Duration {
 // one for each request, and no other part, for a picture stays in the conversation. That
 // holds for requests with as little time: a caller with a limit of a second does not
 // decide for the others.
-func (h *Handlers) tookTooLong(forms attemptForms) {
+func (h *Handlers) tookTooLong(forms attemptForms, d time.Duration) {
 	within := forms.within
 	if time.Since(forms.started) < within/10*9 { // the provider's own limit
 		within = unlimited
 	}
 	if forms.schema {
-		h.schemas.refuse(forms.asked.anySchema(), schemaKept, within)
+		h.schemas.refuse(forms.asked.anySchema(), d, within)
 	}
 	if forms.more {
-		h.schemas.refuse(forms.asked.anyPart(), schemaKept, within)
+		h.schemas.refuse(forms.asked.anyPart(), d, within)
 	}
 }
 
@@ -318,7 +368,9 @@ const (
 	// as a 500.
 	afterFailure = 5 * time.Minute
 
-	maxSchemasKept = 10_000
+	// So much is remembered for all organizations, and for one of them: one that sends a
+	// new schema each time does not make the others learn again.
+	maxSchemasKept, maxSchemasOfOne = 10_000, 1_000
 )
 
 // sentSchemas remembers which models did not take which schemas.
@@ -327,6 +379,7 @@ type sentSchemas struct {
 
 	mu   sync.Mutex
 	kept map[schemaSent]keptForm
+	of   map[string]int // how many of each organization
 }
 
 // keptForm says until when something is not sent, and to whom: to requests that have no
@@ -349,14 +402,60 @@ func (s *sentSchemas) documentedBy(provider providers.Provider) bool {
 func (s *sentSchemas) refuse(sent schemaSent, d, within time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.kept == nil || len(s.kept) >= maxSchemasKept {
-		s.kept = make(map[schemaSent]keptForm)
-	}
 	now := time.Now()
-	if before := s.kept[sent]; now.Before(before.until) {
+	if before, known := s.kept[sent]; !known {
+		s.makeRoom(sent.org, now)
+	} else if now.Before(before.until) {
 		within = max(within, before.within)
+		d = max(d, before.until.Sub(now))
 	}
 	s.kept[sent] = keptForm{now.Add(d), within}
+}
+
+// makeRoom lets go of what has run out when an organization, or all together, have as much
+// as is kept. When that is not enough, the entry goes that would run out next: one of this
+// organization, or of the one that has the most, or any when each has one.
+func (s *sentSchemas) makeRoom(org string, now time.Time) {
+	if s.kept == nil {
+		s.kept, s.of = map[schemaSent]keptForm{}, map[string]int{}
+	}
+	s.of[org]++
+	if s.of[org] <= maxSchemasOfOne && len(s.kept) < maxSchemasKept {
+		return
+	}
+	drop := func(sent schemaSent) {
+		delete(s.kept, sent)
+		if s.of[sent.org]--; s.of[sent.org] <= 0 {
+			delete(s.of, sent.org)
+		}
+	}
+	for sent, kept := range s.kept {
+		if !now.Before(kept.until) {
+			drop(sent)
+		}
+	}
+	from, most := org, s.of[org]
+	if most <= maxSchemasOfOne {
+		if len(s.kept) < maxSchemasKept {
+			return
+		}
+		most = 1
+		for other, n := range s.of {
+			if n > most {
+				from, most = other, n
+			}
+		}
+	}
+	var next schemaSent
+	var until time.Time
+	for sent, kept := range s.kept {
+		if (most == 1 || sent.org == from) && (until.IsZero() || kept.until.Before(until)) {
+			next, until = sent, kept.until
+		}
+	}
+	if !until.IsZero() {
+		drop(next)
+	}
 }
 
 // refused reports whether sent, or any schema, is known to be refused, or to need more
@@ -379,8 +478,12 @@ func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms
 	}
 	slog.Info("a request went out once more as before, without what the gateway had added", "provider", provider,
 		"model", forms.earlier.Request.Model, "first_status", routing.AttemptStatus(first), "answered", second == nil)
-	if ranOutOfTime(second) { // the refusal came too late for the answer
-		h.tookTooLong(forms)
+	switch {
+	case ranOutOfTime(first) && second != nil: // the provider can be in trouble with everything
+		h.tookTooLong(forms, afterFailure)
+		return
+	case ranOutOfTime(first), ranOutOfTime(second): // or the refusal came too late for the answer
+		h.tookTooLong(forms, schemaKept)
 		return
 	}
 	if !forms.schema || forms.more || second != nil || tooLong(first) {
@@ -396,13 +499,14 @@ func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms
 	}
 }
 
-func askedOf(rc *models.RequestContext, req *models.ChatCompletionRequest) string {
-	return rc.Provider + "\x00" + req.Model
+func askedOf(at hop, req *models.ChatCompletionRequest) string {
+	return at.provider + "\x00" + req.Model
 }
 
-// failedHere reports whether a first form failed at the provider in this request already.
-func failedHere(rc *models.RequestContext, req *models.ChatCompletionRequest) bool {
-	return rc != nil && slices.Contains(rc.FailedForms, askedOf(rc, req))
+// failedHere reports whether a first form failed at the provider in this request already,
+// or took too long anywhere.
+func failedHere(rc *models.RequestContext, at hop, req *models.ChatCompletionRequest) bool {
+	return rc != nil && (rc.FormTimedOut || slices.Contains(rc.FailedForms, askedOf(at, req)))
 }
 
 // tooLong reports whether a refusal speaks of the length of the whole request.
@@ -424,7 +528,7 @@ func tooLong(err error) bool {
 // A Gemini client's responseSchema went out before, too, to whatever model. So it
 // does now, in the words of JSON Schema first, unless the adapter would leave those
 // out. An organization can say that its model takes a schema, in its Model Database.
-func (h *Handlers) takesSchema(rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) bool {
+func (h *Handlers) takesSchema(rc *models.RequestContext, at hop, provider providers.Provider, req *models.ChatCompletionRequest) bool {
 	schema := models.ReadSchema(models.AnswerSchema(req.ResponseFormat))
 	if schema == nil || leavesSchemaOut(provider, req) {
 		return false
@@ -432,7 +536,7 @@ func (h *Handlers) takesSchema(rc *models.RequestContext, provider providers.Pro
 	if models.AnswerSchema(req.FormatBefore) != nil {
 		return true
 	}
-	info := h.modelOf(rc, req)
+	info := h.modelOf(rc, at, req)
 	return info != nil && info.Capabilities.ResponseSchema && rootFits(schema, req.Model) &&
 		!(len(req.Tools) > 0 && schemaBesideToolsRefused(provider, req.Model))
 }
@@ -440,8 +544,8 @@ func (h *Handlers) takesSchema(rc *models.RequestContext, provider providers.Pro
 // takesPictures reports whether the pictures in a Gemini client's function responses
 // go out in the first form: the model is known to take pictures, by the catalogue or
 // the organization's Model Database.
-func (h *Handlers) takesPictures(rc *models.RequestContext, req *models.ChatCompletionRequest) bool {
-	if info := h.modelOf(rc, req); info != nil {
+func (h *Handlers) takesPictures(rc *models.RequestContext, at hop, req *models.ChatCompletionRequest) bool {
+	if info := h.modelOf(rc, at, req); info != nil {
 		return info.Capabilities.Vision
 	}
 	return models.KnownForPictures(req.Model)
@@ -480,20 +584,20 @@ func rootFits(schema *models.Value, model string) bool {
 
 // modelOf is what the model database says of the model that this attempt asks, with
 // the organization's own entries on top, or nil.
-func (h *Handlers) modelOf(rc *models.RequestContext, req *models.ChatCompletionRequest) *modeldb.ModelInfo {
+func (h *Handlers) modelOf(rc *models.RequestContext, at hop, req *models.ChatCompletionRequest) *modeldb.ModelInfo {
 	var info *modeldb.ModelInfo
 	id := req.Model
 	// The request's own name for the model is an alias of it only while no fallback
 	// has put another model in its place.
 	names := []string{req.Model}
-	if rc.Model != "" && !onFallbackModel(rc) {
+	if rc.Model != "" && !at.fallback {
 		names = []string{rc.Model, req.Model}
 	}
 	if h.modelDB != nil {
 		if db := h.modelDB.Load(); db != nil {
 			for _, name := range names {
 				// A model that is sold through the gateway stands under its provider.
-				if found, ok := db.Get(rc.Provider + "/" + name); ok {
+				if found, ok := db.Get(at.provider + "/" + name); ok {
 					info, id = found, found.ID
 					break
 				}
@@ -507,7 +611,7 @@ func (h *Handlers) modelOf(rc *models.RequestContext, req *models.ChatCompletion
 	}
 	_, orgCfg := h.resolveOrgConfig(rc)
 	for _, name := range names {
-		if own := orgdb.Override(orgCfg, rc.Provider, name); own != nil {
+		if own := orgdb.Override(orgCfg, at.provider, name); own != nil {
 			return orgdb.Apply(info, id, own)
 		}
 	}
