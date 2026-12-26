@@ -57,6 +57,7 @@ describe("A file that is too large to be read whole", () => {
     );
     expect(await screen.findByText(/Binary file \(2\.9 MiB\)/)).toBeVisible();
     expect(viewer).not.toHaveTextContent("Binary file (1 MiB)");
+    expect(viewer).not.toHaveTextContent("showing the first");
   });
 
   it("changes nothing for a file that is shown whole", async () => {

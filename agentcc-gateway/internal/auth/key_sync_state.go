@@ -101,16 +101,19 @@ func (ks *KeyStore) conflictsAnsweredLocked(s KeySyncState) bool {
 // blocked: a later list or push of it is refused by the latched owner rule.
 // Called only under the store lock, in control-plane mode.
 func (ks *KeyStore) dropUnownedSyncedLocked() {
+	var dropped []string
 	for hash, key := range ks.byHash {
 		if (key.Source != "sync" && key.Source != "ephemeral") || personMetadata(key.Metadata) {
 			continue
 		}
 		slog.Warn("key sync: dropping a synced key without user_id under 733 key semantics", "id", key.ID)
+		dropped = append(dropped, hash)
 		delete(ks.byHash, hash)
 		if ks.byID[key.ID] == key {
 			delete(ks.byID, key.ID)
 		}
 	}
+	ks.removedLocked(ks.lastListFetchedAt, dropped...)
 }
 
 func personMetadata(metadata map[string]string) bool {

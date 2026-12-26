@@ -216,7 +216,11 @@ def catalogs() -> tuple[LedgerCatalog, ...]:
             key=lambda p: int(m.group(1)) if (m := CATALOG_FILE.match(p.name)) else 0,
         )
         stamp = tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in files)
-    except (FileNotFoundError, NotADirectoryError):
+    except OSError as exc:
+        if not isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+            logger.error(
+                "ledger_catalog_unreadable", catalog=str(directory), error=str(exc)
+            )
         _cache[str(directory)] = (now, (), ())
         return ()
     if hit and hit[1] == stamp:
@@ -226,7 +230,7 @@ def catalogs() -> tuple[LedgerCatalog, ...]:
     for path in files:
         try:
             loaded.append(_parse(path))
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             logger.error("ledger_catalog_unreadable", catalog=path.name, error=str(exc))
     result = tuple(sorted(loaded, key=lambda c: c.version))
     _cache[str(directory)] = (now, stamp, result)

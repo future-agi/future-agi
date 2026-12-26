@@ -145,6 +145,7 @@ export default function FeatureOffState({
   adminLine,
   docsHref,
   docsLabel = "Read setup guide",
+  copyLink = true,
   adminDetails,
   showHeader = true,
   testId = "feature-off-state",
@@ -253,7 +254,7 @@ export default function FeatureOffState({
                   {docsLabel}
                 </Button>
               )}
-              <CopyLinkButton />
+              {copyLink && <CopyLinkButton />}
             </Stack>
           </Box>
         </Stack>
@@ -275,6 +276,8 @@ FeatureOffState.propTypes = {
   /** The setup guide. */
   docsHref: PropTypes.string,
   docsLabel: PropTypes.string,
+  /** False for a reader who has no admin to send the link to. */
+  copyLink: PropTypes.bool,
   /** Operator details, inside the collapsed "For admins" section. */
   adminDetails: PropTypes.node,
   /** False when the page's own frame draws the header. */

@@ -710,6 +710,13 @@ class GatewayBatchRequestSerializer(serializers.Serializer):
 class GatewayMCPServerUpdateRequestSerializer(serializers.Serializer):
     server_id = serializers.CharField()
     config = serializers.DictField(child=JsonValueField())
+    add_only = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "True for a new server: the save is refused with 409 when a server "
+            "with this ID exists. Otherwise the server is added, or replaced."
+        ),
+    )
 
 
 class GatewayMCPServerRemoveRequestSerializer(serializers.Serializer):

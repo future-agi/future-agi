@@ -38,6 +38,13 @@ export const AGENTS_REFUSAL = Object.freeze({
 /** Studio answers within 10 s; FA waits 12 s in all, hello and retries included. */
 export const BRIDGE_TIMEOUT_MS = 12_000;
 
+/**
+ * A Studio that knows the question answers within this time as a rule, also
+ * when it is not ready or cannot read its server. After a longer silence it is
+ * taken for one from before the question.
+ */
+export const SILENT_AFTER_MS = 5_000;
+
 /** Waits between NOT_READY answers; the last one repeats until the timeout. */
 export const NOT_READY_BACKOFF_MS = Object.freeze([250, 500, 1000, 2000]);
 
@@ -50,7 +57,7 @@ export class StudioBridgeAnswer extends Error {
   constructor(outcome, code = null) {
     super(`Studio agents bridge: ${outcome}${code ? ` (${code})` : ""}`);
     this.name = "StudioBridgeAnswer";
-    /** "refused" | "timeout" | "malformed" | "not-ready" */
+    /** "refused" | "timeout" | "unanswered" | "malformed" | "not-ready" */
     this.outcome = outcome;
     this.code = code;
   }
@@ -334,6 +341,7 @@ export function createStudioAgentsBridge({
         request.op,
         request.agentId,
       );
+      const askedAt = Date.now();
       const answer = await exchange({
         hostWindow,
         target,
@@ -342,7 +350,12 @@ export function createStudioAgentsBridge({
         ms: left(),
         signal,
       });
-      if (!answer) throw new StudioBridgeAnswer("timeout");
+      if (!answer)
+        throw new StudioBridgeAnswer(
+          attempt === 0 && Date.now() - askedAt >= SILENT_AFTER_MS
+            ? "unanswered"
+            : "timeout",
+        );
       if (answer.type === AGENTS_MESSAGE.result) {
         if (answer.op !== request.op) throw new StudioBridgeAnswer("malformed");
         return answer;

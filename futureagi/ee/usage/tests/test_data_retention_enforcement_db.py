@@ -41,6 +41,13 @@ from tracer.models.project import Project
 from tracer.models.trace import Trace
 
 
+@pytest.fixture(autouse=True)
+def _saved_windows_are_enforced():
+    """As on Cloud: a build without ``ee.cloud`` deletes by no saved window."""
+    with patch.object(rp, "saved_retention_is_enforced", return_value=True):
+        yield
+
+
 def _make_org_context(suffix: str) -> tuple[Organization, Workspace, User]:
     org = Organization.objects.create(name=f"Retention Org {suffix}")
     ws = Workspace.objects.create(name=f"WS {suffix}", organization=org)

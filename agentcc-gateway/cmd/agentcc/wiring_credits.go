@@ -63,6 +63,7 @@ func initCredits(d *wiringDeps) error {
 		})
 		plugin.SetOrgMaxTokens(h.OrgDefaultMaxTokensEstimate)
 		plugin.SetContextLength(h.ManagedContextLength)
+		plugin.SetNoFiles(h.ManagedNoFiles)
 		h.SetBilling(plugin)
 		plugin.StartSettlementReplay(d.ctx)
 		if len(d.catalogSources) > 0 {

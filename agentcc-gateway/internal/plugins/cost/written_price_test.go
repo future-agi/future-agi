@@ -91,7 +91,7 @@ func TestNoChargeIsAboveWhatAMaximumCounted(t *testing.T) {
 					// A file of unknown size counts as the whole context: that is counted.
 					req := &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(
 						`[{"type":"text","text":"hi","cache_control":{"ttl":"` + kept + `"}},{"type":"file","file":{"file_data":"data:application/pdf;base64,AAAA"}}]`)}}}
-					bound, ok := admission.SureBound(req, admission.Hop{Cards: []models.PriceCard{before.Card}, Tiered: before.Tiered, Written: before.Written, Context: counted})
+					bound, _, ok := admission.SureBound(req, admission.Hop{Cards: []models.PriceCard{before.Card}, Tiered: before.Tiered, Written: before.Written, Context: counted})
 					if !ok {
 						t.Fatalf("%s: no bound", model)
 					}

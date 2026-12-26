@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from omega_hub import conf
 from omega_hub.models import Entry, Like, Pick, Version
-from omega_hub.services import counts
+from omega_hub.services import counts, starting
 from omega_hub.services.community import monday
 
 API = "/omega-hub/v1"
@@ -133,7 +133,8 @@ def version_detail(version: Version) -> dict:
         "digest": version.digest,
         "bundleSha256": version.bundle_sha256,
         "bundleBytes": version.bundle_bytes,
-        "capabilities": version.capabilities,
+        "start": starting.how_to_start(version),
+        "capabilities": starting.capabilities(version),
         "checkSummary": version.check_summary,
         "disclosure": version.disclosure,
         "rulesVersion": version.rules_version,
@@ -175,8 +176,8 @@ def entry_detail(entry: Entry, user=None) -> dict:
     }
 
 
-def tombstone(entry: Entry) -> dict:
-    category = entry.removed_category or "publisher's request"
+def tombstone(entry: Entry, category: str | None = None) -> dict:
+    category = category or entry.removed_category or "publisher's request"
     return {
         "tombstone": {
             "ref": f"{entry.publisher.handle}/{entry.name}",

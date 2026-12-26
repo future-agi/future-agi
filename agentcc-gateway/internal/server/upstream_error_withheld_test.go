@@ -238,12 +238,12 @@ type upstreamErrorProvider struct {
 	body   string
 }
 
-func (p upstreamErrorProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, error) {
-	return []byte(p.body), p.status, nil
+func (p upstreamErrorProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return []byte(p.body), p.status, nil, nil
 }
 
-func (p upstreamErrorProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, error) {
-	return []byte(p.body), p.status, nil
+func (p upstreamErrorProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return []byte(p.body), p.status, nil, nil
 }
 
 func (p upstreamErrorProvider) StreamAnthropicMessage(context.Context, []byte, map[string]string) (io.ReadCloser, int, error) {
@@ -1565,12 +1565,12 @@ func openAIErrorAnswer(t *testing.T, gotStatus int, body string, wantStatus int,
 // body and no stream, and the gateway's own 502 beside err.
 type failingNativeProvider struct{ err error }
 
-func (p failingNativeProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, error) {
-	return nil, http.StatusBadGateway, p.err
+func (p failingNativeProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, http.StatusBadGateway, nil, p.err
 }
 
-func (p failingNativeProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, error) {
-	return nil, http.StatusBadGateway, p.err
+func (p failingNativeProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, http.StatusBadGateway, nil, p.err
 }
 
 func (p failingNativeProvider) StreamAnthropicMessage(context.Context, []byte, map[string]string) (io.ReadCloser, int, error) {

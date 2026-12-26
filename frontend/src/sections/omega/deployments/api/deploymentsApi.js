@@ -455,14 +455,16 @@ export function createDeploymentsApi({
       }).then((b) => b.deleted === true),
     /**
      * One log stream (SSE). `source` "build" (with `revision`, resumable by
-     * `lastEventId` = seq) or "runtime" (followed, never stored).
+     * `lastEventId` = seq) or "runtime" (followed, never stored). Each copy of
+     * the agent has a runtime log of its own; without `replica` it is the first.
      */
-    logs: (id, { source, revision, tail, lastEventId, ...handlers }) =>
+    logs: (id, { source, revision, replica, tail, lastEventId, ...handlers }) =>
       openOmegaStream(deploymentRoutes.logs(id), {
         query: {
           source,
           ...(source === "build" && revision ? { revision } : {}),
           ...(source === "runtime" && tail !== undefined ? { tail } : {}),
+          ...(source === "runtime" && replica !== undefined ? { replica } : {}),
         },
         lastEventId: lastEventId ?? null,
         // A build log resumes after its last seq; a runtime log is a fresh

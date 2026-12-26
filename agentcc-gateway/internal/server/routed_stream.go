@@ -61,6 +61,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	// bounds a non-stream attempt: a start it cuts is a 504 the failover and
 	// the model fallbacks move on from.
 	openStream := func(hopCtx context.Context, callProvider providers.Provider, providerID, asked string, kind models.AttemptKind, prev error, routed bool) error {
+		if chain := messagesChainFrom(hopCtx); chain != nil && !chain.takes(rc, callProvider) {
+			return routing.SkipHop(prev, models.ReasonPolicy)
+		}
 		models.StreamAgain(hopCtx)
 		callCtx, cancelModelTimeout, _ := h.withModelAttemptTimeout(hopCtx, rc, orgCfg, asked, rc.Request.Model)
 		defer cancelModelTimeout()
@@ -142,7 +145,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		unanswered := err != nil && usage.NeedsTokenEstimate() && !stopped && sent.unanswered(beginCtx, err)
 		// Why a start that was sent ended before its first chunk, including
 		// a caller's stop (not charged at the hold, but still why it ended).
-		if err != nil && (unanswered || (sent.written.Load() && stopped)) {
+		if err != nil && (unanswered || (sent.sent() && stopped)) {
 			markCallEnd(rc, callEndAfter(err, attemptCtx, beginCtx))
 		}
 		finish(chunk, usage, err)

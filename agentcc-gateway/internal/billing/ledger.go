@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -27,7 +28,20 @@ const (
 	// ReserveAdd adds to the hold id's hold: a managed fallback hop takes its
 	// own hold on top of the request's (decision 7).
 	ReserveAdd ReserveMode = "add"
+	// ReserveNewUncovered and ReserveAddUncovered are the same for an uncovered
+	// hold, one that is below the most its call can cost. An org has one uncovered
+	// call at a time: together, many could cost far more than its balance.
+	ReserveNewUncovered = ReserveNew + uncovered
+	ReserveAddUncovered = ReserveAdd + uncovered
+
+	uncovered = "_uncovered"
 )
+
+// Split returns m as new or add, and whether its hold is uncovered.
+func (m ReserveMode) Split() (mode ReserveMode, isUncovered bool) {
+	plain, isUncovered := strings.CutSuffix(string(m), uncovered)
+	return ReserveMode(plain), isUncovered
+}
 
 // ReserveStatus is what RESERVE decided (plan section 6.5).
 type ReserveStatus string
@@ -44,6 +58,9 @@ const (
 	// ReserveInFlight: the hold would fit if requests in flight released
 	// theirs; the caller may retry shortly.
 	ReserveInFlight ReserveStatus = "in_flight"
+	// ReserveOneAtATime: the uncovered hold would fit, but another uncovered call
+	// of the org runs; the caller may retry shortly.
+	ReserveOneAtATime ReserveStatus = "one_at_a_time"
 	// ReserveNoAccount: the org has no account hash. After a Redis loss the
 	// drain re-pushes it (mc:needs_push); never a 402 (BPC#13).
 	ReserveNoAccount ReserveStatus = "no_account"

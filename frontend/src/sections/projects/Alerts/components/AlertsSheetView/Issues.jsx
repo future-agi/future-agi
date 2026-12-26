@@ -261,8 +261,12 @@ export const RowActions = () => {
     canManageAlerts,
   } = useAlertSheetView();
 
+  const excludedCount =
+    excludingIds instanceof Set
+      ? excludingIds.size
+      : excludingIds?.length || 0;
   const count = selectedAll
-    ? totalRows - excludingIds?.length
+    ? Math.max(0, totalRows - excludedCount)
     : selectedRows.length;
 
   return (

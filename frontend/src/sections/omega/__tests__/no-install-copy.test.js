@@ -56,6 +56,13 @@ const MAINTAINER = {
     "defines the published blocklist (maintainers only)",
 };
 
+// npm's own install of the packages that a downloaded entry imports: it runs
+// today, and it is not the install of a Hub entry that something would count.
+const NPM_PACKAGES = {
+  "hub/components/StartSteps.jsx": 1,
+  "hub/lib/startSteps.js": 2,
+};
+
 // Outside the Hub (round 2, the class again: Settings > Early access called
 // the Hub a place to "Find, install and publish"), install copy is allowed
 // only where it is about something real, each file pinned to its lines. A
@@ -127,7 +134,10 @@ describe("No Hub copy names installs or opens nothing can count", () => {
     const stray = hits
       .filter(
         (hit) =>
-          !GATED[hit.file] && !FILTERED[hit.file] && !MAINTAINER[hit.file],
+          !GATED[hit.file] &&
+          !FILTERED[hit.file] &&
+          !NPM_PACKAGES[hit.file] &&
+          !MAINTAINER[hit.file],
       )
       .map((hit) => `${hit.file}:${hit.line}: ${hit.text}`);
     expect(stray).toEqual([]);
@@ -168,7 +178,11 @@ describe("No Hub copy names installs or opens nothing can count", () => {
 
   it("each listed file has exactly the lines it was checked with", () => {
     const counted = countBy(hits);
-    for (const [file, count] of Object.entries({ ...GATED, ...FILTERED })) {
+    for (const [file, count] of Object.entries({
+      ...GATED,
+      ...FILTERED,
+      ...NPM_PACKAGES,
+    })) {
       expect(
         { file, lines: counted[file] || 0 },
         hits

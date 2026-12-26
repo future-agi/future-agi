@@ -2,11 +2,13 @@ import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 
+import { RouterLink } from "src/routes/components";
 import { OMEGA_STATE } from "src/sections/omega/shared";
 
 import { useSandbox, useSandboxList } from "./api/queries";
@@ -23,10 +25,15 @@ import FilesTab from "./detail/FilesTab";
 import OverviewTab from "./detail/OverviewTab";
 import RunTab from "./detail/RunTab";
 import SnapshotsTab from "./detail/SnapshotsTab";
-import { AGENT_COMPUTER_TAG, isAgentComputer } from "./lib/agentComputer";
+import {
+  AGENT_COMPUTER_TAG,
+  chatOfComputer,
+  isAgentComputer,
+} from "./lib/agentComputer";
 import {
   SANDBOX_TABS,
   isSandboxId,
+  runHref,
   sandboxPath,
   sandboxesPath,
 } from "./lib/links";
@@ -274,6 +281,22 @@ function DetailBody({ id, tab }) {
           )}
           {isAgentComputer(sandbox) && (
             <QuietTag>{AGENT_COMPUTER_TAG}</QuietTag>
+          )}
+          {chatOfComputer(sandbox) && (
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              sx={{ overflowWrap: "anywhere" }}
+            >
+              Works for the chat{" "}
+              <Link
+                component={RouterLink}
+                href={runHref(chatOfComputer(sandbox).runId)}
+                data-testid="sandbox-chat"
+              >
+                {chatOfComputer(sandbox).title || "of its agent"}
+              </Link>
+            </Typography>
           )}
           {sandbox.origin === "restored" && <QuietTag>Restored</QuietTag>}
           <Box

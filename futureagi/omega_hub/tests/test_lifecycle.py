@@ -4,7 +4,9 @@ import json
 
 import pytest
 
+from omega_hub.errors import HubError
 from omega_hub.models import AuditEvent, Entry, Submission, Version
+from omega_hub.services import intake
 from omega_hub.tests.helpers import (
     approve_payload,
     entry_files,
@@ -113,6 +115,57 @@ def test_every_pre_approval_state_is_invisible(world):
     sub.refresh_from_db()
     assert sub.status == "changes_requested"
     assert_not_public(world.c)
+
+
+@pytest.mark.parametrize("answer", ["checks_failed", "changes_requested"])
+def test_an_upload_that_is_given_up_can_be_put_away(world, answer):
+    """Only a new upload answers it, and nobody has to make one."""
+    created = submit(
+        token_client(world.token_a), "future-agi", entry_files("first-agent")
+    )
+    page = f"/omega-hub/v1/submissions/{created.json()['id']}"
+    failed = (
+        {"blocks": [("scan-deadbeef", "eval")]} if answer == "checks_failed" else {}
+    )
+    run_checks(entry_files("first-agent"), **failed)
+    if answer == "changes_requested":
+        decision = {
+            "decision": "request_changes",
+            "rulesVersion": 1,
+            "reason": "Please disclose the child process use.",
+        }
+        review = f"/omega-hub/v1/review/submissions/{created.json()['id']}/decision"
+        assert world.b.post(review, decision, format="json").status_code == 200
+    assert world.a.get(page).json()["status"] == answer
+    assert world.c.post(f"{page}/withdraw").status_code == 404
+    # The page still showed the state before the answer: it is read first.
+    unread = world.a.post(
+        f"{page}/withdraw", {"seenStatus": "in_review"}, format="json"
+    )
+    assert unread.status_code == 409
+    assert unread.json()["error"]["message"].startswith("This upload has an answer")
+    assert world.a.get(page).json()["status"] == answer
+    seen = {"seenStatus": answer}
+    withdrawn = world.a.post(f"{page}/withdraw", seen, format="json")
+    assert withdrawn.json()["status"] == "withdrawn"
+    assert world.a.post(f"{page}/withdraw").status_code == 409
+
+
+def test_a_withdrawal_that_comes_after_the_approval_is_refused(world):
+    """It read the upload before the approval was saved."""
+    files = entry_files("first-agent")
+    created = submit(token_client(world.token_a), "future-agi", files)
+    _, report, _ = run_checks(files)
+    late = Submission.objects.get(pk=created.json()["id"])
+    assert late.status == "in_review"
+    meta = json.loads(files["omega.hub.json"])
+    decision = approve_payload(report, disclosure=meta["disclosure"])
+    review = f"/omega-hub/v1/review/submissions/{late.pk}/decision"
+    assert world.b.post(review, decision, format="json").status_code == 200
+    with pytest.raises(HubError) as refused:
+        intake.withdraw(world.maint_a.user, late, "in_review")
+    assert refused.value.status == 409
+    assert Submission.objects.get(pk=late.pk).status == "approved"
 
 
 def test_checks_failed_is_invisible_and_cannot_be_approved(world):

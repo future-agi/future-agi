@@ -515,10 +515,6 @@
     "count": 1,
     "reason": "Anthropic provider OAuth bearer authentication sets Authorization header for account pool OAuth credentials"
   },
-  "internal/providers/azure/azure.go|*Provider.ChatCompletion|Do": {
-    "count": 1,
-    "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
-  },
   "internal/providers/azure/azure.go|*Provider.CreateEmbedding|Do": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
@@ -536,10 +532,6 @@
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
   "internal/providers/azure/azure.go|*Provider.ListModels|Do": {
-    "count": 1,
-    "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
-  },
-  "internal/providers/azure/azure.go|*Provider.StreamChatCompletion|DoStream": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -651,6 +643,10 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
+  "internal/providers/gemini/vertex_partner.go|vertexCall.RoundTrip|RoundTrip": {
+    "count": 2,
+    "reason": "The call for a partner model of Vertex AI, over the provider's own transport with the provider's own credential. The second one follows a redirect of it, with every credential taken off."
+  },
   "internal/providers/openai/decisions.go|*Provider.CreateDecision|AuthorizationSet": {
     "count": 1,
     "reason": "c2.6 existing OpenAI Decisions provider credential attachment, not an MCP connector credential; exact function/count only."
@@ -667,7 +663,7 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/providers/openai/openai.go|*Provider.ChatCompletion|AuthorizationSet": {
+  "internal/providers/openai/openai.go|*Provider.sendChat|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -715,7 +711,7 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/providers/openai/openai.go|*Provider.StreamChatCompletion|AuthorizationSet": {
+  "internal/providers/openai/openai.go|*Provider.openChatStream|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -1258,5 +1254,25 @@
   "internal/video/store_redis.go|*RedisStore.do|Do": {
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
+  },
+  "internal/providers/azure/azure.go|*Provider.chatOnChat|Do": {
+    "count": 1,
+    "reason": "Azure chat requests: chatOnChat posts to the resource of this provider entry with the key or token of the same entry (setAuth). It carries no personal MCP credential."
+  },
+  "internal/providers/azure/azure.go|*Provider.streamOnChat|DoStream": {
+    "count": 1,
+    "reason": "Azure chat requests: streamOnChat posts to the resource of this provider entry with the key or token of the same entry (setAuth). It carries no personal MCP credential."
+  },
+  "internal/providers/azure/over_responses.go|*Provider.createResponse|Do": {
+    "count": 1,
+    "reason": "Azure chat requests: createResponse posts to the resource of this provider entry with the key or token of the same entry (setAuth). It carries no personal MCP credential."
+  },
+  "internal/providers/azure/over_responses.go|*Provider.streamResponse|DoStream": {
+    "count": 1,
+    "reason": "Azure chat requests: streamResponse posts to the resource of this provider entry with the key or token of the same entry (setAuth). It carries no personal MCP credential."
+  },
+  "internal/providers/azure/responses.go|*Provider.GetResponse|Do": {
+    "count": 1,
+    "reason": "Azure Responses API: GetResponse reads a background response from the resource of this provider entry with the key or token of the same entry (setAuth). It carries no personal MCP credential."
   }
 }

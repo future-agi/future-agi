@@ -16233,7 +16233,8 @@
         "/agentcc/gateways/{id}/update-mcp-server/": {
             "post": {
                 "operationId": "agentcc_gateways_update_mcp_server",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "summary": "Add a server, or replace the one with this ID.",
+                "description": "With ``add_only`` it only adds: an ID that is in use answers 409 and\nnothing is saved.",
                 "parameters": [
                     {
                         "name": "data",
@@ -16252,6 +16253,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -98444,6 +98451,13 @@
                                 "removedAt": {
                                     "description": "The time in the tombstone the maintainer read; 409 when the entry has changed since",
                                     "type": "string"
+                                },
+                                "blockedVersions": {
+                                    "description": "The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
                                 }
                             }
                         }
@@ -99663,11 +99677,15 @@
                     {
                         "name": "data",
                         "in": "body",
-                        "required": false,
+                        "required": true,
                         "schema": {
-                            "description": "No body: send nothing, or {}.",
                             "type": "object",
-                            "properties": {}
+                            "properties": {
+                                "seenStatus": {
+                                    "description": "The state the person saw; 409 when checks failed or changes were asked for since then",
+                                    "type": "string"
+                                }
+                            }
                         }
                     }
                 ],
@@ -184080,7 +184098,8 @@
                 "error_rate_pct",
                 "avg_latency_ms",
                 "unique_users",
-                "unique_api_keys"
+                "unique_api_keys",
+                "active_accounts"
             ],
             "type": "object",
             "properties": {
@@ -184119,6 +184138,10 @@
                 "unique_api_keys": {
                     "title": "Unique api keys",
                     "type": "integer"
+                },
+                "active_accounts": {
+                    "title": "Active accounts",
+                    "type": "integer"
                 }
             }
         },
@@ -184130,8 +184153,11 @@
                 "scope",
                 "requests",
                 "tokens",
+                "cached_tokens",
                 "cost_usd",
+                "error_count",
                 "error_rate_pct",
+                "last_used_at",
                 "top_model"
             ],
             "type": "object",
@@ -184161,13 +184187,27 @@
                     "title": "Tokens",
                     "type": "integer"
                 },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer"
+                },
                 "cost_usd": {
                     "title": "Cost usd",
                     "type": "number"
                 },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
                 "error_rate_pct": {
                     "title": "Error rate pct",
                     "type": "number"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "top_model": {
                     "title": "Top model",
@@ -184182,8 +184222,11 @@
                 "name",
                 "requests",
                 "tokens",
+                "cached_tokens",
                 "cost_usd",
+                "error_count",
                 "error_rate_pct",
+                "last_used_at",
                 "account_count"
             ],
             "type": "object",
@@ -184209,13 +184252,27 @@
                     "title": "Tokens",
                     "type": "integer"
                 },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer"
+                },
                 "cost_usd": {
                     "title": "Cost usd",
                     "type": "number"
                 },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
                 "error_rate_pct": {
                     "title": "Error rate pct",
                     "type": "number"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "account_count": {
                     "title": "Account count",
@@ -184230,8 +184287,11 @@
                 "key_prefix",
                 "requests",
                 "tokens",
+                "cached_tokens",
                 "cost_usd",
+                "error_count",
                 "error_rate_pct",
+                "last_used_at",
                 "account_count"
             ],
             "type": "object",
@@ -184257,13 +184317,27 @@
                     "title": "Tokens",
                     "type": "integer"
                 },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer"
+                },
                 "cost_usd": {
                     "title": "Cost usd",
                     "type": "number"
                 },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
                 "error_rate_pct": {
                     "title": "Error rate pct",
                     "type": "number"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "account_count": {
                     "title": "Account count",
@@ -191882,6 +191956,11 @@
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
+                },
+                "add_only": {
+                    "title": "Add only",
+                    "description": "True for a new server: the save is refused with 409 when a server with this ID exists. Otherwise the server is added, or replaced.",
+                    "type": "boolean"
                 }
             }
         },
@@ -198792,6 +198871,29 @@
             },
             "x-nullable": true
         },
+        "OrgConfigGuardrailChange": {
+            "description": "The last time a guardrail policy changed the checks of the version while it was in use, which saves no new one. Null when none did.",
+            "required": [
+                "at",
+                "by"
+            ],
+            "type": "object",
+            "properties": {
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "by": {
+                    "title": "By",
+                    "description": "Who it was, by the same rule as last_activation.by.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "OrgConfigVersion": {
             "type": "object",
             "properties": {
@@ -198922,6 +199024,9 @@
                 },
                 "last_activation": {
                     "$ref": "#/definitions/OrgConfigActivation"
+                },
+                "last_guardrail_change": {
+                    "$ref": "#/definitions/OrgConfigGuardrailChange"
                 }
             }
         },
@@ -344574,7 +344679,8 @@
                 "max_run_credits",
                 "updated_at",
                 "can_edit",
-                "billing_active"
+                "billing_active",
+                "limited_runs"
             ],
             "type": "object",
             "properties": {
@@ -344599,6 +344705,18 @@
                 "billing_active": {
                     "title": "Billing active",
                     "type": "boolean"
+                },
+                "limited_runs": {
+                    "description": "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "environment",
+                            "voice",
+                            "text"
+                        ]
+                    }
                 }
             }
         },

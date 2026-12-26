@@ -2,13 +2,14 @@ package cache
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // carriageField is a cache-only route marker. Keep the historical JSON true
-// for Responses entries; Gemini entries use the string "gemini". Only the
-// producing route is persisted, not caller-dependent warnings.
+// for Responses entries; the other routes use their name. Only the producing
+// route is persisted, not caller-dependent warnings.
 const carriageField = "x_agentcc_responses_carriage"
 
 // withCarriage returns the copy of resp to store, marked when the attempt
@@ -29,8 +30,8 @@ func withCarriage(resp *models.ChatCompletionResponse, route models.ChatRoute) *
 	switch route {
 	case models.RouteResponses:
 		extra[carriageField] = json.RawMessage(`true`)
-	case models.RouteGemini:
-		extra[carriageField] = json.RawMessage(`"gemini"`)
+	case models.RouteGemini, models.RouteMessages, models.RouteMiniMax, models.RouteBedrock, models.RouteCohere:
+		extra[carriageField] = json.RawMessage(`"` + string(route) + `"`)
 	}
 	if len(extra) == 0 {
 		extra = nil
@@ -75,6 +76,9 @@ func restoreCarriage(rc *models.RequestContext, resp *models.ChatCompletionRespo
 		// The provider uses this same helper to apply the request's
 		// allowed_tools selection. Recompute warnings for the served request.
 		drops = models.GeminiOmittedParams(rc.Request)
+	case `"messages"`, `"minimax"`, `"bedrock"`, `"cohere"`:
+		rc.ChatRoute = models.ChatRoute(strings.Trim(string(raw), `"`))
+		drops = models.OmittedParams(rc.ChatRoute, rc.Request)
 	default:
 		return &served
 	}
