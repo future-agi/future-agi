@@ -109,6 +109,16 @@ Proof: `TestPlainTextStepChangesNoResult`, `TestPlainTextStepAtTheEndOfARead`,
 `TestAPartOfAnAcceptedTextKeepsItsResult`,
 `TestAPartOfAnAcceptedTextKeepsEveryLimit`, `TestAPartHasTheLimitsOfTheWholeText`.
 
+### Reading a long error answer of a provider takes less processor time
+
+- Reading a long error answer of a provider takes less processor time. What the gateway
+  removes from it does not change.
+
+**Who notices:** nobody. There is nothing to do.
+
+Proof: `TestCredentialShapesMatchLikePlainExpressions`,
+`TestCredentialPatternsMatchLikePlainExpressions`, `TestEveryMatchHasOneOfTheStarts`.
+
 ### A cost counts once on a budget when the answer of Redis is lost
 
 - When the gateway adds a cost to a budget and Redis does not answer, the gateway can
