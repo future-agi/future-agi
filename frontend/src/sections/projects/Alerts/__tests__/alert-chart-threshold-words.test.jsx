@@ -223,6 +223,24 @@ describe("the edit drawer's chart for a level the form keeps", () => {
     expect(bands()).toEqual([[95, EDGE]]);
   });
 
+  it.each([[""], [null]])(
+    "draws no warning band when Warning is left empty (%j)",
+    async (warning) => {
+      openSavedAlert(
+        savedAlert({
+          threshold_operator: "greater_than",
+          critical_threshold_value: 500,
+          warning_threshold_value: null,
+        }),
+      );
+      mocks.formLevels = { operator: "greater_than", critical: 500, warning };
+      renderDrawer();
+
+      await waitFor(() => expect(bands().flat()).toContain(500));
+      expect(bands()).toEqual([[EDGE, 500]]);
+    },
+  );
+
   it("draws the number typed in place of the words", async () => {
     openSavedAlert(infiniteCritical);
     mocks.formLevels = { operator: "greater_than", critical: 500, warning: 95 };
