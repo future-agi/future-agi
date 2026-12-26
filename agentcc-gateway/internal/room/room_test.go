@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -102,6 +103,34 @@ func TestTheCallerThatHoldsTheLeastIsNext(t *testing.T) {
 		if second.Close(); !same() {
 			t.Error("the third call of a still waits")
 		}
+	})
+}
+
+// When one call fills the room, nobody holds anything at its end, so all callers are
+// equal. One with many calls in line must not go before the others with all of them.
+func TestCallersThatHoldTheSameTakeTurns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := New(100, 0)
+		first := r.Share("x")
+		first.Grow(100)
+		var order []string
+		for _, call := range []string{"a1", "a2", "a3", "b1", "b2", "b3", "c1"} {
+			go func() {
+				s := r.Share(call[:1])
+				defer s.Close()
+				if err := s.Wait(t.Context(), 100); err != nil {
+					t.Error(err)
+				}
+				order = append(order, call) // only one call at a time has the room
+			}()
+			synctest.Wait()
+		}
+		first.Close()
+		synctest.Wait()
+		if want := []string{"a1", "b1", "c1", "a2", "b2", "a3", "b3"}; !slices.Equal(order, want) {
+			t.Errorf("the calls went in the order %v, want %v", order, want)
+		}
+		empty(t, r)
 	})
 }
 

@@ -11,6 +11,7 @@ import (
 // Room is memory that calls share. A call holds a part of it as a Share. It never
 // waits while it holds something, so calls do not wait for each other in a circle.
 // The calls that wait are in one line, in which the caller that holds the least is next.
+// Callers that hold the same take turns.
 type Room struct {
 	limit int64 // what all calls hold together
 	spare int64 // what a caller that holds more than half leaves for the others
@@ -18,7 +19,7 @@ type Room struct {
 	mu   sync.Mutex
 	used int64
 	held map[string]int64 // by caller
-	line []*waiter        // the oldest first
+	line []*waiter        // the oldest first, those of a caller that was just served last
 }
 
 // Share is what one call holds of a Room. It is not for concurrent use.
@@ -139,11 +140,19 @@ func (r *Room) next() *waiter {
 	return next
 }
 
-// serve gives the calls in line their bytes, as long as they fit.
+// serve gives the calls in line their bytes, as long as they fit. The other calls of a
+// caller that is served go to the end of the line.
 func (r *Room) serve() {
 	for w := r.next(); w != nil && r.fits(w.share.caller, w.n); w = r.next() {
-		i := slices.Index(r.line, w)
-		r.line = slices.Delete(r.line, i, i+1)
+		var others, own []*waiter
+		for _, o := range r.line {
+			if o.share.caller != w.share.caller {
+				others = append(others, o)
+			} else if o != w {
+				own = append(own, o)
+			}
+		}
+		r.line = append(others, own...)
 		r.add(w.share, w.n)
 		close(w.served)
 	}
