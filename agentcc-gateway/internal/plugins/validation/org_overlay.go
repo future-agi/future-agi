@@ -102,7 +102,7 @@ func checkOrgOverride(rc *models.RequestContext, ov *tenant.ModelOverrideOrgConf
 					field, asked, limit, rc.Model),
 			}
 		case req.MaxTokens == nil && req.MaxCompletionTokens == nil:
-			req.MaxTokens = &limit
+			rc.SetOutputLimits(&limit, nil)
 		}
 	}
 	return nil

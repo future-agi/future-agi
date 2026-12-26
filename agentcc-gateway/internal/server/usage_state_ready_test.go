@@ -41,3 +41,23 @@ func TestReadyWaitsForTheFirstAnswerOfTheUsageState(t *testing.T) {
 		}
 	}
 }
+
+// A gateway that does not find the platform's usage pauses serves, and says so.
+func TestReadySaysThatTheUsagePausesAreNotFound(t *testing.T) {
+	missing := true
+	s := &Server{}
+	s.ready.Store(true)
+	s.SetUsageStateMissing(func() bool { return missing })
+	for _, want := range []any{"not_found", nil} {
+		w := httptest.NewRecorder()
+		s.readyHandler(w, httptest.NewRequest("GET", "/readyz", nil))
+		var body map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != 200 || body["status"] != "ready" || body["usage_state"] != want {
+			t.Errorf("not found %v: %d %s", missing, w.Code, w.Body)
+		}
+		missing = false
+	}
+}

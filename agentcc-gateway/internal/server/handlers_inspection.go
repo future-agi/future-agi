@@ -8,6 +8,9 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
 // Translation bypasses models.WriteError, so notify the same narrow release
@@ -96,10 +99,44 @@ func (h *Handlers) reAdmitChangedInspection(ctx context.Context, rc *models.Requ
 	if rc.Inspection.IsComplete(models.InspectionInput, request) {
 		return nil
 	}
+	// What an attempt before wrote for its own provider is not the caller's, and
+	// no check reads it. The next attempt takes it out first (rewriteUpstreamRouting).
+	if rc.Request != nil && (hasPassThrough(&rc.Routing) || rc.Billing.UpstreamUser != "") {
+		openai.ClearRouting(rc.Request, rc.Billing.UpstreamUser != "")
+	}
 	if rc.GuardrailInputUnsupported == "" && completeTextRequest(request) {
 		rc.Inspection.Complete(models.InspectionInput, request)
 	}
 	return h.engine.AdmitSelectedRequest(ctx, rc)
+}
+
+// uncheckedInputRefusal refuses an attempt on p that would send something else than
+// what the key's guardrail policy has checked, before the attempt starts. A request
+// that changed since is checked again (reAdmitChangedInspection). The answer to an
+// unchecked one would be held back after the provider was paid for it. It costs
+// nothing without a policy that can refuse the request.
+func (h *Handlers) uncheckedInputRefusal(ctx context.Context, rc *models.RequestContext, p providers.Provider) error {
+	if !rc.Inspection.Required(models.InspectionInput) {
+		return nil
+	}
+	if hasPassThrough(&rc.Routing) && credentialType(rc) != models.CredentialManaged && h.openRouterTarget(rc, p) {
+		return routing.RejectDispatch(models.InspectionRefusal("input_guardrail_unsupported",
+			"the key's guardrail policy cannot check the fields provider, plugins, transforms and route, so the request was not sent"))
+	}
+	if refusal := h.reAdmitChangedInspection(ctx, rc); refusal != nil {
+		return routing.RejectDispatch(refusal)
+	}
+	return nil
+}
+
+// heldBackInput refuses an answer that the release boundary would hold back because
+// the request changed while the call was under way. Known here, the attempt ends
+// without usage and is not charged.
+func heldBackInput(rc *models.RequestContext) error {
+	if refusal := rc.Inspection.InputReleaseError(); refusal != nil {
+		return routing.RejectDispatch(refusal)
+	}
+	return nil
 }
 
 func completeTextRequest(req *models.ChatCompletionRequest) bool {
