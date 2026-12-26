@@ -43,6 +43,7 @@ import {
   caseResult,
   counted,
   defaultPassesWhen,
+  evalName,
   evalQuestion,
   passesWhenOf,
   projectPerDay,
@@ -78,6 +79,9 @@ const answersNow = (plan, units) =>
 function failureText(failure, phase) {
   if (phase === "check")
     return "Couldn't check whether this topic has an eval. Nothing was created.";
+  // The server's own words name the runs by their whole questions.
+  if (phase === "start" && failure?.name === "AskBusy")
+    return "Your organization already answers as many runs as it can at once, so this topic's eval waits its turn. Try again when one is done, or stop one in Ask. Nothing was started.";
   if (phase === "start") return stepError(failure, "start");
   return "Its answers for this topic are on their way, but the eval that answers new ones wasn't saved. Try again: nothing is read twice.";
 }
@@ -239,7 +243,13 @@ export default function EvalStep({
         ran = await startAskRun({
           projectId,
           unit,
-          questions: [{ question, answerType: ANSWER_TYPES.YES_NO }],
+          questions: [
+            {
+              question,
+              answerType: ANSWER_TYPES.YES_NO,
+              name: evalName(topic.name, lens),
+            },
+          ],
           topic: topicRef,
           filters,
           sampleSize: plan.size,

@@ -12,6 +12,7 @@ import {
   defaultPassesWhen,
   defaultTestFocus,
   environmentSituation,
+  evalName,
   evalQuestion,
   expectedCases,
   fixLine,
@@ -416,6 +417,12 @@ describe("Close the loop's words and numbers", () => {
       /^Did the agent handle this well: a user who is “Annoyed”\?/,
     );
     expect(defaultPassesWhen(failure, "want")).toBe("The request is resolved.");
+  });
+
+  it("names the eval so that Yes beside it is the pass, and short", () => {
+    expect(evalName("Refunds")).toBe("Refunds: handled right");
+    expect(evalName("Made it up", "short")).toBe("Avoided: Made it up");
+    expect(evalName("x".repeat(200), "did").length).toBeLessThan(100);
   });
 
   // An explanation's Create eval seeds Passes when with the changed line.

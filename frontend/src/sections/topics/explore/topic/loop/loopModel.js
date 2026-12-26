@@ -265,6 +265,17 @@ const inUnit = (text, unit) => text.replaceAll("{unit}", unit || "session");
  */
 export const evalPrefix = (name, lens = "want", unit = "session") =>
   inUnit((ASKS[lens] ?? ASKS.want).ask(name), unit);
+// The eval's name where evals are listed (Error Feed, the trace list's
+// columns, Usage), in place of its whole question. Yes, its pass, reads right
+// beside it.
+const NAMES = {
+  want: (name) => `${name}: handled right`,
+  short: (name) => `Avoided: ${name}`,
+  did: (name) => `${name}: done right`,
+  feel: (name) => `${name}: handled well`,
+};
+export const evalName = (name, lens = "want") =>
+  (NAMES[lens] ?? NAMES.want)(String(name ?? "").slice(0, 70));
 const PASSES = " It passes when: ";
 
 /**

@@ -610,6 +610,8 @@ describe("Create eval", () => {
     expect(started.questions[0].question).toBe(
       "Did the agent get this right for “Refund status”? Answer Yes if the session is not about it. It passes when: Say pending when the tool says pending.",
     );
+    // Listed by a short name, not by all of that.
+    expect(started.questions[0].name).toBe("Refund status: handled right");
     expect(h.create.mock.calls[0][0]).toMatchObject({
       projectId: "p1",
       scopeFilters: [],
@@ -646,6 +648,42 @@ describe("Create eval", () => {
     fireEvent.click(create);
     await waitFor(() => expect(h.create).toHaveBeenCalledTimes(2));
     expect(h.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that it is creating it, and that other runs come first", async () => {
+    let refuse;
+    h.start.mockReturnValue(
+      new Promise((_, reject) => {
+        refuse = reject;
+      }),
+    );
+    const { panel, create } = await openEval();
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
+    expect(
+      await within(panel).findByRole("button", { name: "Creating…" }),
+    ).toBeDisabled();
+    act(() =>
+      refuse(
+        Object.assign(new Error("Your organization already has 2 … “Did …”"), {
+          name: "AskBusy",
+        }),
+      ),
+    );
+    expect(
+      await within(panel).findByText(/this topic's eval waits its turn/),
+    ).toBeVisible();
+    expect(panel).not.toHaveTextContent("already has 2");
+    expect(h.create).not.toHaveBeenCalled();
+    expect(create).toBeEnabled();
+  });
+
+  it("leads from the eval to its answers for the topic", async () => {
+    h.made = { eval: { ...EVAL, answers_id: RUN } };
+    mount();
+    fireEvent.click(tile("Create eval"));
+    click(await drawer("Eval “Refund status”"), "See its answers in Ask");
+    expect(where()).toBe(`/dashboard/insights/p1/ask?run=${RUN}&unit=sessions`);
   });
 
   it("says before Create eval that Jev needs the organization's own key", async () => {

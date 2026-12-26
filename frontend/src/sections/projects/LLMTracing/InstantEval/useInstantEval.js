@@ -153,7 +153,8 @@ export async function resolveEvaluators({ projectId, questions, reads, unit }) {
         }),
       );
       const templateId = result(template)?.id;
-      const name = configName(text, taken);
+      // Named by its question, or by a short name the asker gives it.
+      const name = configName(question.name || text, taken);
       const config = await axios.post(
         endpoints.project.createEvalTaskConfig(),
         {
