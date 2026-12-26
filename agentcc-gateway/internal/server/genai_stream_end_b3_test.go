@@ -349,6 +349,38 @@ func TestB3GenAIStreamAtDeadlineEndsWithAnErrorEvent(t *testing.T) {
 	}
 }
 
+// A server can write its whole answer beside the finish reason and leave the stream open.
+// The text waits a moment for the end then, and still goes out when the request's time is
+// over first.
+func TestB3GenAITheLastTextOutlivesTheDeadline(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			io.WriteString(w, `{"data":[]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":"the whole answer"},"finish_reason":"stop"}]}`+"\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+	gateway := b3GenAIGateway(t, upstream.URL)
+	for range 10 {
+		for _, headers := range []map[string]string{
+			{"x-agentcc-timeout": "200ms"},
+			{"x-agentcc-timeout": "200ms", "x-agentcc-include-metadata": "true"},
+		} {
+			_, body := b3GenAIPost(t, gateway, b3GenAITranslatedRoute, headers)
+			if !strings.Contains(body, "the whole answer") {
+				t.Fatalf("%v: the text is lost:\n%s", headers, body)
+			}
+			if code, _ := b3GenAIStreamError(t, body); code != "DEADLINE_EXCEEDED" {
+				t.Errorf("the stream ended with %q", code)
+			}
+		}
+	}
+}
+
 // b3GenAISlowWriter keeps the handler busy writing, so the deadline lands
 // while it is away from its select. Every channel is then ready at once when
 // it comes back: the closed chunk channel must not read as a finished stream.

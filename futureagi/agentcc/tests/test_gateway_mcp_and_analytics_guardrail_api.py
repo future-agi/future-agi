@@ -370,7 +370,9 @@ class TestGatewayMCPResourcesAndPrompts:
             ("access.default", "mcp_access_default_deny", "MCP access default"),
             ("access.rules[0]", "mcp_access_denied", "(access.rules[0])"),
             ("virtual_server.members", "mcp_item_not_served", "doesn't have this"),
-            ("virtual_server.naming", "mcp_item_not_served", "already in use"),
+            ("virtual_server.naming", "mcp_item_not_served", "has flat names"),
+            ("virtual_server.same_name", "mcp_item_not_served", "for the gateway"),
+            ("virtual_server.account_label", "mcp_item_not_served", "account label"),
             ("", None, "Resource not found"),
         ],
     )
@@ -418,6 +420,19 @@ class TestGatewayMCPResourcesAndPrompts:
             assert "error" not in _open(auth_client, gateway_id, kind, wanted)
             sent = opened.pop()
             assert (sent[field], sent.get("vs")) == (wanted, vs)
+
+        # What it leaves out is not laid on the organization's default one.
+        gateway_request.side_effect = lambda method, *args, **kwargs: (
+            {kind: [docs, shelf]}
+            if method == "GET"
+            else {"code": "prompt_not_found", "rule": "virtual_server.naming"}
+        )
+        for wanted, where in (
+            (shelf["ref"], "This connector's own virtual server has flat names"),
+            (docs["ref"], "Your organization's default virtual server has flat"),
+        ):
+            told = _open(auth_client, gateway_id, kind, wanted)["error"]
+            assert told.startswith(where)
 
         # Without it the connector's rules would not apply.
         config.mcp["virtual_servers"] = {}

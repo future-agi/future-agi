@@ -336,3 +336,30 @@ func TestCodexUpstream_IncompleteReplyEndsWithLengthAndKeepsUsage(t *testing.T) 
 		t.Fatalf("stream usage = %+v, want completion 20", streamUsage)
 	}
 }
+
+func TestCodexUpstream_EarlyStreamEOFDoesNotReturnStop(t *testing.T) {
+	allowInsecureLoopbackForTest.Store(true)
+	defer allowInsecureLoopbackForTest.Store(false)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, ev := range []string{
+			`{"type":"response.created","response":{"id":"resp_eof","model":"gpt-5.3-codex"}}`,
+			`{"type":"response.output_text.delta","delta":"partial answer"}`,
+		} {
+			_, _ = w.Write([]byte("data: " + ev + "\n\n"))
+		}
+	}))
+	defer srv.Close()
+
+	provider := NewCodexUpstreamProvider("tok", "acct", srv.URL, srv.Client())
+	raw := `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":"Hello"}]}`
+
+	resp, err := provider.ChatCompletion(context.Background(), codexChatRequest(t, raw))
+	if err != nil {
+		t.Fatalf("ChatCompletion: %v", err)
+	}
+	if len(resp.Choices) != 1 || resp.Choices[0].FinishReason == "stop" || resp.Choices[0].FinishReason != "" {
+		t.Fatalf("choices = %+v, want empty finish_reason (not stop) on early EOF", resp.Choices)
+	}
+}
