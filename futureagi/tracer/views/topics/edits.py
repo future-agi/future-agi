@@ -520,6 +520,7 @@ class _Change:
         topic.human_locked = True
         topic.named_by = "human"
         self._save(topic, *fields)
+        topic_alerts.rename_for_topic(self.project, topic)
         return _Done(payload, [str(topic.id)], self.next_version())
 
     def hide(self) -> _Done:
@@ -942,6 +943,7 @@ class _Change:
             topic.description = payload.get("description_from") or ""
             fields.append("description")
         self._save(topic, *fields)
+        topic_alerts.rename_for_topic(self.project, topic)
         return {"topic_ids": [str(topic.id)], "name": topic.name}, []
 
     def _undo_hide(self, payload):

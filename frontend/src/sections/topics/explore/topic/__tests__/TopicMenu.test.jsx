@@ -195,7 +195,9 @@ describe("rename", () => {
     expect(field).toHaveValue("Refund status");
     expect(rename).toBeDisabled();
     expect(
-      within(dialog).getByText("Renamed everywhere. 12,480 sessions stay put."),
+      within(dialog).getByText(
+        "Renamed in Insights and in its alerts. An eval or a dataset made from it keeps its own name. 12,480 sessions stay put.",
+      ),
     ).toBeInTheDocument();
     fireEvent.change(field, { target: { value: "  " } });
     expect(rename).toBeDisabled();

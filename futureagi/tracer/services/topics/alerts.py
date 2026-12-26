@@ -247,6 +247,21 @@ def alert_name(
     return f"Topics · new topic in {lens_label or 'this grouping'}"
 
 
+def _generated_name(project, topic, kind, *, lens, measure, threshold) -> str:
+    """The name an alert gets when nobody gave it one."""
+    config = TopicConfig.objects.filter(project=project).first()
+    one, many = unit_words(project, config)
+    return alert_name(
+        kind,
+        topic_name=topic.name if topic is not None else None,
+        measure=measure,
+        threshold=threshold,
+        lens_label=lens_name(config, lens),
+        unit_many=many,
+        unit_one=one,
+    )
+
+
 def _unique_name(project, name: str, exclude_id=None) -> str:
     name = name[:240]
     taken = UserAlertMonitor.no_workspace_objects.filter(project=project)
@@ -674,8 +689,6 @@ def save_alert(
     measure, where the kind sets one against a line). A new
     alert with no webhook and no email sends to the project's saved Topics
     webhook; with none saved it raises NoDestination."""
-    config = TopicConfig.objects.filter(project=project).first()
-    _, many = unit_words(project, config)
     metric = str(topic.id) if topic is not None else ""
     lens = topic.lens if topic is not None else lens
     measure = measure or DEFAULT_MEASURE
@@ -685,13 +698,8 @@ def save_alert(
         measure = TOPIC_VOLUME
     threshold = 0.0 if kind == "new_topic" else float(threshold)
     auto = not name
-    label = name or alert_name(
-        kind,
-        topic_name=topic.name if topic is not None else None,
-        measure=measure,
-        threshold=threshold,
-        lens_label=lens_name(config, lens),
-        unit_many=many,
+    label = name or _generated_name(
+        project, topic, kind, lens=lens, measure=measure, threshold=threshold
     )
     slack = (slack_webhook_url or "").strip() or None
     same = {"filters__kind": kind, "filters__lens": lens}
@@ -789,24 +797,39 @@ def update_alert(monitor, data: dict, *, topic=None) -> UserAlertMonitor:
         monitor.notification_emails = list(data["emails"])
     monitor.filters = filters
     if renamed and filters.get("auto_name", True):
-        project = monitor.project
-        config = TopicConfig.objects.filter(project=project).first()
-        _, many = unit_words(project, config)
-        monitor.name = _unique_name(
-            project,
-            alert_name(
-                kind,
-                topic_name=topic.name if topic is not None else None,
-                measure=filters.get("measure"),
-                threshold=monitor.critical_threshold_value or 0,
-                lens_label=lens_name(config, filters.get("lens") or "want"),
-                unit_many=many,
-            ),
-            exclude_id=monitor.id,
-        )
+        _name_again(monitor, topic)
     monitor.save()
     updated: UserAlertMonitor = monitor
     return updated
+
+
+def _name_again(monitor, topic) -> None:
+    """The generated name of the alert as it and its topic are now."""
+    filters = monitor.filters or {}
+    name = _generated_name(
+        monitor.project,
+        topic,
+        filters.get("kind"),
+        lens=filters.get("lens") or "want",
+        measure=filters.get("measure"),
+        threshold=monitor.critical_threshold_value or 0,
+    )
+    monitor.name = _unique_name(monitor.project, name, exclude_id=monitor.id)
+
+
+def rename_for_topic(project, topic) -> int:
+    """A renamed topic's alerts carry its new name; one a person named keeps
+    theirs. Offered to the rename edit and its undo."""
+    count = 0
+    for monitor in topic_monitors(project, topic.id):
+        if not (monitor.filters or {}).get("auto_name", True) or not _kind_of(monitor):
+            continue
+        _name_again(monitor, topic)
+        UserAlertMonitor.no_workspace_objects.filter(id=monitor.id).update(
+            name=monitor.name
+        )
+        count += 1
+    return count
 
 
 def _log_event(logs, entry) -> list:
