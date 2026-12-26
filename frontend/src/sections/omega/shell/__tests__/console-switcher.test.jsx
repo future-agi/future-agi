@@ -264,3 +264,38 @@ describe("product switcher: Console not admitted (READINESS 3.13)", () => {
 afterEach(() => {
   delete window.__FUTURE_AGI_CONFIG__;
 });
+
+describe("the switcher over the page that says why the Console does not open", () => {
+  beforeEach(() => {
+    window.__FUTURE_AGI_CONFIG__ = { VITE_OMEGA_CONSOLE: "1" };
+  });
+
+  it.each([
+    [{ admitted: [], displayMode: "cloud" }, false],
+    [{ paused: ["console"] }, true],
+  ])(
+    "names Future AGI, and offers the Console only when it is listed",
+    async (rollout, listed) => {
+      renderSwitcher("/dashboard/console", {}, rollout);
+      expect(
+        screen.getByRole("button", {
+          name: "Switch product (current: Future AGI)",
+        }),
+      ).toBeInTheDocument();
+      const menu = await openMenu();
+      expect(
+        within(menu).queryByTestId("omega-product-option-omega-console") !==
+          null,
+      ).toBe(listed);
+    },
+  );
+
+  it("names Omega Console where it runs", () => {
+    renderSwitcher("/dashboard/console");
+    expect(
+      screen.getByRole("button", {
+        name: "Switch product (current: Omega Console)",
+      }),
+    ).toBeInTheDocument();
+  });
+});
