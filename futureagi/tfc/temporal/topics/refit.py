@@ -7,9 +7,13 @@ in it, then records the refit and starts the map layout when the map is on:
 1. ``topics_refit_plan``: the gates (licence, the Topics switch, a live
    status) and the lenses. A model-gate denial does not stop the night: new
    topics are then named from their words instead of by the model.
+   From here on the project's pages stay as they are
+   (``tracer.services.topics.night``), for 45 minutes at most.
 2. per lens, ``topics_refit_lens`` then, except for the map-only lens,
    ``topics_emerging_lens``.
-3. ``topics_refit_finish``: ``last_refit_at``, then one layout per lens when
+3. ``topics_refit_end``, however the lenses went: the topics the night made
+   appear, all together, and the pages follow.
+4. ``topics_refit_finish``: ``last_refit_at``, then one layout per lens when
    the map is on.
 
 The schedule ``refit-topics-nightly`` fires ``topics_refit_nightly``, which
@@ -39,6 +43,10 @@ LICENSE_SKIP = "license"
 OFF_SKIP = "off"
 NOT_LIVE_SKIP = "not_live"
 MISSING_SKIP = "missing"
+# The step that ends the night (``topics_refit_end``), and how long of its
+# FINISH_TIMEOUT it may count hours first.
+NIGHT_PATCH = "topics-refit-ends-the-night-v1"
+COUNT_HOURS_S = 300
 PLAN_TIMEOUT = timedelta(minutes=2)
 LENS_TIMEOUT = timedelta(minutes=30)
 HEARTBEAT_TIMEOUT = timedelta(minutes=2)
@@ -144,8 +152,10 @@ def enabled_lens_ids(lenses) -> list[str]:
 
 
 def plan(project_id, organization_id) -> dict:
-    """What tonight's refit of one project does, or ``{"skip": reason}``."""
+    """What tonight's refit of one project does, or ``{"skip": reason}``. One
+    that goes on holds the project's pages until ``end_night``."""
     from tracer.models.topics import TopicConfig
+    from tracer.services.topics import night
 
     refused = gates(organization_id)
     if refused:
@@ -165,12 +175,14 @@ def plan(project_id, organization_id) -> dict:
     lenses = enabled_lens_ids(config.lenses)
     map_on = _map_on(organization)
     every = lenses + ([MAP_ONLY_LENS] if map_on else [])
-    return {
+    planned = {
         "lenses": every,
         "emerging_lenses": list(lenses),
         "layout_lenses": list(every) if map_on else [],
         "model_allowed": not config.basic_only and _model_allowed(organization_id),
     }
+    night.begin(project_id)
+    return planned
 
 
 def _ee(module: str):
@@ -264,6 +276,38 @@ def run_emerging_lens(project_id, lens: str) -> dict:
     return {"items": len(items)}
 
 
+def end_night(project_id) -> dict:
+    """The topics the night made come into sight, and its pages follow
+    (``night.end``). The hours it moved sessions in are counted first
+    (``_count_hours``), while the pages still are as they were."""
+    from tracer.services.topics import night
+
+    _count_hours(project_id)
+    return {"topics": night.end(project_id)}
+
+
+def _count_hours(project_id) -> None:
+    """Recounts the hours the night changed (``hour_counts.roll_up``), for
+    COUNT_HOURS_S and as long as the pages are held at most. All pages are
+    built again once it is over: read from the sessions of two weeks instead
+    of their counts, together, they kept a large project's database busy for
+    minutes."""
+    from time import monotonic, sleep
+
+    from tracer.services.topics import hour_counts, night
+
+    until = monotonic() + min(COUNT_HOURS_S, night.holds(project_id))
+    try:
+        while (left := until - monotonic()) > 0:
+            done = hour_counts.roll_up(project_id, seconds=left)
+            if done["left"] not in ("busy", "writers"):
+                break
+            # The scheduled pass has them, or a transaction is not over.
+            sleep(min(5.0, left))
+    except Exception:  # noqa: BLE001 - the pages read them from the sessions
+        logger.exception("topics_refit_hours_uncounted", project_id=str(project_id))
+
+
 def _awaited_sync(started):
     if not inspect.isawaitable(started):
         return started
@@ -336,6 +380,11 @@ async def topics_emerging_lens(input: dict) -> dict:
 
 
 @activity.defn
+async def topics_refit_end(input: dict) -> dict:
+    return await _in_thread(end_night, input["project_id"])
+
+
+@activity.defn
 async def topics_refit_finish(input: dict) -> dict:
     return await _in_thread(
         finish,
@@ -346,6 +395,12 @@ async def topics_refit_finish(input: dict) -> dict:
 
 
 # ─── Workflow ────────────────────────────────────────────────────────────────
+def _ends_the_night() -> bool:
+    """Whether this run ends its night with a step of its own: one that began
+    before there was one replays without it."""
+    return not workflow.in_workflow() or workflow.patched(NIGHT_PATCH)
+
+
 @workflow.defn
 class TopicRefitWorkflow:
     @workflow.run
@@ -358,6 +413,34 @@ class TopicRefitWorkflow:
         )
         if planned.get("skip"):
             return {}
+        try:
+            results = await self._lenses(input, planned)
+        finally:
+            # Also when a lens failed: what the others found appears now, and
+            # the pages are not held until the mark lapses.
+            if _ends_the_night():
+                await workflow.execute_activity(
+                    "topics_refit_end",
+                    {"project_id": input["project_id"]},
+                    start_to_close_timeout=FINISH_TIMEOUT,
+                    heartbeat_timeout=HEARTBEAT_TIMEOUT,
+                    retry_policy=FINISH_RETRY,
+                )
+        await workflow.execute_activity(
+            "topics_refit_finish",
+            {
+                "project_id": input["project_id"],
+                "organization_id": input["organization_id"],
+                "layout_lenses": list(planned.get("layout_lenses") or []),
+            },
+            start_to_close_timeout=FINISH_TIMEOUT,
+            heartbeat_timeout=HEARTBEAT_TIMEOUT,
+            retry_policy=FINISH_RETRY,
+        )
+        return results
+
+    async def _lenses(self, input: dict, planned: dict) -> dict:
+        """Refits each lens and looks for possible new topics in it."""
         results: dict = {}
         emerging = set(planned.get("emerging_lenses") or [])
         for lens in planned.get("lenses") or []:
@@ -381,17 +464,6 @@ class TopicRefitWorkflow:
                 )
                 outcome["items"] = int((found or {}).get("items") or 0)
             results[lens] = outcome
-        await workflow.execute_activity(
-            "topics_refit_finish",
-            {
-                "project_id": input["project_id"],
-                "organization_id": input["organization_id"],
-                "layout_lenses": list(planned.get("layout_lenses") or []),
-            },
-            start_to_close_timeout=FINISH_TIMEOUT,
-            heartbeat_timeout=HEARTBEAT_TIMEOUT,
-            retry_policy=FINISH_RETRY,
-        )
         return results
 
 

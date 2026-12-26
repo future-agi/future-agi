@@ -29,7 +29,8 @@ from tracer.models.topics import (
     TopicAssignment,
     TopicSessionFact,
 )
-from tracer.services.topics.store import HUMAN, OPEN_STATUSES, _pid, resolve_topic
+from tracer.services.topics import night
+from tracer.services.topics.store import HUMAN, _pid, resolve_topic
 
 # Beside the lenses' answers in ``lens_readings``; no lens has this id.
 MARK = "_same"
@@ -103,7 +104,7 @@ def _place_of(row: TopicAssignment, topics: dict) -> tuple | None:
     if row.topic_id not in topics:
         return None
     topic = resolve_topic(topics[row.topic_id])
-    if topic.deleted or topic.status not in OPEN_STATUSES:
+    if not night.is_sorted_into(topic):
         return None
     return str(topic.pk), str(row.sub_topic_id) if row.sub_topic_id else None
 

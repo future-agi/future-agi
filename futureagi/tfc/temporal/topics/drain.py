@@ -173,10 +173,24 @@ def _send_unsent_charges() -> None:
         logger.exception("topics_unsent_charges_failed")
 
 
+def _end_dead_nights(project_ids: list[str]) -> None:
+    """Puts the topics in sight that a nightly run made and never got to show:
+    its workflow was ended from outside, or it took longer than it holds the
+    pages (``night``)."""
+    from tracer.services.topics import night
+
+    try:
+        for project_id in night.left_behind(project_ids):
+            night.end(project_id)
+    except Exception:  # noqa: BLE001 - the next pass tries again
+        logger.exception("topics_night_unended")
+
+
 def run_sweep_projects(input: dict | None = None) -> dict:
     """``{"projects": [{project_id, organization_id}]}``: the projects to
     drain this pass. Its first page also sends the charges an interrupted
-    batch left behind (``billing.send_unsent``)."""
+    batch left behind (``billing.send_unsent``). Each page shows the topics
+    its projects' nightly runs left out of sight (``_end_dead_nights``)."""
     from tracer.models.topics import TopicConfig
 
     after = (input or {}).get("after")
@@ -212,6 +226,7 @@ def run_sweep_projects(input: dict | None = None) -> dict:
             projects.append(
                 {"project_id": str(config.project_id), "organization_id": key}
             )
+    _end_dead_nights([project["project_id"] for project in projects])
     result: dict = {"projects": projects}
     if len(page) > PROJECT_PAGE:
         result["after"] = str(page[PROJECT_PAGE - 1].project_id)

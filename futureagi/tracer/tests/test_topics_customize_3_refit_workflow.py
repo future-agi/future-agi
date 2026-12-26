@@ -38,8 +38,9 @@ QUEUE = "topics-refit-test"
 
 # ─── The workflow, with stub activities ──────────────────────────────────────
 class Steps:
-    def __init__(self, plan):
+    def __init__(self, plan, fails=None):
         self.plan = plan
+        self.fails = fails
         self.calls = []
 
     @activity.defn(name="topics_refit_plan")
@@ -50,12 +51,20 @@ class Steps:
     @activity.defn(name="topics_refit_lens")
     async def refit_step(self, input: dict) -> dict:
         self.calls.append(("refit", input["lens"]))
+        if input["lens"] == self.fails:
+            raise ApplicationError("it broke", non_retryable=True)
         return {"version": 4, "drifted": True, "topics": 6}
 
     @activity.defn(name="topics_emerging_lens")
     async def emerging_step(self, input: dict) -> dict:
         self.calls.append(("emerging", input["lens"]))
         return {"items": 2}
+
+    @activity.defn(name="topics_refit_end")
+    async def end_step(self, input: dict) -> dict:
+        assert input == {"project_id": "p1"}
+        self.calls.append(("end", None))
+        return {"topics": 1}
 
     @activity.defn(name="topics_refit_finish")
     async def finish_step(self, input: dict) -> dict:
@@ -76,6 +85,7 @@ async def _run(steps):
                 steps.plan_step,
                 steps.refit_step,
                 steps.emerging_step,
+                steps.end_step,
                 steps.finish_step,
             ],
             workflow_runner=UnsandboxedWorkflowRunner(),
@@ -108,10 +118,29 @@ async def test_the_night_refits_then_finds_new_topics_per_lens_then_finishes():
         ("refit", "short"),
         ("emerging", "short"),
         ("refit", "did"),
+        # The night's topics appear before the maps are laid out with them.
+        ("end", None),
         ("finish", ("want", "short", "did")),
     ]
     assert result["want"] == {"version": 4, "drifted": True, "topics": 6, "items": 2}
     assert result["did"]["items"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_night_that_breaks_off_still_ends():
+    """What it found until then appears, and the pages are not held until the
+    mark lapses."""
+    from temporalio.client import WorkflowFailureError
+
+    steps = Steps({"lenses": ["want", "short"], "layout_lenses": []}, fails="short")
+    with pytest.raises(WorkflowFailureError):
+        await _run(steps)
+    assert steps.calls == [
+        ("plan", None),
+        ("refit", "want"),
+        ("refit", "short"),
+        ("end", None),
+    ]
 
 
 @pytest.mark.asyncio
@@ -180,6 +209,69 @@ def test_the_plan_lists_enabled_lenses(observe_project, topics_on, monkeypatch):
         "layout_lenses": [],
         "model_allowed": True,
     }
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_planned_night_holds_the_pages_until_its_end(
+    observe_project, topics_on, monkeypatch
+):
+    from tracer.services.topics import night as held
+
+    monkeypatch.setattr(night, "_map_on", lambda organization: False)
+    asked = str(observe_project.id), str(observe_project.organization_id)
+    # Topics is not on yet: no night, and nothing is held.
+    assert night.plan(*asked) == {"skip": "not_live"}
+    assert held.mark_of(observe_project) is None
+
+    live(observe_project, lenses=_lenses())
+    assert "skip" not in night.plan(*asked)
+    assert 0 < held.holds(observe_project) <= held.LASTS_S <= 45 * 60
+    found = topic(
+        observe_project, "Found", status="hidden", origin_ref=dict(held.OUT_OF_SIGHT)
+    )
+
+    assert night.end_night(asked[0]) == {"topics": 1}
+    found.refresh_from_db()
+    assert found.status == "active"
+    assert held.mark_of(observe_project) is None
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("answers", [["busy", "writers", None], ["time"], [OSError()]])
+def test_the_hours_a_night_changed_are_counted_before_its_topics_appear(
+    observe_project, monkeypatch, answers
+):
+    """The pages are built again once they do, all of them, and read those
+    hours from their sessions until then."""
+    from tracer.services.topics import hour_counts
+    from tracer.services.topics import night as held
+
+    live(observe_project)
+    pid = str(observe_project.id)
+    counted = []
+
+    def roll_up(project_id, *, seconds):
+        assert project_id == pid and 0 < seconds <= night.COUNT_HOURS_S
+        assert held.mark_of(pid) and held.left_behind([pid]) == []
+        assert found.status == "hidden"
+        counted.append(seconds)
+        answer = answers[len(counted) - 1]
+        if isinstance(answer, OSError):
+            raise answer
+        return {"hours": 1, "left": answer}
+
+    monkeypatch.setattr(hour_counts, "roll_up", roll_up)
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    held.begin(pid)
+    found = topic(
+        observe_project, "Found", status="hidden", origin_ref=dict(held.OUT_OF_SIGHT)
+    )
+
+    assert night.end_night(pid) == {"topics": 1}
+    assert len(counted) == len(answers)
+    # Tried again, there is nothing to wait for.
+    assert night.end_night(pid) == {"topics": 0}
+    assert len(counted) == len(answers)
 
 
 @pytest.mark.django_db

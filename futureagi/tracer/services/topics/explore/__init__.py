@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 
 import structlog
 
-from tracer.services.topics import freshness, pg_memory
+from tracer.services.topics import freshness, night, pg_memory
 
 logger = structlog.get_logger(__name__)
 
@@ -351,9 +351,10 @@ def result_key(
     return f"{RESULT_PREFIX}:{project.pk}:{view}:{digest}"
 
 
-def kept(key: str | None) -> dict | None:
+def kept(key: str | None, project=None) -> dict | None:
     """The answer kept under ``key``; None when there is none (or the cache
-    is down)."""
+    is down). While the nightly run of its ``project`` is under way it is kept
+    until that ends (``night``)."""
     if not key:
         return None
     from django.core.cache import cache
@@ -363,7 +364,11 @@ def kept(key: str | None) -> dict | None:
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
         logger.warning("topics_explore_result_unreadable", exc_info=True)
         return None
-    return found if isinstance(found, dict) else None
+    if not isinstance(found, dict):
+        return None
+    if project is not None:
+        night.hold(project, key)
+    return found
 
 
 def storable(out: dict) -> bool:
@@ -387,6 +392,8 @@ def keep(key: str | None, out: dict, made_of: freshness.Build) -> bool:
         return False
     from django.core.cache import cache
 
+    if made_of.degraded:
+        night.never_hold(key, ttl)
     try:
         cache.set(key, out, ttl)
     except Exception:  # noqa: BLE001 - a cache outage only costs a read

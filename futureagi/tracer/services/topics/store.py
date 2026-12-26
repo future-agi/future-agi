@@ -42,6 +42,7 @@ from tracer.models.topics import (
     TopicTaxonomyVersion,
     TopicUnit,
 )
+from tracer.services.topics import night
 
 logger = structlog.get_logger(__name__)
 
@@ -1172,8 +1173,9 @@ def coverage(project) -> dict:
 def active_centroids(project, lens: str) -> tuple[int, list[TopicCentroid]]:
     """``(taxonomy version, centroids)`` the lens sorts against: the newest
     taxonomy version that has centroid rows (a person's edit makes versions
-    without any, which are passed over), and its centroids of open topics.
-    ``(0, [])`` before the first."""
+    without any, which are passed over), and its centroids of open topics,
+    those of a nightly run under way among them (``night``). ``(0, [])``
+    before the first."""
     pid = _pid(project)
     version = TopicCentroid.no_workspace_objects.filter(
         project_id=pid, lens=lens
@@ -1182,11 +1184,11 @@ def active_centroids(project, lens: str) -> tuple[int, list[TopicCentroid]]:
         return 0, []
     rows = (
         TopicCentroid.no_workspace_objects.filter(
+            night.sorted_into("topic__"),
             project_id=pid,
             lens=lens,
             taxonomy_version=version,
             topic__deleted=False,
-            topic__status__in=OPEN_STATUSES,
         )
         .select_related("topic")
         .order_by("topic_id")

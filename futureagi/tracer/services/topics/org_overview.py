@@ -281,11 +281,12 @@ def _resolution(outcomes: dict, total: int) -> float | None:
     return outcomes["resolved"] / total if total else None
 
 
-def _cache_key(projects, window, compare, filters) -> str:
-    """Where the page's copy is kept, and its last build with it
-    (``_page``). No lens's data stamp is in it, so what the page shows of a
-    new batch or an edit follows once its copy goes; sessions a job moved
-    between topics do at once (``analytics.note_moved``)."""
+def _cache_key(projects, window, compare, filters, *, shown: bool = False) -> str:
+    """Where the page's copy is kept. No lens's data stamp is in it, so what
+    the page shows of a new batch or an edit follows once its copy goes;
+    sessions a job moved between topics do at once (``analytics.note_moved``).
+    ``shown`` is for its last build (``_page``), which is still shown when
+    they were moved by a nightly run, while the next is read."""
     moved_stamp = getattr(getattr(_modules(), "analytics", None), "moved_stamp", None)
     raw = json.dumps(
         [
@@ -296,7 +297,7 @@ def _cache_key(projects, window, compare, filters) -> str:
             window[1].isoformat()[:16],
             compare,
             sorted(json.dumps(item, sort_keys=True, default=str) for item in filters),
-            moved_stamp(projects) if moved_stamp is not None else None,
+            moved_stamp(projects, shown=shown) if moved_stamp is not None else None,
         ]
     )
     return "topics-org:" + hashlib.sha1(raw.encode("utf-8")).hexdigest()
@@ -500,7 +501,10 @@ def _page(key: str, projects, *, window, compare, filters, keep_for: int) -> tup
     (``analytics.short_of_last``)."""
     analytics = getattr(_modules(), "analytics", None)
     last_key = getattr(analytics, "last_key", None)
-    last = last_key("org", "all", {"key": key}) if last_key is not None else None
+    last = None
+    if last_key is not None:
+        shown = _cache_key(projects, window, compare, filters, shown=True)
+        last = last_key("org", "all", {"key": shown})
     short_of_last = getattr(analytics, "short_of_last", None)
 
     def build() -> tuple[dict, bool]:
@@ -514,7 +518,9 @@ def _page(key: str, projects, *, window, compare, filters, keep_for: int) -> tup
 
 def _read_ahead(projects, *, window, compare, filters) -> None:
     """Reads the page as it is now and keeps it, as the page's copy (past
-    the next warm) and as its last build, whatever is kept already."""
+    the next warm) and as its last build, whatever is kept already: but for a
+    page that a nightly run of one of the projects holds (``night``), which
+    stays as it is."""
     last, build = _page(
         _cache_key(projects, window, compare, filters),
         projects,
@@ -527,7 +533,9 @@ def _read_ahead(projects, *, window, compare, filters) -> None:
         with freshness.building():
             build()
         return
-    _modules().analytics.build_and_keep(last, build)
+    analytics = _modules().analytics
+    if not analytics.held_as_it_is(last, projects):
+        analytics.build_and_keep(last, build)
 
 
 @pg_memory.parallel_fallback()
@@ -1813,6 +1821,6 @@ def overview(
     # while one read in the background builds the next.
     analytics = _modules().analytics
     page: dict = analytics.serve_last(
-        last, lambda: _cache_get(key), build, analytics.refreshing
+        last, lambda: _cache_get(key), build, analytics.refreshing, projects=projects
     )
     return page

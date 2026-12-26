@@ -37,7 +37,7 @@ import structlog
 from django.core.cache import cache
 from rest_framework import status
 
-from tracer.services.topics import freshness
+from tracer.services.topics import freshness, night
 
 logger = structlog.get_logger(__name__)
 
@@ -755,7 +755,7 @@ def matching_unit_ids(
         raise ScopeUnavailable(BAD_UNIT)
     start, end = _floor_minute(window[0]), _ceil_minute(window[1])
     key = _cache_key(project_id, unit, narrowing, start, end, limit)
-    cached = _kept(key)
+    cached = _kept(key, night.holds(project_id))
     if cached is not None:
         return cached
     # Keeping too many units is kept as an answer is (TOO_MANY_REFUSED_S):
@@ -824,11 +824,18 @@ def _cache_call(method: str, *args):
         return None
 
 
-def _kept(key: str) -> set[str] | None:
-    """The ids kept under ``key``, or None."""
+def _kept(key: str, held: int = 0) -> set[str] | None:
+    """The ids kept under ``key``, or None. While a nightly run holds the
+    project's pages (for ``held`` more seconds, ``night``) they are kept until
+    it ends and are the ids as they are: read again they would be others, and
+    name another page."""
     ids = _unpacked(_cache_call("get", key))
     if ids is None:
         return None
+    if held:
+        _cache_call("touch", key, held)
+        ids.read_at = time.time()
+        return ids
     if ids.read_at is None:
         # The entry does not say when they were read (a plain list, or one
         # kept before entries did): as long ago as it can be.

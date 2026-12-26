@@ -59,7 +59,7 @@ from tracer.services.clickhouse.read_budget import (
     ReadDeadlineExceeded,
     is_clickhouse_api_read_unavailable_error,
 )
-from tracer.services.topics import freshness, growth, measures, store
+from tracer.services.topics import freshness, growth, measures, night, store
 from tracer.services.why import events as why_events
 
 logger = structlog.get_logger(__name__)
@@ -260,10 +260,19 @@ def _version_events(
 
 # ─── attribute ───────────────────────────────────────────────────────────────
 def attribute(
-    project, lens: str, topic_id: str, *, window, measure_id: str
+    project,
+    lens: str,
+    topic_id: str,
+    *,
+    window,
+    measure_id: str,
+    behind: bool = False,
 ) -> list[dict]:
     """``markers_in(project, window)``, each with ``"attributed"`` and
-    ``"rule"`` (``"rate_gap"``, ``"over_index"`` or None) for the topic."""
+    ``"rule"`` (``"rate_gap"``, ``"over_index"`` or None) for the topic.
+    ``behind`` is for a page answered with its last build, from before the
+    nightly run moved sessions (``night``): with the answer from before, while
+    there is one. The build that follows has the next."""
     found = markers_in(project, window)
     if not found:
         return []
@@ -271,9 +280,13 @@ def attribute(
     votes = _votes(project, lens, measure_id, (start, end))
     if votes == NO_VOTES:
         return _unattributed(found)
-    key = _attribution_key(
-        project, lens, str(topic_id), measure_id, start, end, found, votes=votes
-    )
+    asked = (project, lens, str(topic_id), measure_id, start, end, found)
+    if behind:
+        before = _attribution_key(*asked, _moved(project, shown=True), votes=votes)
+        kept = _kept(before, project)
+        if kept is not None:
+            return kept
+    key = _attribution_key(*asked, votes=votes)
 
     def read() -> list[dict]:
         if _eval_changed(project, measure_id, start, end):
@@ -281,7 +294,7 @@ def attribute(
         population = _Population(project, lens, (start, end))
         return _evaluate(population, str(topic_id), found, measure_id, votes)
 
-    return _once(key, read)
+    return _once(key, read, project)
 
 
 def _votes(project, lens: str, measure_id: str, window) -> str | None:
@@ -299,7 +312,7 @@ def _votes(project, lens: str, measure_id: str, window) -> str | None:
     return analytics.resolved_measure(project, VOTES_RATE, window) or NO_VOTES
 
 
-def _once(key: str, read: Callable[[], list[dict]]) -> list[dict]:
+def _once(key: str, read: Callable[[], list[dict]], project=None) -> list[dict]:
     """The attribution kept under ``key``, else ``read()``, kept for
     ATTRIBUTION_TTL_S at most (``_keep``). One read at a time: a topic page
     starts it beside its filters' read
@@ -310,7 +323,7 @@ def _once(key: str, read: Callable[[], list[dict]]) -> list[dict]:
     deadline = clock.monotonic() + ONCE_WAIT_S
     mark = f"{key}:running"
     while True:
-        cached = _kept(key)
+        cached = _kept(key, project)
         if cached is not None:
             return cached
         token, mine = analytics._take(mark, analytics.LOCK_LIFE_S)
@@ -327,13 +340,18 @@ def _once(key: str, read: Callable[[], list[dict]]) -> list[dict]:
     return items
 
 
-def _kept(key: str) -> list[dict] | None:
+def _kept(key: str, project=None) -> list[dict] | None:
     """A topic's attribution kept under ``key``, noted as read when it was
-    in the page built from it (``freshness``)."""
+    in the page built from it (``freshness``). While the project's nightly run
+    is under way it is kept until that ends, and does not age (``night``)."""
     held = cache.get(key)
     if not isinstance(held, dict):
         return None
-    freshness.note_kept(held, ATTRIBUTION_TTL_S)
+    on = project is not None and night.holds(project)
+    if on and not held.get("degraded"):
+        night.hold(project, key)
+    else:
+        freshness.note_kept(held, ATTRIBUTION_TTL_S)
     items: list[dict] = held["items"]
     return items
 
@@ -433,7 +451,7 @@ def attribute_many(
         key = _attribution_key(
             project, lens, topic_id, measure_id, start, end, found, moved, votes=votes
         )
-        cached = _kept(key)
+        cached = _kept(key, project)
         if cached is None:
             unread[topic_id] = key
         else:
@@ -470,12 +488,13 @@ def first_attributed(items) -> dict | None:
     return None
 
 
-def _moved(project) -> str:
+def _moved(project, *, shown: bool = False) -> str:
     """What a job that moved sessions between topics said last
-    (``analytics.note_moved``): with them moves the release a topic follows."""
+    (``analytics.note_moved``): with them moves the release a topic follows.
+    ``shown``: what was said last before the nightly run ended."""
     from tracer.services.topics import analytics
 
-    return analytics.moved_stamp([project]) or ""
+    return analytics.moved_stamp([project], shown=shown) or ""
 
 
 def _attribution_key(

@@ -33,7 +33,7 @@ from django.db.models import Max
 from django.utils import timezone
 
 from ee.agenthub.topics import embed
-from tracer.services.topics import analytics, store
+from tracer.services.topics import night, store
 
 logger = structlog.get_logger(__name__)
 
@@ -197,9 +197,7 @@ def refit(project_id, lens: str) -> dict:
     open_centroids = [
         row
         for row in centroids
-        if row.topic is not None
-        and not row.topic.deleted
-        and row.topic.status in OPEN_STATUSES
+        if row.topic is not None and night.is_sorted_into(row.topic)
     ]
     rebuilt = any((row.embed_model or "") != model for row in open_centroids)
 
@@ -390,9 +388,10 @@ def absorb_merged(
 
 def _noted(project, moved: int) -> int:
     """``moved``, said to the reads that keep copies: these moves touch no
-    topic and make no edit, which is what a copy is otherwise dropped on."""
+    topic and make no edit, which is what a copy is otherwise dropped on. The
+    nightly run says it at its end (``night``)."""
     if moved:
-        analytics.note_moved(project)
+        night.note_moved(project)
     return moved
 
 
@@ -418,6 +417,9 @@ def mark_handoffs(project, lens: str, now) -> int:
             continue
         escalated = rows.filter(fact__outcome=ESCALATED).count()
         if escalated / total >= HANDOFF_SHARE:
-            Topic.no_workspace_objects.filter(id=topic.id).update(expected_handoff=True)
+            if not night.note_handoff(project, topic.id):
+                Topic.no_workspace_objects.filter(id=topic.id).update(
+                    expected_handoff=True
+                )
             marked += 1
     return marked

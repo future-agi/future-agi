@@ -1,0 +1,574 @@
+"""A project's pages while its nightly run is under way (``night``).
+
+- A page kept before the run is served all through it as it was, unmarked, and
+  nothing is built for it; one nobody had kept is built once.
+- The topics the run makes are nowhere until it ends, and then on every page.
+- What a person does meanwhile is seen at once.
+- A run that dies holds nothing for longer than its mark.
+
+The pages are those of the pinned world of ``test_topics_overview_2_reads``;
+how the run sorts into the topics it made is tested beside ``grow``.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from django.core.cache import cache
+
+from tracer.models.project import Project
+from tracer.models.topics import (
+    Topic,
+    TopicAssignment,
+    TopicConfig,
+    TopicEdit,
+    TopicReviewItem,
+    TopicSessionFact,
+    TopicStatus,
+    TopicTaxonomyVersion,
+)
+from tracer.services.topics import (
+    add_preview,
+    analytics,
+    changes,
+    explore,
+    freshness,
+    map_read,
+    night,
+    org_overview,
+    release_attribution,
+    scope,
+    store,
+    topic_detail,
+)
+from tracer.tests import test_topics_overview_2_reads as reads
+from tracer.tests._topics import live, topic
+from tracer.tests.test_topics_overview_2_reads import NOW, WINDOW, at, by_name, fact
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+world = reads.world
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The time, moved by the test; what the cache holds ends by it too."""
+    now = [time.time()]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+
+    def later(seconds):
+        now[0] += seconds
+
+    return later
+
+
+@pytest.fixture
+def rebuilds(monkeypatch):
+    """The background rebuilds, held to run when the test says."""
+    held: list = []
+
+    def hold(lock, rebuild):
+        held.append(rebuild)
+        return True
+
+    monkeypatch.setattr(analytics, "_rebuild_later", hold)
+    return held
+
+
+def _list(world, **asked):
+    asked = {"window": WINDOW, "compare": "prev7", "unit_ids": None, **asked}
+    return analytics.overview(
+        world["project"],
+        "want",
+        measure_id="resolution_rate",
+        sort=None,
+        with_why=False,
+        **asked,
+    )
+
+
+def _page(world, of="refunds", **asked):
+    asked = {"compare": "prev7", "unit_ids": None, **asked}
+    return topic_detail.detail(
+        world["project"],
+        world[of],
+        window=WINDOW,
+        measure_id="resolution_rate",
+        **asked,
+    )
+
+
+def _cards(world, compare="prev7"):
+    return changes.cards(
+        world["project"],
+        "want",
+        window=WINDOW,
+        compare=compare,
+        measure_id="resolution_rate",
+        unit_ids=None,
+        filters=[],
+    )
+
+
+def _everywhere(world, compare="prev7"):
+    return org_overview.overview([world["project"]], window=WINDOW, compare=compare)
+
+
+PAGES = {
+    "the list": _list,
+    "the cards": _cards,
+    "a topic": _page,
+    "all projects": _everywhere,
+}
+
+
+def _new_batch(world, minutes=5) -> None:
+    made = fact(world["project"], world["refunds"], at(hours=4), user="u-new")
+    TopicSessionFact.no_workspace_objects.filter(pk=made.pk).update(
+        read_at=NOW + timedelta(minutes=minutes)
+    )
+
+
+def _add_a_topic(world, name="Shipping") -> tuple[Topic, int]:
+    """What a step of the run writes: a version, a topic out of sight, and
+    sessions of the week that were in none; how many."""
+    project = world["project"]
+    versions = TopicTaxonomyVersion.objects.filter(project=project, lens="want")
+    TopicTaxonomyVersion.objects.create(
+        project=project, lens="want", version=versions.count() + 7
+    )
+    made = topic(
+        project,
+        name,
+        status=TopicStatus.HIDDEN,
+        origin_ref=dict(night.OUT_OF_SIGHT),
+        first_seen_at=at(days=1),
+    )
+    unsorted = TopicAssignment.no_workspace_objects.filter(
+        project=project,
+        lens="want",
+        topic__isnull=True,
+        started_at__gte=WINDOW[0],
+        started_at__lt=WINDOW[1],
+    )
+    moved = unsorted.update(topic=made)
+    night.note_moved(project)
+    return made, moved
+
+
+def _units_of(made) -> list[str]:
+    rows = TopicAssignment.no_workspace_objects.filter(topic=made)
+    return list(rows.values_list("unit_id", flat=True))
+
+
+# ─── Through the run ─────────────────────────────────────────────────────────
+@pytest.mark.parametrize("which", PAGES)
+def test_a_page_stays_as_it_was_until_the_run_is_over(world, rebuilds, clock, which):
+    read = PAGES[which]
+    before = read(world)
+
+    night.begin(world["project"].pk)
+    # Setting the mark is no change of any page.
+    assert read(world) == before
+    for step in range(4):
+        _add_a_topic(world, f"Topic {step}")
+        _new_batch(world, minutes=5 + step)
+        clock(10 * 60)
+        assert read(world) == before, step
+    # For a read ahead it is the page as it is, too.
+    with freshness.fresh():
+        assert read(world) == before
+    assert rebuilds == []
+
+    assert night.end(world["project"].pk) == 4
+    # Then as after a new batch: the build before, while the next is made.
+    assert read(world) == {**before, "refreshing": True}
+    assert len(rebuilds) == 1
+    rebuilds.pop()()
+    after = read(world)
+    assert "refreshing" not in after and rebuilds == []
+    # The pinned week has no card, before or after.
+    assert (after == before) is (which == "the cards")
+
+
+def test_the_topics_of_the_run_appear_together_at_its_end(world, rebuilds):
+    before = _list(world)
+    night.begin(world["project"])
+    first, moved = _add_a_topic(world)
+    assert moved
+
+    # Pages nobody had kept, built now: with the topics the others show.
+    listed = _list(world, compare="none")
+    assert set(by_name(listed)) == set(by_name(before))
+    assert listed["other"]["sessions"] == before["other"]["sessions"]
+    assert listed["totals"]["sessions"] == before["totals"]["sessions"]
+    named = store.topics_for_units(world["project"], _units_of(first), ["want"])
+    assert len(named) == moved
+    assert {entry["topic_id"] for (entry,) in named.values()} == {None}
+
+    second, _ = _add_a_topic(world, "Returns")
+    assert night.end(world["project"]) == 2
+    for made in (first, second):
+        made.refresh_from_db()
+        assert (made.status, made.origin_ref) == (TopicStatus.ACTIVE, {})
+    shown = by_name(_list(world, compare="prev30"))
+    assert shown["Shipping"]["sessions"] == moved
+    # A second end has nothing left to do, and drops no page.
+    stamp = analytics.lens_stamp(world["project"], "want")
+    assert night.end(world["project"]) == 0
+    assert analytics.lens_stamp(world["project"], "want") == stamp
+
+
+def test_a_page_nobody_had_kept_is_built_once(world, rebuilds, monkeypatch, clock):
+    night.begin(world["project"])
+    built = []
+    body = analytics._overview_body
+
+    def build(*args, **kwargs):
+        built.append(1)
+        return body(*args, **kwargs)
+
+    monkeypatch.setattr(analytics, "_overview_body", build)
+    first = _list(world)
+    for _ in range(3):
+        _add_a_topic(world, f"Topic {len(built)}{_}")
+        _new_batch(world)
+        clock(12 * 60)
+        assert _list(world) == first
+    assert built == [1] and rebuilds == []
+
+
+def test_a_page_from_before_the_end_names_its_release_from_before_too(
+    world, rebuilds, clock, monkeypatch
+):
+    """Which release the topic follows is read on every request, beside the
+    kept page. Read anew for a page that is built again behind it, everybody
+    waited for that with the page before it in hand."""
+    marker = {"id": "m1", "name": "v2", "at": at(days=2), "kind": "release"}
+    monkeypatch.setattr(release_attribution, "markers_in", lambda *asked: [marker])
+    read = []
+
+    def evaluate(*asked):
+        read.append(asked)
+        return [{**marker, "attributed": True, "rule": "rate_gap"}]
+
+    monkeypatch.setattr(release_attribution, "_evaluate", evaluate)
+    first = _page(world)
+    assert first["markers"][0]["attributed"] and len(read) == 1
+
+    night.begin(world["project"])
+    _add_a_topic(world)
+    for _ in range(2):
+        clock(9 * 60)
+        assert _page(world) == first
+    night.end(world["project"])
+    assert _page(world) == {**first, "refreshing": True}
+    assert len(read) == 1
+
+    rebuilds.pop()()
+    assert "refreshing" not in _page(world)
+    assert len(read) == 2
+
+
+def test_a_run_that_changes_nothing_leaves_the_pages_alone(world, rebuilds):
+    before = _list(world)
+    stamps = {
+        lens: analytics.lens_stamp(world["project"], lens) for lens in ("want", "short")
+    }
+    night.begin(world["project"])
+    for lens, stamp in stamps.items():
+        assert analytics.lens_stamp(world["project"], lens) == stamp
+    assert night.end(world["project"]) == 0
+    for lens, stamp in stamps.items():
+        assert analytics.lens_stamp(world["project"], lens) == stamp
+    assert _list(world) == before
+    assert rebuilds == []
+
+
+# ─── What a person does ──────────────────────────────────────────────────────
+def _rename(world):
+    world["refunds"].name = "Refund requests"
+    world["refunds"].save(update_fields=["name", "updated_at"])
+    _edit(world, "rename")
+
+
+def _hide(world):
+    world["refunds"].status = TopicStatus.HIDDEN
+    world["refunds"].save(update_fields=["status", "updated_at"])
+    _edit(world, "hide")
+
+
+def _move(world):
+    row = TopicAssignment.no_workspace_objects.filter(
+        topic=world["refunds"], started_at__gte=WINDOW[0], started_at__lt=WINDOW[1]
+    ).first()
+    row.topic = world["billing"]
+    row.save(update_fields=["topic"])
+    _edit(world, "move_session")
+
+
+def _edit(world, op, **fields):
+    TopicEdit.no_workspace_objects.create(
+        project=world["project"], lens="want", op=op, payload={}, **fields
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "refunds", "name"),
+    [
+        (_rename, 6, "Refund requests"),
+        (_hide, None, "Refunds"),
+        (_move, 5, "Refunds"),
+    ],
+)
+def test_an_edit_during_the_run_is_seen_at_once(world, rebuilds, change, refunds, name):
+    before = set(by_name(_list(world)))
+    night.begin(world["project"])
+    _add_a_topic(world)
+    assert "Refunds" in by_name(_list(world))
+
+    change(world)
+
+    listed = _list(world)
+    rows = by_name(listed)
+    assert "refreshing" not in listed and rebuilds == []
+    assert (rows[name]["sessions"] if name in rows else None) == refunds
+    # With the topics everybody else sees: the run is not over.
+    assert set(rows) - {name} == before - {"Refunds"}
+
+
+def test_all_projects_follows_an_edit_and_the_end_of_another_projects_run(
+    world, rebuilds, clock, organization, workspace
+):
+    """It is kept under neither: held through one project's run, it would miss
+    both for as long as that takes."""
+    first = world["project"]
+    second = Project.objects.create(
+        name="Another",
+        organization=organization,
+        workspace=workspace,
+        model_type=first.model_type,
+        trace_type="observe",
+    )
+    live(second)
+
+    def read():
+        # Its copy lives five minutes, during a run too.
+        clock(org_overview.CACHE_SECONDS + 1)
+        return org_overview.overview([first, second], window=WINDOW, compare="prev7")
+
+    before = read()
+    night.begin(first)
+    night.begin(second)
+    assert read() == before and rebuilds == []
+
+    _edit(world, "rename", at=datetime.fromtimestamp(time.time(), UTC))
+    assert read() == {**before, "refreshing": True}
+    rebuilds.pop()()
+    now = read()
+    assert "refreshing" not in now and rebuilds == []
+
+    _add_a_topic(world)
+    night.end(first)
+    assert night.holds(first, second)
+    assert read() == {**now, "refreshing": True}
+    rebuilds.pop()()
+    assert "refreshing" not in read() and rebuilds == []
+
+
+def test_a_new_grouping_during_the_run_is_seen_at_once(world, rebuilds):
+    _list(world)
+    night.begin(world["project"])
+    before = analytics.lens_stamp(world["project"], "want")
+    config = TopicConfig.objects.get(project=world["project"])
+    config.lenses = ["want", {"id": "tone", "name": "Tone", "question": "How?"}]
+    config.save(update_fields=["lenses", "updated_at"])
+    topic(world["project"], "Polite", lens="tone")
+    assert analytics.lens_stamp(world["project"], "want") != before
+    assert set(
+        by_name(
+            analytics.overview(
+                world["project"],
+                "tone",
+                window=WINDOW,
+                compare="none",
+                measure_id="resolution_rate",
+                unit_ids=None,
+                sort=None,
+                with_why=False,
+            )
+        )
+    ) == {"Polite"}
+
+
+def test_an_edit_just_after_the_run_is_not_answered_with_an_older_page(world, rebuilds):
+    _list(world)
+    night.begin(world["project"])
+    _add_a_topic(world)
+    night.end(world["project"])
+    _rename(world)
+    listed = _list(world)
+    assert "refreshing" not in listed and rebuilds == []
+    assert {"Refund requests", "Shipping"} <= set(by_name(listed))
+
+
+# ─── The next runs, and one that dies ────────────────────────────────────────
+def test_night_after_night_nobody_waits_for_a_page(world, rebuilds, clock):
+    """The build of one night's end is the page the next one holds."""
+    _list(world)
+    for count in range(3):
+        night.begin(world["project"])
+        _add_a_topic(world, f"Topic {count}")
+        clock(20 * 60)
+        held = _list(world)
+        assert "refreshing" not in held
+        night.end(world["project"])
+        assert _list(world) == {**held, "refreshing": True}
+        rebuilds.pop()()
+        assert f"Topic {count}" in by_name(_list(world))
+        clock(60)
+    assert rebuilds == []
+
+
+def test_a_run_that_dies_holds_the_pages_no_longer_than_its_mark(
+    world, rebuilds, clock
+):
+    from tfc.temporal.topics import drain
+
+    before = _list(world)
+    pid = str(world["project"].pk)
+    night.begin(pid)
+    _add_a_topic(world)
+    drain._end_dead_nights([pid])
+    assert night.left_behind([pid]) == [] and _list(world) == before
+
+    clock(night.LASTS_S + 1)
+    assert night.mark_of(pid) is None
+    assert night.left_behind([pid]) == [pid]
+    # Not one that a person removed.
+    topic(
+        world["project"],
+        "Undone",
+        status=TopicStatus.HIDDEN,
+        origin_ref={"removed": True},
+    )
+    drain._end_dead_nights([pid])
+    assert night.left_behind([pid]) == []
+    rows = by_name(_list(world, compare="none"))
+    assert "Shipping" in rows and "Undone" not in rows
+
+
+def test_what_a_run_leaves_in_the_cache_needs_no_signature(world):
+    """A worker writes it and every server reads it: signed by another key it
+    would be nobody's, and the pages would go on changing."""
+    from tfc.utils.redis_serializer import _is_pure_json
+
+    project = world["project"]
+    TopicTaxonomyVersion.objects.create(project=project, lens="want", version=3)
+    night.begin(project)
+    refunds = world["refunds"]
+    assert night.note_handoff(project, refunds.pk)
+    _add_a_topic(world)
+    mark = cache.get(night._mark_key(project))
+    assert mark["moved"] and mark["read"] and mark["versions"] == {"want": 3}
+    assert _is_pure_json(mark)
+    refunds.refresh_from_db()
+    assert not refunds.expected_handoff
+
+    night.end(project)
+    assert _is_pure_json(cache.get(night._ended_key(project)))
+    refunds.refresh_from_db()
+    assert refunds.expected_handoff
+
+
+def test_trying_the_first_step_again_keeps_the_mark(world, clock):
+    night.begin(world["project"])
+    mark = night.mark_of(world["project"])
+    clock(60)
+    night.begin(world["project"])
+    assert night.mark_of(world["project"]) == mark
+
+
+# ─── The other reads that are kept ───────────────────────────────────────────
+def test_all_projects_is_not_read_ahead_over_the_page_it_shows(world, monkeypatch):
+    project = world["project"]
+    page = _everywhere(world)
+    night.begin(project)
+    _add_a_topic(world)
+    _new_batch(world)
+    asked = {"window": WINDOW, "compare": "prev7", "filters": []}
+    org_overview._read_ahead([project], **asked)
+    cache.delete(org_overview._cache_key([project], WINDOW, "prev7", []))
+    assert _everywhere(world) == page
+    # One that nobody had kept is.
+    asked["compare"] = "none"
+    org_overview._read_ahead([project], **asked)
+    monkeypatch.setattr(org_overview, "_compute", None)
+    assert _everywhere(world, compare="none")["projects"]
+
+
+def test_the_units_a_filter_keeps_stay_the_same_through_the_run(world, clock):
+    """Read again they would be others, and name another page."""
+    project = str(world["project"].pk)
+    key = scope._cache_key(project, "sessions", [{"column_id": "x"}], *WINDOW, None)
+    scope._keep(key, scope.UnitIds({"a", "b"}))
+    clock(200)
+    held = night.holds(project)
+    assert not held
+    night.begin(project)
+    held = night.holds(project)
+    assert scope._kept(key, held) == {"a", "b"}
+    clock(30 * 60)
+    kept = scope._kept(key, night.holds(project))
+    assert kept == {"a", "b"} and kept.read_at == time.time()
+
+
+def test_an_answer_of_explore_is_kept_through_the_run_unless_it_is_short(world, clock):
+    project = world["project"]
+    out = {"state": "ok", "extra": {}}
+    for key, short in (("whole", False), ("short", True)):
+        with freshness.building() as made_of:
+            if short:
+                freshness.mark_degraded("part")
+        assert explore.keep(key, out, made_of)
+    night.begin(project)
+    for key in ("whole", "short"):
+        assert explore.kept(key, project) == out
+    clock(20 * 60)
+    assert explore.kept("whole", project) == out
+    assert explore.kept("short", project) is None
+
+
+def test_the_map_is_told_of_the_runs_topics_and_suggestions_at_its_end(world):
+    project = world["project"]
+    before = map_read._edits(project, "want")
+    night.begin(project)
+    _add_a_topic(world)
+    TopicReviewItem.no_workspace_objects.create(
+        project=project, lens="want", proposed_name="Refund by phone"
+    )
+    assert map_read._edits(project, "want") == before
+    assert list(map_read._open_items(project, "want")) == []
+    _edit(world, "rename")
+    edited = map_read._edits(project, "want")
+    assert edited != before
+
+    night.end(project)
+    after = map_read._edits(project, "want")
+    assert after not in (before, edited)
+    assert night.shown_map(project, "want", after) == edited
+    assert len(map_read._open_items(project, "want")) == 1
+    _edit(world, "rename")
+    now = map_read._edits(project, "want")
+    assert night.shown_map(project, "want", now) is None
+
+
+def test_a_preview_names_no_topic_of_the_run(world):
+    made, moved = _add_a_topic(world)
+    units = _units_of(made)
+    assert len(units) == moved
+    assert add_preview._current_topics(world["project"], "want", units) == {}
+    # Its sessions stay where they are when a person has others sorted again.
+    assert not add_preview.excluded(made)

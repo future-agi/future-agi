@@ -61,7 +61,7 @@ from django.utils.dateparse import parse_datetime
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.topics import Topic, TopicConfig, TopicStatus
 from tracer.serializers.topics import BUILTIN_LENSES
-from tracer.services.topics import freshness, growth, measures, pg_memory
+from tracer.services.topics import freshness, growth, measures, night, pg_memory
 from tracer.services.topics.alerts import ALERT_ORDER
 from tracer.services.topics.alerts import status_of as alert_status
 from tracer.services.topics.measures import error_q, signal_q
@@ -1874,11 +1874,12 @@ def _series(ctx) -> list[dict]:
     ]
 
 
-def _markers(ctx) -> list[dict]:
+def _markers(ctx, behind: bool = False) -> list[dict]:
     """The releases over the chart's days, each saying whether this topic is
     clearly worse on it, then the changes marked as expected over the same
     days (kind ``expected``), which every chart of the project draws as a
-    break."""
+    break. ``behind``: for a page answered with its last build
+    (``release_attribution.attribute``)."""
     attribution = _optional("release_attribution")
     end = ctx.window[1]
     window = (end - timedelta(days=SERIES_DAYS), end)
@@ -1889,6 +1890,7 @@ def _markers(ctx) -> list[dict]:
             ctx.tid,
             window=window,
             measure_id=ctx.measure_id,
+            **({"behind": True} if behind else {}),
         )
         if attribution is not None
         else []
@@ -3400,11 +3402,18 @@ def detail(
         else:
             # A new batch of reads serves the page built before it while
             # the next is read; a topic or taxonomy change reads again.
-            result = serve_last(last, lambda: _kept(key), build, analytics.refreshing)
+            result = serve_last(
+                last,
+                lambda: _kept(key),
+                build,
+                analytics.refreshing,
+                projects=[project],
+            )
         if result is made.get("result"):
             markers = made["markers"]
         else:
-            markers = _safe("markers", [], _markers, ctx)
+            behind = bool(result.get("refreshing"))
+            markers = _safe("markers", [], _markers, ctx, behind)
     # Read on every request, outside the copy: an alert set, a release
     # marked or an explanation saved a minute ago shows at once.
     result["markers"] = markers
@@ -3636,13 +3645,27 @@ def _detail_key(ctx) -> str | None:
 
 def _detail_last_key(ctx) -> str | None:
     """Where the page's last build is kept (``analytics.serve_last``): its
-    cache key without the newest read. None when that can't be read."""
+    cache key without the newest read, and without what the nightly run
+    changed last (``night.shown``). None when that can't be read."""
     payload = _detail_request(ctx)
     analytics = _optional("analytics")
     if payload is None or not hasattr(analytics, "last_key"):
         return None
-    key: str = analytics.last_key("detail", ctx.project.id, payload)
+    version, topics = night.shown(
+        ctx.project, ctx.lens, payload["version"], payload["topics"]
+    )
+    _, other = night.shown(ctx.project, _other_lens(ctx.lens), 0, payload["other"])
+    key: str = analytics.last_key(
+        "detail",
+        ctx.project.id,
+        {**payload, "version": version, "topics": topics, "other": other},
+    )
     return key
+
+
+def _other_lens(lens: str) -> str:
+    """The grouping a topic page also reads."""
+    return SHORT if lens == WANT else WANT
 
 
 def _detail_request(ctx) -> dict | None:
@@ -3654,7 +3677,7 @@ def _detail_request(ctx) -> dict | None:
     analytics = _optional("analytics")
     payload: dict | None = None
     if analytics is not None and hasattr(analytics, "topics_stamp"):
-        other = SHORT if ctx.lens == WANT else WANT
+        other = _other_lens(ctx.lens)
         try:
             payload = {
                 "topic": ctx.tid,

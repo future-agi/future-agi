@@ -115,7 +115,9 @@ def test_explores_copy_lives_as_the_numbers_in_it_and_as_whole_as_they_are(
         unit_ids.read_at = now - units_age
     found = run(observe_project, "moved", keep_as="a-card", unit_ids=unit_ids)
     assert found["state"] == "ok"
-    assert kept == (
+    # One short of a part says so, so that a nightly run does not hold it.
+    said = [("a-card:short", freshness.DEGRADED_CACHE_S)] if short else []
+    assert kept == said + (
         [] if kept_for is None else [("a-card", pytest.approx(kept_for, abs=2))]
     )
 

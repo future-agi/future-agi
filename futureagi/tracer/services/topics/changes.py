@@ -37,6 +37,7 @@ from tracer.services.topics import (
     freshness,
     growth,
     measures,
+    night,
     pg_memory,
     stats,
 )
@@ -717,8 +718,10 @@ def cards(
         return made, True
 
     # A new batch of reads serves the cards built before it while the next
-    # are read (``analytics.serve_last``); a topic or taxonomy change reads
-    # again at once.
+    # are read (``analytics.serve_last``), and so does a nightly run that
+    # changed the topics (``night.shown``); any other topic or taxonomy change
+    # reads again at once.
+    shown_version, shown_topics = night.shown(project, lens, version, topics)
     last = analytics.last_key(
         "cards",
         project.id,
@@ -729,11 +732,13 @@ def cards(
             "measure": measure_id,
             "ids": analytics.ids_digest(unit_ids),
             "filters": filters or [],
-            "version": version,
-            "topics": topics,
+            "version": shown_version,
+            "topics": shown_topics,
         },
     )
-    cached = analytics.serve_last(last, current, build, analytics.refreshing_result)
+    cached = analytics.serve_last(
+        last, current, build, analytics.refreshing_result, projects=[project]
+    )
     result: dict = cached["result"]
     if built and cached is built[0]:
         # Built by this read: its drops' why links are looked up already.

@@ -24,9 +24,10 @@ from tracer.models.topics import (
     TopicConfig,
     TopicConfigStatus,
     TopicReviewItem,
+    TopicStatus,
     TopicTaxonomyVersion,
 )
-from tracer.services.topics import analytics, erasure, same, store
+from tracer.services.topics import analytics, erasure, night, same, store
 
 pytestmark = pytest.mark.django_db
 
@@ -587,10 +588,10 @@ def test_every_unsorted_answer_is_looked_at_in_the_end(
     add(project, 60, "card", E3)
 
     added = []
-    for night in range(1, nights + 1):
+    for nth in range(1, nights + 1):
         added.append(grow.grow(project.pk, "want"))
         places = Counter(top for top, _ in where(project).values())
-        assert places["Billing"] == min(120, 50 * steps * night)
+        assert places["Billing"] == min(120, 50 * steps * nth)
 
     assert added == [3, *[0] * (nights - 1)] and len(prompts) == 1
     # Nothing is left to ask about.
@@ -673,6 +674,69 @@ def test_a_page_read_while_a_new_topic_fills_is_not_found_again(
 
     assert read_meanwhile
     assert analytics.lens_stamp(project, "want") not in read_meanwhile
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_topics_a_night_makes_take_sessions_at_once_and_appear_at_its_end(
+    project, refunds, monkeypatch
+):
+    """Out of sight, each step and each new session goes on as if they were
+    there, and what the pages are kept under does not move."""
+    monkeypatch.setattr(grow, "MAX_UNITS", 60)
+    monkeypatch.setattr(grow, "STEPS", 2)
+    add(project, 150, "invoice", E2, alike=True)
+    add(project, 120, "card", E3)
+    monkeypatch.setattr(choose, "chat_json", Picker({"invoice": "Billing"}))
+    asked = []
+    step = grow._step
+
+    def one(*args):
+        asked.append(analytics.lens_stamp(project, "want"))
+        return step(*args)
+
+    designs = iter([[{"name": "Billing"}], [{"name": "Cards"}]])
+    offered = []
+
+    def designer(system, prompt, **kwargs):
+        offered.append(prompt)
+        return {"topics": next(designs)}
+
+    picks = Picker({"invoice": "Billing", "card": "Cards"})
+    monkeypatch.setattr(design, "chat_json", designer)
+    monkeypatch.setattr(choose, "chat_json", _offered(picks, "Billing", "Cards"))
+    monkeypatch.setattr(grow, "_step", one)
+    before = analytics.lens_stamp(project, "want")
+
+    night.begin(project)
+    assert grow.grow(project.pk, "want") == 2
+
+    assert asked == [before] * 2 and analytics.lens_stamp(project, "want") == before
+    made = {t.name: t for t in Topic.objects.filter(project=project)}
+    assert {made[n].status for n in ("Billing", "Cards")} == {TopicStatus.HIDDEN}
+    # The second step knew of the first one's topic, and no person's it was.
+    assert "- Billing" in offered[1]
+    assert grow._turned_away(project, "want", []) == []
+    assert Counter(where(project).values())[("Billing", None)] == 150
+    # Each keeps a centroid, through the next refit of the lens too.
+    _, centroids = store.active_centroids(project, "want")
+    assert {c.topic.name for c in centroids} == {"Refunds", "Billing", "Cards"}
+    # A session that arrives meanwhile goes to it, by its answer or its vector.
+    late = store.upsert_fact(
+        project,
+        "sessions",
+        "late",
+        started_at=timezone.now(),
+        lens_readings={"want": {"label": "", "answer": "something else"}},
+        embeddings={"want": E2},
+        embed_model="hash-v1",
+    )
+    lenses = summarise.resolve_lenses(["want"])
+    assert assign.assign_fact(project, late, lenses)["want"] == str(made["Billing"].pk)
+
+    assert night.end(project) == 2
+    names = {t.name for t in Topic.objects.filter(project=project, status="active")}
+    assert names == {"Refunds", "Billing", "Cards"}
+    assert analytics.lens_stamp(project, "want") != before
 
 
 def test_only_a_session_that_shows_the_shortfall_goes_with_its_answer(

@@ -54,7 +54,7 @@ from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import MD5, Cast, RowNumber
 from django.utils import timezone
 
-from tracer.services.topics import first_seen, growth, pg_memory
+from tracer.services.topics import first_seen, growth, night, pg_memory
 from tracer.utils.skill_files_read import nonspan_attributes, reserved_value_key
 
 logger = structlog.get_logger(__name__)
@@ -518,15 +518,24 @@ def _build_key(project, lens, layout, end) -> str:
     merged or ignored is no longer an island, and a renamed, hidden or merged
     topic reads as it is now: a read after an edit or a decision is never
     served the map from before it."""
-    edits = f"{_open_suggestions(project, lens)}:{_topics_changed(project, lens)}"
+    edits = _edits(project, lens)
     return f"{_cache_key(project, lens, layout.layout_version, end)}:{edits}"
+
+
+def _edits(project, lens, *, held: bool = True) -> str:
+    """The part of ``_build_key`` that says how the grouping is now: while a
+    nightly run is under way, without what that adds (``night``), unless
+    ``held`` is off."""
+    suggestions = _open_suggestions(project, lens, held=held)
+    return f"{suggestions}:{_topics_changed(project, lens)}"
 
 
 def _topics_changed(project, lens: str) -> str:
     """A short fingerprint of the grouping's topics and of the edits made to
     it (how many, and the latest), two indexed aggregates, so a cached map
     never outlives a rename, hide, merge, move, undo or decided suggestion.
-    Edits are only ever added, an undo too."""
+    Edits are only ever added, an undo too. The topics of a night under way
+    are out of sight (``night``)."""
     from django.db.models import Max
 
     from tracer.models.topics import Topic, TopicEdit
@@ -534,6 +543,8 @@ def _topics_changed(project, lens: str) -> str:
     parts = []
     for model, field in ((Topic, "updated_at"), (TopicEdit, "at")):
         rows = model.no_workspace_objects.filter(project=project, lens=lens)
+        if model is Topic:
+            rows = night.in_sight(rows)
         found = rows.aggregate(n=Count("id"), at=Max(field))
         at = found.get("at")
         parts.append(f"{found.get('n') or 0}-{at.isoformat() if at else '-'}")
@@ -1140,16 +1151,24 @@ def _vectors(base, lens: str, fact_ids: list) -> dict:
     return {row["fact_id"]: row["vector"] for row in rows}
 
 
-def _open_suggestions(project, lens: str) -> str:
-    """A short fingerprint of the lens's open suggestions (one indexed
-    read), so the cached map changes when one is decided."""
+def _open_items(project, lens: str, *, held: bool = True):
+    """The lens's open suggestions; while a nightly run is under way, those
+    there were when it began (``night``), unless ``held`` is off."""
     from tracer.models.topics import TopicReviewItem
 
+    rows = TopicReviewItem.no_workspace_objects.filter(
+        project=project, lens=lens, state="open"
+    )
+    began = night.began(project) if held else None
+    return rows if began is None else rows.filter(created_at__lt=began)
+
+
+def _open_suggestions(project, lens: str, *, held: bool = True) -> str:
+    """A short fingerprint of the lens's open suggestions (one indexed
+    read), so the cached map changes when one is decided."""
     if lens != "want":
         return "-"
-    ids = TopicReviewItem.no_workspace_objects.filter(
-        project=project, lens=lens, state="open"
-    ).values_list("id", flat=True)
+    ids = _open_items(project, lens, held=held).values_list("id", flat=True)
     joined = "\n".join(sorted(str(pk) for pk in ids))
     return hashlib.sha256(joined.encode()).hexdigest()[:12]
 
@@ -1157,15 +1176,11 @@ def _open_suggestions(project, lens: str) -> str:
 def _emerging_items(project, lens, config) -> list[dict]:
     """Open suggestions of the lens whose centroid was built with the
     embedding model the lens uses now."""
-    from tracer.models.topics import TopicReviewItem
-
     embed_model = getattr(config, "embed_model", "") or ""
     if lens != "want" or not embed_model:
         return []
     items = []
-    rows = TopicReviewItem.no_workspace_objects.filter(
-        project=project, lens=lens, state="open"
-    ).order_by("-sessions", "created_at")
+    rows = _open_items(project, lens).order_by("-sessions", "created_at")
     for item in rows:
         if (getattr(item, "embed_model", "") or "") != embed_model:
             continue
@@ -1741,8 +1756,15 @@ def _hour_build(
     one of the same key (``KEPT_S``) while one rebuild runs in the
     background (``_revalidate``); ``rebuild`` is that rebuild. A build an
     edit, a decision or a new layout overtook while it ran is not kept: its
-    key is never read again, and the one that replaced it stays."""
+    key is never read again, and the one that replaced it stays. While a
+    nightly run is under way the build that is kept is the map as it is, also
+    for a warm; once it is over, that build is the last one until the next is
+    made (``night``)."""
     key = _build_key(project, lens, layout, end)
+    if not rebuild:
+        held = _held_build(project, key, end)
+        if held is not None:
+            return held
     read: str | None = None
     if warm:
         # Read before the build: sessions read meanwhile leave a stamp
@@ -1768,6 +1790,11 @@ def _hour_build(
         # with no thread allowed to build the next: this read's own is built
         # here, as once the build was gone.
         result = None
+    elif not (warm or rebuild):
+        older = _from_before_the_night(project, lens, layout, end)
+        if older is not None and _may_rebuild():
+            _revalidate(project, config, lens, unit, layout, end, key)
+            return {**older, "meta": {**older["meta"], "refreshing": True}}
     if result is None:
         result = _build(
             project,
@@ -1812,6 +1839,49 @@ def _hour_build(
             # Not drawable now: the last build is not served in its place.
             _drop_build(key)
     return result
+
+
+def _held_build(project, key: str, end) -> dict | None:
+    """The build kept under ``key`` while a nightly run holds the project's
+    pages, kept on until that is over; None without one, and for a map with a
+    topic still sorting in, which follows that as ever."""
+    left = night.holds(project)
+    if not left:
+        return None
+    found = _whole(_kept_build(key), end)
+    if found is None or any(c["flags"].get("sorting") for c in found["clusters"]):
+        return None
+    try:
+        cache.touch(key, max(left, KEPT_S))
+    except Exception:  # noqa: BLE001 - it lapses, and is built again
+        logger.warning("topics_map_build_unheld", exc_info=True)
+    return found
+
+
+def _from_before_the_night(project, lens: str, layout, end) -> dict | None:
+    """The build of the map from before the nightly run changed it last; None
+    where a person did since, or none is kept."""
+    edits = night.shown_map(project, lens, _edits(project, lens))
+    if edits is None:
+        return None
+    key = f"{_cache_key(project, lens, layout.layout_version, end)}:{edits}"
+    return _whole(_kept_build(key), end)
+
+
+def _kept_build(key: str) -> dict | None:
+    try:
+        found = cache.get(key)
+    except Exception:  # noqa: BLE001 - it is built again
+        logger.warning("topics_map_build_unreadable", exc_info=True)
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def _whole(found: dict | None, end) -> dict | None:
+    """``found`` when it is of the window that ends at ``end``."""
+    if found is None or found.get(BUILT_TO) != end.isoformat():
+        return None
+    return found
 
 
 def _freshness(key: str, result: dict) -> tuple[bool, bool]:
