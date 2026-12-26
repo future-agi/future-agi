@@ -332,12 +332,15 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     await within(card).findByText(/is\s+stored\. It limits nothing here/);
     expect(card).not.toHaveTextContent(/could not be read/);
     await userEvent.click(within(card).getByTestId("model-spend-limit-clear"));
-    expect(await screen.findByRole("dialog")).toHaveTextContent(
+    const question = await screen.findByRole("dialog");
+    expect(question).toHaveTextContent(
       /It limits nothing while this server gives apps no model access/,
     );
     expect(setModelSpendLimit).not.toHaveBeenCalled();
+    // A question takes no answer in its first moment: that can be the second half of a double click.
+    questionIsRead();
     await userEvent.click(
-      await screen.findByRole("button", { name: "Remove limit" }),
+      within(question).getByRole("button", { name: "Remove limit" }),
     );
     await waitFor(() =>
       expect(setModelSpendLimit).toHaveBeenCalledWith(ID, {
