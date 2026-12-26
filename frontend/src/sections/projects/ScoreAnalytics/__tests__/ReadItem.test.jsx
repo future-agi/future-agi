@@ -14,6 +14,11 @@ vi.mock("src/utils/axios", async (importOriginal) => ({
   readQuery,
 }));
 
+const { traceDetail } = vi.hoisted(() => ({ traceDetail: vi.fn() }));
+vi.mock("src/api/project/trace-detail", () => ({
+  useGetTraceDetail: (...asked) => traceDetail(...asked),
+}));
+
 const row = (index) => ({
   trace_id: `00000000-0000-0000-0000-00000000000${index}`,
   input: `Question ${index}`,
@@ -92,6 +97,34 @@ describe("a scored trace to read", () => {
     show({ trace: { ...trace, session: null } });
     expect(turns()).toEqual(["UserQuestion 4", "AgentAnswer 4"]);
     expect(readQuery).not.toHaveBeenCalled();
+  });
+
+  it("does not wait long for the turns before", async () => {
+    let read;
+    readQuery.mockReturnValue(
+      new Promise((resolve) => {
+        read = resolve;
+      }),
+    );
+    show();
+    expect(screen.queryByTestId("score-turn")).toBeNull();
+    await waitFor(() => expect(turns()).toHaveLength(2), { timeout: 3000 });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Reading what came before",
+    );
+    read({ data: { result: { response: [3, 4].map(row) } } });
+    await waitFor(() => expect(turns()).toHaveLength(4));
+    expect(screen.queryByText("Reading what came before")).toBeNull();
+  });
+
+  it("reads the next conversation once this one is on the page", async () => {
+    traceDetail.mockReturnValue({ data: { trace: { session: "session-2" } } });
+    show({ aheadId: "next", projectId: "p1" });
+    expect(traceDetail).not.toHaveBeenCalled();
+    await waitFor(() => expect(readQuery).toHaveBeenCalledTimes(2));
+    expect(traceDetail).toHaveBeenLastCalledWith("next", { projectId: "p1" });
+    expect(readQuery.mock.lastCall[0]).toContain("session-2");
+    expect(turns()).toHaveLength(6);
   });
 
   it("does not show the last trace while the next one is read", () => {

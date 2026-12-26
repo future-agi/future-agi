@@ -253,6 +253,7 @@ export default function OpenedItem({
     onSaved,
   });
   const isSession = item.source_type === "trace_session";
+  const ahead = entries[answers.next ?? index + 1];
   const onPrev = index > 0 ? () => onMove(index - 1) : undefined;
   let onNext;
   if (index < entries.length - 1) onNext = () => onMove(index + 1);
@@ -318,6 +319,8 @@ export default function OpenedItem({
                     trace={trace}
                     entries={spans}
                     isLoading={isLoading}
+                    projectId={projectId}
+                    aheadId={ahead?.item.trace_id}
                   />
                 )
               : null

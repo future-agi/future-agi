@@ -135,6 +135,8 @@ export default function useOwnAnswers({
     answer: canAnswer && sourceId ? answer : null,
     last: last?.scoreId || last?.stored ? last : null,
     takeBack,
+    // Where an answer to this one leads.
+    next: nextOpen(entries, index, { ...given, [key]: true }, user?.id),
     // How many of the list still wait for the reader.
     left: entries.filter((entry) => isWaiting(entry, given, user?.id)).length,
   };

@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { useQuery } from "@tanstack/react-query";
 import { Box, Typography } from "@mui/material";
 import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import Iconify from "src/components/iconify";
+import { useGetTraceDetail } from "src/api/project/trace-detail";
 import CellMarkdown from "src/sections/common/CellMarkdown";
 import { dsRadius } from "src/theme/ds-tokens";
 import { endpoints, readQuery } from "src/utils/axios";
@@ -96,12 +97,41 @@ const exchanges = (rows) =>
 
 const STACK = { display: "flex", flexDirection: "column", gap: 2 };
 
+/** Reads the conversation one goes to next while this one is on the page. */
+function ReadAhead({ traceId, projectId }) {
+  const { data } = useGetTraceDetail(traceId, { projectId });
+  useSessionTraces(data?.trace?.session);
+  return null;
+}
+ReadAhead.propTypes = {
+  traceId: PropTypes.string.isRequired,
+  projectId: PropTypes.string,
+};
+
+/** From when on what was scored stands alone until the rest is read. */
+const LONG_MS = 800;
+
 /** `item` is what was scored; `trace` and `entries` are the opened trace and
- * its spans, as the trace drawer has read them. */
-export default function ReadItem({ item, trace, entries, isLoading }) {
+ * its spans, as the trace drawer has read them. `aheadId` is the trace that
+ * comes next. */
+export default function ReadItem({
+  item,
+  trace,
+  entries,
+  isLoading,
+  projectId,
+  aheadId,
+}) {
   const [isAllBefore, setIsAllBefore] = useState(false);
   const [isAfter, setIsAfter] = useState(false);
+  const [isLong, setIsLong] = useState(false);
   const session = useSessionTraces(trace?.session);
+  const isReadingOn = Boolean(trace?.session) && session.isLoading;
+  useEffect(() => {
+    if (!isReadingOn) return undefined;
+    const timer = setTimeout(() => setIsLong(true), LONG_MS);
+    return () => clearTimeout(timer);
+  }, [isReadingOn]);
   const span =
     item.source_type === "observation_span"
       ? findSpan(entries, item.span_id)
@@ -123,7 +153,7 @@ export default function ReadItem({ item, trace, entries, isLoading }) {
 
   // While the next trace is read the drawer may still hold the last one.
   const isOther = Boolean(trace) && !isSameId(trace.id, item.trace_id);
-  if (isLoading || isOther || (trace?.session && session.isLoading))
+  if (isLoading || isOther || (isReadingOn && !isLong))
     return (
       <Box sx={{ p: 2, flex: 1 }}>
         <ContentSkeleton variant="panel" label="Loading the conversation" />
@@ -148,7 +178,18 @@ export default function ReadItem({ item, trace, entries, isLoading }) {
       aria-label="Conversation"
       sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2, py: 2 }}
     >
+      {aheadId && !isSameId(aheadId, item.trace_id) && (
+        <ReadAhead traceId={aheadId} projectId={projectId} />
+      )}
       <Box sx={{ ...STACK, maxWidth: "76ch" }}>
+        {isReadingOn && (
+          <Typography
+            role="status"
+            sx={{ ...text12, color: "text.secondary" }}
+          >
+            Reading what came before
+          </Typography>
+        )}
         {hidden > 0 && (
           <Box>
             <ShowMore onClick={() => setIsAllBefore(true)}>
@@ -199,4 +240,6 @@ ReadItem.propTypes = {
   trace: PropTypes.object,
   entries: PropTypes.array,
   isLoading: PropTypes.bool,
+  projectId: PropTypes.string,
+  aheadId: PropTypes.string,
 };
