@@ -53,6 +53,18 @@ func (p *Plugin) Check(ctx context.Context) error {
 	return nil
 }
 
+// Value is what a key of the Redis holds that this plugin reads the pauses
+// from, empty when it holds none.
+func (p *Plugin) Value(ctx context.Context, key string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, redisCmdTimeout)
+	defer cancel()
+	value, err := p.rdb.Get(ctx, key).Result()
+	if err == redis.Nil {
+		return "", nil
+	}
+	return value, err
+}
+
 // SpendPaused reports whether the platform has paused what the org spends: its
 // model credits (managed_spend) or everything (total_spend).
 func (p *Plugin) SpendPaused(ctx context.Context, orgID string) (bool, error) {

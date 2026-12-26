@@ -9647,6 +9647,12 @@ export const AgentccGatewaysReloadResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -9675,6 +9681,12 @@ export const AgentccGatewaysRemoveBudgetResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -9703,6 +9715,12 @@ export const AgentccGatewaysRemoveMcpServerResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -9730,6 +9748,12 @@ export const AgentccGatewaysRemoveProviderResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -9762,6 +9786,12 @@ export const AgentccGatewaysSetBudgetResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -9997,6 +10027,12 @@ export const AgentccGatewaysToggleGuardrailResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -10040,6 +10076,12 @@ export const AgentccGatewaysUpdateAlertChannelResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -10119,6 +10161,12 @@ export const AgentccGatewaysUpdateConfigResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -10151,6 +10199,12 @@ export const AgentccGatewaysUpdateGuardrailCreateResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -10178,6 +10232,12 @@ export const AgentccGatewaysUpdateGuardrailDeleteResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -10211,6 +10271,12 @@ export const AgentccGatewaysUpdateMcpGuardrailsResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -10254,6 +10320,12 @@ export const AgentccGatewaysUpdateMcpServerResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -10287,6 +10359,12 @@ export const AgentccGatewaysUpdateProviderResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -11182,6 +11260,11 @@ export const AgentccManagedCreditsAdjustCreateResponse = zod.object({
         ),
       cost_source: zod.string(),
       stripe_ref: zod.string(),
+      payment_id: zod
+        .string()
+        .describe(
+          "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
+        ),
     }),
     created: zod
       .boolean()
@@ -11377,6 +11460,11 @@ export const AgentccManagedCreditsEntriesListResponse = zod.object({
           ),
         cost_source: zod.string(),
         stripe_ref: zod.string(),
+        payment_id: zod
+          .string()
+          .describe(
+            "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
+          ),
       }),
     ),
     next_cursor: zod.string().min(1),
@@ -11464,6 +11552,11 @@ export const AgentccManagedCreditsGrantCreateResponse = zod.object({
         ),
       cost_source: zod.string(),
       stripe_ref: zod.string(),
+      payment_id: zod
+        .string()
+        .describe(
+          "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
+        ),
     }),
     created: zod
       .boolean()
@@ -11571,6 +11664,11 @@ export const AgentccManagedCreditsRefundCreateResponse = zod.object({
         ),
       cost_source: zod.string(),
       stripe_ref: zod.string(),
+      payment_id: zod
+        .string()
+        .describe(
+          "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
+        ),
     }),
     created: zod
       .boolean()
@@ -214536,7 +214634,7 @@ export const UsageLedgerV1EventsCreateResponse = zod.object({
 });
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. JSON only; format=csv is not supported.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported.
  */
 export const usageLedgerV1InvoicesListQueryLimitDefault = 25;
 export const usageLedgerV1InvoicesListQueryLimitMax = 100;
@@ -214586,6 +214684,9 @@ export const usageLedgerV1InvoicesListResponseInvoicesMax = 100;
 export const usageLedgerV1InvoicesListResponseNextCursorRegExp = new RegExp(
   "^[A-Za-z0-9_-]{1,1024}$",
 );
+export const usageLedgerV1InvoicesListResponseNotIncludedItemReadRegExp =
+  new RegExp("^/usage/v2/[a-z-]+/$");
+export const usageLedgerV1InvoicesListResponseNotIncludedMax = 2;
 
 export const UsageLedgerV1InvoicesListResponse = zod.object({
   invoices: zod
@@ -214643,10 +214744,27 @@ export const UsageLedgerV1InvoicesListResponse = zod.object({
     .describe(
       "Opaque base64url (no padding). null on the last page. A cursor is bound to the filters that produced it; reusing it with other filters is 400 invalid_cursor.",
     ),
+  not_included: zod
+    .array(
+      zod.object({
+        what: zod.enum(["platform_usage", "invoices"]),
+        read: zod
+          .string()
+          .regex(usageLedgerV1InvoicesListResponseNotIncludedItemReadRegExp)
+          .describe(
+            "The address that has it; null where this server has none.",
+          ),
+      }),
+    )
+    .max(usageLedgerV1InvoicesListResponseNotIncludedMax)
+    .optional()
+    .describe(
+      "What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.",
+    ),
 });
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The 200 schema describes JSON; format=csv returns a CSV document instead.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from an organization's cutover on; until then not_included names it and the address that has it, and a CSV document has the header X-Not-Included. The 200 schema describes JSON; format=csv returns a CSV document instead.
  */
 export const usageLedgerV1UsageListQueryPeriodRegExp = new RegExp(
   "^[0-9]{4}-(0[1-9]|1[0-2])$",
@@ -214715,6 +214833,10 @@ export const usageLedgerV1UsageListResponseRowsItemQuantityRegExp = new RegExp(
   "^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$",
 );
 export const usageLedgerV1UsageListResponseRowsMax = 5000;
+
+export const usageLedgerV1UsageListResponseNotIncludedItemReadRegExp =
+  new RegExp("^/usage/v2/[a-z-]+/$");
+export const usageLedgerV1UsageListResponseNotIncludedMax = 2;
 
 export const UsageLedgerV1UsageListResponse = zod.object({
   org_id: zod.guid().regex(usageLedgerV1UsageListResponseOrgIdRegExp),
@@ -214829,6 +214951,23 @@ export const UsageLedgerV1UsageListResponse = zod.object({
         "Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.",
       ),
   }),
+  not_included: zod
+    .array(
+      zod.object({
+        what: zod.enum(["platform_usage", "invoices"]),
+        read: zod
+          .string()
+          .regex(usageLedgerV1UsageListResponseNotIncludedItemReadRegExp)
+          .describe(
+            "The address that has it; null where this server has none.",
+          ),
+      }),
+    )
+    .max(usageLedgerV1UsageListResponseNotIncludedMax)
+    .optional()
+    .describe(
+      "What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.",
+    ),
 });
 
 /**
@@ -215124,7 +215263,7 @@ export const UsageLedgerV1WorkspacesEntriesListResponse = zod.object({
 });
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from an organization's cutover on; until then not_included names it and the address that has it, and a CSV document has the header X-Not-Included. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead.
  */
 export const UsageLedgerV1WorkspacesUsageListParams = zod.object({
   workspace_id: zod
@@ -215196,6 +215335,10 @@ export const usageLedgerV1WorkspacesUsageListResponseRowsItemLateOfPeriodRegExp 
 export const usageLedgerV1WorkspacesUsageListResponseRowsItemQuantityRegExp =
   new RegExp("^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$");
 export const usageLedgerV1WorkspacesUsageListResponseRowsMax = 5000;
+
+export const usageLedgerV1WorkspacesUsageListResponseNotIncludedItemReadRegExp =
+  new RegExp("^/usage/v2/[a-z-]+/$");
+export const usageLedgerV1WorkspacesUsageListResponseNotIncludedMax = 2;
 
 export const UsageLedgerV1WorkspacesUsageListResponse = zod.object({
   org_id: zod.guid().regex(usageLedgerV1WorkspacesUsageListResponseOrgIdRegExp),
@@ -215320,6 +215463,25 @@ export const UsageLedgerV1WorkspacesUsageListResponse = zod.object({
         "Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.",
       ),
   }),
+  not_included: zod
+    .array(
+      zod.object({
+        what: zod.enum(["platform_usage", "invoices"]),
+        read: zod
+          .string()
+          .regex(
+            usageLedgerV1WorkspacesUsageListResponseNotIncludedItemReadRegExp,
+          )
+          .describe(
+            "The address that has it; null where this server has none.",
+          ),
+      }),
+    )
+    .max(usageLedgerV1WorkspacesUsageListResponseNotIncludedMax)
+    .optional()
+    .describe(
+      "What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.",
+    ),
 });
 
 export const UsagePricingCardDetailsCreateBody = zod.looseObject({});

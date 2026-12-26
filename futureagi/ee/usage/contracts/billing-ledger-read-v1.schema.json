@@ -585,6 +585,24 @@
             "amount_micros": { "$ref": "#/$defs/SignedMicros" },
             "funded": { "$ref": "#/$defs/FundingSplit" }
           }
+        },
+        "not_included": { "$ref": "#/$defs/NotIncluded" }
+      }
+    },
+    "NotIncluded": {
+      "type": "array",
+      "maxItems": 2,
+      "description": "What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["what", "read"],
+        "properties": {
+          "what": { "type": "string", "enum": ["platform_usage", "invoices"] },
+          "read": {
+            "anyOf": [{ "type": "string", "pattern": "^/usage/v2/[a-z-]+/$" }, { "type": "null" }],
+            "description": "The address that has it; null where this server has none."
+          }
         }
       }
     },
@@ -667,7 +685,8 @@
           "maxItems": 100,
           "items": { "$ref": "#/$defs/Invoice" }
         },
-        "next_cursor": { "$ref": "#/$defs/Cursor" }
+        "next_cursor": { "$ref": "#/$defs/Cursor" },
+        "not_included": { "$ref": "#/$defs/NotIncluded" }
       }
     },
     "Cap": {
