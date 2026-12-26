@@ -269,7 +269,8 @@ const bar = {
     },
     "& .MuiButton-root, & .MuiButton-root .iconify": { flex: "none" },
     [COARSE]: {
-      "& .MuiButton-root, & .nth": { height: 36 },
+      // The theme's own least height for touch would fill the bar.
+      "& .MuiButton-root, & .nth": { height: 36, minHeight: 36 },
       "& .MuiIconButton-root": { width: 36, height: 36 },
     },
   },
