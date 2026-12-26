@@ -178,10 +178,14 @@ class RevocableBody:
                     end=self.end,
                     expected_length=self.blob.byte_length,
                 )
+            body = self.body
+            if body is None:
+                self.close()
+                raise StopIteration
             size = min(CHUNK_BYTES, self.remaining)
             if self.charge is not None:
                 self.charge(size)
-            chunk = self.body.read(size)
+            chunk = body.read(size)
             if opening:
                 self.check()
             if (
