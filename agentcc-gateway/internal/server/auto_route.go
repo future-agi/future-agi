@@ -78,6 +78,8 @@ func (h *Handlers) routeAuto(ctx context.Context, r *http.Request, rc *models.Re
 		// Auto, not the caller, owns this plan. Do not manufacture a chain
 		// that mixedCataloguePlan would refuse before the valid primary runs.
 		h.filterAutoPricingFamily(rc, orgCfg, d)
+		// More stays out of the plan, which admission judges as a whole.
+		rc.Auto.More = d.More
 		// Keep the override even when filtering removed every runner-up; an
 		// inherited org/node fallback must not restore the crossing we removed.
 		installAutoFallbackPlan(rc, d.Model, d.Fallbacks)
@@ -105,19 +107,22 @@ func (h *Handlers) filterAutoPricingFamily(rc *models.RequestContext, orgCfg *te
 		return ok && card.Inclusive != nil
 	}
 	primaryInclusive := inclusive(d.ProviderID, d.Model)
-	kept := d.Fallbacks[:0]
-	for _, name := range d.Fallbacks {
-		for _, candidate := range d.Ranked {
-			if candidate.Model != name {
-				continue
+	keep := func(names []string) []string {
+		kept := names[:0]
+		for _, name := range names {
+			for _, candidate := range d.Ranked {
+				if candidate.Model != name {
+					continue
+				}
+				if inclusive(candidate.ProviderID, name) == primaryInclusive {
+					kept = append(kept, name)
+				}
+				break
 			}
-			if inclusive(candidate.ProviderID, name) == primaryInclusive {
-				kept = append(kept, name)
-			}
-			break
 		}
+		return kept
 	}
-	d.Fallbacks = kept
+	d.Fallbacks, d.More = keep(d.Fallbacks), keep(d.More)
 }
 
 // recordAutoDecision puts the decision in metadata, which the request log,

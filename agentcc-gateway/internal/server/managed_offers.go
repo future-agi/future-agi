@@ -63,7 +63,7 @@ func accessOffer(cm *catalog.CanonicalModel, org *tenant.OrgConfig, now time.Tim
 	id := ""
 	for _, l := range cm.Listings {
 		v, ok := managedOffer(l, org, now, true, handlers...)
-		if !ok {
+		if !ok || len(handlers) > 0 && handlers[0] != nil && handlers[0].isModelShutDown(org, l.ProviderID, l.Model.ID) {
 			continue
 		}
 		allowed = append(allowed, l)
