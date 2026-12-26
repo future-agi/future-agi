@@ -150,27 +150,12 @@ func TestStreamEventsFromCanonical_ToolCallAccumulation(t *testing.T) {
 	}
 
 	events := drainStream(t, chunks)
-	if len(events) != 3 {
-		t.Fatalf("expected 3 events (one per chunk), got %d", len(events))
+	// The fragments of the call wait: an event without a part would cost an SDK's chat
+	// the whole turn.
+	if len(events) != 1 {
+		t.Fatalf("expected one event with the whole call, got %d: %v", len(events), events)
 	}
-
-	// First two events: no functionCall parts yet (arguments not complete)
-	for i := 0; i < 2; i++ {
-		m := parseGeminiSSE(t, events[i])
-		cands := getCandidates(t, m)
-		if len(cands) > 0 {
-			parts := getParts(t, cands[0])
-			for _, p := range parts {
-				pm := p.(map[string]interface{})
-				if _, ok := pm["functionCall"]; ok {
-					t.Errorf("event[%d]: should not have functionCall part before terminal chunk", i)
-				}
-			}
-		}
-	}
-
-	// Terminal event (chunk3): should have the functionCall part
-	mTerm := parseGeminiSSE(t, events[2])
+	mTerm := parseGeminiSSE(t, events[0])
 	candsTerm := getCandidates(t, mTerm)
 	if len(candsTerm) == 0 {
 		t.Fatal("expected candidates in terminal event")
@@ -251,6 +236,62 @@ func TestStreamEventsFromCanonical_UsageOnlyChunk(t *testing.T) {
 	}
 }
 
+// Every event of an answer has content with a part, whatever the provider's chunks
+// bring, and the last one has the finishReason and the usage.
+func TestStreamEventsFromCanonical_EveryEventHasAPart(t *testing.T) {
+	stop, length, called, blocked := "stop", "length", "tool_calls", "content_filter"
+	twelve, four := 12, 4
+	role := models.StreamChunk{Choices: []models.StreamChoice{{Delta: models.Delta{Role: "assistant", Content: strPtr("")}}}}
+	text := func(s string) models.StreamChunk {
+		return models.StreamChunk{Choices: []models.StreamChoice{{Delta: models.Delta{Content: &s}}}}
+	}
+	call := func(name, args string) models.StreamChunk {
+		return models.StreamChunk{Choices: []models.StreamChoice{{Delta: models.Delta{ToolCalls: []models.ToolCallDelta{{ID: "c", Function: &models.FunctionCallDelta{Name: name, Arguments: args}}}}}}}
+	}
+	end := func(reason *string) models.StreamChunk {
+		return models.StreamChunk{Choices: []models.StreamChoice{{FinishReason: reason}}}
+	}
+	used := func(in, out int) *models.Usage { return models.NewUsage(&in, &out) }
+	usage := func(in, out int) models.StreamChunk { return models.StreamChunk{Usage: used(in, out)} }
+	cached := models.NewUsage(&twelve, nil)
+	cached.PromptTokensDetails = models.CachedTokensDetails(8)
+	const counts = `"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":4,"totalTokenCount":16}`
+	event := func(parts, rest string) string {
+		return "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[" + parts + "]}" + rest + "}\n\n"
+	}
+	for _, tc := range []struct {
+		name   string
+		chunks []models.StreamChunk
+		want   []string
+	}{
+		{"text, then the end, then the usage", []models.StreamChunk{role, text("a"), text("b"), end(&stop), usage(12, 4)},
+			[]string{event(`{"text":"a"}`, `}]`), event(`{"text":"b"}`, `}]`), event(`{"text":""}`, `,"finishReason":"STOP"}],`+counts)}},
+		{"no usage", []models.StreamChunk{role, text("a"), end(&length)},
+			[]string{event(`{"text":"a"}`, `}]`), event(`{"text":""}`, `,"finishReason":"MAX_TOKENS"}]`)}},
+		{"text and a call", []models.StreamChunk{role, text("a"), call("look", ""), call("", `{"n":`), call("", `1}`), end(&called), usage(12, 4)},
+			[]string{event(`{"text":"a"}`, `}]`), event(`{"functionCall":{"id":"c","name":"look","args":{"n":1}}}`, `,"finishReason":"STOP"}],`+counts)}},
+		{"a usage at the start", []models.StreamChunk{usage(12, 0), role, text("a"), {Choices: end(&stop).Choices, Usage: used(12, 4)}},
+			[]string{event(`{"text":"a"}`, `}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":0,"totalTokenCount":12}`), event(`{"text":""}`, `,"finishReason":"STOP"}],`+counts)}},
+		{"a usage in two halves", []models.StreamChunk{text("a"), {Usage: models.NewUsage(&twelve, nil)}, end(&stop), {Usage: models.NewUsage(nil, &four)}},
+			[]string{event(`{"text":"a"}`, `}]`), event(`{"text":""}`, `,"finishReason":"STOP"}],`+counts)}},
+		{"a usage in two halves, with tokens of a cache", []models.StreamChunk{text("a"), {Usage: cached}, end(&stop), {Usage: models.NewUsage(nil, &four)}},
+			[]string{event(`{"text":"a"}`, `}]`), event(`{"text":""}`, `,"finishReason":"STOP"}],`+strings.Replace(counts, `,"cand`, `,"cachedContentTokenCount":8,"cand`, 1))}},
+		{"a usage after the end had one", []models.StreamChunk{text("a"), {Choices: end(&stop).Choices, Usage: used(12, 0)}, usage(12, 4)},
+			[]string{event(`{"text":"a"}`, `}]`), event(`{"text":""}`, `,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":0,"totalTokenCount":12}`), event(`{"text":""}`, `}],`+counts)}},
+		{"a call without an end", []models.StreamChunk{call("look", `{}`), usage(12, 4)},
+			[]string{event(`{"functionCall":{"id":"c","name":"look","args":{}}}`, `,"finishReason":"STOP"}],`+counts)}},
+		{"a blocked answer has no content, as at Google", []models.StreamChunk{role, end(&blocked), usage(12, 4)},
+			[]string{"data: {\"candidates\":[{\"content\":{\"role\":\"model\"},\"finishReason\":\"SAFETY\"}]," + counts + "}\n\n"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := drainStream(t, tc.chunks)
+			if strings.Join(got, "") != strings.Join(tc.want, "") {
+				t.Errorf("got\n%s\nwant\n%s", strings.Join(got, ""), strings.Join(tc.want, ""))
+			}
+		})
+	}
+}
+
 // ── assertion helpers ─────────────────────────────────────────────────────────
 
 func strPtr(s string) *string { return &s }
@@ -297,15 +338,15 @@ func getFinishReason(cand interface{}) string {
 	return r
 }
 
-// A chunk with nothing to show, such as reasoning or usage alone, omits its
-// lists: Google clients iterate over them and fail on null.
+// A stream with nothing to show, reasoning and usage alone, gives one event, which
+// omits its lists: Google clients iterate over them and fail on null.
 func TestStreamEventsFromCanonical_NoNullLists(t *testing.T) {
 	events := drainStream(t, []models.StreamChunk{
 		{Choices: []models.StreamChoice{{Delta: models.Delta{ReasoningContent: strPtr("thinking")}}}},
 		{Usage: &models.Usage{PromptTokens: 5, CompletionTokens: 3, TotalTokens: 8}},
 	})
-	if len(events) != 2 {
-		t.Fatalf("got %d events, want 2: %q", len(events), events)
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want 1: %q", len(events), events)
 	}
 	for _, ev := range events {
 		if strings.Contains(ev, "null") {

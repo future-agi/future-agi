@@ -4104,6 +4104,25 @@ Proof: `TestAResultAnswersTheCallWithItsID`,
 **Who notices:** callers whose code looks at the finish reason. **What to do:** handle
 `content_filter` and `refusal` as an answer without a result, if your code does not yet.
 
+### A streamed chat of a Google SDK keeps its turns with every model
+
+- With a model of another provider, the stream that a Gemini client gets had events
+  without a part: for the role, for each fragment of a call, for the end and for the
+  usage. The chat of the `google-genai` SDK (`chats`, `send_message_stream`) then drops
+  the whole turn, with the user's message, from the next request. The model did not know
+  what was said before, and an agent lost its last call.
+- Every event of an answer now has a part. The last one has the `finishReason`, the
+  usage and the calls together, with an empty text when there is nothing else, as
+  Google sends it. An answer that was blocked has no content, as at Google.
+- During a long call, or while a model thinks, an event with an empty text goes out
+  every ten seconds, so that no proxy on the way ends the connection.
+
+Proof: `TestStreamEventsFromCanonical_EveryEventHasAPart`,
+`TestALongCallDoesNotLeaveTheStreamQuiet`.
+
+**Who notices:** programs on a Gemini SDK that stream answers of other providers'
+models. Code that counts events gets fewer. **What to do:** nothing.
+
 ### Provider failures name their cause class
 
 A provider failure's client error carries `error.metadata.error_class` of

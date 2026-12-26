@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/translation"
@@ -51,6 +52,7 @@ func (t *Translator) StreamEventsFromCanonicalWithProviderErrors(
 
 		state := &streamAccumulator{
 			toolArgs: make(map[int]*toolCallAccum),
+			sentAt:   time.Now(),
 		}
 
 		var providerErr error
@@ -79,35 +81,29 @@ func (t *Translator) StreamEventsFromCanonicalWithProviderErrors(
 						return
 					}
 					// Only a clean end can complete the buffered tool call.
-					if events := state.flush(); len(events) > 0 {
-						for _, ev := range events {
-							select {
-							case outCh <- ev:
-							case <-ctx.Done():
-								return
-							}
+					if ev := state.end(); ev != nil {
+						select {
+						case outCh <- ev:
+						case <-ctx.Done():
 						}
 					}
 					return
 				}
 
-				events, err := state.handleChunk(chunk)
+				ev, err := state.handleChunk(chunk)
 				if err != nil {
 					// Emit a Gemini-format error event then stop.
-					errEvent := buildErrorEvent(redactForCaller, err)
-					select {
-					case outCh <- errEvent:
-					case <-ctx.Done():
-					}
-					return
+					ev = buildErrorEvent(redactForCaller, err)
 				}
-
-				for _, ev := range events {
+				if ev != nil {
 					select {
 					case outCh <- ev:
 					case <-ctx.Done():
 						return
 					}
+				}
+				if err != nil {
+					return
 				}
 			}
 		}
@@ -124,122 +120,143 @@ type toolCallAccum struct {
 	args strings.Builder
 }
 
+// streamAccumulator makes the events of a stream. Every one has content with a part,
+// as Google's have: the chat of the google-genai SDK drops the whole turn from its
+// history, the user's question with it, when one event has none. So what brings no
+// part (a role, a fragment of a call, the usage) waits for the next event, and the end
+// of the answer is one event with its finishReason and the usage.
 type streamAccumulator struct {
 	toolArgs map[int]*toolCallAccum
+	usage    *models.Usage    // of the stream so far
+	unsent   bool             // usage has not gone out yet
+	last     *geminiCandidate // the end of the answer; it waits for the usage
+	ended    bool             // last has gone out
+	sentAt   time.Time        // of the latest event, or the start
 }
 
-// handleChunk processes one OpenAI StreamChunk and returns 0..N SSE events.
-func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([][]byte, error) {
-	var events [][]byte
+// longestQuiet is how long a stream that brings only fragments of a call, or a
+// model's thoughts, sends nothing. Either can take minutes, and a proxy on the way
+// ends a connection that looks dead. After it an event with an empty text goes out.
+const longestQuiet = 10 * time.Second
 
-	if len(chunk.Choices) == 0 && chunk.Usage == nil {
-		return nil, nil
+// handleChunk processes one OpenAI StreamChunk and returns its event, or nil.
+func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([]byte, error) {
+	if chunk.Usage != nil {
+		a.usage, a.unsent = models.MergeUsage(a.usage, chunk.Usage), true
 	}
-
-	// Build one Gemini GenerateContentResponse per chunk.
-	gr := geminiResponse{}
-
+	var parts []geminiPart
 	if len(chunk.Choices) > 0 {
 		sc := chunk.Choices[0]
-		delta := sc.Delta
-
-		var parts []geminiPart
-		isTerminal := sc.FinishReason != nil
-
-		// ── Text content ──────────────────────────────────────────────────────
-		if delta.Content != nil && *delta.Content != "" {
-			parts = append(parts, geminiPart{Text: *delta.Content})
+		if sc.Delta.Content != nil && *sc.Delta.Content != "" {
+			parts = append(parts, geminiPart{Text: *sc.Delta.Content})
 		}
-
-		// ── Tool-call argument accumulation ───────────────────────────────────
-		// Accumulate fragments; only emit functionCall parts on the terminal chunk.
-		for _, tcd := range delta.ToolCalls {
-			acc, exists := a.toolArgs[tcd.Index]
-			if !exists {
-				acc = &toolCallAccum{}
-				a.toolArgs[tcd.Index] = acc
+		a.addCalls(sc.Delta.ToolCalls)
+		if sc.FinishReason != nil {
+			parts = append(parts, a.calls()...)
+			if a.last == nil {
+				a.last = &geminiCandidate{Content: geminiContent{Role: "model"}}
 			}
-			if acc.id == "" {
-				acc.id = tcd.ID
-			}
-			if tcd.Function != nil {
-				if tcd.Function.Name != "" {
-					acc.name = tcd.Function.Name
-				}
-				if tcd.Function.Arguments != "" {
-					acc.args.WriteString(tcd.Function.Arguments)
-				}
-			}
+			a.last.FinishReason = mapFinishReasonToGemini(*sc.FinishReason)
 		}
-
-		// On the terminal chunk: emit all accumulated functionCall parts then clear.
-		if isTerminal && len(a.toolArgs) > 0 {
-			// Emit in insertion order (index 0, 1, 2, …).
-			for i := 0; i < len(a.toolArgs); i++ {
-				acc, ok := a.toolArgs[i]
-				if !ok {
-					continue
-				}
-				parts = append(parts, functionCallPart(acc.id, acc.name, acc.args.String()))
-			}
-			// Clear accumulated state so flush() doesn't re-emit.
-			a.toolArgs = make(map[int]*toolCallAccum)
-		}
-
-		candidate := geminiCandidate{
-			Content: geminiContent{
-				Role:  "model",
-				Parts: parts,
-			},
-		}
-		if isTerminal {
-			candidate.FinishReason = mapFinishReasonToGemini(*sc.FinishReason)
-		}
-		gr.Candidates = []geminiCandidate{candidate}
 	}
-
-	if chunk.Usage != nil {
-		gr.UsageMetadata = usageMetadata(chunk.Usage)
-	}
-
-	ev, err := sseEvent(gr)
-	if err != nil {
-		return nil, err
-	}
-	events = append(events, ev)
-	return events, nil
-}
-
-// flush emits any trailing state when the input channel closes without a
-// finish_reason chunk (defensive; Gemini has no DONE sentinel).
-func (a *streamAccumulator) flush() [][]byte {
-	if len(a.toolArgs) == 0 {
-		return nil
-	}
-	// If there are pending tool calls that never got a finish_reason chunk,
-	// emit them now as a final chunk with STOP.
-	gr := geminiResponse{}
-	var parts []geminiPart
-	for i := 0; i < len(a.toolArgs); i++ {
-		acc, ok := a.toolArgs[i]
-		if !ok {
-			continue
+	if a.last != nil && !a.ended {
+		a.last.Content.Parts = append(a.last.Content.Parts, parts...)
+		if chunk.Usage == nil {
+			return nil, nil
 		}
-		parts = append(parts, functionCallPart(acc.id, acc.name, acc.args.String()))
+		return a.finish()
 	}
 	if len(parts) == 0 {
-		return nil
+		if time.Since(a.sentAt) < longestQuiet {
+			return nil, nil
+		}
+		parts = []geminiPart{{}}
 	}
-	candidate := geminiCandidate{
-		Content:      geminiContent{Role: "model", Parts: parts},
-		FinishReason: "STOP",
+	return a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: parts}})
+}
+
+// addCalls keeps the fragments of the calls. A call goes out whole, at the end.
+func (a *streamAccumulator) addCalls(deltas []models.ToolCallDelta) {
+	for _, tcd := range deltas {
+		acc, exists := a.toolArgs[tcd.Index]
+		if !exists {
+			acc = &toolCallAccum{}
+			a.toolArgs[tcd.Index] = acc
+		}
+		if acc.id == "" {
+			acc.id = tcd.ID
+		}
+		if tcd.Function != nil {
+			if tcd.Function.Name != "" {
+				acc.name = tcd.Function.Name
+			}
+			acc.args.WriteString(tcd.Function.Arguments)
+		}
 	}
-	gr.Candidates = []geminiCandidate{candidate}
-	ev, err := sseEvent(gr)
+}
+
+// calls returns the calls so far as parts, in their order, and forgets them.
+func (a *streamAccumulator) calls() []geminiPart {
+	var parts []geminiPart
+	for i := 0; i < len(a.toolArgs); i++ {
+		if acc, ok := a.toolArgs[i]; ok {
+			parts = append(parts, functionCallPart(acc.id, acc.name, acc.args.String()))
+		}
+	}
+	a.toolArgs = make(map[int]*toolCallAccum)
+	return parts
+}
+
+// finish sends the end of the answer. One that ended by itself has a part, an empty
+// text when there is nothing else, as Google sends it. A blocked one has none, there
+// too.
+func (a *streamAccumulator) finish() ([]byte, error) {
+	a.ended = true
+	if reason := a.last.FinishReason; len(a.last.Content.Parts) == 0 && (reason == "STOP" || reason == "MAX_TOKENS") {
+		a.last.Content.Parts = []geminiPart{{}}
+	}
+	return a.event(a.last)
+}
+
+// end returns what is left when the stream has ended: the end of the answer, calls that
+// got no finish_reason, or a late usage.
+func (a *streamAccumulator) end() []byte {
+	if a.last == nil {
+		if parts := a.calls(); len(parts) > 0 {
+			a.last = &geminiCandidate{Content: geminiContent{Role: "model", Parts: parts}, FinishReason: "STOP"}
+		}
+	}
+	var ev []byte
+	var err error
+	switch {
+	case a.last != nil && !a.ended:
+		ev, err = a.finish()
+	case a.unsent && a.ended:
+		ev, err = a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: []geminiPart{{}}}})
+	case a.unsent:
+		ev, err = a.event(nil)
+	}
 	if err != nil {
 		return nil
 	}
-	return [][]byte{ev}
+	return ev
+}
+
+// event is the SSE event of candidate, nil for none, with the usage that has not gone
+// out yet.
+func (a *streamAccumulator) event(candidate *geminiCandidate) ([]byte, error) {
+	gr := geminiResponse{}
+	if candidate != nil {
+		gr.Candidates = []geminiCandidate{*candidate}
+	}
+	if a.unsent {
+		gr.UsageMetadata = usageMetadata(a.usage)
+		// A usage that came in two halves has the total of the second one only.
+		gr.UsageMetadata.TotalTokenCount = max(a.usage.TotalTokens, a.usage.PromptTokens+a.usage.CompletionTokens)
+		a.unsent = false
+	}
+	a.sentAt = time.Now()
+	return sseEvent(gr)
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
