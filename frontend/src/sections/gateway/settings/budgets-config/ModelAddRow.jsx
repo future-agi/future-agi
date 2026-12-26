@@ -17,7 +17,9 @@ const ModelAddRow = ({ options, value, onChange, onAdd, sx }) => (
         freeSolo
         options={options}
         inputValue={value}
-        onInputChange={(_, val) => onChange(val)}
+        // It empties its text without an event when it mounts: what was typed
+        // before a change of tab stays.
+        onInputChange={(e, val) => e && onChange(val)}
         onChange={(_, val) => {
           if (val) onChange(val);
         }}

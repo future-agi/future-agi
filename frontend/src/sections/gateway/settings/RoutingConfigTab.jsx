@@ -37,7 +37,7 @@ import { isModelTimeout, lowerTimeoutLimits } from "./modelTimeoutLimits";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
 import { atFieldSx, fieldRowSx } from "../components/frame/fieldRow";
-import { NOTHING_TYPED } from "./typedEntries";
+import { statusCode, useTyped } from "./typedEntries";
 
 // ---------- Section wrapper for collapsible cards ----------
 // The header is a button that says whether the section is open; Enter or
@@ -109,6 +109,17 @@ const ConfigSection = ({
       </Collapse>
     </Section>
   );
+};
+
+// The text of a status code field. Not a number field: a browser reports what
+// is no number there as empty, so it would go without a word.
+const statusCodeProps = (value, example) => {
+  const wrong = value.trim() !== "" && statusCode(value) === null;
+  return {
+    error: wrong,
+    helperText: wrong ? "Use 100 to 599" : example,
+    inputProps: { inputMode: "numeric" },
+  };
 };
 
 // ---------- Main component ----------
@@ -232,10 +243,7 @@ const RoutingConfigTab = ({
   const providerLock = config.provider_lock || config.providerLock || {};
 
   // ---------- Provider lock list handlers ----------
-  const [ownTyped, setOwnTyped] = useState(NOTHING_TYPED);
-  const typed = editorTyped ?? ownTyped;
-  const type = (values) =>
-    (onTypedChange ?? setOwnTyped)({ ...typed, ...values });
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
   const newAllowed = typed.allowedProvider ?? "";
   const newDenied = typed.deniedProvider ?? "";
 
@@ -264,11 +272,11 @@ const RoutingConfigTab = ({
 
   // Circuit breaker config
   const circuitBreaker = config.circuit_breaker || config.circuitBreaker || {};
-  const [newCBStatusCode, setNewCBStatusCode] = useState("");
+  const newCBStatusCode = typed.breakerCode ?? "";
 
   const handleAddCBStatusCode = () => {
-    const code = Number(newCBStatusCode);
-    if (!code || code < 100 || code > 599) return;
+    const code = statusCode(newCBStatusCode);
+    if (code === null) return;
     const current =
       circuitBreaker.on_status_codes || circuitBreaker.onStatusCodes || [];
     if (!current.includes(code)) {
@@ -277,7 +285,7 @@ const RoutingConfigTab = ({
         code,
       ]);
     }
-    setNewCBStatusCode("");
+    type({ breakerCode: "" });
   };
 
   const handleRemoveCBStatusCode = (idx) => {
@@ -297,17 +305,17 @@ const RoutingConfigTab = ({
 
   // Retry config
   const retryConfig = config.retry || {};
-  const [newRetryStatusCode, setNewRetryStatusCode] = useState("");
+  const newRetryStatusCode = typed.retryCode ?? "";
 
   const handleAddRetryStatusCode = () => {
-    const code = Number(newRetryStatusCode);
-    if (!code || code < 100 || code > 599) return;
+    const code = statusCode(newRetryStatusCode);
+    if (code === null) return;
     const current =
       retryConfig.on_status_codes || retryConfig.onStatusCodes || [];
     if (!current.includes(code)) {
       handleNestedChange("retry", "on_status_codes", [...current, code]);
     }
-    setNewRetryStatusCode("");
+    type({ retryCode: "" });
   };
 
   const handleRemoveRetryStatusCode = (idx) => {
@@ -325,8 +333,8 @@ const RoutingConfigTab = ({
 
   // Model timeouts config
   const modelTimeouts = config.model_timeouts || config.modelTimeouts || {};
-  const [newTimeoutModel, setNewTimeoutModel] = useState("");
-  const [newTimeoutValue, setNewTimeoutValue] = useState("");
+  const newTimeoutModel = typed.timeoutModel ?? "";
+  const newTimeoutValue = typed.timeout ?? "";
   const timeoutUnreadable =
     newTimeoutValue.trim() !== "" && !isModelTimeout(newTimeoutValue);
 
@@ -337,8 +345,7 @@ const RoutingConfigTab = ({
       [newTimeoutModel.trim()]: newTimeoutValue.trim(),
     };
     handleChange("model_timeouts", updated);
-    setNewTimeoutModel("");
-    setNewTimeoutValue("");
+    type({ timeoutModel: "", timeout: "" });
   };
 
   const handleRemoveModelTimeout = (model) => {
@@ -1027,11 +1034,10 @@ const RoutingConfigTab = ({
               >
                 <TextField
                   size="small"
-                  type="number"
                   label="Status code"
-                  helperText="e.g. 429"
+                  {...statusCodeProps(newCBStatusCode, "e.g. 429")}
                   value={newCBStatusCode}
-                  onChange={(e) => setNewCBStatusCode(e.target.value)}
+                  onChange={(e) => type({ breakerCode: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -1180,11 +1186,10 @@ const RoutingConfigTab = ({
               >
                 <TextField
                   size="small"
-                  type="number"
                   label="Status code"
-                  helperText="e.g. 429, 500"
+                  {...statusCodeProps(newRetryStatusCode, "e.g. 429, 500")}
                   value={newRetryStatusCode}
-                  onChange={(e) => setNewRetryStatusCode(e.target.value)}
+                  onChange={(e) => type({ retryCode: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -1261,9 +1266,10 @@ const RoutingConfigTab = ({
               size="small"
               label="Model"
               value={newTimeoutModel}
-              onChange={(e) => setNewTimeoutModel(e.target.value)}
+              onChange={(e) => type({ timeoutModel: e.target.value })}
               sx={{ minWidth: 200 }}
             >
+              <MenuItem value="">None</MenuItem>
               {availableModels.map((m) => (
                 <MenuItem key={m} value={m}>
                   {m}
@@ -1276,7 +1282,7 @@ const RoutingConfigTab = ({
               error={timeoutUnreadable}
               helperText={timeoutUnreadable ? "Use 60s or 2m" : "e.g. 60s, 2m"}
               value={newTimeoutValue}
-              onChange={(e) => setNewTimeoutValue(e.target.value)}
+              onChange={(e) => type({ timeout: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();

@@ -103,4 +103,26 @@ describe("R3-CONTROLS-12 configured model-map targets", () => {
     expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
     expect(changed).not.toHaveBeenCalled();
   });
+
+  it("empties a chosen provider that is no longer offered", async () => {
+    const typed = { mapModel: "fast", mapProvider: "provider-a" };
+    const onTypedChange = vi.fn();
+    const tab = () => (
+      <ModelMapConfigTab
+        gatewayId="gw-1"
+        modelMap={{}}
+        onChange={changed}
+        typed={typed}
+        onTypedChange={onTypedChange}
+      />
+    );
+    const view = render(tab());
+    expect(onTypedChange).not.toHaveBeenCalled();
+    providerQuery = { data: { providers: [] }, isLoading: false };
+    view.rerender(tab());
+    expect(onTypedChange).toHaveBeenCalledWith({
+      mapModel: "fast",
+      mapProvider: "",
+    });
+  });
 });

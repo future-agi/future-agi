@@ -18,6 +18,7 @@ import {
 import { Icon } from "@iconify/react";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { FIELD_ROW_KEEP, fieldRowSx } from "../components/frame/fieldRow";
+import { useTyped } from "./typedEntries";
 
 // What each override does on the gateway (modeldb/orgdb, the cost and
 // validation plugins, auto, /v1/models, /v1/capabilities, /v1/count_tokens).
@@ -64,12 +65,16 @@ const ModelDatabaseConfigTab = ({
   modelDatabase,
   onChange,
   managedOffered = true,
+  // What is typed and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
   const config = modelDatabase || {};
   const overrides = config.overrides || {};
-  const [newModelId, setNewModelId] = useState("");
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
+  const newModelId = typed.override ?? "";
   // Overrides start collapsed; one just added opens so it can be filled in.
   const [addedModelId, setAddedModelId] = useState(null);
 
@@ -82,7 +87,7 @@ const ModelDatabaseConfigTab = ({
     if (!id || overrides[id]) return;
     updateOverrides({ ...overrides, [id]: {} });
     setAddedModelId(id);
-    setNewModelId("");
+    type({ override: "" });
   };
 
   const removeModel = (modelId) => {
@@ -154,15 +159,17 @@ const ModelDatabaseConfigTab = ({
       {/* Add model */}
       <Box sx={{ mb: 3 }}>
         <Stack direction="row" spacing={1} alignItems="center" sx={fieldRowSx}>
+          {/* It empties its text without an event when it mounts: what was
+              typed before a change of tab stays. */}
           <Autocomplete
             className={FIELD_ROW_KEEP}
             freeSolo
             options={availableModels.filter((m) => !overrides[m])}
             inputValue={newModelId}
-            onInputChange={(_, val) => setNewModelId(val)}
+            onInputChange={(e, val) => e && type({ override: val })}
             onChange={(_, val) => {
               if (val) {
-                setNewModelId(val);
+                type({ override: val });
               }
             }}
             renderInput={(params) => (
