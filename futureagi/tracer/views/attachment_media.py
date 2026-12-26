@@ -4,8 +4,9 @@
 (current application session plus ClickHouse source state) and the trusted
 media origin from ``FI_ATTACHMENTS_MEDIA_ORIGIN``. No request field constructs a
 Viewer or an Authority. Every GET/HEAD/Range/conditional request re-authorizes
-before any status or metadata is sent, and open streams re-authorize before and
-after every bounded read. Bytes are charged to the viewer's egress budget first.
+before any status or metadata is sent, and open streams re-authorize on open
+and at least every ``MAX_RECHECK_SECONDS``. Bytes are charged to the viewer's
+egress budget first.
 """
 
 import contextlib
@@ -132,9 +133,11 @@ def byte_range(value, size):
 class RevocableBody:
     """Lazy storage open; close() handles browser cancellation without a drain.
 
-    Each bounded read is bracketed by live authorization. Deployment must qualify
-    read/DB timeouts to establish the <=5s wall-clock revocation target; this class
-    alone cannot promise that bound for a blocked database/socket.
+    The initial read is bracketed by live authorization, and subsequent chunks
+    re-authorize whenever ``MAX_RECHECK_SECONDS`` has elapsed since the last
+    check. Deployment must qualify read/DB timeouts to establish the <=5s
+    wall-clock revocation target; this class alone cannot promise that bound
+    for a blocked database/socket.
     """
 
     def __init__(self, check, storage, blob, start, end, *, charge=None):
@@ -142,10 +145,11 @@ class RevocableBody:
         self.start, self.end, self.remaining = start, end, end - start + 1
         self.body, self.closed = None, False
         self.deadline = time.monotonic() + MAX_RESPONSE_SECONDS
+        self.last_checked: float | None = None
         self.charge = charge
 
     def check(self):
-        # Every bounded read is bracketed by a full live re-authorization.
+        # Live re-authorization against the current grant and blob selection.
         _, current, _ = self.authorize()
         if current != self.blob:
             raise not_found()
@@ -159,8 +163,15 @@ class RevocableBody:
             raise StopIteration
         try:
             started = time.monotonic()
-            self.check()
-            if self.body is None:
+            opening = self.body is None
+            recheck_due = (
+                opening
+                or self.last_checked is None
+                or started - self.last_checked >= MAX_RECHECK_SECONDS
+            )
+            if recheck_due:
+                self.check()
+            if opening:
                 self.body = self.storage.open_range(
                     self.blob.identity,
                     start=self.start,
@@ -171,16 +182,22 @@ class RevocableBody:
             if self.charge is not None:
                 self.charge(size)
             chunk = self.body.read(size)
-            self.check()
+            if opening:
+                self.check()
             if (
                 time.monotonic() >= self.deadline
-                or time.monotonic() - started >= MAX_RECHECK_SECONDS
+                or (after_read := time.monotonic()) - started >= MAX_RECHECK_SECONDS
                 or not isinstance(chunk, bytes)
                 or not chunk
                 or len(chunk) > min(CHUNK_BYTES, self.remaining)
             ):
                 self.close()
                 raise StopIteration
+            if recheck_due:
+                self.last_checked = after_read
+            elif after_read - self.last_checked >= MAX_RECHECK_SECONDS:
+                self.check()
+                self.last_checked = after_read
             self.remaining -= len(chunk)
             if not self.remaining:
                 self.close()
