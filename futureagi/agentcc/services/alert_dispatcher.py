@@ -16,9 +16,8 @@ Two producers record events on an alert, one sender delivers them:
 stored provider (SMTP, SendGrid, Resend), at most once per cooldown_minutes:
 events that arrive inside the cooldown stay pending and go out together in the
 next email. last_triggered_at is the last real send. A provider failure is
-logged with the alert id and the provider's own text, recorded in last_error as
-one of email_sender's fixed messages (every org Member reads it; the provider's
-text can quote a saved password or API key), and the events stay pending for a
+logged with the alert id and recorded in last_error, both as one of email_sender's
+fixed messages (the provider's own text can quote a saved password or API key), and the events stay pending for a
 later try (_retry_wait); nothing here is ever raised into ingestion.
 
 A threshold that was in the last email is not recorded again during the cooldown:
@@ -29,14 +28,17 @@ State lives on the alert row (migration 0048_r7_email_alert_state):
 ``dispatch_state = {"pending": {event: {count, first_at, last_at, context}},
 "budget_keys": {key: expires_at}, "retry": {failures, at}, "last_sent": [event],
 "certificate_unverified": bool}``.
+Of budget.exceeded each budget is kept, not only the latest context: ``"budgets":
+{key: {at, expires, context}}``. An email names up to BUDGETS_PER_EMAIL of them and the
+rest goes out with the next one.
 retry is there after a failed send: how many failed in a row and when to try
 again. A send that works and an edit of the mail settings empty it. last_sent
 names the events of the last email, and certificate_unverified says that it went to a
 mail server whose certificate could not be verified. budget.exceeded is recorded once per
 budget key per alert (contract K1: the refusal's level and period start, else
-its error code and UTC day; log_ingestion._budget_dedupe_key). A key is kept
-until its period is over (claim_budget_key), so a refusal storm never sends a
-second email for one period. State writes use queryset updates: they never
+its error code and UTC day; log_ingestion._budget_dedupe_key). A budget counts as told
+once an email that names it was sent, and until its period is over (claim_budget_key),
+so a refusal storm never sends a second email for one period. State writes use queryset updates: they never
 change the alert's updated_at.
 """
 
@@ -75,6 +77,10 @@ START_TIMEOUT_SECONDS = 2
 # budget.exceeded keys a subscriber remembers; past this the keys whose period
 # ends first are dropped (a key is pruned anyway once its period is over).
 MAX_BUDGET_KEYS = 2000
+# How many budgets one email names, and how many wait for their email. One that finds no
+# place is not told, so its next refusal brings it again.
+BUDGETS_PER_EMAIL = 10
+MAX_WAITING_BUDGETS = 200
 # A key is kept this long past the end of its period (late log deliveries).
 BUDGET_KEY_GRACE = timedelta(days=1)
 # After a failed send the alert waits, twice as long after each further one: a
@@ -210,6 +216,23 @@ def note_certificate(alert, result):
             )
 
 
+def note_working(alert):
+    """A test email went out: what waits is tried at once, and the last failure is over."""
+    with transaction.atomic():
+        current = (
+            AgentccEmailAlert.no_workspace_objects.select_for_update()
+            .filter(id=alert.id)
+            .first()
+        )
+        if current is not None and (current.last_error or _state(current)["retry"]):
+            _write(
+                current.id,
+                dispatch_state=_state(current) | {"retry": {}},
+                last_error="",
+                last_error_at=None,
+            )
+
+
 def _clip(value):
     text = value if isinstance(value, str) else str(value)
     if len(text) > MAX_CONTEXT_VALUE_LENGTH:
@@ -234,7 +257,27 @@ def _merge(pending, event_type, count, first_at, last_at, context):
         "first_at": min(first_at, current.get("first_at") or first_at),
         "last_at": max(last_at, current.get("last_at") or last_at),
         "context": context if newer else current.get("context") or context,
+        **({"budgets": current["budgets"]} if current.get("budgets") else {}),
     }
+
+
+def _add_budget(pending, key, budget):
+    """Keep one budget that was used up among those that wait. False: it waits already,
+    or there is no place."""
+    budgets = pending.get("budget.exceeded", {}).get("budgets") or {}
+    if key in budgets or len(budgets) >= MAX_WAITING_BUDGETS:
+        return False
+    _merge(pending, "budget.exceeded", 1, budget["at"], budget["at"], budget["context"])
+    pending["budget.exceeded"]["budgets"] = budgets | {key: budget}
+    return True
+
+
+def wanted_pending(alert, pending):
+    """What of ``pending`` the alert still asks for: nothing when it is off."""
+    if not (alert.is_active and isinstance(pending, dict)):
+        return {}
+    wanted = set(alert.events or [])
+    return {event: item for event, item in pending.items() if event in wanted}
 
 
 def _record(alert_ids, events):
@@ -245,7 +288,6 @@ def _record(alert_ids, events):
     Returns the ids of the alerts that changed.
     """
     changed = []
-    now = timezone.now()
     with transaction.atomic():
         alerts = (
             AgentccEmailAlert.no_workspace_objects.select_for_update()
@@ -259,14 +301,22 @@ def _record(alert_ids, events):
             for event in events:
                 if event["event"] not in subscribed:
                     continue
+                context = {k: _clip(v) for k, v in event["context"].items()}
                 key = event.get("budget_key")
                 if key:
-                    state["budget_keys"], claimed = claim_budget_key(
-                        state["budget_keys"], key, event.get("budget_key_expires"), now
-                    )
-                    if not claimed:
+                    if key in state["budget_keys"]:
                         continue
-                context = {k: _clip(v) for k, v in event["context"].items()}
+                    expires = event.get("budget_key_expires")
+                    touched |= _add_budget(
+                        state["pending"],
+                        key,
+                        {
+                            "at": event["at"],
+                            "expires": expires.isoformat() if expires else None,
+                            "context": context,
+                        },
+                    )
+                    continue
                 _merge(
                     state["pending"],
                     event["event"],
@@ -356,6 +406,31 @@ def _retry_wait(failures):
     return min(FIRST_RETRY_WAIT * 2 ** min(failures - 1, 4), MAX_RETRY_WAIT)
 
 
+def _take_budgets(state, pending, now):
+    """Leave in ``pending`` the budgets that one email names and mark them as told; what
+    is over stays for the next one and is returned."""
+    item = pending.get("budget.exceeded") or {}
+    budgets = item.get("budgets") or {}
+    if not budgets:
+        return {}
+    order = sorted(budgets, key=lambda key: budgets[key].get("at") or "")
+    named, rest = order[:BUDGETS_PER_EMAIL], order[BUDGETS_PER_EMAIL:]
+    for key in named:
+        state["budget_keys"], _ = claim_budget_key(
+            state["budget_keys"], key, _expiry(budgets[key].get("expires")), now
+        )
+    pending["budget.exceeded"] = item | {
+        "budgets": {key: budgets[key] for key in named},
+        "more": len(rest),
+    }
+    if not rest:
+        return {}
+    waiting = {}
+    for key in rest:
+        _add_budget(waiting, key, budgets[key])
+    return waiting
+
+
 def _claim(alert_id, now):
     """Take an alert's pending events for one send, or None.
 
@@ -373,6 +448,7 @@ def _claim(alert_id, now):
         if alert is None:
             return None
         state = _state(alert)
+        state["pending"] = wanted_pending(alert, state["pending"])
         retry = state["retry"]
         if (
             not state["pending"]
@@ -382,7 +458,7 @@ def _claim(alert_id, now):
             return None
         pending = state["pending"]
         previous = alert.last_triggered_at
-        state["pending"] = {}
+        state["pending"] = _take_budgets(state, pending, now)
         state["retry"] = {}
         state["last_sent"] = sorted(pending)
         alert.dispatch_state = state
@@ -405,7 +481,13 @@ def _release(alert, pending, previous, failures, now, error):
         if current is None:
             return
         state = _state(current)
-        for event_type, item in pending.items():
+        for event_type, item in wanted_pending(current, pending).items():
+            budgets = item.get("budgets") or {}
+            for key, budget in budgets.items():  # not told after all
+                state["budget_keys"].pop(key, None)
+                _add_budget(state["pending"], key, budget)
+            if budgets:
+                continue
             _merge(
                 state["pending"],
                 event_type,
@@ -442,11 +524,12 @@ def _send_one(alert_id, now):
     try:
         result = send_alert_digest(alert, pending)
     except Exception as exc:  # never raised past the dispatcher  # noqa: BLE001 - boundary exception handling
-        result = {
-            "success": False,
-            "error": SEND_FAILED,
-            "detail": f"{type(exc).__name__}: {exc}",
-        }
+        logger.warning(
+            "email_alert_send_raised",
+            alert_id=str(alert.id),
+            error_type=type(exc).__name__,
+        )
+        result = {"success": False, "error": SEND_FAILED}
     if result.get("success"):
         if alert.last_error or alert.last_error_at:
             _write(alert.id, last_error="", last_error_at=None)
@@ -467,7 +550,6 @@ def _send_one(alert_id, now):
         provider=alert.provider,
         events=sorted(pending),
         error=result.get("error"),
-        detail=result.get("detail"),
     )
     _release(alert, pending, previous, failures + 1, now, result.get("error"))
     return "failed"

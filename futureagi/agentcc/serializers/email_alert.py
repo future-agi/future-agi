@@ -7,7 +7,7 @@ from rest_framework import serializers
 
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.serializers.notification_filters import NotificationFiltersSerializer
-from agentcc.services.alert_dispatcher import threshold_errors
+from agentcc.services.alert_dispatcher import threshold_errors, wanted_pending
 from agentcc.services.email_sender import VERIFY_CERTIFICATE
 from agentcc.services.notification_filters import FilterError, normalize_filters
 from agentcc.services.url_safety import (
@@ -298,14 +298,14 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
             setattr(instance, attr, value)
         if provider_changed:
             instance.encrypted_config = None
+        state = dict(instance.dispatch_state or {})
         if provider_changed or provider_config is not None:
             # Corrected mail settings are tried at once, not after the wait
             # that the failed sends built up (services/alert_dispatcher.py).
-            instance.dispatch_state = {
-                **(instance.dispatch_state or {}),
-                "retry": {},
-                "certificate_unverified": False,
-            }
+            state["retry"] = {}
+        if provider_changed:
+            state["certificate_unverified"] = False
+        state["pending"] = wanted_pending(instance, state.get("pending"))
         if provider_config is not None:
             current_config = {}
             if instance.encrypted_config:
@@ -318,7 +318,10 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
                 )
             else:
                 merged_config = {**current_config, **provider_config}
+            if merged_config.get(VERIFY_CERTIFICATE) is True:
+                state["certificate_unverified"] = False
             instance.encrypted_config = CredentialManager.encrypt(merged_config)
+        instance.dispatch_state = state
         instance.save()
         return instance
 
@@ -363,9 +366,24 @@ def _merge_smtp_provider_config(current_config: dict, incoming_config: dict) -> 
     elif "use_tls" not in merged or merged["use_tls"] is None:
         merged["use_tls"] = True
 
-    # From this save on, and whatever the caller sent.
-    merged[VERIFY_CERTIFICATE] = True
+    # Whatever the caller sent. The page sends the mail settings with every save, so
+    # only a changed connection starts the check of an alert from before there was one.
+    merged[VERIFY_CERTIFICATE] = (
+        not current_config
+        or current_config.get(VERIFY_CERTIFICATE) is True
+        or _smtp_connection(merged) != _smtp_connection(current_config)
+    )
     return merged
+
+
+def _smtp_connection(config: dict) -> tuple:
+    use_tls = config.get("use_tls")
+    return (
+        *_smtp_server(config),
+        config.get("username") or "",
+        config.get("password") or "",
+        use_tls if isinstance(use_tls, bool) else True,
+    )
 
 
 class AgentccEmailAlertTestSerializer(serializers.Serializer):
