@@ -247,7 +247,7 @@ func TestEntriesCountForWhatTheyKeep(t *testing.T) {
 			}
 			return asChat(requestview.Rerank(&req))
 		}},
-		"parts to count": {genAIWithoutText, `{"contents":[{"parts":[`, `{"text":"a"}`, `]}]}`, func(body []byte) (any, error) {
+		"parts to count": {GenAIRoot, `{"contents":[{"parts":[`, `{"text":"a"}`, `]}]}`, func(body []byte) (any, error) {
 			return asChat(requestview.GeminiCountTokens(body, "m"))
 		}},
 		"another field": {"/v1/chat/completions", `{"messages":[],"a":[`, `{"b":1}`, `]}`, into(new(map[string]any))},
@@ -319,8 +319,15 @@ func TestAnEntryCountsForWhatItsCheckNeeds(t *testing.T) {
 		// null is an empty text there.
 		{"/v1/rerank", `{"documents":[`, `null`, `]}`, ReadingChecks, 409},
 		{"/v1/search", `{"query":[`, `null`, `]}`, ReadingChecks, 409},
-		{genAIWithoutText, `{"content":{"parts":[`, `{"text":"a@b.co"}`, `]}}`, ReadingChecks, 511},
-		{genAIWithoutText, `{"content":{"parts":[`, `{"text":"a@b.co"}`, `]}}`, RewritingChecks, 776},
+		{GenAIRoot, `{"contents":[{"parts":[`, `{"text":"a@b.co"}`, `]}]}`, NoChecks, 444},
+		{GenAIRoot, `{"contents":[{"parts":[`, `{"text":"a@b.co"}`, `]}]}`, ReadingChecks, 455},
+		{GenAIRoot, `{"contents":[{"parts":[`, `{"text":"a@b.co"}`, `]}]}`, RewritingChecks, 853},
+		{GenAIRoot, `{"contents":[`, `{"role":"user","parts":[{"text":"a@b.co"}]}`, `]}`, NoChecks, 1054},
+		{GenAIRoot, `{"contents":[`, `{"role":"user","parts":[{"text":"a@b.co"}]}`, `]}`, RewritingChecks, 1940},
+		{GenAIRoot, `{"tools":[{"functionDeclarations":[`, `{"name":"a"}`, `]}]}`, ReadingChecks, 653},
+		{GenAIRoot, `{"tools":[{"functionDeclarations":[`, `{"name":"a"}`, `]}]}`, RewritingChecks, 815},
+		{GenAIRoot, `{"content":{"parts":[`, `{"text":"a@b.co"}`, `]}}`, ReadingChecks, 511},
+		{GenAIRoot, `{"content":{"parts":[`, `{"text":"a@b.co"}`, `]}}`, RewritingChecks, 776},
 	} {
 		const parts = 1000
 		body := c.before + strings.Repeat(c.part+",", parts-1) + c.part + c.after
@@ -367,12 +374,11 @@ func TestOnlyRoutesWithAKeyHaveEntryLists(t *testing.T) {
 		"/v1/search":                               "/v1/search",
 		"/v1beta/models/m:generateContent":         GenAIRoot,
 		"/v1beta/models/p/m:streamGenerateContent": GenAIRoot,
-		"/v1beta/models/m:CountTokens":             genAIWithoutText,
-		"/v1beta/models/m:embedContent":            genAIWithoutText,
+		"/v1beta/models/m:CountTokens":             GenAIRoot,
+		"/v1beta/models/m:embedContent":            GenAIRoot,
 		"/v1beta/models/m":                         "",
 		"/v1beta":                                  "",
 		"/v1beta:countTokens":                      "",
-		genAIWithoutText:                           "",
 		"/v1/models":                               "",
 		"/v1/threads":                              assistantsAPI,
 		"/v1/threads/t/runs":                       assistantsAPI,

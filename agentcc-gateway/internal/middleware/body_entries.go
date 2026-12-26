@@ -85,8 +85,15 @@ var (
 			{name: "prompt", object: always(510), str: [3]int64{510, 510, 1575}, number: always(320)},
 			stopTexts,
 		},
-		GenAIRoot:        genAILists([3]int64{260, 260, 630}),
-		genAIWithoutText: genAILists([3]int64{480, 480, 750}),
+		GenAIRoot: {
+			{name: "parts", object: [3]int64{480, 480, 810}, decoded: true},
+			{name: "contents", object: [3]int64{450, 450, 1000}, decoded: true},
+			{name: "tools", object: [3]int64{700, 700, 900}, decoded: true},
+			{name: "functionDeclarations", object: [3]int64{620, 620, 900}, decoded: true},
+			{name: "function_declarations", object: [3]int64{620, 620, 900}, decoded: true},
+			{name: "stopSequences", object: always(340), str: always(340)},
+			{name: "stop_sequences", object: always(340), str: always(340)},
+		},
 		// It counts the tokens itself, and no check reads it.
 		"/v1/count_tokens": {
 			{name: "messages", object: always(600)},
@@ -123,31 +130,15 @@ var (
 // field means the same in each body that has it.
 const assistantsAPI = "assistants"
 
-// genAIWithoutText stands for the calls of Google's API whose answer has no text:
-// countTokens and embedContent.
-const genAIWithoutText = "genai without text"
-
-func genAILists(part [3]int64) []entryList {
-	return []entryList{
-		{name: "parts", object: part, decoded: true},
-		{name: "contents", object: always(100), decoded: true},
-		{name: "tools", object: [3]int64{700, 700, 900}, decoded: true},
-		{name: "functionDeclarations", object: [3]int64{620, 620, 900}, decoded: true},
-		{name: "function_declarations", object: [3]int64{620, 620, 900}, decoded: true},
-		{name: "stopSequences", object: always(340), str: always(340)},
-		{name: "stop_sequences", object: always(340), str: always(340)},
-	}
-}
-
 // EntryLists names the lists that count in the body of a POST to path, see
 // RoomForEntries. It is "" for a route whose body is not counted.
 func EntryLists(path string) string {
 	if strings.HasPrefix(path, GenAIRoot+"/") {
-		switch action := strings.ToLower(path); {
-		case strings.HasSuffix(action, "generatecontent"):
-			return GenAIRoot
-		case strings.HasSuffix(action, "counttokens"), strings.HasSuffix(action, "embedcontent"):
-			return genAIWithoutText
+		action := strings.ToLower(path)
+		for _, name := range []string{"generatecontent", "counttokens", "embedcontent"} {
+			if strings.HasSuffix(action, name) {
+				return GenAIRoot
+			}
 		}
 		return ""
 	}
