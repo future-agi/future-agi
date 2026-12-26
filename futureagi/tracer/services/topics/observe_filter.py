@@ -27,16 +27,21 @@ page's chips.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import structlog
+from django.core.cache import cache
+from django.db import OperationalError, connection, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
 from tracer.services.clickhouse.query_builders.session_filters import TOPIC_FILTER_COL
+from tracer.services.postgres_read_policy import application_postgres_reads
 from tracer.utils.skill_files_read import reserved_value_key
 
 if TYPE_CHECKING:
@@ -59,6 +64,12 @@ TRACE_LIST_MAX_IDS = 1500
 # many as a split of one reads. Its statement checks each unit against them in
 # one read, so it does not take the Trace list's cap.
 CHART_MAX_IDS = 200_000
+# How long it is remembered whether a topic, or a slice of one, fits a chart,
+# and how long the count of a slice may take (``refuse_too_large``).
+FITS_PREFIX = "topics-chart-fits:v1"
+FITS_KEPT_S = 300
+FITS_WITHIN_MS = 2000
+STATEMENT_CANCELLED = "57014"
 # An empty topic matches nothing rather than everything.
 NIL_ID = "00000000-0000-0000-0000-000000000000"
 LENS_CHARS = 64
@@ -286,20 +297,15 @@ def _of_topic(project_id: str, topic: Topic, param: str, window):
     return _in_topic(project_id, store.resolve_topic(topic), narrowing, window)
 
 
-def chart_topic_filters(
-    request, project_id: str, param: str | None, filters
-) -> list[dict]:
+def chart_topic_filters(request, project_id: str, param: str | None) -> list[dict]:
     """The chart's filter for the topic its list is narrowed to; none where
     the list shows every row (Topics off for the caller, an unknown topic).
 
     A chart's filters are part of its snapshot's key and cross to the worker
     that computes it, both of which bound them (64 values), so the filter
     holds the topic and not its units: ``with_topic_units`` reads those where
-    the chart is computed. Raises TopicTooLarge here, before anything is read
-    or handed to the worker, for a topic with more of them than that takes in
-    the window of the chart's other ``filters``."""
-    from tracer.services.topics import store
-
+    the chart is computed, and ``refuse_too_large`` says before that whether
+    there are too many."""
     text = str(param or "").strip()
     if not text:
         return []
@@ -312,11 +318,6 @@ def chart_topic_filters(
     topic = None if project is None else _topic_named(str(project.pk), text)
     if project is None or topic is None:
         return []
-    pid = str(project.pk)
-    in_topic = _of_topic(pid, topic, text, window_from_filters(filters))
-    if in_topic.order_by()[CHART_MAX_IDS : CHART_MAX_IDS + 1].exists():
-        unit = getattr(store.config_for(pid), "unit", None) or SESSIONS
-        raise TopicTooLarge(_unit_label(pid, unit)["many"])
     return [
         {
             "column_id": TOPIC_FILTER_COL,
@@ -334,6 +335,102 @@ def holds_topic(filters) -> bool:
         isinstance(item, dict) and item.get("column_id") == TOPIC_FILTER_COL
         for item in filters or []
     )
+
+
+def refuse_too_large(project_id: str, filters) -> None:
+    """Raises TopicTooLarge where the chart's ``filters`` name a topic with
+    more units in their window than a chart reads. Asked where a chart would
+    have to be made (``read_or_schedule_exact_snapshot``), so that no job is
+    started that could only fail: one that is kept, or on its way, is
+    answered without a look at the topic's units."""
+    from tracer.services.topics import store
+
+    for item in filters or []:
+        if not isinstance(item, dict) or item.get("column_id") != TOPIC_FILTER_COL:
+            continue
+        param = item["filter_config"]["filter_value"]
+        topic = _topic_named(project_id, param)
+        if topic is not None and _too_large(project_id, topic, param, filters):
+            unit = getattr(store.config_for(project_id), "unit", None) or SESSIONS
+            raise TopicTooLarge(_unit_label(project_id, unit)["many"])
+
+
+def _fits_key(project_id: str, param: str, filters, stamp: str = "") -> str:
+    """Where it is kept whether the topic a chart's parameter names fits one:
+    as counted, under the lens's data ``stamp``; without one, that the read of
+    its units found too many (``with_topic_units``). The window is the one
+    asked for: one without an end moves with the hour here, not with every
+    ask."""
+    hour = timezone.now().replace(minute=0, second=0, microsecond=0)
+    start, end = window_from_filters(filters, now=hour)
+    raw = json.dumps([param, start.isoformat(), end.isoformat(), stamp])
+    digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
+    return f"{FITS_PREFIX}:{project_id}:{digest}"
+
+
+def _too_large(project_id: str, topic: Topic, param: str, filters) -> bool:
+    """Whether the topic, or the slice of it, has more units in the window
+    than a chart reads: counted once in FITS_KEPT_S while the lens's topics
+    stay the same. The newest read is left out of what the answer is kept
+    under: where sessions arrive all the time it moves between any two asks.
+    One too many since is found when the units are read."""
+    from tracer.services.topics import analytics
+
+    stamp = analytics.data_stamp(
+        None,
+        analytics._taxonomy_version(project_id, topic.lens),
+        analytics.topics_stamp(project_id, topic.lens),
+    )
+    counted = _fits_key(project_id, param, filters, stamp)
+    try:
+        kept = cache.get_many([_fits_key(project_id, param, filters), counted])
+    except Exception:  # noqa: BLE001 - a cache outage only costs the count
+        logger.warning("topics_chart_fits_unreadable", exc_info=True)
+        kept = {}
+    if kept:
+        return any(kept.values())
+    large = _past_a_chart(project_id, topic, param, window_from_filters(filters))
+    _keep_fits(counted, large)
+    return large
+
+
+def _keep_fits(key: str, large: bool) -> None:
+    try:
+        cache.set(key, large, FITS_KEPT_S)
+    except Exception:  # noqa: BLE001 - a cache outage only costs the count
+        logger.warning("topics_chart_fits_unwritable", exc_info=True)
+
+
+def _past_a_chart(project_id: str, topic: Topic, param: str, window) -> bool:
+    """The count itself. The topic without its slice comes first: that reads
+    no fact, and a slice holds no more than its topic. A slice's own count may
+    read the facts of the whole topic, so it has FITS_WITHIN_MS: past that the
+    chart is made, and the read of its units says it if they are too many."""
+    from tracer.services.topics import store
+
+    def past(assignments) -> bool:
+        found: bool = assignments.order_by()[CHART_MAX_IDS : CHART_MAX_IDS + 1].exists()
+        return found
+
+    whole = _in_topic(project_id, store.resolve_topic(topic), {}, window)
+    if not past(whole):
+        return False
+    narrowing = parse_topic_slice(param)
+    if not narrowing:
+        return True
+    try:
+        with application_postgres_reads(
+            connection=connection,
+            atomic=transaction.atomic,
+            statement_timeout_ms=lambda: FITS_WITHIN_MS,
+            read_only=True,
+        ):
+            return past(_narrowed(whole, narrowing))
+    except OperationalError as exc:
+        if getattr(exc.__cause__, "sqlstate", None) != STATEMENT_CANCELLED:
+            raise
+        logger.info("topics_chart_slice_not_counted", project_id=project_id)
+        return False
 
 
 def with_topic_units(project_id: str, filters: list[dict]) -> list[dict]:
@@ -360,6 +457,8 @@ def with_topic_units(project_id: str, filters: list[dict]) -> list[dict]:
             in_topic = _of_topic(project_id, topic, param, window)
             ids, more = _newest_ids(in_topic, CHART_MAX_IDS)
             if more:
+                # Said to the next ask of the chart (``refuse_too_large``).
+                _keep_fits(_fits_key(project_id, param, filters), True)
                 raise TopicTooLarge
         found.append(_ids_filter(unit, ids))
     return found

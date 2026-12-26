@@ -182,18 +182,31 @@ def test_every_session_of_a_topic_past_the_lists_cap_is_drawn(
 def test_a_topic_with_more_sessions_than_a_chart_reads_draws_none(
     store, worker, monkeypatch, refunds
 ):
-    """No chart, rather than one with days that look empty: the read fails,
-    and the page is told so."""
+    """No chart, rather than one with days that look empty: it is refused
+    before anything is read. Of one that is not known to be too large until
+    its sessions are read the read fails, the page is told so, and the next
+    ask is refused."""
     ran = _inline._enqueue_runs_the_worker(worker, monkeypatch)
     monkeypatch.setattr(observe_filter, "CHART_MAX_IDS", 99)
     param = f"want:{refunds.id}"
 
+    for metric_id in ("latency", "session_count"):
+        with pytest.raises(observe_filter.TopicTooLarge, match="more than 99"):
+            _chart(store.database, param, metric_id, hours=6)
+    assert ran == []
+
+    refuse = observe_filter.refuse_too_large
+    monkeypatch.setattr(observe_filter, "refuse_too_large", lambda *_: None)
     for metric_id, hours in (("latency", 7), ("session_count", 8)):
         chart = _chart(store.database, param, metric_id, hours=hours)
         assert chart["query_status"] != "complete", chart
         assert chart["query_refreshing"] is False, chart
         assert chart["query_refresh_failed"] is True, chart
         assert _drawn(chart) == {}
+    assert len(ran) == 2
+    monkeypatch.setattr(observe_filter, "refuse_too_large", refuse)
+    with pytest.raises(observe_filter.TopicTooLarge):
+        _chart(store.database, param, "session_count", hours=8)
     assert len(ran) == 2
 
     filters = [_window(HI), _topic_filter(param)]

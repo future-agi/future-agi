@@ -2440,9 +2440,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 return finish(self._gm.bad_request("Filter column is not valid"))
             if body.get("topic"):
                 with graph_action_postgres_budget(deadline):
-                    filters += chart_topic_filters(
-                        request, project_id, body["topic"], filters
-                    )
+                    filters += chart_topic_filters(request, project_id, body["topic"])
             graph_organization_id, graph_workspace_id = _session_graph_scope(
                 request, project
             )

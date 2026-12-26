@@ -1143,6 +1143,16 @@ def _snapshot_publishes_path_order(namespace: str, payload: Any) -> bool:
     )
 
 
+def _refuse_large_topic(project_id: str, filters: list[dict[str, Any]]) -> None:
+    """Before a chart that is read here and now: of a topic with more units
+    than a chart reads it raises ``observe_filter.TopicTooLarge``, as
+    ``read_or_schedule_exact_snapshot`` does for the charts that are kept."""
+
+    from tracer.services.topics.observe_filter import refuse_too_large
+
+    refuse_too_large(project_id, filters)
+
+
 def _read_or_refresh_exact_graph(
     *,
     namespace: str,
@@ -3243,6 +3253,7 @@ def fetch_eval_graph_ch(
             namespace="observe-eval-graph",
             fits_wall=raw_log_membership_fits_wall,
         )
+    _refuse_large_topic(project_id, filters)
     try:
         response = read_exact_eval_graph(
             analytics=bounded_analytics,
@@ -3576,6 +3587,7 @@ def fetch_annotation_graph_ch(
             namespace="observe-annotation-graph",
             fits_wall=raw_log_membership_fits_wall,
         )
+    _refuse_large_topic(project_id, filters)
     try:
         response = read_exact_annotation_graph(
             analytics=bounded_analytics,

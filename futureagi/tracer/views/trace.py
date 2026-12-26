@@ -3890,9 +3890,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 return finish(self._gm.bad_request("Filter column is not valid"))
             if body.get("topic"):
                 with graph_action_postgres_budget(deadline):
-                    filters += chart_topic_filters(
-                        request, project_id, body["topic"], filters
-                    )
+                    filters += chart_topic_filters(request, project_id, body["topic"])
             observe_type = body.get("observe_type", "trace")
             evidence_filters = filters
             if observe_type == "voice":
@@ -9675,7 +9673,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 return self._gm.bad_request("Filter column is not valid")
             filters = [
                 *filters,
-                *chart_topic_filters(request, project_id, query.get("topic"), filters),
+                *chart_topic_filters(request, project_id, query.get("topic")),
             ]
             refresh = bool(query.get("refresh", False))
             tenant_scope = {}
