@@ -20,6 +20,9 @@ type settingsState struct {
 	// (askSettings). An empty endpoint: nothing is awaited (AwaitSettings).
 	endpoint   string
 	adminToken string
+	// hold, retryWait and answer are settingsHold, settingsRetryWait and
+	// settingsAnswer. A test sets others before the first question.
+	hold, retryWait, answer time.Duration
 	// loadedFrom is when the last applied load began, and took how long it ran.
 	loadedFrom time.Time
 	took       time.Duration
@@ -52,6 +55,7 @@ func (s *Store) AwaitSettings(baseURL, adminToken string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.endpoint, st.adminToken = baseURL+orgConfigsPath, adminToken
+	st.hold, st.retryWait, st.answer = settingsHold, settingsRetryWait, settingsAnswer
 	st.unread, st.told = map[string]struct{}{}, map[string]struct{}{}
 	st.met = map[string]time.Time{}
 	st.asks, st.slots = map[string]chan struct{}{}, make(chan struct{}, settingsQuestions)
@@ -74,7 +78,7 @@ func (s *Store) SettingsReady(orgID string) bool {
 	}
 	known, isNew := s.settingsOf(orgID)
 	if isNew {
-		timer := time.NewTimer(settingsHold)
+		timer := time.NewTimer(s.settings.hold)
 		select {
 		case <-s.askSettings(orgID):
 		case <-timer.C:

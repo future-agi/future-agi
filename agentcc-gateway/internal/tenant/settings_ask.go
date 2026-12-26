@@ -9,8 +9,7 @@ import (
 	"time"
 )
 
-// Variables so tests can shorten them.
-var (
+const (
 	// settingsHold is how long a call waits for the settings of an organization
 	// that is new to a running gateway. The question takes a few hundredths of
 	// a second; the rest is for a control plane that restarts or is busy.
@@ -78,7 +77,7 @@ func (st *settingsState) wantLoad() {
 func (s *Store) fetchSettings(orgID string) {
 	st := &s.settings
 	start := time.Now()
-	timer := time.NewTimer(settingsHold)
+	timer := time.NewTimer(st.hold)
 	defer timer.Stop()
 	select {
 	case st.slots <- struct{}{}:
@@ -88,9 +87,9 @@ func (s *Store) fetchSettings(orgID string) {
 	}
 	// One organization has a page of its own: the first one after the id before it.
 	afterID, _ := idBefore(orgID)
-	for wait := settingsRetryWait; ; wait *= 2 {
+	for wait := st.retryWait; ; wait *= 2 {
 		fetchedAt := s.Generation()
-		ctx, cancel := context.WithTimeout(context.Background(), settingsAnswer)
+		ctx, cancel := context.WithTimeout(context.Background(), st.answer)
 		page, _, err := fetchOrgConfigPage(ctx, st.endpoint, st.adminToken, afterID, 1)
 		cancel()
 		if err == nil {
@@ -111,7 +110,7 @@ func (s *Store) fetchSettings(orgID string) {
 			st.mu.Unlock()
 			return
 		}
-		if time.Since(start)+wait > settingsHold {
+		if time.Since(start)+wait > st.hold {
 			slog.Debug("the settings of a new organization could not be fetched", "org_id", orgID, "error", err)
 			return
 		}

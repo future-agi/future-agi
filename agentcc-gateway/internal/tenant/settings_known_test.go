@@ -158,12 +158,6 @@ func runningGateway(t *testing.T, app *settingsApp) (*Store, *auth.KeyStore) {
 	return s, ks
 }
 
-func shorten(t *testing.T, d *time.Duration, to time.Duration) {
-	old := *d
-	*d = to
-	t.Cleanup(func() { *d = old })
-}
-
 func TestSettingsReady(t *testing.T) {
 	var none *Store
 	wantReady(t, none, "no store", map[string]bool{"org": true})
@@ -333,10 +327,9 @@ func TestTheFirstKeyListAfterTheSettings(t *testing.T) {
 }
 
 func TestACallIsHeldForANewOrganization(t *testing.T) {
-	shorten(t, &settingsHold, 400*time.Millisecond)
-	shorten(t, &settingsRetryWait, 50*time.Millisecond)
 	app := newSettingsApp(t)
 	s, _ := runningGateway(t, app)
+	s.settings.hold, s.settings.retryWait = 400*time.Millisecond, 50*time.Millisecond
 
 	// The control plane comes back within the hold.
 	app.set(func() { app.away = true })
@@ -353,7 +346,7 @@ func TestACallIsHeldForANewOrganization(t *testing.T) {
 		calls.Go(func() { wantReady(t, s, "a control plane that is away", map[string]bool{orgID(2): false}) })
 	}
 	calls.Wait()
-	if took := time.Since(start); took > 3*settingsHold {
+	if took := time.Since(start); took > 3*s.settings.hold {
 		t.Errorf("calls were held for %s", took)
 	}
 	if n := app.questions.Load() - before; n > 8 {
@@ -530,7 +523,6 @@ func TestAControlPlaneThatDoesNotAnswerForOne(t *testing.T) {
 // TestAnOddAnswerForOneOrganization: only an answer that shows a control plane
 // that cannot be asked for one organization ends the questions until the next load.
 func TestAnOddAnswerForOneOrganization(t *testing.T) {
-	shorten(t, &settingsRetryWait, 10*time.Millisecond)
 	for name, test := range map[string]struct {
 		odd  oddAnswer
 		asks bool
@@ -547,6 +539,7 @@ func TestAnOddAnswerForOneOrganization(t *testing.T) {
 			app := newSettingsApp(t)
 			app.orgs = map[string]string{orgID(1): `{}`}
 			s, _ := runningGateway(t, app)
+			s.settings.retryWait = 10 * time.Millisecond
 			app.set(func() { app.odd = []oddAnswer{test.odd} })
 			s.MeetOrg(orgID(5), time.Now())
 			wantReady(t, s, "one odd answer, then good ones", map[string]bool{orgID(5): test.asks})
@@ -561,10 +554,9 @@ func TestAnOddAnswerForOneOrganization(t *testing.T) {
 
 // TestAQuestionWithoutAnAnswerEnds: it leaves its place to others.
 func TestAQuestionWithoutAnAnswerEnds(t *testing.T) {
-	shorten(t, &settingsHold, 50*time.Millisecond)
-	shorten(t, &settingsAnswer, 100*time.Millisecond)
 	app := newSettingsApp(t)
 	s, _ := runningGateway(t, app)
+	s.settings.hold, s.settings.answer = 50*time.Millisecond, 100*time.Millisecond
 	hold := make(chan struct{})
 	defer close(hold)
 	app.set(func() { app.hold = hold })
