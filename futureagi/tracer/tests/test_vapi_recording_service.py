@@ -20,6 +20,9 @@ from tracer.utils.vapi_recording import (
     _URL_TYPE_TO_ARTIFACT,
 )
 
+# 1767261600000 ms since epoch.
+_CALL_LOG_ISO = "2026-01-01T10:00:00+00:00"
+
 
 class TestBuildArtifactUrl:
     def test_builds_expected_url(self):
@@ -343,6 +346,13 @@ class TestParseCallLogContent:
         content = self._gzip(["", json.dumps({"severity": "info"}), ""])
         entries = VapiRecordingService.parse_call_log_content(content)
         assert len(entries) == 1
+
+    def test_pino_time_ms_gives_call_time(self):
+        content = self._gzip(
+            [json.dumps({"level": 30, "time": 1767261600000, "body": "x"})]
+        )
+        entries = VapiRecordingService.parse_call_log_content(content)
+        assert [e["logged_at"] for e in entries] == [_CALL_LOG_ISO]
 
 
 class TestFetchCallLogsContentTiers:
@@ -760,15 +770,24 @@ class TestNormaliseCallLogEntry:
         out = VapiRecordingService._normalise_call_log_entry({"raw_line": "not-json"})
         assert isinstance(out, dict)
 
-    def test_parses_time_ms_and_timestamp_ns_separately(self):
-        ms_entry = VapiRecordingService._normalise_call_log_entry(
-            {"time": 1767261600000, "level": 30, "body": "ms"}
-        )
-        ns_entry = VapiRecordingService._normalise_call_log_entry(
-            {"timestamp": 1767261600000000000, "level": 30, "body": "ns"}
-        )
-        assert ms_entry["logged_at"] == "2026-01-01T10:00:00+00:00"
-        assert ns_entry["logged_at"] == "2026-01-01T10:00:00+00:00"
+    @pytest.mark.parametrize(
+        "payload, expected",
+        [
+            # Vapi pino lines: `time` is epoch milliseconds.
+            ({"time": 1767261600000, "level": 30, "body": "x"}, _CALL_LOG_ISO),
+            ({"timestamp": 1767261600000000000}, _CALL_LOG_ISO),
+            # `timestamp` is one day later: `time` must win.
+            ({"time": 1767261600000, "timestamp": 1767348000000000000}, _CALL_LOG_ISO),
+            ({"ts": "2026-01-01T10:00:00Z"}, _CALL_LOG_ISO),
+            ({"ts": "2026-01-01T10:00:00"}, _CALL_LOG_ISO),
+            ({"time": True, "ts": "2026-01-01T10:00:00Z"}, _CALL_LOG_ISO),
+            ({"body": "x"}, None),
+            ({"ts": "not-a-date"}, None),
+        ],
+    )
+    def test_logged_at_from_vapi_time_fields(self, payload, expected):
+        out = VapiRecordingService._normalise_call_log_entry(payload)
+        assert out["logged_at"] == expected
 
 
 class TestApiKeyFromAgentDefinition:
