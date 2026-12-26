@@ -929,6 +929,19 @@ describe("InsightsView", () => {
     });
   });
 
+  // The run as one of a report that asks for no attributes.
+  const askForNoAttributes = () => {
+    const base = mocks.readQuery.getMockImplementation();
+    mocks.readQuery.mockImplementation((url, options) => {
+      if (url !== `/tracer/insights/runs/${RUN_ID}/`) return base(url, options);
+      const { result } = enrichedRunFixture;
+      return ok({
+        ...result,
+        settings: { ...result.settings, attributes: [] },
+      });
+    });
+  };
+
   // On 1,024 px, beside the app's menu, the words had 56 px.
   it.each([
     [1024, false, false],
@@ -942,18 +955,7 @@ describe("InsightsView", () => {
     async (width, attributes, wide) => {
       setViewport(width);
       mocks.enriched = true;
-      if (!attributes) {
-        const base = mocks.readQuery.getMockImplementation();
-        mocks.readQuery.mockImplementation((url, options) => {
-          if (url !== `/tracer/insights/runs/${RUN_ID}/`)
-            return base(url, options);
-          const { result } = enrichedRunFixture;
-          return ok({
-            ...result,
-            settings: { ...result.settings, attributes: [] },
-          });
-        });
-      }
+      if (!attributes) askForNoAttributes();
       renderAt(`?report=${CONFIG_ID}&category=3ffe0720fc9b`, { hub: true });
       await screen.findByText(/Coastline Rain Shell's material/);
       const heads = within(screen.getByRole("table"))
@@ -965,6 +967,30 @@ describe("InsightsView", () => {
       expect(
         Boolean(screen.queryByRole("button", { name: "All categories" })),
       ).toBe(!wide);
+    },
+  );
+
+  // On 1,200 px, beside the tree, the first message of a session had 50 px.
+  it.each([
+    [1200, "First message|"],
+    [1399, "First message|"],
+    [1400, "Time|User|First message|Turns|Latency|Cost|Errors|"],
+  ])(
+    "on %i px lists a category's sessions beside its tree with the columns %s",
+    async (width, heads) => {
+      setViewport(width);
+      mocks.enriched = true;
+      askForNoAttributes();
+      renderAt(`?report=${CONFIG_ID}&category=3ffe0720fc9b`, { hub: true });
+      await screen.findByText(/Coastline Rain Shell's material/);
+      fireEvent.click(screen.getByRole("button", { name: "Sessions" }));
+      expect(screen.getByRole("tree")).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("table"))
+          .getAllByRole("columnheader")
+          .map((header) => header.textContent)
+          .join("|"),
+      ).toBe(heads);
     },
   );
 

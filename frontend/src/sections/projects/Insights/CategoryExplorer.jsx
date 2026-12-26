@@ -74,9 +74,10 @@ import {
 
 const TREE_WIDTH = 280;
 // How wide a screen has room for a statement's words beside the app's menu, the
-// tree and the other columns of its row; with a column of attributes, too.
+// tree and the other columns of its row; and for a row with more columns: one
+// of attributes, or the time, user and numbers of each session.
 const TWO_COLUMNS_FROM = 1200;
-const WITH_ATTRIBUTES_FROM = 1400;
+const MORE_COLUMNS_FROM = 1400;
 
 // ─── Tree ───────────────────────────────────────────────────────────────────
 
@@ -1117,8 +1118,9 @@ export default function CategoryExplorer({
   const [view, setView] = useState("summaries");
   const [offset, setOffset] = useState(0);
   const oneColumn = useOneColumn(
-    run.settings?.attributes?.length ? WITH_ATTRIBUTES_FROM : TWO_COLUMNS_FROM,
+    run.settings?.attributes?.length ? MORE_COLUMNS_FROM : TWO_COLUMNS_FROM,
   );
+  const itemsInWords = useOneColumn(MORE_COLUMNS_FROM);
   const [treeOpen, setTreeOpen] = useState(false);
   const unit = run.unit;
   const plural = (UNITS[unit] || UNITS.traces).plural;
@@ -1578,7 +1580,7 @@ export default function CategoryExplorer({
                   units={rows}
                   unit={unit}
                   onOpen={openItem}
-                  oneColumn={oneColumn}
+                  oneColumn={itemsInWords}
                 />
               )}
               <Pager
