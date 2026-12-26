@@ -844,6 +844,9 @@ describe("Build tests", () => {
       ).toBeVisible();
       expect(within(panel).getByText("10 columns")).toBeVisible();
       click(panel, "Build dataset");
+      expect(
+        within(panel).getByRole("button", { name: "Building…" }),
+      ).toBeDisabled();
       await waitFor(() => expect(h.createDataset).toHaveBeenCalledTimes(1));
       expect(h.createDataset.mock.calls[0][0]).toMatchObject({
         projectId: "p1",

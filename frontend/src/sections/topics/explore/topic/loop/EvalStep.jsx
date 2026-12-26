@@ -412,7 +412,15 @@ export default function EvalStep({
           }
           error={error}
           busy={busy}
-          confirmLabel={changing ? "Change eval" : "Create eval"}
+          confirmLabel={
+            changing
+              ? busy
+                ? "Changing…"
+                : "Change eval"
+              : busy
+                ? "Creating…"
+                : "Create eval"
+          }
           confirmTip={
             changing
               ? "The new one takes the place of the one there is, whose answers stay in Ask."

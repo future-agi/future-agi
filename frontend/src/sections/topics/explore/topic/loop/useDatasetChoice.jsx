@@ -208,7 +208,7 @@ export function useDatasetChoice({
     ),
     error,
     busy,
-    confirmLabel: "Build dataset",
+    confirmLabel: busy ? "Building…" : "Build dataset",
     confirmTip: `It appears in Datasets as “${name}”, ready for experiments.`,
     confirmDisabled: !count,
     onConfirm: confirm,
