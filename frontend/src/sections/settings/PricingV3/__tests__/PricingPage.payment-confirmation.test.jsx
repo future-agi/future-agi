@@ -27,6 +27,7 @@ vi.mock("src/utils/axios", () => ({
         plansAndAddons: "/usage/v2/plans-and-addons/",
         upgradeToPayg: "/usage/v2/upgrade-to-payg/",
         addAddon: "/usage/v2/add-addon/",
+        invoices: "/usage/v2/invoices/",
       },
     },
   },
@@ -222,6 +223,17 @@ describe("a payment the bank wants confirmed", () => {
       await isGoneForGood("developer");
     });
 
+    it("goes when an add-on was added instead", async () => {
+      await leaveBusinessAtTheBank();
+      answerAdd({ data: { result: { action: "updated", plan: "team" } } });
+      await renderPlans("team");
+      expect(bankNotice()).toBeInTheDocument();
+
+      await addSecurityPack();
+
+      await isGoneForGood("team");
+    });
+
     it("goes when the plan was left", async () => {
       await leaveBusinessAtTheBank();
       await renderPlans("team");
@@ -240,6 +252,41 @@ describe("a payment the bank wants confirmed", () => {
       fireEvent.click(confirm);
 
       await isGoneForGood("team");
+    });
+
+    // Nothing in the plans tells: the change was refused, or made elsewhere.
+    it("goes when no invoice is open any more", async () => {
+      await leaveBusinessAtTheBank();
+      const invoices = (status) => ({
+        data: {
+          result: {
+            invoices: [{ id: "in_1", status, hosted_invoice_url: INVOICE_URL }],
+          },
+        },
+      });
+      const later = Date.now() + 5 * 60_000;
+      vi.spyOn(Date, "now").mockImplementation(() => later);
+      const openWith = async (status) => {
+        mockGet.mockImplementation((url) =>
+          Promise.resolve(
+            url === "/usage/v2/invoices/"
+              ? invoices(status)
+              : plansReply("team"),
+          ),
+        );
+        render(<PricingPage />);
+        await screen.findByText("Choose your tier");
+        await waitFor(() =>
+          expect(mockGet).toHaveBeenCalledWith("/usage/v2/invoices/"),
+        );
+      };
+
+      await openWith("open");
+      expect(bankNotice()).toBeInTheDocument();
+      cleanup();
+      await openWith("void");
+      await isGoneForGood("team");
+      Date.now.mockRestore();
     });
 
     it("goes when a colleague has changed the plan", async () => {

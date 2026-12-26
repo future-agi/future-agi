@@ -3324,15 +3324,16 @@ export default function PricingPage() {
 
       <ConfirmDowngrade
         open={downgradeOpen}
-        onClose={() => {
-          setDowngradeOpen(false);
+        onClose={() => setDowngradeOpen(false)}
+        // Not before: the title and the text would change while it closes.
+        onExited={() =>
           setPreviewState({
             loading: false,
             data: null,
             error: null,
             unavailable: false,
-          });
-        }}
+          })
+        }
         onConfirm={handleDowngradeConfirm}
         isLoading={removeMutation.isPending || downgradeMutation.isPending}
         preview={previewState.data}
