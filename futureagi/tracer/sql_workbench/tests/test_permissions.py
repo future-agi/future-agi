@@ -2107,3 +2107,55 @@ def test_rename_patch_keeps_omitted_settings_and_shared_widget_runnable(
     assert after.status_code == 202, after.data
     job = SQLExecution.objects.get(id=after.data["id"])
     assert job.end - job.start == timedelta(hours=168)
+
+
+def _add_org_member(org_id, workspace_id, label: str) -> Actor:
+    user = User(
+        id=uuid4(),
+        email=f"{label}-{uuid4()}@example.test",
+        name=label,
+        organization_id=org_id,
+    )
+    User.objects.bulk_create([user])
+    om = OrganizationMembership(id=uuid4(), user=user, organization_id=org_id, level=3)
+    OrganizationMembership.no_workspace_objects.bulk_create([om])
+    wm = WorkspaceMembership(
+        id=uuid4(),
+        user=user,
+        workspace_id=workspace_id,
+        level=3,
+        organization_membership=om,
+    )
+    WorkspaceMembership.no_workspace_objects.bulk_create([wm])
+    return Actor(user.id, org_id, workspace_id)
+
+
+def test_slot_admission_messages_and_configurable_org_cap(
+    tenants, settings, django_capture_on_commit_callbacks
+):
+    (actor, project, _), _ = tenants
+    peer = _add_org_member(actor.organization_id, actor.workspace_id, "sql-peer")
+    third = _add_org_member(actor.organization_id, actor.workspace_id, "sql-third")
+
+    create_job(actor, project, state="running")
+    with (
+        patch("tracer.sql_workbench.service.connection_config"),
+        patch("tracer.sql_workbench.tasks.execute_sql.apply_async"),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        with pytest.raises(
+            service.AdmissionFull, match="You already have a query running"
+        ) as own_exc:
+            _submit(actor, project)
+        assert own_exc.value.code == "sql_slot_busy"
+
+        create_job(peer, project, state="running")
+        with pytest.raises(
+            service.AdmissionFull,
+            match="Your organization is already running its maximum number of queries",
+        ) as org_exc:
+            _submit(third, project)
+        assert org_exc.value.code == "sql_slot_busy"
+
+        settings.SQL_WORKBENCH_MAX_ORG_ACTIVE_QUERIES = 3
+        _submit(third, project)
