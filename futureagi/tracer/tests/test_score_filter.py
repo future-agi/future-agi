@@ -312,9 +312,9 @@ def test_the_trace_and_span_lists_start_from_the_scores():
     )
 
 
-def session_seed(value, **changes):
-    """The statement that finds the sessions the Sessions list looks at."""
-    start, end = START - timedelta(days=1), START + timedelta(days=1)
+def session_list(value, days=1, **changes):
+    """The Sessions list's builder, over ``days`` before and after START."""
+    start, end = START - timedelta(days=days), START + timedelta(days=days)
     window = {
         "column_id": "created_at",
         "filter_config": {
@@ -323,7 +323,7 @@ def session_seed(value, **changes):
             "filter_value": [start.isoformat(), end.isoformat()],
         },
     }
-    builder = SessionListQueryBuilderV2(
+    return SessionListQueryBuilderV2(
         **{
             "project_id": PROJECT,
             "filters": [window, score_leaf(value)],
@@ -331,7 +331,15 @@ def session_seed(value, **changes):
             **changes,
         }
     )
-    return builder.build_filter_seed_page(slice_start=start, slice_end=end, limit=50)
+
+
+def session_seed(value, **changes):
+    """The statement that finds the sessions the Sessions list looks at."""
+    return session_list(value, **changes).build_filter_seed_page(
+        slice_start=START - timedelta(days=1),
+        slice_end=START + timedelta(days=1),
+        limit=50,
+    )
 
 
 def test_the_session_list_looks_only_at_the_scored_sessions(scored_engine):  # noqa: F811
@@ -382,6 +390,23 @@ def test_the_session_list_looks_only_at_the_scored_sessions(scored_engine):  # n
     assert {row["session_id"] for row in found} == {
         ids[name] for name in ("one", "old", "new", "sibling")
     }
+
+
+def test_sessions_named_by_their_scores_are_found_in_one_slice():
+    """A handful of sessions over months are looked for once; every other list
+    still begins with its last day."""
+    scored = {"answer": ONE_STAR, "source_type": "trace_session"}
+    month = session_list(scored, days=15)
+    assert month.recommended_filter_initial_slice_width() == timedelta(days=30)
+    for value, changes in (
+        ({"answer": ONE_STAR}, {}),
+        ({**scored, "annotator_id": "asha"}, {}),
+        (scored, {"project_id": None, "project_ids": [PROJECT]}),
+    ):
+        width = session_list(
+            value, days=15, **changes
+        ).recommended_filter_initial_slice_width()
+        assert width in (None, timedelta(days=1))
 
 
 def test_other_session_reads_keep_their_seed():

@@ -1000,6 +1000,12 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         return str(row.get("session_id") or "")
 
     def recommended_filter_initial_slice_width(self) -> timedelta | None:
+        # Scores that name the sessions leave the seed a handful to find, by the
+        # index on the session id: one slice finds them all, where the usual
+        # narrow ones classify a few of them each. A slice over its read budget
+        # is halved, as any other (should_retry_filter_wide_read_budget).
+        if self._scores_name_the_sessions():
+            return self.recommended_filter_max_slice_width()
         if self.prefers_bounded_filter_page():
             start, end = self.parse_time_range(self.filters)
             width = min(end - start, timedelta(days=1))
@@ -1382,6 +1388,15 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                   GROUP BY new_id
               )""")
         return "".join(fragments), params
+
+    def _scores_name_the_sessions(self) -> bool:
+        """Whether the seed is gated by the sessions a ``score`` filter names."""
+
+        try:
+            _, residual = self._bounded_span_filter_parts()
+        except (TypeError, ValueError):
+            return False
+        return bool(self._scored_session_gate(residual)[0])
 
     def recommended_filter_query_timeout_ms(self) -> int | None:
         """Use the request's remaining wall time for public session filters.
