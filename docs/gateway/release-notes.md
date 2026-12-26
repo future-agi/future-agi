@@ -529,6 +529,23 @@ Proof: `TestSavedRulesActAsTheAppSays`,
 correct what the answer names. For older checks, open Guardrails > Rules and
 Guardrails > Policies.
 
+### A guardrail policy of a key sees the model in Google's format too
+
+- On `generateContent` and `streamGenerateContent`, when a provider in Google's format gets
+  the request as it was written, a key's policy reads the model under which it is sent. A
+  rule that allows a model lets its calls through there, and one that denies a model refuses
+  them, as on the other APIs. The organization's own checks see the model on `embedContent`
+  as well.
+- The gateway's own log has one line for each key when its policy first refuses such a call
+  for its model.
+
+Proof: `TestAPolicyReadsTheModelOnEveryRoute`,
+`TestTheFirstRefusalOfAModelInGooglesFormatIsLogged`.
+
+**Who notices:** organizations with a policy on a key, or a check of their own, that has a
+rule on the model, while an application calls the gateway in Google's format. **What to do:**
+take the model out of the rule if calls that it denies may go on there.
+
 ### Daily caps cannot be turned on by API either
 
 - `budgets.admission_caps_enabled: true` is refused with HTTP `400` by every call that
