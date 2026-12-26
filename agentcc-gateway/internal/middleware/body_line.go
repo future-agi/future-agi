@@ -29,11 +29,14 @@ const (
 // The next turn goes to the tenant whose bodies and answers cost least so far, by
 // their size or by the time they took, so one with many, large or slow ones does not
 // keep the others waiting. A tenant that comes back after a pause starts at the least
-// cost of those that are there: a pause saves no turns. Of one tenant the oldest goes
-// first, but a part of its turns goes to the cheapest, and to a body that has waited for
-// half of its time: so a small one does not wait for all the large ones before it. When maxWaiting bodies wait,
-// a new one takes the place of the newest body of the tenant that has the most there,
-// if its own has at least two fewer.
+// cost of those that are there: a pause saves no turns.
+//
+// Of one tenant the oldest goes first, but a part of its turns goes to a body that has
+// waited for half of its time, and then to the cheapest: so a small one does not wait
+// for all the large ones before it.
+//
+// When maxWaiting bodies wait, a new one takes the place of the newest body of the
+// tenant that has the most there, if its own has at least two fewer.
 type BodyLine struct {
 	// Wait is how long a body waits for its turn before it is refused.
 	Wait time.Duration
