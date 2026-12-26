@@ -160333,36 +160333,6 @@ export const TracerCustomEvalConfigDeleteParams = zod.object({
 
 export const tracerDashboardListResponseNameMax = 255;
 
-export const tracerDashboardListResponseCreatedByEmailMax = 254;
-
-export const tracerDashboardListResponseCreatedByNameMax = 255;
-
-export const tracerDashboardListResponseCreatedByOrganizationNameMax = 255;
-
-export const tracerDashboardListResponseCreatedByOrganizationDisplayNameMax = 255;
-
-export const tracerDashboardListResponseCreatedByOrganizationRegionMax = 16;
-
-export const tracerDashboardListResponseCreatedByOrganizationRequire2faGracePeriodDaysMin = 0;
-export const tracerDashboardListResponseCreatedByOrganizationRequire2faGracePeriodDaysMax = 32767;
-
-export const tracerDashboardListResponseCreatedByRoleMax = 255;
-
-export const tracerDashboardListResponseUpdatedByEmailMax = 254;
-
-export const tracerDashboardListResponseUpdatedByNameMax = 255;
-
-export const tracerDashboardListResponseUpdatedByOrganizationNameMax = 255;
-
-export const tracerDashboardListResponseUpdatedByOrganizationDisplayNameMax = 255;
-
-export const tracerDashboardListResponseUpdatedByOrganizationRegionMax = 16;
-
-export const tracerDashboardListResponseUpdatedByOrganizationRequire2faGracePeriodDaysMin = 0;
-export const tracerDashboardListResponseUpdatedByOrganizationRequire2faGracePeriodDaysMax = 32767;
-
-export const tracerDashboardListResponseUpdatedByRoleMax = 255;
-
 export const TracerDashboardListResponseItem = zod.object({
   id: zod.guid().optional(),
   name: zod.string().min(1).max(tracerDashboardListResponseNameMax),
@@ -160371,147 +160341,15 @@ export const TracerDashboardListResponseItem = zod.object({
   created_by: zod
     .object({
       id: zod.guid().optional(),
-      email: zod
-        .email()
-        .min(1)
-        .max(tracerDashboardListResponseCreatedByEmailMax),
-      name: zod
-        .string()
-        .min(1)
-        .max(tracerDashboardListResponseCreatedByNameMax),
-      organization_role: zod
-        .enum([
-          "Owner",
-          "Admin",
-          "Member",
-          "Operator",
-          "Viewer",
-          "workspace_admin",
-          "workspace_member",
-          "workspace_operator",
-          "workspace_viewer",
-        ])
-        .optional(),
-      organization: zod
-        .object({
-          id: zod.guid().optional(),
-          created_at: zod.iso.datetime({ offset: true }).optional(),
-          name: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardListResponseCreatedByOrganizationNameMax),
-          display_name: zod
-            .string()
-            .max(tracerDashboardListResponseCreatedByOrganizationDisplayNameMax)
-            .optional(),
-          is_new: zod.boolean().optional(),
-          ws_enabled: zod.boolean().optional(),
-          region: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardListResponseCreatedByOrganizationRegionMax)
-            .optional(),
-          require_2fa: zod.boolean().optional(),
-          require_2fa_grace_period_days: zod
-            .number()
-            .min(
-              tracerDashboardListResponseCreatedByOrganizationRequire2faGracePeriodDaysMin,
-            )
-            .max(
-              tracerDashboardListResponseCreatedByOrganizationRequire2faGracePeriodDaysMax,
-            )
-            .optional(),
-          require_2fa_enforced_at: zod.iso
-            .datetime({ offset: true })
-            .optional(),
-        })
-        .optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      status: zod.string().optional(),
-      role: zod
-        .string()
-        .max(tracerDashboardListResponseCreatedByRoleMax)
-        .optional()
-        .describe(
-          "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
-        ),
-      goals: zod
-        .looseObject({})
-        .optional()
-        .describe("List of user's goals for using the platform"),
+      name: zod.string().min(1).optional(),
+      email: zod.email().min(1).optional(),
     })
     .optional(),
   updated_by: zod
     .object({
       id: zod.guid().optional(),
-      email: zod
-        .email()
-        .min(1)
-        .max(tracerDashboardListResponseUpdatedByEmailMax),
-      name: zod
-        .string()
-        .min(1)
-        .max(tracerDashboardListResponseUpdatedByNameMax),
-      organization_role: zod
-        .enum([
-          "Owner",
-          "Admin",
-          "Member",
-          "Operator",
-          "Viewer",
-          "workspace_admin",
-          "workspace_member",
-          "workspace_operator",
-          "workspace_viewer",
-        ])
-        .optional(),
-      organization: zod
-        .object({
-          id: zod.guid().optional(),
-          created_at: zod.iso.datetime({ offset: true }).optional(),
-          name: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardListResponseUpdatedByOrganizationNameMax),
-          display_name: zod
-            .string()
-            .max(tracerDashboardListResponseUpdatedByOrganizationDisplayNameMax)
-            .optional(),
-          is_new: zod.boolean().optional(),
-          ws_enabled: zod.boolean().optional(),
-          region: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardListResponseUpdatedByOrganizationRegionMax)
-            .optional(),
-          require_2fa: zod.boolean().optional(),
-          require_2fa_grace_period_days: zod
-            .number()
-            .min(
-              tracerDashboardListResponseUpdatedByOrganizationRequire2faGracePeriodDaysMin,
-            )
-            .max(
-              tracerDashboardListResponseUpdatedByOrganizationRequire2faGracePeriodDaysMax,
-            )
-            .optional(),
-          require_2fa_enforced_at: zod.iso
-            .datetime({ offset: true })
-            .optional(),
-        })
-        .optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      status: zod.string().optional(),
-      role: zod
-        .string()
-        .max(tracerDashboardListResponseUpdatedByRoleMax)
-        .optional()
-        .describe(
-          "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
-        ),
-      goals: zod
-        .looseObject({})
-        .optional()
-        .describe("List of user's goals for using the platform"),
+      name: zod.string().min(1).optional(),
+      email: zod.email().min(1).optional(),
     })
     .optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
@@ -162024,36 +161862,6 @@ export const TracerDashboardQueryResponse = zod.object({
  */
 export const tracerDashboardSimulationAgentsResponseNameMax = 255;
 
-export const tracerDashboardSimulationAgentsResponseCreatedByEmailMax = 254;
-
-export const tracerDashboardSimulationAgentsResponseCreatedByNameMax = 255;
-
-export const tracerDashboardSimulationAgentsResponseCreatedByOrganizationNameMax = 255;
-
-export const tracerDashboardSimulationAgentsResponseCreatedByOrganizationDisplayNameMax = 255;
-
-export const tracerDashboardSimulationAgentsResponseCreatedByOrganizationRegionMax = 16;
-
-export const tracerDashboardSimulationAgentsResponseCreatedByOrganizationRequire2faGracePeriodDaysMin = 0;
-export const tracerDashboardSimulationAgentsResponseCreatedByOrganizationRequire2faGracePeriodDaysMax = 32767;
-
-export const tracerDashboardSimulationAgentsResponseCreatedByRoleMax = 255;
-
-export const tracerDashboardSimulationAgentsResponseUpdatedByEmailMax = 254;
-
-export const tracerDashboardSimulationAgentsResponseUpdatedByNameMax = 255;
-
-export const tracerDashboardSimulationAgentsResponseUpdatedByOrganizationNameMax = 255;
-
-export const tracerDashboardSimulationAgentsResponseUpdatedByOrganizationDisplayNameMax = 255;
-
-export const tracerDashboardSimulationAgentsResponseUpdatedByOrganizationRegionMax = 16;
-
-export const tracerDashboardSimulationAgentsResponseUpdatedByOrganizationRequire2faGracePeriodDaysMin = 0;
-export const tracerDashboardSimulationAgentsResponseUpdatedByOrganizationRequire2faGracePeriodDaysMax = 32767;
-
-export const tracerDashboardSimulationAgentsResponseUpdatedByRoleMax = 255;
-
 export const TracerDashboardSimulationAgentsResponseItem = zod.object({
   id: zod.guid().optional(),
   name: zod.string().min(1).max(tracerDashboardSimulationAgentsResponseNameMax),
@@ -162062,159 +161870,15 @@ export const TracerDashboardSimulationAgentsResponseItem = zod.object({
   created_by: zod
     .object({
       id: zod.guid().optional(),
-      email: zod
-        .email()
-        .min(1)
-        .max(tracerDashboardSimulationAgentsResponseCreatedByEmailMax),
-      name: zod
-        .string()
-        .min(1)
-        .max(tracerDashboardSimulationAgentsResponseCreatedByNameMax),
-      organization_role: zod
-        .enum([
-          "Owner",
-          "Admin",
-          "Member",
-          "Operator",
-          "Viewer",
-          "workspace_admin",
-          "workspace_member",
-          "workspace_operator",
-          "workspace_viewer",
-        ])
-        .optional(),
-      organization: zod
-        .object({
-          id: zod.guid().optional(),
-          created_at: zod.iso.datetime({ offset: true }).optional(),
-          name: zod
-            .string()
-            .min(1)
-            .max(
-              tracerDashboardSimulationAgentsResponseCreatedByOrganizationNameMax,
-            ),
-          display_name: zod
-            .string()
-            .max(
-              tracerDashboardSimulationAgentsResponseCreatedByOrganizationDisplayNameMax,
-            )
-            .optional(),
-          is_new: zod.boolean().optional(),
-          ws_enabled: zod.boolean().optional(),
-          region: zod
-            .string()
-            .min(1)
-            .max(
-              tracerDashboardSimulationAgentsResponseCreatedByOrganizationRegionMax,
-            )
-            .optional(),
-          require_2fa: zod.boolean().optional(),
-          require_2fa_grace_period_days: zod
-            .number()
-            .min(
-              tracerDashboardSimulationAgentsResponseCreatedByOrganizationRequire2faGracePeriodDaysMin,
-            )
-            .max(
-              tracerDashboardSimulationAgentsResponseCreatedByOrganizationRequire2faGracePeriodDaysMax,
-            )
-            .optional(),
-          require_2fa_enforced_at: zod.iso
-            .datetime({ offset: true })
-            .optional(),
-        })
-        .optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      status: zod.string().optional(),
-      role: zod
-        .string()
-        .max(tracerDashboardSimulationAgentsResponseCreatedByRoleMax)
-        .optional()
-        .describe(
-          "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
-        ),
-      goals: zod
-        .looseObject({})
-        .optional()
-        .describe("List of user's goals for using the platform"),
+      name: zod.string().min(1).optional(),
+      email: zod.email().min(1).optional(),
     })
     .optional(),
   updated_by: zod
     .object({
       id: zod.guid().optional(),
-      email: zod
-        .email()
-        .min(1)
-        .max(tracerDashboardSimulationAgentsResponseUpdatedByEmailMax),
-      name: zod
-        .string()
-        .min(1)
-        .max(tracerDashboardSimulationAgentsResponseUpdatedByNameMax),
-      organization_role: zod
-        .enum([
-          "Owner",
-          "Admin",
-          "Member",
-          "Operator",
-          "Viewer",
-          "workspace_admin",
-          "workspace_member",
-          "workspace_operator",
-          "workspace_viewer",
-        ])
-        .optional(),
-      organization: zod
-        .object({
-          id: zod.guid().optional(),
-          created_at: zod.iso.datetime({ offset: true }).optional(),
-          name: zod
-            .string()
-            .min(1)
-            .max(
-              tracerDashboardSimulationAgentsResponseUpdatedByOrganizationNameMax,
-            ),
-          display_name: zod
-            .string()
-            .max(
-              tracerDashboardSimulationAgentsResponseUpdatedByOrganizationDisplayNameMax,
-            )
-            .optional(),
-          is_new: zod.boolean().optional(),
-          ws_enabled: zod.boolean().optional(),
-          region: zod
-            .string()
-            .min(1)
-            .max(
-              tracerDashboardSimulationAgentsResponseUpdatedByOrganizationRegionMax,
-            )
-            .optional(),
-          require_2fa: zod.boolean().optional(),
-          require_2fa_grace_period_days: zod
-            .number()
-            .min(
-              tracerDashboardSimulationAgentsResponseUpdatedByOrganizationRequire2faGracePeriodDaysMin,
-            )
-            .max(
-              tracerDashboardSimulationAgentsResponseUpdatedByOrganizationRequire2faGracePeriodDaysMax,
-            )
-            .optional(),
-          require_2fa_enforced_at: zod.iso
-            .datetime({ offset: true })
-            .optional(),
-        })
-        .optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      status: zod.string().optional(),
-      role: zod
-        .string()
-        .max(tracerDashboardSimulationAgentsResponseUpdatedByRoleMax)
-        .optional()
-        .describe(
-          "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
-        ),
-      goals: zod
-        .looseObject({})
-        .optional()
-        .describe("List of user's goals for using the platform"),
+      name: zod.string().min(1).optional(),
+      email: zod.email().min(1).optional(),
     })
     .optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
@@ -164090,36 +163754,6 @@ export const TracerDashboardReadParams = zod.object({
 
 export const tracerDashboardReadResponseNameMax = 255;
 
-export const tracerDashboardReadResponseCreatedByEmailMax = 254;
-
-export const tracerDashboardReadResponseCreatedByNameMax = 255;
-
-export const tracerDashboardReadResponseCreatedByOrganizationNameMax = 255;
-
-export const tracerDashboardReadResponseCreatedByOrganizationDisplayNameMax = 255;
-
-export const tracerDashboardReadResponseCreatedByOrganizationRegionMax = 16;
-
-export const tracerDashboardReadResponseCreatedByOrganizationRequire2faGracePeriodDaysMin = 0;
-export const tracerDashboardReadResponseCreatedByOrganizationRequire2faGracePeriodDaysMax = 32767;
-
-export const tracerDashboardReadResponseCreatedByRoleMax = 255;
-
-export const tracerDashboardReadResponseUpdatedByEmailMax = 254;
-
-export const tracerDashboardReadResponseUpdatedByNameMax = 255;
-
-export const tracerDashboardReadResponseUpdatedByOrganizationNameMax = 255;
-
-export const tracerDashboardReadResponseUpdatedByOrganizationDisplayNameMax = 255;
-
-export const tracerDashboardReadResponseUpdatedByOrganizationRegionMax = 16;
-
-export const tracerDashboardReadResponseUpdatedByOrganizationRequire2faGracePeriodDaysMin = 0;
-export const tracerDashboardReadResponseUpdatedByOrganizationRequire2faGracePeriodDaysMax = 32767;
-
-export const tracerDashboardReadResponseUpdatedByRoleMax = 255;
-
 export const TracerDashboardReadResponse = zod.object({
   id: zod.guid().optional(),
   name: zod.string().min(1).max(tracerDashboardReadResponseNameMax),
@@ -164128,147 +163762,15 @@ export const TracerDashboardReadResponse = zod.object({
   created_by: zod
     .object({
       id: zod.guid().optional(),
-      email: zod
-        .email()
-        .min(1)
-        .max(tracerDashboardReadResponseCreatedByEmailMax),
-      name: zod
-        .string()
-        .min(1)
-        .max(tracerDashboardReadResponseCreatedByNameMax),
-      organization_role: zod
-        .enum([
-          "Owner",
-          "Admin",
-          "Member",
-          "Operator",
-          "Viewer",
-          "workspace_admin",
-          "workspace_member",
-          "workspace_operator",
-          "workspace_viewer",
-        ])
-        .optional(),
-      organization: zod
-        .object({
-          id: zod.guid().optional(),
-          created_at: zod.iso.datetime({ offset: true }).optional(),
-          name: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardReadResponseCreatedByOrganizationNameMax),
-          display_name: zod
-            .string()
-            .max(tracerDashboardReadResponseCreatedByOrganizationDisplayNameMax)
-            .optional(),
-          is_new: zod.boolean().optional(),
-          ws_enabled: zod.boolean().optional(),
-          region: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardReadResponseCreatedByOrganizationRegionMax)
-            .optional(),
-          require_2fa: zod.boolean().optional(),
-          require_2fa_grace_period_days: zod
-            .number()
-            .min(
-              tracerDashboardReadResponseCreatedByOrganizationRequire2faGracePeriodDaysMin,
-            )
-            .max(
-              tracerDashboardReadResponseCreatedByOrganizationRequire2faGracePeriodDaysMax,
-            )
-            .optional(),
-          require_2fa_enforced_at: zod.iso
-            .datetime({ offset: true })
-            .optional(),
-        })
-        .optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      status: zod.string().optional(),
-      role: zod
-        .string()
-        .max(tracerDashboardReadResponseCreatedByRoleMax)
-        .optional()
-        .describe(
-          "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
-        ),
-      goals: zod
-        .looseObject({})
-        .optional()
-        .describe("List of user's goals for using the platform"),
+      name: zod.string().min(1).optional(),
+      email: zod.email().min(1).optional(),
     })
     .optional(),
   updated_by: zod
     .object({
       id: zod.guid().optional(),
-      email: zod
-        .email()
-        .min(1)
-        .max(tracerDashboardReadResponseUpdatedByEmailMax),
-      name: zod
-        .string()
-        .min(1)
-        .max(tracerDashboardReadResponseUpdatedByNameMax),
-      organization_role: zod
-        .enum([
-          "Owner",
-          "Admin",
-          "Member",
-          "Operator",
-          "Viewer",
-          "workspace_admin",
-          "workspace_member",
-          "workspace_operator",
-          "workspace_viewer",
-        ])
-        .optional(),
-      organization: zod
-        .object({
-          id: zod.guid().optional(),
-          created_at: zod.iso.datetime({ offset: true }).optional(),
-          name: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardReadResponseUpdatedByOrganizationNameMax),
-          display_name: zod
-            .string()
-            .max(tracerDashboardReadResponseUpdatedByOrganizationDisplayNameMax)
-            .optional(),
-          is_new: zod.boolean().optional(),
-          ws_enabled: zod.boolean().optional(),
-          region: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardReadResponseUpdatedByOrganizationRegionMax)
-            .optional(),
-          require_2fa: zod.boolean().optional(),
-          require_2fa_grace_period_days: zod
-            .number()
-            .min(
-              tracerDashboardReadResponseUpdatedByOrganizationRequire2faGracePeriodDaysMin,
-            )
-            .max(
-              tracerDashboardReadResponseUpdatedByOrganizationRequire2faGracePeriodDaysMax,
-            )
-            .optional(),
-          require_2fa_enforced_at: zod.iso
-            .datetime({ offset: true })
-            .optional(),
-        })
-        .optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      status: zod.string().optional(),
-      role: zod
-        .string()
-        .max(tracerDashboardReadResponseUpdatedByRoleMax)
-        .optional()
-        .describe(
-          "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
-        ),
-      goals: zod
-        .looseObject({})
-        .optional()
-        .describe("List of user's goals for using the platform"),
+      name: zod.string().min(1).optional(),
+      email: zod.email().min(1).optional(),
     })
     .optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),

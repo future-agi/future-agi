@@ -71702,75 +71702,12 @@ export interface CustomEvalConfigListResponseApi {
   result: CustomEvalConfigApi[];
 }
 
-export type UserApiOrganizationRole =
-  (typeof UserApiOrganizationRole)[keyof typeof UserApiOrganizationRole];
-
-export const UserApiOrganizationRole = {
-  Owner: "Owner",
-  Admin: "Admin",
-  Member: "Member",
-  Operator: "Operator",
-  Viewer: "Viewer",
-  workspace_admin: "workspace_admin",
-  workspace_member: "workspace_member",
-  workspace_operator: "workspace_operator",
-  workspace_viewer: "workspace_viewer",
-} as const;
-
-export interface OrganizationApi {
+export interface SavedViewCreatorApi {
   readonly id?: string;
-  readonly created_at?: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  name: string;
-  /** @maxLength 255 */
-  display_name?: string;
-  is_new?: boolean;
-  ws_enabled?: boolean;
-  /**
-   * @minLength 1
-   * @maxLength 16
-   */
-  region?: string;
-  require_2fa?: boolean;
-  /**
-   * @minimum 0
-   * @maximum 32767
-   */
-  require_2fa_grace_period_days?: number;
-  require_2fa_enforced_at?: string;
-}
-
-/**
- * List of user's goals for using the platform
- */
-export type UserApiGoals = { [key: string]: unknown };
-
-export interface UserApi {
-  readonly id?: string;
-  /**
-   * @minLength 1
-   * @maxLength 254
-   */
-  email: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  name: string;
-  organization_role?: UserApiOrganizationRole;
-  organization?: OrganizationApi;
-  readonly created_at?: string;
-  readonly status?: string;
-  /**
-   * User's job role (e.g., Data Scientist, ML Engineer, or custom role)
-   * @maxLength 255
-   */
-  role?: string;
-  /** List of user's goals for using the platform */
-  goals?: UserApiGoals;
+  /** @minLength 1 */
+  readonly name?: string;
+  /** @minLength 1 */
+  readonly email?: string;
 }
 
 export interface DashboardApi {
@@ -71782,8 +71719,8 @@ export interface DashboardApi {
   name: string;
   description?: string;
   readonly workspace?: string;
-  created_by?: UserApi;
-  updated_by?: UserApi;
+  created_by?: SavedViewCreatorApi;
+  updated_by?: SavedViewCreatorApi;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly widget_count?: string;
@@ -72057,8 +71994,8 @@ export interface DashboardDetailApi {
   name: string;
   description?: string;
   readonly workspace?: string;
-  created_by?: UserApi;
-  updated_by?: UserApi;
+  created_by?: SavedViewCreatorApi;
+  updated_by?: SavedViewCreatorApi;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly widgets?: string;
@@ -83845,14 +83782,6 @@ export const SavedViewListApiVisibility = {
   project: "project",
 } as const;
 
-export interface SavedViewCreatorApi {
-  readonly id?: string;
-  /** @minLength 1 */
-  readonly name?: string;
-  /** @minLength 1 */
-  readonly email?: string;
-}
-
 export type SavedViewListApiConfig = { [key: string]: unknown };
 
 export interface SavedViewListApi {
@@ -90586,6 +90515,77 @@ export const UserAlertMonitorLogApiType = {
   critical: "critical",
   warning: "warning",
 } as const;
+
+export type UserApiOrganizationRole =
+  (typeof UserApiOrganizationRole)[keyof typeof UserApiOrganizationRole];
+
+export const UserApiOrganizationRole = {
+  Owner: "Owner",
+  Admin: "Admin",
+  Member: "Member",
+  Operator: "Operator",
+  Viewer: "Viewer",
+  workspace_admin: "workspace_admin",
+  workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
+  workspace_viewer: "workspace_viewer",
+} as const;
+
+export interface OrganizationApi {
+  readonly id?: string;
+  readonly created_at?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxLength 255 */
+  display_name?: string;
+  is_new?: boolean;
+  ws_enabled?: boolean;
+  /**
+   * @minLength 1
+   * @maxLength 16
+   */
+  region?: string;
+  require_2fa?: boolean;
+  /**
+   * @minimum 0
+   * @maximum 32767
+   */
+  require_2fa_grace_period_days?: number;
+  require_2fa_enforced_at?: string;
+}
+
+/**
+ * List of user's goals for using the platform
+ */
+export type UserApiGoals = { [key: string]: unknown };
+
+export interface UserApi {
+  readonly id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 254
+   */
+  email: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  organization_role?: UserApiOrganizationRole;
+  organization?: OrganizationApi;
+  readonly created_at?: string;
+  readonly status?: string;
+  /**
+   * User's job role (e.g., Data Scientist, ML Engineer, or custom role)
+   * @maxLength 255
+   */
+  role?: string;
+  /** List of user's goals for using the platform */
+  goals?: UserApiGoals;
+}
 
 export interface UserAlertMonitorLogApi {
   readonly id?: string;
