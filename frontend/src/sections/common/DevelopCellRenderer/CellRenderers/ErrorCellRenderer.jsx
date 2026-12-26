@@ -121,9 +121,11 @@ const ErrorCellRendererBody = ({
   const handleUpgrade = (e) => {
     e.stopPropagation();
     navigate(
-      isCloud
-        ? paths.dashboard.settings.pricing
-        : paths.dashboard.settings.root,
+      !isCloud
+        ? paths.dashboard.settings.root
+        : errorCode === "BUDGET_PAUSED"
+          ? paths.dashboard.settings.billing
+          : paths.dashboard.settings.pricing,
     );
   };
 
@@ -288,7 +290,8 @@ const ErrorCellRendererBody = ({
     (typeof valueInfos?.reason === "string" && valueInfos.reason.trim()) ||
     (typeof valueInfos?.error === "string" && valueInfos.error.trim()) ||
     "";
-  const rawPreserved = valueInfos?.preserved_value ?? valueInfos?.preservedValue;
+  const rawPreserved =
+    valueInfos?.preserved_value ?? valueInfos?.preservedValue;
   const preservedScore =
     rawPreserved !== undefined &&
     rawPreserved !== null &&

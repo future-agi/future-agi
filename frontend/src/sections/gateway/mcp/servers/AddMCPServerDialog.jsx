@@ -33,6 +33,7 @@ import {
 import {
   SERVER_ID_MAX_LENGTH,
   SERVER_ID_RULE,
+  SERVER_ID_TAKEN,
   isServerIdAllowed,
   isServerIdRefusal,
 } from "./serverIdRule";
@@ -72,6 +73,7 @@ const AddMCPServerDialog = ({
   runtimeOff = false,
   canEdit = true,
   prefill = null,
+  takenIds = [],
 }) => {
   const isEditing = Boolean(editServer);
   // A new server's values from a registry entry ("Use this server"); an edit
@@ -111,6 +113,8 @@ const AddMCPServerDialog = ({
   const typedServerId = form.server_id.trim();
   const serverIdBroken =
     !isEditing && typedServerId !== "" && !isServerIdAllowed(typedServerId);
+  // Saving under an ID that is in use would replace that server.
+  const serverIdTaken = !isEditing && takenIds.includes(typedServerId);
 
   // Set by a blocked submit, so the field that blocked it says why in place.
   const [submitTried, setSubmitTried] = useState(false);
@@ -199,7 +203,7 @@ const AddMCPServerDialog = ({
       // The field shows why, inline.
       return;
     }
-    if (serverIdBroken) {
+    if (serverIdBroken || serverIdTaken) {
       // The field shows why, inline.
       return;
     }
@@ -269,6 +273,7 @@ const AddMCPServerDialog = ({
         gatewayId,
         serverId: form.server_id.trim(),
         config: serverConfig,
+        ...(isEditing ? {} : { addOnly: true }),
       },
       {
         onSuccess: (result) => {
@@ -332,14 +337,16 @@ const AddMCPServerDialog = ({
             required
             fullWidth
             size="small"
-            error={serverIdBroken || serverIdMissing}
+            error={serverIdBroken || serverIdMissing || serverIdTaken}
             inputProps={{ maxLength: SERVER_ID_MAX_LENGTH }}
             helperText={
               serverIdMissing
                 ? "Server ID is required"
-                : isEditing
-                  ? "A server's ID does not change; its tools are named <id>__<tool>."
-                  : `A short name, for example github or crm. ${SERVER_ID_RULE} Its tools are named <id>__<tool>.`
+                : serverIdTaken
+                  ? SERVER_ID_TAKEN
+                  : isEditing
+                    ? "A server's ID does not change; its tools are named <id>__<tool>."
+                    : `A short name, for example github or crm. ${SERVER_ID_RULE} Its tools are named <id>__<tool>.`
             }
           />
 
@@ -568,6 +575,7 @@ AddMCPServerDialog.propTypes = {
     registryName: PropTypes.string,
     version: PropTypes.string,
   }),
+  takenIds: PropTypes.arrayOf(PropTypes.string),
 };
 
 export default AddMCPServerDialog;

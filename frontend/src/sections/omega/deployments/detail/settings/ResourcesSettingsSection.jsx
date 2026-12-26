@@ -375,6 +375,10 @@ function RunLimitsAndLogRetentionCard({ deployment, canManage, onUpdated }) {
   const [logDays, setLogDays] = useState(
     deployment.logRetentionDays == null ? "forever" : String(deployment.logRetentionDays),
   );
+  // A replica was told at its start how many runs it takes at once. A larger
+  // number that is saved later waits for the next one.
+  const takes = deployment.callsPerCopy;
+  const waitsForRestart = deployment.runLimits?.perReplica > takes;
   const [savingLimits, setSavingLimits] = useState(false);
   const [savingRetention, setSavingRetention] = useState(false);
   const [error, setError] = useState("");
@@ -478,26 +482,34 @@ function RunLimitsAndLogRetentionCard({ deployment, canManage, onUpdated }) {
           label="Enforce per-replica run limits"
         />
         {limitsEnabled ? (
-          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-            <TextField
-              size="small"
-              type="number"
-              label="Runs / replica (1–1000)"
-              value={perReplica}
-              onChange={(e) => setPerReplica(e.target.value)}
-              disabled={!canManage || savingLimits}
-              inputProps={{ min: 1, max: 1000, "data-testid": "run-limits-per-replica" }}
-            />
-            <TextField
-              size="small"
-              type="number"
-              label="Queue depth (0–10000)"
-              value={queueDepth}
-              onChange={(e) => setQueueDepth(e.target.value)}
-              disabled={!canManage || savingLimits}
-              inputProps={{ min: 0, max: 10000, "data-testid": "run-limits-queue-depth" }}
-            />
-          </Box>
+          <>
+            <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+              <TextField
+                size="small"
+                type="number"
+                label="Runs / replica (1–1000)"
+                value={perReplica}
+                onChange={(e) => setPerReplica(e.target.value)}
+                disabled={!canManage || savingLimits}
+                inputProps={{ min: 1, max: 1000, "data-testid": "run-limits-per-replica" }}
+              />
+              <TextField
+                size="small"
+                type="number"
+                label="Queue depth (0–10000)"
+                value={queueDepth}
+                onChange={(e) => setQueueDepth(e.target.value)}
+                disabled={!canManage || savingLimits}
+                inputProps={{ min: 0, max: 10000, "data-testid": "run-limits-queue-depth" }}
+              />
+            </Box>
+            {waitsForRestart ? (
+              <Typography typography="s3" color="text.secondary">
+                Each replica takes {takes} runs at once until the next restart or
+                new version. Calls over that wait in the queue.
+              </Typography>
+            ) : null}
+          </>
         ) : null}
         <Box>
           <Button
@@ -715,8 +727,14 @@ ModelSpendLimitCard.propTypes = {
   canManage: PropTypes.bool.isRequired,
 };
 
+/** The server wants a sign-in of its own, which a session from here never has. */
+const NOT_FROM_HERE =
+  "This server runs commands only for somebody who signed in to it directly, so none can be run from here.";
+
 function BuildAndExecCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
+  // Said by the server only to somebody whose command it would run.
+  const runsCommands = deployment.exec?.available === true;
   const existingPre = deployment.preDeploy || null;
   const [preCmd, setPreCmd] = useState(
     Array.isArray(existingPre?.command) ? existingPre.command.join(" ") : "",
@@ -876,7 +894,11 @@ function BuildAndExecCard({ deployment, canManage, onUpdated }) {
       );
       setNotice("Command finished.");
     } catch (err) {
-      setError(errorText(err, "Failed to run command on replica."));
+      setError(
+        err?.code === "reauth_required"
+          ? NOT_FROM_HERE
+          : errorText(err, "Failed to run command on replica."),
+      );
     } finally {
       setPending(false);
     }
@@ -884,8 +906,16 @@ function BuildAndExecCard({ deployment, canManage, onUpdated }) {
 
   return (
     <SettingsCard
-      title="Build, private registry & one-off command"
-      description="Configure pre-deploy hooks, clear cached build layers, bind a private npm registry, or run a one-off diagnostic command."
+      title={
+        runsCommands
+          ? "Build, private registry & one-off command"
+          : "Build & private registry"
+      }
+      description={
+        runsCommands
+          ? "Configure pre-deploy hooks, clear cached build layers, bind a private npm registry, or run a one-off diagnostic command."
+          : "Configure pre-deploy hooks, clear cached build layers, or bind a private npm registry."
+      }
       testId="settings-build-exec"
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
@@ -1037,75 +1067,77 @@ function BuildAndExecCard({ deployment, canManage, onUpdated }) {
           </Box>
         </Box>
 
-        <Box
-          sx={{
-            pt: 1.5,
-            borderTop: "1px solid",
-            borderColor: "divider",
-            display: "flex",
-            flexDirection: "column",
-            gap: 1,
-          }}
-        >
-          <Typography typography="s2" fontWeight={600}>
-            Run one-off command
-          </Typography>
-          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
-            <TextField
-              size="small"
-              label="Command"
-              placeholder="node -v"
-              value={execCmd}
-              onChange={(e) => setExecCmd(e.target.value)}
-              disabled={!canManage || pending}
-              inputProps={{
-                "data-testid": "exec-cmd-input",
-                style: { fontFamily: MONO_FONT },
-              }}
-              sx={{ flexGrow: 1, minWidth: 220 }}
-            />
-            <TextField
-              size="small"
-              type="number"
-              label="Replica (optional)"
-              value={execReplica}
-              onChange={(e) => setExecReplica(e.target.value)}
-              disabled={!canManage || pending}
-              inputProps={{ min: 0 }}
-              sx={{ width: 150 }}
-            />
-            <Button
-              size="small"
-              variant="outlined"
-              color="inherit"
-              disabled={!canManage || pending}
-              onClick={handleRunCommand}
-              data-testid="exec-run-btn"
-            >
-              {pending ? "Running…" : "Run command"}
-            </Button>
-          </Box>
-          {execOutput ? (
-            <Box
-              component="pre"
-              data-testid="exec-output"
-              sx={{
-                m: 0,
-                p: 1.25,
-                borderRadius: 1,
-                border: "1px solid",
-                borderColor: "divider",
-                bgcolor: "background.default",
-                fontFamily: MONO_FONT,
-                fontSize: 12,
-                overflowX: "auto",
-                whiteSpace: "pre-wrap",
-              }}
-            >
-              {execOutput}
+        {runsCommands ? (
+          <Box
+            sx={{
+              pt: 1.5,
+              borderTop: "1px solid",
+              borderColor: "divider",
+              display: "flex",
+              flexDirection: "column",
+              gap: 1,
+            }}
+          >
+            <Typography typography="s2" fontWeight={600}>
+              Run one-off command
+            </Typography>
+            <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
+              <TextField
+                size="small"
+                label="Command"
+                placeholder="node -v"
+                value={execCmd}
+                onChange={(e) => setExecCmd(e.target.value)}
+                disabled={!canManage || pending}
+                inputProps={{
+                  "data-testid": "exec-cmd-input",
+                  style: { fontFamily: MONO_FONT },
+                }}
+                sx={{ flexGrow: 1, minWidth: 220 }}
+              />
+              <TextField
+                size="small"
+                type="number"
+                label="Replica (optional)"
+                value={execReplica}
+                onChange={(e) => setExecReplica(e.target.value)}
+                disabled={!canManage || pending}
+                inputProps={{ min: 0 }}
+                sx={{ width: 150 }}
+              />
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={!canManage || pending}
+                onClick={handleRunCommand}
+                data-testid="exec-run-btn"
+              >
+                {pending ? "Running…" : "Run command"}
+              </Button>
             </Box>
-          ) : null}
-        </Box>
+            {execOutput ? (
+              <Box
+                component="pre"
+                data-testid="exec-output"
+                sx={{
+                  m: 0,
+                  p: 1.25,
+                  borderRadius: 1,
+                  border: "1px solid",
+                  borderColor: "divider",
+                  bgcolor: "background.default",
+                  fontFamily: MONO_FONT,
+                  fontSize: 12,
+                  overflowX: "auto",
+                  whiteSpace: "pre-wrap",
+                }}
+              >
+                {execOutput}
+              </Box>
+            ) : null}
+          </Box>
+        ) : null}
       </Box>
       <FeedbackBanners error={error} notice={notice} testIdPrefix="build-exec" />
     </SettingsCard>

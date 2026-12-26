@@ -328,6 +328,19 @@ omega_public_half() { # FILE
   done
 }
 
+# Whether FILE is known to be another kind of key, or one with a password. An
+# openssl that does not start, or an old one that stumbles over the first signs of
+# the file, knows nothing: Omega reads the key without it, so that is only said.
+omega_is_no_plain_rsa_key() { # FILE
+  local other
+  if grep -c ENCRYPTED "$1" >/dev/null; then return 0; fi
+  # The text of an RSA key has a modulus, that of every other kind this line.
+  other=$(openssl pkey -in "$1" -passin pass: -noout -text 2>/dev/null </dev/null | grep -c '^pub:' || true)
+  if [[ "$other" == 1 ]]; then return 0; fi
+  warn "  openssl on this machine cannot read the file of OMEGA_ISSUER_PRIVATE_KEY_PATH, so the installer cannot check the key"
+  return 1
+}
+
 # Sets OMEGA_KEY_FAULTS to what does not fit in the key files .env names. The
 # key copy finds the same at the start, but .env is changed by then.
 omega_check_keys() {
@@ -345,7 +358,7 @@ omega_check_keys() {
   # Without a private key here, Future AGI has none or gets it another way.
   if ! omega_read_again OMEGA_ISSUER_PRIVATE_KEY_PATH || ! omega_path "$OMEGA_VALUE"; then return 0; fi
   private=$OMEGA_PATH
-  if ! omega_public_half "$private" && omega_key_file OMEGA_ISSUER_PRIVATE_KEY_PATH && command -v openssl >/dev/null 2>&1; then
+  if ! omega_public_half "$private" && omega_key_file OMEGA_ISSUER_PRIVATE_KEY_PATH && omega_is_no_plain_rsa_key "$private"; then
     OMEGA_KEY_FAULTS+=("the file of OMEGA_ISSUER_PRIVATE_KEY_PATH is not an RSA private key without a password")
   elif (( ${#OMEGA_PUBLIC_HALF[@]} > 0 )) && ! omega_file_has_key OMEGA_ASSERTION_JWKS_FILE n "${OMEGA_PUBLIC_HALF[@]}"; then
     OMEGA_KEY_FAULTS+=("the files of OMEGA_ISSUER_PRIVATE_KEY_PATH and OMEGA_ASSERTION_JWKS_FILE are not the two halves of one key")
@@ -627,21 +640,28 @@ omega_said() { # TEXT
     if [[ ! "$name" =~ $secret ]] && (( ${#value} < 16 )); then continue; fi
     if [[ "$value" == *\\* ]]; then
       value=$(env_value "$name")
+    elif [[ "$value" == [\"\']* ]]; then
+      # In quotes a # is a part of it.
+      rest=${value:0:1}
+      value=${value:1}
+      value=${value%%"$rest"*}
     else
       value=${value%% #*}
-      value=${value#[\"\']}
-      value=${value%[\"\']}
     fi
     text=$(omega_hide_value "$text" "$name" "$value")
   done < .env
   while IFS= read -r name; do
-    if [[ "$name" =~ $secret && ! "$name" =~ $named ]]; then text=$(omega_hide_value "$text" "$name" "${!name}"); fi
+    value=${!name}
+    if [[ "$name" =~ $named ]]; then continue; fi
+    # PATH, PWD and the like are what a message is about, too.
+    if [[ ! "$name" =~ $secret ]] && { (( ${#value} < 16 )) || [[ "$value" == */* ]]; }; then continue; fi
+    text=$(omega_hide_value "$text" "$name" "$value")
   done < <(compgen -e)
   # After these words Compose repeats the value itself, or only a part of it.
   if [[ "$text" =~ (invalid\ [^\":]+):\ (.*)$ ]]; then
     rest=${BASH_REMATCH[0]} name=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
     # A whole value has its name there by now.
-    if [[ "$value" != $'\001'*$'\002' || "$value" == *$'\002'?* ]]; then text="${text%"$rest"}$name (its value is not shown here)"; fi
+    if [[ "$value" != $'\001'*$'\002' || "$value" == *$'\002'?* ]]; then text="${text%"$rest"}$name (its value is not shown here, \`$DC config --quiet\` shows it)"; fi
   fi
   text=$(sed -E '/invalid project name/!s/(parsing|invalid [a-z ]+) "([^"\\]|\\.)*"/\1 (a value that is not shown here)/g' <<<"$text")
   text=${text//$'\001'/(the value of }
