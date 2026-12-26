@@ -431,7 +431,7 @@ const ChatMessageView = ({
   return (
     <Stack spacing={1}>
       {/* Model + tokens header */}
-      {(model || totalTokens) && (
+      {(model || promptTokens > 0 || totalTokens > 0) && (
         <Box
           sx={{
             display: "flex",
