@@ -118,14 +118,17 @@ describe("RuleScopePicker agent definition pagination and search", () => {
     Object.defineProperty(listbox, "scrollHeight", {
       value: 500,
       configurable: true,
+      writable: true,
     });
     Object.defineProperty(listbox, "clientHeight", {
       value: 200,
       configurable: true,
+      writable: true,
     });
     Object.defineProperty(listbox, "scrollTop", {
       value: 300,
       configurable: true,
+      writable: true,
     });
     fireEvent.scroll(listbox);
 
