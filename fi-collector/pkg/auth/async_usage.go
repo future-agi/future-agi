@@ -27,6 +27,13 @@ const (
 	// time, up to longestKeptWait.
 	firstKeptWait   = time.Second
 	longestKeptWait = 5 * time.Second
+	// While Redis is away new events bring the next try forward: to arrivalWait after
+	// the last one, and to fullWait when no more can wait. A try that took slowTry or
+	// longer (Redis stays silent) held the queue up, so after it the pause is twice
+	// as long as it took.
+	arrivalWait = time.Second
+	fullWait    = 50 * time.Millisecond
+	slowTry     = 500 * time.Millisecond
 	// maxUsageRefusals is how often Redis can refuse an event while it takes
 	// others, before the event is given up: it is the event then, not Redis.
 	maxUsageRefusals = 3
@@ -256,11 +263,13 @@ func newBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 					if fields := first.evaluate(); fields != nil {
 						leftover = append(leftover, queuedUsage{fields: fields, claimKey: first.claimKey, claimTTL: first.claimTTL, counter: first.counter})
 					}
-				case kept.away:
+				case kept.away && !u.tryNow(ctx, kept):
 					u.keepUnsent(kept, first)
 				default:
+					start := time.Now()
 					var failed []queuedUsage
 					failed, kept.away = u.writeBatch(ctx, first)
+					kept.triedSince(start)
 					u.keep(kept, failed)
 				}
 			case <-kept.next.C:
@@ -302,12 +311,60 @@ type keptUsage struct {
 	away bool
 	wait time.Duration
 	next *time.Timer
+	// When the last try ended, and how long it took.
+	tried time.Time
+	took  time.Duration
 }
 
 func newKeptUsage() *keptUsage {
 	k := &keptUsage{next: time.NewTimer(longestKeptWait)}
 	k.next.Stop()
 	return k
+}
+
+func (k *keptUsage) triedSince(start time.Time) {
+	k.tried = time.Now()
+	k.took = k.tried.Sub(start)
+}
+
+func (k *keptUsage) full() bool { return len(k.events) >= maxKeptUsage }
+
+// due is how long it still is until a new event may bring the next try forward.
+func (k *keptUsage) due() time.Duration {
+	pause := arrivalWait
+	switch {
+	case k.took >= slowTry:
+		pause = 2 * k.took
+	case k.full():
+		pause = fullWait
+	}
+	return pause - time.Since(k.tried)
+}
+
+// tryNow sends what waits, if a try is due, and reports whether Redis takes events
+// again. When no more can wait it holds the event that has come, because Redis may be
+// back any moment, and those after it stay in the queue as long as that is not half
+// full: a caller must never find it full for this.
+func (u *UsageEmitter) tryNow(ctx context.Context, kept *keptUsage) bool {
+	for {
+		if wait := kept.due(); wait > 0 {
+			if !kept.full() || wait > fullWait || len(u.worker.queue) > cap(u.worker.queue)/2 {
+				return false
+			}
+			select {
+			case <-u.worker.closing:
+				return false
+			case <-time.After(wait):
+			}
+		}
+		u.sendKept(ctx, kept)
+		if !kept.away {
+			return true
+		}
+		if !kept.full() {
+			return false
+		}
+	}
 }
 
 // keep lets events that a write did not get to Redis wait for the next try.
@@ -333,7 +390,7 @@ func (u *UsageEmitter) keepUnsent(kept *keptUsage, entry usageEntry) {
 	if fields == nil {
 		return
 	}
-	if entry.claimKey == "" && len(kept.events) >= maxKeptUsage {
+	if entry.claimKey == "" && kept.full() {
 		u.dropUsage()
 		return
 	}
@@ -344,6 +401,7 @@ func (u *UsageEmitter) keepUnsent(kept *keptUsage, entry usageEntry) {
 // of a batch. What it did not take of the others goes behind them, so that one event
 // that it refuses does not hold them up; that one is given up after a few tries.
 func (u *UsageEmitter) sendKept(parent context.Context, kept *keptUsage) {
+	defer kept.triedSince(time.Now())
 	sent := 0
 	var again []queuedUsage
 	waiting := kept.events
@@ -353,6 +411,7 @@ func (u *UsageEmitter) sendKept(parent context.Context, kept *keptUsage) {
 		ctx, cancel := context.WithTimeout(parent, usageWriteTimeout)
 		counterTotals := make(map[string]int64)
 		failed := u.writeEvents(ctx, waiting[:n], counterTotals)
+		u.worker.kept.Store(int64(len(waiting) - n + len(again) + len(failed)))
 		if len(counterTotals) > 0 {
 			u.flushIngestCounters(ctx, counterTotals)
 		}
@@ -464,8 +523,14 @@ func (u *UsageEmitter) writeEvents(ctx context.Context, batch []queuedUsage, cou
 			return u.writeClaimedBatch(ctx, batch, counterTotals)
 		}
 	}
+	failed, err := u.writePipeline(ctx, batch, counterTotals)
+	return u.written(batch, failed, err)
+}
+
+// writePipeline writes events without a claim.
+func (u *UsageEmitter) writePipeline(ctx context.Context, batch []queuedUsage, counterTotals map[string]int64) (failed []queuedUsage, err error) {
 	if len(batch) == 0 {
-		return nil
+		return nil, nil
 	}
 	pipe := u.rdb.Pipeline()
 	for _, q := range batch {
@@ -483,7 +548,7 @@ func (u *UsageEmitter) writeEvents(ctx context.Context, batch []queuedUsage, cou
 		}
 		addIngestCounter(counterTotals, q.counter)
 	}
-	return u.written(batch, failed, err)
+	return failed, err
 }
 
 // written counts the outcome of a batch and returns what was not written. An event
@@ -576,16 +641,56 @@ func (q queuedUsage) afterError(err error) queuedUsage {
 }
 
 // writeClaimedBatch writes a batch holding at least one claimed event as one
-// MULTI/EXEC, in submission order, each claim just before its XADD. Only
-// XADDs are counted; an XADD counts as written only when it returned its
-// entry id (a transport failure can leave every command without its own
-// error). It returns the events that were not written; the caller keeps them, or
+// MULTI/EXEC. Redis throws the whole of it away when it refuses one command, so
+// then the events go apart: one that it refuses must not hold up the rest.
+func (u *UsageEmitter) writeClaimedBatch(ctx context.Context, batch []queuedUsage, counterTotals map[string]int64) []queuedUsage {
+	failed, err := u.writeTransaction(ctx, batch, counterTotals)
+	unanswered := func(q queuedUsage) bool { return !q.answered }
+	if len(batch) > 1 && len(failed) == len(batch) && !slices.ContainsFunc(failed, unanswered) {
+		failed, err = u.writeApart(ctx, failed, counterTotals)
+	}
+	return u.written(batch, failed, err)
+}
+
+// writeApart writes the events without a claim in one pipeline and each claimed one
+// in its own MULTI/EXEC. It stops when Redis takes nothing without a claim either,
+// or does not answer any more.
+func (u *UsageEmitter) writeApart(ctx context.Context, batch []queuedUsage, counterTotals map[string]int64) (failed []queuedUsage, err error) {
+	var plain, claimed []queuedUsage
+	for _, q := range batch {
+		if q.claimKey == "" {
+			plain = append(plain, q)
+		} else {
+			claimed = append(claimed, q)
+		}
+	}
+	failed, err = u.writePipeline(ctx, plain, counterTotals)
+	if len(plain) > 0 && len(failed) == len(plain) {
+		return append(failed, claimed...), err
+	}
+	for i := range claimed {
+		one, oneErr := u.writeTransaction(ctx, claimed[i:i+1], counterTotals)
+		if oneErr != nil {
+			err = oneErr
+		}
+		if len(one) > 0 && !one[0].answered {
+			return append(append(failed, one...), claimed[i+1:]...), err
+		}
+		failed = append(failed, one...)
+	}
+	return failed, err
+}
+
+// writeTransaction writes events as one MULTI/EXEC, in submission order, each claim
+// just before its XADD. Only XADDs are counted; an XADD counts as written only when
+// it returned its entry id (a transport failure can leave every command without its
+// own error). It returns the events that were not written; the caller keeps them, or
 // counts them under the reason for its path. Each claimed event whose
 // claim was first and whose XADD returned its entry id adds its byte counter
 // to counterTotals, which the caller flushes after this write; a duplicate
 // claim, or a claim set while its XADD failed, adds nothing. So does a written
 // unclaimed event that has one.
-func (u *UsageEmitter) writeClaimedBatch(ctx context.Context, batch []queuedUsage, counterTotals map[string]int64) (failed []queuedUsage) {
+func (u *UsageEmitter) writeTransaction(ctx context.Context, batch []queuedUsage, counterTotals map[string]int64) (failed []queuedUsage, err error) {
 	pipe := u.rdb.TxPipeline()
 	claims := make([]*redis.BoolCmd, len(batch))
 	xadds := make([]*redis.StringCmd, 0, len(batch))
@@ -595,7 +700,7 @@ func (u *UsageEmitter) writeClaimedBatch(ctx context.Context, batch []queuedUsag
 		}
 		xadds = append(xadds, pipe.XAdd(ctx, u.xaddArgs(q.fields)))
 	}
-	_, err := pipe.Exec(ctx)
+	_, err = pipe.Exec(ctx)
 	for i, cmd := range xadds {
 		if cmd.Err() != nil || cmd.Val() == "" {
 			failed = append(failed, batch[i].afterError(cmd.Err()))
@@ -605,7 +710,7 @@ func (u *UsageEmitter) writeClaimedBatch(ctx context.Context, batch []queuedUsag
 			addIngestCounter(counterTotals, batch[i].counter)
 		}
 	}
-	return u.written(batch, failed, err)
+	return failed, err
 }
 
 // writeClaimedNow writes one claimed event synchronously (claim and XADD in
