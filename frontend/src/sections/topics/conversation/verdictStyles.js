@@ -44,7 +44,11 @@ const outlined = {
     color: "text.secondary",
   },
   [CONTRAST]: {
-    "& .q.red": { textDecorationThickness: "1px" },
+    "& .q.red, & .q.red[data-lit]": {
+      background: "Canvas",
+      textDecorationColor: "CanvasText",
+      textDecorationThickness: "1px",
+    },
     "& .sq.red": {
       background: "Canvas",
       color: "CanvasText",
