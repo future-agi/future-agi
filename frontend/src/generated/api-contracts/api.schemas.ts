@@ -5676,6 +5676,8 @@ export interface GatewayMutationResultApi {
   action?: string;
   provider?: string;
   guardrail?: string;
+  /** Saved checks with a mistake, and what each does all the same. */
+  guardrail_notes?: string[];
   budget?: string;
   server?: string;
   enabled?: boolean;
@@ -6047,6 +6049,8 @@ export interface GatewayMCPServerUpdateResultApi {
   action?: string;
   provider?: string;
   guardrail?: string;
+  /** Saved checks with a mistake, and what each does all the same. */
+  guardrail_notes?: string[];
   budget?: string;
   server?: string;
   enabled?: boolean;
@@ -6469,6 +6473,8 @@ export interface ManagedCreditEntryApi {
   markup_bps: number;
   cost_source: string;
   stripe_ref: string;
+  /** The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry. */
+  payment_id: string;
 }
 
 export interface ManagedCreditWriteApi {

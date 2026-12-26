@@ -191262,6 +191262,14 @@
                     "title": "Guardrail",
                     "type": "string"
                 },
+                "guardrail_notes": {
+                    "description": "Saved checks with a mistake, and what each does all the same.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "budget": {
                     "title": "Budget",
                     "type": "string"
@@ -192084,6 +192092,14 @@
                 "guardrail": {
                     "title": "Guardrail",
                     "type": "string"
+                },
+                "guardrail_notes": {
+                    "description": "Saved checks with a mistake, and what each does all the same.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 },
                 "budget": {
                     "title": "Budget",
@@ -193060,7 +193076,8 @@
                 "markup_usd",
                 "markup_bps",
                 "cost_source",
-                "stripe_ref"
+                "stripe_ref",
+                "payment_id"
             ],
             "type": "object",
             "properties": {
@@ -193152,6 +193169,11 @@
                 },
                 "stripe_ref": {
                     "title": "Stripe ref",
+                    "type": "string"
+                },
+                "payment_id": {
+                    "title": "Payment id",
+                    "description": "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
                     "type": "string"
                 }
             }

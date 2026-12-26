@@ -211,6 +211,7 @@ from agentcc.services.gateway_runtime import (
     hosted_profile_from_env,
     probe_gateway_runtime_capabilities,
 )
+from agentcc.services.guardrail_mistakes import guardrail_notes, new_check_error
 from agentcc.services.guardrail_sync import (
     ActiveVersionConflictError,
     lock_active_org_config,
@@ -730,6 +731,19 @@ def _require_supported_remediation(entry, name):
         return
     if reason := guardrails_remediation_error({"rules": [{**entry, "name": name}]}):
         raise SettingsRefused(reason)
+
+
+def _refuse_new_check_error(section, org):
+    """Raise SettingsRefused if the check, as it is saved, could never match a request
+    for a rule or a pattern that is new."""
+    if reason := new_check_error(section, org, "config"):
+        raise SettingsRefused(reason)
+
+
+def _guardrail_notes_of(config):
+    """What a save answers about saved checks with a mistake; nothing without one."""
+    notes = guardrail_notes(config.guardrails)
+    return {"guardrail_notes": notes} if notes else {}
 
 
 def _require_runnable_check(entry, path, name, lookups=None):
@@ -1753,6 +1767,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             reason = guardrails_remediation_error(value)
                         if not reason:
                             reason = guardrails_empty_pattern_error(submitted)
+                        if not reason:
+                            # The merged checks: what a part leaves out counts.
+                            reason = new_check_error(value, org)
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrail_settings_error(
@@ -1845,6 +1862,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 lock_credentials=bool(mcp_servers),
             )
             data = {"version": new_config.version, "gateway_synced": synced}
+            if "guardrails" in config_patch:
+                data |= _guardrail_notes_of(new_config)
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
@@ -2512,6 +2531,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 "enabled": enabled,
                 "version": new_config.version,
                 "gateway_synced": synced,
+                **_guardrail_notes_of(new_config),
             }
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
@@ -2618,9 +2638,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 check_name=guardrail_name,
                 lookups=lookups,
             )
-            reason = reason or guardrails_empty_pattern_error(
-                {"checks": {guardrail_name: guardrail_config}}, "config"
-            )
+            section = {"checks": {guardrail_name: guardrail_config}}
+            reason = reason or guardrails_empty_pattern_error(section, "config")
             if reason:
                 return self._gm.bad_request(reason)
             if contains_plaintext_guardrail_secret(guardrail_config):
@@ -2656,6 +2675,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         checks[key], f"guardrails.checks.{key}", key, merged_lookups
                     )
                     _require_supported_remediation(checks[key], key)
+                    _refuse_new_check_error({"checks": {key: checks[key]}}, org)
                     cfg.guardrails = guardrails
                     target_field = "checks"
                     return
@@ -2688,6 +2708,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     ):
                         raise SettingsRefused(reason)
                 _require_supported_remediation(updated, guardrail_name)
+                _refuse_new_check_error({"rules": [updated]}, org)
                 if index < len(rules):
                     rules[index] = updated
                 else:
@@ -2719,6 +2740,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 "action": "updated",
                 "version": new_config.version,
                 "gateway_synced": synced,
+                **_guardrail_notes_of(new_config),
             }
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING

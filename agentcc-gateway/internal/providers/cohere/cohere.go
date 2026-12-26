@@ -216,6 +216,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			errs <- parseCohereError(resp.StatusCode, respBody, p.apiKey)
 			return
 		}
+		models.MarkStreamAccepted(ctx)
 
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
