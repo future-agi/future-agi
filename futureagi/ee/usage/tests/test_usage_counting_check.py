@@ -20,7 +20,7 @@ from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
 from tfc.temporal.schedules import ALL_SCHEDULES
 from tfc.temporal.schedules.billing import check_usage_counting_activity
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
 GROUP = "billing_consumer"
 ALARMS = ("usage_counting_job_had_ended", "usage_counting_behind")
