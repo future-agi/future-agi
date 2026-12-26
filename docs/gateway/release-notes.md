@@ -707,6 +707,29 @@ Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
 `TestInFlightExtraSlotsCanAllGoToTheBackendsKey`,
 `TestMaxInFlightPerOrgRefusalShape`.
 
+### A free place at a provider goes to the organization that has the fewest calls there
+
+- A provider entry runs at most `max_concurrent` calls at once, and a further call
+  waits up to `queue_timeout` for a free place. The place now goes to the organization
+  that has the fewest calls running at that entry. When several have as few, the oldest
+  call gets it. Before, the oldest call always got it.
+- A key without an organization counts as its own organization, and a license token as
+  its customer. The platform's own calls, and calls that name no organization, count
+  together as one.
+- While an entry has a free place, nothing changes, and there is no new setting. An
+  organization that is alone at an entry can use every place there, as before.
+
+**Who notices:** an operator with several organizations on one provider entry, while all
+its places are in use, and the organization with the most calls there: its calls can
+wait longer, and get `503 provider_busy` when `queue_timeout` ends. **What to do:** send
+such a call again after `Retry-After`, or raise `max_concurrent` when the provider
+allows more.
+
+Proof: `TestAFreeProviderSlotGoesToTheOrganizationWithTheFewest`,
+`TestAFreedSlotGoesToTheCallerThatHoldsTheFewest`,
+`TestACallThatLeavesTheLineTakesNoSlot`, `TestNoSlotIsLostWhenCallsLeave`,
+`TestWhomAProviderCallCountsFor`.
+
 ### A chat request reaches a model that only the Responses API serves
 
 - `gpt-5-pro`, `gpt-5.2-pro`, `gpt-5.4-pro`, `gpt-5.5-pro` and `gpt-5.3-codex` are
