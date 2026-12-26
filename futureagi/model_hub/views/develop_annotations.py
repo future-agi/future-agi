@@ -1681,14 +1681,15 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
         cell_by_col = {c.column_id: c for c in cells}
 
         def owner(cell: Cell) -> str | None:
-            return (cell.feedback_info or {}).get("annotation", {}).get("user_id")
+            uid = (cell.feedback_info or {}).get("annotation", {}).get("user_id")
+            return str(uid) if uid is not None else None
 
         for cell in cells:  # own answer wins, whatever the slot count
             if owner(cell) == str(user_id):
                 return True, cell.column_id
         for col in cols:  # first free slot in column order
-            cell = cell_by_col.get(col.id)
-            if cell is None or not owner(cell):
+            existing_cell = cell_by_col.get(col.id)
+            if existing_cell is None or not owner(existing_cell):
                 return True, col.id
         return False, None
 

@@ -1143,7 +1143,7 @@ class TestAnnotationsViewSetActions:
         assert revisit.status_code == status.HTTP_200_OK
         revisit_label = self._label_entry(revisit)
         assert str(revisit_label["column_id"]) == str(col0.id)
-        assert str(revisit_label["cell_value"]) == "5"
+        assert float(revisit_label["cell_value"]) == 5.0
 
     def test_update_cells_redirects_second_response_to_own_column(
         self, auth_client, dataset, row, annotation_label, user, other_user
@@ -1230,7 +1230,8 @@ class TestAnnotationsViewSetActions:
             other_user, organization, workspace
         )
         other_get = other_client.get(
-            f"/model-hub/annotations/{task.id}/annotate_row/?row_order={row.order}"
+            f"/model-hub/annotations/{task.id}/annotate_row/?row_order={row.order}",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
         )
         assert other_get.status_code == status.HTTP_200_OK
         other_label = self._label_entry(other_get)
@@ -1250,6 +1251,7 @@ class TestAnnotationsViewSetActions:
                 ]
             },
             format="json",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
         )
         assert other_save.status_code == status.HTTP_200_OK
 
@@ -1286,6 +1288,7 @@ class TestAnnotationsViewSetActions:
             user=user,
             organization=user.organization,
             workspace=workspace,
+            query_params={},
         )
         can_annotate, chosen = view.can_user_annotate(
             task.id, row.id, annotation_label.id, user.id

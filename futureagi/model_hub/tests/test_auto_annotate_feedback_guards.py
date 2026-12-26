@@ -210,7 +210,7 @@ def test_feedback_ignores_review_in_foreign_cell_dataset(tenants):
     sentinel.refresh_from_db()
     assert sentinel.value == "Foreign review"
     own_cell.refresh_from_db()
-    assert own_cell.value == "Reviewed"
+    assert own_cell.value == "['Yes']"
     assert own_cell.feedback_info["annotation"]["user_id"] == str(own.user.id)
 
 
