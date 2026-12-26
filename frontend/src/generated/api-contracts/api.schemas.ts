@@ -84383,9 +84383,27 @@ export interface ScoreAnalyticsAgreementApi {
   pairs: ScoreAnalyticsPairApi[];
 }
 
+/**
+ * The category given next most often, where chance alone could have put it first: neither stands out then.
+ */
+export interface ScoreSecondApi {
+  value: number;
+  /** @minLength 1 */
+  category: string;
+}
+
 export interface ScoreHeadlineApi {
   value: number | null;
   category: string | null;
+  second: ScoreSecondApi;
+}
+
+export interface ScoreFormApi {
+  /** The options of a categorical score. */
+  choices: string[];
+  multi_choice: boolean;
+  step: number;
+  allow_notes: boolean;
 }
 
 export interface ScoreBeforeApi {
@@ -84400,6 +84418,16 @@ export interface ScoreChangeApi {
   better: boolean | null;
 }
 
+/**
+ * Set for a person whose answers are further from the others' on the same items than chance would explain.
+ */
+export interface ScoreApartApi {
+  /** How many items this person and others have scored. */
+  n: number;
+  /** How far this person's answers are from the others' on these. */
+  delta: number;
+}
+
 export interface ScoreGiverApi {
   /** @minLength 1 */
   score_source: string;
@@ -84407,6 +84435,7 @@ export interface ScoreGiverApi {
   name: string | null;
   n: number;
   value: number | null;
+  apart: ScoreApartApi;
   items: ScoreItemCountsApi;
   last_at: string;
 }
@@ -84439,19 +84468,31 @@ export interface ScoreItemRefApi {
   title: string | null;
 }
 
+export interface ScoreMajorityApi {
+  value: number;
+  values: string[];
+  n: number;
+}
+
 export interface ScoreReviewerAnswerApi {
+  id: string;
   /** @minLength 1 */
   score_source: string;
   annotator_id: string | null;
   name: string | null;
   value: number | null;
   values: string[];
+  comment: string | null;
 }
 
+/**
+ * Those without a majority first, then the furthest apart.
+ */
 export interface ScoreDifferenceApi {
   item: ScoreItemRefApi;
   at: string;
   gap: number | null;
+  majority: ScoreMajorityApi;
   answers: ScoreReviewerAnswerApi[];
 }
 
@@ -84462,9 +84503,14 @@ export interface ScoreReviewersApi {
   agreed: number;
   expected: number | null;
   alpha: number | null;
+  /** Whether they agree more than chance would explain. */
+  beyond_chance: boolean;
   typical_gap: number | null;
   random_gap: number | null;
   differ: number;
+  /** On how many of the items they differ on no answer was given by more than half of them: another answer settles those. */
+  tied: number;
+  /** Those without a majority first, then the furthest apart. */
   differences: ScoreDifferenceApi[];
 }
 
@@ -84483,10 +84529,13 @@ export interface ScoreEndUsersApi {
   /** On how many the reviewers and the end user all said the same. */
   same: number;
   differ: number;
+  /** On how many of the items they differ on no answer was given by more than half of them: another answer settles those. */
+  tied: number;
   reviewers_mean: number | null;
   end_users_mean: number | null;
   /** Where every reviewer gave one answer and the end user another. */
   opposed: ScoreOpposedApi[];
+  /** Those without a majority first, then the furthest apart. */
   differences: ScoreDifferenceApi[];
 }
 
@@ -84521,10 +84570,13 @@ export interface ScoreCompareWithApi {
 export interface ScoreDetailsApi {
   headline: ScoreHeadlineApi;
   scale: ScoreScaleApi;
+  form: ScoreFormApi;
   items: ScoreItemCountsApi;
   before: ScoreBeforeApi | null;
   before_window: ScoreAnalyticsWindowApi;
   before_too_many: boolean;
+  /** The share of the answers of the period before for each star or category of the distribution, in the same order. Empty where there is no such answer, and for other kinds of score. */
+  before_shares: number[];
   change: ScoreChangeApi | null;
   people: ScoreGiverApi[];
   people_total: number;
@@ -84567,6 +84619,15 @@ export const ScoreOverviewRowApiKind = {
   text: "text",
 } as const;
 
+/**
+ * Of a text score: what was written most often, or the latest where nothing was written twice (``n`` is 1).
+ */
+export interface ScoreSaidApi {
+  /** @minLength 1 */
+  text: string;
+  n: number;
+}
+
 export interface ScoreSpreadBarApi {
   value: string | null;
   lower: number | null;
@@ -84579,7 +84640,7 @@ export interface ScoreOverviewRowApi {
   kind: ScoreOverviewRowApiKind;
   n: number;
   headline: ScoreHeadlineApi;
-  latest: string | null;
+  said_most: ScoreSaidApi;
   scale: ScoreScaleApi;
   spread: ScoreSpreadBarApi[];
   before: ScoreBeforeApi | null;
@@ -84587,6 +84648,8 @@ export interface ScoreOverviewRowApi {
   people: number;
   /** On how many traces, spans and sessions the people who scored them gave different answers. */
   differ: number;
+  /** On how many of the items they differ on no answer was given by more than half of them: another answer settles those. */
+  tied: number;
   sources: ScoreSourceCountApi[];
   last_at: string;
 }
@@ -84606,6 +84669,70 @@ export interface ScoreOverviewResponseApi {
   scores: ScoreOverviewRowApi[];
   unscored: ScoreAnalyticsLabelApi[];
   last_at: string | null;
+}
+
+/**
+ * Why nothing is sorted: the score is text, has too few answers about traces, or too many traces to read, or the read failed.
+ */
+export type ScoreWhereApiStatus =
+  (typeof ScoreWhereApiStatus)[keyof typeof ScoreWhereApiStatus];
+
+export const ScoreWhereApiStatus = {
+  ok: "ok",
+  no_result: "no_result",
+  too_few: "too_few",
+  too_many: "too_many",
+  unavailable: "unavailable",
+} as const;
+
+export interface ScoreWhereItemsApi {
+  /** Traces that were scored themselves. */
+  traces: number;
+  /** Traces of which a span was scored. */
+  of_spans: number;
+}
+
+export interface ScoreWhereValueApi {
+  /** @minLength 1 */
+  value: string;
+  now: ScoreBeforeApi;
+  before: ScoreBeforeApi;
+  rest: ScoreBeforeApi;
+  rest_before: ScoreBeforeApi;
+  /** Whether the result differs from that of the rest by more than chance explains, with all that were tried counted in. */
+  differs: boolean;
+  /** Whether it moved otherwise than the rest since the period before, in the same sense. */
+  moved: boolean;
+  items: ScoreWhereItemsApi;
+}
+
+/**
+ * The attribute with what stands out most first.
+ */
+export interface ScoreWhereKeyApi {
+  /** @minLength 1 */
+  key: string;
+  values: ScoreWhereValueApi[];
+}
+
+/**
+ * What stands out most, where anything does.
+ */
+export interface ScoreWhereTopApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  value: string;
+}
+
+export interface ScoreWhereApi {
+  /** Why nothing is sorted: the score is text, has too few answers about traces, or too many traces to read, or the read failed. */
+  status: ScoreWhereApiStatus;
+  /** How many comparisons were made: a finding has to be unlikely among all of them. */
+  tried: number;
+  /** The attribute with what stands out most first. */
+  keys: ScoreWhereKeyApi[];
+  top: ScoreWhereTopApi;
 }
 
 export interface ScoreWrittenPageApi {
@@ -108573,6 +108700,12 @@ export type ScoreAnalyticsRetrieveParams = {
   source_type?: ScoreAnalyticsRetrieveSourceType;
   annotator_id?: string;
   /**
+   * Of a categorical score: the category the headline, the change, the people and the trend are about. Without it, or where the score has no such category, the one given most often.
+   * @minLength 1
+   * @maxLength 1000
+   */
+  category?: string;
+  /**
    * @minimum 1
    * @maximum 50
    */
@@ -108629,6 +108762,42 @@ export type ScoreAnalyticsOverviewSourceType =
   (typeof ScoreAnalyticsOverviewSourceType)[keyof typeof ScoreAnalyticsOverviewSourceType];
 
 export const ScoreAnalyticsOverviewSourceType = {
+  trace: "trace",
+  observation_span: "observation_span",
+  trace_session: "trace_session",
+} as const;
+
+export type ScoreAnalyticsWhereParams = {
+  project_id: string;
+  label_id: string;
+  start_date?: string;
+  end_date?: string;
+  score_source?: ScoreAnalyticsWhereScoreSource;
+  source_type?: ScoreAnalyticsWhereSourceType;
+  annotator_id?: string;
+  /**
+   * Of a categorical score: the category the results are about.
+   * @minLength 1
+   * @maxLength 1000
+   */
+  category?: string;
+};
+
+export type ScoreAnalyticsWhereScoreSource =
+  (typeof ScoreAnalyticsWhereScoreSource)[keyof typeof ScoreAnalyticsWhereScoreSource];
+
+export const ScoreAnalyticsWhereScoreSource = {
+  human: "human",
+  api: "api",
+  auto: "auto",
+  imported: "imported",
+  end_user: "end_user",
+} as const;
+
+export type ScoreAnalyticsWhereSourceType =
+  (typeof ScoreAnalyticsWhereSourceType)[keyof typeof ScoreAnalyticsWhereSourceType];
+
+export const ScoreAnalyticsWhereSourceType = {
   trace: "trace",
   observation_span: "observation_span",
   trace_session: "trace_session",

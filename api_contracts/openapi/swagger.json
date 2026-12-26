@@ -150761,6 +150761,15 @@
                         "format": "uuid"
                     },
                     {
+                        "name": "category",
+                        "in": "query",
+                        "description": "Of a categorical score: the category the headline, the change, the people and the trend are about. Without it, or where the score has no such category, the one given most often.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 1000,
+                        "minLength": 1
+                    },
+                    {
                         "name": "bins",
                         "in": "query",
                         "required": false,
@@ -150889,6 +150898,126 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ScoreOverviewResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/tracer/score-analytics/where/": {
+            "get": {
+                "operationId": "score_analytics_where",
+                "description": "The result of one score by the attributes of the scored traces (a\ntopic, a model): each value against the rest, now and before.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "label_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "start_date",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end_date",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "score_source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "human",
+                            "api",
+                            "auto",
+                            "imported",
+                            "end_user"
+                        ]
+                    },
+                    {
+                        "name": "source_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "trace",
+                            "observation_span",
+                            "trace_session"
+                        ]
+                    },
+                    {
+                        "name": "annotator_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "category",
+                        "in": "query",
+                        "description": "Of a categorical score: the category the results are about.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 1000,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ScoreWhere"
                         }
                     },
                     "400": {
@@ -391631,10 +391760,31 @@
             },
             "x-nullable": true
         },
-        "ScoreHeadline": {
+        "ScoreSecond": {
+            "description": "The category given next most often, where chance alone could have put it first: neither stands out then.",
             "required": [
                 "value",
                 "category"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number"
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "ScoreHeadline": {
+            "required": [
+                "value",
+                "category",
+                "second"
             ],
             "type": "object",
             "properties": {
@@ -391648,6 +391798,41 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "second": {
+                    "$ref": "#/definitions/ScoreSecond"
+                }
+            }
+        },
+        "ScoreForm": {
+            "required": [
+                "choices",
+                "multi_choice",
+                "step",
+                "allow_notes"
+            ],
+            "type": "object",
+            "properties": {
+                "choices": {
+                    "description": "The options of a categorical score.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "multi_choice": {
+                    "title": "Multi choice",
+                    "type": "boolean"
+                },
+                "step": {
+                    "title": "Step",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "allow_notes": {
+                    "title": "Allow notes",
+                    "type": "boolean"
                 }
             }
         },
@@ -391696,6 +391881,27 @@
             },
             "x-nullable": true
         },
+        "ScoreApart": {
+            "description": "Set for a person whose answers are further from the others' on the same items than chance would explain.",
+            "required": [
+                "n",
+                "delta"
+            ],
+            "type": "object",
+            "properties": {
+                "n": {
+                    "title": "N",
+                    "description": "How many items this person and others have scored.",
+                    "type": "integer"
+                },
+                "delta": {
+                    "title": "Delta",
+                    "description": "How far this person's answers are from the others' on these.",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
         "ScoreGiver": {
             "required": [
                 "score_source",
@@ -391703,6 +391909,7 @@
                 "name",
                 "n",
                 "value",
+                "apart",
                 "items",
                 "last_at"
             ],
@@ -391733,6 +391940,9 @@
                     "title": "Value",
                     "type": "number",
                     "x-nullable": true
+                },
+                "apart": {
+                    "$ref": "#/definitions/ScoreApart"
                 },
                 "items": {
                     "$ref": "#/definitions/ScoreItemCounts"
@@ -391822,16 +392032,50 @@
                 }
             }
         },
+        "ScoreMajority": {
+            "required": [
+                "value",
+                "values",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "values": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
         "ScoreReviewerAnswer": {
             "required": [
+                "id",
                 "score_source",
                 "annotator_id",
                 "name",
                 "value",
-                "values"
+                "values",
+                "comment"
             ],
             "type": "object",
             "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
                 "score_source": {
                     "title": "Score source",
                     "type": "string",
@@ -391860,14 +392104,22 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "comment": {
+                    "title": "Comment",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },
         "ScoreDifference": {
+            "description": "Those without a majority first, then the furthest apart.",
             "required": [
                 "item",
                 "at",
                 "gap",
+                "majority",
                 "answers"
             ],
             "type": "object",
@@ -391885,6 +392137,9 @@
                     "type": "number",
                     "x-nullable": true
                 },
+                "majority": {
+                    "$ref": "#/definitions/ScoreMajority"
+                },
                 "answers": {
                     "type": "array",
                     "items": {
@@ -391901,9 +392156,11 @@
                 "agreed",
                 "expected",
                 "alpha",
+                "beyond_chance",
                 "typical_gap",
                 "random_gap",
                 "differ",
+                "tied",
                 "differences"
             ],
             "type": "object",
@@ -391935,6 +392192,11 @@
                     "type": "number",
                     "x-nullable": true
                 },
+                "beyond_chance": {
+                    "title": "Beyond chance",
+                    "description": "Whether they agree more than chance would explain.",
+                    "type": "boolean"
+                },
                 "typical_gap": {
                     "title": "Typical gap",
                     "type": "number",
@@ -391949,7 +392211,13 @@
                     "title": "Differ",
                     "type": "integer"
                 },
+                "tied": {
+                    "title": "Tied",
+                    "description": "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+                    "type": "integer"
+                },
                 "differences": {
+                    "description": "Those without a majority first, then the furthest apart.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/ScoreDifference"
@@ -391993,6 +392261,7 @@
                 "items",
                 "same",
                 "differ",
+                "tied",
                 "reviewers_mean",
                 "end_users_mean",
                 "opposed",
@@ -392016,6 +392285,11 @@
                     "title": "Differ",
                     "type": "integer"
                 },
+                "tied": {
+                    "title": "Tied",
+                    "description": "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+                    "type": "integer"
+                },
                 "reviewers_mean": {
                     "title": "Reviewers mean",
                     "type": "number",
@@ -392034,6 +392308,7 @@
                     }
                 },
                 "differences": {
+                    "description": "Those without a majority first, then the furthest apart.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/ScoreDifference"
@@ -392150,10 +392425,12 @@
             "required": [
                 "headline",
                 "scale",
+                "form",
                 "items",
                 "before",
                 "before_window",
                 "before_too_many",
+                "before_shares",
                 "change",
                 "people",
                 "people_total",
@@ -392175,6 +392452,9 @@
                 "scale": {
                     "$ref": "#/definitions/ScoreScale"
                 },
+                "form": {
+                    "$ref": "#/definitions/ScoreForm"
+                },
                 "items": {
                     "$ref": "#/definitions/ScoreItemCounts"
                 },
@@ -392187,6 +392467,13 @@
                 "before_too_many": {
                     "title": "Before too many",
                     "type": "boolean"
+                },
+                "before_shares": {
+                    "description": "The share of the answers of the period before for each star or category of the distribution, in the same order. Empty where there is no such answer, and for other kinds of score.",
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
                 },
                 "change": {
                     "$ref": "#/definitions/ScoreChange"
@@ -392329,6 +392616,26 @@
                 }
             }
         },
+        "ScoreSaid": {
+            "description": "Of a text score: what was written most often, or the latest where nothing was written twice (``n`` is 1).",
+            "required": [
+                "text",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
         "ScoreSpreadBar": {
             "required": [
                 "value",
@@ -392366,13 +392673,14 @@
                 "kind",
                 "n",
                 "headline",
-                "latest",
+                "said_most",
                 "scale",
                 "spread",
                 "before",
                 "change",
                 "people",
                 "differ",
+                "tied",
                 "sources",
                 "last_at"
             ],
@@ -392397,11 +392705,8 @@
                 "headline": {
                     "$ref": "#/definitions/ScoreHeadline"
                 },
-                "latest": {
-                    "title": "Latest",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
+                "said_most": {
+                    "$ref": "#/definitions/ScoreSaid"
                 },
                 "scale": {
                     "$ref": "#/definitions/ScoreScale"
@@ -392425,6 +392730,11 @@
                 "differ": {
                     "title": "Differ",
                     "description": "On how many traces, spans and sessions the people who scored them gave different answers.",
+                    "type": "integer"
+                },
+                "tied": {
+                    "title": "Tied",
+                    "description": "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
                     "type": "integer"
                 },
                 "sources": {
@@ -392520,6 +392830,150 @@
                     "type": "string",
                     "format": "date-time",
                     "x-nullable": true
+                }
+            }
+        },
+        "ScoreWhereItems": {
+            "required": [
+                "traces",
+                "of_spans"
+            ],
+            "type": "object",
+            "properties": {
+                "traces": {
+                    "title": "Traces",
+                    "description": "Traces that were scored themselves.",
+                    "type": "integer"
+                },
+                "of_spans": {
+                    "title": "Of spans",
+                    "description": "Traces of which a span was scored.",
+                    "type": "integer"
+                }
+            }
+        },
+        "ScoreWhereValue": {
+            "required": [
+                "value",
+                "now",
+                "before",
+                "rest",
+                "rest_before",
+                "differs",
+                "moved",
+                "items"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "now": {
+                    "$ref": "#/definitions/ScoreBefore"
+                },
+                "before": {
+                    "$ref": "#/definitions/ScoreBefore"
+                },
+                "rest": {
+                    "$ref": "#/definitions/ScoreBefore"
+                },
+                "rest_before": {
+                    "$ref": "#/definitions/ScoreBefore"
+                },
+                "differs": {
+                    "title": "Differs",
+                    "description": "Whether the result differs from that of the rest by more than chance explains, with all that were tried counted in.",
+                    "type": "boolean"
+                },
+                "moved": {
+                    "title": "Moved",
+                    "description": "Whether it moved otherwise than the rest since the period before, in the same sense.",
+                    "type": "boolean"
+                },
+                "items": {
+                    "$ref": "#/definitions/ScoreWhereItems"
+                }
+            }
+        },
+        "ScoreWhereKey": {
+            "description": "The attribute with what stands out most first.",
+            "required": [
+                "key",
+                "values"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "values": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreWhereValue"
+                    }
+                }
+            }
+        },
+        "ScoreWhereTop": {
+            "description": "What stands out most, where anything does.",
+            "required": [
+                "key",
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "ScoreWhere": {
+            "required": [
+                "status",
+                "tried",
+                "keys",
+                "top"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "description": "Why nothing is sorted: the score is text, has too few answers about traces, or too many traces to read, or the read failed.",
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "no_result",
+                        "too_few",
+                        "too_many",
+                        "unavailable"
+                    ]
+                },
+                "tried": {
+                    "title": "Tried",
+                    "description": "How many comparisons were made: a finding has to be unlikely among all of them.",
+                    "type": "integer"
+                },
+                "keys": {
+                    "description": "The attribute with what stands out most first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreWhereKey"
+                    }
+                },
+                "top": {
+                    "$ref": "#/definitions/ScoreWhereTop"
                 }
             }
         },

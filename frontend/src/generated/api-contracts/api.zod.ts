@@ -197187,6 +197187,8 @@ export const TracerSavedViewsDuplicateResponse = zod.object({
   }),
 });
 
+export const scoreAnalyticsRetrieveQueryCategoryMax = 1000;
+
 export const scoreAnalyticsRetrieveQueryBinsDefault = 10;
 export const scoreAnalyticsRetrieveQueryBinsMax = 50;
 
@@ -197206,6 +197208,14 @@ export const ScoreAnalyticsRetrieveQueryParams = zod.object({
     .enum(["trace", "observation_span", "trace_session"])
     .optional(),
   annotator_id: zod.guid().optional(),
+  category: zod
+    .string()
+    .min(1)
+    .max(scoreAnalyticsRetrieveQueryCategoryMax)
+    .optional()
+    .describe(
+      "Of a categorical score: the category the headline, the change, the people and the trend are about. Without it, or where the score has no such category, the one given most often.",
+    ),
   bins: zod
     .number()
     .min(1)
@@ -197375,10 +197385,26 @@ export const ScoreAnalyticsRetrieveResponse = zod.object({
       headline: zod.object({
         value: zod.union([zod.number(), zod.null()]),
         category: zod.union([zod.string().min(1), zod.null()]),
+        second: zod
+          .object({
+            value: zod.number(),
+            category: zod.string().min(1),
+          })
+          .describe(
+            "The category given next most often, where chance alone could have put it first: neither stands out then.",
+          ),
       }),
       scale: zod.object({
         min: zod.union([zod.number(), zod.null()]),
         max: zod.union([zod.number(), zod.null()]),
+      }),
+      form: zod.object({
+        choices: zod
+          .array(zod.string().min(1))
+          .describe("The options of a categorical score."),
+        multi_choice: zod.boolean(),
+        step: zod.number(),
+        allow_notes: zod.boolean(),
       }),
       items: zod
         .object({
@@ -197399,6 +197425,11 @@ export const ScoreAnalyticsRetrieveResponse = zod.object({
         end: zod.iso.datetime({ offset: true }),
       }),
       before_too_many: zod.boolean(),
+      before_shares: zod
+        .array(zod.number())
+        .describe(
+          "The share of the answers of the period before for each star or category of the distribution, in the same order. Empty where there is no such answer, and for other kinds of score.",
+        ),
       change: zod.union([
         zod.object({
           delta: zod.number(),
@@ -197425,6 +197456,20 @@ export const ScoreAnalyticsRetrieveResponse = zod.object({
           name: zod.union([zod.string().min(1), zod.null()]),
           n: zod.number(),
           value: zod.union([zod.number(), zod.null()]),
+          apart: zod
+            .object({
+              n: zod
+                .number()
+                .describe("How many items this person and others have scored."),
+              delta: zod
+                .number()
+                .describe(
+                  "How far this person's answers are from the others' on these.",
+                ),
+            })
+            .describe(
+              "Set for a person whose answers are further from the others' on the same items than chance would explain.",
+            ),
           items: zod
             .object({
               traces: zod.number(),
@@ -197472,35 +197517,61 @@ export const ScoreAnalyticsRetrieveResponse = zod.object({
             zod.number().describe("Krippendorff's alpha."),
             zod.null(),
           ]),
+          beyond_chance: zod
+            .boolean()
+            .describe("Whether they agree more than chance would explain."),
           typical_gap: zod.union([zod.number(), zod.null()]),
           random_gap: zod.union([zod.number(), zod.null()]),
           differ: zod.number(),
-          differences: zod.array(
-            zod.object({
-              item: zod.object({
-                source_type: zod.enum([
-                  "trace",
-                  "observation_span",
-                  "trace_session",
-                ]),
-                trace_id: zod.union([zod.string().min(1), zod.null()]),
-                span_id: zod.union([zod.string().min(1), zod.null()]),
-                session_id: zod.union([zod.string().min(1), zod.null()]),
-                title: zod.union([zod.string().min(1), zod.null()]),
-              }),
-              at: zod.iso.datetime({ offset: true }),
-              gap: zod.union([zod.number(), zod.null()]),
-              answers: zod.array(
-                zod.object({
-                  score_source: zod.string().min(1),
-                  annotator_id: zod.union([zod.string().min(1), zod.null()]),
-                  name: zod.union([zod.string().min(1), zod.null()]),
-                  value: zod.union([zod.number(), zod.null()]),
-                  values: zod.array(zod.string().min(1)),
-                }),
-              ),
-            }),
-          ),
+          tied: zod
+            .number()
+            .describe(
+              "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+            ),
+          differences: zod
+            .array(
+              zod
+                .object({
+                  item: zod.object({
+                    source_type: zod.enum([
+                      "trace",
+                      "observation_span",
+                      "trace_session",
+                    ]),
+                    trace_id: zod.union([zod.string().min(1), zod.null()]),
+                    span_id: zod.union([zod.string().min(1), zod.null()]),
+                    session_id: zod.union([zod.string().min(1), zod.null()]),
+                    title: zod.union([zod.string().min(1), zod.null()]),
+                  }),
+                  at: zod.iso.datetime({ offset: true }),
+                  gap: zod.union([zod.number(), zod.null()]),
+                  majority: zod.object({
+                    value: zod.number(),
+                    values: zod.array(zod.string().min(1)),
+                    n: zod.number(),
+                  }),
+                  answers: zod.array(
+                    zod.object({
+                      id: zod.guid(),
+                      score_source: zod.string().min(1),
+                      annotator_id: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      name: zod.union([zod.string().min(1), zod.null()]),
+                      value: zod.union([zod.number(), zod.null()]),
+                      values: zod.array(zod.string().min(1)),
+                      comment: zod.union([zod.string().min(1), zod.null()]),
+                    }),
+                  ),
+                })
+                .describe(
+                  "Those without a majority first, then the furthest apart.",
+                ),
+            )
+            .describe(
+              "Those without a majority first, then the furthest apart.",
+            ),
         }),
         zod.null(),
       ]),
@@ -197520,6 +197591,11 @@ export const ScoreAnalyticsRetrieveResponse = zod.object({
               "On how many the reviewers and the end user all said the same.",
             ),
           differ: zod.number(),
+          tied: zod
+            .number()
+            .describe(
+              "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+            ),
           reviewers_mean: zod.union([zod.number(), zod.null()]),
           end_users_mean: zod.union([zod.number(), zod.null()]),
           opposed: zod
@@ -197537,32 +197613,50 @@ export const ScoreAnalyticsRetrieveResponse = zod.object({
             .describe(
               "Where every reviewer gave one answer and the end user another.",
             ),
-          differences: zod.array(
-            zod.object({
-              item: zod.object({
-                source_type: zod.enum([
-                  "trace",
-                  "observation_span",
-                  "trace_session",
-                ]),
-                trace_id: zod.union([zod.string().min(1), zod.null()]),
-                span_id: zod.union([zod.string().min(1), zod.null()]),
-                session_id: zod.union([zod.string().min(1), zod.null()]),
-                title: zod.union([zod.string().min(1), zod.null()]),
-              }),
-              at: zod.iso.datetime({ offset: true }),
-              gap: zod.union([zod.number(), zod.null()]),
-              answers: zod.array(
-                zod.object({
-                  score_source: zod.string().min(1),
-                  annotator_id: zod.union([zod.string().min(1), zod.null()]),
-                  name: zod.union([zod.string().min(1), zod.null()]),
-                  value: zod.union([zod.number(), zod.null()]),
-                  values: zod.array(zod.string().min(1)),
-                }),
-              ),
-            }),
-          ),
+          differences: zod
+            .array(
+              zod
+                .object({
+                  item: zod.object({
+                    source_type: zod.enum([
+                      "trace",
+                      "observation_span",
+                      "trace_session",
+                    ]),
+                    trace_id: zod.union([zod.string().min(1), zod.null()]),
+                    span_id: zod.union([zod.string().min(1), zod.null()]),
+                    session_id: zod.union([zod.string().min(1), zod.null()]),
+                    title: zod.union([zod.string().min(1), zod.null()]),
+                  }),
+                  at: zod.iso.datetime({ offset: true }),
+                  gap: zod.union([zod.number(), zod.null()]),
+                  majority: zod.object({
+                    value: zod.number(),
+                    values: zod.array(zod.string().min(1)),
+                    n: zod.number(),
+                  }),
+                  answers: zod.array(
+                    zod.object({
+                      id: zod.guid(),
+                      score_source: zod.string().min(1),
+                      annotator_id: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      name: zod.union([zod.string().min(1), zod.null()]),
+                      value: zod.union([zod.number(), zod.null()]),
+                      values: zod.array(zod.string().min(1)),
+                      comment: zod.union([zod.string().min(1), zod.null()]),
+                    }),
+                  ),
+                })
+                .describe(
+                  "Those without a majority first, then the furthest apart.",
+                ),
+            )
+            .describe(
+              "Those without a majority first, then the furthest apart.",
+            ),
         }),
         zod.null(),
       ]),
@@ -197705,8 +197799,23 @@ export const ScoreAnalyticsOverviewResponse = zod.object({
       headline: zod.object({
         value: zod.union([zod.number(), zod.null()]),
         category: zod.union([zod.string().min(1), zod.null()]),
+        second: zod
+          .object({
+            value: zod.number(),
+            category: zod.string().min(1),
+          })
+          .describe(
+            "The category given next most often, where chance alone could have put it first: neither stands out then.",
+          ),
       }),
-      latest: zod.union([zod.string().min(1), zod.null()]),
+      said_most: zod
+        .object({
+          text: zod.string().min(1),
+          n: zod.number(),
+        })
+        .describe(
+          "Of a text score: what was written most often, or the latest where nothing was written twice (``n`` is 1).",
+        ),
       scale: zod.object({
         min: zod.union([zod.number(), zod.null()]),
         max: zod.union([zod.number(), zod.null()]),
@@ -197751,6 +197860,11 @@ export const ScoreAnalyticsOverviewResponse = zod.object({
         .describe(
           "On how many traces, spans and sessions the people who scored them gave different answers.",
         ),
+      tied: zod
+        .number()
+        .describe(
+          "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+        ),
       sources: zod.array(
         zod.object({
           score_source: zod.string().min(1),
@@ -197768,6 +197882,99 @@ export const ScoreAnalyticsOverviewResponse = zod.object({
     }),
   ),
   last_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+});
+
+/**
+ * The result of one score by the attributes of the scored traces (a
+topic, a model): each value against the rest, now and before.
+ */
+export const scoreAnalyticsWhereQueryCategoryMax = 1000;
+
+export const ScoreAnalyticsWhereQueryParams = zod.object({
+  project_id: zod.guid(),
+  label_id: zod.guid(),
+  start_date: zod.iso.datetime({ offset: true }).optional(),
+  end_date: zod.iso.datetime({ offset: true }).optional(),
+  score_source: zod
+    .enum(["human", "api", "auto", "imported", "end_user"])
+    .optional(),
+  source_type: zod
+    .enum(["trace", "observation_span", "trace_session"])
+    .optional(),
+  annotator_id: zod.guid().optional(),
+  category: zod
+    .string()
+    .min(1)
+    .max(scoreAnalyticsWhereQueryCategoryMax)
+    .optional()
+    .describe("Of a categorical score: the category the results are about."),
+});
+
+export const ScoreAnalyticsWhereResponse = zod.object({
+  status: zod
+    .enum(["ok", "no_result", "too_few", "too_many", "unavailable"])
+    .describe(
+      "Why nothing is sorted: the score is text, has too few answers about traces, or too many traces to read, or the read failed.",
+    ),
+  tried: zod
+    .number()
+    .describe(
+      "How many comparisons were made: a finding has to be unlikely among all of them.",
+    ),
+  keys: zod
+    .array(
+      zod
+        .object({
+          key: zod.string().min(1),
+          values: zod.array(
+            zod.object({
+              value: zod.string().min(1),
+              now: zod.object({
+                n: zod.number(),
+                value: zod.union([zod.number(), zod.null()]),
+              }),
+              before: zod.object({
+                n: zod.number(),
+                value: zod.union([zod.number(), zod.null()]),
+              }),
+              rest: zod.object({
+                n: zod.number(),
+                value: zod.union([zod.number(), zod.null()]),
+              }),
+              rest_before: zod.object({
+                n: zod.number(),
+                value: zod.union([zod.number(), zod.null()]),
+              }),
+              differs: zod
+                .boolean()
+                .describe(
+                  "Whether the result differs from that of the rest by more than chance explains, with all that were tried counted in.",
+                ),
+              moved: zod
+                .boolean()
+                .describe(
+                  "Whether it moved otherwise than the rest since the period before, in the same sense.",
+                ),
+              items: zod.object({
+                traces: zod
+                  .number()
+                  .describe("Traces that were scored themselves."),
+                of_spans: zod
+                  .number()
+                  .describe("Traces of which a span was scored."),
+              }),
+            }),
+          ),
+        })
+        .describe("The attribute with what stands out most first."),
+    )
+    .describe("The attribute with what stands out most first."),
+  top: zod
+    .object({
+      key: zod.string().min(1),
+      value: zod.string().min(1),
+    })
+    .describe("What stands out most, where anything does."),
 });
 
 /**

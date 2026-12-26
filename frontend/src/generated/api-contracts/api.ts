@@ -2286,12 +2286,14 @@ import type {
   ScoreAnalyticsOverviewParams,
   ScoreAnalyticsResponseApi,
   ScoreAnalyticsRetrieveParams,
+  ScoreAnalyticsWhereParams,
   ScoreAnalyticsWrittenParams,
   ScoreApi,
   ScoreDeleteResponseApi,
   ScoreForSourceResponseApi,
   ScoreOverviewResponseApi,
   ScoreResponseApi,
+  ScoreWhereApi,
   ScoreWrittenPageApi,
   ScratchDesignApproveRequestApi,
   ScratchDesignEditRequestApi,
@@ -166964,6 +166966,93 @@ export const scoreAnalyticsOverview = async (
 ): Promise<scoreAnalyticsOverviewResponse> => {
   return apiMutator<scoreAnalyticsOverviewResponse>(
     getScoreAnalyticsOverviewUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type scoreAnalyticsWhereResponse200 = {
+  data: ScoreWhereApi;
+  status: 200;
+};
+
+export type scoreAnalyticsWhereResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type scoreAnalyticsWhereResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type scoreAnalyticsWhereResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type scoreAnalyticsWhereResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type scoreAnalyticsWhereResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type scoreAnalyticsWhereResponseSuccess =
+  scoreAnalyticsWhereResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type scoreAnalyticsWhereResponseError = (
+  | scoreAnalyticsWhereResponse400
+  | scoreAnalyticsWhereResponse401
+  | scoreAnalyticsWhereResponse403
+  | scoreAnalyticsWhereResponse404
+  | scoreAnalyticsWhereResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type scoreAnalyticsWhereResponse =
+  | scoreAnalyticsWhereResponseSuccess
+  | scoreAnalyticsWhereResponseError;
+
+export const getScoreAnalyticsWhereUrl = (
+  params: ScoreAnalyticsWhereParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/score-analytics/where/?${stringifiedParams}`
+    : `/tracer/score-analytics/where/`;
+};
+
+/**
+ * The result of one score by the attributes of the scored traces (a
+topic, a model): each value against the rest, now and before.
+ */
+export const scoreAnalyticsWhere = async (
+  params: ScoreAnalyticsWhereParams,
+  options?: RequestInit,
+): Promise<scoreAnalyticsWhereResponse> => {
+  return apiMutator<scoreAnalyticsWhereResponse>(
+    getScoreAnalyticsWhereUrl(params),
     {
       ...options,
       method: "GET",
