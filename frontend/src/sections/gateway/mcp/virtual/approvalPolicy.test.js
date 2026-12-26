@@ -110,7 +110,7 @@ describe("classifyToolApproval matches the gateway decision", () => {
     ],
   ])("%s", (_name, require, annotations, serverTrusted, want) => {
     const decision = classifyToolApproval({
-      policy: { require, tools: ["mock/*"] },
+      policy: { require, tools: [require === "listed" ? "mock/*" : "other/*"] },
       tool: { names: ["mock/echo", "mock__echo"], annotations },
       serverTrusted,
     });
@@ -131,6 +131,20 @@ describe("classifyToolApproval matches the gateway decision", () => {
       label: "Needs approval (read-only, unreviewed server)",
     });
   });
+
+  it.each(["write", "destructive"])(
+    "holds a reading tool that is listed beside %s",
+    (require) => {
+      const decide = (tools) =>
+        classifyToolApproval({
+          policy: { require, tools },
+          tool: { names: ["mock/echo"], annotations: { readOnlyHint: true } },
+          serverTrusted: true,
+        }).kind;
+      expect(decide(["mock/echo"])).toBe("listed");
+      expect(decide([])).toBe("read");
+    },
+  );
 
   it("does not hold a tool a listed policy does not name", () => {
     expect(

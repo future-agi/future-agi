@@ -616,3 +616,13 @@ class TestABundleThatIsSavedAgain:
         self._seed(user.organization, {**self.BUNDLE, "members": ["github@work"]})
         self._save(auth_client, ["github@work"])
         assert self._desk(user.organization)["members"] == ["github@work"]
+        # Without the account its tools would open beside it.
+        both = auth_client.post(
+            VIRTUAL_BUNDLES_URL,
+            {"slug": "desk", "connectors": ["github@work", "github"]},
+            format="json",
+        )
+        assert both.status_code == 409, both.json()
+        assert both.json()["code"] == "bundle_connector_twice"
+        assert "github@work" in both.json()["message"]
+        assert self._desk(user.organization)["members"] == ["github@work"]

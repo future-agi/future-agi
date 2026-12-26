@@ -50,16 +50,18 @@ const ruleOf = (bundle) => {
   if (bundle?.approval?.require) return bundle.approval;
   return bundle?.require_approval_for_write ? { require: "write" } : NO_RULE;
 };
-const holdsWrites = (rule) =>
-  rule.require === "write" || rule.require === "destructive";
+const holdsWrites = (rule) => rule.require === "write";
 
 // Which calls a saved approval rule holds.
 function heldCalls(rule) {
-  if (rule.require === "listed") {
-    return `selected tools (${(rule.tools || []).join(", ")})`;
-  }
-  return `${rule.require === "write" ? "write and destructive" : "destructive"} tools, and every tool on an unreviewed server`;
+  const listed = (rule.tools || []).join(", ");
+  if (rule.require === "listed") return `selected tools (${listed})`;
+  const kind =
+    rule.require === "write" ? "write and destructive" : "destructive";
+  return `${kind} tools, ${listed ? `these tools (${listed}), ` : ""}and every tool on an unreviewed server`;
 }
+const sameRule = (one, other) =>
+  one.require === other.require && heldCalls(one) === heldCalls(other);
 
 const SAMPLE_QUERIES = [
   "Invoke AWS Lambda function and upload object to AWS S3",
@@ -286,9 +288,9 @@ export default function ToolRouterDrawer({
       const upstreamName = tool?.upstream_name || tool?.name || "";
       const annotations = tool?.annotations || null;
       const decision = classifyToolApproval({
-        policy: { require: storedHoldsWrites ? storedRule.require : "write" },
+        policy: { require: "write", tools: storedRule.tools },
         tool: {
-          name: `${sid}/${upstreamName}`,
+          names: [`${sid}/${upstreamName}`, `${sid}__${upstreamName}`],
           annotations,
         },
         serverTrusted: trustedSet.has(sid),
@@ -318,8 +320,7 @@ export default function ToolRouterDrawer({
   }, [
     requireWriteApproval,
     approvalStoreMissing,
-    storedHoldsWrites,
-    storedRule.require,
+    storedRule.tools,
     selectedApps,
     connectedServers,
     liveToolsQuery.data,
@@ -378,7 +379,10 @@ export default function ToolRouterDrawer({
           : { title: bundleName.trim() || bundleSlug }),
         connectors: bundlePlan.connectors,
         mode: bundleMode === "router" ? "search" : "direct",
-        require_approval_for_write: requireWriteApproval,
+        // Only what somebody chose here: a saved bundle keeps its rule.
+        ...((!storedBundle || chosen.approval !== undefined) && {
+          require_approval_for_write: requireWriteApproval,
+        }),
         // Said outright: the server refuses to drop a rule without it.
         ...(takesRuleAway && { approval_policy: { mode: "none" } }),
       });
@@ -409,13 +413,14 @@ export default function ToolRouterDrawer({
           : bundlePlan.connectors,
         mode: result.mode || (bundleMode === "router" ? "search" : "direct"),
         requireApprovalForWrite: holdsWrites(savedRule),
-        // Not asked for and not there before: a connector brought it.
-        ruleBrought:
-          !requireWriteApproval &&
+        // "Enforced" is said of the rule for writes. Any other one, and what a
+        // connector brought without being asked for, is named.
+        rule:
           savedRule.require !== "none" &&
-          savedRule.require !== storedRule.require
+          (!holdsWrites(savedRule) || !requireWriteApproval)
             ? savedRule
             : null,
+        ruleBrought: !sameRule(savedRule, takesRuleAway ? NO_RULE : storedRule),
         version: result.version ?? null,
         gatewaySynced: result.gateway_synced !== false,
         gatewayWarning: result.gateway_warning || null,
@@ -732,33 +737,28 @@ export default function ToolRouterDrawer({
             {!virtualServersDisabled &&
               storedHoldsWrites &&
               requireWriteApproval &&
-              (approvalStoreMissing ? (
+              approvalStoreMissing && (
                 <ApprovalStoreNotice severity="warning">
                   {`This bundle has an approval rule for ${heldCalls(storedRule)}. ${CALLS_REFUSED} An Owner or Admin can switch it off: the tools then run without approval. Or whoever runs this deployment gives the gateway a Redis of its own that saves to disk.`}
                 </ApprovalStoreNotice>
-              ) : (
-                storedRule.require === "destructive" && (
-                  <Alert severity="info" data-testid="bundle-stored-rule">
-                    {`This bundle has an approval rule for ${heldCalls(storedRule)}. Save keeps it.`}
-                  </Alert>
-                )
-              ))}
+              )}
 
             {!virtualServersDisabled && takesRuleAway && (
               <Alert severity="warning" data-testid="bundle-rule-goes">
                 Save takes the approval rule of this bundle away. Its tools then
-                run without approval.
+                run without approval, except those that the own server of a
+                connector lists.
               </Alert>
             )}
 
             {!virtualServersDisabled &&
-              storedRule.require === "listed" &&
-              !requireWriteApproval && (
+              storedRule.require !== "none" &&
+              !storedHoldsWrites && (
                 <Alert
                   severity={approvalStoreMissing ? "warning" : "info"}
                   data-testid="bundle-stored-rule"
                 >
-                  {`This bundle has an approval rule for ${heldCalls(storedRule)}. ${approvalStoreMissing ? `${CALLS_REFUSED} ` : ""}Save keeps it. You can change it under MCP servers & bundles, Virtual servers.`}
+                  {`This bundle has an approval rule for ${heldCalls(storedRule)}. ${approvalStoreMissing ? `${CALLS_REFUSED} ` : ""}Save keeps it${requireWriteApproval ? ", and asks for writes too" : ""}. You can change it under MCP servers & bundles, Virtual servers.`}
                 </Alert>
               )}
 
@@ -934,8 +934,8 @@ export default function ToolRouterDrawer({
                 {savedBundle.gatewaySynced
                   ? `Saved Virtual MCP bundle at ${savedBundle.endpointPath} (${savedBundle.members.length} connectors, mode: ${savedBundle.mode}, write approval: ${savedBundle.requireApprovalForWrite ? "enforced" : "off"}).`
                   : `Saved bundle draft at ${savedBundle.endpointPath} (${savedBundle.members.length} connectors, mode: ${savedBundle.mode}) — pending gateway sync and not yet active.`}
-                {savedBundle.ruleBrought
-                  ? ` Its connectors brought an approval rule along, for ${heldCalls(savedBundle.ruleBrought)}. ${approvalStoreMissing ? CALLS_REFUSED : "These calls wait for approval."}`
+                {savedBundle.rule
+                  ? ` ${savedBundle.ruleBrought ? "Its connectors brought an approval rule along" : "It has an approval rule"}, for ${heldCalls(savedBundle.rule)}. ${approvalStoreMissing ? CALLS_REFUSED : "These calls wait for approval."}`
                   : ""}
                 {savedBundle.gatewayWarning
                   ? ` ${savedBundle.gatewayWarning}`

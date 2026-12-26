@@ -270,12 +270,19 @@ class TestTheRuleOfABundle:
     def _ledger(self, gateway, ledger):
         gateway.says = {"admission_cap_ledger": ledger}
 
-    @pytest.mark.parametrize("sent", [{}, {"require_approval_for_write": True}])
     @pytest.mark.parametrize(
-        "rule",
+        ("rule", "sent"),
         [
-            {"require": "write", "validity": "ttl", "ttl_seconds": 60},
-            {"require": "destructive", "validity": "once"},
+            ({"require": "write", "validity": "ttl", "ttl_seconds": 60}, {}),
+            (
+                {"require": "write", "validity": "ttl", "ttl_seconds": 60},
+                {"require_approval_for_write": True},
+            ),
+            ({"require": "destructive", "validity": "once"}, {}),
+            (
+                {"require": "destructive", "validity": "once"},
+                {"require_approval_for_write": False},
+            ),
         ],
     )
     def test_stays_when_the_save_is_about_something_else(
@@ -285,8 +292,22 @@ class TestTheRuleOfABundle:
         response = _save(auth_client, **sent)
         assert response.status_code == 200, response.json()
         assert response.json()["result"]["mode"] == "direct"
-        assert response.json()["result"]["require_approval_for_write"] is True
+        # Said of the rule for writes only.
+        assert response.json()["result"]["require_approval_for_write"] is (
+            rule["require"] == "write"
+        )
         assert _rule_of(organization) == rule
+
+    @pytest.mark.parametrize(
+        "sent",
+        [{"require_approval_for_write": True}, {"approval_policy": {"mode": "write"}}],
+    )
+    def test_is_raised_by_a_request_for_writes(self, auth_client, organization, sent):
+        _bundle(organization, {"require": "destructive", "validity": "once"})
+        response = _save(auth_client, **sent)
+        assert response.status_code == 200, response.json()
+        assert response.json()["result"]["require_approval_for_write"] is True
+        assert _rule_of(organization) == ON
 
     @pytest.mark.parametrize("sent", [{}, {"require_approval_for_write": False}])
     def test_of_listed_tools_stays_too(self, auth_client, organization, sent):
@@ -354,7 +375,7 @@ class TestTheRuleOfABundle:
                 {"require": "listed", "tools": ["set", "stock/get"]},
                 {
                     "require": "listed",
-                    "tools": ["stock/get", "stock__set"],
+                    "tools": ["stock__set", "stock/get"],
                     "validity": "once",
                 },
             ),
@@ -370,7 +391,7 @@ class TestTheRuleOfABundle:
         assert response.status_code == 200, response.json()
         assert response.json()["result"]["approval"] == rule
         assert response.json()["result"]["require_approval_for_write"] is (
-            rule["require"] in ("write", "destructive")
+            rule["require"] == "write"
         )
         assert _rule_of(organization) == rule
 
@@ -382,35 +403,11 @@ class TestTheRuleOfABundle:
             auth_client, ["stock", "bank"], require_approval_for_write=False
         )
         assert response.status_code == 200, response.json()
-        assert _rule_of(organization) == ON
-
-
-@pytest.mark.parametrize(
-    ("rules", "one"),
-    [
-        ([], {"require": "none"}),
-        (
-            [
-                {"require": "destructive", "validity": "ttl", "ttl_seconds": 60},
-                {"require": "write", "validity": "ttl", "ttl_seconds": 600},
-            ],
-            {"require": "write", "validity": "ttl", "ttl_seconds": 60},
-        ),
-        # The gateway's own 900 seconds count for the rule that does not say.
-        (
-            [{"require": "write", "ttl_seconds": 3600}, {"require": "destructive"}],
-            {"require": "write", "validity": "once", "ttl_seconds": 900},
-        ),
-        # The gateway reads a list only under "listed": the tool in it may be a
-        # plain write, which "destructive" lets through.
-        (
-            [{"require": "listed", "tools": ["a/b"]}, {"require": "destructive"}],
-            {"require": "write", "validity": "once", "tools": ["a/b"]},
-        ),
-    ],
-)
-def test_one_rule_holds_what_each_rule_holds(rules, one):
-    assert bundles._one_rule(rules) == one
+        assert _rule_of(organization) == {
+            "require": "listed",
+            "tools": ["bank/*"],
+            "validity": "once",
+        }
 
 
 class TestWhatTheConsoleReads:

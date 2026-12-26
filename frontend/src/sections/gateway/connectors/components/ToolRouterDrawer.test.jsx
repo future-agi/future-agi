@@ -569,8 +569,8 @@ describe.each([
     store.missing = false;
   });
 
-  it.each(["write", "destructive"])("keeps %s on a save", async (require) => {
-    open({ require, validity: "once" });
+  it("keeps the rule for writes on a save", async () => {
+    open({ require: "write", validity: "once" });
     const save = await saveButton();
     expect(ask()).toBeChecked();
     expect(ask()).toBeEnabled();
@@ -580,12 +580,46 @@ describe.each([
     expect(
       await screen.findByTestId("virtual-mcp-saved-banner"),
     ).toHaveTextContent("write approval: enforced");
-    expect(sent()).toMatchObject({
-      mode: "direct",
-      require_approval_for_write: true,
-    });
+    // Nobody touched the switch, so nothing is said about it.
+    expect(sent()).toMatchObject({ mode: "direct" });
+    expect(sent()).not.toHaveProperty("require_approval_for_write");
     expect(sent()).not.toHaveProperty("approval_policy");
     expect(ask()).toBeChecked();
+  });
+
+  it("does not take a rule for destructive tools for the one for writes", async () => {
+    open({ require: "destructive", tools: ["docs/read"] });
+    const save = await saveButton();
+    expect(ask()).not.toBeChecked();
+    expect(screen.getByTestId("bundle-stored-rule")).toHaveTextContent(
+      "destructive tools, these tools (docs/read), and every tool on an unreviewed server. ",
+    );
+    fireEvent.click(save);
+    const banner = await screen.findByTestId("virtual-mcp-saved-banner");
+    expect(sent()).not.toHaveProperty("require_approval_for_write");
+    expect(banner).toHaveTextContent("write approval: off");
+    expect(banner).toHaveTextContent(
+      "It has an approval rule, for destructive tools, these tools (docs/read)",
+    );
+  });
+
+  it("asks for writes when somebody switches it on", async () => {
+    open({ require: "destructive" }, { require: "write" });
+    const save = await saveButton();
+    if (missing) {
+      // Nothing to keep one in.
+      expect(ask()).toBeDisabled();
+      return;
+    }
+    fireEvent.click(ask());
+    expect(screen.getByTestId("bundle-stored-rule")).toHaveTextContent(
+      "Save keeps it, and asks for writes too.",
+    );
+    fireEvent.click(save);
+    expect(
+      await screen.findByTestId("virtual-mcp-saved-banner"),
+    ).toHaveTextContent("write approval: enforced");
+    expect(sent()).toMatchObject({ require_approval_for_write: true });
   });
 
   it("says what switching it off means, and then sends it outright", async () => {
@@ -594,7 +628,7 @@ describe.each([
     expect(screen.queryByTestId("bundle-rule-goes")).toBeNull();
     fireEvent.click(ask());
     expect(screen.getByTestId("bundle-rule-goes")).toHaveTextContent(
-      "Its tools then run without approval.",
+      "Its tools then run without approval, except those that the own server of a connector lists.",
     );
     // Another bundle does not inherit the choice, and coming back finds it.
     const name = screen.getByLabelText("Virtual MCP bundle name");
@@ -632,7 +666,6 @@ describe.each([
       slug: SLUG,
       connectors: ["slack@work"],
       mode: "direct",
-      require_approval_for_write: true,
     });
 
     fireEvent.click(screen.getByText("Docs (docs)"));
@@ -658,7 +691,7 @@ describe.each([
     open({ require: "none" });
     fireEvent.click(await saveButton());
     await screen.findByTestId("virtual-mcp-saved-banner");
-    expect(sent()).toMatchObject({ require_approval_for_write: false });
+    expect(sent()).not.toHaveProperty("require_approval_for_write");
     expect(sent()).not.toHaveProperty("approval_policy");
   });
 

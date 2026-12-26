@@ -51,22 +51,23 @@ export function approvalPatch(form) {
 // readOnlyHint and destructiveHint=false count only when its server is
 // marked trusted_annotations; on any other server every tool waits for
 // approval under "write" and "destructive", read-only tools included.
-// tool: { names, annotations }, where names are the names a "listed"
-// pattern may match.
+// The tools listed by name wait under every rule.
+// tool: { names, annotations }, where names are the names a pattern of the
+// list may match.
 export function classifyToolApproval({ policy, tool, serverTrusted = false }) {
   const require = policy?.require || "none";
   if (require === "none") {
     return { requiresApproval: false, kind: "none", label: "No approval" };
   }
+  const patterns = Array.isArray(policy?.tools) ? policy.tools : [];
+  const names = (tool?.names || []).filter(Boolean);
+  if (
+    patterns.some((pattern) => names.some((name) => globMatch(pattern, name)))
+  ) {
+    return { requiresApproval: true, kind: "listed", label: "Needs approval" };
+  }
   if (require === "listed") {
-    const patterns = Array.isArray(policy?.tools) ? policy.tools : [];
-    const names = (tool?.names || []).filter(Boolean);
-    const listed = patterns.some((pattern) =>
-      names.some((name) => globMatch(pattern, name)),
-    );
-    return listed
-      ? { requiresApproval: true, kind: "listed", label: "Needs approval" }
-      : { requiresApproval: false, kind: "none", label: "No approval" };
+    return { requiresApproval: false, kind: "none", label: "No approval" };
   }
   if (require !== "write" && require !== "destructive") {
     return {

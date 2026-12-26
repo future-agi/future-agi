@@ -549,8 +549,8 @@ class ConnectorVirtualBundleRequestSerializer(serializers.Serializer):
         help_text=(
             "Whether write and destructive tools need approval. Left out: a "
             "bundle that is saved already keeps its rule, a new one asks for "
-            "approval. False is refused for a bundle that has such a rule, "
-            'unless approval_policy is {"mode": "none"}.'
+            "approval. False keeps a weaker rule, and is refused for a bundle "
+            'that has this one, unless approval_policy is {"mode": "none"}.'
         ),
     )
     approval_policy = serializers.DictField(
@@ -558,7 +558,7 @@ class ConnectorVirtualBundleRequestSerializer(serializers.Serializer):
         help_text=(
             '{"mode": "none"} next to require_approval_for_write false takes '
             "away the approval rule the bundle has: its tools then run without "
-            "approval."
+            "approval, except those that the own server of a connector lists."
         ),
     )
     allowed_groups = serializers.ListField(

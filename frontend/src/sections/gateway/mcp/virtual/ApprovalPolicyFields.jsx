@@ -134,18 +134,20 @@ export default function ApprovalPolicyFields({
       )}
       {form.require !== "none" && (
         <>
-          {form.require === "listed" && (
-            <TextField
-              size="small"
-              label="Approval tool patterns"
-              helperText="One server/tool pattern per line, for example mock/delete_file."
-              multiline
-              minRows={2}
-              value={form.tools}
-              disabled={disabled}
-              onChange={(e) => change("tools", e.target.value)}
-            />
-          )}
+          <TextField
+            size="small"
+            label={
+              form.require === "listed"
+                ? "Approval tool patterns"
+                : "And these tools (optional)"
+            }
+            helperText="One server/tool pattern per line, for example mock/delete_file."
+            multiline
+            minRows={form.require === "listed" ? 2 : 1}
+            value={form.tools}
+            disabled={disabled}
+            onChange={(e) => change("tools", e.target.value)}
+          />
           <TextField
             select
             size="small"
