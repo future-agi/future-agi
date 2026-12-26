@@ -140,14 +140,17 @@ export default function ReadItem({
     const { input, output } = span ?? trace ?? {};
     return buildConversation([{ trace_id: item.trace_id, input, output }]);
   }, [span, trace, item.trace_id]);
-  const { before, after } = useMemo(() => {
+  const { before, after, isBeyond, isCut } = useMemo(() => {
     const rows = session.data ?? [];
     const at = rows.findIndex((row) => isSameId(row.trace_id, item.trace_id));
+    // A full page: the session goes on after what is read of it.
+    const isFull = rows.length >= PAGE;
     return at < 0
-      ? { before: [], after: [] }
+      ? { before: [], after: [], isBeyond: isFull }
       : {
           before: exchanges(rows.slice(0, at)),
           after: exchanges(rows.slice(at + 1)),
+          isCut: isFull,
         };
   }, [session.data, item.trace_id]);
 
@@ -187,6 +190,11 @@ export default function ReadItem({
             Reading what came before
           </Typography>
         )}
+        {isBeyond && (
+          <Typography sx={{ ...text12, color: "text.secondary" }}>
+            {`What came before is not shown here: this is not among the first ${PAGE} traces of its session.`}
+          </Typography>
+        )}
         {hidden > 0 && (
           <Box>
             <ShowMore onClick={() => setIsAllBefore(true)}>
@@ -224,7 +232,9 @@ export default function ReadItem({
             <ShowMore open={isAfter} onClick={() => setIsAfter((on) => !on)}>
               {isAfter
                 ? "Hide what came after"
-                : `Show what came after, ${plural(after.length, "exchange")}`}
+                : isCut
+                  ? `Show the next ${plural(after.length, "exchange")}`
+                  : `Show what came after, ${plural(after.length, "exchange")}`}
             </ShowMore>
           </Box>
         )}

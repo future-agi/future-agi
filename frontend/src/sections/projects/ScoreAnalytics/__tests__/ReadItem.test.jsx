@@ -65,6 +65,41 @@ describe("a scored trace to read", () => {
     expect(turns().at(-1)).toBe("AgentAnswer 5");
   });
 
+  it("says what it does not show of a long session", async () => {
+    const long = (from) => ({
+      data: {
+        result: {
+          response: [...Array(50).keys()].map((at) => ({
+            ...row(1),
+            trace_id: `trace-${from + at}`,
+          })),
+        },
+      },
+    });
+    const at = (index) => {
+      const id = `trace-${index}`;
+      return show({
+        item: { ...item, trace_id: id },
+        trace: { ...trace, id },
+      });
+    };
+    // Among the first fifty: more came after than what is read.
+    readQuery.mockResolvedValue(long(0));
+    const { unmount } = at(47);
+    expect(
+      await screen.findByRole("button", { name: "Show the next 2 exchanges" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/is not shown here/)).toBeNull();
+    unmount();
+    at(70);
+    expect(
+      await screen.findByText(
+        "What came before is not shown here: this is not among the first 50 traces of its session.",
+      ),
+    ).toBeInTheDocument();
+    expect(turns()).toEqual(["UserQuestion 4", "AgentAnswer 4"]);
+  });
+
   it("shows a scored span by its own question and answer", async () => {
     show({
       item: { ...item, source_type: "observation_span", span_id: "llm" },
