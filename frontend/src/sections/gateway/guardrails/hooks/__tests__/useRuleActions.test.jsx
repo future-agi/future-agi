@@ -13,12 +13,18 @@ import { normalizeGuardrails } from "../../catalog/rule-model";
 import { useRuleActions } from "../useRuleActions";
 
 const { get, post, remove, snack } = vi.hoisted(() => ({
-  get: vi.fn(), post: vi.fn(), remove: vi.fn(), snack: vi.fn(),
+  get: vi.fn(),
+  post: vi.fn(),
+  remove: vi.fn(),
+  snack: vi.fn(),
 }));
 
 vi.mock("src/utils/axios", async (importOriginal) => {
   const actual = await importOriginal();
-  return { ...actual, default: { ...actual.default, get, post, delete: remove } };
+  return {
+    ...actual,
+    default: { ...actual.default, get, post, delete: remove },
+  };
 });
 vi.mock("notistack", () => ({ enqueueSnackbar: snack }));
 
@@ -523,7 +529,12 @@ describe("useRuleActions", () => {
         { name: "pii", enabled: true, action: "block", _policy: "pol-1" },
       ],
       rules: [
-        { name: "input-validation", enabled: true, action: "block", config: { deny_regex: ["bad"] } },
+        {
+          name: "input-validation",
+          enabled: true,
+          action: "block",
+          config: { deny_regex: ["bad"] },
+        },
       ],
     };
     const normalized = normalizeGuardrails(saved);
@@ -536,9 +547,9 @@ describe("useRuleActions", () => {
 
     const actions = setup(saved);
 
-    expect(
-      actions.current.canRemoveRow({ id: "pii", ruleName: "pii" }),
-    ).toBe(false);
+    expect(actions.current.canRemoveRow({ id: "pii", ruleName: "pii" })).toBe(
+      false,
+    );
     expect(
       actions.current.canRemoveRow({
         id: "input_validation",
