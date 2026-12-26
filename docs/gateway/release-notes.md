@@ -1513,6 +1513,21 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### PII detection finds phone numbers of other countries, and IBANs with spaces
+
+- The check found phone numbers in the forms of the US only. It finds every number that
+  starts with `+` and a country code now, in any grouping: `+34 612 345 678`,
+  `+44 (0)20 7946 0958`, `+4915123456789`. Without the `+`, a number of another country
+  looks like any other number and is not found. The page says so.
+- It found an IBAN only when it was written without spaces. One in groups of four is found
+  too, when its check digits are right.
+
+Proof: `TestNumbersOfOtherCountries`.
+
+**Who notices:** organizations that use PII detection with phone numbers or IBANs, or with
+no choice of types. A text with such a number is blocked, masked or logged now, as the
+check says. **What to do:** nothing.
+
 ### Checks on an answer run to their end
 
 - A check on an answer runs to its end, within its own time limit, also when the

@@ -83,7 +83,8 @@ export const BUILT_IN_CHECKS = [
         label: "PII entity types",
         type: "multiselect",
         options: PII_ENTITIES,
-        helperText: "Leave empty to detect all default PII entity types.",
+        helperText:
+          "Leave empty to detect all default PII entity types. A phone number from outside the US is found when it starts with + and the country code.",
       },
       PII_REMEDIATION_FIELD,
     ],
