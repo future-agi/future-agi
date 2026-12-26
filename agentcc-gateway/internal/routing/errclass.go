@@ -570,8 +570,8 @@ func isBadRequestAuthError(e *models.APIError) bool {
 // ShouldAutoFallback reports whether err should advance an auto-routed request
 // to its next eligible candidate. Because auto chose the provider and model,
 // provider-side failures (401/402/403 auth, billing, or model-access blocks,
-// 404 missing model/endpoint, 400 invalid-model or API-key auth rejections,
-// 429, 5xx, timeouts, network errors, and open circuits) fall back, while
+// 404 missing model/endpoint, any answer that the model is gone (IsModelGone), 400
+// invalid-model or API-key auth rejections, 429, 5xx, timeouts, network errors, and open circuits) fall back, while
 // client cancellations, content-filter refusals, gateway refusals, and genuine
 // client payload errors do not.
 func ShouldAutoFallback(err error) bool {
@@ -588,6 +588,9 @@ func ShouldAutoFallback(err error) bool {
 	}
 	if hasAPI && (apiErr.IsLocalAdmission() || apiErr.IsJSONBodyRefusal() || apiErr.Refusal != nil) {
 		return false
+	}
+	if hasAPI && IsModelGone(apiErr) {
+		return true
 	}
 
 	class, origin := ClassifyError(err, 0)

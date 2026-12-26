@@ -340,25 +340,34 @@ func TestAModelPastItsDayInRouting(t *testing.T) {
 	}
 }
 
+// The ways in which a provider says that a model is gone.
+var goneAnswers = map[string]openAIRefusal{
+	"404":                {http.StatusNotFound, goneAtOpenAI},
+	"410":                {http.StatusGone, goneAtOpenAI},
+	"400 without a code": {http.StatusBadRequest, `{"error":{"message":"The model ` + "`gpt-4.1-nano`" + ` has been deprecated","type":"invalid_request_error"}}`},
+	"400 with a code":    {http.StatusBadRequest, `{"error":{"message":"Use another one","type":"invalid_request_error","code":"model_deprecated"}}`},
+}
+
 // After OpenAI has said once that a model is gone, auto asks for it last for ten minutes.
 // A call that names it is always sent.
 func TestAutoAsksLastForAModelThatIsGone(t *testing.T) {
-	for form, path := range map[string]string{"chat": "/v1/chat/completions", "messages": "/v1/messages"} {
-		for _, stream := range []string{"false", "true"} {
-			t.Run(form+", stream "+stream, func(t *testing.T) {
+	for answer, gone := range goneAnswers {
+		for _, form := range []struct{ path, stream string }{
+			{"/v1/chat/completions", "false"}, {"/v1/chat/completions", "true"}, {"/v1/messages", "false"}, {"/v1/messages", "true"},
+		} {
+			t.Run(answer+", "+form.path+", stream "+form.stream, func(t *testing.T) {
 				g := autoAmong(t, "gpt-4.1-nano gpt-6-luna")
 				clock := &catalogClock{t: time.Now()}
 				g.srv.handlers.catalog = catalog.NewStore()
 				if err := g.srv.handlers.catalog.Configure(catalog.Options{Now: clock.Now}); err != nil {
 					t.Fatal(err)
 				}
-				gone := openAIRefusal{http.StatusNotFound, goneAtOpenAI}
 				both := map[string]openAIRefusal{"gpt-4.1-nano": gone, "gpt-6-luna": openAIDown}
 				ask := func(step, model string, refusals map[string]openAIRefusal, status int, want string) {
 					t.Helper()
 					g.refusals = refusals
 					body := strings.Replace(chatFor, "MODEL", model, 1)
-					w := g.ask(http.MethodPost, path, strings.Replace(body, "{", `{"max_tokens":50,"stream":`+stream+`,`, 1))
+					w := g.ask(http.MethodPost, form.path, strings.Replace(body, "{", `{"max_tokens":50,"stream":`+form.stream+`,`, 1))
 					if asked := g.took(); w.Code != status || asked != want {
 						t.Fatalf("%s: asked %q, want %q; answer %d, want %d: %s", step, asked, want, w.Code, status, w.Body)
 					}

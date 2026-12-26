@@ -105,9 +105,10 @@ type EndedModel struct {
 type AutoTries struct {
 	// More is tried after the plan.
 	More []string
-	// PassOver allows an attempt to leave out a model that its provider has just said is
-	// gone: the request has others to try, and comes back to it at the end.
-	PassOver bool
+	// PassOver reports whether an attempt may leave out a model for its provider's recent
+	// answer that it is gone: the request has others to try, and comes back to it at the
+	// end. nil never allows it.
+	PassOver func(*APIError) bool `json:"-"`
 	// PassedOver is set by an attempt that did, and cleared by the walk of the plan.
 	PassedOver bool
 	// Passed is every EndedModel.At left out once; it is asked the next time.

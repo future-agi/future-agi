@@ -1,9 +1,10 @@
 package server
 
 import (
+	"crypto/sha256"
 	"errors"
 	"iter"
-	"net/http"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -21,15 +22,19 @@ import (
 // call that names the model is always sent.
 
 const (
-	goneFor       = 10 * time.Minute
+	goneFor = 10 * time.Minute
+	// How many answers are kept for one organization, and for all. A model beyond them is
+	// asked for each time.
+	maxGoneOfOne  = 200
 	maxGoneModels = 10_000
 )
 
 // goneModels is the provider's last answer for each model that it said is gone, by
-// EndedModel.At. The zero value is empty.
+// organization and EndedModel.At. The zero value is empty.
 type goneModels struct {
 	mu     sync.Mutex
-	answer map[string]goneAnswer
+	answer map[string]map[string]goneAnswer
+	swept  time.Time
 }
 
 type goneAnswer struct {
@@ -40,7 +45,7 @@ type goneAnswer struct {
 func (g *goneModels) get(at string, now time.Time) *models.APIError {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	known, ok := g.answer[at]
+	known, ok := g.answer[goneOrg(at)][at]
 	if !ok || !now.Before(known.until) {
 		return nil
 	}
@@ -56,17 +61,54 @@ func (g *goneModels) note(at string, now time.Time, err error) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	org := goneOrg(at)
 	if err == nil {
-		delete(g.answer, at)
+		delete(g.answer[org], at)
 		return
 	}
-	if len(g.answer) >= maxGoneModels {
-		g.answer = nil
+	all := g.sweep(now)
+	kept := g.answer[org]
+	if _, again := kept[at]; !again && (len(kept) >= maxGoneOfOne || all >= maxGoneModels) {
+		return
 	}
-	if g.answer == nil {
-		g.answer = map[string]goneAnswer{}
+	if kept == nil {
+		if g.answer == nil {
+			g.answer = map[string]map[string]goneAnswer{}
+		}
+		kept = map[string]goneAnswer{}
+		g.answer[org] = kept
 	}
-	g.answer[at] = goneAnswer{until: now.Add(goneFor), err: *said}
+	kept[at] = goneAnswer{until: now.Add(goneFor), err: inShort(said)}
+}
+
+// sweep takes out, once a minute, what is past its time, and counts what is left.
+func (g *goneModels) sweep(now time.Time) int {
+	due, all := now.Sub(g.swept) >= time.Minute, 0
+	if due {
+		g.swept = now
+	}
+	for org, kept := range g.answer {
+		if due {
+			maps.DeleteFunc(kept, func(_ string, known goneAnswer) bool { return !now.Before(known.until) })
+		}
+		if len(kept) == 0 {
+			delete(g.answer, org)
+		}
+		all += len(kept)
+	}
+	return all
+}
+
+// inShort is said with the parts that decide what comes next and the start of its text,
+// as copies: a part of a string keeps the whole of it.
+func inShort(said *models.APIError) models.APIError {
+	start := func(text string, most int) string {
+		return strings.Clone(strings.ToValidUTF8(text[:min(len(text), most)], ""))
+	}
+	return models.APIError{
+		Status: said.Status, ProviderStatus: said.ProviderStatus, UpstreamStatus: said.UpstreamStatus,
+		Type: start(said.Type, 64), Code: start(said.Code, 64), Message: start(said.Message, 500),
+	}
 }
 
 // mayBeGone reports whether a day of model's vendor is past: the one of providerID's
@@ -85,24 +127,31 @@ func (h *Handlers) endedAtOpenAI(model string) bool {
 }
 
 // goneAt is EndedModel.At for model on providerID. An answer can be about the access of
-// one organization, so it is kept for that organization.
+// one organization or of one key, so it is kept for them: a new key asks again.
 func goneAt(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string) string {
-	address := ""
+	address, key := "", ""
 	if own := orgProviderConfig(orgCfg, providerID); own != nil {
-		address = own.BaseURL
+		address, key = own.BaseURL, own.APIKey
 	}
-	return strings.Join([]string{rc.Metadata["org_id"], providerID, address, model}, "\x00")
+	what := sha256.Sum256([]byte(strings.Join([]string{providerID, address, key, model}, "\x00")))
+	return rc.Metadata["org_id"] + "\x00" + string(what[:])
+}
+
+// goneOrg is the organization of an EndedModel.At.
+func goneOrg(at string) string {
+	org, _, _ := strings.Cut(at, "\x00")
+	return org
 }
 
 // passedOver is the provider's recent answer that the model of the attempt about to run
 // is gone, when the request can try others first; nil when the provider is asked.
 func (h *Handlers) passedOver(rc *models.RequestContext) *models.APIError {
 	at := rc.Ended.At
-	if !rc.Auto.PassOver || at == "" || rc.Auto.Passed[at] {
+	if rc.Auto.PassOver == nil || at == "" || rc.Auto.Passed[at] {
 		return nil
 	}
 	known := h.goneModels.get(at, h.deprecationNow())
-	if known == nil {
+	if known == nil || !rc.Auto.PassOver(known) {
 		return nil
 	}
 	if rc.Auto.Passed == nil {
@@ -122,11 +171,12 @@ func failedStream(err error) (<-chan models.StreamChunk, <-chan error) {
 }
 
 // allowPassingOver lets the attempts of an auto request leave out a model that is gone,
-// when the request moves on from such an answer and chain has a model to move on to.
+// when chain has a model to move on to and the request moves on from the kept answer.
 func (h *Handlers) allowPassingOver(rc *models.RequestContext, orgCfg *tenant.OrgConfig, fo *routing.Failover, chain []string) {
-	rc.Auto.PassOver = rc.Metadata["auto_model"] != "" && len(chain) > 0 &&
-		shouldTryModelFallback(fo, rc, orgCfg, &models.APIError{Status: http.StatusNotFound, UpstreamStatus: http.StatusNotFound,
-			ProviderStatus: http.StatusNotFound, Type: models.ErrTypeInvalidRequest, Code: "model_not_found", Message: "The model does not exist"})
+	rc.Auto.PassOver = nil
+	if rc.Metadata["auto_model"] != "" && len(chain) > 0 {
+		rc.Auto.PassOver = func(known *models.APIError) bool { return shouldTryModelFallback(fo, rc, orgCfg, known) }
+	}
 }
 
 // fallbackTries is what a request tries after its first attempt: its plan, auto's further

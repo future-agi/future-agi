@@ -214,10 +214,11 @@ to do:** turn request logging on if you need these webhooks.
   regional addresses) the lists of models leave such a model out from its day on.
 - Auto routing plans as if there were no days, since only OpenAI knows whether it
   still serves a model. For each model of the plan that is past its day it can try
-  one more after the plan. When OpenAI has answered that a model is gone, auto
-  tries the others first for ten minutes and asks for this one last. Until then the
-  request log shows OpenAI's kept answer as an attempt of 0 ms. A call that names
-  the model is always sent.
+  one more after the plan. Auto moves on from every answer that a model is gone,
+  also from a 410, or a 400 that says so. After such an answer auto tries the
+  others first for ten minutes and asks for this one last, or at once with a new
+  key or address. Until then the request log shows OpenAI's kept answer as an
+  attempt of 0 ms. A call that names the model is always sent.
 - No call is refused by the day. A request that names the model is sent, since
   OpenAI can move a day and sells some customers access after it. When OpenAI
   answers that the model is gone, the client gets 410 `model_expired` with the
@@ -235,7 +236,8 @@ to do:** turn request logging on if you need these webhooks.
 
 Proof: `TestAModelPastItsDayIsStillAskedFor`, `TestAModelPastItsDayInRouting`,
 `TestTheEndedModelIsTheOneThatFailed`, `TestAJobForAModelThatIsGone`, `TestIsModelGone`,
-`TestAutoAsksLastForAModelThatIsGone`, `TestChooseAutoEndedModels`,
+`TestAutoAsksLastForAModelThatIsGone`, `TestAGoneModelIsGoneWhereItWasSaid`,
+`TestShouldAutoFallback`, `TestChooseAutoEndedModels`,
 `TestADayHoldsAtTheHostThatGivesIt`, `TestOpenAIsOwnDaysFollowTheAddress`,
 `TestDeprecationsAgreeWithLiteLLM`.
 
@@ -245,12 +247,12 @@ before the day. A program that catches `NotFoundError` to change the model has t
 catch the status 410, or the code `model_expired`, as well: the libraries of OpenAI
 and Anthropic have no class of their own for 410.
 
-### The Realtime API's models are not chat models
+### The models of a live or realtime API are not chat models
 
-- `GET /v1/models` gives `gpt-realtime` and its versions the `mode` `realtime` in
-  place of `chat`, and auto routing no longer sends them a chat request, which they
-  cannot answer. Prices are unchanged. A model of your own can have the word in its
-  name.
+- `GET /v1/models` gives the models of a live or realtime API, such as
+  `gpt-realtime`, Gemini Live and Nova Sonic, the `mode` `realtime` in place of
+  `chat`, and auto routing no longer sends them a chat request, which they cannot
+  answer. Prices are unchanged. A model of your own can have the word in its name.
 
 Proof: `TestRealtimeModelsHaveAModeOfTheirOwn`, `TestChooseAutoRealtime`.
 
