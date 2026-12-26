@@ -10,6 +10,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
@@ -619,6 +621,44 @@ def test_erase_units_removes_rows_for_good_and_quotes_citing_them(observe_projec
     assert item.quotes == [{"quote": "b", "session_id": "s9"}]
     refunds.refresh_from_db()
     assert refunds.root_cause["evidence"] == []
+
+
+@pytest.mark.parametrize(("removed", "count"), [("tombstoned", 2), ("erased", 3)])
+def test_a_removal_looks_its_facts_up_by_index_while_it_holds_the_project(
+    observe_project, removed, count
+):
+    """Every writer of the project waits until a removal is done, so what it
+    asks for once it holds the project is what the indexes find: facts by their
+    own ids, or units with the kind they are of. An erasure reads those
+    tombstoned before, which no index finds, ahead of it."""
+    fact(observe_project, "s1", summary="Read before")
+    store.tombstone_units(str(observe_project.id), ["s1"])
+    fact(observe_project, "s1")
+    fact(observe_project, "t1", unit="traces")
+    kept = fact(observe_project, "s2")
+
+    with CaptureQueriesContext(connection) as asked:
+        found = REMOVALS[removed](str(observe_project.id), ["s1", "t1"])
+
+    assert found == count
+    assert list(TopicSessionFact.objects.all()) == [kept]
+    said = [query["sql"] for query in asked]
+    held = next(n for n, sql in enumerate(said) if "FOR NO KEY UPDATE" in sql)
+    assert '"tracer_project"' in said[held]
+    of_facts = [
+        sql.partition(" WHERE ")[2]
+        for sql in said[held:]
+        if sql.startswith(
+            (
+                'SELECT "tracer_topic_session_fact"',
+                'UPDATE "tracer_topic_session_fact"',
+                'DELETE FROM "tracer_topic_session_fact"',
+            )
+        )
+    ]
+    assert of_facts
+    for where in of_facts:
+        assert '"unit" IN' in where or '"id" IN' in where, where
 
 
 # ─── The report bridge ───────────────────────────────────────────────────────

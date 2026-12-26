@@ -40,6 +40,7 @@ from tracer.models.topics import (
     TopicStatus,
     TopicTaxonomySource,
     TopicTaxonomyVersion,
+    TopicUnit,
 )
 
 logger = structlog.get_logger(__name__)
@@ -1194,6 +1195,19 @@ def active_centroids(project, lens: str) -> tuple[int, list[TopicCentroid]]:
 
 
 # ─── Retention and erasure ───────────────────────────────────────────────────
+def _live_of(project_id: str, ids: list[str]):
+    """The live facts of these units, of every kind of unit. The kinds are
+    named because the index that finds a unit (``topic_fact_unit_unique``)
+    begins with them: asked for without, Postgres reads every fact the
+    project has, and a removal holds the project meanwhile."""
+    return TopicSessionFact._base_manager.filter(
+        project_id=project_id,
+        unit__in=TopicUnit.values,
+        unit_id__in=ids,
+        deleted=False,
+    )
+
+
 def tombstone_units(project_id: str, unit_ids: list[str]) -> int:
     """Soft-deletes the facts, assignments and map points of these units.
     Returns the facts it deleted (0 when none was left)."""
@@ -1208,8 +1222,8 @@ def tombstone_units(project_id: str, unit_ids: list[str]) -> int:
         # The facts before what hangs off them: a unit being placed right now
         # (``assign``) is waited for, so its new assignment is deleted too.
         fact_ids = list(
-            TopicSessionFact._base_manager.select_for_update(no_key=True)
-            .filter(project_id=project_id, unit_id__in=ids, deleted=False)
+            _live_of(project_id, ids)
+            .select_for_update(no_key=True)
             .order_by("pk")
             .values_list("id", flat=True)
         )
@@ -1250,10 +1264,19 @@ def erase_units(project_id: str, unit_ids: list[str]) -> int:
     if not ids:
         return 0
     with transaction.atomic():
-        lock_project(project_id)
-        rows = TopicSessionFact._base_manager.filter(
-            project_id=project_id, unit_id__in=ids
+        # The tombstoned ones first, before the project is taken: no index
+        # finds them by their unit, so this reads all there are, and every
+        # writer would wait for it. One tombstoned meanwhile is found among
+        # the live ones, which are looked up before them.
+        fact_ids = set(_live_of(project_id, ids).values_list("pk", flat=True))
+        fact_ids.update(
+            TopicSessionFact._base_manager.filter(
+                project_id=project_id, unit_id__in=ids, deleted=True
+            ).values_list("pk", flat=True)
         )
+        lock_project(project_id)
+        fact_ids.update(_live_of(project_id, ids).values_list("pk", flat=True))
+        rows = TopicSessionFact._base_manager.filter(pk__in=fact_ids)
         # As in ``tombstone_units``: the facts before what hangs off them.
         list(rows.select_for_update().order_by("pk").values_list("pk", flat=True))
         _, per_model = rows.delete()
