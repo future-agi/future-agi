@@ -364762,6 +364762,11 @@
                     "items": {
                         "$ref": "#/definitions/DashboardQuerySeriesPoint"
                     }
+                },
+                "aggregate_value": {
+                    "title": "Aggregate value",
+                    "type": "number",
+                    "x-nullable": true
                 }
             }
         },

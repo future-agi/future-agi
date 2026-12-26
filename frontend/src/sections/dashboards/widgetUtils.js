@@ -1358,7 +1358,7 @@ export const resolveSavedSelection = (savedKeys, series) => {
  */
 export function buildHorizontalBarRows(chartSeries = [], { stacked = false } = {}) {
   const entries = (Array.isArray(chartSeries) ? chartSeries : []).map((s, index) => {
-    const value = getSeriesScalar(s?.data, s?.aggregation);
+    const value = getSeriesScalar(s?.data, s?.aggregation, s?.aggregateValue);
     const numericValue = value == null ? 0 : value;
     const name = s?.name || "";
     const metricName = s?.metricName || name;

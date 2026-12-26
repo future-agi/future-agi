@@ -5537,7 +5537,11 @@ function WidgetEditorBody() {
               const rows = previewSeries.map((s) => {
                 // Agg column header is aggregation-derived, so the value must
                 // honour that aggregation too.
-                const avg = getSeriesScalar(s.data, s.aggregation);
+                const avg = getSeriesScalar(
+                  s.data,
+                  s.aggregation,
+                  s.aggregateValue,
+                );
                 return [
                   s.name,
                   avg == null ? "—" : avg.toFixed(2),
@@ -5578,7 +5582,11 @@ function WidgetEditorBody() {
               const rows = previewSeries.map((s) => {
                 // Agg column header is aggregation-derived, so the value must
                 // honour that aggregation too.
-                const avg = getSeriesScalar(s.data, s.aggregation);
+                const avg = getSeriesScalar(
+                  s.data,
+                  s.aggregation,
+                  s.aggregateValue,
+                );
                 return [
                   s.name,
                   avg == null ? "—" : avg.toFixed(2),
@@ -6349,7 +6357,11 @@ function WidgetEditorBody() {
                         {chartSeries.map((s, i) => {
                           // Honour the metric's own aggregation and unit, so
                           // this matches the saved widget exactly.
-                          const value = getSeriesScalar(s.data, s.aggregation);
+                          const value = getSeriesScalar(
+                            s.data,
+                            s.aggregation,
+                            s.aggregateValue,
+                          );
                           const cellConfig = s.unit
                             ? {
                                 ...leftAxisFormatConfig,
@@ -6864,10 +6876,12 @@ function WidgetEditorBody() {
                     const avgA = getSeriesScalar(
                       previewSeries[a].data,
                       previewSeries[a].aggregation,
+                      previewSeries[a].aggregateValue,
                     );
                     const avgB = getSeriesScalar(
                       previewSeries[b].data,
                       previewSeries[b].aggregation,
+                      previewSeries[b].aggregateValue,
                     );
                     const scoreA =
                       avgA == null ? Number.NEGATIVE_INFINITY : avgA;
@@ -7048,7 +7062,11 @@ function WidgetEditorBody() {
                             const s = previewSeries[si];
                             const checked =
                               visibleSeries === null || visibleSeries.has(si);
-                            const avg = getSeriesScalar(s.data, s.aggregation);
+                            const avg = getSeriesScalar(
+                              s.data,
+                              s.aggregation,
+                              s.aggregateValue,
+                            );
                             const color = getSeriesColor(
                               s.name,
                               seriesColorMap,

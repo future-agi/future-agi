@@ -2001,6 +2001,35 @@ describe("WidgetChart — derived-metric interval on a metric card", () => {
     expect(screen.queryByText(/^95% interval /)).not.toBeInTheDocument();
   });
 
+  it("shows the whole-window aggregate value instead of the bucket mean", () => {
+    const points = [
+      { timestamp: "2026-07-09T00:00:00Z", value: 2 },
+      { timestamp: "2026-07-10T00:00:00Z", value: 2 },
+      { timestamp: "2026-07-11T00:00:00Z", value: 2 },
+    ];
+    const result = queryResult(points);
+    result.data.result.metrics[0].series[0].aggregate_value = 6;
+    h.query.data = result;
+    render(<WidgetChart widget={metricWidget} globalDateRange={null} />);
+
+    expect(
+      screen.getByRole("heading", { name: /^6(\.0+)?$/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("falls back to the bucket mean when no aggregate value is sent", () => {
+    h.query.data = queryResult([
+      { timestamp: "2026-07-09T00:00:00Z", value: 2 },
+      { timestamp: "2026-07-10T00:00:00Z", value: 2 },
+      { timestamp: "2026-07-11T00:00:00Z", value: 2 },
+    ]);
+    render(<WidgetChart widget={metricWidget} globalDateRange={null} />);
+
+    expect(
+      screen.getByRole("heading", { name: /^2(\.0+)?$/ }),
+    ).toBeInTheDocument();
+  });
+
   it("shows nothing extra for ordinary metric cards", () => {
     h.query.data = queryResult([
       { timestamp: "2026-07-09T00:00:00Z", value: 7 },

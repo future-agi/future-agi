@@ -924,6 +924,8 @@ class DashboardQuerySeriesPointSerializer(serializers.Serializer):
 class DashboardQuerySeriesSerializer(serializers.Serializer):
     name = serializers.CharField(allow_blank=True)
     data = DashboardQuerySeriesPointSerializer(many=True)
+    # Whole-window value of the series (exact trace reads only).
+    aggregate_value = serializers.FloatField(allow_null=True, required=False)
 
 
 class DashboardQueryMetricResultSerializer(serializers.Serializer):

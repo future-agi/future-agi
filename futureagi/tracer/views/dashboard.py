@@ -7128,6 +7128,12 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             trace_builder = DashboardQueryBuilderV2(trace_config)
             trace_builder._latest_state_spans_required = True
+            # Only the trace-only formatter publishes the whole-window row.
+            trace_builder.include_period_aggregate = (
+                not dataset_metrics
+                and not simulation_metrics
+                and query_config.get("query_mode") != DISTRIBUTION_QUERY_MODE
+            )
             if project_ids:
                 trace_prepared = DashboardViewSet._prepare_metric_queries(trace_builder)
                 trace_query_groups = trace_builder.group_prepared_metric_queries(
