@@ -1351,6 +1351,199 @@ describe("list cursor pagination", () => {
     );
   });
 
+  describe("carried prefix after the completed page is evicted", () => {
+    const ids = (from, to) =>
+      Array.from({ length: to - from + 1 }, (_, index) => ({
+        id: from + index,
+      }));
+    const evictCompleted = (pagination) =>
+      pagination.cacheCompletedVisiblePage(99, {
+        rows: [],
+        response: null,
+        metadata: {},
+        isLastPage: true,
+        canPrefetch: false,
+      });
+    // Mirrors the grids: the first request reads the page's checkpoint.
+    const loadPage = (pagination, pageNumber, responses = []) => {
+      let index = 0;
+      const loadResponse = vi.fn(async () => {
+        pagination.requestParams(pageNumber, { page_size: 25 });
+        return responses[index++];
+      });
+      const nextResponse = vi.fn(async () => responses[index++]);
+      const page = loadExactListPage({
+        pagination,
+        pageNumber,
+        targetRowCount: 25,
+        loadResponse,
+        nextResponse,
+        rowsFromResponse: (response) => response.rows,
+        metadataFromResponse: (response) => response.metadata,
+        rowIdentity: (row) => row.id,
+      });
+      return { page, loadResponse, nextResponse };
+    };
+    const rowIds = async (page) => (await page).rows.map(({ id }) => id);
+    const range = (from, to) =>
+      Array.from({ length: to - from + 1 }, (_, index) => from + index);
+
+    it("rebuilds a carried page that needed continuation hops", async () => {
+      const pagination = createListCursorPagination({
+        maxCompletedPages: 1,
+        maxCursorCheckpoints: 8,
+      });
+      await loadPage(pagination, 0, [
+        exactResponse(ids(1, 1), true, "after-1"),
+        exactResponse(ids(2, 26), true, "after-26"),
+      ]).page;
+      const pageOneChunks = [
+        exactResponse(ids(27, 27), true, "after-27"),
+        exactResponse(ids(28, 50), true, "after-50"),
+      ];
+      expect(await rowIds(loadPage(pagination, 1, pageOneChunks).page)).toEqual(
+        range(26, 50),
+      );
+      await loadPage(pagination, 2, [exactResponse(ids(51, 51), false, null)])
+        .page;
+
+      const reload = loadPage(pagination, 1, pageOneChunks);
+      expect(await rowIds(reload.page)).toEqual(range(26, 50));
+      expect(reload.loadResponse).not.toHaveBeenCalled();
+      expect(reload.nextResponse.mock.calls.map(([cursor]) => cursor)).toEqual([
+        "after-26",
+        "after-27",
+      ]);
+    });
+
+    it("rebuilds a terminal mixed page", async () => {
+      const pagination = createListCursorPagination({ maxCompletedPages: 1 });
+      await loadPage(pagination, 0, [
+        exactResponse(ids(1, 1), true, "after-1"),
+        exactResponse(ids(2, 26), true, "after-26"),
+      ]).page;
+      const tail = [exactResponse(ids(27, 28), false, null)];
+      await loadPage(pagination, 1, tail).page;
+      evictCompleted(pagination);
+
+      const reload = loadPage(pagination, 1, tail);
+      expect(await rowIds(reload.page)).toEqual([26, 27, 28]);
+      expect(reload.loadResponse).not.toHaveBeenCalled();
+      expect(reload.nextResponse.mock.calls.map(([cursor]) => cursor)).toEqual([
+        "after-26",
+      ]);
+    });
+
+    it("rebuilds a page made only of carried rows", async () => {
+      const pagination = createListCursorPagination({ maxCompletedPages: 1 });
+      await loadPage(pagination, 0, [
+        exactResponse(ids(1, 50), true, "after-50"),
+      ]).page;
+      await loadPage(pagination, 1).page;
+      const pageTwoChunk = [exactResponse(ids(51, 75), true, "after-75")];
+      const pageTwo = loadPage(pagination, 2, pageTwoChunk);
+      expect(await rowIds(pageTwo.page)).toEqual(range(51, 75));
+      expect(pageTwo.loadResponse).toHaveBeenCalledTimes(1);
+      expect(pagination.requestParams(2, { page_size: 25 }).cursor).toBe(
+        "after-50",
+      );
+
+      const reload = loadPage(pagination, 1);
+      expect(await rowIds(reload.page)).toEqual(range(26, 50));
+      expect(reload.loadResponse).not.toHaveBeenCalled();
+      expect(reload.nextResponse).not.toHaveBeenCalled();
+
+      expect(await rowIds(loadPage(pagination, 2, pageTwoChunk).page)).toEqual(
+        range(51, 75),
+      );
+    });
+
+    it("serves a terminal carried prefix without a checkpoint", async () => {
+      const pagination = createListCursorPagination({ maxCompletedPages: 1 });
+      await loadPage(pagination, 0, [
+        exactResponse(ids(1, 1), true, "after-1"),
+        exactResponse(ids(2, 26), false, null),
+      ]).page;
+      await loadPage(pagination, 1).page;
+      evictCompleted(pagination);
+      expect(pagination.canReachPage(1)).toBe(false);
+      expect(() => pagination.requestParams(1, { page_size: 25 })).toThrow(
+        "Continuation cursor is unavailable",
+      );
+
+      const reload = loadPage(pagination, 1);
+      expect(await rowIds(reload.page)).toEqual([26]);
+      expect(reload.loadResponse).not.toHaveBeenCalled();
+    });
+
+    it("drops the checkpoint together with an evicted carried prefix", async () => {
+      const pagination = createListCursorPagination({
+        maxCompletedPages: 1,
+        maxCursorCheckpoints: 8,
+        maxCarriedPrefixes: 2,
+      });
+      await loadPage(pagination, 0, [
+        exactResponse(ids(1, 100), true, "after-100"),
+      ]).page;
+      for (const pageNumber of [1, 2, 3]) {
+        await loadPage(pagination, pageNumber).page;
+      }
+      expect(pagination.retainedStateCounts().carriedPages).toBe(2);
+      expect(pagination.canReachPage(1)).toBe(false);
+
+      await expect(loadPage(pagination, 1).page).rejects.toThrow(
+        "Continuation cursor is unavailable",
+      );
+    });
+
+    it("fails closed when a carried page's checkpoint is pruned alone", async () => {
+      const pagination = createListCursorPagination({
+        maxCompletedPages: 1,
+        maxCursorCheckpoints: 4,
+      });
+      await loadPage(pagination, 0, [
+        exactResponse(ids(1, 100), true, "after-100"),
+      ]).page;
+      for (const pageNumber of [1, 2, 3]) {
+        await loadPage(pagination, pageNumber).page;
+      }
+      const pageFour = loadPage(pagination, 4, [
+        exactResponse(ids(101, 125), true, "after-125"),
+      ]);
+      await pageFour.page;
+      expect(pageFour.loadResponse).toHaveBeenCalledTimes(1);
+      expect(pagination.retainedStateCounts().carriedPages).toBe(3);
+
+      await expect(loadPage(pagination, 1).page).rejects.toThrow(
+        "Continuation cursor is unavailable",
+      );
+      expect(pagination.retainedStateCounts().carriedPages).toBe(2);
+    });
+
+    it("clears carried prefixes on reset and numbered fallback", async () => {
+      const pagination = createListCursorPagination();
+      const seed = () =>
+        loadPage(pagination, 0, [exactResponse(ids(1, 50), true, "after-50")])
+          .page;
+      await seed();
+      expect(pagination.retainedStateCounts().carriedPages).toBe(1);
+      pagination.reset();
+      expect(pagination.retainedStateCounts().carriedPages).toBe(0);
+      await seed();
+      pagination.fallbackToNumbered();
+      expect(pagination.retainedStateCounts().carriedPages).toBe(0);
+    });
+
+    it("rejects an invalid carried prefix cache size", () => {
+      expect(() =>
+        createListCursorPagination({
+          maxCompletedPages: 5,
+          maxCarriedPrefixes: 4,
+        }),
+      ).toThrow("Invalid carried list prefix cache size");
+    });
+  });
+
   it("reuses a completed page without replaying its signed cursor", async () => {
     const pagination = createListCursorPagination();
     const rows = Array.from({ length: 25 }, (_, index) => ({
