@@ -64212,11 +64212,22 @@ export interface SimulationRunGroupDetailResponseApi {
   members: SimulationRunGroupMemberApi[];
 }
 
+export type SimulationRunPolicyApiLimitedRunsItem =
+  (typeof SimulationRunPolicyApiLimitedRunsItem)[keyof typeof SimulationRunPolicyApiLimitedRunsItem];
+
+export const SimulationRunPolicyApiLimitedRunsItem = {
+  environment: "environment",
+  voice: "voice",
+  text: "text",
+} as const;
+
 export interface SimulationRunPolicyApi {
   max_run_credits: number | null;
   updated_at: string | null;
   can_edit: boolean;
   billing_active: boolean;
+  /** The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit. */
+  limited_runs: SimulationRunPolicyApiLimitedRunsItem[];
 }
 
 export interface SimulationRunPolicyWriteApi {

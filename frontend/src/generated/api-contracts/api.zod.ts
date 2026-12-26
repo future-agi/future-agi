@@ -143152,6 +143152,11 @@ export const SimulateApiRunPolicyListResponse = zod.object({
   updated_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
   can_edit: zod.boolean(),
   billing_active: zod.boolean(),
+  limited_runs: zod
+    .array(zod.enum(["environment", "voice", "text"]))
+    .describe(
+      "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
+    ),
 });
 
 /**
@@ -143184,6 +143189,11 @@ export const SimulateApiRunPolicyUpdateResponse = zod.object({
   updated_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
   can_edit: zod.boolean(),
   billing_active: zod.boolean(),
+  limited_runs: zod
+    .array(zod.enum(["environment", "voice", "text"]))
+    .describe(
+      "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
+    ),
 });
 
 /**
