@@ -89,7 +89,7 @@ var (
 			{name: "tools", object: [3]int64{460, 460, 480}},
 		},
 		"/v1/rerank": {
-			{name: "documents", str: [3]int64{60, 440, 1180}},
+			{name: "documents", str: [3]int64{500, 500, 1180}},
 		},
 		"/v1/search": {},
 	}
