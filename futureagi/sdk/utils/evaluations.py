@@ -75,6 +75,18 @@ SYNC_EVAL_TIMEOUT_MESSAGE = (
     "Finished items are in completed_results; resend only the items from "
     "failed_index onward, or use is_async=true."
 )
+COMPOSITE_ALL_CHILDREN_FAILED = "Every child evaluation of this composite failed."
+
+
+def evaluation_status_for_result(result: dict) -> tuple[StatusChoices, str | None]:
+    """The stored status and error message of a returned eval result.
+
+    `failure` is the verdict (e.g. a Fail choice); only `execution_error`
+    (a composite whose children all failed) marks a failed run.
+    """
+    if result.get("execution_error"):
+        return StatusChoices.FAILED, COMPOSITE_ALL_CHILDREN_FAILED
+    return StatusChoices.COMPLETED, None
 
 
 class StandaloneEvalTimeoutError(StandaloneEvalRequestError):
@@ -410,6 +422,9 @@ def _run_composite_eval(
         raise StandaloneEvaluationError(e) from e
 
     runtime_ms = int((time.time() - start_time) * 1000)
+    all_children_failed = bool(outcome.child_results) and all(
+        cr.status == "failed" for cr in outcome.child_results
+    )
     if (
         getattr(eval_template, "aggregation_enabled", True)
         and outcome.aggregate_score is not None
@@ -420,9 +435,7 @@ def _run_composite_eval(
     else:
         value = outcome.summary or ""
         output_type = (eval_template.config or {}).get("output", "text")
-        failure = bool(outcome.child_results) and all(
-            cr.status == "failed" for cr in outcome.child_results
-        )
+        failure = all_children_failed
 
     data: dict[str, Any] = {
         "aggregate_score": outcome.aggregate_score,
@@ -438,6 +451,8 @@ def _run_composite_eval(
     return {
         "data": data,
         "failure": failure,
+        # The only run-level error a returned result carries; `failure` is the verdict.
+        "execution_error": all_children_failed,
         "reason": outcome.summary or "",
         "runtime": runtime_ms,
         "model": model,
@@ -1089,9 +1104,7 @@ def _create_evaluation(
     ``on_created`` is called with the row as soon as it exists (the
     Idempotency-Key claim records the id before anything later can fail).
     """
-    status = (
-        StatusChoices.COMPLETED if not result.get("failure") else StatusChoices.FAILED
-    )
+    status, error_message = evaluation_status_for_result(result)
     trace_data: dict[str, Any] | None = None
     if trace_eval:
         trace_data = {"span_id": span_id, "custom_eval_name": custom_eval_name}
@@ -1116,6 +1129,7 @@ def _create_evaluation(
         output_type=result.get("output"),
         value=result.get("value"),
         status=status,
+        error_message=error_message,
         error_localizer_enabled=error_localizer_enabled,
         trace_data=trace_data,
     )

@@ -49,7 +49,7 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
         from model_hub.tasks.user_evaluation import (
             trigger_error_localization_for_standalone,
         )
-        from sdk.utils.evaluations import _run_eval
+        from sdk.utils.evaluations import _run_eval, evaluation_status_for_result
         from tracer.utils.inline_evals import trigger_inline_eval
 
         evaluation = Evaluation.objects.select_related(
@@ -103,15 +103,17 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
             evaluation.metadata = result_meta
         evaluation.output_type = eval_result.get("output")
         evaluation.value = eval_result.get("value")
-        evaluation.status = StatusChoices.COMPLETED
-        evaluation.error_message = None
+        evaluation.status, evaluation.error_message = evaluation_status_for_result(
+            eval_result
+        )
 
         # NB: the engine's `failure` flag is a verdict indicator
         # (e.g. "this eval returned a Fail choice"), not an execution
         # failure. A run that produced a valid value/reason is always
         # COMPLETED from the API status perspective — the verdict is
         # carried in `value`/`output_type`. Real execution errors are
-        # caught by the except branch below.
+        # caught by the except branch below; a composite whose children
+        # all failed (`execution_error`) is the one returned result stored FAILED.
 
         # Trigger error localization if enabled
         if evaluation.error_localizer_enabled:

@@ -261,6 +261,7 @@ def test_run_eval_composite_without_aggregation_uses_summary():
     assert res["value"] == "All good"
     assert res["output"] == "text"
     assert res["failure"] is False
+    assert res["execution_error"] is False
 
 
 def test_run_eval_composite_raises_on_no_children_and_propagates_denial():
@@ -301,3 +302,106 @@ def test_run_eval_composite_raises_on_no_children_and_propagates_denial():
             _run_eval(
                 parent, {"text": "hello"}, None, user, workspace, organization=org
             )
+
+
+def _child_result(name, order, status, score=None):
+    return CompositeChildResult(
+        child_id=str(uuid4()),
+        child_name=name,
+        order=order,
+        score=score,
+        output=score,
+        reason=None if status == "failed" else "ran",
+        output_type="score",
+        status=status,
+        error="boom" if status == "failed" else None,
+        weight=1.0,
+    )
+
+
+def _run_composite(parent, outcome):
+    links = [_make_child_link("child_a", ["text"], order=0)]
+    org = SimpleNamespace(id=uuid4())
+    user = SimpleNamespace(id=uuid4(), organization=org)
+    workspace = SimpleNamespace(id=uuid4(), organization=org)
+    with (
+        patch(
+            "model_hub.models.evals_metric.CompositeEvalChild.objects.filter",
+            return_value=_mock_child_qs(links),
+        ),
+        patch(
+            "model_hub.utils.composite_execution.prepare_composite_child",
+            side_effect=lambda link, org=None: (link.child, None),
+        ),
+        patch(
+            "model_hub.utils.composite_execution.execute_composite_children_sync",
+            return_value=outcome,
+        ),
+    ):
+        return _run_eval(
+            parent, {"text": "hello"}, None, user, workspace, organization=org
+        )
+
+
+@pytest.mark.parametrize("aggregation_enabled", [False, True])
+def test_composite_with_every_child_failed_is_an_execution_error(
+    aggregation_enabled,
+):
+    parent = _make_composite_template(aggregation_enabled=aggregation_enabled)
+    outcome = CompositeRunOutcome(
+        child_results=[
+            _child_result("child_a", 0, "failed"),
+            _child_result("child_b", 1, "failed"),
+        ],
+        aggregate_score=None,
+        aggregate_pass=None,
+        summary="0/2 ran",
+        error_localizer_results=None,
+    )
+
+    res = _run_composite(parent, outcome)
+
+    assert res["execution_error"] is True
+    assert res["failure"] is True
+
+
+@pytest.mark.parametrize(
+    "aggregation_enabled, children, aggregate_score, aggregate_pass, failure",
+    [
+        pytest.param(
+            True,
+            [("child_a", "completed", 0.2)],
+            0.2,
+            False,
+            True,
+            id="aggregated-fail-verdict",
+        ),
+        pytest.param(
+            False,
+            [("child_a", "failed", None), ("child_b", "completed", 0.8)],
+            None,
+            None,
+            False,
+            id="one-child-failed",
+        ),
+    ],
+)
+def test_composite_verdict_or_partial_failure_is_not_an_execution_error(
+    aggregation_enabled, children, aggregate_score, aggregate_pass, failure
+):
+    parent = _make_composite_template(aggregation_enabled=aggregation_enabled)
+    outcome = CompositeRunOutcome(
+        child_results=[
+            _child_result(name, order, status, score)
+            for order, (name, status, score) in enumerate(children)
+        ],
+        aggregate_score=aggregate_score,
+        aggregate_pass=aggregate_pass,
+        summary="summary",
+        error_localizer_results=None,
+    )
+
+    res = _run_composite(parent, outcome)
+
+    assert res["execution_error"] is False
+    assert res["failure"] is failure

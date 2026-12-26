@@ -237,11 +237,9 @@ def citation_judge(citation_template, monkeypatch):
     return judge
 
 
-@pytest.mark.parametrize(
-    "score, status", [(0.0, "failed"), (5 / 11, "failed"), (0.5, "completed")]
-)
+@pytest.mark.parametrize("score", [0.0, 5 / 11, 0.5])
 def test_standalone_saves_citation_score_status(
-    citation_template, citation_judge, user, monkeypatch, score, status
+    citation_template, citation_judge, user, monkeypatch, score
 ):
     from sdk.utils.evaluations import _create_evaluation
 
@@ -260,7 +258,8 @@ def test_standalone_saves_citation_score_status(
         citation_template, inputs, user, {}, result, False, False, None, None
     )
     saved.refresh_from_db()
-    assert saved.status == status
+    # A passing or failing score is a completed run; the verdict is in the data.
+    assert saved.status == "completed"
     assert saved.data["result"] == score
 
 
