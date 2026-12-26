@@ -1,7 +1,7 @@
 import json
 import os
 from collections.abc import Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from urllib.parse import quote
 
@@ -127,6 +127,22 @@ class GatewayClient:
         self.base_url = base_url.rstrip("/")
         self.admin_base_url = (admin_base_url or base_url).rstrip("/")
         self.admin_token = admin_token
+        self._shared = None
+
+    @contextmanager
+    def shared_connections(self):
+        """The requests in this block share their connections, also those that several
+        threads send. A connection of its own costs each request some milliseconds."""
+        with httpx.Client(timeout=DEFAULT_TIMEOUT) as self._shared:
+            try:
+                yield self
+            finally:
+                self._shared = None
+
+    def _connection(self, timeout):
+        if self._shared is not None:
+            return nullcontext(self._shared)
+        return httpx.Client(timeout=timeout)
 
     def _headers(self):
         headers = {"Content-Type": "application/json"}
@@ -154,7 +170,7 @@ class GatewayClient:
         target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
         url = f"{target_base}{path}"
         try:
-            with httpx.Client(timeout=timeout) as client:
+            with self._connection(timeout) as client:
                 resp = client.request(
                     method,
                     url,

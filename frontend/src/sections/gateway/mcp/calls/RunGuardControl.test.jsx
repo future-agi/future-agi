@@ -247,6 +247,9 @@ describe("RunGuardControl state", () => {
     const shown = () =>
       screen.getAllByRole("region", { name: /^Run guard: Budget scope/ });
     expect(shown()).toHaveLength(20);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      `resumed: ${scopes.slice(0, 10).join(", ")} and 13 more.`,
+    );
     fireEvent.click(
       screen.getByRole("button", { name: "Show 3 more budget scopes" }),
     );

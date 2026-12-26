@@ -102,7 +102,8 @@ type AgentContext struct {
 
 // NamedRun is the run that a request names on a route that leaves
 // RequestContext.Agent empty: a run there would ask for the run's budget, which
-// that route cannot hold (capbudget.NativeCapsRequired). Only the log reads it.
+// that route cannot hold (capbudget.NativeCapsRequired). The log and the stop of a run
+// read it.
 type NamedRun struct {
 	RunID, ParentRunID, RootRunID, BudgetScope string
 }

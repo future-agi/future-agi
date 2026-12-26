@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -149,6 +150,9 @@ func TestAStoppedRunGetsNoAnswerOnAnyRoute(t *testing.T) {
 				if status, body, calls := send(`"metadata":{"agent":{"run_id":"` + run + `"}}`); status != http.StatusPaymentRequired || calls != 0 {
 					t.Errorf("named in the body: HTTP %d after %d calls, want 402: %s", status, calls, body)
 				}
+				if status, body, calls := send(`"metadata":{"agent":{"budget_scope":"`+run+`"}}`, "x-agentcc-run-id", "another"); status != http.StatusPaymentRequired || calls != 0 {
+					t.Errorf("the run in a header, its scope in the body: HTTP %d after %d calls, want 402: %s", status, calls, body)
+				}
 			}
 			served("another run", run+"-other")
 			if _, err := store.ResumeRun(ctx, route.org, run); err != nil {
@@ -195,6 +199,90 @@ func TestACallUnderWayAtTheStopIsNotTriedAgain(t *testing.T) {
 					t.Errorf("HTTP %d after %d calls, want the provider's 503 after %d: %s", w.Code, calls, tc.calls, w.Body)
 				}
 			})
+		}
+	}
+}
+
+// The same on /v1/messages, as written and translated, also with the run in the body.
+func TestAMessagesCallUnderWayAtTheStopIsNotTriedAgain(t *testing.T) {
+	prefix := fmt.Sprintf("run-stop-messages:%d:", time.Now().UnixNano())
+	store := redisstate.NewAgentBudgetStore(r7AgentRedis(t, prefix), prefix)
+	const routing = `"retry":{"enabled":true,"max_retries":2,"initial_delay":"1ms","max_delay":"2ms","multiplier":1,"on_status_codes":[503]},` +
+		`"failover":{"enabled":true,"max_attempts":2,"on_status_codes":[503]},"model_fallbacks":{"org-model":["gpt-other","org-model-2"],"gpt-other":["org-model"]}`
+	stop := func() {
+		if _, err := store.StopRun(context.Background(), r7OrgA, "run-1", "halt", time.Hour); err != nil {
+			t.Error(err)
+		}
+	}
+	down := func(string, int, bool) (int, string) {
+		stop()
+		return http.StatusServiceUnavailable, chainOverloaded
+	}
+	for api, model := range map[string]string{"as written": "org-model", "translated": "gpt-other"} {
+		for name, meta := range map[string]string{"the run": `{"agent":{"run_id":"run-1"}}`, "its scope": `{"omega":{"run_id":"another","budget_scope":"run-1"}}`, "another run": `{"agent":{"run_id":"run-2"}}`} {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/stream=%v", api, name, stream), func(t *testing.T) {
+					if _, err := store.ResumeRun(context.Background(), r7OrgA, "run-1"); err != nil {
+						t.Fatal(err)
+					}
+					alpha, beta := startMessagesHost(t, down), startMessagesHost(t, down)
+					other := r7StartUpstream(t, func(string, int) bool { stop(); return true })
+					srv := chainGateway(t, alpha, beta, other, routing)
+					srv.handlers.SetRunBudget(agentbudget.New(agentbudget.Deps{Store: store}))
+					w := chainCall(srv, fmt.Sprintf(`{"model":%q,"max_tokens":32,"stream":%v,"metadata":%s,"messages":[{"role":"user","content":"hello"}]}`, model, stream, meta))
+					_, toAlpha, _, _ := alpha.calls()
+					_, toBeta, _, _ := beta.calls()
+					calls := len(toAlpha) + len(toBeta) + other.count()
+					if w.Code < 500 || calls != 1 && name != "another run" || calls < 4 && name == "another run" {
+						t.Errorf("HTTP %d after %d calls: %s", w.Code, calls, w.Body)
+					}
+				})
+			}
+		}
+	}
+}
+
+// The run that a runtime token fixes is the one that is asked about, whatever else the
+// request says of its run.
+func TestTheRunThatARuntimeTokenFixesComesFirst(t *testing.T) {
+	prefix := fmt.Sprintf("run-stop-token:%d:", time.Now().UnixNano())
+	store := redisstate.NewAgentBudgetStore(r7AgentRedis(t, prefix), prefix)
+	g := newOKGateway(t)
+	g.srv.handlers.SetRunBudget(agentbudget.New(agentbudget.Deps{Store: store}))
+	if _, err := store.StopRun(context.Background(), okOrg, "fixed", "halt", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	h, ctx := g.srv.handlers, context.Background()
+	for name, refusal := range map[string]func(*http.Request, *models.RequestContext) *models.APIError{
+		"responses": func(r *http.Request, rc *models.RequestContext) *models.APIError {
+			return h.callCapGate(ctx, r, rc, []byte(`{}`), nil)
+		},
+		"ocr": func(r *http.Request, rc *models.RequestContext) *models.APIError {
+			return h.stoppedRunRefusal(ctx, r, rc, []byte(`{}`), nil)
+		},
+		"messages": func(r *http.Request, rc *models.RequestContext) *models.APIError {
+			return h.messagesCallCap(ctx, r, rc, []byte(`{}`), nil, true)
+		},
+	} {
+		for _, token := range []models.RuntimeIdentity{{BudgetScope: "fixed", RootRunID: "root"}, {RootRunID: "fixed"}, {BudgetScope: "goes-on", RootRunID: "fixed"}} {
+			for _, headers := range []map[string]string{{}, {"x-agentcc-turn": "many"}, {"x-agentcc-turn": "many", "x-agentcc-tags": "a"}} {
+				rc := models.AcquireRequestContext()
+				rc.EndpointType, rc.Runtime, rc.Metadata["org_id"] = name, &token, okOrg
+				r := httptest.NewRequest(http.MethodPost, "/", nil)
+				for header, value := range headers {
+					r.Header.Set(header, value)
+				}
+				err, stopped := refusal(r, rc), messagesRunScope(rc) == "fixed"
+				if (err != nil && err.Code == agentbudget.CodeRunStopped) != stopped {
+					t.Errorf("%s, token %+v, headers %v: %v", name, token, headers, err)
+				}
+				// A stop meanwhile is read of the same run, not of the one that the request names.
+				rc.NamedRun = models.NamedRun{RunID: map[bool]string{true: "another", false: "fixed"}[stopped]}
+				if h.stoppedMeanwhile(ctx, rc, models.AttemptModelFallback) != stopped {
+					t.Errorf("%s, token %+v: a stop meanwhile is read of another run", name, token)
+				}
+				rc.Release()
+			}
 		}
 	}
 }

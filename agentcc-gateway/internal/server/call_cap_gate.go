@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -93,7 +94,7 @@ func (h *Handlers) callCapGate(ctx context.Context, r *http.Request, rc *models.
 		}
 		// No limit to apply: the agent context is ignored here, as before. The
 		// stop of a run holds whatever else is wrong with it.
-		return h.stopOf(ctx, rc, orgCfg, in.sentRun())
+		return h.stopOf(ctx, rc, orgCfg, cmp.Or(runtimeScope(rc), in.sentRun()))
 	}
 	a := &view.Agent
 	rc.NamedRun = namedRunOf(a)
@@ -108,9 +109,10 @@ func (h *Handlers) callCapGate(ctx context.Context, r *http.Request, rc *models.
 		return nil
 	}
 	if runCounted {
-		if rc.Agent.RunID == "" && rc.Agent.BudgetScope == "" {
-			// The run budget reads the run of these routes from the headers only.
-			return h.stopOf(ctx, rc, orgCfg, messagesRunScope(view))
+		// The run budget reads the run of these routes from the headers only.
+		named := messagesRunScope(view)
+		if rc.Agent.RunID == "" && rc.Agent.BudgetScope == "" || named != messagesRunScope(rc) {
+			return h.stopOf(ctx, rc, orgCfg, named)
 		}
 		return nil
 	}

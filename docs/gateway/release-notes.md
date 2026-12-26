@@ -472,8 +472,11 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
   speech relays and runs of the Assistants API. Before, only chat, Messages,
   embeddings, rerank and tool calls were refused, and embeddings and rerank only when a
   header named the run, not their body. Token counts are not refused: they cost nothing.
-- A call that is under way at the stop is finished, but nothing more is sent for it: no
-  retry, and no fallback model. The caller gets the error of the call that was made.
+- A call that is under way at the stop is finished, but nothing more is sent for it on any
+  of these APIs: no retry, and no fallback model. The caller gets the error of the call that
+  was made.
+- Embeddings and rerank also read the stop of a budget scope that only their body names,
+  beside a run in a header.
 - These APIs read the stop from Redis when a call names a run. Decisions, OCR, search,
   video, speech relays and Assistants runs did not do that before: while Redis is away,
   they answer such a call with 503 `budget_state_unavailable`, as chat does, unless the
@@ -492,11 +495,13 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
   and a run whose tool calls had no scope was said to be stopped while its model calls went
   on in theirs. The answer has two new fields: `stopped_scopes`, and `scopes_left` for
   those whose stop the gateway did not confirm. `stopped` is `true` when none is left. A
-  budget scope can belong to other runs: they are stopped too, as before.
+  budget scope can belong to other runs: they are stopped too, as before. The gateway is
+  asked for several scopes at a time and for 15 seconds at most. What is left then is
+  named, and another stop reaches more of them.
 - Its state and Resume are for each scope by itself. For the run ID alone they answer 409
   `run_scope_ambiguous`, as before, and name the scopes in `details.budget_scopes`. The page
   offers each of them. In the API, a `~` before a budget scope asks for that very one, also
-  to stop it alone.
+  to stop it alone. The answer 409 says so too.
 - The run's own page (AI Gateway > Runs) has Stop run and Resume run, for an Owner or
   Admin, up to seven days after its last request.
 - A gateway without Redis, or whose Redis is away, cannot stop a run. The page and the
@@ -507,6 +512,7 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
 Proof: `test_a_run_that_has_called_only_models_is_stopped_and_resumed`,
 `test_a_stop_reaches_the_scopes_of_the_tool_calls_and_of_the_model_calls`,
 `test_a_stop_names_the_scopes_that_it_could_not_reach`,
+`test_a_stop_reaches_thousands_of_scopes_in_time`,
 `TestAStopOfEachScopeOfARunHoldsOnEveryGateway`,
 `test_a_model_call_makes_a_run_only_for_its_organization_and_period`,
 `test_a_gateway_without_a_store_for_stops_says_so`,
@@ -514,6 +520,7 @@ Proof: `test_a_run_that_has_called_only_models_is_stopped_and_resumed`,
 `test_an_unknown_run_is_told_what_is_stored`,
 `test_a_look_up_that_takes_too_long_says_that_nothing_happened`,
 `TestAStoppedRunGetsNoAnswerOnAnyRoute`, `TestACallUnderWayAtTheStopIsNotTriedAgain`,
+`TestAMessagesCallUnderWayAtTheStopIsNotTriedAgain`,
 `TestTheLogNamesTheRunOnEveryRoute`.
 
 **Who notices:** Owners and Admins who stop a run, and agents that send

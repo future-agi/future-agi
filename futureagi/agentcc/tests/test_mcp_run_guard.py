@@ -1,10 +1,14 @@
 """DB, API, tenancy, audit, and error-boundary tests for MCP run guard."""
 
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 from django.db import DatabaseError, connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models import Organization, User
@@ -12,6 +16,7 @@ from accounts.models.audit_log import AuditLog
 from accounts.models.organization_membership import OrganizationMembership
 from agentcc.models import AgentccRequestLog, AgentccToolCall
 from agentcc.services.gateway_client import GatewayClientError
+from agentcc.views import mcp_run_guard as guard
 from agentcc.views.mcp_run_guard import (
     MCPRunGuardView,
     MCPRunResumeView,
@@ -190,7 +195,9 @@ def test_run_guard_ambiguous_scope_invalid_body_and_error_mapping():
     with (
         patch("agentcc.views.mcp_run_guard.get_gateway_client", return_value=ok_client),
         patch.object(
-            AuditLog.no_workspace_objects, "create", side_effect=DatabaseError("db err")
+            AuditLog.no_workspace_objects,
+            "bulk_create",
+            side_effect=DatabaseError("db err"),
         ),
     ):
         db_req = factory.post("/agentcc/mcp/runs/run-one/stop/", {}, format="json")
@@ -308,7 +315,7 @@ def test_a_stop_reaches_the_scopes_of_the_tool_calls_and_of_the_model_calls():
     assert response.data["stopped_scopes"] == ["models-scope", "run-models"]
     assert response.data["scopes_left"] == []
     assert response.data["run_id"] == "run-models"
-    assert [call.args for call in client.stop_run.call_args_list] == [
+    assert sorted(call.args for call in client.stop_run.call_args_list) == [
         (str(org.pk), "models-scope"),
         (str(org.pk), "run-models"),
     ]
@@ -325,11 +332,17 @@ def test_a_stop_reaches_the_scopes_of_the_tool_calls_and_of_the_model_calls():
     [
         ({"b"}, ["a", "c", "d", "e"], 5),
         ({"a", "b"}, ["c", "d", "e"], 5),
-        ({"a", "b", "c", "d"}, [], 3),
+        ({"a", "b", "c", "d", "e"}, [], 3),
         ({"b", "c", "d"}, ["a"], 4),
     ],
 )
-def test_a_stop_names_the_scopes_that_it_could_not_reach(failing, stopped, asked):
+def test_a_stop_names_the_scopes_that_it_could_not_reach(
+    monkeypatch, failing, stopped, asked
+):
+    # One at a time and in this order, so that it is known which come before the third
+    # that fails.
+    monkeypatch.setattr(guard, "_STOPS_AT_ONCE", 1)
+    monkeypatch.setattr(guard.random, "sample", lambda scopes, _: scopes[::-1])
     org, admin = _make_org_and_user("rg-left")
     for scope in ("a", "b", "c", "d", "e"):
         _log_model_call(org, f"req-{scope}", budget_scope=scope)
@@ -360,6 +373,111 @@ def test_a_stop_names_the_scopes_that_it_could_not_reach(failing, stopped, asked
     assert response.data["stopped"] is False
     assert response.data["stopped_scopes"] == stopped
     assert response.data["scopes_left"] == sorted({*"abcde"} - {*stopped})
+
+
+def test_a_stop_reaches_thousands_of_scopes_in_time(monkeypatch):
+    org, admin = _make_org_and_user("rg-many")
+    scopes = {f"scope-{index}" for index in range(3000)}
+    asked, most, lock = [], [0, 0], threading.Lock()
+
+    def stop(_org, scope, **_):
+        with lock:
+            asked.append(scope)
+            most[0] += 1
+            most[1] = max(most)
+        time.sleep(0.004)
+        with lock:
+            most[0] -= 1
+        return _state(org, scope, stopped=True)
+
+    client = MagicMock()
+    client.stop_run.side_effect = stop
+
+    def stop_run():
+        asked.clear()
+        request = APIRequestFactory().post("/", {}, format="json")
+        request.organization = org
+        force_authenticate(request, user=admin)
+        with (
+            patch.object(guard, "get_gateway_client", return_value=client),
+            patch.object(guard, "_request_scopes", return_value=scopes),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            answer = MCPRunStopView.as_view()(request, run_id="run-models")
+        assert answer.status_code == 200, answer.data
+        audited = [q for q in queries if q["sql"].startswith("INSERT")]
+        assert len(audited) <= 3
+        return answer.data
+
+    data = stop_run()
+    assert (data["stopped"], data["scopes_left"]) == (True, [])
+    assert data["stopped_scopes"] == sorted(scopes) == sorted(asked)
+    assert 8 < most[1] <= 16
+    logged = AuditLog.objects.filter(organization=org, action="mcp_run_stop")
+    assert len({entry.target_id for entry in logged}) == logged.count() == 3000
+
+    # When the time is over, the rest is named, and another stop reaches others.
+    monkeypatch.setattr(guard, "_STOP_SECONDS", 0.05)
+    first, second = stop_run(), stop_run()
+    for data in (first, second):
+        assert data["stopped"] is False
+        assert 0 < len(data["stopped_scopes"]) < 3000
+        assert {*data["stopped_scopes"], *data["scopes_left"]} == scopes
+    assert first["stopped_scopes"] != second["stopped_scopes"]
+
+
+def test_a_gateway_that_does_not_answer_is_asked_a_few_times_only():
+    org, admin = _make_org_and_user("rg-silent")
+    client = MagicMock()
+
+    def silent(*_args, **_kwargs):
+        time.sleep(0.2)
+        raise GatewayClientError("timed out")
+
+    client.stop_run.side_effect = silent
+    request = APIRequestFactory().post("/", {}, format="json")
+    request.organization = org
+    force_authenticate(request, user=admin)
+    with (
+        patch.object(guard, "get_gateway_client", return_value=client),
+        patch.object(
+            guard, "_request_scopes", return_value={f"s-{i}" for i in range(500)}
+        ),
+    ):
+        response = MCPRunStopView.as_view()(request, run_id="run-models")
+    assert (response.status_code, response.data["code"]) == (502, "gateway_unreachable")
+    # Those of the first round, and what begins before the third of them has failed.
+    assert client.stop_run.call_count <= 18
+
+
+def test_the_stops_of_one_run_share_their_connections():
+    org, admin = _make_org_and_user("rg-shared")
+    opened, paths = [], []
+
+    def answer(request):
+        paths.append(request.url.path)
+        scope = request.url.path.split("/")[-2]
+        return httpx.Response(200, json=_state(org, scope, stopped=True))
+
+    real = httpx.Client
+
+    def open_client(**options):
+        opened.append(options)
+        return real(transport=httpx.MockTransport(answer), **options)
+
+    request = APIRequestFactory().post("/", {}, format="json")
+    request.organization = org
+    force_authenticate(request, user=admin)
+    with (
+        patch("agentcc.services.gateway_client.httpx.Client", open_client),
+        patch.object(
+            guard, "_request_scopes", return_value={f"s-{i}" for i in range(60)}
+        ),
+    ):
+        response = MCPRunStopView.as_view()(request, run_id="run-models")
+    assert response.status_code == 200, response.data
+    assert len(response.data["stopped_scopes"]) == len(paths) == 60
+    assert len(opened) == 1
 
 
 @pytest.mark.parametrize(
@@ -398,6 +516,7 @@ def test_each_budget_scope_of_a_run_is_stopped_by_itself(django_assert_num_queri
         assert response.status_code == 409
         assert response.data["code"] == "run_scope_ambiguous"
         assert "tool call" not in response.data["result"]
+        assert "/agentcc/mcp/runs/~one/resume/" in response.data["result"]
         assert response.data["details"] == {
             "budget_scopes": ["one", "run-models", "two"]
         }

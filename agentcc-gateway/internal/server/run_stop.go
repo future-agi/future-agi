@@ -1,8 +1,10 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
@@ -31,7 +33,7 @@ func (h *Handlers) stoppedRunRefusal(ctx context.Context, r *http.Request, rc *m
 	view := rc.CloneRequest()
 	defer view.Release()
 	if h.parseAgentContext(view, r, carrier) != nil {
-		return h.stopOf(ctx, rc, orgCfg, in.sentRun())
+		return h.stopOf(ctx, rc, orgCfg, cmp.Or(runtimeScope(rc), in.sentRun()))
 	}
 	rc.NamedRun = namedRunOf(&view.Agent)
 	return h.stopOf(ctx, rc, orgCfg, messagesRunScope(view))
@@ -69,16 +71,27 @@ func (h *Handlers) storedRun(ctx context.Context, rc *models.RequestContext, org
 
 // stoppedMeanwhile reports whether rc's run was stopped while its call was under way:
 // then nothing more is sent for it, no retry and no fallback. The stop was read before
-// the call began, so a store that cannot be read now changes nothing.
+// the call began, so a store that cannot be read now changes nothing. On the routes that
+// leave rc.Agent empty, or have only the headers' run there, the run is in rc.NamedRun.
 func (h *Handlers) stoppedMeanwhile(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind) bool {
-	scope := messagesRunScope(rc)
 	rb, _ := runBudgets.Load(h)
 	budget, ok := rb.(interface{ Scopes() *agentbudget.Scopes })
-	if kind == models.AttemptPrimary || scope == "" || !ok || budget.Scopes() == nil {
+	if kind == models.AttemptPrimary || !ok || budget.Scopes() == nil {
 		return false
 	}
-	st, err := budget.Scopes().Peek(ctx, messagesRunOrg(rc), scope)
-	return err == nil && st.Stopped
+	scope, named := messagesRunScope(rc), ""
+	if runtimeScope(rc) == "" {
+		named = cmp.Or(rc.NamedRun.BudgetScope, rc.NamedRun.RunID)
+	}
+	for _, run := range slices.Compact([]string{scope, named}) {
+		if run == "" {
+			continue
+		}
+		if st, err := budget.Scopes().Peek(ctx, messagesRunOrg(rc), run); err == nil && st.Stopped {
+			return true
+		}
+	}
+	return false
 }
 
 func namedRunOf(a *models.AgentContext) models.NamedRun {

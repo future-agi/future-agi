@@ -106,17 +106,24 @@ const reachOf = (state) => ({
   left: state?.scopes_left || [],
 });
 
+// A run can have a scope for each call: a sentence names the first few.
+const NAMED_SCOPES = 10;
+const namesOf = (scopes) =>
+  scopes.length > NAMED_SCOPES
+    ? `${scopes.slice(0, NAMED_SCOPES).join(", ")} and ${scopes.length - NAMED_SCOPES} more`
+    : scopes.join(", ");
+
 function stopFeedback(state, target) {
   const { stopped, left } = reachOf(state);
   if (left.length)
     return {
       tone: "warning",
-      text: `The run is not stopped as a whole. Stopped: ${stopped.join(", ")}. Not stopped: ${left.join(", ")}. These calls go on: stop the run again.`,
+      text: `The run is not stopped as a whole. Stopped: ${namesOf(stopped)}. Not stopped: ${namesOf(left)}. These calls go on: stop the run again.`,
     };
   if (stopped.length > 1)
     return {
       tone: "success",
-      text: `Run stopped. Its model calls and tool calls are refused in each of its budget scopes until that scope is resumed: ${stopped.join(", ")}.`,
+      text: `Run stopped. Its model calls and tool calls are refused in each of its budget scopes until that scope is resumed: ${namesOf(stopped)}.`,
     };
   return { tone: "success", text: target.stopped };
 }

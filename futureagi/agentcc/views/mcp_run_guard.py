@@ -1,7 +1,10 @@
 """Org-admin controls for a gateway run's stop and envelope guard."""
 
 import json
+import random
 import re
+import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from uuid import UUID, uuid5
 
 import structlog
@@ -42,8 +45,10 @@ RUN_GUARD_UNAVAILABLE_MESSAGE = (
     "the stops in is not available."
 )
 
-# A stop asks the gateway once for each budget scope. One that does not answer is not
-# asked hundreds of times.
+# A stop asks the gateway once for each budget scope, about several at a time and for so
+# many seconds. A gateway that does not answer is not asked hundreds of times.
+_STOPS_AT_ONCE = 16
+_STOP_SECONDS = 15
 _MAX_FAILED_STOPS = 3
 
 # What did not happen when the look-up of a run was cut off.
@@ -203,6 +208,36 @@ def _guard_state(payload, org_id, run_id):
     return {name: payload[name] for name in _STATE_TYPES}
 
 
+def _ask_for_each(scopes, ask):
+    """What ``ask`` answers for each scope, and its failures.
+
+    The scopes that it is not asked about any more are in neither: too many failed, or
+    the time is over.
+    """
+    # So that a second stop reaches others, when the time is not enough for all.
+    waiting = random.sample(scopes, len(scopes))
+    states, failures, until = {}, [], time.monotonic() + _STOP_SECONDS
+    with ThreadPoolExecutor(min(_STOPS_AT_ONCE, len(scopes))) as pool:
+        running = {}
+        while True:
+            while (
+                waiting
+                and len(running) < _STOPS_AT_ONCE
+                and len(failures) < _MAX_FAILED_STOPS
+                and time.monotonic() < until
+            ):
+                scope = waiting.pop()
+                running[pool.submit(ask, scope)] = scope
+            if not running:
+                return states, failures
+            for answer in wait(running, return_when=FIRST_COMPLETED).done:
+                scope = running.pop(answer)
+                try:
+                    states[scope] = answer.result()
+                except Exception as exc:  # noqa: BLE001 - boundary exception handling
+                    failures.append(exc)
+
+
 class _RunGuardView(APIView):
     permission_classes = [IsAuthenticated, IsOrgGatewayAdmin]
     _gm = GeneralMethods()
@@ -267,7 +302,8 @@ class _RunGuardView(APIView):
                 409,
                 "The calls of this run have more than one budget scope: "
                 f"{', '.join(sorted(scopes))}. Each has its own state and is resumed "
-                "by itself.",
+                "by itself: put ~ before its name in the address, for example "
+                f"/agentcc/mcp/runs/~{min(scopes)}/resume/.",
                 code="run_scope_ambiguous",
             )
             response.data["details"] = {"budget_scopes": sorted(scopes)}
@@ -290,24 +326,24 @@ class _RunGuardView(APIView):
                     400, _INVALID_STOP, code="invalid_stop_reason"
                 )
 
-        states, failures = {}, []
-        for run_scope in targets:
-            try:
-                call = getattr(get_gateway_client(), command)
-                states[run_scope] = _guard_state(
-                    call(str(org_id), run_scope, **kwargs), str(org_id), run_scope
-                )
-            except Exception as exc:  # noqa: BLE001 - boundary exception handling
-                # The gateway's response body or transport error can carry private
-                # diagnostics. Keep the same typed refusal as other MCP reads.
-                logger.warning(
-                    "mcp_run_guard_gateway_error",
-                    command=command,
-                    exception_type=type(exc).__name__,
-                )
-                failures.append(exc)
-                if len(failures) == _MAX_FAILED_STOPS:
-                    break
+        client = get_gateway_client()
+        with client.shared_connections():
+            states, failures = _ask_for_each(
+                targets,
+                lambda scope: _guard_state(
+                    getattr(client, command)(str(org_id), scope, **kwargs),
+                    str(org_id),
+                    scope,
+                ),
+            )
+        for failure in failures:
+            # The gateway's response body or transport error can carry private
+            # diagnostics. Keep the same typed refusal as other MCP reads.
+            logger.warning(
+                "mcp_run_guard_gateway_error",
+                command=command,
+                exception_type=type(failure).__name__,
+            )
         if not states:
             last = failures[-1]
             if (
@@ -324,15 +360,20 @@ class _RunGuardView(APIView):
         if audit_action is not None:
             try:
                 with transaction.atomic():
-                    for run_scope in states:
-                        AuditLog.no_workspace_objects.create(
-                            organization_id=org_id,
-                            actor=request.user,
-                            action=audit_action,
-                            scope=AuditScope.ORGANIZATION,
-                            target_id=_run_target(org_id, run_scope),
-                            metadata={"run_id": run_id, "run_scope": run_scope},
-                        )
+                    AuditLog.no_workspace_objects.bulk_create(
+                        [
+                            AuditLog(
+                                organization_id=org_id,
+                                actor=request.user,
+                                action=audit_action,
+                                scope=AuditScope.ORGANIZATION,
+                                target_id=_run_target(org_id, run_scope),
+                                metadata={"run_id": run_id, "run_scope": run_scope},
+                            )
+                            for run_scope in sorted(states)
+                        ],
+                        batch_size=1000,
+                    )
             except DatabaseError:
                 logger.warning("mcp_run_guard_audit_failed", action=audit_action)
                 # A confirmed gateway effect cannot be rolled back locally.
@@ -349,7 +390,7 @@ class _RunGuardView(APIView):
             state.update(
                 stopped=not left,
                 calls=sum(of_scope["calls"] for of_scope in states.values()),
-                stopped_scopes=list(states),
+                stopped_scopes=sorted(states),
                 scopes_left=left,
             )
         return Response(state)
