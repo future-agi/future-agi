@@ -173,8 +173,8 @@ export function LinkAgentPickerDialog({
     );
   };
 
-  // One that is no code agent is linked on its own page, whose drawer for it
-  // opens at once.
+  // One that is no code agent is linked on its own page, whose step for it is
+  // open there.
   const openAgent = (agentId: string) => {
     onClose();
     onConnect?.();
