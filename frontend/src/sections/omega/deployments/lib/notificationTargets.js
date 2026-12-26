@@ -4,15 +4,16 @@
 
 /** The server takes no more members than this in one rule. */
 export const MAX_MEMBERS = 10;
-/** The server lists no more channels or members than this. */
+/** The server lists no more channels or members, and no more webhooks, than this. */
 const LIST_LIMIT = 200;
+const WEBHOOK_LIMIT = 100;
 
 const NO_ADDRESS = "The server knows no email address of a member.";
 
 /**
  * Why there is nothing to choose. `none`: it can be used, but its list is
  * empty. `off`: it cannot be used; `reasons` where the server says why.
- * `unsaid`: not known.
+ * `unsaid`: not known, also when it can be used and came without a list.
  */
 export const NOTIFICATION_KINDS = [
   {
@@ -26,12 +27,16 @@ export const NOTIFICATION_KINDS = [
     label: "Slack channel",
     word: "Slack",
     none: "Slack lists no channel: its app has to be connected, and invited to a channel.",
-    off: "Slack is not available: no Slack workspace is connected.",
+    // An older server says no more when Slack took too long to answer.
+    off: "Slack is not available.",
     reasons: {
+      not_connected: "Slack is not available: no Slack workspace is connected.",
       channels_not_listed:
         "Slack did not send its list of channels. Reload the page to try again.",
     },
+    list: "channels",
     unsaid: "The server did not say whether Slack is available.",
+    unlisted: "The server did not list the Slack channels.",
   },
   {
     kind: "email",
@@ -39,8 +44,13 @@ export const NOTIFICATION_KINDS = [
     word: "Email",
     none: NO_ADDRESS,
     off: "Email is not available: the server sends no mail, or knows no email address of a member.",
-    reasons: { nobody_reachable: NO_ADDRESS },
+    reasons: {
+      nobody_reachable:
+        "Email is not available: the server knows no email address of a member.",
+    },
+    list: "recipients",
     unsaid: "The server did not say whether email is available.",
+    unlisted: "The server did not list the members who can get email.",
   },
 ];
 
@@ -66,31 +76,63 @@ export function kindState(targetKinds, kind) {
 }
 
 /**
- * Slack is connected, only its channels are not known at the moment: rules that
- * are there can work, and the next look can show the channels.
+ * Slack is or may be connected, only its channels are not known at the moment:
+ * rules that are there can work, and the next look can show the channels.
  */
 const isSlackWaiting = (targetKinds) => {
   const row = rowOf(targetKinds, "slack");
-  return row?.state !== "ready" && row?.reason === "channels_not_listed";
+  if (!row) return false;
+  return row.state === "ready"
+    ? !Array.isArray(row.channels)
+    : row.reason !== "not_connected";
 };
+
+/** Why nothing of a kind can be chosen. */
+export function whyNothing(targetKinds, kind) {
+  const { none, off, reasons, list, unsaid, unlisted } =
+    NOTIFICATION_KINDS.find((row) => row.kind === kind);
+  const row = rowOf(targetKinds, kind);
+  const state = kindState(targetKinds, kind);
+  if (state === "unknown") return unsaid;
+  // A reason that is not known here reads like none.
+  if (state === "unavailable") return reasons?.[row?.reason] ?? off;
+  return list && !Array.isArray(row?.[list]) ? unlisted : none;
+}
+
+/** Beside what can be chosen: why the kinds that are off cannot. */
+export const whyNotOffered = (targetKinds) =>
+  NOTIFICATION_KINDS.filter(
+    ({ kind }) => kindState(targetKinds, kind) === "unavailable",
+  )
+    .map(({ kind }) => whyNothing(targetKinds, kind))
+    .join(" ");
+
+/**
+ * Why the messages of a rule that is there do not arrive now. Undefined where
+ * they may: also when only the list of the Slack channels did not come.
+ */
+export function whyNobodyIsTold(rule, targetKinds) {
+  const { kind } =
+    NOTIFICATION_KINDS.find((row) => row.kind === rule.kind) ??
+    NOTIFICATION_KINDS[0];
+  if (
+    kindState(targetKinds, kind) !== "unavailable" ||
+    (kind === "slack" && isSlackWaiting(targetKinds))
+  )
+    return undefined;
+  return `Nobody gets these messages now. ${whyNothing(targetKinds, kind)}`;
+}
 
 /** What is said instead of the form when no kind has anything to choose. */
 export function nothingToChooseWords(targetKinds, rules) {
   const slackWaits = isSlackWaiting(targetKinds);
-  const states = NOTIFICATION_KINDS.map(({ kind }) =>
-    kindState(targetKinds, kind),
+  const why = NOTIFICATION_KINDS.map(({ kind }) =>
+    whyNothing(targetKinds, kind),
   );
-  const nobodyIsTold =
-    rules?.length === 0 && !slackWaits && !states.includes("unknown");
-  const why = NOTIFICATION_KINDS.map(
-    ({ kind, none, off, reasons, unsaid }, i) =>
-      ({
-        ready: none,
-        unknown: unsaid,
-        // A reason that is not known here reads like none.
-        unavailable: reasons?.[rowOf(targetKinds, kind)?.reason] ?? off,
-      })[states[i]],
+  const isUnsaid = NOTIFICATION_KINDS.some(({ unsaid, unlisted }) =>
+    why.some((words) => words && [unsaid, unlisted].includes(words)),
   );
+  const nobodyIsTold = rules?.length === 0 && !slackWaits && !isUnsaid;
   return [
     nobodyIsTold
       ? "Nobody can be told yet."
@@ -116,9 +158,11 @@ function distinct(rows) {
  * gave no list. `subscriptions` is undefined while it is being read.
  */
 export function notificationChoices(targetKinds, subscriptions) {
-  const listed = (kind, key, choice) => {
+  const listed = (kind, key, choice, isReachable = () => true) => {
     const rows = rowOf(targetKinds, kind)?.[key];
-    return Array.isArray(rows) ? distinct(rows.map(choice)) : null;
+    return Array.isArray(rows)
+      ? distinct(rows.filter(isReachable).map(choice))
+      : null;
   };
   return {
     webhook:
@@ -133,18 +177,19 @@ export function notificationChoices(targetKinds, subscriptions) {
       id,
       label: `#${name}`,
     })),
-    email:
-      listed("email", "recipients", ({ accountId, email }) => ({
-        id: accountId,
-        label: email ?? "",
-      }))
-        // A placeholder of the server: no mail reaches an address like that.
-        ?.filter(({ label }) => label && !/\.invalid/i.test(label)) ?? null,
+    email: listed(
+      "email",
+      "recipients",
+      ({ accountId, email }) => ({ id: accountId, label: email }),
+      // A placeholder of the server: no mail reaches an address like that.
+      ({ email }) => Boolean(email) && !/\.invalid$/i.test(email),
+    ),
   };
 }
 
 /** Whether the server may have left some out. */
-export const isCutOff = (targetKinds, kind) => {
+export const isCutOff = (targetKinds, kind, subscriptions) => {
+  if (kind === "webhook") return (subscriptions ?? []).length >= WEBHOOK_LIMIT;
   const row = rowOf(targetKinds, kind);
   return (row?.channels ?? row?.recipients ?? []).length >= LIST_LIMIT;
 };

@@ -193,6 +193,7 @@ from simulate.models.test_execution import CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
 from tfc.routers import primary_required
+from tfc.services.csv_export import sanitize_csv_cell
 from tfc.utils import email_unsubscribe
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import ApiErrorCode
@@ -3864,7 +3865,7 @@ def write_queue_export_csv_rows(writer, rows):
     for item_data in rows:
         review = item_data.get("review") or {}
         source_columns = [
-            item_data["source_id"],
+            sanitize_csv_cell(item_data["source_id"]),
             json.dumps(item_data["source"], cls=JSONEncoder),
         ]
         item_columns = [
@@ -3874,11 +3875,11 @@ def write_queue_export_csv_rows(writer, rows):
             item_data["order"],
             review.get("requires_review"),
             review.get("status") or "",
-            review.get("reviewed_by_name") or "",
-            review.get("reviewed_by_email") or "",
+            sanitize_csv_cell(review.get("reviewed_by_name") or ""),
+            sanitize_csv_cell(review.get("reviewed_by_email") or ""),
             review.get("reviewed_by_id") or "",
             review.get("reviewed_at") or "",
-            review.get("notes") or "",
+            sanitize_csv_cell(review.get("notes") or ""),
         ]
         if not item_data["annotations"]:
             writer.writerow(
@@ -3895,15 +3896,21 @@ def write_queue_export_csv_rows(writer, rows):
                 ]
             )
         for ann in item_data["annotations"]:
+            value = ann["value"]
+            value_cell = (
+                sanitize_csv_cell(value)
+                if isinstance(value, str)
+                else _to_cell_str(value)
+            )
             writer.writerow(
                 [
                     *item_columns,
                     ann["label_id"],
-                    ann["label_name"],
-                    _to_cell_str(ann["value"]),
+                    sanitize_csv_cell(ann["label_name"]),
+                    value_cell,
                     ann["score_source"],
-                    ann["notes"] or "",
-                    ann["annotator_name"],
+                    sanitize_csv_cell(ann["notes"] or ""),
+                    sanitize_csv_cell(ann["annotator_name"]),
                     ann["created_at"],
                     *source_columns,
                 ]
@@ -9249,31 +9256,33 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         except (TypeError, ValueError):
             return self._gm.bad_request("Invalid discussion comment.")
 
-        comment = (
-            _visible_review_comments(item, request.user, is_reviewer=is_reviewer)
-            .filter(id=comment_uuid, action=QueueItemReviewComment.ACTION_COMMENT)
-            .first()
-        )
-        if comment is None:
-            return self._gm.not_found("Discussion comment not found.")
-
         emoji = str(request.validated_data.get("emoji") or "")
         if not _is_supported_discussion_reaction(emoji):
             return self._gm.bad_request("Unsupported reaction emoji.")
 
         user_id = str(request.user.id)
-        reactions = dict(comment.reactions or {})
-        user_ids = {str(value) for value in reactions.get(emoji, [])}
-        if user_id in user_ids:
-            user_ids.remove(user_id)
-        else:
-            user_ids.add(user_id)
-        if user_ids:
-            reactions[emoji] = sorted(user_ids)
-        else:
-            reactions.pop(emoji, None)
-        comment.reactions = reactions
-        comment.save(update_fields=["reactions", "updated_at"])
+        with transaction.atomic():
+            comment = (
+                _visible_review_comments(item, request.user, is_reviewer=is_reviewer)
+                .filter(id=comment_uuid, action=QueueItemReviewComment.ACTION_COMMENT)
+                .select_for_update(of=("self",))
+                .first()
+            )
+            if comment is None:
+                return self._gm.not_found("Discussion comment not found.")
+
+            reactions = dict(comment.reactions or {})
+            user_ids = {str(value) for value in reactions.get(emoji, [])}
+            if user_id in user_ids:
+                user_ids.remove(user_id)
+            else:
+                user_ids.add(user_id)
+            if user_ids:
+                reactions[emoji] = sorted(user_ids)
+            else:
+                reactions.pop(emoji, None)
+            comment.reactions = reactions
+            comment.save(update_fields=["reactions", "updated_at"])
 
         return self._gm.success_response(
             _discussion_payload(

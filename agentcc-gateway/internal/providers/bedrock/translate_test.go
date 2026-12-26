@@ -3,8 +3,10 @@ package bedrock
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -1301,6 +1303,10 @@ func TestTranslateResponse_StopReasonMapping(t *testing.T) {
 		{"max_tokens", "max_tokens", "length"},
 		{"stop_sequence", "stop_sequence", "stop"},
 		{"tool_use", "tool_use", "tool_calls"},
+		{"context full", "model_context_window_exceeded", "length"},
+		{"refusal", "refusal", "content_filter"},
+		{"content filtered", "content_filtered", "content_filter"},
+		{"guardrail", "guardrail_intervened", "content_filter"},
 		{"unknown_reason", "unknown_reason", "stop"},
 		{"empty_reason", "", "stop"},
 	}
@@ -1991,5 +1997,52 @@ func TestTranslateRequest_ToolResultIsSentAsAUserMessage(t *testing.T) {
 	}
 	if br.Messages[2].Role != "user" || !messageContentHasToolResult(br.Messages[2].Content) {
 		t.Errorf("message[2] = %+v, want a user message holding the tool_result", br.Messages[2])
+	}
+}
+
+// Very many tool results in a row are merged in one pass: what it allocates
+// grows with their number, not with its square.
+func TestTranslateRequest_MergesManyToolMessages(t *testing.T) {
+	const n = 1_000
+	req := &models.ChatCompletionRequest{Model: "claude-3-sonnet"}
+	for i := range n {
+		req.Messages = append(req.Messages, models.Message{Role: "tool", ToolCallID: fmt.Sprintf("call_%d", i), Content: json.RawMessage(`"r"`)})
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	br, _ := translateRequest(req)
+	runtime.ReadMemStats(&after)
+	var blocks []bedrockContentBlock
+	if len(br.Messages) != 1 || json.Unmarshal(br.Messages[0].Content, &blocks) != nil || len(blocks) != n {
+		t.Fatalf("%d messages with %d blocks, want one with %d", len(br.Messages), len(blocks), n)
+	}
+	for i, block := range blocks {
+		if block.Type != "tool_result" || block.ToolUseID != fmt.Sprintf("call_%d", i) {
+			t.Fatalf("block %d is a %s for %s", i, block.Type, block.ToolUseID)
+		}
+	}
+	if used, limit := after.TotalAlloc-before.TotalAlloc, uint64(10_000*n); used > limit {
+		t.Errorf("%d results: %d bytes allocated, want at most %d", n, used, limit)
+	}
+}
+
+// An ARN is asked for as it stands, also when the provider's name is not in front.
+func TestAskedModelID(t *testing.T) {
+	const profile = "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123"
+	for model, want := range map[string]string{
+		profile: profile, "bedrock/" + profile: profile,
+		"bedrock/amazon.nova-pro-v1:0": "amazon.nova-pro-v1:0", "amazon.nova-pro-v1:0": "amazon.nova-pro-v1:0",
+		// The ARN that names a Claude: Bedrock is asked for the plain id, as before.
+		"arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.anthropic.claude-sonnet-4-20250514-v1:0":         "apac.anthropic.claude-sonnet-4-20250514-v1:0",
+		"arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0":               "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+		"bedrock/arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.anthropic.claude-sonnet-4-20250514-v1:0": "arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.anthropic.claude-sonnet-4-20250514-v1:0",
+		"arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.amazon.nova-pro-v1:0":                            "arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.amazon.nova-pro-v1:0",
+		"arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0":                              "anthropic.claude-3-5-sonnet-20240620-v1:0",
+		"arn:aws-us-gov:bedrock:us-gov-west-1::foundation-model/anthropic.claude-3-haiku-20240307-v1:0":                      "anthropic.claude-3-haiku-20240307-v1:0",
+		"arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0":                                                   "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0",
+	} {
+		if got := askedModelID(model); got != want {
+			t.Errorf("askedModelID(%q) = %q, want %q", model, got, want)
+		}
 	}
 }

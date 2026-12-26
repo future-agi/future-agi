@@ -9,7 +9,8 @@ import (
 
 // translatedChatCompletion calls provider with a request translated from
 // another dialect: over the Responses API when the model refuses the request on
-// chat completions, as gpt-5.6 refuses function tools while it reasons.
+// chat completions, as gpt-5.6 and the GPT-6 models refuse function tools while
+// they reason.
 func translatedChatCompletion(ctx context.Context, provider providers.Provider, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	if rp, ok := provider.(providers.ChatViaResponsesProvider); ok && rp.ChatNeedsResponses(req) {
 		return rp.ChatCompletionViaResponses(ctx, req)
@@ -52,6 +53,9 @@ func dispatchChatCompletion(ctx context.Context, rc *models.RequestContext, prov
 	if rc != nil && rc.Flags.AdmissionDryRun != nil {
 		return nil, nil
 	}
+	if chain := messagesChainFrom(ctx); chain != nil {
+		return chain.call(ctx, rc, provider, req.Model)
+	}
 	req = withOutputLimit(rc, req)
 	if translatesDialect(rc) {
 		return translatedChatCompletion(ctx, provider, req)
@@ -66,6 +70,9 @@ func dispatchStreamChatCompletion(ctx context.Context, rc *models.RequestContext
 		close(chunks)
 		close(errs)
 		return chunks, errs
+	}
+	if chain := messagesChainFrom(ctx); chain != nil {
+		return chain.begin(ctx, rc, provider, req.Model)
 	}
 	req = withOutputLimit(rc, req)
 	if translatesDialect(rc) {

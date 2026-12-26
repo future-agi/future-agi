@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -17,12 +18,14 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 const (
 	responseStoreRetryBudget    = 250 * time.Millisecond
 	responseStoreMaxAttempts    = 3
 	responseStoreInitialBackoff = 25 * time.Millisecond
+	keptResponseWait            = time.Second
 )
 
 type responseContinuation struct {
@@ -32,6 +35,87 @@ type responseContinuation struct {
 	retriever       providers.ResponsesRetriever
 	providerSecrets []string
 	recordID        *sync.Once // a stream's ID is written to Redis once
+	payer           []byte     // who pays for a background answer (backgroundPayer)
+}
+
+// extractPreviousResponseID reads the exact "previous_response_id" JSON field
+// from a Responses request body (never matching case-variant keys).
+func extractPreviousResponseID(body []byte) (string, *models.APIError) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return "", nil
+	}
+	raw, ok := fields["previous_response_id"]
+	if !ok {
+		return "", nil
+	}
+	var previous string
+	if json.Unmarshal(raw, &previous) != nil {
+		return "", models.ErrBadRequest("invalid_previous_response_id", "previous_response_id must be a string")
+	}
+	return previous, nil
+}
+
+// resolveContinuationTarget pins a /v1/responses request carrying
+// previous_response_id to the provider that created that response, so
+// multi-target load balancing does not pick a different target and fail with
+// 404. Unknown, expired, deleted, or foreign IDs still return 404; if the
+// creating provider is no longer available, a clear 503 error is returned.
+func (h *Handlers) resolveContinuationTarget(
+	ctx context.Context,
+	rc *models.RequestContext,
+	orgID string,
+	orgCfg *tenant.OrgConfig,
+	ownerOrgID string,
+	previousID string,
+) (providers.Provider, *models.APIError) {
+	if h.responsesStore == nil {
+		return nil, models.ErrNotFound("response_not_found", "Response not found")
+	}
+	providerID, continuationBinding, found, err := h.responsesStore.ContinuationMetaErr(previousID, ownerOrgID)
+	if err != nil {
+		return nil, storeUnavailableAPIError("responses", err)
+	}
+	if !found {
+		return nil, models.ErrNotFound("response_not_found", "Response not found")
+	}
+	if providerID == "" {
+		return nil, nil
+	}
+
+	var candidate providers.Provider
+	matchesBinding := func(p providers.Provider) bool {
+		if continuationBinding == "" {
+			return true
+		}
+		bound, ok := p.(providers.ResponsesBindingProvider)
+		return ok && bound.ResponsesBinding(ctx) == continuationBinding
+	}
+	if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
+		if own, err := h.orgProviderOverride(orgID, orgCfg, providerID); err == nil && own != nil {
+			if _, ok := own.(providers.ResponsesProvider); ok {
+				candidate = own
+			}
+		}
+	}
+	if h.registry != nil {
+		if global, ok := h.registry.GetProvider(providerID); ok {
+			if _, ok := global.(providers.ResponsesProvider); ok {
+				if candidate == nil || (!matchesBinding(candidate) && matchesBinding(global)) {
+					candidate = global
+				}
+			}
+		}
+	}
+	if candidate == nil {
+		return nil, models.ErrServiceUnavailable(fmt.Sprintf(
+			"The provider %q that created previous_response_id is no longer available",
+			providerID,
+		))
+	}
+	rc.Provider = providerID
+	rc.ProviderLocked = true
+	return candidate, nil
 }
 
 // prepareResponseContinuation runs after pre-plugins and native admission, on
@@ -78,6 +162,33 @@ func (h *Handlers) prepareResponseContinuation(ctx context.Context, rp providers
 		}
 	}
 	return c, nil
+}
+
+// keptResponse is the body of response id as the gateway keeps it for ownerOrgID, or
+// nil. The body of a streamed answer is kept a moment after its last event, when the
+// checks on it are through, and a quick client continues it before: one that is on
+// its way is waited for.
+func (h *Handlers) keptResponse(ctx context.Context, rp providers.ResponsesProvider, id, ownerOrgID string) []byte {
+	if h.responsesStore == nil {
+		return nil
+	}
+	binding := ""
+	if bound, ok := rp.(providers.ResponsesBindingProvider); ok {
+		binding = bound.ResponsesBinding(ctx)
+	}
+	for until := time.Now().Add(keptResponseWait); ; {
+		if kept := h.responsesStore.Get(id, ownerOrgID); kept != nil {
+			return kept.Body
+		}
+		if time.Now().After(until) || !h.responsesStore.CanContinue(id, ownerOrgID, binding) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 // refuseContinuation is a refusal of prepareResponseContinuation as the error
@@ -191,7 +302,7 @@ func (h *Handlers) rememberResponseErr(ctx context.Context, body []byte, ownerOr
 	backoff := responseStoreInitialBackoff
 	var lastErr error
 	for attempt := 1; attempt <= responseStoreMaxAttempts; attempt++ {
-		_, err := h.responsesStore.PutWithRefreshErr(parsed.ID, ownerOrgID, c.binding, c.providerID, body, refresh)
+		_, err := h.responsesStore.PutBackgroundErr(parsed.ID, ownerOrgID, c.binding, c.providerID, body, c.payer, refresh)
 		if err == nil {
 			return nil
 		}

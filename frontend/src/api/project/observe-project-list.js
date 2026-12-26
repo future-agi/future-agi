@@ -164,3 +164,11 @@ export const observeProjectsPageQuery = (view = {}) => {
     staleTime: 30_000,
   };
 };
+
+export const fetchObserveKnownTags = async ({ signal } = {}) => {
+  const { data } = await axios.get(endpoints.project.listProjects(), {
+    signal,
+    params: { project_type: "observe", tags_only: "true" },
+  });
+  return [...(data?.result?.tags || [])].sort();
+};

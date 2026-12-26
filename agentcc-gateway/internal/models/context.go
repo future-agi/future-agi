@@ -147,6 +147,9 @@ type RequestContext struct {
 	BudgetHopRefusal        *APIError // why the org budget had no room for a hop
 	FallbackUnbound         bool
 	RefusedFallbackProvider string
+	// UnbuiltPrimary is the provider the request was routed to, when the
+	// gateway could not set it up and a model fallback took its place.
+	UnbuiltPrimary *UnbuiltProvider
 
 	// logSecrets are the provider credentials this request may be served
 	// with, removed from any error text the gateway records for it.
@@ -443,6 +446,10 @@ type RequestFlags struct {
 	// trigger. The checks on the request run as before, and so does every
 	// other post-plugin.
 	NoAnswerToCheck bool
+	// SettlesRequest is set when rc is not a request of its own: it books the
+	// usage of the request RequestID names, which became known only after that
+	// request was logged. The log entry says so, and the request count stays.
+	SettlesRequest bool
 	// ClientIncludeUsage is whether the client itself set
 	// stream_options.include_usage on a streaming chat or completions
 	// request. The gateway asks the upstream for usage on every chat stream,
@@ -502,6 +509,14 @@ type PassThroughRequest interface {
 	// body as it was, when the rewrite cannot be written there; the
 	// guardrail plugin then refuses the request.
 	ApplyChecks() error
+}
+
+// SentFields is what only a check that rewrites requests reads of a request that
+// is passed through, beside its chat shape: it records what it finds there.
+type SentFields struct {
+	ResponseSchemas []json.RawMessage // each as chat's json_schema: name, description, schema
+	Stop            json.RawMessage   // the stop sequences
+	Others          []json.RawMessage // any JSON
 }
 
 // NoChatAnswer is a PassThroughRequest of an API whose answer is not model
@@ -596,6 +611,7 @@ func (rc *RequestContext) Release() {
 	rc.BudgetHopRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
+	rc.UnbuiltPrimary = nil
 	clear(rc.logSecrets)
 	rc.logSecrets = rc.logSecrets[:0]
 	clear(rc.removedSecretFingerprints)
@@ -648,6 +664,7 @@ func (rc *RequestContext) Release() {
 	rc.BudgetHopRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
+	rc.UnbuiltPrimary = nil
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.WithheldUsage = nil
 	rc.ProviderUsage = nil
@@ -897,6 +914,20 @@ func (rc *RequestContext) RecordTiming(name string, d time.Duration) {
 	}
 	rc.Timings[name] = d
 	rc.mu.Unlock()
+}
+
+// SetOutputLimits puts the output limits that the gateway sends for the caller
+// into rc.Request. A guardrail policy that has checked the request keeps its
+// decision (InspectionState.Amend).
+func (rc *RequestContext) SetOutputLimits(maxTokens, maxCompletionTokens *int) {
+	same := func(a, b *int) bool { return a == b || a != nil && b != nil && *a == *b }
+	req := rc.Request
+	if req == nil || same(req.MaxTokens, maxTokens) && same(req.MaxCompletionTokens, maxCompletionTokens) {
+		return
+	}
+	rc.Inspection.Amend(InspectionInput, func() {
+		req.MaxTokens, req.MaxCompletionTokens = maxTokens, maxCompletionTokens
+	})
 }
 
 // SetMetadata sets a metadata key. Thread-safe for parallel post-plugins.

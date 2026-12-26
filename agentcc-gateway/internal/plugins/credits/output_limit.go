@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"log/slog"
 	"math"
+	"net/http"
+	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/billing/admission"
+	"github.com/futureagi/agentcc-gateway/internal/billing/mediabound"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 )
@@ -35,6 +37,9 @@ const (
 	// definitions, whose JSON can count up to 1.96 times its own tokens. For
 	// Claude 1.5 is an assumption: it has no public tokenizer.
 	inputMargin = 1.5
+	// leastOutputTokens is the lowest limit that a maximum price sends
+	// (agentbudget minClampTokens).
+	leastOutputTokens = 256
 )
 
 // holdOutput holds a request that sets no output limit for the largest one its
@@ -44,11 +49,33 @@ const (
 // thinking budget is above that limit is held at base when it does not fit: the
 // larger limits refuse no call that base admits. A request that gets no limit
 // from the gateway (outputLimits) is held at base.
+//
+// These holds are estimates, and they choose the limit. The hold that is taken
+// is the bound of the call at that limit when it fits (holdBound).
 func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string, base admission.Estimate, mode billing.ReserveMode) (*models.APIError, error) {
 	clearOutputLimit(rc)
+	keepBilledHold(rc)
+	row := mediabound.ModelRow{ID: model, ContextLength: rc.Billing.EndpointContext, NoFiles: p.noFiles != nil && p.noFiles(providerID, model)}
+	if p.contextLength != nil {
+		row.ContextLength = max(row.ContextLength, p.contextLength(providerID, model))
+	}
+	bound := admission.CreditBound(rc, providerID, row, p.prices, p.settings.markupBps())
 	limits, room, full := p.outputLimits(rc, providerID, model)
+	// The call's maximum price sets a ceiling. The balance picks a limit as for any
+	// other call, and the ceiling lowers it. One limit is always sent: without it
+	// the answer has no end that the maximum could pay for.
+	ceiling := rc.Billing.OutputCeiling
+	if ceiling > 0 && rc.Request.MaxTokens == nil && rc.Request.MaxCompletionTokens == nil {
+		limits = slices.DeleteFunc(limits, func(n int) bool { return n == 0 || n > room })
+		if len(limits) == 0 {
+			limits = []int{min(ceiling, max(room, leastOutputTokens))} // beside a long prompt
+		}
+		room, full = math.MaxInt, max(full, ceiling)
+	} else {
+		ceiling = math.MaxInt
+	}
 	if len(limits) == 0 {
-		return p.hold(rc, model, base, mode)
+		return p.holdBound(rc, model, base, bound, p.largestOutput(rc, providerID, model, row.ContextLength), mode)
 	}
 	// A call with no answer costs what base charges for one: a larger limit
 	// raises the hold, not that charge.
@@ -64,7 +91,7 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 				"request_id", rc.RequestID, "org_id", orgIDOf(rc), "error", err)
 			return nil, err
 		}
-		free = acct.AvailableMicros()
+		free = acct.AvailableMicros() + rc.Billing.HoldExcessMicros
 	}
 	for i, limit := range limits {
 		if limit == 0 {
@@ -79,8 +106,12 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 		if limit > room {
 			break // the balance allows more than the context does
 		}
+		if limit > ceiling {
+			limit = ceiling
+			est = admission.WorstCase(rc, providerID, model, p.prices, p.settings.markupBps(), limit)
+		}
 		est.UnansweredMicros = &owed
-		refused, err := p.hold(rc, model, est, mode)
+		refused, err := p.holdBound(rc, model, est, bound, limit, mode)
 		if err != nil || (refused != nil && last) {
 			return refused, err
 		}
@@ -96,7 +127,67 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 		}
 		return nil, nil
 	}
-	return p.hold(rc, model, base, mode)
+	return p.holdBound(rc, model, base, bound, p.largestOutput(rc, providerID, model, row.ContextLength), mode)
+}
+
+// holdBound holds the most that the call can cost with an answer of output
+// tokens (admission.CreditBound), or est when the balance is too small for
+// that: no call that est admits is refused for its bound. Such an uncovered call
+// waits only for another one of its org. An owned request keeps est, because its
+// ledger charges the whole hold for a call without an answer.
+func (p *Plugin) holdBound(rc *models.RequestContext, model string, est admission.Estimate, raised func(admission.Estimate, int) admission.Estimate, output int, mode billing.ReserveMode) (*models.APIError, error) {
+	if rc.Billing.OwnedRequired || rc.Billing.OwnedRequest {
+		return p.hold(rc, model, est, est.Micros, mode)
+	}
+	bound := raised(est, output)
+	if bound.Micros <= est.Micros {
+		return p.hold(rc, model, est, est.Micros, mode)
+	}
+	refused, err := p.hold(rc, model, bound, bound.Micros, mode)
+	if err == nil && refused == nil {
+		rc.Billing.AttemptExcessMicros = bound.Micros - est.Micros
+		rc.Billing.HoldExcessMicros += rc.Billing.AttemptExcessMicros
+	}
+	if err != nil || refused == nil || refused.Status != http.StatusPaymentRequired {
+		return refused, err
+	}
+	uncovered := billing.ReserveNewUncovered
+	if mode == billing.ReserveAdd {
+		uncovered = billing.ReserveAddUncovered
+	}
+	refused, err = p.hold(rc, model, est, bound.Micros, uncovered)
+	if err == nil && refused == nil && rc.Billing.CreditsRemainingMicros != nil {
+		slog.Info("managed credits: the balance does not cover the most this call can cost",
+			"request_id", rc.RequestID, "model", model, "bound_micros", bound.Micros, "hold_micros", est.Micros,
+			"free_micros", *rc.Billing.CreditsRemainingMicros+est.Micros)
+	}
+	return refused, err
+}
+
+// keepBilledHold leaves the last hold whole when an attempt reported usage on it:
+// that attempt can be billed for more than its estimate.
+func keepBilledHold(rc *models.RequestContext) {
+	b, n := &rc.Billing, rc.UsageAttemptCount()
+	if n > b.UsageAttempts {
+		b.HoldExcessMicros -= b.AttemptExcessMicros
+	}
+	b.UsageAttempts, b.AttemptExcessMicros = n, 0
+}
+
+// largestOutput is the most a call without a limit can produce: the model's
+// maximum, else its context, else what its estimate assumes.
+func (p *Plugin) largestOutput(rc *models.RequestContext, providerID, model string, context int) int {
+	most := rc.Billing.EndpointMaxOutput
+	if p.maxOutput != nil {
+		most = max(most, p.maxOutput(providerID, model))
+	}
+	if most <= 0 {
+		most = context
+	}
+	if most <= 0 {
+		most = p.defaultMaxOut(rc, providerID, model)
+	}
+	return most
 }
 
 // clearOutputLimit forgets the limit an earlier attempt was held for, and its
@@ -135,7 +226,7 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 	if req == nil || req.MaxTokens != nil || req.MaxCompletionTokens != nil || p.settings.DefaultMaxOutputTokens <= 0 ||
 		b.OwnedRequired || b.OwnedRequest || (b.ReservePrice != nil && b.ReservePrice.Inclusive != nil) ||
 		p.listedFree(rc, providerID, model) {
-		return nil, 0, 0
+		return nil, math.MaxInt, 0
 	}
 	most := math.MaxInt
 	if p.maxOutput != nil {
@@ -170,7 +261,7 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 	thinking := thinkingBudget(req)
 	roomLimits := room >= min(middleOutputTokens, most)
 	if least > room && !roomLimits {
-		return nil, 0, 0
+		return nil, room, 0
 	}
 	if hasUnsizedPart(req) && thinking < middleOutputTokens {
 		most = min(most, middleOutputTokens)
@@ -189,20 +280,15 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 	return limits, room, full
 }
 
-// hasUnsizedPart reports whether a message carries a document, audio or video.
+// hasUnsizedPart reports whether a message carries a document, audio or video,
+// also inside an image_url part.
 // The prompt estimate only guesses their size, so the context may have less
 // room than it seems.
 func hasUnsizedPart(req *models.ChatCompletionRequest) bool {
 	for _, m := range req.Messages {
-		var parts []struct {
-			Type string `json:"type"`
-		}
-		_ = json.Unmarshal(m.Content, &parts) // a plain string has no parts
-		for _, part := range parts {
-			for _, kind := range []string{"file", "document", "audio", "video"} {
-				if strings.Contains(part.Type, kind) {
-					return true
-				}
+		for _, part := range m.ParsedContent().Parts {
+			if kind := mediabound.Kind(part); kind != "" && kind != "image" {
+				return true
 			}
 		}
 	}

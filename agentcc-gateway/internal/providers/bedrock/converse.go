@@ -9,12 +9,33 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
+
+// usesConverse reports whether modelID is asked through Bedrock's Converse
+// API, whose body is the same for every family of models. InvokeModel takes the
+// body of the model's own maker, and the one this adapter writes is Claude's,
+// so every other family that Bedrock has goes to Converse, whatever region its id
+// begins with (amazon.nova-pro-v1:0, apac.amazon.nova-pro-v1:0,
+// openai.gpt-oss-120b-1:0). The inference profiles go there for every family.
+func usesConverse(modelID string) bool {
+	if isInferenceProfile(modelID) {
+		return true
+	}
+	return otherFamilyID.MatchString(modelID)
+}
+
+// otherFamilyID is Bedrock's own id of a model that writes text and is not Claude,
+// "[<region>.]<maker>.<model>". An entry can name its models freely (my.model,
+// prod.claude-sonnet-4-5), so only the makers that Bedrock has count. The name of
+// any other says nothing about the family, and it is asked as a Claude is.
+var otherFamilyID = regexp.MustCompile(`^(?:(?:[a-z]{2}(?:-gov)?|apac|global)\.)?` +
+	`(?:ai21|amazon|cohere|deepseek|google|meta|minimax|mistral|moonshot|moonshotai|nvidia|openai|qwen|writer|xai|zai)\.[a-z]`)
 
 func isInferenceProfile(modelID string) bool {
 	return strings.HasPrefix(modelID, "arn:") ||
@@ -142,10 +163,19 @@ type converseUsage struct {
 	InputTokens  *int `json:"inputTokens"`
 	OutputTokens *int `json:"outputTokens"`
 	TotalTokens  int  `json:"totalTokens"`
+	// InputTokens leaves out what was read from and written to the prompt cache:
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
+	CacheReadInputTokens  int `json:"cacheReadInputTokens"`
+	CacheWriteInputTokens int `json:"cacheWriteInputTokens"`
+	// CacheDetails splits the writes by how long they are kept.
+	CacheDetails []struct {
+		TTL         string `json:"ttl"`
+		InputTokens int    `json:"inputTokens"`
+	} `json:"cacheDetails"`
 }
 
 func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, string) {
-	modelID := resolveModelName(req.Model)
+	modelID := askedModelID(req.Model)
 	cr := &converseRequest{}
 
 	cfg := converseInference{Temperature: req.Temperature, TopP: req.TopP}
@@ -291,10 +321,14 @@ func buildConverseMessage(msg models.Message) converseMessage {
 
 	if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
 		for _, tc := range msg.ToolCalls {
+			input := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
+			if !json.Valid(input) || string(input) == "null" {
+				input = json.RawMessage("{}")
+			}
 			cm.Content = append(cm.Content, converseContentPart{ToolUse: &converseToolUse{
 				ToolUseID: tc.ID,
 				Name:      tc.Function.Name,
-				Input:     json.RawMessage(tc.Function.Arguments),
+				Input:     input,
 			}})
 		}
 	}
@@ -533,6 +567,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			errs <- parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
 			return
 		}
+		models.MarkStreamAccepted(ctx)
 
 		state := newConverseStreamState(modelID, p.errorSecrets()...)
 		for {
@@ -553,6 +588,9 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 				return
 			}
 
+			if strings.HasPrefix(msg.Headers[":event-type"], "contentBlock") {
+				models.StreamStarted(ctx) // also when the model thinks, which gives no chunk
+			}
 			chunk, done, err := state.parseConverseEvent(msg)
 			if err != nil {
 				if msg.Headers[":message-type"] == "exception" {

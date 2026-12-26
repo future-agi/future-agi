@@ -331,19 +331,19 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     });
   });
 
-  it("lets Gateway logs pick Off ($0), Raw (raw_050), or Full Observe (observe_100) and sends gateway_log_storage_mode only when days are unchanged", async () => {
+  it("lets Gateway logs pick Off ($0) or Raw (raw_050) and sends gateway_log_storage_mode only when days are unchanged", async () => {
     mockPost.mockImplementation((url) => {
       if (url.includes("/retention/preview/")) {
         return Promise.resolve({
           data: {
             result: {
               gateway_log_storage: {
-                gateway_log_storage_mode: "observe_100",
+                gateway_log_storage_mode: "raw_050",
                 current_mode: "off",
-                usd_per_gb: 1.0,
+                usd_per_gb: 0.5,
                 measured: true,
                 gb_month: 14,
-                monthly_usd: 14,
+                monthly_usd: 7,
               },
             },
           },
@@ -367,31 +367,161 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     expect(
       within(dialog).getByTestId("gateway-log-option-raw_050"),
     ).toHaveTextContent("$0.50/GB");
+    // It does nothing more than raw logs yet, so nobody can choose it.
     expect(
-      within(dialog).getByTestId("gateway-log-option-observe_100"),
-    ).toHaveTextContent("$1.00/GB");
+      within(dialog).queryByTestId("gateway-log-option-observe_100"),
+    ).toBeNull();
 
-    fireEvent.click(
-      within(dialog).getByTestId("gateway-log-option-observe_100"),
-    );
+    fireEvent.click(within(dialog).getByTestId("gateway-log-option-raw_050"));
 
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/preview/", {
         period: expect.stringMatching(/^\d{4}-\d{2}$/),
-        gateway_log_storage_mode: "observe_100",
+        gateway_log_storage_mode: "raw_050",
       });
     });
 
     const preview = await screen.findByTestId("retention-cost-preview");
-    expect(preview).toHaveTextContent("Full Observe traces ($1.00/GB)");
-    expect(preview).toHaveTextContent("≈ $14.00/mo");
+    expect(preview).toHaveTextContent("Raw gateway logs ($0.50/GB)");
+    expect(preview).toHaveTextContent("≈ $7.00/mo");
 
     fireEvent.click(screen.getByTestId("retention-save-btn"));
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/update/", {
-        gateway_log_storage_mode: "observe_100",
+        gateway_log_storage_mode: "raw_050",
       });
     });
+  });
+
+  it("keeps the mode that nobody can choose anew for a company that has it", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...BUSINESS_RETENTION_REPLY.data.result,
+          gateway_log_storage_mode: "observe_100",
+          gateway_log_storage_modes: [
+            { key: "off", display_name: "Off" },
+            { key: "raw_050", display_name: "Raw gateway logs" },
+            { key: "observe_100", display_name: "Full trace and eval index" },
+          ],
+        },
+      },
+    });
+    mockPost.mockResolvedValue({ data: { result: { ok: true } } });
+
+    renderWithQuery(<DataRetentionSection plan="business" />);
+    fireEvent.click(await screen.findByTestId("retention-change-gateway_logs"));
+    const dialog = await screen.findByTestId("retention-change-dialog");
+    const saved = within(dialog).getByTestId("gateway-log-option-observe_100");
+    expect(saved).toHaveTextContent("Full trace and eval index");
+    expect(saved).toHaveTextContent(
+      "Stores the same as Raw gateway logs at the moment. Requests are not in Observe yet.",
+    );
+
+    // Leaving it is for good, and the page says so before Save.
+    const forGood =
+      "You cannot choose Full trace and eval index again for now.";
+    expect(within(dialog).queryByText(forGood)).toBeNull();
+    fireEvent.click(within(dialog).getByTestId("gateway-log-option-raw_050"));
+    expect(within(dialog).getByText(forGood)).toBeInTheDocument();
+    fireEvent.click(saved);
+    expect(within(dialog).queryByText(forGood)).toBeNull();
+
+    // Other days can be saved beside it, and the mode is not touched.
+    fireEvent.click(within(dialog).getByTestId("retention-window-180"));
+    fireEvent.click(screen.getByTestId("retention-save-btn"));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/update/", {
+        data_type: "gateway_logs",
+        days: 180,
+      });
+    });
+  });
+
+  it("has the gateway pages read the log storage mode again after a change of it", async () => {
+    mockPost.mockResolvedValue({ data: { result: { ok: true } } });
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    try {
+      renderWithQuery(<DataRetentionSection plan="business" />);
+      fireEvent.click(
+        await screen.findByTestId("retention-change-gateway_logs"),
+      );
+      const dialog = await screen.findByTestId("retention-change-dialog");
+      fireEvent.click(within(dialog).getByTestId("gateway-log-option-raw_050"));
+      fireEvent.click(screen.getByTestId("retention-save-btn"));
+      await waitFor(() =>
+        expect(invalidate).toHaveBeenCalledWith({
+          queryKey: ["agentcc-gateway-config"],
+        }),
+      );
+    } finally {
+      invalidate.mockRestore();
+    }
+  });
+
+  // The server keeps the change of the traces row, and its answer never comes.
+  const loseTheAnswer = (error, reread) => {
+    const saved = structuredClone(BUSINESS_RETENTION_REPLY);
+    saved.data.result.data_types[0].days = 365;
+    mockPost.mockImplementation((url) => {
+      if (url.includes("preview")) return Promise.resolve({ data: {} });
+      mockGet.mockImplementation(() => reread?.() ?? Promise.resolve(saved));
+      return Promise.reject(error);
+    });
+  };
+  const saveTraces365 = async () => {
+    renderWithQuery(<DataRetentionSection plan="business" />);
+    fireEvent.click(await screen.findByTestId("retention-change-traces"));
+    const dialog = await screen.findByTestId("retention-change-dialog");
+    fireEvent.click(within(dialog).getByTestId("retention-window-365"));
+    const save = screen.getByTestId("retention-save-btn");
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+  };
+
+  it.each([
+    ["whose answer was lost", { message: "Network Error" }],
+    ["answered by an error of the server", { statusCode: 502 }],
+  ])("shows what is saved after a change %s", async (_, error) => {
+    loseTheAnswer(error);
+    await saveTraces365();
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "No clear answer came, so it is not certain that this was saved. The table shows what is saved now.",
+        { variant: "warning" },
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("retention-change-dialog")).toBeNull(),
+    );
+    expect(screen.getByTestId("retention-row-traces")).toHaveTextContent("365");
+  });
+
+  it("does not call the table right when it could not be read again either", async () => {
+    loseTheAnswer({ message: "Network Error" }, () =>
+      Promise.reject({ message: "Network Error" }),
+    );
+    await saveTraces365();
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "No clear answer came, so it is not certain that this was saved. Reload the page to see what is saved.",
+        { variant: "warning" },
+      ),
+    );
+  });
+
+  it("keeps the dialog open with the reason of a refused change", async () => {
+    loseTheAnswer({ statusCode: 400, result: "Too many days" });
+    await saveTraces365();
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Too many days", {
+        variant: "error",
+      }),
+    );
+    expect(screen.getByTestId("retention-change-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("retention-row-traces")).not.toHaveTextContent(
+      "365",
+    );
   });
 
   it("sends canonical simulation_recordings data_type when extending simulation recordings retention", async () => {
@@ -649,9 +779,9 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
                 cap_headroom_usd: -20,
               },
               gateway_log_storage: {
-                gateway_log_storage_mode: "observe_100",
+                gateway_log_storage_mode: "raw_050",
                 monthly_usd: 5.67,
-                usd_per_gb: 1.0,
+                usd_per_gb: 0.5,
               },
             },
           },
@@ -663,9 +793,7 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     renderWithQuery(<DataRetentionSection plan="business" />);
     fireEvent.click(await screen.findByTestId("retention-change-gateway_logs"));
     const dialog = await screen.findByTestId("retention-change-dialog");
-    fireEvent.click(
-      within(dialog).getByTestId("gateway-log-option-observe_100"),
-    );
+    fireEvent.click(within(dialog).getByTestId("gateway-log-option-raw_050"));
     fireEvent.click(within(dialog).getByTestId("retention-window-180"));
 
     const preview = await screen.findByTestId("retention-cost-preview");

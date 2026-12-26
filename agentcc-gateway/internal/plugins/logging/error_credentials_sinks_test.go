@@ -222,3 +222,28 @@ func TestPlainErrorCodeUnchangedInTheLogSinks(t *testing.T) {
 		t.Errorf("%s: message changed", id)
 	}
 }
+
+// The late cost of a request has a request.trace line of its own, the only one
+// with the tokens. It is marked, and it has no latency: the request's line has.
+func TestLateCostIsMarkedInTheTraceLine(t *testing.T) {
+	for name, settles := range map[string]bool{"the request": false, "its late cost": true} {
+		rc := models.AcquireRequestContext()
+		rc.RequestID, rc.Model, rc.EndpointType = "req-late", "gpt-4o", "responses"
+		rc.StartTime = time.Now().Add(-time.Hour)
+		rc.Response = &models.ChatCompletionResponse{Model: "gpt-4o", Usage: &models.Usage{PromptTokens: 1000, CompletionTokens: 500, TotalTokens: 1500}}
+		rc.Flags.SettlesRequest = settles
+		sinks, ok := sinksFor(t, name, rc)
+		rc.Release()
+		if !ok {
+			continue
+		}
+		for sink, got := range map[string]map[string]any{"request.trace": sinks.slogLine, "request log": sinks.requestLog} {
+			if marked := got["settles_request"] == true; marked != settles || got["total_tokens"] != 1500.0 {
+				t.Errorf("%s in the %s: settles_request = %v, total_tokens = %v", name, sink, got["settles_request"], got["total_tokens"])
+			}
+			if latency, _ := got["latency_ms"].(float64); (latency == 0) != settles {
+				t.Errorf("%s in the %s: latency_ms = %v", name, sink, got["latency_ms"])
+			}
+		}
+	}
+}

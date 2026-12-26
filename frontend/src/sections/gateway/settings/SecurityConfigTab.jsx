@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import React, { useEffect, useState } from "react";
+import React from "react";
 import {
   Box,
   Stack,
@@ -15,19 +15,12 @@ import {
   Button,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
-import { enqueueSnackbar } from "notistack";
-import axiosInstance from "src/utils/axios";
-import {
-  DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS,
-  getBillingV2Endpoint,
-  normalizeLogStorageMode,
-} from "src/sections/settings/BillingV2/retentionConstants";
-import { getErrorMessage } from "../../settings/integrations/utils";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { fieldRowSx } from "../components/frame/fieldRow";
 import { PageLink } from "../components/frame";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
+import GatewayLogStorage from "./GatewayLogStorage";
 import { EnterpriseMark } from "src/components/capability-gate";
 import {
   CONTACT_URL,
@@ -37,11 +30,11 @@ import {
   CAPABILITY,
   useOptionalFeatureDenied,
 } from "src/hooks/useCapabilities";
+import { useTyped } from "./typedEntries";
+import { OPEN_IP_LIST_NOTE, isOpenIpList } from "./orgConfigSections";
 
 const CAPTURE_DISCLOSURE =
   "Full-content capture exports tool inputs and outputs to your organization's collector. It masks secret-named fields and recognized Bearer, sk-, AIza, AKIA/ASIA and JWT formats. Prefix-less Future AGI keys can remain in other text. Other sensitive content may still be exported. Off by default; only an organization Owner or Admin can enable it. Enabling and disabling are audited.";
-
-const LOG_STORAGE_NOT_UPDATED = "Failed to update gateway request log storage";
 
 const SecurityConfigTab = ({
   ipAcl = undefined,
@@ -51,7 +44,12 @@ const SecurityConfigTab = ({
   onPrivacyChange,
   onToolPolicyChange,
   ipAclOff = null,
+  gatewayConfigQuery = undefined,
+  onFindGateway = undefined,
   logStorageRef = undefined,
+  // What is typed and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const aclConfig = ipAcl || {};
@@ -60,71 +58,13 @@ const SecurityConfigTab = ({
   const toolConfig = toolPolicy || {};
   const dataMaskingDenied = useOptionalFeatureDenied(CAPABILITY.DATA_MASKING);
 
-  // Gateway request log storage mode (reachable in Standalone and Cloud)
-  const [logStorageMode, setLogStorageMode] = useState("raw_050");
-  const [logStorageSaving, setLogStorageSaving] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    const retentionUrl = getBillingV2Endpoint("retention");
-    if (!retentionUrl) return undefined;
-    axiosInstance
-      .get(retentionUrl)
-      .then((res) => {
-        if (!active) return;
-        const payload = res?.data?.result ?? res?.data ?? {};
-        if (typeof payload.gateway_log_storage_mode === "string") {
-          setLogStorageMode(
-            normalizeLogStorageMode(payload.gateway_log_storage_mode),
-          );
-        }
-      })
-      .catch(() => {
-        // Keep default when retention endpoint is unavailable
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleLogStorageModeChange = async (event) => {
-    const nextMode = event.target.value;
-    const prevMode = logStorageMode;
-    const updateUrl = getBillingV2Endpoint("retentionUpdate");
-    if (!updateUrl || !canEdit) return;
-    setLogStorageMode(nextMode);
-    setLogStorageSaving(true);
-    try {
-      await axiosInstance.post(updateUrl, {
-        gateway_log_storage_mode: nextMode,
-      });
-      enqueueSnackbar("Gateway request log storage updated", {
-        variant: "success",
-      });
-    } catch (error) {
-      setLogStorageMode(prevMode);
-      enqueueSnackbar(
-        error?.statusCode
-          ? getErrorMessage(error, LOG_STORAGE_NOT_UPDATED)
-          : LOG_STORAGE_NOT_UPDATED,
-        { variant: "error" },
-      );
-    } finally {
-      setLogStorageSaving(false);
-    }
-  };
-
-  // IP ACL state
-  const [newAllowIP, setNewAllowIP] = useState("");
-  const [newDenyIP, setNewDenyIP] = useState("");
-
-  // Privacy state
-  const [newPatternName, setNewPatternName] = useState("");
-  const [newPatternRegex, setNewPatternRegex] = useState("");
-
-  // Tool policy state
-  const [newAllowTool, setNewAllowTool] = useState("");
-  const [newDenyTool, setNewDenyTool] = useState("");
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
+  const newAllowIP = typed.allowIP ?? "";
+  const newDenyIP = typed.denyIP ?? "";
+  const newPatternName = typed.patternName ?? "";
+  const newPatternRegex = typed.patternRegex ?? "";
+  const newAllowTool = typed.allowTool ?? "";
+  const newDenyTool = typed.denyTool ?? "";
 
   // IP ACL handlers
   const updateAcl = (key, value) =>
@@ -132,13 +72,13 @@ const SecurityConfigTab = ({
   const allowList = aclConfig.allow || [];
   const denyList = aclConfig.deny || [];
 
-  const addIP = (listKey, value, setter) => {
+  const addIP = (listKey, value, field) => {
     if (!value.trim()) return;
     const current = aclConfig[listKey] || [];
     if (!current.includes(value.trim())) {
       updateAcl(listKey, [...current, value.trim()]);
     }
-    setter("");
+    type({ [field]: "" });
   };
 
   const removeIP = (listKey, idx) => {
@@ -162,8 +102,7 @@ const SecurityConfigTab = ({
       { name: newPatternName.trim(), pattern: newPatternRegex.trim() },
     ];
     updatePrivacy("redact_patterns", updated);
-    setNewPatternName("");
-    setNewPatternRegex("");
+    type({ patternName: "", patternRegex: "" });
   };
 
   const removePattern = (idx) => {
@@ -183,13 +122,13 @@ const SecurityConfigTab = ({
   const toolAllow = toolConfig.allow || [];
   const toolDeny = toolConfig.deny || [];
 
-  const addTool = (listKey, value, setter) => {
+  const addTool = (listKey, value, field) => {
     if (!value.trim()) return;
     const current = toolConfig[listKey] || [];
     if (!current.includes(value.trim())) {
       updateTool(listKey, [...current, value.trim()]);
     }
-    setter("");
+    type({ [field]: "" });
   };
 
   const removeTool = (listKey, idx) => {
@@ -258,6 +197,13 @@ const SecurityConfigTab = ({
 
           {aclConfig.enabled && (
             <Stack spacing={2}>
+              {isOpenIpList(aclConfig) &&
+                !newAllowIP.trim() &&
+                !newDenyIP.trim() && (
+                  <Typography variant="s1" data-testid="ip-acl-open">
+                    {OPEN_IP_LIST_NOTE}
+                  </Typography>
+                )}
               <Typography variant="m3" component="h5">
                 Allow list
               </Typography>
@@ -286,11 +232,11 @@ const SecurityConfigTab = ({
                   size="small"
                   label="IP or CIDR"
                   value={newAllowIP}
-                  onChange={(e) => setNewAllowIP(e.target.value)}
+                  onChange={(e) => type({ allowIP: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      addIP("allow", newAllowIP, setNewAllowIP);
+                      addIP("allow", newAllowIP, "allowIP");
                     }
                   }}
                   sx={{ width: 220 }}
@@ -298,7 +244,7 @@ const SecurityConfigTab = ({
                 <Button
                   size="small"
                   variant="outlined"
-                  onClick={() => addIP("allow", newAllowIP, setNewAllowIP)}
+                  onClick={() => addIP("allow", newAllowIP, "allowIP")}
                 >
                   Add
                 </Button>
@@ -334,11 +280,11 @@ const SecurityConfigTab = ({
                   size="small"
                   label="IP or CIDR"
                   value={newDenyIP}
-                  onChange={(e) => setNewDenyIP(e.target.value)}
+                  onChange={(e) => type({ denyIP: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      addIP("deny", newDenyIP, setNewDenyIP);
+                      addIP("deny", newDenyIP, "denyIP");
                     }
                   }}
                   sx={{ width: 220 }}
@@ -346,7 +292,7 @@ const SecurityConfigTab = ({
                 <Button
                   size="small"
                   variant="outlined"
-                  onClick={() => addIP("deny", newDenyIP, setNewDenyIP)}
+                  onClick={() => addIP("deny", newDenyIP, "denyIP")}
                 >
                   Add
                 </Button>
@@ -356,41 +302,13 @@ const SecurityConfigTab = ({
         </Box>
       )}
 
-      {/* ===== GATEWAY REQUEST LOG STORAGE ===== */}
-      <Box
-        ref={logStorageRef}
-        data-testid="gateway-log-storage-section"
-        sx={{ mb: 3, pb: 3, borderBottom: "1px solid", borderColor: "divider" }}
-      >
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-          <Typography variant="m3" component="h4">
-            Gateway request log storage
-          </Typography>
-        </Stack>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Control whether gateway requests are stored for Logs, Sessions, and
-          Analytics.
-        </Typography>
-        <TextField
-          select
-          size="small"
-          label="Log storage mode"
-          value={logStorageMode}
-          onChange={handleLogStorageModeChange}
-          disabled={!canEdit || logStorageSaving}
-          inputProps={{ "data-testid": "gateway-log-storage-mode-select" }}
-          helperText="Saves now, separately from Save and activate. Applies to new requests."
-          sx={{ minWidth: 320 }}
-        >
-          {DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS.map((option) => (
-            <MenuItem key={option.key} value={option.key}>
-              {option.key === "off"
-                ? "Off: do not store request logs"
-                : option.label}
-            </MenuItem>
-          ))}
-        </TextField>
-      </Box>
+      {gatewayConfigQuery && (
+        <GatewayLogStorage
+          boxRef={logStorageRef}
+          gatewayConfigQuery={gatewayConfigQuery}
+          onFindGateway={onFindGateway}
+        />
+      )}
 
       {/* ===== PRIVACY ===== */}
       <Box
@@ -533,14 +451,14 @@ const SecurityConfigTab = ({
                 size="small"
                 label="Pattern name"
                 value={newPatternName}
-                onChange={(e) => setNewPatternName(e.target.value)}
+                onChange={(e) => type({ patternName: e.target.value })}
                 sx={{ width: 150 }}
               />
               <TextField
                 size="small"
                 label="Regex pattern"
                 value={newPatternRegex}
-                onChange={(e) => setNewPatternRegex(e.target.value)}
+                onChange={(e) => type({ patternRegex: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
@@ -684,11 +602,11 @@ const SecurityConfigTab = ({
                 size="small"
                 label="Tool or function name"
                 value={newAllowTool}
-                onChange={(e) => setNewAllowTool(e.target.value)}
+                onChange={(e) => type({ allowTool: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    addTool("allow", newAllowTool, setNewAllowTool);
+                    addTool("allow", newAllowTool, "allowTool");
                   }
                 }}
                 sx={{ width: 250 }}
@@ -696,7 +614,7 @@ const SecurityConfigTab = ({
               <Button
                 size="small"
                 variant="outlined"
-                onClick={() => addTool("allow", newAllowTool, setNewAllowTool)}
+                onClick={() => addTool("allow", newAllowTool, "allowTool")}
               >
                 Add
               </Button>
@@ -728,11 +646,11 @@ const SecurityConfigTab = ({
                 size="small"
                 label="Tool or function name"
                 value={newDenyTool}
-                onChange={(e) => setNewDenyTool(e.target.value)}
+                onChange={(e) => type({ denyTool: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    addTool("deny", newDenyTool, setNewDenyTool);
+                    addTool("deny", newDenyTool, "denyTool");
                   }
                 }}
                 sx={{ width: 250 }}
@@ -740,7 +658,7 @@ const SecurityConfigTab = ({
               <Button
                 size="small"
                 variant="outlined"
-                onClick={() => addTool("deny", newDenyTool, setNewDenyTool)}
+                onClick={() => addTool("deny", newDenyTool, "denyTool")}
               >
                 Add
               </Button>

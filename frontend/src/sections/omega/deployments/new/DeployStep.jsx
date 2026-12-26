@@ -10,6 +10,7 @@ import { useCanManageDeployments } from "../../code/manageRole";
 import { observeSettingOf } from "../api/deploymentsApi";
 import { useDeployment } from "../api/queries";
 import AccessTokenNotice from "../components/AccessTokenNotice";
+import CallExample from "../components/CallExample";
 import CopyField from "../components/CopyField";
 import DeployIcon from "../components/DeployIcon";
 import { errorCopy, ownWords } from "../components/DeploymentErrorState";
@@ -20,7 +21,7 @@ import { formatBytes, PROJECT_MANIFEST } from "../lib/bundle";
 import { TRACE_ENV_NAMES } from "../lib/envNames";
 import { envTooLargeCopy } from "../lib/envSize";
 import { isBusy, shortDigest } from "../lib/format";
-import { startWaitOf } from "../lib/holdState";
+import { startWaitWords } from "../lib/holdState";
 import { deploymentPath } from "../lib/links";
 import { redeployChanges } from "../lib/redeploy";
 import { replicaFilesNote } from "../lib/replicaFiles";
@@ -67,7 +68,14 @@ const contentWords = ({ captureContent }) =>
   captureContent ? "with inputs and outputs" : "without inputs and outputs";
 
 /** What will be sent, before it is sent. */
-export function DeployReview({ bundle, settings, checks, replicaFiles }) {
+export function DeployReview({
+  bundle,
+  settings,
+  checks,
+  replicaFiles,
+  tracesSent,
+  studioPage,
+}) {
   const changes = redeployChanges(settings, checks);
   const before = changes?.scaling.before;
   const scaling = normalizeScaling(settings.scaling);
@@ -145,6 +153,8 @@ export function DeployReview({ bundle, settings, checks, replicaFiles }) {
       <Row label="Observe tracing">
         {unreported(changes?.tracing) ? (
           "Stays as it is"
+        ) : tracing.enabled && tracesSent === false ? (
+          "On, but this server does not send deployment traces to Observe"
         ) : tracing.enabled ? (
           <>
             {"On → "}
@@ -168,10 +178,16 @@ export function DeployReview({ bundle, settings, checks, replicaFiles }) {
           />
         )}
       </Row>
-      <Row label="Studio page">
-        {settings.studio ? "Served" : "Off"}
-        <ReviewChange change={changes?.studio} />
-      </Row>
+      {(studioPage !== false || settings.studio || changes?.studio.changed) && (
+        <Row label="Studio page">
+          {!settings.studio
+            ? "Off"
+            : studioPage === false
+              ? "Served, but nobody can open it at a public address"
+              : "Served"}
+          <ReviewChange change={changes?.studio} />
+        </Row>
+      )}
     </Box>
   );
 }
@@ -182,6 +198,10 @@ DeployReview.propTypes = {
   checks: PropTypes.object.isRequired,
   /** What the server says about files (lib/replicaFiles.js). */
   replicaFiles: PropTypes.object,
+  /** Whether traces can reach Observe (lib/observeState.js). */
+  tracesSent: PropTypes.bool,
+  /** False where nobody can open the Studio page of a deployment. */
+  studioPage: PropTypes.bool,
 };
 
 /** The revision this wizard started, as EE reports it now. */
@@ -204,6 +224,23 @@ function trackedStatus(detail, revision) {
   };
 }
 
+/** After the deploy: the server, or somebody, starts the revision afresh. */
+const isRestarting = ({ status, operation }) =>
+  isBusy(status) && ["restart", "token_rotation"].includes(operation?.action);
+
+/** What became of the deploy, in one line. */
+function trackerTitle({ detail, revision, live, failed, waits, restarts }) {
+  if (waits) return `${detail.name} is down`;
+  if (restarts) return `${detail.name} is restarting`;
+  if (live)
+    return isHostOnly(detail)
+      ? `${detail?.name} is running on this host`
+      : `${detail?.name} is live`;
+  return failed
+    ? `Revision ${revision} did not go live`
+    : `Deploying ${detail?.name ?? ""} · revision ${revision}`;
+}
+
 /** Live progress of one accepted deploy: status line, build log, then the result. */
 export function DeployTracker({ id, revision, onEdit }) {
   const navigate = useNavigate();
@@ -214,7 +251,8 @@ export function DeployTracker({ id, revision, onEdit }) {
   const live = status === "live";
   const failed = status === "failed";
   // It went live and is down since: the server starts it again by itself.
-  const waits = live ? startWaitOf(detail) : null;
+  const waits = live ? startWaitWords(detail) : null;
+  const restarts = live && isRestarting(detail);
 
   return (
     <Box
@@ -231,22 +269,20 @@ export function DeployTracker({ id, revision, onEdit }) {
         }}
       >
         <Typography typography="m3" fontWeight="fontWeightMedium" role="status">
-          {waits
-            ? `${detail.name} is down`
-            : live
-              ? isHostOnly(detail)
-                ? `${detail?.name} is running on this host`
-                : `${detail?.name} is live`
-              : failed
-                ? `Revision ${revision} did not go live`
-                : `Deploying ${detail?.name ?? ""} · revision ${revision}`}
+          {trackerTitle({ detail, revision, live, failed, waits, restarts })}
         </Typography>
       </Box>
-      {waits ? (
+      {waits && (
         <Alert severity="warning" variant="outlined" data-testid="deploy-waits">
-          {waits} Until it runs, it answers no calls.
+          {waits}
         </Alert>
-      ) : (
+      )}
+      {restarts && (
+        <Alert severity="info" variant="outlined" data-testid="deploy-restarts">
+          Calls may get no answer until it has started again.
+        </Alert>
+      )}
+      {!waits && !restarts && (
         <DeployProgress
           status={status}
           message={isBusy(status) || failed ? message : null}
@@ -265,6 +301,7 @@ export function DeployTracker({ id, revision, onEdit }) {
             label="deployment URL"
             testId="deploy-url"
           />
+          <CallExample deployment={detail} />
           <Box
             sx={{
               display: "flex",

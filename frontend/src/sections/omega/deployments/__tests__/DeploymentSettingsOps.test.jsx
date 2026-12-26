@@ -1,5 +1,5 @@
 import React from "react";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,6 +9,7 @@ import {
   detailView,
   fakeApi,
   questionIsRead,
+  realApi,
   renderDeployments,
 } from "./helpers";
 import { session, workspace } from "./session-mock";
@@ -177,7 +178,11 @@ afterEach(() => {
 
 describe("Deployment settings ops sections (Resources, Health & Alerts, Automation & Hooks, Activity & Usage)", () => {
   it("configures resources: volumes, run limits, log retention, model spend limit, build cache, and exec", async () => {
-    const dep = detailView({ metadataVersion: 4, size: "small" });
+    const dep = detailView({
+      metadataVersion: 4,
+      size: "small",
+      exec: { available: true },
+    });
     const api = opsFakeApi();
 
     renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, {
@@ -209,6 +214,321 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     await userEvent.type(screen.getByTestId("exec-cmd-input"), "node -v");
     await userEvent.click(screen.getByTestId("exec-run-btn"));
     expect(await screen.findByTestId("exec-output")).toHaveTextContent("v20.11.0");
+  });
+
+  const openResources = (more, overrides = {}) =>
+    renderDeployments(
+      <DeploymentEnvSecretsPane
+        deployment={detailView({ liveRevision: 2, ...more })}
+      />,
+      {
+        api: opsFakeApi(overrides),
+        route: `/dashboard/deployments/${ID}/settings?section=resources`,
+      },
+    );
+
+  it("says how many runs a replica takes until its next restart, and only while that is fewer than what was saved", async () => {
+    const said = /takes 32 runs at once until the next restart or new version/;
+    const { unmount } = openResources({
+      runLimits: { perReplica: 60, queueDepth: 100 },
+      callsPerCopy: 32,
+    });
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    unmount();
+    // Enough already, and a server that does not say it.
+    for (const callsPerCopy of [60, undefined]) {
+      const { unmount: close } = openResources({
+        runLimits: { perReplica: 60, queueDepth: 100 },
+        callsPerCopy,
+      });
+      expect(await screen.findByTestId("run-limits-save")).toBeInTheDocument();
+      expect(screen.queryByText(/runs at once until/)).not.toBeInTheDocument();
+      close();
+    }
+  });
+
+  it("says that the running app has no model access, also when raising the limit made room again", async () => {
+    openResources(
+      {},
+      {
+        getModelSpendLimit: vi.fn(async () => ({
+          monthlyLimitMicros: 5_000_000,
+          spentThisMonthMicros: 5_000_000,
+          state: "reached",
+          restartNeeded: true,
+        })),
+        setModelSpendLimit: vi.fn(async (_id, { monthlyLimitMicros }) => ({
+          monthlyLimitMicros,
+          spentThisMonthMicros: 5_000_000,
+          state: "ok",
+          restartNeeded: true,
+        })),
+      },
+    );
+    const card = await screen.findByTestId("settings-model-spend-limit");
+    expect(await within(card).findByRole("status")).toHaveTextContent(
+      /The running app has no model access.*restart the app to give it model access again/,
+    );
+    expect(card).toHaveTextContent(
+      /no model access until next month \(UTC\) or until the limit is raised/,
+    );
+
+    const input = within(card).getByTestId("model-spend-limit-input");
+    await userEvent.clear(input);
+    await userEvent.type(input, "50");
+    await userEvent.click(within(card).getByTestId("model-spend-limit-save"));
+    expect(await within(card).findByText("Status: ok")).toBeInTheDocument();
+    expect(card).not.toHaveTextContent(/limit is reached/);
+    expect(
+      within(card).getByTestId("model-spend-limit-restart"),
+    ).toHaveTextContent(/restart the app/);
+  });
+
+  it.each([
+    ["ok", 1_000_000, null],
+    [
+      "near",
+      4_500_000,
+      /has used 80% or more of its monthly model spend limit/,
+    ],
+    [
+      "unavailable",
+      null,
+      /model spend could not be read.*a new start of the app gets no model access/,
+    ],
+  ])(
+    "says what the state of the model spend limit means for the app: %s",
+    async (state, spentThisMonthMicros, words) => {
+      openResources(
+        {},
+        {
+          getModelSpendLimit: vi.fn(async () => ({
+            monthlyLimitMicros: 5_000_000,
+            spentThisMonthMicros,
+            state,
+            restartNeeded: false,
+          })),
+        },
+      );
+      const card = await screen.findByTestId("settings-model-spend-limit");
+      expect(
+        await within(card).findByText(`Status: ${state}`),
+      ).toBeInTheDocument();
+      if (words) expect(card).toHaveTextContent(words);
+      else
+        expect(card).not.toHaveTextContent(/new start|80%|could not be read/);
+      expect(
+        within(card).queryByTestId("model-spend-limit-restart"),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("shows no form for a command when the server does not offer one", async () => {
+    openResources({});
+    const card = await screen.findByTestId("settings-build-exec");
+    expect(within(card).getByText("Build & private registry")).toBeInTheDocument();
+    expect(card).not.toHaveTextContent(/command to run|one-off|diagnostic/i);
+    expect(screen.queryByTestId("exec-cmd-input")).not.toBeInTheDocument();
+    // The rest of the card is there as before.
+    expect(screen.getByTestId("build-cache-clear-btn")).toBeInTheDocument();
+  });
+
+  it("says that a command needs a sign-in to the server itself, and does not send an owner to an owner", async () => {
+    openResources(
+      { exec: { available: true } },
+      {
+        runCommand: vi.fn(async () => {
+          throw Object.assign(new Error("Ask a workspace owner or admin."), {
+            status: 403,
+            code: "reauth_required",
+          });
+        }),
+      },
+    );
+    await userEvent.type(await screen.findByTestId("exec-cmd-input"), "ls");
+    await userEvent.click(screen.getByTestId("exec-run-btn"));
+    expect(
+      await screen.findByText(/only for somebody who signed in to it directly/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Ask a workspace owner/)).not.toBeInTheDocument();
+  });
+
+  const openHealth = (healthCheck, overrides = {}) => {
+    const api = opsFakeApi(overrides);
+    renderDeployments(
+      <DeploymentEnvSecretsPane
+        deployment={detailView({ liveRevision: 2, healthCheck })}
+      />,
+      { api, route: `/dashboard/deployments/${ID}/settings?section=health` },
+    );
+    return api;
+  };
+  const values = async () =>
+    [
+      await screen.findByTestId("health-check-path"),
+      screen.getByTestId("health-check-interval"),
+      screen.getByTestId("health-check-timeout"),
+    ].map((field) => field.value);
+
+  it("fills in the health check that holds without a setting, and saving it changes nothing", async () => {
+    const api = openHealth(null);
+    // An older server does not say what it does; the usual values are shown.
+    expect(await values()).toEqual(["/health", "1", "120"]);
+    await userEvent.click(screen.getByTestId("health-check-save"));
+    expect(
+      await screen.findByText("These are the usual values; nothing was saved."),
+    ).toBeInTheDocument();
+    expect(api.updateHealthCheck).not.toHaveBeenCalled();
+  });
+
+  /** A server that says what it does without a setting, and with it its own limit. */
+  const saying = (timeoutSeconds) => ({
+    limits: vi.fn(async () => ({
+      healthCheck: { path: "/health", intervalSeconds: 1, timeoutSeconds },
+    })),
+  });
+  const type = async (field, value) => {
+    const box = screen.getByTestId(`health-check-${field}`);
+    await userEvent.clear(box);
+    await userEvent.type(box, value);
+  };
+  const save = () => userEvent.click(screen.getByTestId("health-check-save"));
+
+  it("takes the server's own word for it", async () => {
+    const api = openHealth(null, saying(600));
+    await waitFor(async () =>
+      expect(await values()).toEqual(["/health", "1", "600"]),
+    );
+    await save();
+    expect(
+      await screen.findByText("Nothing to save: these values hold already."),
+    ).toBeInTheDocument();
+    expect(api.updateHealthCheck).not.toHaveBeenCalled();
+  });
+
+  it("keeps what somebody typed when the server's word arrives later", async () => {
+    let arrive;
+    const api = openHealth(null, {
+      limits: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            arrive = () =>
+              resolve({
+                healthCheck: {
+                  path: "/health",
+                  intervalSeconds: 1,
+                  timeoutSeconds: 600,
+                },
+              });
+          }),
+      ),
+    });
+    await values();
+    await type("path", "/typed");
+    await type("timeout", "90");
+    arrive();
+    await screen.findByLabelText("Longest wait for a start (60–600s)");
+    expect(await values()).toEqual(["/typed", "1", "90"]);
+    await save();
+    await waitFor(() =>
+      expect(api.updateHealthCheck).toHaveBeenCalledWith(
+        ID,
+        {
+          healthCheck: {
+            path: "/typed",
+            intervalSeconds: 1,
+            timeoutSeconds: 90,
+          },
+        },
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("takes no longer wait than the server keeps to, and takes back an earlier word when it refuses", async () => {
+    const api = openHealth(null, saying(120));
+    await screen.findByLabelText("Longest wait for a start (60–120s)");
+    await save();
+    expect(await screen.findByText(/^Nothing to save/)).toBeInTheDocument();
+    await type("timeout", "600");
+    await save();
+    expect(await screen.findByTestId("health-check-error")).toHaveTextContent(
+      "The longest wait for a start is 120 seconds on this server.",
+    );
+    expect(screen.queryByText(/^Nothing to save/)).toBeNull();
+    expect(api.updateHealthCheck).not.toHaveBeenCalled();
+  });
+
+  it("says what a longer wait that is saved comes to, and lets the rest be changed beside it", async () => {
+    const api = openHealth(
+      { path: "/health", intervalSeconds: 5, timeoutSeconds: 600 },
+      saying(120),
+    );
+    expect(await screen.findByTestId("health-check-long")).toHaveTextContent(
+      "This server waits 120 seconds at most, also with the saved 600.",
+    );
+    await type("path", "/ready");
+    await save();
+    await waitFor(() => expect(api.updateHealthCheck).toHaveBeenCalled());
+    expect(api.updateHealthCheck.mock.calls[0][1].healthCheck).toEqual({
+      path: "/ready",
+      intervalSeconds: 5,
+      timeoutSeconds: 600,
+    });
+  });
+
+  it.each([
+    [
+      "a server that gives every start a minute",
+      saying(120),
+      "The saved wait of 5 seconds is too short for a start. This server waits 60 seconds all the same. Raise it, or reset to the defaults.",
+    ],
+    [
+      "an older one, which keeps to it",
+      {},
+      "The saved wait of 5 seconds is too short for a start. A new version, and an agent that wakes up, may fail with it. Raise it, or reset to the defaults.",
+    ],
+  ])("does not promise more than is true on %s", async (_name, server, said) => {
+    openHealth(
+      { path: "/health", intervalSeconds: 15, timeoutSeconds: 5 },
+      server,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("health-check-short")).toHaveTextContent(said),
+    );
+  });
+
+  it("does not save a wait in which no agent can start, and says what a saved one does", async () => {
+    const api = openHealth({
+      path: "/health",
+      intervalSeconds: 15,
+      timeoutSeconds: 5,
+    });
+    expect(await screen.findByTestId("health-check-short")).toHaveTextContent(
+      "The saved wait of 5 seconds is too short for a start.",
+    );
+    await userEvent.click(screen.getByTestId("health-check-save"));
+    expect(
+      await screen.findByText(/never comes up/),
+    ).toBeInTheDocument();
+    expect(api.updateHealthCheck).not.toHaveBeenCalled();
+    const wait = screen.getByTestId("health-check-timeout");
+    await userEvent.clear(wait);
+    await userEvent.type(wait, "90");
+    await userEvent.click(screen.getByTestId("health-check-save"));
+    await waitFor(() =>
+      expect(api.updateHealthCheck).toHaveBeenCalledWith(
+        ID,
+        {
+          healthCheck: {
+            path: "/health",
+            intervalSeconds: 15,
+            timeoutSeconds: 90,
+          },
+        },
+        expect.anything(),
+      ),
+    );
   });
 
   it("configures health checks, auto-rollback, verified images, vulnerability gate, and alerts", async () => {
@@ -257,6 +577,209 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     await userEvent.click(deleteAlert);
     await waitFor(() => expect(api.deleteAlert).toHaveBeenCalledWith(ID, "al-1"));
   });
+
+  describe("whom an alert tells", () => {
+    const RULE = { id: "al-1", kind: "event", events: ["deploy_failed"] };
+    const show = async (over) => {
+      const api = { ...opsFakeApi(), ...over };
+      renderDeployments(
+        <DeploymentEnvSecretsPane deployment={detailView({ liveRevision: 2 })} />,
+        {
+          api,
+          route: `/dashboard/deployments/${ID}/settings?section=health`,
+        },
+      );
+      return screen.findByTestId("settings-alerts");
+    };
+    const NOBODY = "No message, only shown in the app";
+    const NONE_TO_CHOOSE =
+      "you have no webhook subscription that is active and has a signing secret.";
+    const TARGETS = [{ id: "sub-1", name: "PagerDuty", channel: "webhook" }];
+    const field = (name) => screen.findByRole("combobox", { name });
+    const choose = async (name, option) => {
+      await userEvent.click(await field(name));
+      await userEvent.click(await screen.findByRole("option", { name: option }));
+    };
+
+    it("says that an alert without a target sends no message", async () => {
+      const card = await show({
+        listAlerts: async () => [
+          RULE,
+          { ...RULE, id: "al-2", notificationSubscriptionId: "sub-1" },
+          { ...RULE, id: "al-3", notificationSubscriptionId: "sub-9" },
+        ],
+        listAlertNotificationTargets: async () => TARGETS,
+      });
+      expect(await screen.findByTestId("alert-row-al-1")).toHaveTextContent(
+        "Lifecycle: deploy_failedsends no message",
+      );
+      expect(screen.getByTestId("alert-row-al-2")).toHaveTextContent(
+        "to PagerDuty",
+      );
+      // Somebody else's, or switched off: this list cannot tell.
+      expect(screen.getByTestId("alert-row-al-3")).toHaveTextContent(
+        "to a webhook subscription that is not in your list: a colleague's, or one that is switched off",
+      );
+      const target = await within(card).findByRole("combobox", {
+        name: "Notification target",
+      });
+      expect(target).toHaveTextContent(NOBODY);
+      await userEvent.click(target);
+      expect(
+        screen.getAllByRole("option").map((option) => option.textContent),
+      ).toEqual([NOBODY, "PagerDuty (webhook)"]);
+    });
+
+    it.each([
+      [
+        "there is none",
+        async () => [],
+        `A new alert sends no message, it is only shown in the app: ${NONE_TO_CHOOSE}`,
+      ],
+      [
+        "they could not be read",
+        async () => {
+          throw new Error("Try again.");
+        },
+        "Your webhook subscriptions could not be read, so a new alert would send no message. Reload the page to choose one.",
+      ],
+    ])("says why nobody can be chosen: %s", async (_, targets, words) => {
+      await show({ listAlertNotificationTargets: targets });
+      expect(await screen.findByTestId("alert-no-target")).toHaveTextContent(
+        words,
+      );
+    });
+
+    it("does not promise a mark in the app for an event, which leaves none", async () => {
+      await show({ listAlertNotificationTargets: async () => [] });
+      await choose("Rule type", "Lifecycle event");
+      expect(screen.getByTestId("alert-no-target")).toHaveTextContent(
+        `A new alert sends no message: ${NONE_TO_CHOOSE}`,
+      );
+    });
+
+    it("offers an event no message in the app either", async () => {
+      await show({ listAlertNotificationTargets: async () => TARGETS });
+      await choose("Rule type", "Lifecycle event");
+      expect((await field("Notification target")).textContent).toBe(
+        "No message",
+      );
+    });
+
+    it("says only what it knows of a target while its list is unread", async () => {
+      await show({
+        listAlerts: async () => [
+          { ...RULE, notificationSubscriptionId: "sub-9" },
+        ],
+        listAlertNotificationTargets: async () => {
+          throw new Error("Try again.");
+        },
+      });
+      const row = await screen.findByTestId("alert-row-al-1");
+      expect(row).toHaveTextContent("to a webhook subscription");
+      expect(row).not.toHaveTextContent("your list");
+    });
+
+    it.each([
+      [
+        "keeps the choice and the field when a later reading fails",
+        () => Promise.reject(new Error("Try again.")),
+        "PagerDuty (webhook)",
+        "sub-1",
+      ],
+      [
+        "drops a choice that is no longer offered",
+        async () => [{ id: "sub-2", name: "Ops", channel: "webhook" }],
+        NOBODY,
+        undefined,
+      ],
+      [
+        "drops a choice when nobody is offered any more",
+        async () => [],
+        null,
+        undefined,
+      ],
+    ])("%s", async (_, later, shown, sent) => {
+      const createAlert = vi.fn(async () => ({ id: "al-2" }));
+      const targets = vi.fn(later).mockResolvedValueOnce(TARGETS);
+      await show({ createAlert, listAlertNotificationTargets: targets });
+      await choose("Notification target", "PagerDuty (webhook)");
+      const add = screen.getByTestId("alert-create-btn");
+      await userEvent.click(add);
+      await waitFor(() => expect(targets).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(add).toBeEnabled());
+      if (shown)
+        expect(await field("Notification target")).toHaveTextContent(shown);
+      else
+        expect(screen.getByTestId("alert-no-target")).toHaveTextContent(
+          "A new alert sends no message",
+        );
+      await userEvent.click(add);
+      await waitFor(() => expect(createAlert).toHaveBeenCalledTimes(2));
+      const [first, second] = createAlert.mock.calls.map(([, input]) => input);
+      expect(first.notificationSubscriptionId).toBe("sub-1");
+      expect(second.notificationSubscriptionId).toBe(sent);
+    });
+
+    it("does not say that there are no rules before it knows", async () => {
+      let answer;
+      const card = await show({
+        listAlerts: () => new Promise((_, reject) => (answer = reject)),
+      });
+      expect(card).toHaveTextContent("Loading alert rules…");
+      expect(card).not.toHaveTextContent("No alert rules configured.");
+      answer(Object.assign(new Error("Try again."), { status: 500 }));
+      expect(await screen.findByTestId("alerts-error")).toHaveTextContent(
+        "Try again.",
+      );
+      expect(card).not.toHaveTextContent(/No alert rules|Loading alert/);
+    });
+  });
+
+  it.each([
+    [{ integrity: { verified: true } }, "Chain verified"],
+    [{ integrity: { verified: false } }, "Chain unverified"],
+  ])("says whether the activity verifies, from the answer as the server sends it: %j", async (sent, words) => {
+    const { api } = realApi((route) =>
+      route.endsWith("/events")
+        ? [200, { events: [], ...sent }]
+        : [404, { error: { code: "not_found", message: "Not found." } }],
+    );
+    renderDeployments(
+      <DeploymentEnvSecretsPane deployment={detailView({ liveRevision: 2 })} />,
+      { api, route: `/dashboard/deployments/${ID}/settings?section=activity` },
+    );
+    expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+
+  it.each([
+    [0, 0, 40, "Tokens: not reported"],
+    [1500, 1, 3, "Tokens: 1,500 (not reported by 3 of 4 runs)"],
+    [1500, 4, 0, "Tokens: 1,500"],
+    // No run at all used none.
+    [0, 0, 0, "Tokens: 0"],
+  ])(
+    "shows %i tokens of %i runs that reported theirs and %i that did not as %s",
+    async (totalTokens, runsReporting, runsReportingNone, words) => {
+      const total = runsReporting + runsReportingNone;
+      const api = opsFakeApi({
+        getUsage: vi.fn(async () => ({
+          runs: { total, succeeded: total, failed: 0 },
+          reported: { totalTokens, runsReporting, runsReportingNone },
+        })),
+      });
+      renderDeployments(
+        <DeploymentEnvSecretsPane
+          deployment={detailView({ liveRevision: 2 })}
+        />,
+        {
+          api,
+          route: `/dashboard/deployments/${ID}/settings?section=activity`,
+        },
+      );
+      expect(await screen.findByText(words)).toBeInTheDocument();
+    },
+  );
 
   it("manages cron jobs (create, run now, history), deploy hooks, run webhooks, and notifications", async () => {
     const dep = detailView({ liveRevision: 2 });

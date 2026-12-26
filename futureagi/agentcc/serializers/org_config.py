@@ -60,6 +60,7 @@ from agentcc.services.config_push import (
     field_input_names,
     push_only_secret_paths,
 )
+from agentcc.services.guardrail_mistakes import guardrail_notes, new_check_error
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     mask_guardrail_secrets,
@@ -1051,6 +1052,8 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["guardrail_remediation_error"] = guardrails_remediation_error(
             data["guardrails"]
         )
+        # Read-only too: the rules and patterns with a mistake, and what comes of it.
+        data["guardrail_notes"] = guardrail_notes(data["guardrails"])
         # Mask any guardrail secrets (both nested config.* and one-level-up
         # fields) on all org-config reads and gateway config responses.
         data["guardrails"] = mask_guardrail_secrets(data["guardrails"])
@@ -1104,6 +1107,56 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         ]
 
 
+class OrgConfigActivationSerializer(serializers.Serializer):
+    at = serializers.DateTimeField()
+    by = serializers.CharField(
+        allow_null=True,
+        help_text="The person's name, or the email of an account without one. "
+        "Null for readers who are no Owner or Admin, and when the account no "
+        "longer exists.",
+    )
+    from_version = serializers.IntegerField(
+        allow_null=True, help_text="The version that was in use before."
+    )
+
+
+class OrgConfigGuardrailChangeSerializer(serializers.Serializer):
+    at = serializers.DateTimeField()
+    by = serializers.CharField(
+        allow_null=True, help_text="Who it was, by the same rule as last_activation.by."
+    )
+
+
+class OrgConfigVersionSerializer(AgentccOrgConfigSerializer):
+    """A version as the history lists it (org_config_history.with_history)."""
+
+    created_by_name = serializers.CharField(
+        read_only=True,
+        allow_null=True,
+        help_text="Who saved the version, by the same rule as last_activation.by.",
+    )
+    last_activation = OrgConfigActivationSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The last time the version was put back into use, null when it "
+        "never was.",
+    )
+    last_guardrail_change = OrgConfigGuardrailChangeSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The last time a guardrail policy changed the checks of the "
+        "version while it was in use, which saves no new one. Null when none did.",
+    )
+
+    class Meta(AgentccOrgConfigSerializer.Meta):
+        fields = [
+            *AgentccOrgConfigSerializer.Meta.fields,
+            "created_by_name",
+            "last_activation",
+            "last_guardrail_change",
+        ]
+
+
 ORG_CONFIG_LIST_MAX_PAGE_SIZE = 100
 
 
@@ -1132,7 +1185,7 @@ class OrgConfigListQuerySerializer(serializers.Serializer):
 
 class OrgConfigListResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
-    result = AgentccOrgConfigSerializer(many=True)
+    result = OrgConfigVersionSerializer(many=True)
     next_before_version = serializers.IntegerField(
         required=False,
         help_text="The before_version of the next page. Sent only with limit, "
@@ -1178,7 +1231,9 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(reason)
         if reason := guardrails_remediation_error(value):
             raise serializers.ValidationError(reason)
-        if reason := guardrails_empty_pattern_error(value):
+        if reason := guardrails_empty_pattern_error(value) or new_check_error(
+            value, self.context.get("organization")
+        ):
             raise serializers.ValidationError(reason)
         validate_inline_key_policies(
             value, organization=self.context.get("organization"), lookups=lookups
@@ -2274,6 +2329,28 @@ def refuse_misplaced_oauth_kind(value, stored=None):
         )
 
 
+def changed_mcp_server_error(value, stored) -> str | None:
+    """Why a server that ``value`` (an mcp section) adds or changes would, once
+    it is stored, block every save of the others, or None. update-config and
+    POST org-configs/ ask this, because they do not run enforce_mcp_write, which
+    checks the whole section on each save of one server. A bad one that is
+    stored already is left alone, so a request can still change or remove
+    another one."""
+    held = _section_servers(stored if isinstance(stored, Mapping) else {})
+    for server_id, entry in _section_servers(value).items():
+        if server_id in held and entry == held[server_id]:
+            continue
+        section = {"servers": {server_id: entry}}
+        try:
+            refuse_misplaced_oauth_kind(section)
+            # Against itself: as the next save of another server finds it.
+            _checked_mcp(section, section)
+        except serializers.ValidationError as exc:
+            detail = exc.detail
+            return str(detail[0] if isinstance(detail, list) else detail)
+    return None
+
+
 def _credential_entries(mcp) -> dict:
     """``{server_id: credential}`` for each server entry with a credential."""
     servers = mcp.get("servers") if isinstance(mcp, dict) else None
@@ -2597,6 +2674,22 @@ def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
             )
         out[slug] = {**entry, "id": stored_id or sent_id or _new_virtual_server_id()}
     return out
+
+
+def mcp_with_virtual_server_ids(value, stored):
+    """``value`` (an mcp section) with every virtual server's id, for
+    update-config, which does not run enforce_mcp_write. Call it under the org
+    lock with the active version's section."""
+    if not isinstance(value, dict) or value.get("virtual_servers") is None:
+        return value
+    stored = stored if isinstance(stored, dict) else {}
+    try:
+        servers = _with_virtual_server_ids(
+            value["virtual_servers"], stored.get("virtual_servers")
+        )
+    finally:
+        _ISSUED_VS_IDS.set(frozenset())
+    return {**value, "virtual_servers": servers}
 
 
 def _new_virtual_server_id() -> str:

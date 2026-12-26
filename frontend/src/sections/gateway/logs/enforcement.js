@@ -30,8 +30,8 @@ export const DENIED_BY_LABELS = {
 };
 
 // The run guard's reasons name only what can really get a run going. An
-// Owner or Admin can resume a stopped or paused run (Gateway > MCP > Tool
-// calls, or POST /agentcc/mcp/runs/<run scope>/resume/): resume reopens the
+// Owner or Admin can resume a stopped or paused run (Connectors & MCP >
+// Analytics & tool calls > Call log, or POST /agentcc/mcp/runs/<run scope>/resume/): resume reopens the
 // run with a fresh tool-call allowance and does not clear its model or tool
 // budgets. A paused call is not held as an approval, so the Approvals tab
 // cannot release it.
@@ -45,7 +45,7 @@ export const DENIED_BY_LABELS = {
 const NEW_RUN =
   "a new run with a new budget scope (or, if it sends none, a new run id; an agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope)";
 const RESUME_RUN =
-  "An Owner or Admin can resume this run in Gateway > MCP > Tool calls, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets.";
+  "An Owner or Admin can resume this run in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets.";
 const ENVELOPE_WAY_FORWARD = `To go on, the agent can start ${NEW_RUN}, as long as the limit is above zero. Or an Owner or Admin can raise the limit (routing.agents.envelopes.defaults.max_calls) in Gateway > Settings > Run guard, or through the org-config API. Once the gateway applies a limit above the number of calls it has counted for this run, this run can make calls again.`;
 
 const CODE_REASONS = {
@@ -65,6 +65,7 @@ const CODE_REASONS = {
   tool_budget_exhausted: "The tool budget for this period is used up.",
   tool_rate_limited: "This tool's rate limit was reached.",
   tool_call_blocked: "A guardrail blocked this call.",
+  tool_result_blocked: "A guardrail blocked the result of this call.",
 };
 
 const LAYER_REASONS = {

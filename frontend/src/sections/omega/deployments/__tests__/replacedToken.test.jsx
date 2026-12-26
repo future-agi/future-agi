@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
 
 import DeploymentDetailPage from "../DeploymentDetailPage";
+import DeploymentsListPage from "../DeploymentsListPage";
 import AccessTokenNotice from "../components/AccessTokenNotice";
 import {
   accessTokenEntry,
@@ -280,6 +281,73 @@ describe("After the person's own request for a new token got no answer", () => {
     expect(within(notice).getByTestId("access-token")).toBeInTheDocument();
   });
 
+  // Their own request came to nothing, and a colleague made one later.
+  it.each([
+    [
+      "for good",
+      {},
+      "access-token-replaced",
+      "in another tab or by somebody else. Use that one",
+    ],
+    [
+      "for now",
+      { previousTokenExpiresAt: UNTIL },
+      "access-token-notice",
+      "Give programs the new one before that",
+    ],
+  ])(
+    "sends them to the token of somebody else when the server names another maker (%s)",
+    (_, over, notice, words) => {
+      resetAccessTokensForTests();
+      keepAccessToken(
+        {
+          id: ID,
+          accessToken: "their-token",
+          operation: {
+            ...operation(4, "token_rotation", "deploying"),
+            by: "acc_me",
+          },
+        },
+        TOKEN_OWNER,
+      );
+      doubtAccessToken(ID);
+      const by = (entry, name) => ({ ...past(entry)[0], by: name });
+      read({ history: [by(OWN, "acc_me"), by(NEWER, "acc_ada")], ...over });
+      show();
+      expect(screen.getByTestId(notice)).toHaveTextContent(words);
+      expect(screen.getByTestId(notice)).not.toHaveTextContent(
+        "did not reach this page",
+      );
+      // The same maker: it is the one that did not reach this page.
+      act(() => {
+        read({ history: [by(OWN, "acc_me"), by(NEWER, "acc_me")], ...over });
+      });
+      if (over.previousTokenExpiresAt)
+        expect(screen.getByTestId(notice)).toHaveTextContent(
+          "did not reach this page",
+        );
+    },
+  );
+
+  // Nothing was live, so the token came with the last change, a colleague's.
+  it("does not take the maker of an earlier change for the maker of the token", () => {
+    resetAccessTokensForTests();
+    keepAccessToken(
+      {
+        id: ID,
+        accessToken: "their-token",
+        operation: { ...operation(4, "deploy", "failed"), by: "acc_ada" },
+      },
+      TOKEN_OWNER,
+    );
+    doubtAccessToken(ID);
+    read({ history: [{ ...past(NEWER)[0], by: "acc_me" }] });
+    show();
+    expect(screen.getByTestId("access-token-replaced")).toHaveTextContent(
+      "did not reach this page",
+    );
+  });
+
   it("starts afresh with a token that does reach the page", () => {
     doubtAccessToken(ID);
     keepAccessToken(
@@ -297,40 +365,88 @@ describe("After the person's own request for a new token got no answer", () => {
     );
   });
 
-  it("is what the page says once it has read the deployment again", async () => {
-    let made = false;
-    const api = fakeApi();
-    api.get.mockImplementation(async () =>
-      keepAccessToken(
-        detailView({ history: made ? past(OWN, NEWER) : past(OWN) }),
-        TOKEN_OWNER,
-      ),
-    );
-    // The server makes it, and its answer is cut off, also the second time.
-    api.rotateToken.mockImplementation(async () => {
-      made = true;
-      throw new OmegaError({ state: OMEGA_STATE.UNAVAILABLE });
+  it.each([
+    ["no answer comes the second time either", null],
+    ["the second try is refused", { status: 429, code: "rate_limited" }],
+    ["a change is running then", { status: 409, code: "deployment_busy" }],
+  ])(
+    "is what the page says once it has read the deployment again: %s",
+    async (_, second) => {
+      let made = false;
+      const api = fakeApi();
+      api.get.mockImplementation(async () =>
+        keepAccessToken(
+          detailView({ history: made ? past(OWN, NEWER) : past(OWN) }),
+          TOKEN_OWNER,
+        ),
+      );
+      // The server makes it, and its answer is cut off, also the second time.
+      api.rotateToken.mockImplementation(async () => {
+        if (made && second)
+          throw new OmegaError({ state: OMEGA_STATE.REFUSED, ...second });
+        made = true;
+        throw new OmegaError({ state: OMEGA_STATE.UNAVAILABLE });
+      });
+      const { queryClient } = renderDeployments(<DeploymentDetailPage />, {
+        api,
+        route: `/dashboard/deployments/${ID}`,
+      });
+      await userEvent.click(await screen.findByTestId("manage-menu"));
+      await userEvent.click(await screen.findByTestId("manage-token"));
+      const dialog = await screen.findByRole("dialog");
+      const confirm = within(dialog).getByTestId("confirm-token");
+      await waitFor(() => expect(confirm).toBeEnabled());
+      await userEvent.click(confirm);
+      expect(
+        await within(dialog).findByTestId("action-error", undefined, {
+          timeout: 5000,
+        }),
+      ).toHaveTextContent("may have a new token all the same");
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Cancel" }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await act(() => queryClient.refetchQueries());
+      expect(
+        await screen.findByTestId("access-token-replaced"),
+      ).toHaveTextContent(GONE);
+    },
+  );
+});
+
+describe("The list of deployments", () => {
+  const list = (over) => {
+    const api = fakeApi({
+      get: vi.fn(async () => detailView({ history: past(OWN), ...over })),
     });
-    const { queryClient } = renderDeployments(<DeploymentDetailPage />, {
-      api,
-      route: `/dashboard/deployments/${ID}`,
-    });
-    await userEvent.click(await screen.findByTestId("manage-menu"));
-    await userEvent.click(await screen.findByTestId("manage-token"));
-    const dialog = await screen.findByRole("dialog");
-    const confirm = within(dialog).getByTestId("confirm-token");
-    await waitFor(() => expect(confirm).toBeEnabled());
-    await userEvent.click(confirm);
-    await within(dialog).findByTestId("action-error", undefined, {
-      timeout: 5000,
-    });
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Cancel" }),
-    );
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await act(() => queryClient.refetchQueries());
+    renderDeployments(<DeploymentsListPage />, { api });
+    return api;
+  };
+
+  it("says by itself that a newer token was made elsewhere", async () => {
+    const api = list({ history: past(OWN, NEWER) });
     expect(
       await screen.findByTestId("access-token-replaced"),
-    ).toHaveTextContent(GONE);
+    ).toHaveTextContent("no longer works: a newer one was made in another tab");
+    expect(screen.queryByTestId("access-token-notice")).toBeNull();
+    expect(api.get).toHaveBeenCalledWith(ID);
+  });
+
+  it("goes on showing one that still counts", async () => {
+    const api = list();
+    expect(
+      await screen.findByTestId("access-token-notice"),
+    ).toHaveTextContent("Copy it now and keep it safe");
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.getByTestId("access-token-notice")).toBeVisible();
+  });
+
+  it("reads no deployment whose token this tab does not hold", async () => {
+    resetAccessTokensForTests();
+    const api = list();
+    await screen.findAllByTestId("deployment-row");
+    await act(async () => {});
+    expect(api.get).not.toHaveBeenCalled();
   });
 });

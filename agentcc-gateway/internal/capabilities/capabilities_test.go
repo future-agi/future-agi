@@ -406,7 +406,7 @@ func TestUnsupportedError(t *testing.T) {
 	}
 	meta := e.Metadata.(UnsupportedMeta)
 	if meta.Endpoint != EndpointResponses || meta.Provider != "anthropic" ||
-		!reflect.DeepEqual(meta.SupportedProviders, []string{"openai", "openrouter"}) {
+		!reflect.DeepEqual(meta.SupportedProviders, []string{"azure", "openai", "openrouter"}) {
 		t.Errorf("metadata = %+v", meta)
 	}
 	if _, ok := m.Lookup(EndpointResponses, "anthropic"); !ok {

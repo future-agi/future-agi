@@ -400,4 +400,84 @@ describe("ObserveListView", () => {
       expect(cell).toHaveAttribute("data-project-name", "Tagged Project");
     });
   });
+
+  describe("sorting", () => {
+    it("starts on the default order without marking a column as sorted", async () => {
+      respondWith([
+        project({ id: "p1", name: "Alpha" }),
+        project({ id: "p2", name: "Beta" }),
+      ]);
+
+      const { container } = renderList();
+
+      expect(await screen.findByText("Alpha")).toBeInTheDocument();
+      expect(axiosGetMock).toHaveBeenCalledTimes(1);
+      expect(axiosGetMock.mock.calls[0][1]?.params).toEqual(
+        expect.objectContaining({
+          sort_by: "updated_at",
+          sort_direction: "desc",
+        }),
+      );
+
+      const lastActiveHeader = container.querySelector(
+        '.MuiDataGrid-columnHeader[data-field="last_active"]',
+      );
+      expect(lastActiveHeader).toHaveAttribute("aria-sort", "none");
+    });
+
+    it("returns to the default order when a column sort is cleared", async () => {
+      respondWith([
+        project({ id: "p1", name: "Alpha" }),
+        project({ id: "p2", name: "Beta" }),
+      ]);
+
+      const { container } = renderList();
+
+      expect(await screen.findByText("Alpha")).toBeInTheDocument();
+
+      const projectHeader = container.querySelector(
+        '.MuiDataGrid-columnHeader[data-field="name"]',
+      );
+      expect(projectHeader).not.toBeNull();
+
+      // 1st click: sort by Project ascending.
+      fireEvent.click(projectHeader);
+      await waitFor(() =>
+        expect(axiosGetMock.mock.calls.at(-1)?.[1]?.params).toEqual(
+          expect.objectContaining({
+            sort_by: "name",
+            sort_direction: "asc",
+          }),
+        ),
+      );
+
+      // 2nd click: sort by Project descending.
+      fireEvent.click(projectHeader);
+      await waitFor(() =>
+        expect(axiosGetMock.mock.calls.at(-1)?.[1]?.params).toEqual(
+          expect.objectContaining({
+            sort_by: "name",
+            sort_direction: "desc",
+          }),
+        ),
+      );
+
+      const callsBeforeClear = axiosGetMock.mock.calls.length;
+
+      // 3rd click: clear sort -> returns to cached default (updated_at desc),
+      // never sending reversed updated_at asc.
+      fireEvent.click(projectHeader);
+      await waitFor(() =>
+        expect(projectHeader).toHaveAttribute("aria-sort", "none"),
+      );
+
+      expect(axiosGetMock).toHaveBeenCalledTimes(callsBeforeClear);
+      const reversedDefaultCall = axiosGetMock.mock.calls.find(
+        ([, config]) =>
+          config?.params?.sort_by === "updated_at" &&
+          config?.params?.sort_direction === "asc",
+      );
+      expect(reversedDefaultCall).toBeUndefined();
+    });
+  });
 });

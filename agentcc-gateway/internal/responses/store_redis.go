@@ -20,7 +20,9 @@ const defaultRedisOpTimeout = 5 * time.Second
 // A record's fields are org_id, body, created_ns, expires_ns, binding (the
 // one-way fingerprint of the upstream and its credential), provider, and
 // pending ("1" while a background answer is not final). A record written before
-// the last three existed is read as finished and cannot be continued. finished
+// the last three existed is read as finished and cannot be continued. payer says
+// who pays for a background answer, until the first read of the final answer
+// takes it; a record without it is not billed. finished
 // is "1" on a pending record once a final answer that is too large to store was
 // read and passed the checks. A deleted
 // record keeps the field deleted, which blocks a late write. That mark, and a
@@ -62,14 +64,14 @@ func (b *redisBackend) do(op string, fn func(rdb redis.UniversalClient) error) e
 }
 
 var (
-	// Sets every field a record has but finished. HSET is the first write, so that Redis
+	// Sets every field a record has but finished, payer only when there is one. HSET is the first write, so that Redis
 	// refuses it at its maxmemory cap: it does not refuse a script's later
 	// writes. A record without a body never replaces another.
 	respPutScript = redis.NewScript(`
 if redis.call('HEXISTS', KEYS[1], 'deleted') == 1 then return 0 end
 if ARGV[2] == '' and redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
 redis.call('HSET', KEYS[1], 'org_id', ARGV[1], 'body', ARGV[2], 'created_ns', ARGV[3], 'expires_ns', ARGV[4],
-  'binding', ARGV[6], 'provider', ARGV[7], 'pending', ARGV[8])
+  'binding', ARGV[6], 'provider', ARGV[7], 'pending', ARGV[8], unpack(ARGV, 9))
 local ttl = tonumber(ARGV[5])
 if ttl > 0 then
   redis.call('PEXPIRE', KEYS[1], ttl)
@@ -91,6 +93,14 @@ if ARGV[3] == '' then
 end
 redis.call('HSET', KEYS[1], 'body', ARGV[3], 'pending', ARGV[4])
 return 0
+`)
+	// Gives the payer of the response that was read to one caller only. A Redis
+	// at its maxmemory cap runs it too: it only removes.
+	respTakePayerScript = redis.NewScript(`
+local current = redis.call('HMGET', KEYS[1], 'created_ns', 'payer')
+if current[1] ~= ARGV[1] or not current[2] then return false end
+redis.call('HDEL', KEYS[1], 'payer')
+return current[2]
 `)
 	respDeleteScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 or redis.call('HEXISTS', KEYS[1], 'deleted') == 1 then return 0 end
@@ -124,7 +134,7 @@ func pendingField(pending bool) string {
 
 // put reports false when the org has deleted the ID within the TTL, and for a
 // record without a body when the ID has a record.
-func (b *redisBackend) put(rec *StoredResponse) (bool, error) {
+func (b *redisBackend) put(rec *StoredResponse, payer []byte) (bool, error) {
 	if len(rec.Body) > b.payloadLimit() {
 		return false, ErrPayloadTooLarge
 	}
@@ -136,19 +146,22 @@ func (b *redisBackend) put(rec *StoredResponse) (bool, error) {
 		expiresNs = 1
 	}
 
+	args := []any{
+		rec.OrgID,
+		rec.Body,
+		strconv.FormatInt(rec.CreatedAt.UnixNano(), 10),
+		strconv.FormatInt(expiresNs, 10),
+		b.ttlMs(),
+		rec.ContinuationBinding,
+		rec.ProviderID,
+		pendingField(rec.Pending),
+	}
+	if payer != nil {
+		args = append(args, "payer", payer)
+	}
 	var stored bool
 	err := b.do("put", func(rdb redis.UniversalClient) error {
-		n, err := respPutScript.Run(ctx, rdb,
-			[]string{b.respKey(rec.OrgID, rec.ID)},
-			rec.OrgID,
-			rec.Body,
-			strconv.FormatInt(rec.CreatedAt.UnixNano(), 10),
-			strconv.FormatInt(expiresNs, 10),
-			b.ttlMs(),
-			rec.ContinuationBinding,
-			rec.ProviderID,
-			pendingField(rec.Pending),
-		).Int64()
+		n, err := respPutScript.Run(ctx, rdb, []string{b.respKey(rec.OrgID, rec.ID)}, args...).Int64()
 		stored = n == 1
 		return err
 	})
@@ -178,6 +191,30 @@ func (b *redisBackend) update(previous *StoredResponse, body []byte, pending boo
 	return first, err
 }
 
+// takePayer returns the payer of r once, over all replicas, and then nil. After
+// an error a later call can still get it, unless only Redis's reply was lost.
+func (b *redisBackend) takePayer(r *StoredResponse) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+	defer cancel()
+
+	var payer []byte
+	err := b.do("take payer", func(rdb redis.UniversalClient) error {
+		text, err := respTakePayerScript.Run(ctx, rdb,
+			[]string{b.respKey(r.OrgID, r.ID)},
+			strconv.FormatInt(r.CreatedAt.UnixNano(), 10),
+		).Text()
+		if errors.Is(err, redis.Nil) {
+			return nil
+		}
+		payer = []byte(text)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return payer, nil
+}
+
 // binding returns the continuation binding of a live record, or "".
 func (b *redisBackend) binding(id, orgID string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
@@ -193,6 +230,37 @@ func (b *redisBackend) binding(id, orgID string) (string, error) {
 		return err
 	})
 	return binding, err
+}
+
+// continuationMeta returns the provider ID and binding for any live record
+// owned by orgID, including unfinished streams stored without a body.
+func (b *redisBackend) continuationMeta(id, orgID string) (providerID, binding string, found bool, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+	defer cancel()
+
+	err = b.do("get", func(rdb redis.UniversalClient) error {
+		fields, err := rdb.HGetAll(ctx, b.respKey(orgID, id)).Result()
+		if err != nil {
+			return err
+		}
+		if len(fields) == 0 || fields["deleted"] != "" || fields["org_id"] != orgID {
+			return nil
+		}
+		if fields["body"] != "" {
+			expiresNs, _ := strconv.ParseInt(fields["expires_ns"], 10, 64)
+			if expiresNs > 0 && time.Now().After(time.Unix(0, expiresNs)) {
+				return nil
+			}
+		}
+		providerID = fields["provider"]
+		binding = fields["binding"]
+		found = true
+		return nil
+	})
+	if err != nil {
+		return "", "", false, err
+	}
+	return providerID, binding, found, nil
 }
 
 func (b *redisBackend) get(id, orgID string) (*StoredResponse, error) {

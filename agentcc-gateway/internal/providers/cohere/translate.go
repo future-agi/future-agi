@@ -82,6 +82,9 @@ type cohereToolCallFunc struct {
 type cohereUsage struct {
 	BilledUnits *cohereBilledUnits `json:"billed_units,omitempty"`
 	Tokens      *cohereTokens      `json:"tokens,omitempty"`
+	// CachedTokens is how many of the input tokens came from Cohere's cache. The
+	// API says it as a double: https://docs.cohere.com/reference/chat
+	CachedTokens float64 `json:"cached_tokens,omitempty"`
 }
 
 type cohereBilledUnits struct {
@@ -291,11 +294,24 @@ func mapCohereFinishReason(reason string) string {
 		return "stop"
 	case "TOOL_CALL":
 		return "tool_calls"
-	case "ERROR":
-		return "stop"
 	default:
 		return "stop"
 	}
+}
+
+// cohereFailure is the error of an answer that Cohere could not finish: the finish
+// reasons ERROR and TIMEOUT. detail is Cohere's own text, when it gave one.
+func cohereFailure(reason, detail string) error {
+	switch reason {
+	case "ERROR", "TIMEOUT":
+	default:
+		return nil
+	}
+	message := "cohere: the answer ended with " + reason
+	if detail != "" {
+		message += ": " + detail
+	}
+	return models.ErrStreamEnded(message)
 }
 
 func parseCohereError(status int, body []byte, secrets ...string) *models.APIError {

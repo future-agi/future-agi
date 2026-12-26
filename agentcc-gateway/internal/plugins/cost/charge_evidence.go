@@ -42,7 +42,7 @@ func finalizeChargeEvidence(rc *models.RequestContext, attempts []models.Attempt
 // attempt whose answer carried no usage and no cost, such as a 200 whose
 // body could not be read, is unknown, not free.
 func provenNoCharge(a *models.Attempt, usage *models.Usage) bool {
-	if a.Outcome == models.OutcomeSkipped || a.Outcome == models.OutcomeCircuitOpen {
+	if a.NeverSent() {
 		return true
 	}
 	if a.ProviderRejected && !a.DispatchedWithoutUsage && a.Outcome == models.OutcomeError && !ownedBillingEvidence(a, usage) {

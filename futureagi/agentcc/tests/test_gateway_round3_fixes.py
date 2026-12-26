@@ -80,7 +80,7 @@ class TestDefaultRequestLogStorageMode:
 
     @pytest.mark.parametrize("mode", ["off", "OFF", "zdr", "ZDR"])
     def test_explicit_zdr_off_returns_off_and_skips_storage(self, mode):
-        org = SimpleNamespace(id="org-zdr-1")
+        org = SimpleNamespace(id=str(uuid.uuid4()))
         fake_policy = SimpleNamespace(gateway_log_storage_mode=mode)
         fake_qs = MagicMock()
         fake_qs.only.return_value.first.return_value = fake_policy
@@ -97,6 +97,7 @@ class TestDefaultRequestLogStorageMode:
                 },
             ),
             patch.object(log_ingestion, "_save_request_logs") as save_mock,
+            patch("agentcc.services.request_metrics._take", side_effect=set),
         ):
             assert log_ingestion._gateway_log_storage_mode(org) == "off"
             stored = log_ingestion._ingest_org_logs(
@@ -481,7 +482,7 @@ class TestKeyScopedPolicyPreservesOrgWideRules:
             ),
         ):
             policy, synced = view._save_and_push(
-                org, lambda: key_policy, old_scope=None, new_scope="key"
+                org, None, lambda: key_policy, old_scope=None, new_scope="key"
             )
 
         assert policy is key_policy

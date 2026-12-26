@@ -428,6 +428,16 @@ resolve_standalone_memory_limits() {
   done
 }
 
+# The gateway of this image is the only one and has no Redis, so it counts the
+# tool-call limits of runs and virtual servers itself unless the operator says no.
+resolve_standalone_tool_limits() {
+  export AGENTCC_MCP_LOCAL_LIMITS="${AGENTCC_MCP_LOCAL_LIMITS:-true}"
+  case "$(printf %s "$AGENTCC_MCP_LOCAL_LIMITS" | tr '[:upper:]' '[:lower:]')" in
+    true|false|1|0) ;;
+    *) fail "AGENTCC_MCP_LOCAL_LIMITS must be true or false, got '${AGENTCC_MCP_LOCAL_LIMITS}'" ;;
+  esac
+}
+
 # Build a split-worker supervisord config from the stock template when opted in.
 # Only [program:api] is rewritten (leaving every other section intact) and [program:worker] is appended with autostart=true
 # so default Standalone installs never carry a STOPPED worker program.
@@ -620,6 +630,17 @@ EOF
   export INTEGRATION_ENCRYPTION_KEY
 }
 
+# The accounts that people connect to the LLM gateway are encrypted with
+# GATEWAY_POOL_MASTER_KEY. Without a path the gateway writes them into its own
+# folder in this container, so they go with the container; on /data they stay.
+# Without the key it makes a new one at every start and could read nothing of
+# the file, and an account it cannot read is not fetched from the app again.
+resolve_standalone_account_pools() {
+  if [ -n "${GATEWAY_POOL_MASTER_KEY:-}" ]; then
+    export GATEWAY_POOL_STORE_PATH="${GATEWAY_POOL_STORE_PATH:-/data/account-pools.json}"
+  fi
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
@@ -736,10 +757,12 @@ install -d -m 0755 /var/lib/nginx
 # The LLM gateway keeps uploaded files and stored responses here: this
 # container's Redis holds nothing over a restart. Set and empty turns it off.
 export AGENTCC_STATE_DIR="${AGENTCC_STATE_DIR-/data/gateway}"
+resolve_standalone_account_pools
 
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
 resolve_standalone_worker_mode
 resolve_standalone_memory_limits
+resolve_standalone_tool_limits
 resolve_standalone_integration_encryption_key
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
 # Development (docker-compose.dev.yml, ./bin/dev): reload the API, and the

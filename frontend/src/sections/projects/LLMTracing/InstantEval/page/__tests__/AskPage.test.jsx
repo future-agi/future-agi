@@ -9,7 +9,13 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -4454,5 +4460,86 @@ describe("the run's menu in the Insights hub", () => {
     ).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: /in Reports/ })).toBeNull();
+  });
+});
+
+describe("switching project", () => {
+  function renderSwitchable(initialPath, targetPath) {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    function SwitchButton() {
+      const navigate = useNavigate();
+      return (
+        <button type="button" onClick={() => navigate(targetPath)}>
+          Switch project
+        </button>
+      );
+    }
+    const page = (
+      <>
+        <AskPage />
+        <SwitchButton />
+        <Where />
+      </>
+    );
+    return render(
+      <QueryClientProvider client={client}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter initialEntries={[initialPath]}>
+            <Routes>
+              <Route path="/dashboard/observe/:observeId/ask" element={page} />
+              <Route
+                path="/dashboard/insights/:observeId/ask"
+                element={
+                  <InsightsHubContext.Provider value={HUB}>
+                    {page}
+                  </InsightsHubContext.Provider>
+                }
+              />
+              <Route path="*" element={<Where />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it("remounts and clears composer state when switching projects in the Insights hub", async () => {
+    renderSwitchable(
+      "/dashboard/insights/proj-a/ask?new=1",
+      "/dashboard/insights/proj-b/ask?new=1",
+    );
+    const input = await screen.findByRole("textbox", { name: "Question 1" });
+    fireEvent.change(input, { target: { value: "Draft for project A" } });
+    expect(input).toHaveValue("Draft for project A");
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch project" }));
+
+    await waitFor(() =>
+      expect(where().path).toBe("/dashboard/insights/proj-b/ask"),
+    );
+    expect(
+      await screen.findByRole("textbox", { name: "Question 1" }),
+    ).toHaveValue("");
+  });
+
+  it("remounts and clears composer state when switching projects in Observe", async () => {
+    renderSwitchable(
+      "/dashboard/observe/proj-a/ask?new=1",
+      "/dashboard/observe/proj-b/ask?new=1",
+    );
+    const input = await screen.findByRole("textbox", { name: "Question 1" });
+    fireEvent.change(input, { target: { value: "Draft for observe A" } });
+    expect(input).toHaveValue("Draft for observe A");
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch project" }));
+
+    await waitFor(() =>
+      expect(where().path).toBe("/dashboard/observe/proj-b/ask"),
+    );
+    expect(
+      await screen.findByRole("textbox", { name: "Question 1" }),
+    ).toHaveValue("");
   });
 });

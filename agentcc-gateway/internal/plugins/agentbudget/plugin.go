@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/billing/admission"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
@@ -64,6 +65,10 @@ type Deps struct {
 	OwnKeyPrices models.PriceLookup
 	// MaxOutput is a model's max output tokens, 0 when unknown.
 	MaxOutput func(providerID, model string) int
+	// OwnKeyHop is the price that an attempt on an own key is charged at; nil
+	// reads OwnKeyPrices. Facts is what is known about a model.
+	OwnKeyHop func(rc *models.RequestContext, kind models.AttemptKind, providerID, model string) (admission.Hop, bool)
+	Facts     func(rc *models.RequestContext, providerID, model string) ModelFacts
 	// OrgConfig is an org's stored config, for calls that reach the plugin
 	// without the runBudgetCap hook (embeddings and rerank).
 	OrgConfig func(orgID string) *tenant.OrgConfig
@@ -97,6 +102,9 @@ func New(deps Deps) *Plugin {
 // without Redis.
 func (p *Plugin) Scopes() *Scopes { return p.scopes }
 
+// Compile-time check that Plugin implements AttemptHold for fallback/failover hops.
+var _ pipeline.AttemptHold = (*Plugin)(nil)
+
 func (p *Plugin) Name() string      { return "agentbudget" }
 func (p *Plugin) Priority() int     { return Priority }
 func (p *Plugin) PostPriority() int { return settlementPriority }
@@ -119,14 +127,19 @@ type runState struct {
 	pol                           policy
 
 	capMicros     int64 // the per-call cap, -1 for none
+	callerMicros  int64 // capMicros without the org's max_call_cost_usd
 	capFromBudget bool  // the scope's remainder is the cap's binding term
+	perCallMicros int64 // callerMicros without what the run has left
 	capRunLimit   int64 // the effective run ceiling observed by CallCap, -1 for none
 
 	skipStore bool // nothing to hold: no store and no budget sent, or fail-open
 	reserved  bool
-	estMicros int64 // the call's worst case, as held
+	moreHolds []string // of further attempts (holdMore)
+	estMicros int64    // the call's worst case, as held, without ListedFees
 	estPriced bool
-	done      atomic.Bool // settled or voided
+	// The provider and model that fit checked on an own key, for HoldAttempt.
+	fitProvider, fitModel string
+	done                  atomic.Bool // settled or voided
 }
 
 // policy is the org's run-budget settings.
@@ -172,7 +185,7 @@ func (p *Plugin) begin(rc *models.RequestContext, cfg *tenant.OrgConfig, fromHoo
 	if scope == "" && !capbudget.NativeControlled(rc) && !sendsCallCap(rc) && pol.maxCallMicros < 0 && (strict == nil || strict.RunLimit() < 0) {
 		return nil
 	}
-	st := &runState{native: capbudget.NativeControlled(rc), org: orgIDOf(rc), scope: scope, holdID: holdIDOf(rc), limitMicros: limitMicrosOf(rc), capMicros: -1, capRunLimit: -1, pol: pol}
+	st := &runState{native: capbudget.NativeControlled(rc), org: orgIDOf(rc), scope: scope, holdID: holdIDOf(rc), limitMicros: limitMicrosOf(rc), capMicros: -1, callerMicros: -1, capRunLimit: -1, pol: pol}
 	if scope == "" {
 		// A call outside any run: capped on its own, nothing to hold.
 		st.limitMicros, st.skipStore = redisstate.AgentBudgetNoLimit, true
@@ -263,6 +276,11 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 	} else if apiErr := p.fit(rc, st, &est); apiErr != nil {
 		return pipeline.ResultError(apiErr)
+	} else if !isManaged(rc) {
+		st.fitProvider, st.fitModel = rc.Provider, modelOf(rc)
+	}
+	if apiErr := p.setMaximum(rc, st, &est); apiErr != nil {
+		return pipeline.ResultError(apiErr)
 	}
 	if apiErr := p.hold(ctx, rc, st, est); apiErr != nil {
 		return pipeline.ResultError(apiErr)
@@ -290,11 +308,12 @@ func (p *Plugin) hold(ctx context.Context, rc *models.RequestContext, st *runSta
 	var res redisstate.AgentBudgetState
 	var refusal *models.APIError
 	var err error
+	held := max(est.micros, est.held)
 	if st.strict != nil {
-		res, err = p.deps.Store.ReserveStrict(ctx, st.org, st.scope, st.holdID, est.micros, st.limitMicros,
+		res, err = p.deps.Store.ReserveStrict(ctx, st.org, st.scope, st.holdID, held, st.limitMicros,
 			time.Until(st.strict.Deadline())+time.Hour, st.pol.scopeTTL)
 		if res.Status == redisstate.AgentBudgetExhausted {
-			refusal = st.budgetExhausted(est.micros, res.RemainingMicros(), res.LimitMicros)
+			refusal = st.budgetExhausted(held, res.RemainingMicros(), res.LimitMicros)
 		}
 		if res.Status == redisstate.AgentBudgetStopped {
 			refusal = ErrRunStopped(st.scope, res.StopReason)
@@ -303,7 +322,7 @@ func (p *Plugin) hold(ctx context.Context, rc *models.RequestContext, st *runSta
 			err = redisstate.ErrAgentBudgetUnavailable
 		}
 	} else {
-		res, refusal, err = p.runScopes().Reserve(ctx, st.org, st.scope, st.holdID, est.micros,
+		res, refusal, err = p.runScopes().Reserve(ctx, st.org, st.scope, st.holdID, held,
 			ScopeOptions{LimitMicros: st.limitMicros, TTL: st.pol.scopeTTL})
 	}
 	if err != nil {
@@ -312,12 +331,18 @@ func (p *Plugin) hold(ctx context.Context, rc *models.RequestContext, st *runSta
 	if refusal != nil {
 		return est.explain(refusal, res.RemainingMicros())
 	}
-	st.reserved, st.estMicros, st.estPriced = true, est.micros, est.priced
+	st.reserved, st.estMicros, st.estPriced = true, held, est.priced
+	if m := rc.Billing.Maximum; m != nil && m.InRun {
+		st.estMicros = max(est.micros, est.held-m.ListedFees)
+	}
 	if st.strict != nil {
 		st.strict.MarkRunReady()
 	}
 	if res.HasLimit() {
 		recordRemaining(rc, res.RemainingMicros())
+		if m := rc.Billing.Maximum; m != nil && m.InRun {
+			m.Micros, m.FromBudget, m.RunHeld = st.perCallMicros, false, held // from here, holdMore keeps the run
+		}
 	}
 	return nil
 }
@@ -347,9 +372,11 @@ func (p *Plugin) exit(rc *models.RequestContext, st *runState) {
 		return
 	}
 	if st.reserved && st.done.CompareAndSwap(false, true) {
-		if _, err := p.runScopes().Void(context.Background(), st.org, st.scope, st.holdID, st.pol.scopeTTL); err != nil {
-			slog.Warn("run budget: void on exit failed; the hold expires on its own",
-				"request_id", rc.RequestID, "org_id", st.org, "scope", st.scope, "error", err)
+		for _, id := range append(st.moreHolds, st.holdID) {
+			if _, err := p.runScopes().Void(context.Background(), st.org, st.scope, id, st.pol.scopeTTL); err != nil {
+				slog.Warn("run budget: void on exit failed; the hold expires on its own",
+					"request_id", rc.RequestID, "org_id", st.org, "scope", st.scope, "error", err)
+			}
 		}
 	}
 	p.states.Delete(rc)

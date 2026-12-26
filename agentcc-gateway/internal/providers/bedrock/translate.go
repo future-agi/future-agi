@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -81,6 +82,15 @@ func messageContentHasToolResult(content json.RawMessage) bool {
 	return false
 }
 
+// encodeBlocks is content, a JSON list of content blocks, encoded anew.
+func encodeBlocks(content json.RawMessage) (json.RawMessage, error) {
+	blocks := []bedrockContentBlock{}
+	if err := json.Unmarshal(content, &blocks); err != nil || blocks == nil {
+		return json.RawMessage("[]"), err
+	}
+	return json.Marshal(blocks)
+}
+
 type bedrockContentBlock struct {
 	Type      string          `json:"type"`
 	Text      string          `json:"text,omitempty"`
@@ -150,7 +160,7 @@ func (u *bedrockUsage) toUsage() *models.Usage {
 // --- Translation functions ---
 
 func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, string) {
-	modelID := resolveModelName(req.Model)
+	modelID := askedModelID(req.Model)
 
 	br := &bedrockRequest{
 		AnthropicVersion: "bedrock-2023-05-31",
@@ -183,6 +193,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 
 	// Extract system messages and convert remaining messages.
 	var systemParts []string
+	merged := false // the last message holds several, and its Content is ours to extend
 	for _, msg := range req.Messages {
 		if msg.Role == "system" {
 			text := extractTextContent(msg.Content)
@@ -201,18 +212,20 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 		// turns, nor a real user follow-up into a prior tool result: those
 		// silently rewrite caller intent. Bedrock will surface a clear
 		// alternation error in those cases.
-		shouldMerge := len(br.Messages) > 0 &&
-			bm.Role == br.Messages[len(br.Messages)-1].Role &&
+		last := len(br.Messages) - 1
+		shouldMerge := last >= 0 &&
+			bm.Role == br.Messages[last].Role &&
 			msg.Role == "tool" &&
-			messageContentHasToolResult(br.Messages[len(br.Messages)-1].Content)
+			(merged || messageContentHasToolResult(br.Messages[last].Content))
 		if !shouldMerge {
-			br.Messages = append(br.Messages, bm)
+			br.Messages, merged = append(br.Messages, bm), false
 			continue
 		}
-		prev := &br.Messages[len(br.Messages)-1]
-		var existing, additional []bedrockContentBlock
-		errExisting := json.Unmarshal(prev.Content, &existing)
-		errAdditional := json.Unmarshal(bm.Content, &additional)
+		existing, errExisting := br.Messages[last].Content, error(nil)
+		if !merged {
+			existing, errExisting = encodeBlocks(existing)
+		}
+		additional, errAdditional := encodeBlocks(bm.Content)
 		if errExisting != nil || errAdditional != nil {
 			// If either side's Content can't be parsed as a content-block
 			// array (e.g. legacy pass-through where Content is a JSON
@@ -223,25 +236,17 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 				"role", bm.Role,
 				"existing_err", errExisting,
 				"additional_err", errAdditional)
-			br.Messages = append(br.Messages, bm)
+			br.Messages, merged = append(br.Messages, bm), false
 			continue
 		}
-		merged, err := json.Marshal(append(existing, additional...))
-		if err != nil {
-			slog.Warn("bedrock: same-role merge failed to marshal — appending separately",
-				"role", bm.Role, "err", err)
-			br.Messages = append(br.Messages, bm)
-			continue
+		if len(additional) > len("[]") {
+			existing = append(append(existing[:len(existing)-1], ','), additional[1:]...)
 		}
-		prev.Content = merged
+		br.Messages[last].Content, merged = existing, true
 	}
 
 	if len(systemParts) > 0 {
-		system := systemParts[0]
-		for i := 1; i < len(systemParts); i++ {
-			system += "\n\n" + systemParts[i]
-		}
-		br.System = system
+		br.System = strings.Join(systemParts, "\n\n")
 	}
 
 	// Translate tools.
@@ -334,11 +339,15 @@ func translateMessage(msg models.Message) bedrockMessage {
 			blocks = append(blocks, bedrockContentBlock{Type: "text", Text: text})
 		}
 		for _, tc := range msg.ToolCalls {
+			input := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
+			if !json.Valid(input) || string(input) == "null" {
+				input = json.RawMessage("{}")
+			}
 			blocks = append(blocks, bedrockContentBlock{
 				Type:  "tool_use",
 				ID:    tc.ID,
 				Name:  tc.Function.Name,
-				Input: json.RawMessage(tc.Function.Arguments),
+				Input: input,
 			})
 		}
 		content, _ := json.Marshal(blocks)
@@ -768,6 +777,10 @@ func mapStopReason(reason string) string {
 		return "stop"
 	case "tool_use":
 		return "tool_calls"
+	case "model_context_window_exceeded":
+		return "length"
+	case "refusal", "content_filtered", "guardrail_intervened":
+		return "content_filter"
 	default:
 		return "stop"
 	}
@@ -855,6 +868,22 @@ func mustMarshal(v interface{}) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+// askedModelID is the id Bedrock is asked for: model without the provider's name
+// in front. An ARN has a slash of its own and is an id as it stands, but for the one
+// that names a Claude, a model or an inference profile: what stands behind its slash is
+// the plain id, and by that it is decided how to ask (usesConverse), as before.
+// Routing goes by UpstreamModelName, which cuts that one too (see orgModelFor).
+func askedModelID(model string) string {
+	plain := resolveModelName(model)
+	if strings.HasPrefix(model, "arn:") && !claudeID.MatchString(plain) {
+		return model
+	}
+	return plain
+}
+
+// claudeID is Bedrock's own id of a Claude, with or without a region in front.
+var claudeID = regexp.MustCompile(`^(?:[a-z-]+\.)?anthropic\.`)
 
 func resolveModelName(model string) string {
 	for i := 0; i < len(model); i++ {

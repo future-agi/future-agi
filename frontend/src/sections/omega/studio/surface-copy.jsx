@@ -3,6 +3,8 @@ import Box from "@mui/material/Box";
 
 import { DIAGNOSIS, diagnosisCopy } from "src/sections/omega/embed";
 
+import { BLOCKED_BY_PAGE } from "./blocked-by-page";
+import { isUsualAddress } from "./connect-link";
 import CopyableCommand from "./CopyableCommand";
 import {
   DIAGNOSIS_COPY,
@@ -30,7 +32,8 @@ function withCommand(sentence, command) {
 // EmbeddedSurface `copy` overrides: the same gate panel as every framed
 // surface, in Studio's words and with the exact fix. A saved URL has no key:
 // the child will ask for a freshly opened/pasted link, not recover storage.
-export function surfaceCopy(origin) {
+// `studio` is the origin of the Studio this page was asked to show.
+export function surfaceCopy(origin, studio) {
   const command = omegaDevCommand(origin);
   return {
     connecting: GATE_COPY.connecting,
@@ -41,6 +44,11 @@ export function surfaceCopy(origin) {
       switch (cause) {
         case DIAGNOSIS.framingBlocked: {
           const text = DIAGNOSIS_COPY.framingBlocked(server);
+          return { ...text, body: withCommand(text.body, command) };
+        }
+        case BLOCKED_BY_PAGE: {
+          if (isUsualAddress(studio)) return DIAGNOSIS_COPY.blockedByRule(studio);
+          const text = DIAGNOSIS_COPY.blockedAddress(studio);
           return { ...text, body: withCommand(text.body, command) };
         }
         case DIAGNOSIS.notRunning: {

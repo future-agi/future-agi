@@ -8,6 +8,7 @@ import os
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
@@ -19,6 +20,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.ai_model import AIModel
 from model_hub.models.evals_metric import EvalTemplate
 from tfc.constants.levels import Level
+from tfc.ee_gating import FeatureUnavailable
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
 from tracer.models.project import Project
@@ -322,6 +324,81 @@ class TestUserAlertMonitorCreateAPI:
         assert not UserAlertMonitor.no_workspace_objects.filter(
             name="Cross Workspace Alert"
         ).exists()
+
+    def test_create_monitor_limit_counts_monitors_in_other_workspaces(
+        self, auth_client, organization, user, observe_project
+    ):
+        """Org monitor plan check counts monitors across all workspaces."""
+        create_other_workspace_project_and_monitor(organization, user)
+        observed_counts = []
+
+        def _enforce_limit(resource, *, org_id, current_count):
+            observed_counts.append(current_count)
+            if current_count >= 1:
+                raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+        with patch("tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit):
+            response = auth_client.post(
+                "/tracer/user-alerts/",
+                {
+                    "project": str(observe_project.id),
+                    "name": "Default Workspace Limit Alert",
+                    "metric_type": "count_of_errors",
+                    "threshold_operator": "greater_than",
+                    "threshold_type": "static",
+                    "critical_threshold_value": 0.15,
+                    "alert_frequency": 60,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert observed_counts == [1]
+        assert (
+            UserAlertMonitor.no_workspace_objects.filter(
+                organization=organization, deleted=False
+            ).count()
+            == 1
+        )
+
+    def test_create_monitor_limit_from_non_default_workspace_counts_org_wide(
+        self, auth_client, organization, user, user_alert_monitor
+    ):
+        """Creating from a non-default workspace counts monitors in all workspaces."""
+        other_workspace, other_project, _ = create_other_workspace_project_and_monitor(
+            organization, user
+        )
+        observed_counts = []
+
+        def _enforce_limit(resource, *, org_id, current_count):
+            observed_counts.append(current_count)
+            if current_count >= 2:
+                raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+        with patch("tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit):
+            response = auth_client.post(
+                "/tracer/user-alerts/",
+                {
+                    "project": str(other_project.id),
+                    "name": "Non Default Workspace Limit Alert",
+                    "metric_type": "count_of_errors",
+                    "threshold_operator": "greater_than",
+                    "threshold_type": "static",
+                    "critical_threshold_value": 0.15,
+                    "alert_frequency": 60,
+                },
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(other_workspace.id),
+            )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert observed_counts == [2]
+        assert (
+            UserAlertMonitor.no_workspace_objects.filter(
+                organization=organization, deleted=False
+            ).count()
+            == 2
+        )
 
     @pytest.mark.requires_ee
     def test_create_monitor_with_slack_config(self, auth_client, observe_project):
@@ -686,6 +763,72 @@ class TestUserAlertMonitorListAPI:
             {"project_id": str(observe_project.id)},
         )
         assert response.status_code == status.HTTP_200_OK
+
+    def test_list_monitors_batches_trends_without_n_plus_one_or_log_prefetch(
+        self, auth_client, organization, workspace, observe_project, user
+    ):
+        """list_monitors runs one grouped 7-day trend query with no unbounded log
+        prefetch, so query count stays constant as monitor count grows."""
+        from datetime import timedelta
+
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.utils import timezone
+
+        now = timezone.now()
+
+        def _make_monitor(idx: int) -> UserAlertMonitor:
+            monitor = UserAlertMonitor.objects.create(
+                name=f"Batched Trend Monitor {idx}",
+                metric_type="latency",
+                threshold_type="static",
+                threshold_operator="greater_than",
+                critical_threshold_value=100.0,
+                project=observe_project,
+                organization=organization,
+                workspace=workspace,
+                created_by=user,
+            )
+            recent = UserAlertMonitorLog.objects.create(
+                alert=monitor,
+                message="recent",
+                type="critical",
+            )
+            old = UserAlertMonitorLog.objects.create(
+                alert=monitor,
+                message="old",
+                type="critical",
+            )
+            UserAlertMonitorLog.objects.filter(pk=recent.pk).update(
+                created_at=now - timedelta(hours=6)
+            )
+            UserAlertMonitorLog.objects.filter(pk=old.pk).update(
+                created_at=now - timedelta(days=30)
+            )
+            return monitor
+
+        m0 = _make_monitor(0)
+        _make_monitor(1)
+        with CaptureQueriesContext(connection) as ctx_two:
+            resp_two = auth_client.get(
+                "/tracer/user-alerts/list_monitors/",
+                {"project_id": str(observe_project.id), "page_size": 30},
+            )
+        assert resp_two.status_code == status.HTTP_200_OK
+
+        for idx in range(2, 5):
+            _make_monitor(idx)
+        with CaptureQueriesContext(connection) as ctx_five:
+            resp_five = auth_client.get(
+                "/tracer/user-alerts/list_monitors/",
+                {"project_id": str(observe_project.id), "page_size": 30},
+            )
+        assert resp_five.status_code == status.HTTP_200_OK
+        assert len(ctx_five) == len(ctx_two)
+
+        rows_by_id = {row["id"]: row for row in get_result(resp_five)["table"]}
+        m0_trends = rows_by_id[str(m0.id)]["trends"]
+        assert sum(b["count"] for b in m0_trends) == 1
 
     def test_list_monitors_score_eval_hides_stale_choice_suffix(
         self, auth_client, organization, workspace, observe_project

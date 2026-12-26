@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/billing/mediabound"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -99,6 +100,60 @@ func (e estimate) explain(refusal *models.APIError, leftMicros int64) *models.AP
 	return refusal
 }
 
+// uncountedText says why a call counts the fee for reading the most pages of a file,
+// and what helps for each kind.
+func uncountedText(kinds map[models.FileKind]bool) string {
+	text := ""
+	if kinds[models.UnreadPDF] {
+		text += fmt.Sprintf(" The pages of a PDF in this request could not be counted, so the fee for reading it counts for %d pages. A PDF that can be read counts its own pages.", mediabound.ReadingPages)
+	}
+	if kinds[models.UnnamedFile] {
+		text += fmt.Sprintf(" A file in this request does not say what it is, so the fee for reading a PDF of %d pages counts for it. Send the file with its media type.", mediabound.ReadingPages)
+	}
+	if kinds[models.LinkedFile] {
+		text += fmt.Sprintf(" The fee for reading a PDF by link or file ID counts for %d pages. Inside the request a PDF counts its own pages.", mediabound.ReadingPages)
+	}
+	if text != "" {
+		text += " A model that takes files has no such fee."
+	}
+	return text
+}
+
+const orgSetsCap = " Your organization sets this cap (managed_models.max_call_cost_usd)."
+
+// maximumRefusal is the 402 of an attempt that can cost required, with available left of
+// the call's maximum. orgLimit says that the org's limit for credits is the one.
+func maximumRefusal(m *models.CallMaximum, required, available int64, orgLimit, lowerTokens bool) *models.APIError {
+	switch {
+	case orgLimit:
+		err := ErrCallCapExceeded(m.Scope, required, available, lowerTokens)
+		err.Message += orgSetsCap
+		return err
+	case !m.FromBudget:
+		return ErrCallCapExceeded(m.Scope, required, available, lowerTokens)
+	case m.Scope == "":
+		return errCallBudgetExhausted(required, available, lowerTokens)
+	}
+	return ErrBudgetExhausted(m.Scope, required, available)
+}
+
+// unknownSearches is what errCallCapUnknown names for a model that searches as often
+// as it wants.
+const unknownSearches = "number of searches"
+
+// errCallCapUnknown is ErrCallCapUnenforceable for a model with a price, when
+// what is not known is another part of the most that the call can cost.
+func errCallCapUnknown(scope, model, what string) *models.APIError {
+	err := ErrCallCapUnenforceable(scope, model)
+	err.Message = fmt.Sprintf("The %s of model %q is not known, so the most that this call can cost is not known either, "+
+		"and its cost cap cannot be kept. Choose another model, or send the call without the cap.", what, model)
+	if what == unknownSearches {
+		err.Message = fmt.Sprintf("Model %q has no published number of searches, so its price has no upper limit. "+
+			"Send the call without a maximum, or use another sonar model.", model)
+	}
+	return err
+}
+
 // ErrCallCapUnenforceable is the 402 for a call to a model with no price
 // under a cap: its worst case cannot be known
 // (routing.agents.unpriced_under_cap=allow admits it).
@@ -149,7 +204,7 @@ func ErrRunStopped(scope, reason string) *models.APIError {
 	meta := runMeta(models.LimitSourceRunStop, remedyStartNewRun, scope)
 	meta.Reason = reason
 	return models.ErrPaymentRequired(models.ErrTypePaymentRequired, CodeRunStopped,
-		"This run was stopped ("+reason+"). An Owner or Admin can resume it in Gateway > MCP > Tool calls, or with POST "+RunResumePath(scope)+". "+
+		"This run was stopped ("+reason+"). An Owner or Admin can resume it in Connectors & MCP > Analytics & tool calls > Call log, or with POST "+RunResumePath(scope)+". "+
 			"Or start a new run in a new run scope: a new x-agentcc-budget-scope if the run sends one, "+
 			"else a new x-agentcc-run-id (a runtime token pins the scope, so it needs a new token with a new budget_scope).", meta)
 }

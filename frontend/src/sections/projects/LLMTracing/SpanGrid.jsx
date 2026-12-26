@@ -392,11 +392,15 @@ const SpanGrid = React.forwardRef(
     const agTheme = useAgThemeWith(gridThemeParams);
     const { observeId } = useParams();
     const [, setEvalFocus, removeEvalFocus] = useUrlState("evalFocus", false);
-    const { spanDetailDrawerOpen, setSpanDetailDrawerOpen } =
-      useLLMTracingStoreShallow((state) => ({
-        spanDetailDrawerOpen: state.spanDetailDrawerOpen,
-        setSpanDetailDrawerOpen: state.setSpanDetailDrawerOpen,
-      }));
+    const {
+      spanDetailDrawerOpen,
+      setSpanDetailDrawerOpen,
+      setVisibleSpanTraces,
+    } = useLLMTracingStoreShallow((state) => ({
+      spanDetailDrawerOpen: state.spanDetailDrawerOpen,
+      setSpanDetailDrawerOpen: state.setSpanDetailDrawerOpen,
+      setVisibleSpanTraces: state.setVisibleSpanTraces,
+    }));
     // Mount the detail drawer the first time a span opens, then keep it
     // mounted as before so its state survives closing it.
     const [detailDrawerMounted, setDetailDrawerMounted] = useState(
@@ -934,6 +938,23 @@ const SpanGrid = React.forwardRef(
                 rowData: rows,
                 rowCount: discoveredRowCount,
               });
+              // Publish deduplicated (project, trace) rows for the span drawer's
+              // Prev/Next navigation, clearing stale entries on an empty page.
+              setTimeout(() => {
+                if (!isGridApiLive(params.api)) return;
+                const seen = new Set();
+                const traces = [];
+                params.api.forEachNode((node) => {
+                  const traceId = node.data?.trace_id;
+                  if (!traceId) return;
+                  const projectId = node.data.project_id || null;
+                  const key = `${projectId}:${traceId}`;
+                  if (seen.has(key)) return;
+                  seen.add(key);
+                  traces.push({ traceId, projectId });
+                });
+                setVisibleSpanTraces(traces);
+              }, 0);
               pageLoadSucceeded = true;
               pageLoadRowCount = rows.length;
               if (pageNumber === 0 && firstPageStartedAt !== null) {

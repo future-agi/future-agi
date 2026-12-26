@@ -13,9 +13,9 @@ import ChartLegend from "./ChartLegend";
 import ReactApexChart from "react-apexcharts";
 import { useTheme } from "@mui/material/styles";
 import { useDashboardQuery } from "src/hooks/useDashboards";
-import { format } from "date-fns";
 import {
   escapeHtml,
+  formatUtcBucketTimestamp,
   formatValueWithConfig,
   fromAxisConfigPayload,
   getAutoDecimals,
@@ -1098,7 +1098,7 @@ export default function WidgetChart({
                       whiteSpace: "nowrap",
                     }}
                   >
-                    {format(new Date(pt.x), dateFmt)}
+                    {formatUtcBucketTimestamp(pt.x, dateFmt)}
                   </td>
                   {series.map((s, si) => {
                     const val = s.data[ri]?.y;
@@ -1515,7 +1515,7 @@ export default function WidgetChart({
       labels: {
         show: axisConfig?.xAxis?.visible !== false,
         style: { colors: theme.palette.text.secondary, fontSize: "11px" },
-        datetimeUTC: false,
+        datetimeUTC: true,
         ...(!isHorizontal && {
           datetimeFormatter: {
             year: "MMMM",
@@ -1686,7 +1686,9 @@ export default function WidgetChart({
             const prevVal =
               dataPointIndex > 0 ? s[seriesIndex]?.[dataPointIndex - 1] : null;
             const ts = w.globals.seriesX[seriesIndex]?.[dataPointIndex];
-            const dateStr = ts ? format(new Date(ts), "MMM dd, yyyy") : "";
+            const dateStr = ts
+              ? formatUtcBucketTimestamp(ts, "MMM dd, yyyy")
+              : "";
             const seriesUnit = chartSeries[seriesIndex]?.unit;
             const perSeriesCfg = seriesUnit
               ? { ...leftAxisFormatConfig, ...getUnitRendering(seriesUnit) }

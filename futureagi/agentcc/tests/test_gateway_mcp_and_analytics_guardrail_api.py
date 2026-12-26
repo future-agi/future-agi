@@ -84,6 +84,8 @@ class TestGatewayMCPStatus:
                 "catalog": True,
                 "credential_vault": True,
                 "client_oauth": True,
+                "tool_call_explorer": True,
+                "tool_call_download": True,
                 "siem_export": False,
             },
             "reason": "gateway_unreachable",
@@ -267,6 +269,114 @@ class TestGatewayMCPTools:
         response = auth_client.get(f"/agentcc/gateways/{gateway_id}/mcp-tools/")
         assert response.status_code == 503
         assert "secret-detail" not in response.content.decode()
+
+
+def _org_with_servers(organization, *servers, enabled=True):
+    return AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization,
+        version=1,
+        is_active=True,
+        mcp={
+            "enabled": enabled,
+            "servers": {
+                name: {"url": f"https://{name}.example/mcp"} for name in servers
+            },
+        },
+    )
+
+
+LISTS = {
+    "resources": [
+        {"uri": "file:///guide", "ref": "mcp://docs/file:///guide", "name": "Guide"},
+        {"uri": "file:///guide", "ref": "mcp://wiki/file:///guide", "name": "Guide"},
+    ],
+    "prompts": [
+        {"name": "greet", "ref": "docs__greet"},
+        {"name": "greet", "ref": "wiki__greet", "arguments": [{"name": "who"}]},
+    ],
+}
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("kind", ["resources", "prompts"])
+class TestGatewayMCPResourcesAndPrompts:
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_each_organization_gets_what_its_own_servers_list(
+        self, gateway_request, auth_client, gateway_id, user, kind
+    ):
+        """Two organizations with servers of the same name: the gateway is asked for
+        one of them, and an item of a server it does not have is left out."""
+        peer = Organization.objects.create(name="Peer organization")
+        _org_with_servers(peer, "docs", "peer-only")
+        _org_with_servers(user.organization, "docs", "wiki")
+        docs, wiki = LISTS[kind]
+        answers = {
+            str(user.organization_id): [
+                {**docs, "server_id": "docs"},
+                {**wiki, "server_id": "wiki"},
+                {**docs, "server_id": "peer-only"},
+            ],
+            str(peer.pk): [{**docs, "server_id": "docs", "description": "Private"}],
+        }
+        gateway_request.side_effect = lambda method, path, params: {
+            kind: answers[params["org_id"]]
+        }
+
+        response = auth_client.get(f"/agentcc/gateways/{gateway_id}/mcp-{kind}/")
+        assert response.status_code == 200, response.content
+        assert response.json()["result"] == answers[str(user.organization_id)][:2]
+        gateway_request.assert_called_once_with(
+            "GET", f"/-/mcp/{kind}", params={"org_id": str(user.organization_id)}
+        )
+
+    @pytest.mark.parametrize("servers", [(), ("docs",)], ids=["no servers", "MCP off"])
+    @patch("agentcc.views.gateway.get_gateway_client")
+    def test_nothing_is_asked_without_a_server_or_with_mcp_off(
+        self, mock_client, auth_client, gateway_id, user, kind, servers
+    ):
+        _org_with_servers(user.organization, *servers, enabled=not servers)
+        response = auth_client.get(f"/agentcc/gateways/{gateway_id}/mcp-{kind}/")
+        assert response.status_code == 200
+        assert response.json()["result"] == []
+        mock_client.assert_not_called()
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_a_gateway_that_does_not_answer_is_no_empty_list(
+        self, gateway_request, auth_client, gateway_id, user, kind
+    ):
+        _org_with_servers(user.organization, "docs")
+        gateway_request.side_effect = GatewayClientError("at http://gateway:8080: x")
+        response = auth_client.get(f"/agentcc/gateways/{gateway_id}/mcp-{kind}/")
+        assert response.status_code == 503
+        assert f"MCP {kind} are currently unavailable" in response.json()["message"]
+        assert "gateway:8080" not in response.content.decode()
+
+    @pytest.mark.parametrize(
+        ("rule", "code", "says"),
+        [
+            ("access.default", "mcp_access_default_deny", "MCP access default"),
+            ("access.rules[0]", "mcp_access_denied", "(access.rules[0])"),
+            ("", None, "Resource not found"),
+        ],
+    )
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_a_refused_one_names_the_setting(
+        self, gateway_request, auth_client, gateway_id, kind, rule, code, says
+    ):
+        answer = {"error": "Resource not found", "code": "not_found", "rule": rule}
+        gateway_request.return_value = answer
+        path, body = {
+            "resources": ("mcp-resources/read", {"uri": "mcp://docs/file:///guide"}),
+            "prompts": ("mcp-prompts/get", {"name": "docs__greet"}),
+        }[kind]
+        response = auth_client.post(
+            f"/agentcc/gateways/{gateway_id}/{path}/", body, format="json"
+        )
+        assert response.status_code == 200, response.content
+        result = response.json()["result"]
+        assert says in result["error"]
+        assert result["code"] == (code or "not_found")
 
 
 @pytest.mark.integration
@@ -455,3 +565,78 @@ class TestAnalyticsGuardrail:
     def test_guardrail_overview_unauthenticated(self, api_client):
         response = api_client.get("/agentcc/analytics/guardrail-overview/")
         assert response.status_code in (401, 403)
+
+    def test_guardrail_overview_counts_non_denied_mcp_tool_calls_in_denominator(
+        self, auth_client, user
+    ):
+        from django.utils import timezone
+
+        from agentcc.models import AgentccRequestLog, AgentccToolCall
+
+        now = timezone.now()
+        org = user.organization
+        # 4 succeeded tool calls (only in AgentccToolCall) + 3 denied tool calls
+        # (projected into AgentccRequestLog, 2 of them guardrail blocks).
+        for idx in range(4):
+            AgentccToolCall.objects.create(
+                organization=org,
+                event_id=f"tc-ok-{idx}",
+                tool_call_id=f"tc-ok-{idx}",
+                started_at=now,
+                outcome=AgentccToolCall.Outcome.SUCCESS,
+                tool="search",
+            )
+        for idx, triggered in enumerate((False, True, True)):
+            AgentccToolCall.objects.create(
+                organization=org,
+                event_id=f"tc-denied-{idx}",
+                tool_call_id=f"tc-denied-{idx}",
+                started_at=now,
+                outcome=AgentccToolCall.Outcome.DENIED,
+                tool="search",
+            )
+            AgentccRequestLog.no_workspace_objects.create(
+                organization=org,
+                request_id=f"mcp_tc-denied-{idx}",
+                provider="mcp",
+                started_at=now,
+                is_error=True,
+                guardrail_triggered=triggered,
+                guardrail_results=(
+                    [{"name": "pii", "action": "block"}] if triggered else []
+                ),
+            )
+
+        response = auth_client.get("/agentcc/analytics/guardrail-overview/")
+        assert response.status_code == 200
+        result = response.json()["result"]
+        assert result["total_requests"] == 7
+        assert result["guardrail_triggered"] == 2
+        assert result["trigger_rate"] == pytest.approx(28.57, abs=0.01)
+
+    def test_guardrail_overview_model_only_org_unchanged(self, auth_client, user):
+        from django.utils import timezone
+
+        from agentcc.models import AgentccRequestLog
+
+        now = timezone.now()
+        org = user.organization
+        for idx in range(4):
+            AgentccRequestLog.no_workspace_objects.create(
+                organization=org,
+                request_id=f"llm-req-{idx}",
+                provider="openai",
+                model="gpt-4o",
+                started_at=now,
+                guardrail_triggered=(idx == 0),
+                guardrail_results=(
+                    [{"name": "pii", "action": "block"}] if idx == 0 else []
+                ),
+            )
+
+        response = auth_client.get("/agentcc/analytics/guardrail-overview/")
+        assert response.status_code == 200
+        result = response.json()["result"]
+        assert result["total_requests"] == 4
+        assert result["guardrail_triggered"] == 1
+        assert result["trigger_rate"] == 25.0

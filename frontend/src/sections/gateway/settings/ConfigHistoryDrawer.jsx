@@ -135,6 +135,9 @@ const PHONE_TOUCH_SX = (theme) => ({
 
 // `activeConfig` is the active config as the settings page last read it. It is
 // needed after a rollback, when no version loaded here is the active one.
+// Only Owners and Admins, who read the member list, get names from the server.
+const UNNAMED_PERSON = "a colleague";
+
 const ConfigHistoryDrawer = ({ open, onClose, onActivated, activeConfig }) => {
   const queryClient = useQueryClient();
   const {
@@ -335,6 +338,45 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated, activeConfig }) => {
                       sx={{ mt: 0.25 }}
                     >
                       {cfg.change_description}
+                    </Typography>
+                  )}
+                  {(cfg.created_by_name || cfg.created_by) && (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ mt: 0.25 }}
+                    >
+                      Saved by {cfg.created_by_name || UNNAMED_PERSON}
+                    </Typography>
+                  )}
+                  {/* Going back to a version saves no new one. */}
+                  {cfg.last_activation && (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ mt: 0.25 }}
+                    >
+                      Put back into use{" "}
+                      <EventTime value={cfg.last_activation.at} fallback="" />
+                      {` by ${cfg.last_activation.by || UNNAMED_PERSON}`}
+                      {cfg.last_activation.from_version
+                        ? `, after v${cfg.last_activation.from_version}`
+                        : ""}
+                    </Typography>
+                  )}
+                  {/* Nor does a guardrail policy that changes the one in use. */}
+                  {cfg.last_guardrail_change && (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ mt: 0.25 }}
+                    >
+                      Guardrails changed{" "}
+                      <EventTime
+                        value={cfg.last_guardrail_change.at}
+                        fallback=""
+                      />
+                      {` by ${cfg.last_guardrail_change.by || UNNAMED_PERSON}`}
                     </Typography>
                   )}
                   <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>

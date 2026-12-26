@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from django.db import connection, connections, transaction
 
-from omega_hub.models import Entry
+from omega_hub.models import AuditEvent, Entry, Publisher
 from omega_hub.tests.flows import publish
 from omega_hub.tests.helpers import session_client
 
@@ -130,3 +130,107 @@ def test_an_entry_that_has_just_moved_is_refused_with_words(world, action):
     entry = Entry.objects.get()
     assert (entry.ref, entry.status) == ("future-agi/first-agent", "listed")
     assert entry.versions.get().status == before
+
+
+REMOVE = "/omega-hub/v1/review/entries/c-test/first-agent/remove"
+RESTORE = "/omega-hub/v1/review/entries/c-test/first-agent/restore"
+MOVE_IN = "/omega-hub/v1/review/entries/future-agi/first-agent/move"
+WHY = {**NOTE, "category": "security issue"}
+
+
+@pytest.mark.parametrize("how", ["remove", "move"])
+def test_a_suspension_passes_over_an_entry_that_has_just_gone(world, how):
+    _, other = _carols_entry(world, "yank")
+    one = session_client(world.maint_a)
+    path, data = (MOVE, {"toPublisher": "future-agi", **NOTE})
+    if how == "remove":
+        path, data = REMOVE, WHY
+    gone, suspended = _overlapping(
+        lambda: one.post(path, data, format="json"),
+        lambda: other.post(f"{PUBLISHER}/suspend", NOTE, format="json"),
+    )
+    assert (gone.status_code, suspended.status_code) == (200, 200), suspended.content
+    entry = Entry.objects.get()
+    assert Publisher.objects.get(handle="c-test").suspended_at
+    if how == "remove":
+        assert (entry.status, entry.removed_category) == ("removed", "security issue")
+        assert AuditEvent.objects.filter(action="entry.removed").count() == 1
+    else:
+        assert (entry.ref, entry.status) == ("future-agi/first-agent", "listed")
+
+
+@pytest.mark.parametrize("how", ["restore", "move"])
+@pytest.mark.parametrize("suspension", ["first", "last"])
+def test_no_entry_comes_back_under_a_suspended_publisher(world, how, suspension):
+    one, other = session_client(world.maint_a), session_client(world.maint_b)
+    if how == "restore":
+        publish(world, "first-agent", token=world.token_c, publisher="c-test")
+        assert one.post(REMOVE, WHY, format="json").status_code == 200
+        path, data = RESTORE, NOTE
+    else:
+        publish(world, "first-agent")
+        path, data = MOVE_IN, {"toPublisher": "c-test", **NOTE}
+
+    def back():
+        return one.post(path, data, format="json")
+
+    def suspend():
+        return other.post(f"{PUBLISHER}/suspend", NOTE, format="json")
+
+    pair = (suspend, back) if suspension == "first" else (back, suspend)
+    answers = _overlapping(*pair)
+    entry = Entry.objects.get()
+    assert Publisher.objects.get(handle="c-test").suspended_at
+    if suspension == "last":
+        assert [a.status_code for a in answers] == [200, 200], answers[1].content
+        assert (entry.ref, entry.status) == ("c-test/first-agent", "removed")
+        return
+    assert [a.status_code for a in answers] == [200, 409], answers[1].content
+    assert answers[1].json()["error"]["code"] == "OMEGA_HUB_PUBLISHER_SUSPENDED"
+    if how == "restore":
+        assert entry.status == "removed"
+    else:
+        assert (entry.ref, entry.status) == ("future-agi/first-agent", "listed")
+
+
+def test_an_entry_and_its_publisher_get_new_names_together(world):
+    _, other = _carols_entry(world, "yank")
+    one = session_client(world.maint_a)
+    renamed, moved = _overlapping(
+        lambda: one.post(
+            f"{PUBLISHER}/rename", {"toHandle": "carol-labs", **NOTE}, format="json"
+        ),
+        lambda: other.post(MOVE, {"toName": "weather-agent", **NOTE}, format="json"),
+    )
+    assert (renamed.status_code, moved.status_code) == (200, 200), moved.content
+    entry = Entry.objects.get()
+    assert entry.ref == "carol-labs/weather-agent"
+    assert "c-test" not in entry.search_text
+
+
+def test_the_second_yank_is_refused_with_words(world):
+    act, other = _carols_entry(world, "yank")
+    first, second = _overlapping(
+        act, lambda: other.post(f"{CAROLS}/yank", NOTE, format="json")
+    )
+    assert (first.status_code, second.status_code) == (200, 409), second.content
+    assert second.json()["error"]["message"] == "This version is already yanked."
+
+
+def test_two_lifts_at_once_are_recorded_once(world):
+    """One maintainer presses twice, or two of them press at the same moment."""
+    one, two = session_client(world.maint_a), session_client(world.maint_b)
+    data = {"category": "security issue", "note": "It sends keys away."}
+    blocked = one.post(
+        "/omega-hub/v1/review/blocklist",
+        {**data, "digest": "sha256:" + "a" * 64},
+        format="json",
+    )
+    assert blocked.status_code == 201, blocked.content
+    lift = f"/omega-hub/v1/review/blocklist/{blocked.json()['id']}/lift"
+    first, second = _overlapping(
+        lambda: one.post(lift, {}, format="json"),
+        lambda: two.post(lift, {}, format="json"),
+    )
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert AuditEvent.objects.filter(action="blocklist.lifted").count() == 1

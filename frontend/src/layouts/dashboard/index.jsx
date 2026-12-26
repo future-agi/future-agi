@@ -25,6 +25,7 @@ import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
 import {
   isAgentInfrastructurePath,
   isGatewayPath,
+  isOmegaShellPath,
   rememberHostPath,
 } from "src/sections/omega/shell/products";
 
@@ -144,8 +145,7 @@ export default function DashboardLayout({ children }) {
 
   const { enabled: omegaEnabled } = useOmegaConsole();
   const relaxWidth =
-    relaxesMinWidth(pathname) ||
-    (omegaEnabled && isAgentInfrastructurePath(pathname));
+    relaxesMinWidth(pathname) || (omegaEnabled && isOmegaShellPath(pathname));
   const narrow = relaxWidth && !lgUp;
   const onHub = /^\/dashboard\/hub(\/|$)/.test(pathname);
   // Override the rendered layout on gateway pages; horizontal nav has no gateway destinations.

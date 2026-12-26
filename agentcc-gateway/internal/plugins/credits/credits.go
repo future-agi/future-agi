@@ -31,6 +31,7 @@ type Plugin struct {
 	keyHolds    sync.Map           // key id -> *keyHoldState, in-flight pre-flight holds
 	keyHoldSeq  atomic.Uint64
 	keyHoldTTL  time.Duration
+	maxCallTime time.Duration // SetMaxCallTime
 
 	keyReplayEvery  time.Duration // how often queued key charges are sent again
 	keyReplayMu     sync.Mutex    // guards the two below
@@ -61,6 +62,9 @@ type Plugin struct {
 	// contextLength is a model's context in tokens, for a request with no
 	// endpoint set; nil or 0 is unknown.
 	contextLength func(providerID, model string) int
+	// noFiles reports that a model takes no files, so that a PDF for it is read for
+	// a fee; nil or false is not known.
+	noFiles func(providerID, model string) bool
 	// unknownMax is the models whose missing maximum output was logged.
 	unknownMax sync.Map
 }
@@ -198,6 +202,9 @@ func (p *Plugin) SetMaxOutput(fn func(providerID, model string) int) { p.maxOutp
 // SetContextLength sets the lookup of a model's context length; 0 is unknown.
 func (p *Plugin) SetContextLength(fn func(providerID, model string) int) { p.contextLength = fn }
 
+// SetNoFiles sets the lookup of the models that take no files.
+func (p *Plugin) SetNoFiles(fn func(providerID, model string) bool) { p.noFiles = fn }
+
 // SetOrgMaxTokens sets the lookup of an org's
 // managed_models.default_max_tokens_estimate; 0 is unset.
 func (p *Plugin) SetOrgMaxTokens(fn func(orgID string) int) { p.orgMaxTokens = fn }
@@ -240,7 +247,7 @@ func ownProviderKeyOnly(rc *models.RequestContext) bool {
 
 // ProcessRequest holds a managed request on its org's managed credit, and
 // checks a managed key's own balance.
-func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if rc.Flags.AdmissionDryRun != nil {
 		return pipeline.ResultContinue()
 	}
@@ -259,14 +266,14 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		return pipeline.ResultContinue()
 	}
 	if p.orgLedger != nil && isManaged(rc) {
-		if apiErr := p.reserve(rc); apiErr != nil {
+		if apiErr := p.reserve(ctx, rc); apiErr != nil {
 			return pipeline.ResultError(apiErr)
 		}
 	}
 	if ownProviderKeyOnly(rc) {
 		return pipeline.ResultContinue()
 	}
-	return p.checkKeyBalance(rc)
+	return p.checkKeyBalance(ctx, rc)
 }
 
 // ProcessResponse settles or voids a managed request's hold; a request it

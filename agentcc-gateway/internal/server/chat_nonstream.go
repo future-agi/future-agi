@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -31,27 +32,31 @@ func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, r
 // switch between the base instance and an org's instance with the same ID,
 // so x-agentcc-timeout-ms reads the client timeout of this instance rather
 // than one rebuilt from routing metadata.
-func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig) (providers.Provider, error) {
+//
+// runners, when given, runs the provider call in place of the pipeline.
+func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig, runners ...callRunner) (providers.Provider, error) {
 	// No attempt runs on an unfixed plan route: routing fixed it already
 	// (resolveRoute, AnthropicMessages, and an async job's clone carries it),
 	// so this only ever fixes one for a request that reached dispatch without
 	// routing, from its state before any attempt (fallback_plan.go).
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 	if rc.Flags.AdmissionDryRun != nil {
 		return provider, nil
 	}
+	run := h.runThroughPipeline
+	if len(runners) > 0 {
+		run = runners[0]
+	}
 	// Fix the request's fallback route before any attempt or failover rewrites
 	// rc.Request.Model (no-op if routing already fixed it).
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 
 	// Determine effective failover: org routing config takes priority over global.
 	effectiveFailover := h.effectiveFailover(orgCfg)
 
 	if !keepsModelMapProvider(ctx, rc) {
 		if fo, of, key := h.chatFailover(ctx, rc, orgCfg, effectiveFailover); fo != nil {
-			served, err := h.runNonStreamWithFailover(ctx, rc, fo, effectiveFailover, orgCfg, of, key)
-			h.recordAccountPoolOutcome(ctx, rc, err)
-			return served, err
+			return h.runNonStreamWithFailover(ctx, rc, fo, effectiveFailover, orgCfg, of, key, run)
 		}
 	}
 
@@ -71,7 +76,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		activeProvider := provider
 		err := h.retryRoutedCall(ctx, orgCfg, false, models.AttemptPrimary, nil, func(kind models.AttemptKind, previous error) error {
 			return h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, activeProvider, func() error {
-				attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, originalModel)
+				attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, rc.Model, originalModel)
 				defer attemptCancel()
 				var err error
 				resp, err = h.callChat(attemptCtx, rc, activeProvider, rc.Provider, kind, previous)
@@ -157,7 +162,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 				var fbResp *models.ChatCompletionResponse
 				fbCallErr := h.retryRoutedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, func(kind models.AttemptKind, previous error) error {
 					return h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProvider, func() error {
-						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, resolvedModel)
+						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, fbModel, resolvedModel)
 						defer attemptCancel()
 						var err error
 						fbResp, err = h.callChat(attemptCtx, rc, fbProvider, fbProviderID, kind, previous)
@@ -191,10 +196,23 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		return finalErr
 	}
 
-	prepareTextInspection(ctx, rc, chatOperationFor(rc))
-	err := h.engine.Process(ctx, rc, providerCall)
-	h.recordAccountPoolOutcome(ctx, rc, err)
+	err := run(ctx, rc, providerCall)
 	return servingProvider, err
+}
+
+// callRunner runs the provider call of a request.
+type callRunner func(ctx context.Context, rc *models.RequestContext, call pipeline.ProviderFunc) error
+
+func (h *Handlers) runThroughPipeline(ctx context.Context, rc *models.RequestContext, call pipeline.ProviderFunc) error {
+	prepareTextInspection(ctx, rc, chatOperationFor(rc))
+	err := h.engine.Process(ctx, rc, call)
+	h.recordAccountPoolOutcome(ctx, rc, err)
+	return err
+}
+
+// runInPipeline is the callRunner of a caller that is in the pipeline already.
+func runInPipeline(ctx context.Context, rc *models.RequestContext, call pipeline.ProviderFunc) error {
+	return call(ctx, rc)
 }
 
 // finishNonStream writes the result of runNonStream (call-order steps 17 to
@@ -231,6 +249,12 @@ func (h *Handlers) planHedge(rc *models.RequestContext, orgCfg *tenant.OrgConfig
 func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p providers.Provider, providerID string, kind models.AttemptKind, prev error) (*models.ChatCompletionResponse, error) {
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil, nil
+	}
+	if chain := messagesChainFrom(ctx); chain != nil && !chain.takes(rc, p) {
+		return nil, routing.SkipHop(prev, models.ReasonPolicy)
+	}
+	if err := h.uncheckedInputRefusal(ctx, rc, p); err != nil {
+		return nil, err
 	}
 	strict := capbudget.RequestAdmission(rc) != nil
 	if strict {
@@ -274,6 +298,11 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	// and only for the operator's own instance (recordProviderOutcome).
 	h.recordProviderOutcome(ctx, p, time.Since(started), err)
 	stampProvider(err, providerID)
+	if err == nil {
+		if err = heldBackInput(rc); err != nil {
+			resp = nil
+		}
+	}
 	// Record the outcome before post-plugins finalize admission accounting.
 	if attemptCtx.Err() == context.DeadlineExceeded {
 		rc.Flags.Timeout = true
@@ -300,34 +329,79 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 // whether that connection was reused, and whether the upstream began to
 // answer. Adapters build their requests on the call's context, so the trace
 // sees every HTTP request they make for it.
-type dispatchTrace struct {
+//
+// An adapter can send a second request after one that ran nothing
+// (models.NextRequest). The marks are the last one's: those of a refused request
+// can still come when the next one is under way.
+type dispatchTrace struct{ last atomic.Pointer[dispatchMarks] }
+
+type dispatchMarks struct {
 	written, reused, answered atomic.Bool
+	wroteAt                   atomic.Pointer[time.Time] // of the latest send, once it is written
+	earlier                   atomic.Bool               // a send before the latest was at the upstream
+}
+
+// closedConnFails is the time in which a send on a connection that the upstream
+// had already closed fails. One that fails later was at the upstream.
+const closedConnFails = time.Second
+
+// atUpstream reports whether the latest send was taken by the upstream: it was
+// written on a fresh connection, or on a reused one that did not fail at once.
+func (m *dispatchMarks) atUpstream() bool {
+	at := m.wroteAt.Load()
+	return at != nil && (!m.reused.Load() || time.Since(*at) > closedConnFails)
 }
 
 // trace returns ctx observed by d.
 func (d *dispatchTrace) trace(ctx context.Context) context.Context {
+	return d.next(models.WithNextRequest(ctx, d.next))
+}
+
+func (d *dispatchTrace) next(ctx context.Context) context.Context {
+	m := &dispatchMarks{}
+	// The refused request ran nothing. A send that was lost before it can have run.
+	if refused := d.last.Load(); refused != nil && refused.earlier.Load() {
+		m.earlier.Store(true)
+	}
+	d.last.Store(m)
 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		GotConn: func(info httptrace.GotConnInfo) { d.reused.Store(info.Reused) },
+		GetConn: func(string) { // the first send, or an adapter sends again
+			if m.atUpstream() {
+				m.earlier.Store(true)
+			}
+			m.wroteAt.Store(nil)
+		},
+		GotConn: func(info httptrace.GotConnInfo) { m.reused.Store(info.Reused) },
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
-				d.written.Store(true)
+				m.written.Store(true)
+				now := time.Now()
+				m.wroteAt.Store(&now)
 			}
 		},
-		GotFirstResponseByte: func() { d.answered.Store(true) },
+		GotFirstResponseByte: func() { m.answered.Store(true) },
 	})
+}
+
+// sent reports whether a request was written, other than one that ran nothing.
+func (d *dispatchTrace) sent() bool {
+	m := d.last.Load()
+	return m != nil && (m.written.Load() || m.earlier.Load())
 }
 
 // unanswered reports whether a call that ended with err on ctx (its attempt's
 // context, read before the attempt's finish releases it) was sent and ended
 // without an answer from the upstream, so what it used is unknown: the caller
-// left or a timeout cut it, or the transport failed after the send (once the
-// upstream began answering, or on a fresh connection: a reused idle one the
-// upstream had closed fails the same way without having taken the request).
+// left or a timeout cut it, or the transport failed after a send that was at the
+// upstream (atUpstream; a reused idle connection the upstream had closed fails
+// at once, without the upstream having taken the request). An answer that began
+// counts as sent: the connection can break before WroteRequest is seen.
 // An upstream status (a refusal, a 5xx, its own 408 or 504) is an answer, and
 // a call never written (a wait for an upstream slot, a refused dial) was never
 // dispatched.
 func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
-	if err == nil || !d.written.Load() {
+	m := d.last.Load()
+	if err == nil || m == nil || !d.sent() && !m.answered.Load() {
 		return false
 	}
 	outcome, class, origin := routing.AttemptResult(ctx, err)
@@ -337,7 +411,7 @@ func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
 	case outcome == models.OutcomeTimeout:
 		return origin == models.OriginGateway
 	case class == models.ErrClassNetwork, class == models.ErrClassUnknown:
-		return d.answered.Load() || !d.reused.Load()
+		return m.answered.Load() || m.earlier.Load() || m.atUpstream()
 	}
 	return false
 }
@@ -347,10 +421,11 @@ func (d *dispatchTrace) unanswered(ctx context.Context, err error) bool {
 // (credits chargeAtHold) rather than voiding it or billing a visible-text
 // estimate, whatever the request's later attempts do
 // (Attempt.DispatchedWithoutUsage), and marks the request, whose latest
-// attempt it is (usage_unreadable). An attempt or a request on the caller's
-// own credentials is never marked.
+// attempt it is (usage_unreadable). On the caller's own credentials only the
+// attempt is marked (Attempt.Unanswered), for the call's maximum and its run.
 func markDispatchedWithoutUsage(rc *models.RequestContext, attemptID string) {
 	rc.UpdateAttempt(attemptID, func(a *models.Attempt) {
+		a.Unanswered = true
 		if a.CredentialType == models.CredentialManaged {
 			a.DispatchedWithoutUsage = true
 		}
@@ -376,8 +451,8 @@ func clearDispatchedWithoutUsage(rc *models.RequestContext) {
 // failover in force for the org, decides; without, the gateway's failover
 // over its providers, which tries the chain on any error. key is the model
 // fo's router knows the request by.
-func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.RequestContext, fo, effective *routing.Failover, orgCfg *tenant.OrgConfig, of *orgFailover, key string) (providers.Provider, error) {
-	originalModel := rc.Request.Model
+func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.RequestContext, fo, effective *routing.Failover, orgCfg *tenant.OrgConfig, of *orgFailover, key string, run callRunner) (providers.Provider, error) {
+	originalModel, routedProvider := rc.Request.Model, rc.Provider
 	originalOverride := rc.Flags.UpstreamOverride
 	originalGroupModel := rc.Flags.FallbackAccessGroupModel
 	orgID := rc.Metadata["org_id"]
@@ -429,7 +504,11 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 			// The model's own timeout (model_timeouts) bounds each attempt,
 			// as on the plain path: an attempt it cuts is a 504 the failover
 			// and the model fallbacks move on from.
-			attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, model)
+			asked := ""
+			if providerID == routedProvider && model == originalModel {
+				asked = rc.Model
+			}
+			attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, asked, model)
 			defer attemptCancel()
 			resp, err := h.callChat(attemptCtx, rc, p, providerID, kind, hops.lastErr)
 			err = wrapAttemptTimeout(ctx, attemptCtx, err)
@@ -532,7 +611,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 					}
 					var fbResp *models.ChatCompletionResponse
 					fbCallErr := h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProvider, func() error {
-						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, resolvedModel)
+						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, fbModel, resolvedModel)
 						defer attemptCancel()
 						var err error
 						fbResp, err = h.callChat(attemptCtx, rc, fbProvider, fbProviderID, fallbackKind(rc), lastErr)
@@ -580,9 +659,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 		return nil
 	}
 
-	prepareTextInspection(ctx, rc, chatOperationFor(rc))
-	err := h.engine.Process(ctx, rc, providerCall)
-	h.recordAccountPoolOutcome(ctx, rc, err)
+	err := run(ctx, rc, providerCall)
 	return servingProvider, err
 }
 
@@ -641,13 +718,17 @@ func (f *failoverHops) book(rc *models.RequestContext, providerID, model string)
 }
 
 // hopNames are the names a failover attempt sending model is judged on: none
-// new for the model routing judged (its provider is still judged), else
-// model, a target's model_override.
-func (f *failoverHops) hopNames(model string) []string {
+// new for the model routing judged or the requested model under its other
+// provider-prefixed/bare spelling (its provider is still judged), else model,
+// a target's model_override.
+func (f *failoverHops) hopNames(rc *models.RequestContext, providerID, model string) []string {
 	if f.judged != nil && model == f.judged.model {
 		return nil
 	}
-	return []string{model}
+	if routed := hopRouted(rc, providerID, model, ""); routed != "" {
+		return []string{routed}
+	}
+	return nil
 }
 
 // next returns the kind of the attempt about to be made on model at
@@ -695,7 +776,7 @@ func (f *failoverHops) admit(h *Handlers, rc *models.RequestContext, orgCfg *ten
 	}
 	// The full routed check on the hop's model and provider (OME-1057),
 	// before its eligibility verdict and hold.
-	if err := h.hopPolicyRefusal(rc, providerID, f.hopNames(model)...); err != nil {
+	if err := h.hopPolicyRefusal(rc, providerID, f.hopNames(rc, providerID, model)...); err != nil {
 		h.recordSkippedHop(rc, kind, models.ReasonPolicy, providerID, model)
 		f.lastErr = routing.SkipHop(f.lastErr, models.ReasonPolicy)
 		return false

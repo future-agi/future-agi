@@ -17,6 +17,7 @@ import {
 import { COST_DIMENSION_OPTIONS } from "./costDimensions";
 import ChartPanel, { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
+import { unstoredGroupNote } from "./unstoredNote";
 import Link from "@mui/material/Link";
 import { GatewayGrid } from "../components/frame";
 import GroupByToggle from "./GroupByToggle";
@@ -62,6 +63,17 @@ function barTooltip(value, group) {
   return title
     ? `${text} (${unpricedNote(group.unpriced_requests, group.request_count)})`
     : text;
+}
+
+// Two keys can have one name: a rotated key keeps it. Those show the first
+// characters of the key too, as the key's own page does.
+function groupLabels(groups) {
+  const names = groups.map((group) => group.name || "Unknown");
+  return names.map((name, i) => {
+    const prefix = groups[i].key_prefix?.replace(/\.+$/, "");
+    const shared = names.indexOf(name) !== names.lastIndexOf(name);
+    return shared && prefix ? `${name} (${prefix}…)` : name;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -328,10 +340,14 @@ const CostAnalytics = ({
       gatewayId,
     });
 
-  const breakdown = useMemo(() => data?.breakdown || [], [data?.breakdown]);
+  const breakdown = useMemo(() => {
+    const groups = data?.breakdown || [];
+    const labels = groupLabels(groups);
+    return groups.map((group, i) => ({ ...group, label: labels[i] }));
+  }, [data?.breakdown]);
 
   const barCategories = useMemo(
-    () => breakdown.map((item) => item.name || "Unknown"),
+    () => breakdown.map((item) => item.label),
     [breakdown],
   );
 
@@ -352,7 +368,7 @@ const CostAnalytics = ({
     () =>
       breakdown
         .map((item) => ({
-          name: item.name || "Unknown",
+          name: item.label,
           cost: toNumericCost(item.total_cost),
           amount: item.total_cost,
         }))
@@ -431,13 +447,27 @@ const CostAnalytics = ({
     }
   };
 
+  const note =
+    isLoading || isPlaceholderData
+      ? null
+      : unstoredGroupNote({
+          count: data?.unstored_requests,
+          noun: "request",
+          groupBy,
+          // The API's name for the group without a value; the lowest cost
+          // groups are summed as Other.
+          groupName: breakdown.some((item) => item.name === "unknown")
+            ? "unknown"
+            : "Other",
+        });
+
   const groupColumns = [
     {
       field: "name",
       headerName: groupByLabel,
       flex: 1,
       minWidth: 160,
-      valueGetter: ({ data: group }) => group?.name || "Unknown",
+      valueGetter: ({ data: group }) => group?.label,
     },
     {
       field: "total_cost",
@@ -466,12 +496,15 @@ const CostAnalytics = ({
       sortable: false,
       suppressHeaderMenuButton: true,
       cellRenderer: ({ data: group }) => {
-        const name = group?.name || "Unknown";
+        // Logs finds the requests of a key by its id, not by its name.
         const link = buildLogsDrilldown({
           start,
           end,
           gatewayId,
-          dimensions: { [groupBy]: group?.name },
+          dimensions: {
+            [groupBy]:
+              groupBy === "api_key_id" ? group?.api_key_id : group?.name,
+          },
         });
         if (!link.href) return null;
         const label = link.scoped ? "View requests" : "View range";
@@ -479,7 +512,7 @@ const CostAnalytics = ({
           <Link
             color="text.link"
             href={link.href}
-            aria-label={`${label} for ${name}`}
+            aria-label={`${label} for ${group?.label}`}
             title={
               link.scoped
                 ? "Open matching requests in Logs"
@@ -552,6 +585,11 @@ const CostAnalytics = ({
           />
         </Box>
       </Box>
+      {note && (
+        <Typography typography="s2" color="text.secondary">
+          {note}
+        </Typography>
+      )}
       <Box
         sx={{
           display: "grid",
@@ -606,7 +644,7 @@ const CostAnalytics = ({
           rowData={breakdown}
           columnDefs={groupColumns}
           stateKey="gateway-analytics-cost-groups"
-          getRowId={(params) => String(params.data.name ?? "Unknown")}
+          getRowId={({ data: group }) => group.api_key_id || group.label}
           domLayout="autoHeight"
           height="auto"
         />

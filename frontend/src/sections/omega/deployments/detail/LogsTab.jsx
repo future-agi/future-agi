@@ -9,7 +9,13 @@ import Typography from "@mui/material/Typography";
 
 import LogViewer from "../components/LogViewer";
 import { isAsleep } from "../lib/deploymentStatus";
-import { holdOf, startWaitOf } from "../lib/holdState";
+import { UNDELETED } from "../lib/format";
+import {
+  holdOf,
+  mayBeGone,
+  restsAtZero,
+  startWaitOf,
+} from "../lib/holdState";
 import { useLogStream } from "../lib/useLogStream";
 
 const TIME_RANGES = [
@@ -54,14 +60,28 @@ const HELD_WORDS = {
   deleting: "being deleted",
 };
 
-function runtimeEmptyText(deployment, stream) {
+function runtimeEmptyText(deployment, stream, number) {
   if (stream.endReason !== NOTHING_RUNNING)
-    return "The agent has printed nothing yet.";
+    return number
+      ? `Replica ${number} has printed nothing yet.`
+      : "The agent has printed nothing yet.";
+  // Another replica can run all the same, and have something to read.
+  if (number && !isAsleep(deployment) && !holdOf(deployment))
+    return `Replica ${number} does not run now, so there is no output to read. Another replica can have some.`;
   if (startWaitOf(deployment))
     return "The agent is down, so there is no output to read. The server starts it again by itself: press Reload then.";
+  // Neither a call nor a restart starts an agent that is held.
+  const hold = holdOf(deployment)?.kind;
+  if (mayBeGone(deployment) && (!hold || hold === UNDELETED)) {
+    if (!Number.isSafeInteger(deployment.liveRevision))
+      return "Nothing is running, and a delete of it did not finish, so there is no output to read.";
+    return restsAtZero(deployment)
+      ? "The agent is asleep, and a delete of it did not finish. What it prints shows here if a call or a restart can still start it: press Reload then."
+      : "The agent does not run, and a delete of it did not finish. What it prints shows here if a restart can still start it: press Reload then.";
+  }
   if (isAsleep(deployment))
     return "The agent is asleep. What it prints shows here once a call has woken it: press Reload then.";
-  const held = HELD_WORDS[holdOf(deployment)?.kind];
+  const held = HELD_WORDS[hold];
   return held
     ? `This deployment is ${held}, so there is no output to read.`
     : "Nothing is running, so there is no output to read. The build log says why the last start failed.";
@@ -81,9 +101,19 @@ export default function LogsTab({ deployment }) {
   const [revision, setRevision] = useState(latest);
   const [timeRange, setTimeRange] = useState("all");
   const [severity, setSeverity] = useState("all");
+  // Each replica prints for itself, and a call goes to one of them.
+  const replicas = (deployment.replicas ?? [])
+    .map(({ index }) => index)
+    .filter(Number.isSafeInteger)
+    .sort((a, b) => a - b);
+  const [chosen, setChosen] = useState(null);
+  const hasReplicas = source === "runtime" && replicas.length > 1;
+  // One that is gone after a scale down leaves its place to the first.
+  const replica = replicas.includes(chosen) ? chosen : replicas[0];
   const stream = useLogStream(deployment.id, {
     source,
     revision: source === "build" ? revision : undefined,
+    replica: hasReplicas ? replica : undefined,
   });
 
   const filteredStream = useMemo(() => {
@@ -148,6 +178,25 @@ export default function LogsTab({ deployment }) {
             ))}
           </TextField>
         )}
+        {hasReplicas && (
+          <TextField
+            select
+            size="small"
+            value={replica}
+            onChange={(event) => setChosen(Number(event.target.value))}
+            inputProps={{
+              "aria-label": "Replica",
+              "data-testid": "logs-replica",
+            }}
+            sx={{ minWidth: 130 }}
+          >
+            {replicas.map((index) => (
+              <MenuItem key={index} value={index}>
+                Replica {index + 1}
+              </MenuItem>
+            ))}
+          </TextField>
+        )}
         <TextField
           select
           size="small"
@@ -185,13 +234,17 @@ export default function LogsTab({ deployment }) {
         <Typography typography="s2" color="text.secondary">
           {source === "runtime"
             ? deployment.liveRevision
-              ? `Revision ${deployment.liveRevision}, as it runs. Not stored.`
+              ? `Revision ${deployment.liveRevision}, as it runs. Not stored.${
+                  hasReplicas
+                    ? ` It has ${replicas.length} replicas, each with its own log: a call is in the log of the replica that took it.`
+                    : ""
+                }`
               : "Nothing is running."
             : "Build output and activation for this revision. Setup details are hidden."}
         </Typography>
       </Box>
       <LogViewer
-        key={`${source}-${revision}`}
+        key={`${source}-${revision}-${hasReplicas ? replica : "only"}`}
         stream={filteredStream}
         height={{ xs: 380, sm: 480 }}
         testId={`${source}-log`}
@@ -201,7 +254,11 @@ export default function LogsTab({ deployment }) {
           hasActiveFilter && (stream.lines?.length ?? 0) > 0
             ? "No log lines match the active filters."
             : source === "runtime"
-              ? runtimeEmptyText(deployment, stream)
+              ? runtimeEmptyText(
+                  deployment,
+                  stream,
+                  hasReplicas ? replica + 1 : null,
+                )
               : "This revision has no log lines."
         }
       />

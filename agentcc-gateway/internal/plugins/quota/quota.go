@@ -16,7 +16,10 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const redisCmdTimeout = 200 * time.Millisecond
+// Allow enough headroom for a cold/new Redis connection (handshake + pipeline
+// command) when Redis answers slowly, while still failing closed promptly if
+// Redis hangs.
+const redisCmdTimeout = 1 * time.Second
 
 type RedisClient interface {
 	Get(ctx context.Context, key string) *redis.StringCmd
@@ -26,13 +29,72 @@ type RedisClient interface {
 type Plugin struct {
 	rdb     RedisClient
 	enabled bool
+	timeout time.Duration
 }
 
 func New(rdb RedisClient, enabled bool) *Plugin {
-	return &Plugin{rdb: rdb, enabled: enabled}
+	return &Plugin{rdb: rdb, enabled: enabled, timeout: redisCmdTimeout}
+}
+
+func (p *Plugin) cmdTimeout() time.Duration {
+	if p.timeout > 0 {
+		return p.timeout
+	}
+	return redisCmdTimeout
 }
 
 func (p *Plugin) Name() string { return "quota" }
+
+// Check reads the Redis as a request does: nil when it answers.
+func (p *Plugin) Check(ctx context.Context) error {
+	if err := p.rdb.Get(ctx, "quota:check").Err(); err != nil && err != redis.Nil {
+		return err
+	}
+	return nil
+}
+
+// Value is what a key of the Redis holds that this plugin reads the pauses
+// from, empty when it holds none.
+func (p *Plugin) Value(ctx context.Context, key string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, redisCmdTimeout)
+	defer cancel()
+	value, err := p.rdb.Get(ctx, key).Result()
+	if err == redis.Nil {
+		return "", nil
+	}
+	return value, err
+}
+
+// SpendPaused reports whether the platform has paused what the org spends: its
+// model credits (managed_spend) or everything (total_spend).
+func (p *Plugin) SpendPaused(ctx context.Context, orgID string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, redisCmdTimeout)
+	defer cancel()
+
+	pipe := p.rdb.Pipeline()
+	credits := pipe.Get(ctx, fmt.Sprintf("pause:%s:managed_spend", orgID))
+	total := pipe.Get(ctx, fmt.Sprintf("pause:%s:total_spend", orgID))
+	if err := readPauses(ctx, pipe, credits, total); err != nil {
+		return false, err
+	}
+	return credits.Val() != "" || total.Val() != "", nil
+}
+
+// readPauses runs pipe and fails when one of the pauses in it was not read.
+// Exec returns the first error only, which is redis.Nil for a missing key, and
+// hides a connection that broke after it.
+func readPauses(ctx context.Context, pipe redis.Pipeliner, pauses ...*redis.StringCmd) error {
+	_, err := pipe.Exec(ctx)
+	for _, pause := range pauses {
+		if err == nil || err == redis.Nil {
+			err = pause.Err()
+		}
+	}
+	if err == redis.Nil {
+		return nil
+	}
+	return err
+}
 
 // Priority 33: after auth (20), whose org it reads, and RBAC (30); before the
 // guardrails (34), the response cache (35) and the budget (40). An org the
@@ -61,7 +123,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	pauseKey := fmt.Sprintf("pause:%s:gateway_requests", orgID)
 	totalSpendPauseKey := fmt.Sprintf("pause:%s:total_spend", orgID)
 
-	ctx, cancel := context.WithTimeout(context.Background(), redisCmdTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), p.cmdTimeout())
 	defer cancel()
 
 	pipe := p.rdb.Pipeline()
@@ -70,8 +132,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	lifetimeCmd := pipe.Get(ctx, lifetimeKey)
 	pauseCmd := pipe.Get(ctx, pauseKey)
 	totalSpendPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
-	_, err := pipe.Exec(ctx)
-	if err != nil && err != redis.Nil {
+	if err := readPauses(ctx, pipe, pauseCmd, totalSpendPauseCmd); err != nil {
 		slog.Warn("quota redis pipeline error, failing closed", "error", err, "org_id", orgID)
 		return pipeline.ResultError(&models.APIError{
 			Status:     http.StatusServiceUnavailable,

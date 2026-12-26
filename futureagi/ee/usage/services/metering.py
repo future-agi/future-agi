@@ -15,11 +15,14 @@ while Redis is down, the org's ManagedCreditAccount row in Postgres.
 from __future__ import annotations
 
 import os
+import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, Protocol
 
 import structlog
+from django.core.exceptions import ValidationError
+from django.db.models import Q
 from redis.exceptions import NoScriptError, RedisError
 
 from ee.usage.schemas.events import CheckResult, UpgradeCTA
@@ -186,8 +189,47 @@ def _get_cached_billing_status(org_id: str) -> str:
     return status
 
 
+def _pays_by_contract(org_id: str) -> bool:
+    """Whether an active contract stands behind the org. It owes the contract's
+    invoices then, not those of a subscription it had before."""
+    from ee.usage.models.custom_billing import (
+        ContractStatusChoices,
+        OrganizationBillingContract,
+    )
+
+    today = datetime.now(UTC).date()
+    try:
+        return (
+            OrganizationBillingContract.objects.filter(
+                organization_id=org_id, status=ContractStatusChoices.ACTIVE
+            )
+            .filter(Q(contract_end_date__isnull=True) | Q(contract_end_date__gte=today))
+            .exists()
+        )
+    except ValidationError:  # not the id of an organization
+        return False
+
+
+def _is_blocked_by_an_invoice(org_id: str) -> bool:
+    """Stripe exhausted its retry window (grace period) without payment.
+    past_due stays soft: the grace period itself never blocks."""
+    from ee.usage.models.usage import OrganizationStatusChoices
+
+    unpaid = _get_cached_billing_status(org_id) == OrganizationStatusChoices.UNPAID
+    return unpaid and not _pays_by_contract(org_id)
+
+
 _V2_VOICE_ADMISSION_DIMENSION = "rl_environment_model_usd"
 _V2_VOICE_ADMISSION_ESTIMATE_USD_PER_CALL = 0.01
+
+
+def _v2_catalog(pv2: Any) -> Any:
+    """The billing catalog, by the path that Cloud V2's admission uses too. The
+    catalog's cache holds one path, so with another spelling of the same file
+    every check would read it anew."""
+    from django.conf import settings
+
+    return pv2.load_catalog(getattr(settings, "BILLING_CONFIG_PATH", None))
 
 
 def _is_v2_voice_per_minute_retired() -> bool:
@@ -205,7 +247,7 @@ def _is_v2_voice_per_minute_retired() -> bool:
     if "voice_sim_minutes" in retired:
         return True
     try:
-        cat = pv2.load_catalog()
+        cat = _v2_catalog(pv2)
     except Exception:  # noqa: BLE001 - treat unreadable catalog conservatively
         return False
     usage_rates = getattr(cat, "usage_rates", None)
@@ -234,7 +276,8 @@ def _resolve_v2_admission_target(dimension: str, amount: float) -> tuple[str, fl
 def _resolve_v2_call_type_fallback(
     event_type: str,
 ) -> tuple[str, float | None, float] | None:
-    """Resolve V2-only event types (e.g. ``rl_environment_model_usd``) from Cloud V2."""
+    """The Pricing V2 dimension, per-call amount and divisor of an event type, or
+    None where Cloud V2 is not installed or does not know the event."""
     try:
         from ee.cloud.billing import pricing_v2 as pv2
     except ModuleNotFoundError as exc:
@@ -245,7 +288,7 @@ def _resolve_v2_call_type_fallback(
         return None
 
     try:
-        cat = pv2.load_catalog()
+        cat = _v2_catalog(pv2)
     except Exception:  # noqa: BLE001 - fall back to unknown-event handling
         return None
 
@@ -334,6 +377,56 @@ def _configured_free_allowance(config: Any, dimension: str, plan: str) -> Any:
     return config.get_free_allowance(dimension, plan)
 
 
+def _is_of_an_earlier_month(flag: Any) -> bool:
+    """A pause flag holds the month it belongs to (YYYY-MM) and ends with it. Late
+    usage of a closed month can leave one behind."""
+    if isinstance(flag, (bytes, bytearray)):
+        flag = flag.decode(errors="ignore")
+    return (
+        isinstance(flag, str)
+        and re.fullmatch(r"\d{4}-\d{2}", flag) is not None
+        and flag < _get_current_period()
+    )
+
+
+def _budget_pause_words(org_id: str, scope: str) -> str:
+    """What is paused, by which budget, and who can let it go on. Everybody in the
+    organization can read it, so it blames nobody. Only asked once usage is paused."""
+    is_total = scope == "total_spend"
+    what, name = "Usage", None
+    try:
+        from ee.usage.models.usage import UsageBudget
+
+        budgets = UsageBudget.objects.filter(
+            organization_id=org_id,
+            scope=scope,
+            action="pause",
+            is_active=True,
+            deleted=False,
+        )
+        if is_total:
+            # The monthly spend limit pauses under the same scope.
+            budgets = budgets.filter(last_triggered_period=_get_current_period())
+        else:
+            what = BillingConfig.get().get_dimension(scope).display_name
+        name = (
+            budgets.order_by("threshold_value").values_list("name", flat=True).first()
+        )
+    except Exception:
+        logger.warning("budget_pause_words_unread", org_id=org_id, exc_info=True)
+    if name:
+        reached = f'the budget "{name}" is reached'
+    elif is_total:
+        reached = "the monthly spend limit of your organization is reached"
+    else:
+        reached = "a budget of your organization is reached"
+    paused = "Usage is paused" if what == "Usage" else f"{what}: usage is paused"
+    return (
+        f"{paused}, because {reached}. An owner or admin can raise it under "
+        "Settings > Billing."
+    )
+
+
 def _budget_pause_refusal(org_id: str, scope: str) -> CheckResult | None:
     """Read the EE budget flag on every admission; an unreadable flag is not an allow."""
     try:
@@ -346,11 +439,13 @@ def _budget_pause_refusal(org_id: str, scope: str) -> CheckResult | None:
             reason="Budget status is unavailable. Retry when the check is restored.",
             dimension=scope,
         )
+    if _is_of_an_earlier_month(paused):
+        return None
     if paused and isinstance(paused, (str, bytes, bytearray, int, bool)):
         return CheckResult(
             allowed=False,
             error_code="BUDGET_PAUSED",
-            reason=f"Usage paused — you set a budget limit for {scope}",
+            reason=_budget_pause_words(org_id, scope),
             dimension=scope,
         )
     return None
@@ -413,27 +508,27 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
         dimension, per_call_default, v2_divisor = v2_fallback
         v2_only_call_type = True
 
-    refusal = _budget_pause_refusal(org_id, dimension)
-    if refusal is not None:
-        return refusal
-
+    # A budget pauses the name the usage is counted under. That is the event's
+    # own dimension on a legacy plan and its Pricing V2 dimension on the others,
+    # so a pause under either refuses.
     effective_v2_dim, _ = _resolve_v2_admission_target(dimension, amount or 1.0)
-    if effective_v2_dim != dimension:
-        refusal = _budget_pause_refusal(org_id, effective_v2_dim)
+    paused_by = [dimension, effective_v2_dim]
+    if not v2_only_call_type:
+        v2_call_type = _resolve_v2_call_type_fallback(event_type)
+        if v2_call_type is not None:
+            paused_by.append(v2_call_type[0])
+    for scope in dict.fromkeys(paused_by):
+        refusal = _budget_pause_refusal(org_id, scope)
         if refusal is not None:
             return refusal
 
-    # Stripe exhausted its retry window (grace period) without payment.
-    # past_due stays soft — the grace period itself never blocks.
-    from ee.usage.models.usage import OrganizationStatusChoices
-
-    if _get_cached_billing_status(org_id) == OrganizationStatusChoices.UNPAID:
+    if _is_blocked_by_an_invoice(org_id):
         return CheckResult(
             allowed=False,
             error_code="PAYMENT_REQUIRED",
             reason=(
                 "Your subscription has unpaid invoices. "
-                "Update your payment method to restore access."
+                "Pay them on the Billing page to restore access."
             ),
             dimension=dimension,
         )
@@ -554,10 +649,8 @@ def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
     plan_config = config.get_plan(plan)
     included = _included_on_cloud_plans()
     if included and plan_config.usage_caps == "hard":
-        from ee.usage.models.usage import OrganizationStatusChoices
-
         # Nothing is included while an invoice is unpaid, as in check_usage.
-        if _get_cached_billing_status(org_id) == OrganizationStatusChoices.UNPAID:
+        if _is_blocked_by_an_invoice(org_id):
             included = frozenset()
 
     for dim_key, dim_config in config.get_all_dimensions().items():

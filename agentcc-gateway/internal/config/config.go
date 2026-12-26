@@ -36,6 +36,7 @@ type Config struct {
 	internalBackendKey     string
 	hostedOneKeyActivation bool
 	mcpEnabledSet          bool
+	authEnabledSet         bool
 	// Hosted qualification inputs (qualification.go); operator env only.
 	hostedMCPQualification, hostedToolsQualification, deploymentEnvironment string
 	// internalAPIKey is AGENTCC_INTERNAL_API_KEY as the environment gives it,
@@ -213,7 +214,8 @@ type ManagedConfig struct {
 	ReserveDefaultOutputTokens int `yaml:"reserve_default_output_tokens" json:"reserve_default_output_tokens"`
 	// UnpricedReserveUSD is held for a managed model with no price.
 	UnpricedReserveUSD float64 `yaml:"unpriced_reserve_usd" json:"unpriced_reserve_usd"`
-	// MaxOverdraftUSD is how far below zero settlement may take a balance.
+	// MaxOverdraftUSD is how far below zero a new hold may take a balance. A
+	// call that has run is charged its full cost, also below that.
 	MaxOverdraftUSD float64 `yaml:"max_overdraft_usd" json:"max_overdraft_usd"`
 	// SpendGuard is the gateway-wide spend guard; an org's own
 	// managed_models.spend_guard can only tighten it (the stricter non-zero
@@ -363,7 +365,7 @@ type RunsConfig struct {
 }
 
 // RunEnvelopesConfig is the run-shape guard: tree depth, tool-call loops and
-// fan-out.
+// fan-out. Nothing applies it yet (see unapplied.go).
 type RunEnvelopesConfig struct {
 	MaxTreeDepth  int `yaml:"max_tree_depth" json:"max_tree_depth"`
 	LoopWindow    int `yaml:"loop_window" json:"loop_window"`
@@ -371,7 +373,8 @@ type RunEnvelopesConfig struct {
 	FanoutWindowS int `yaml:"fanout_window_s" json:"fanout_window_s"`
 }
 
-// IdentityConfig bounds delegated identity chains.
+// IdentityConfig bounds delegated identity chains. Nothing applies it yet (see
+// unapplied.go).
 type IdentityConfig struct {
 	ChainMaxHops  int           `yaml:"chain_max_hops" json:"chain_max_hops"`
 	GrantCacheTTL time.Duration `yaml:"grant_cache_ttl" json:"grant_cache_ttl"`
@@ -383,8 +386,9 @@ type SecurityConfig struct {
 	// disables service credentials; it is operator-only and requires restart.
 	InternalListenAddr string `yaml:"internal_listen_addr" json:"internal_listen_addr"`
 
-	// AdminListenAddr moves the admin routes to their own host:port; empty
-	// keeps them on the main listener.
+	// Nothing reads the four below (see unapplied.go): there is no host check,
+	// no header scrubbing and no request shield, and admin.listen_addr is what
+	// moves the admin routes.
 	AdminListenAddr      string     `yaml:"admin_listen_addr" json:"admin_listen_addr"`
 	TrustedHosts         []string   `yaml:"trusted_hosts" json:"trusted_hosts"`
 	ScrubResponseHeaders bool       `yaml:"scrub_response_headers" json:"scrub_response_headers"`
@@ -428,12 +432,14 @@ type HollowConfig struct {
 
 // TelemetryConfig governs telemetry the gateway returns to callers.
 type TelemetryConfig struct {
-	// OverheadHeader returns the gateway's own overhead on each response.
+	// OverheadHeader is to return the gateway's own overhead on each response.
+	// Nothing sends it yet (see unapplied.go).
 	OverheadHeader bool `yaml:"overhead_header" json:"overhead_header"`
 }
 
-// RuntimeTokensConfig lets the gateway accept signed short-lived tokens from
-// the Future AGI managed runtime in place of a virtual key.
+// RuntimeTokensConfig is to let the gateway accept signed short-lived tokens
+// from the Future AGI managed runtime in place of a virtual key. Nothing
+// accepts them yet, so enabling it is refused (see unapplied.go).
 type RuntimeTokensConfig struct {
 	Enabled    bool              `yaml:"enabled" json:"enabled"`
 	Issuer     string            `yaml:"issuer" json:"issuer"`
@@ -466,6 +472,10 @@ type RedisStateConfig struct {
 	Prefix         string        `yaml:"prefix" json:"prefix"`     // global key prefix, default "agentcc:"
 	FileTTL        time.Duration `yaml:"file_ttl" json:"file_ttl"` // retention TTL for Redis-backed Files API; default 168h (7d)
 	RequireDurable bool          `yaml:"require_durable" json:"require_durable"`
+	// QuotaURL is the platform backend's Redis (redis:// or rediss://, with its
+	// database), when that is not the one above: usage pauses, free limits and
+	// their counters are written there. Empty reads them from the one above.
+	QuotaURL string `yaml:"quota_url" json:"-"`
 }
 
 // A2AConfig controls the Agent-to-Agent (A2A) protocol support.
@@ -571,7 +581,8 @@ type MCPConfig struct {
 	InstanceID string `yaml:"instance_id" json:"instance_id"`
 	// PublicURL is the gateway's address as upstream model providers reach it.
 	PublicURL string `yaml:"public_url" json:"public_url"`
-	// CallbackMaxCalls caps the tool calls one callback token allows.
+	// CallbackMaxCalls is to cap the tool calls one callback token allows. No
+	// callback token is issued yet (see unapplied.go).
 	CallbackMaxCalls     int                           `yaml:"callback_max_calls" json:"callback_max_calls"`
 	ResponsesPassthrough MCPResponsesPassthroughConfig `yaml:"responses_passthrough" json:"responses_passthrough"`
 	Shaping              MCPShapingConfig              `yaml:"shaping" json:"shaping"`
@@ -657,11 +668,17 @@ type MCPEgressConfig struct {
 	ConnectorsRuntime string `yaml:"connectors_runtime" json:"connectors_runtime"`
 }
 
-// MCPFairUseConfig caps a free gateway so it is not an open proxy. Orgs may
-// lower these limits in their own rules but never raise them.
+// MCPFairUseConfig limits the tool calls of every organization, so that one
+// key or organization cannot flood the tool servers. 0, the default, is no
+// limit. An organization may lower these limits in its own rules but never
+// raise them. The counters are shared by the replicas over Redis; without
+// Redis each replica counts for itself.
 type MCPFairUseConfig struct {
-	OrgRPM        int `yaml:"org_rpm" json:"org_rpm"`
-	KeyRPM        int `yaml:"key_rpm" json:"key_rpm"`
+	// OrgRPM is an organization's calls a minute, every key together.
+	OrgRPM int `yaml:"org_rpm" json:"org_rpm"`
+	// KeyRPM is one key's calls a minute.
+	KeyRPM int `yaml:"key_rpm" json:"key_rpm"`
+	// MaxConcurrent is an organization's calls running at once.
 	MaxConcurrent int `yaml:"max_concurrent" json:"max_concurrent"`
 }
 
@@ -743,19 +760,27 @@ type MCPStaticConfig struct {
 
 // MCPRateLimitConfig governs tool rate limits without Redis.
 type MCPRateLimitConfig struct {
-	// Replicas divides each limit when it is kept per process.
+	// Replicas is how many gateways run. Without Redis each counts for itself,
+	// so each applies its share of the fair use limits.
 	Replicas int `yaml:"replicas" json:"replicas"`
+	// Local says that this is the only gateway of the install. Without Redis
+	// it then counts the tool calls of runs and virtual servers in its own
+	// memory. Without Redis and without Local such a limit refuses every call:
+	// several gateways that each count for themselves would let through more
+	// than the limit. With Redis it changes nothing.
+	Local bool `yaml:"local" json:"local"`
 }
 
 // MCPResponsesPassthroughConfig says whether a /v1/responses request may
 // name an MCP server the gateway does not govern: "allow" or "deny", per
-// billing mode.
+// billing mode. Nothing applies it yet (see unapplied.go).
 type MCPResponsesPassthroughConfig struct {
 	Managed string `yaml:"managed" json:"managed"`
 	BYOK    string `yaml:"byok" json:"byok"`
 }
 
-// MCPShapingConfig shapes tool results below MCPConfig.MaxResultBytes.
+// MCPShapingConfig is to shape tool results below MCPConfig.MaxResultBytes.
+// Nothing applies it yet (see unapplied.go).
 type MCPShapingConfig struct {
 	DefaultBudgetBytes int64         `yaml:"default_budget_bytes" json:"default_budget_bytes"`
 	PreviewBytes       int64         `yaml:"preview_bytes" json:"preview_bytes"`
@@ -1073,9 +1098,11 @@ type ServerConfig struct {
 	// across all data-plane requests; past it the gateway answers 503 with
 	// Retry-After: 1, except to an org inside MaxOrgInFlightBodyBytes, which may
 	// use a quarter more. One body larger than the cap counts as the whole
-	// cap, so it runs when nothing else does. A request waits up to 30 s for room
-	// first. Defaults to DefaultMaxInFlightBodyBytes(); 0 or less turns the
-	// total body-byte gate off, and the per-org one with it unless that is set.
+	// cap, so it runs when nothing else does. Long lists of short entries count for
+	// the memory they take (middleware.RoomForEntries), and a batch counts until it ends
+	// (middleware.BatchRoom). A request waits up to 30 s for room first. Defaults
+	// to DefaultMaxInFlightBodyBytes(); 0 or less turns the total body-byte gate
+	// off, and the per-org one with it unless that is set.
 	// AGENTCC_MAX_IN_FLIGHT_BODY_BYTES overrides it.
 	MaxInFlightBodyBytes int64 `yaml:"max_in_flight_body_bytes" json:"max_in_flight_body_bytes"`
 	// maxInFlightBodyBytesSet: the file or the environment gave it, also when it
@@ -1092,7 +1119,15 @@ type ServerConfig struct {
 	MaxOrgInFlightBodyBytes int64 `yaml:"max_org_in_flight_body_bytes" json:"max_org_in_flight_body_bytes"`
 	// maxOrgInFlightBodyBytesSet: the file or the environment gave it.
 	maxOrgInFlightBodyBytesSet bool
-	DefaultRequestTimeout      time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
+	// MaxWaitingBodies is how many large request bodies of model calls wait for
+	// their turn to be decoded, for up to 10 s, and at most half of
+	// MaxInFlightCeiling. As many as the CPUs less one, at least one, are decoded at
+	// once, so that the checks of the other calls stay fast. The next one gets 503
+	// with Retry-After: 1, or takes the place of an organization that has more
+	// there. Defaults to DefaultMaxWaitingBodies; 0 or less decodes every body at
+	// once. AGENTCC_MAX_WAITING_BODIES overrides it.
+	MaxWaitingBodies      int           `yaml:"max_waiting_bodies" json:"max_waiting_bodies"`
+	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
 	// asks for in x-agentcc-timeout or a per-model timeout states. Unset, it
@@ -1147,8 +1182,9 @@ type ProviderConfig struct {
 
 	// APIPathPrefix is the version segment placed between base_url and each
 	// endpoint — "/v1" unless the provider says otherwise. Set it to "" for an
-	// upstream that serves /chat/completions with no version (Perplexity's
-	// Sonar API), or to something else entirely (DeepInfra uses /v1/openai).
+	// upstream that serves /chat/completions with no version, or to something
+	// else entirely (DeepInfra uses /v1/openai). It does not count on
+	// api.perplexity.ai, whose APIs differ in it.
 	//
 	// nil takes the preset's value, or "/v1". A pointer because "" is a
 	// meaningful setting distinct from unset. openai-format providers only.
@@ -2065,6 +2101,10 @@ func DefaultRedisPoolSize() int {
 	return max(runtime.GOMAXPROCS(0)*16, 64)
 }
 
+// DefaultMaxWaitingBodies is the default of server.max_waiting_bodies. The
+// room in memory allows fewer of the larger ones.
+const DefaultMaxWaitingBodies = 512
+
 func DefaultMaxInFlight() int {
 	return max(runtime.GOMAXPROCS(0)*64, 512)
 }
@@ -2199,6 +2239,7 @@ func loadDefaults() *Config {
 			MaxInFlight:             DefaultMaxInFlight(),
 			MaxInFlightBodyBytes:    DefaultMaxInFlightBodyBytes(0),
 			MaxOrgInFlightBodyBytes: defaultOrgBodyBytes(DefaultMaxInFlightBodyBytes(0)),
+			MaxWaitingBodies:        DefaultMaxWaitingBodies,
 			DefaultRequestTimeout:   60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
@@ -2307,7 +2348,6 @@ func loadDefaults() *Config {
 				MaxMessageBytes:    16 << 20,
 				StderrMaxLineBytes: 1024,
 			},
-			FairUse:              MCPFairUseConfig{OrgRPM: 600, KeyRPM: 300, MaxConcurrent: 32},
 			OAuthAdapters:        MCPOAuthAdaptersConfig{RefreshSkew: 120 * time.Second, RetryOnceOn401: true},
 			Approvals:            MCPApprovalsConfig{DefaultTTL: 15 * time.Minute},
 			RateLimit:            MCPRateLimitConfig{Replicas: 1},
@@ -2362,6 +2402,14 @@ func Load(path string) (*Config, error) {
 	}
 
 	loadFromEnv(cfg)
+	if !cfg.authEnabledSet {
+		cfg.Auth.Enabled = true
+		if !cfg.IsHosted() {
+			slog.Warn(
+				"authentication enabled by default; configure auth.keys or control_plane, or set auth.enabled=false (AGENTCC_AUTH_ENABLED=false) to disable",
+			)
+		}
+	}
 	// Choose the implicit self-hosted default only after effective keys resolve.
 	if !cfg.IsHosted() {
 		keys := cfg.MCP.StateKeys[:0]
@@ -2473,6 +2521,9 @@ func loadFromFile(cfg *Config, path string) error {
 			MaxInFlightBodyBytes    *int64 `yaml:"max_in_flight_body_bytes"`
 			MaxOrgInFlightBodyBytes *int64 `yaml:"max_org_in_flight_body_bytes"`
 		} `yaml:"server"`
+		Auth struct {
+			Enabled *bool `yaml:"enabled"`
+		} `yaml:"auth"`
 		MCP struct {
 			Enabled *bool `yaml:"enabled"`
 		} `yaml:"mcp"`
@@ -2480,6 +2531,7 @@ func loadFromFile(cfg *Config, path string) error {
 	if err := yaml.Unmarshal([]byte(expanded), &presence); err != nil {
 		return err
 	}
+	cfg.authEnabledSet = presence.Auth.Enabled != nil
 	cfg.mcpEnabledSet = presence.MCP.Enabled != nil
 	cfg.Server.maxInFlightSet = presence.Server.MaxInFlight != nil
 	cfg.Server.maxInFlightBodyBytesSet = presence.Server.MaxInFlightBodyBytes != nil
@@ -2732,6 +2784,7 @@ func loadFromEnv(cfg *Config) {
 		"AGENTCC_MCP_K2_APPS_ENABLED":         &cfg.MCP.K2AppsEnabled,
 		"AGENTCC_MCP_CATALOG_ENABLED":         &cfg.MCP.CatalogEnabled,
 		"AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED": &cfg.MCP.VirtualServersEnabled,
+		"AGENTCC_MCP_LOCAL_LIMITS":            &cfg.MCP.RateLimit.Local,
 	} {
 		if value, present := os.LookupEnv(name); present {
 			value = strings.ToLower(strings.TrimSpace(value))
@@ -2764,6 +2817,7 @@ func loadFromEnv(cfg *Config) {
 	if envInt64("AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxOrgInFlightBodyBytes) {
 		cfg.Server.maxOrgInFlightBodyBytesSet = true
 	}
+	envInt("AGENTCC_MAX_WAITING_BODIES", &cfg.Server.MaxWaitingBodies)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v
 	}
@@ -2843,6 +2897,7 @@ func loadFromEnv(cfg *Config) {
 	if v := os.Getenv("AGENTCC_AUTH_ENABLED"); v != "" {
 		if enabled, err := strconv.ParseBool(v); err == nil {
 			cfg.Auth.Enabled = enabled
+			cfg.authEnabledSet = true
 		} else {
 			slog.Warn("ignoring environment variable: not true or false",
 				"env", "AGENTCC_AUTH_ENABLED", "value", v)
@@ -2851,6 +2906,7 @@ func loadFromEnv(cfg *Config) {
 	cfg.internalAPIKey, cfg.internalAPIKeySet = os.LookupEnv(EnvInternalAPIKey)
 	if v := cfg.internalAPIKey; v != "" {
 		cfg.Auth.Enabled = true
+		cfg.authEnabledSet = true
 		// Seed as an "internal" key: byok (the keystore's default type) is barred
 		// from the global, FutureAGI-credentialed providers, so a mistyped seed
 		// authenticates and then 403s the backend's own LLM route.
@@ -2889,6 +2945,9 @@ func loadFromEnv(cfg *Config) {
 		cfg.Redis.Password = v
 	}
 	envInt("AGENTCC_REDIS_DB", &cfg.Redis.DB)
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_QUOTA_REDIS_URL")); v != "" {
+		cfg.Redis.QuotaURL = v
+	}
 	envDuration("AGENTCC_REDIS_FILE_TTL", &cfg.Redis.FileTTL)
 	if v := strings.TrimSpace(os.Getenv("AGENTCC_REDIS_REQUIRE_DURABLE")); v != "" {
 		switch strings.ToLower(v) {
@@ -3125,6 +3184,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateShippedShellRefusals(); err != nil {
+		return err
+	}
+	if err := c.validateUnapplied(); err != nil {
 		return err
 	}
 
@@ -3399,6 +3461,9 @@ func (c *Config) validateMCPKeys() error {
 	}
 	if m.RateLimit.Replicas < 1 {
 		return fmt.Errorf("mcp.ratelimit.replicas must be at least 1; got %d", m.RateLimit.Replicas)
+	}
+	if m.RateLimit.Local && m.RateLimit.Replicas > 1 && !c.redisConfigured() {
+		return fmt.Errorf("mcp.ratelimit.local (AGENTCC_MCP_LOCAL_LIMITS) is for the only gateway of an install, but mcp.ratelimit.replicas is %d; set redis.address to share limits between gateways", m.RateLimit.Replicas)
 	}
 	for _, p := range [][2]string{{"managed", m.ResponsesPassthrough.Managed}, {"byok", m.ResponsesPassthrough.BYOK}} {
 		if p[1] != "" && p[1] != "allow" && p[1] != "deny" {
@@ -3935,6 +4000,12 @@ func (c *ProviderConfig) EndpointURL(path string) string {
 // config — the registry builds probe URLs before any provider exists.
 func JoinEndpoint(baseURL, prefix, path string) string {
 	base := strings.TrimRight(baseURL, "/")
+	if onPerplexity(base) {
+		prefix = DefaultAPIPathPrefix
+		if path == "/v1/chat/completions" {
+			base, prefix = strings.TrimSuffix(base, DefaultAPIPathPrefix), ""
+		}
+	}
 	path = trimDefaultPrefix(path)
 	if prefix == "" {
 		return base + path
@@ -3943,6 +4014,26 @@ func JoinEndpoint(baseURL, prefix, path string) string {
 		return base + path
 	}
 	return base + prefix + path
+}
+
+// onPerplexity reports whether baseURL is the root of Perplexity's own host,
+// with or without /v1; under a path of its own there, the prefix counts. Chat
+// completions have no version segment at the root: POST /chat/completions, the
+// same as POST /v1/sonar (its pages on the OpenAI SDK and on the move from
+// Sonar, read on 25 December 2026). The host answers 404 at
+// /v1/chat/completions, and at /responses, /models and /embeddings without the
+// segment. No api_path_prefix is right for both, so none counts there.
+func onPerplexity(baseURL string) bool {
+	const host = "api.perplexity.ai"
+	if !strings.Contains(strings.ToLower(baseURL), host) {
+		return false
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil || strings.TrimSuffix(strings.ToLower(u.Hostname()), ".") != host {
+		return false
+	}
+	path := strings.TrimRight(u.Path, "/")
+	return path == "" || path == DefaultAPIPathPrefix
 }
 
 // trimDefaultPrefix removes the "/v1" the call sites hardcode, but only when it

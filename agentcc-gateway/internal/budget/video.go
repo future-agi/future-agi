@@ -90,7 +90,9 @@ func (t *Tracker) effectiveSpendFromSnapshot(lb *levelBudget, shared float64, sh
 	total = lb.counter.totalSpend
 	if sharedOK {
 		for m, v := range sharedModels {
-			if v > perModel[m] {
+			// An older gateway keeps some spend under a longer name. The larger
+			// amount counts: a sum would count spend seeded from the logs twice.
+			if m = NodeModel(m); v > perModel[m] {
 				perModel[m] = v
 			}
 		}
@@ -128,7 +130,7 @@ func (t *Tracker) VideoScopes(team, user, key, model string, tags map[string]str
 			if lb.limit > 0 {
 				s.Limit = lb.limit
 			}
-			if n := lb.perModel[model]; n > 0 {
+			if n := lb.perModel[NodeModel(model)]; n > 0 {
 				s.ModelLimit = n
 			}
 		}

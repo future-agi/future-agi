@@ -882,6 +882,23 @@ const conditionMetricName = (alertObj) =>
 const conditionValue = (value, label) =>
   value == null && label ? { value, valueLabel: label } : { value };
 
+// Where an alert's notifications go, from the details response's flags.
+export function alertNotificationAction(alertObj) {
+  const targets = [
+    alertObj?.slackConfigured && "Slack",
+    alertObj?.webhookConfigured && "the webhook",
+    alertObj?.pagerdutyConfigured && "PagerDuty",
+    alertObj?.dynatraceConfigured && "Dynatrace",
+    alertObj?.notificationEmails?.length > 0 && "these emails",
+  ].filter(Boolean);
+  if (!targets.length) return "No notification channel is set";
+  const list =
+    targets.length === 1
+      ? targets[0]
+      : `${targets.slice(0, -1).join(", ")} and ${targets.at(-1)}`;
+  return `Then send a notification to ${list}`;
+}
+
 export function transformAlertToConditions(alertObj) {
   if (!alertObj || typeof alertObj !== "object") return [];
 
@@ -899,6 +916,7 @@ export function transformAlertToConditions(alertObj) {
     "=";
 
   const conditions = [];
+  const action = alertNotificationAction(alertObj);
   const rule = {
     metric: metricName,
     operator,
@@ -918,7 +936,7 @@ export function transformAlertToConditions(alertObj) {
       id: 1,
       condition: { ...rule, ...critical },
       description: "A critical issue is created",
-      action: "Then send a notification to these emails",
+      action,
     });
   }
 
@@ -931,7 +949,7 @@ export function transformAlertToConditions(alertObj) {
       id: 2,
       condition: { ...rule, ...warning },
       description: "A warning issue is created",
-      action: "Then send a notification to these emails",
+      action,
     });
   }
 
@@ -1300,9 +1318,15 @@ export function getSimpleLineChartConfig(
   return { series, options, metadata };
 }
 
+const SPACE_DATE_TIME = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/;
+
 const toEpochMs = (value) => {
   if (value == null || value === "") return null;
-  const ms = new Date(value).getTime();
+  const normalized =
+    typeof value === "string"
+      ? value.trim().replace(SPACE_DATE_TIME, "$1T$2")
+      : value;
+  const ms = new Date(normalized).getTime();
   return Number.isFinite(ms) ? ms : null;
 };
 
@@ -1333,9 +1357,9 @@ const MINUTE_MS = 60 * 1000;
 // inside the selected range.
 //
 // Every value is the instant the server means, the clock the chart's points
-// are drawn on. A point without an offset is UTC. A preset range sends
-// offset-less local text, which the server reads as UTC, and a custom range
-// sends instants with a Z. Rounding the read time up to the whole minute
+// are drawn on. A point without an offset is UTC. A preset range is
+// offset-less local text and a custom range is an instant with a Z; both are
+// read as the instants the request sends. Rounding the read time up to the whole minute
 // keeps the axis end, and so the chart options, the same across polls that
 // bring no new data.
 export function getAlertChartXAxisRange(
@@ -1353,8 +1377,8 @@ export function getAlertChartXAxisRange(
   }
   if (lastPoint === null) return {};
 
-  const rangeStart = toUtcEpochMs(dateRange?.[0]);
-  const rangeEnd = toUtcEpochMs(dateRange?.[1]);
+  const rangeStart = toEpochMs(dateRange?.[0]);
+  const rangeEnd = toEpochMs(dateRange?.[1]);
   let end = lastPoint;
 
   const read = toEpochMs(readAt);

@@ -38,34 +38,9 @@ import (
 // read.
 const MaxArgumentsDepth = 64
 
-// ContentText is the text of a message's content as a check reads it: a
-// string itself, or the text of its text parts joined with a space. ok is
-// false when the content holds no text.
-func ContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
-			}
-		}
-		if len(texts) > 0 {
-			return strings.Join(texts, " "), true
-		}
-	}
-	return "", false
-}
+// ContentText is the text of a message's content as every check reads it
+// (models.ContentText).
+func ContentText(raw json.RawMessage) (string, bool) { return models.ContentText(raw) }
 
 // MessageText is the text a check on the request reads in m: its content's
 // text (ContentText), then the arguments of each tool call it makes
@@ -201,6 +176,36 @@ func RewriteArguments(ctx context.Context, arguments string, f func(ArgumentText
 	}
 	b.WriteString(arguments[last:p.end])
 	return b.String(), true
+}
+
+// RewriteCallArguments rewrites each text of the arguments of msg's calls with
+// f, a check's rewrite of a text. f reads a member as "key: value", as
+// ArgumentText.Text gives it, and again (again is true) its key and its value
+// alone when what it rewrites is not only in the value.
+func RewriteCallArguments(ctx context.Context, msg *models.Message, f func(text string, again bool) string) {
+	for _, call := range msg.FunctionCalls() {
+		call.Arguments, _ = RewriteArguments(ctx, call.Arguments, func(t ArgumentText) ArgumentText {
+			text := t.Text()
+			out := f(text, false)
+			if out == text {
+				return t
+			}
+			if !t.HasValue {
+				t.Key = out
+				return t
+			}
+			if value, ok := strings.CutPrefix(out, strings.TrimSuffix(text, t.Value)); ok {
+				t.Value = value
+				return t
+			}
+			t.Key, t.Value = f(t.Key, true), f(t.Value, true)
+			// A match that runs from the key into the value takes the value.
+			if left := t.Text(); f(left, true) != left {
+				t.Value = out
+			}
+			return t
+		})
+	}
 }
 
 // UnreadableArguments says why the checks cannot read the arguments of a

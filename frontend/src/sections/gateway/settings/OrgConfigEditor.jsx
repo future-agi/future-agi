@@ -68,6 +68,11 @@ import {
 } from "./sectionEnforcement";
 import SectionEnforcementNotes from "./ui/SectionEnforcementNotes";
 import { normalizeFallbackRouting } from "../fallbacks/normalizeFallbackRouting";
+import {
+  NOTHING_TYPED,
+  unfinishedEntry,
+  withTypedEntries,
+} from "./typedEntries";
 
 // The sections the editor edits, each with the camelCase name an older payload
 // may carry. Providers are not among them: they are managed on the Providers
@@ -203,6 +208,7 @@ const ScopedOrgConfigEditor = ({
   onSaved,
   savedReceipt = null,
   gatewayId,
+  onFindGateway,
   managedOffered,
   currentOrganizationId,
   gatewayCacheEnabled,
@@ -216,6 +222,7 @@ const ScopedOrgConfigEditor = ({
   const admissionBusy = draftOpen || admissionSaving;
   const draftNoticeId = useId();
   const alertErrorId = useId();
+  const unfinishedId = useId();
   const [applyBusy, setApplyBusy] = useState(false);
   const [receipt, setReceipt] = useState(savedReceipt);
   const queryClient = useQueryClient();
@@ -250,6 +257,7 @@ const ScopedOrgConfigEditor = ({
   const latestAlertEntry = useRef(alertEntry);
   latestAlertEntry.current = alertEntry;
   const [cacheThresholdEntry, setCacheThresholdEntry] = useState(null);
+  const [typed, setTyped] = useState(NOTHING_TYPED);
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
   // The gateway's own report of what it enforces and how it runs guardrails.
@@ -287,6 +295,7 @@ const ScopedOrgConfigEditor = ({
       setDraft(sections);
       setAlertEntry(null);
       setCacheThresholdEntry(null);
+      setTyped(NOTHING_TYPED);
       setSavedVersion(
         useRetained
           ? retained.version
@@ -426,8 +435,14 @@ const ScopedOrgConfigEditor = ({
     });
   };
 
+  // An entry typed into a list and not added is saved with the rest.
+  const entered = withTypedEntries(draft, typed);
+  const unfinished = unfinishedEntry(
+    { ...draft, budgets: budgetsForSave },
+    typed,
+  );
   const toSave = {
-    ...draft,
+    ...entered,
     // A pending budgets on/off edit is ignored while admission caps are active.
     budgets: budgetsForSave,
     guardrails: guardrailsForSave(draft.guardrails, saved.guardrails),
@@ -460,13 +475,16 @@ const ScopedOrgConfigEditor = ({
       budgetAlert.blocksSave ||
       cacheThresholdInvalid ||
       guardrailCredentialsInvalid ||
+      unfinished ||
       admissionBusy ||
       applyBusy ||
       saveConfig.isPending
     )
       return;
     setSaveUnconfirmed(false);
-    const submittedDraft = draft;
+    setDraft(entered);
+    setTyped(NOTHING_TYPED);
+    const submittedDraft = entered;
     // One version goes with the patch. Of several bases the lowest is sent. It
     // is the oldest one, unless a rollback made a lower version active since.
     const bases = Object.keys(patch)
@@ -767,6 +785,9 @@ const ScopedOrgConfigEditor = ({
               routing={draft.routing}
               onChange={(routing) => setDraft((d) => ({ ...d, routing }))}
               managedOffered={managedOffered}
+              gatewayConfig={gatewayConfigQuery?.data}
+              typed={typed}
+              onTypedChange={setTyped}
             />
           )}
           {shownTab === "cache" && (
@@ -817,6 +838,8 @@ const ScopedOrgConfigEditor = ({
                   onCostTrackingChange={(cost_tracking) =>
                     setDraft((d) => ({ ...d, cost_tracking }))
                   }
+                  typed={typed}
+                  onTypedChange={setTyped}
                 />
               </Box>
               {/* The admission panel follows the budgets switch so the tab
@@ -855,13 +878,19 @@ const ScopedOrgConfigEditor = ({
                 setDraft((d) => ({ ...d, tool_policy }))
               }
               ipAclOff={ipAclOff || null}
+              gatewayConfigQuery={gatewayConfigQuery}
+              onFindGateway={onFindGateway}
               logStorageRef={logStorageRef}
+              typed={typed}
+              onTypedChange={setTyped}
             />
           )}
           {shownTab === "alerting" && (
             <AlertingConfigTab
               alerting={draft.alerting}
               onChange={(alerting) => setDraft((d) => ({ ...d, alerting }))}
+              typed={typed}
+              onTypedChange={setTyped}
             />
           )}
           {shownTab === "model_database" && (
@@ -871,6 +900,8 @@ const ScopedOrgConfigEditor = ({
                 setDraft((d) => ({ ...d, model_database }))
               }
               managedOffered={managedOffered}
+              typed={typed}
+              onTypedChange={setTyped}
             />
           )}
           {shownTab === "model_map" && (
@@ -878,6 +909,8 @@ const ScopedOrgConfigEditor = ({
               gatewayId={gatewayId}
               modelMap={draft.model_map}
               onChange={(model_map) => setDraft((d) => ({ ...d, model_map }))}
+              typed={typed}
+              onTypedChange={setTyped}
             />
           )}
         </Box>
@@ -931,6 +964,16 @@ const ScopedOrgConfigEditor = ({
             Fix the similarity threshold in Cache.
           </Typography>
         )}
+        {canEdit && unfinished && (
+          <Typography
+            id={unfinishedId}
+            variant="caption"
+            color="error.main"
+            sx={{ minWidth: 0, mr: "auto" }}
+          >
+            {unfinished}
+          </Typography>
+        )}
         <Button
           variant={canEdit ? "text" : "outlined"}
           color={canEdit ? "inherit" : "primary"}
@@ -950,12 +993,20 @@ const ScopedOrgConfigEditor = ({
             variant="contained"
             color="primary"
             onClick={handleSave}
-            aria-describedby={budgetAlert.blocksSave ? alertErrorId : undefined}
+            aria-describedby={
+              [
+                budgetAlert.blocksSave && alertErrorId,
+                unfinished && unfinishedId,
+              ]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
             sx={{ flexShrink: 0 }}
             disabled={
               budgetAlert.blocksSave ||
               cacheThresholdInvalid ||
               guardrailCredentialsInvalid ||
+              Boolean(unfinished) ||
               isSaving ||
               admissionBusy ||
               applyBusy ||
@@ -974,7 +1025,12 @@ const ScopedOrgConfigEditor = ({
 // Remount the draft, receipt and in-flight callbacks together on a scope
 // change, while retaining them across explicit close/reopen in the same scope.
 export default function OrgConfigEditor(props) {
-  const { gatewayId, managedOffered } = useGatewayContext();
+  const {
+    gatewayId,
+    isLoading: gatewaysLoading,
+    managedOffered,
+    refreshGateways,
+  } = useGatewayContext();
   const { currentOrganizationId } = useOrganization();
   const receipt = props.savedReceipt;
   const savedReceipt =
@@ -988,6 +1044,7 @@ export default function OrgConfigEditor(props) {
       {...props}
       savedReceipt={savedReceipt}
       gatewayId={gatewayId}
+      onFindGateway={gatewayId || gatewaysLoading ? undefined : refreshGateways}
       managedOffered={managedOffered}
       currentOrganizationId={currentOrganizationId}
     />

@@ -223,7 +223,7 @@ func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
 	case "anthropic":
 		return anthropic.New(name, cfg)
 	case "gemini", "google":
-		return gemini.New(name, cfg)
+		return newGemini(name, cfg)
 	case "bedrock":
 		return bedrock.New(name, cfg)
 	case "cohere":
@@ -247,6 +247,25 @@ func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
 	default:
 		return nil, fmt.Errorf("unsupported api_format %q (supported: openai, anthropic, gemini, bedrock, cohere, azure, systemone, deepgram, cartesia, twelvelabs)", cfg.APIFormat)
 	}
+}
+
+// newGemini is the adapter for Google's APIs. A Vertex AI provider also gets the
+// adapters for the other models that Vertex AI serves. Without them, for a header
+// they cannot send, it still serves Gemini.
+func newGemini(name string, cfg config.ProviderConfig) (Provider, error) {
+	p, err := gemini.New(name, cfg)
+	if err != nil {
+		return nil, err
+	}
+	err = p.ServePartners(cfg,
+		func(id string, cfg config.ProviderConfig) (gemini.PartnerAdapter, error) {
+			return anthropic.New(id, cfg)
+		},
+		func(id string, cfg config.ProviderConfig) (gemini.PartnerAdapter, error) { return openai.New(id, cfg) })
+	if err != nil {
+		slog.Warn("this Vertex AI provider serves Gemini models only", "provider", name, "error", err)
+	}
+	return p, nil
 }
 
 // APIFormatSystemOne is the api_format of a structured-decision provider.
@@ -280,6 +299,23 @@ func (r *Registry) GetProvider(id string) (Provider, bool) {
 	defer r.mu.RUnlock()
 	p, ok := r.providers[id]
 	return p, ok
+}
+
+// ServedByPrefix reports whether a "<provider>/<model>" id goes to the
+// gateway's provider that its first segment names. One that is routed or mapped
+// under its whole name goes where that says (resolveWithRouting).
+func (r *Registry) ServedByPrefix(model string) bool {
+	id, _, ok := strings.Cut(model, "/")
+	if !ok {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if _, ok := r.providers[id]; !ok || (r.router != nil && r.router.TargetCount(model) > 0) {
+		return false
+	}
+	mapped, ok := r.modelMap[model]
+	return !ok || mapped == id
 }
 
 // ProviderIDs returns all registered provider IDs.
@@ -546,8 +582,12 @@ func (r *Registry) resolveWithRouting(model, preferredProvider string, knownOnly
 // the id it sends, so what the request carries is what reaches the host:
 // eligibility and catalogue lookups judge that id, and a native pass-through
 // body, which no adapter cuts, names it. An adapter that sends its model as
-// it is (the OpenAI adapter) and a managed provider, whose model id is cut by
-// ResolveManaged, keep the id as named. An id that still holds a "/" after the
+// it is (the OpenAI adapter) is routed with the id behind the prefix when the
+// provider lists that one and not the whole name: some hosts have the
+// provider's name in ids of their own ("groq/compound-mini"), and Perplexity
+// has them for one of its APIs only, so it gets every id whole. A managed
+// provider, whose model id is cut by ResolveManaged, keeps the id as named. An
+// id that still holds a "/" after the
 // cut (a Bedrock inference-profile ARN) also keeps it: the adapter cuts its
 // first segment on every call, so the id must reach it with that segment
 // still on, and the host gets it cut exactly once (orgModelFor in the server
@@ -558,6 +598,13 @@ func (r *Registry) prefixUpstreamModel(providerID string, p Provider, model stri
 	}
 	namer, ok := p.(UpstreamModelNamer)
 	if !ok {
+		if o, ok := p.(*openai.Provider); ok && o.KeepsModelPrefix() {
+			return ""
+		}
+		listed := strings.TrimPrefix(model, providerID+"/")
+		if slices.Contains(r.modelProviders[listed], providerID) && !slices.Contains(r.modelProviders[model], providerID) {
+			return listed
+		}
 		return ""
 	}
 	bare := namer.UpstreamModelName(model)

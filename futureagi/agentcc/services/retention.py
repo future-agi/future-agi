@@ -2,7 +2,8 @@
 
 Combines each organization's saved Data Retention policy (`gateway_logs`) with
 its gateway privacy TTL (`AgentccOrgConfig.privacy.retention.request_log_days`),
-applying the stricter window whenever both are configured.
+applying the stricter window whenever both are configured. The saved policy counts
+only on installs that enforce it; the privacy TTL counts everywhere.
 """
 
 from __future__ import annotations
@@ -52,59 +53,26 @@ def extract_privacy_request_log_days(privacy: Any) -> int | None:
     )
 
 
-def _policy_row_effective_days(row: Any, *, now: datetime) -> int | None:
-    pending_days = getattr(row, "pending_days", None)
-    pending_effective_at = getattr(row, "pending_effective_at", None)
-    if (
-        pending_days is not None
-        and pending_effective_at is not None
-        and pending_effective_at <= now
-    ):
-        return _positive_int(pending_days)
-    return _positive_int(getattr(row, "retention_days", None))
+def resolve_org_gateway_log_policy_days(org_id: str) -> int | None:
+    """Return the ``gateway_logs`` window this install enforces for the organization, in days.
 
-
-def resolve_org_gateway_log_policy_days(
-    org_id: str,
-    *,
-    now: datetime | None = None,
-    policy_row: Any = None,
-) -> int | None:
-    """Return the organization's saved ``gateway_logs`` retention policy window in days."""
-    current_time = now or timezone.now()
+    ``None`` when there is none, when saved windows are not enforced here, and when
+    the lookup fails. The stored row must not be read instead: on a self-hosted
+    install it can hold days nobody chose, and logs it deletes are gone for good.
+    """
     try:
         from ee.usage.services.retention_policy import get_effective_retention_days
-
-        effective = _positive_int(
-            get_effective_retention_days(str(org_id), "gateway_logs")
-        )
-        if effective is not None:
-            return effective
-    except Exception:  # noqa: BLE001 - optional ee.usage policy lookup
-        logger.debug(
-            "gateway_log_effective_retention_lookup_skipped", org_id=str(org_id)
-        )
-
-    if policy_row is not None:
-        return _policy_row_effective_days(policy_row, now=current_time)
-
-    try:
-        from ee.usage.models.retention_policy import OrganizationRetentionPolicy
     except ImportError:
         return None
-
-    row = (
-        OrganizationRetentionPolicy.objects.filter(
-            organization_id=org_id,
-            data_type="gateway_logs",
-            deleted=False,
+    try:
+        return _positive_int(get_effective_retention_days(str(org_id), "gateway_logs"))
+    except Exception:  # noqa: BLE001 - without the window nothing is deleted by it
+        logger.warning(
+            "gateway_log_effective_retention_lookup_failed",
+            org_id=str(org_id),
+            exc_info=True,
         )
-        .only("retention_days", "pending_days", "pending_effective_at")
-        .first()
-    )
-    if row is None:
         return None
-    return _policy_row_effective_days(row, now=current_time)
 
 
 def _entitlement_gateway_log_days(org_id: str) -> int | None:
@@ -130,8 +98,6 @@ def resolve_org_gateway_log_retention_days(
     org_id: str,
     *,
     privacy: Any = None,
-    now: datetime | None = None,
-    policy_row: Any = None,
     entitlement_days: int | None | object = _UNSET_ENTITLEMENT,
 ) -> int | None:
     """Return the effective gateway request-log retention window in days.
@@ -141,9 +107,7 @@ def resolve_org_gateway_log_retention_days(
     ``AgentccOrgConfig.privacy.retention.request_log_days`` wins.
     """
     privacy_days = extract_privacy_request_log_days(privacy)
-    org_policy_days = resolve_org_gateway_log_policy_days(
-        str(org_id), now=now, policy_row=policy_row
-    )
+    org_policy_days = resolve_org_gateway_log_policy_days(str(org_id))
     ent_days = (
         _entitlement_gateway_log_days(str(org_id))
         if entitlement_days is _UNSET_ENTITLEMENT
@@ -153,6 +117,48 @@ def resolve_org_gateway_log_retention_days(
         d for d in (org_policy_days, ent_days, privacy_days) if d is not None and d > 0
     ]
     return min(candidates) if candidates else None
+
+
+def request_log_expired(org: Any, started_at: datetime | None) -> bool:
+    """Whether the purge deletes, or has deleted, a log of ``org`` this old."""
+    from agentcc.models import AgentccOrgConfig
+
+    if started_at is None:
+        return False
+    config = (
+        AgentccOrgConfig.no_workspace_objects.filter(
+            organization=org, is_active=True, deleted=False
+        )
+        .only("privacy")
+        .first()
+    )
+    days = resolve_org_gateway_log_retention_days(
+        str(org.pk), privacy=config.privacy if config else None
+    )
+    return days is not None and started_at < timezone.now() - timedelta(days=days)
+
+
+def add_to_spend_ledger(request_log: Any) -> None:
+    """Add the spend of a request whose log is deleted to ``AgentccSpendLedger``."""
+    with transaction.atomic():
+        _rollup_locked_request_log_rows(
+            [tuple(getattr(request_log, field) for field in _LEDGER_SOURCE_FIELDS)]
+        )
+
+
+# The request log fields that _rollup_locked_request_log_rows reads, in order.
+_LEDGER_SOURCE_FIELDS = (
+    "pk",
+    "organization_id",
+    "started_at",
+    "deleted",
+    "cache_hit",
+    "api_key_id",
+    "metadata",
+    "user_id",
+    "model",
+    "cost",
+)
 
 
 def _rollup_locked_request_log_rows(locked_rows: list[tuple[Any, ...]]) -> None:
@@ -268,18 +274,7 @@ def _rollup_and_delete_request_log_batch(batch_ids: list[Any], *, manager: Any) 
             AgentccRequestLog._base_manager.select_for_update(skip_locked=True)
             .filter(pk__in=batch_ids)
             .order_by()
-            .values_list(
-                "pk",
-                "organization_id",
-                "started_at",
-                "deleted",
-                "cache_hit",
-                "api_key_id",
-                "metadata",
-                "user_id",
-                "model",
-                "cost",
-            )
+            .values_list(*_LEDGER_SOURCE_FIELDS)
         )
         if not locked_rows:
             return 0
@@ -352,7 +347,7 @@ def purge_expired_request_logs(
     ):
         privacy_by_org[str(cfg.organization_id)] = cfg.privacy
 
-    policy_by_org: dict[str, Any] = {}
+    policy_org_ids: set[str] = set()
     entitlement_by_org: dict[str, int] = {}
     try:
         from ee.usage.models.retention_policy import OrganizationRetentionPolicy
@@ -360,28 +355,23 @@ def purge_expired_request_logs(
             plan_entitlement_retention_days_by_org,
         )
 
-        for row in OrganizationRetentionPolicy.objects.filter(
-            data_type="gateway_logs",
-            deleted=False,
-        ).only(
-            "organization_id",
-            "retention_days",
-            "pending_days",
-            "pending_effective_at",
-        ):
-            policy_by_org[str(row.organization_id)] = row
+        policy_org_ids = {
+            str(org_id)
+            for org_id in OrganizationRetentionPolicy.objects.filter(
+                data_type="gateway_logs",
+                deleted=False,
+            ).values_list("organization_id", flat=True)
+        }
         entitlement_by_org = plan_entitlement_retention_days_by_org("gateway_logs")
     except ImportError:
         pass
 
-    org_ids = sorted(set(privacy_by_org) | set(policy_by_org) | set(entitlement_by_org))
+    org_ids = sorted(set(privacy_by_org) | policy_org_ids | set(entitlement_by_org))
     results: dict[str, dict[str, int]] = {}
     for org_id in org_ids:
         effective_days = resolve_org_gateway_log_retention_days(
             org_id,
             privacy=privacy_by_org.get(org_id),
-            now=current_time,
-            policy_row=policy_by_org.get(org_id),
             entitlement_days=entitlement_by_org.get(org_id),
         )
         if effective_days is None:

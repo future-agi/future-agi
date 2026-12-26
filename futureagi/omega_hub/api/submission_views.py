@@ -144,7 +144,8 @@ class SubmissionWithdrawView(HubView):
 
     def post(self, request, submission_id):
         found = visible_submission(request, submission_id)
-        return Response(for_submitter(intake.withdraw(request.user, found)))
+        seen = body(request).get("seenStatus")
+        return Response(for_submitter(intake.withdraw(request.user, found, seen)))
 
 
 @workspace_read_only

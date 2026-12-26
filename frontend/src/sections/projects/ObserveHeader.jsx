@@ -31,7 +31,11 @@ import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { useDebounce } from "src/hooks/use-debounce";
 
 import { useProjectList, DOC_LINKS } from "./LLMTracing/common";
-import { resetTraceGridStore, resetSpanGridStore } from "./LLMTracing/states";
+import {
+  resetTraceGridStore,
+  resetSpanGridStore,
+  useLLMTracingStore,
+} from "./LLMTracing/states";
 import TagEditor from "src/sections/project/TagEditor";
 import ConfigureProject from "../project-detail/ConfigureProject";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
@@ -76,7 +80,8 @@ const ObserveHeader = ({
   refreshData,
   resetFilters,
 }) => {
-  const { headerConfig, getViewConfig } = useObserveHeader() || {};
+  const { headerConfig, getViewConfig, setActiveViewConfig } =
+    useObserveHeader() || {};
   const [openConfigDialog, setOpenConfigDialog] = useState(false);
   const queryClient = useQueryClient();
   const [openShareUrl, setOpenShareUrl] = useState(false);
@@ -347,6 +352,7 @@ const ObserveHeader = ({
     // doesn't touch AG Grid's internal server-side selection model.
     resetTraceGridStore();
     resetSpanGridStore();
+    useLLMTracingStore.getState().resetStates();
     window.dispatchEvent(new CustomEvent("observe-reset-selection"));
 
     // Get current tab from the URL to preserve it when switching projects
@@ -372,18 +378,17 @@ const ObserveHeader = ({
       targetPath = `/dashboard/observe/${project.value}/${currentTab}`;
     }
 
-    // Reset filters if resetFilters callback is provided (e.g., for LLM Tracing tab)
+    // Reset filters before navigating if resetFilters callback is provided
+    // (e.g., for LLM Tracing tab), then clear any active saved view after
+    // navigating so the new project starts on its default tab without
+    // inheriting the previous project's view filters, columns, or view id.
     if (resetFilters) {
       flushSync(() => resetFilters());
-      navigate(targetPath);
-      setProjectDropdownOpen(false);
-      setSearchText("");
-    } else {
-      // No filters to reset, navigate immediately
-      navigate(targetPath);
-      setProjectDropdownOpen(false);
-      setSearchText("");
     }
+    navigate(targetPath);
+    setActiveViewConfig?.(null);
+    setProjectDropdownOpen(false);
+    setSearchText("");
   };
 
   const handleDropdownClose = () => {
@@ -402,18 +407,26 @@ const ObserveHeader = ({
   const handleBoundedCsvExport = useCallback(async () => {
     if (!observeId || isExportingCsv) return;
     const isSessionsExport = text === "Sessions";
-    const endpoint = isSessionsExport
-      ? endpoints.project.projectSessionListExport
-      : endpoints.project.getTraceForObserveExport;
-    if (!endpoint) return;
-
     const searchParams = new URLSearchParams(
       location.search || window.location.search,
     );
-    const activeTab = selectedTab ?? headerConfig?.selectedTab ?? "trace";
+    const activeTab =
+      selectedTab ??
+      headerConfig?.selectedTab ??
+      searchParams.get("selectedTab") ??
+      "trace";
+    const isSpansExport =
+      !isSessionsExport && (activeTab === "spans" || activeTab === "span");
+    const endpoint = isSessionsExport
+      ? endpoints.project.projectSessionListExport
+      : isSpansExport
+        ? endpoints.project.getSpansForObserveExport
+        : endpoints.project.getTraceForObserveExport;
+    if (!endpoint) return;
+
     const localFilters = isSessionsExport
       ? filterSession ?? headerConfig?.filterSession
-      : activeTab === "span"
+      : isSpansExport
         ? filterSpan ?? headerConfig?.filterSpan
         : filterTrace ?? headerConfig?.filterTrace;
 
@@ -437,7 +450,7 @@ const ObserveHeader = ({
     if (combinedFilters.length === 0) {
       const urlKeys = isSessionsExport
         ? ["sessionFilter", "filters"]
-        : activeTab === "span"
+        : isSpansExport
           ? ["primarySpanFilter", "primaryTraceFilter", "filters"]
           : ["primaryTraceFilter", "filters"];
       for (const key of urlKeys) {
@@ -470,7 +483,11 @@ const ObserveHeader = ({
           .trim()
           .replace(/[^a-zA-Z0-9._-]+/g, "_")
           .replace(/^_+|_+$/g, "") || "project";
-      const fileSlug = isSessionsExport ? "sessions" : "traces";
+      const fileSlug = isSessionsExport
+        ? "sessions"
+        : isSpansExport
+          ? "spans"
+          : "traces";
       const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");

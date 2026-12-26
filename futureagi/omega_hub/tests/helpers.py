@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 
 from django.core.cache import cache
+from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -32,6 +33,11 @@ class Person:
     @property
     def email(self):
         return self.user.email
+
+
+def saved():
+    """What waits for the save runs at the end of this block, as it does after a real request."""
+    return TestCase.captureOnCommitCallbacks(execute=True)
 
 
 def make_person(

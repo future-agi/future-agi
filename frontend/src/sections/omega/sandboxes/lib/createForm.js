@@ -9,11 +9,18 @@
  *   the reason), defaulting to caps.defaultSize, never to the ceiling; custom
  *   limits only when caps.customLimits, within caps.limits.min..max;
  * - network off unless the user turns it on and caps.networkModes allows it;
+ *   with it on, all public addresses or only listed ones (./networkPolicy.js);
  * - idle timeouts within caps.idleTtlSeconds.min..max.
  *
  * Caps from an EE without sizes or templates (no `sizes`/`templates` fields)
  * fall back to the image list and free-form limits, as before.
  */
+import {
+  firstNetworkMode,
+  networkErrors,
+  networkPolicyBody,
+  reachesAnything,
+} from "./networkPolicy";
 import { TEMPLATE_CANT_RUN, templateReason } from "./offerCopy";
 import { isSandboxRouteEnabled } from "./routeCapabilities";
 
@@ -87,7 +94,7 @@ export function ttlOptions(caps) {
 }
 
 export function canUseNetwork(caps) {
-  return caps.networkModes.includes("full");
+  return caps.networkModes.includes("full") && reachesAnything(caps);
 }
 
 /** Whether the server reports support for create-time sandbox metadata/labels. */
@@ -228,7 +235,7 @@ export function initialForm(caps, selectedImage = null) {
     pidsLimit: String(limits.pidsLimit),
     network:
       caps.defaultNetwork === "full" && canUseNetwork(caps) ? "full" : "none",
-    networkPolicyMode: "full",
+    networkPolicyMode: firstNetworkMode(caps),
     networkAllowlistCidrs: "",
     persistentVolume: false,
     volumeMountPath: "/workspace/data",
@@ -425,7 +432,7 @@ export function validateForm(form, caps) {
       errors.size = `${template.name} needs at least ${min ? min.label : template.minSize}`;
     }
   }
-  return errors;
+  return { ...errors, ...networkErrors(form, caps) };
 }
 
 /**
@@ -464,6 +471,7 @@ export function buildCreatePayload(form, caps = undefined) {
     ...source,
     ...shape,
     network: form.network,
+    ...networkPolicyBody(form, caps),
     idleTtlSeconds: form.idleTtlSeconds,
     ...(form.persistentVolume && isSandboxRouteEnabled(caps, "volumes")
       ? {

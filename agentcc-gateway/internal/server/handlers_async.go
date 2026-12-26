@@ -1,9 +1,11 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -77,6 +79,21 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	if middleware.IsLicenseAuthorized(r.Context()) {
 		models.WriteError(w, models.ErrBadRequest("async_not_supported",
 			"Async inference (x-agentcc-async) is not available to a managed service token, which cannot read job results; send the request without x-agentcc-async."))
+		return true
+	}
+
+	// The job runs outside the run-budget hook, so a cost limit would be dropped.
+	run := cmp.Or(rc.Agent.BudgetScope, rc.Agent.RunID)
+	if rc.Agent.MaxCostUSD != nil || rc.Agent.BudgetRemainingUSD != nil || (rc.Agent.BudgetUSD != nil && run == "") {
+		refusal := capGateCallRefusal()
+		refusal.Message = capGateAsyncMessage
+		models.WriteError(w, refusal)
+		return true
+	}
+	if rc.Agent.BudgetUSD != nil || rc.Billing.RunBudgetRemainingUSD != nil { // from this call or an earlier one
+		refusal := capGateRunRefusal()
+		refusal.Message = fmt.Sprintf(capGateAsyncRunMessage, run)
+		models.WriteError(w, refusal)
 		return true
 	}
 
@@ -357,27 +374,33 @@ func (h *Handlers) DeleteAsyncJob(w http.ResponseWriter, r *http.Request) {
 // asyncWorkerConfig reads the async: section of cfg. A job's org chooses
 // the provider instance it runs on, and the caller its timeout header, so
 // only the operator's config may bound how long a job holds a worker that
-// every org shares. An unset max_job_timeout is the longest timeout cfg gives
-// a request or a provider: server.default_request_timeout, any
-// routing.model_timeouts entry, any providers.*.default_timeout. A job that
-// ran on the gateway's providers before jobs ran on their org's (when the
-// provider's timeout bounded it) is not cut shorter than it was.
+// every org shares.
 func asyncWorkerConfig(cfg *config.Config) async.WorkerConfig {
-	maxJobTimeout := cfg.Async.MaxJobTimeout
-	if maxJobTimeout <= 0 {
-		maxJobTimeout = cfg.Server.DefaultRequestTimeout
-		for _, d := range cfg.Routing.ModelTimeouts {
-			maxJobTimeout = max(maxJobTimeout, d)
-		}
-		for _, p := range cfg.Providers {
-			maxJobTimeout = max(maxJobTimeout, p.DefaultTimeout)
-		}
-	}
 	return async.WorkerConfig{
 		MaxWorkers:       cfg.Async.MaxWorkers,
 		MaxWorkersPerOrg: cfg.Async.MaxWorkersPerOrg,
-		MaxJobTimeout:    maxJobTimeout,
+		MaxJobTimeout:    MaxAsyncJobTimeout(cfg),
 	}
+}
+
+// MaxAsyncJobTimeout is how long an async job may run. An unset max_job_timeout
+// is the longest timeout cfg gives a request or a provider:
+// server.default_request_timeout, any routing.model_timeouts entry, any
+// providers.*.default_timeout. A job that ran on the gateway's providers before
+// jobs ran on their org's (when the provider's timeout bounded it) is not cut
+// shorter than it was.
+func MaxAsyncJobTimeout(cfg *config.Config) time.Duration {
+	if cfg.Async.MaxJobTimeout > 0 {
+		return cfg.Async.MaxJobTimeout
+	}
+	longest := cfg.Server.DefaultRequestTimeout
+	for _, d := range cfg.Routing.ModelTimeouts {
+		longest = max(longest, d)
+	}
+	for _, p := range cfg.Providers {
+		longest = max(longest, p.DefaultTimeout)
+	}
+	return longest
 }
 
 // asyncCallerInfo identifies who submits or reads an async job.

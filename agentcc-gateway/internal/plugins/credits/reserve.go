@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math/rand/v2"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
@@ -18,10 +19,42 @@ import (
 // unsupported pricing, without a hold or upstream dispatch.
 const metaBillingAlert = "billing_alert"
 
+// A call that ended is settled a few milliseconds after its caller knows: after a
+// cancel, or the error event of a stream. The caller's next call must not be refused
+// for it, so a call waits this long for the place of another uncovered one.
+const placeWait = 500 * time.Millisecond
+
+var placeSteps = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond, 25 * time.Millisecond,
+	60 * time.Millisecond, 150 * time.Millisecond, 250 * time.Millisecond}
+
+// tryAgain calls try until it returns false, with a pause of about each of steps
+// between two calls. None starts after end, or when ctx has ended.
+func tryAgain(ctx context.Context, end time.Time, steps []time.Duration, try func() bool) {
+	for _, step := range steps {
+		if !try() {
+			return
+		}
+		pause := step - rand.N(step/5) // calls that wait together do not come back together
+		if time.Until(end) < pause {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(pause):
+		}
+	}
+	try()
+}
+
 // reserve holds a managed request at its worst-case cost (RESERVE mode new,
 // keyed by the request id) and registers the finalizer that voids the hold
 // if nothing settles it. It returns the refusal to send instead, or nil.
-func (p *Plugin) reserve(rc *models.RequestContext) *models.APIError {
+//
+// A call beside another uncovered one tries again for placeWait. It holds no credit
+// meanwhile; what other plugins hold for it stays. Each try chooses the output limit
+// again, so a call that then runs is the same as without the other one.
+func (p *Plugin) reserve(ctx context.Context, rc *models.RequestContext) *models.APIError {
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil
 	}
@@ -32,7 +65,12 @@ func (p *Plugin) reserve(rc *models.RequestContext) *models.APIError {
 	if !est.Priced {
 		return models.ErrForbidden("model pricing is not available for Future AGI credits")
 	}
-	refused, err := p.holdOutput(rc, rc.Provider, modelOf(rc), est, billing.ReserveNew)
+	var refused *models.APIError
+	var err error
+	tryAgain(ctx, time.Now().Add(placeWait), placeSteps, func() bool {
+		refused, err = p.holdOutput(rc, rc.Provider, modelOf(rc), est, billing.ReserveNew)
+		return err == nil && rc.Billing.BesideUncovered
+	})
 	if err != nil {
 		return ErrBillingUnavailable()
 	}
@@ -88,11 +126,23 @@ func (p *Plugin) Void(rc *models.RequestContext, reason string) {
 // account returns the 503 account_state_missing and asks the drain to
 // re-push the account. err is the store's failure: managed billing fails
 // closed on it.
-func (p *Plugin) hold(rc *models.RequestContext, model string, est admission.Estimate, mode billing.ReserveMode) (refused *models.APIError, err error) {
+//
+// most is the most that the call can cost. The refusal of an uncovered hold beside
+// another one names it: with that much free, the call need not wait.
+//
+// An ended attempt needs no more than its estimate, unless it reported usage
+// (keepBilledHold). So an attempt's hold first uses what the earlier ones hold
+// above theirs (HoldExcessMicros). An owned hold does not: its ledger settles each
+// attempt at its own hold.
+func (p *Plugin) hold(rc *models.RequestContext, model string, est admission.Estimate, most int64, mode billing.ReserveMode) (refused *models.APIError, err error) {
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil, nil
 	}
+	rc.Billing.BesideUncovered = false
 	org, micros := orgIDOf(rc), est.Micros
+	if !rc.Billing.Reserved {
+		rc.Billing.HoldExcessMicros, rc.Billing.AttemptExcessMicros = 0, 0
+	}
 	// A changed price-card/source cannot bypass a previously quarantined listing.
 	// This check is also used for ordinary token-priced reservations. Inclusive
 	// reservations additionally confirm their provisional hold at the global fence.
@@ -132,6 +182,7 @@ func (p *Plugin) hold(rc *models.RequestContext, model string, est admission.Est
 			rc.Billing.OwnedAttemptID = attemptID
 		}
 	} else {
+		micros = max(micros-rc.Billing.HoldExcessMicros, 0)
 		res, err = p.orgLedger.Reserve(context.Background(), org, rc.RequestID, micros, p.settings.holdTTL(), mode)
 	}
 	if err != nil {
@@ -143,24 +194,29 @@ func (p *Plugin) hold(rc *models.RequestContext, model string, est admission.Est
 	}
 	switch res.Status {
 	case billing.ReserveOK:
-		p.held(rc, org, est, res.Account)
+		p.held(rc, org, est, micros, res.Account)
 		return nil, nil
 	case billing.ReserveNoAccount:
 		if err := p.orgLedger.MarkNeedsPush(context.Background(), org); err != nil {
 			slog.Error("managed credits: could not ask for the account's re-push", "org_id", org, "error", err)
 		}
 		return errAccountMissing(p.settings.retryAfterSec()), nil
+	case billing.ReserveOneAtATime:
+		rc.Billing.BesideUncovered = true
+		return refusal(billing.ReserveInFlight, most, res.Account, p.settings.GrantOnlyCredits), nil
 	default:
-		return refusal(res.Status, micros, res.Account, p.settings.GrantOnlyCredits), nil
+		return refusal(res.Status, est.Micros, res.Account, p.settings.GrantOnlyCredits), nil
 	}
 }
 
-// held records a hold on rc. The request's first hold registers the
-// finalizer that voids it on any exit path nothing settled it on.
-func (p *Plugin) held(rc *models.RequestContext, org string, est admission.Estimate, acct billing.Account) {
+// held records est's hold on rc, for which the ledger added micros. The
+// request's first hold registers the finalizer that voids it on any exit path
+// nothing settled it on.
+func (p *Plugin) held(rc *models.RequestContext, org string, est admission.Estimate, micros int64, acct billing.Account) {
 	first := !rc.Billing.Reserved
 	rc.Billing.Reserved, rc.Billing.HoldUnconfirmed = true, false
-	rc.Billing.HoldMicros += est.Micros
+	rc.Billing.HoldMicros += micros
+	rc.Billing.HoldExcessMicros += micros - est.Micros
 	rc.Billing.AttemptHoldMicros, rc.Billing.UnansweredMicros = est.Micros, est.UnansweredMicros
 	available := acct.AvailableMicros()
 	rc.Billing.CreditsRemainingMicros = &available

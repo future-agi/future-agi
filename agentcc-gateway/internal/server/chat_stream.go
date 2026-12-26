@@ -194,7 +194,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if callerStoppedStream(ctx, clientWriteFailed) {
 			rc.SetMetadata("stream_outcome", "cancelled")
 		}
-		metered := h.meteredStreamUsage(ctx, rc, streamAttemptID, effectiveUsage, &streamed, upstreamEnded, clientWriteFailed)
+		metered := h.meteredStreamUsage(ctx, rc, streamAttemptID, effectiveUsage, &streamed, upstreamEnded || streamFailure.StreamEnded(), clientWriteFailed)
 		rc.Response = &models.ChatCompletionResponse{
 			ID:               streamID,
 			Object:           "chat.completion",
@@ -204,8 +204,15 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			UpstreamProvider: streamed.provider,
 		}
 		// The checker has read a text answer: the rules do not read it again.
+		// In disclaimer mode, or when only text was streamed and no org-level
+		// answer readers need the assembly, skip re-running post-stage rules
+		// even when bodies are captured for the request log so log status and
+		// guardrail_results stay identical with and without body logging.
 		if captureForRules && !capture.hasMoreThanText() {
 			capture = nil
+		}
+		if streamChecker != nil && !rc.Flags.StreamGuardrailBlocked && readers == 0 && (!streamChecker.Stops() || !capture.hasMoreThanText()) {
+			rc.Flags.NoAnswerToCheck = true
 		}
 		capture.applyTo(rc.Response)
 		heldErr = refuseUnreadHeldChat(rc, held, capture)
@@ -482,6 +489,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 						}
 						answered = true
 					} else if disclaimer := res.Disclaimer; disclaimer != "" || pendingDisclaimer != "" {
+						streamChecker.StoreMatches(rc)
 						if disclaimer == "" {
 							disclaimer = pendingDisclaimer
 						}
@@ -493,6 +501,8 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 						}
 						sseWriter.WriteChunk(disclaimerChunk)
 						answered = true
+					} else {
+						streamChecker.StoreMatches(rc)
 					}
 				}
 				metadataChunk, usage := finalizeStream(false)
@@ -781,7 +791,7 @@ func (o *streamedOutput) observe(chunk models.StreamChunk) {
 // before the upstream reported its usage, for a reason that is not its
 // caller's stop, is marked for its hold (markDispatchedWithoutUsage).
 func (h *Handlers) meteredStreamUsage(ctx context.Context, rc *models.RequestContext, attemptID string, reported *models.Usage, o *streamedOutput, upstreamEnded, clientWriteFailed bool) *models.Usage {
-	if !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) && reported.NeedsTokenEstimate() {
+	if streamCutShouldBillHold(ctx, upstreamEnded, clientWriteFailed) && reported.NeedsTokenEstimate() {
 		markDispatchedWithoutUsage(rc, attemptID)
 	}
 	metered := reported
@@ -884,4 +894,13 @@ func callerStoppedStream(ctx context.Context, clientWriteFailed bool) bool {
 		return false
 	}
 	return clientWriteFailed
+}
+
+// streamCutShouldBillHold reports whether a stream that ended before the
+// upstream reported its usage should be settled at its attempt's hold instead
+// of the visible-text estimate: true for upstream or deadline cuts, false when
+// the upstream finished cleanly, the caller stopped it, or our own shutdown
+// cut the stream.
+func streamCutShouldBillHold(ctx context.Context, upstreamEnded, clientWriteFailed bool) bool {
+	return !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx)
 }

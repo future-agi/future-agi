@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -79,47 +79,30 @@ def test_storage_target_from_recording_url_matches_only_managed_bucket():
     )
 
 
-def test_active_retention_days_by_org_respects_pending_shortenings():
-    now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
-    rows = [
-        SimpleNamespace(
-            organization_id="org-active",
-            data_type="eval_results",
-            retention_days=90,
-            pending_days=None,
-            pending_effective_at=None,
-        ),
-        SimpleNamespace(
-            organization_id="org-matured",
-            data_type="eval_results",
-            retention_days=90,
-            pending_days=30,
-            pending_effective_at=now - timedelta(minutes=5),
-        ),
-        SimpleNamespace(
-            organization_id="org-pending",
-            data_type="eval_results",
-            retention_days=90,
-            pending_days=30,
-            pending_effective_at=now + timedelta(days=5),
-        ),
-    ]
+def test_active_retention_days_by_org_takes_the_shorter_window():
+    """The enforced policy window and the PlanEntitlement one: the shorter counts.
+    An organization whose saved row is not enforced has no window by it."""
     fake_qs = MagicMock()
-    fake_qs.only.return_value = rows
+    fake_qs.values_list.return_value = ["org-policy", "org-both", "org-not-enforced"]
+    policy_days = {"org-policy": 90, "org-both": 90, "org-not-enforced": None}
     with (
         patch.object(
             dre.OrganizationRetentionPolicy.objects, "filter", return_value=fake_qs
         ),
-        patch.object(dre, "plan_entitlement_retention_days_by_org", return_value={}),
-        patch.object(dre, "get_effective_retention_days", return_value=None),
+        patch.object(
+            dre,
+            "plan_entitlement_retention_days_by_org",
+            return_value={"org-both": 30, "org-plan": 180},
+        ),
+        patch.object(
+            dre,
+            "get_effective_retention_days",
+            side_effect=lambda org_id, _data_type: policy_days[org_id],
+        ),
     ):
-        windows = dre.active_retention_days_by_org("eval_results", now=now)
+        windows = dre.active_retention_days_by_org("eval_results")
 
-    assert windows == {
-        "org-active": 90,
-        "org-matured": 30,
-        "org-pending": 90,
-    }
+    assert windows == {"org-policy": 90, "org-both": 30, "org-plan": 180}
 
 
 def test_purge_expired_eval_results_soft_deletes_per_org_window():
@@ -154,7 +137,7 @@ def test_purge_expired_eval_results_soft_deletes_per_org_window():
     ):
         result = dre.purge_expired_eval_results(now=now, batch_size=100)
 
-    mock_windows.assert_called_once_with("eval_results", now=now)
+    mock_windows.assert_called_once_with("eval_results")
     soft_delete_mock.assert_called_once_with(batch_qs)
     assert result == {"org-1": {"eval_results": 2}}
 

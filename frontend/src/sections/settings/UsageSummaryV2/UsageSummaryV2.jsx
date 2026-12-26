@@ -44,8 +44,11 @@ import { fCurrency, fUsage, formatUsageUnit } from "src/utils/format-number";
 import { seriesColor } from "src/theme/data-colors";
 import { paths } from "src/routes/paths";
 import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
+import ContractPriceNote from "../BillingV2/ContractPriceNote";
 import PendingCancelNotice from "../BillingV2/PendingCancelNotice";
 import CreditBalance from "./CreditBalance";
+import MonthlyCreditsLeft from "./MonthlyCreditsLeft";
+import KeptDataNotMeasured from "./KeptDataNotMeasured";
 import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
@@ -1360,11 +1363,17 @@ export default function UsageSummaryV2({ credits = null }) {
   const planAndAddonFeeTotal = Number(
     overview?.platform_fee ?? addonFeesUsd ?? 0,
   );
+  // The server's fee holds the contract price too, which has a line of its own.
+  const contractPriceUsd = Number(
+    overview.custom_contract?.price_in_total_usd ?? 0,
+  );
+  const platformFeeUsd = Number(overview.platform_fee ?? 0) - contractPriceUsd;
   const showPlanAndAddonFeesRow = planAndAddonFeeTotal > 0 || addonFeesUsd > 0;
 
   return (
     <Box>
       {notices}
+      <KeptDataNotMeasured months={overview.kept_data_not_measured} />
 
       {/* ── Hero Section ── */}
       <Stack
@@ -1469,7 +1478,8 @@ export default function UsageSummaryV2({ credits = null }) {
                 </LoadingValue>
               </Typography>
             )}
-          {overview?.platform_fee > 0 && (
+          <ContractPriceNote contract={overview.custom_contract} mt={0.5} />
+          {platformFeeUsd > 0 && (
             <Typography
               variant="caption"
               color="text.disabled"
@@ -1478,7 +1488,7 @@ export default function UsageSummaryV2({ credits = null }) {
             >
               Includes{" "}
               <LoadingValue loading={loading}>
-                {fCurrency(overview.platform_fee)}
+                {fCurrency(platformFeeUsd)}
               </LoadingValue>{" "}
               platform fee
             </Typography>
@@ -1498,6 +1508,7 @@ export default function UsageSummaryV2({ credits = null }) {
               add-on fees
             </Typography>
           )}
+          <MonthlyCreditsLeft credits={overview.scoped_credits} />
           <CreditBalance summary={credits} />
         </Box>
       </Stack>
@@ -1657,6 +1668,9 @@ export default function UsageSummaryV2({ credits = null }) {
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
                   {[
+                    contractPriceUsd > 0
+                      ? `Contract price ${fCurrency(contractPriceUsd)}`
+                      : null,
                     overview?.plan_minimum_usd > 0
                       ? `Plan minimum ${fCurrency(overview.plan_minimum_usd)}${
                           overview?.plan_minimum_prorated ? " (prorated)" : ""

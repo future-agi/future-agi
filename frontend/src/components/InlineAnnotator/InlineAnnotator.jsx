@@ -62,7 +62,14 @@ function ScoreValueChip({ score }) {
 // Main InlineAnnotator component
 // ---------------------------------------------------------------------------
 const InlineAnnotator = forwardRef(function InlineAnnotator(
-  { sourceType, sourceId, projectId, onScoresChanged, editTrigger = 0 },
+  {
+    sourceType,
+    sourceId,
+    projectId,
+    onScoresChanged,
+    editTrigger = 0,
+    canEdit = true,
+  },
   ref,
 ) {
   const [editing, setEditing] = useState(false);
@@ -74,7 +81,9 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
   const getOrCreateDefault = useGetOrCreateDefaultQueue();
 
   useImperativeHandle(ref, () => ({
-    startEditing: () => setEditing(true),
+    startEditing: () => {
+      if (canEdit) setEditing(true);
+    },
     stopEditing: () => {
       setEditing(false);
       setValues({});
@@ -91,12 +100,12 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
 
   // Allow parent to trigger edit mode via incrementing editTrigger
   useEffect(() => {
-    if (editTrigger > 0) setEditing(true);
-  }, [editTrigger]);
+    if (editTrigger > 0 && canEdit) setEditing(true);
+  }, [editTrigger, canEdit]);
 
   // Fetch labels from the project's default annotation queue
   useEffect(() => {
-    if (!projectId) return;
+    if (!projectId || !canEdit) return;
     getOrCreateDefault.mutate(
       { projectId },
       {
@@ -107,7 +116,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
       },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, labelsFetchKey]);
+  }, [projectId, labelsFetchKey, canEdit]);
 
   const refetchQueueLabels = useCallback(() => {
     setLabelsFetchKey((k) => k + 1);
@@ -229,9 +238,11 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
     return (
       <Box sx={{ textAlign: "center", py: 3 }}>
         <Typography variant="body2" color="text.secondary">
-          No annotation labels added to this project.
+          {canEdit
+            ? "No annotation labels added to this project."
+            : "No annotations on this session yet."}
         </Typography>
-        {projectId && (
+        {projectId && canEdit && (
           <>
             <Button
               size="small"
@@ -258,7 +269,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
   }
 
   // ── Read mode: show existing scores ──────────────────────────────────
-  if (!editing || labels.length === 0) {
+  if (!editing || !canEdit || labels.length === 0) {
     return (
       <Box>
         {/* Header */}
@@ -272,7 +283,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
             Annotations
           </Typography>
           <Stack direction="row" spacing={0.5}>
-            {projectId && (
+            {projectId && canEdit && (
               <Button
                 size="small"
                 variant="outlined"
@@ -282,7 +293,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
                 Add Label
               </Button>
             )}
-            {labels.length > 0 && (
+            {canEdit && labels.length > 0 && (
               <Button
                 size="small"
                 variant="outlined"
@@ -345,7 +356,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
             </Typography>
           </Box>
         )}
-        {projectId && (
+        {projectId && canEdit && (
           <AddLabelDrawer
             open={addLabelDrawerOpen}
             onClose={() => setAddLabelDrawerOpen(false)}
@@ -439,6 +450,7 @@ InlineAnnotator.propTypes = {
   projectId: PropTypes.string,
   onScoresChanged: PropTypes.func,
   editTrigger: PropTypes.number,
+  canEdit: PropTypes.bool,
 };
 
 export default InlineAnnotator;

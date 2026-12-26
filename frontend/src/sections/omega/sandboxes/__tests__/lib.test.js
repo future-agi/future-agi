@@ -16,6 +16,7 @@ import {
   startExec,
 } from "../lib/execOutput";
 import {
+  formatBytes,
   formatDuration,
   formatExactTime,
   formatLimits,
@@ -232,11 +233,24 @@ describe("format and links (unit)", () => {
     expect(formatLimits({ cpus: 0.5, memoryMb: 2048 })).toBe("0.5 CPU · 2 GiB");
     expect(formatLimits(null)).toBe("—");
     expect(formatDuration(5400)).toBe("1 h 30 min");
+    // Rounded as a whole, so no unit ever reaches the next one.
+    expect(formatDuration(59 * 60 + 40)).toBe("1 h");
+    expect(formatDuration(3 * 3600 + 59 * 60 + 40)).toBe("4 h");
+    expect(formatDuration(23 * 3600 + 59 * 60 + 40)).toBe("1 d");
+    expect(formatDuration(6 * 86400 + 23 * 3600 + 40 * 60)).toBe("7 d");
+    expect(formatDuration(3 * 3600 + 59 * 60 + 20)).toBe("3 h 59 min");
+    expect(formatDuration(26 * 3600)).toBe("1 d 2 h");
     expect(timeAgo("2026-10-13T11:55:00Z", now)).toBe("5 min ago");
     expect(hibernatesIn("2026-10-13T12:28:00Z", now)).toBe("in 28 min");
     expect(hibernatesIn(undefined, now)).toBe("—");
     expect(verbLabel("sandbox.file.write")).toBe("Wrote a file");
-    expect(verbLabel("sandbox.future")).toBe("sandbox.future");
+    expect(verbLabel("sandbox.file.write", false)).toBe(
+      "Tried to write a file",
+    );
+    expect(verbLabel("sandbox.future")).toBe("Other activity");
+    expect(verbLabel("constructor")).toBe("Other activity");
+    expect(formatBytes(5 * 1024 ** 3)).toBe("5 GiB");
+    expect(formatBytes(1023 * 1024 ** 2)).toBe("1023 MiB");
   });
 
   it("gives the exact time with its time zone, for the hover on a relative time", () => {

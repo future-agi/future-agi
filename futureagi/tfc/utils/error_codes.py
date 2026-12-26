@@ -1285,7 +1285,7 @@ err_dict = {
     ],
     "OMEGA_HUB_BUNDLE_TOO_LARGE": [
         "The upload is larger than 2 MiB.",
-        "Remove large files; omega hub pack shows the bundle size.",
+        "Remove large files and pack the folder again.",
     ],
     "OMEGA_HUB_BODY_TOO_LARGE": [
         "The request body is larger than this Hub endpoint accepts.",
@@ -1305,7 +1305,7 @@ err_dict = {
     ],
     "OMEGA_HUB_BUNDLE_TYPE": [
         "The upload must be a .tar.gz or .zip file.",
-        "Pack the entry with omega hub pack.",
+        "Pack the folder that holds omega.hub.json as .tar.gz or .zip.",
     ],
     "OMEGA_HUB_TOO_MANY_OPEN": [
         "This publisher already has 3 submissions waiting for checks.",
@@ -2213,10 +2213,10 @@ MANAGED_REFUSAL_ERROR_CODES.update(
             "x-agentcc-budget-scope header if the run sends one, else a new "
             "x-agentcc-run-id header. An agent on an Agent runtime token needs a new "
             "token with a new budget scope, because the token fixes the scope. Or an "
-            "Owner or Admin can resume this run in Gateway > MCP > Tool calls, or with "
-            "POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with "
-            "a fresh tool-call allowance; it doesn't clear the run's model or tool "
-            "budgets."
+            "Owner or Admin can resume this run in Connectors & MCP > Analytics & "
+            "tool calls > Call log, or with POST /agentcc/mcp/runs/<run scope>/"
+            "resume/. Resuming reopens the run with a fresh tool-call allowance; it "
+            "doesn't clear the run's model or tool budgets."
         ],
         "MANAGED_BUDGET_STATE_UNAVAILABLE": [
             "The budget state could not be checked. Ask an administrator to check "
@@ -2394,6 +2394,20 @@ def positive_retry_after(value):
     return int(seconds) if seconds == seconds.to_integral_value() else float(seconds)
 
 
+def _with_held_credit_reason(status, code, body, wait, headers):
+    """The gateway's internal listener removes a refusal's metadata. For this
+    code it sends a wait only when other running calls hold the credit."""
+    if (
+        (status, code) == (402, _MANAGED_CREDITS_INSUFFICIENT)
+        and "metadata" not in body
+        and wait is not None
+        and headers.get("x-agentcc-dispatched") == "false"
+    ):
+        reason = {"limit_source": "agentcc_in_flight", "remedy_hint": "retry"}
+        return {**body, "metadata": reason}
+    return body
+
+
 def managed_refusal_parts(item):
     """Read one SDK envelope; never take its code from attributes or prose."""
     response = getattr(item, "response", None)
@@ -2423,6 +2437,7 @@ def managed_refusal_parts(item):
             wait = positive_retry_after(values[0])
     except (AttributeError, TypeError, ValueError):
         pass
+    inner = _with_held_credit_reason(status, code, inner, wait, headers)
     return status, code, inner, wait
 
 

@@ -144,8 +144,9 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	// Bound the plugin pipeline (and any shared Redis budget hold) by
 	// speechMaxSession rather than the HTTP request timeout middleware or
 	// the 10-second vendor dial timeout; apply speechDialTimeout only to the
-	// upstream WebSocket dial itself.
-	sessionCtx, sessionCancel := context.WithTimeout(context.WithoutCancel(r.Context()), speechMaxSession)
+	// upstream WebSocket dial itself. The session starts after the dial, so its
+	// checks get that much longer than it.
+	sessionCtx, sessionCancel := context.WithTimeout(context.WithoutCancel(r.Context()), speechDialTimeout+speechMaxSession)
 	defer sessionCancel()
 	err := h.engine.Process(sessionCtx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		relayer, providerID, isOrgProvider, err := h.resolveSpeechRelayProvider(ctx, rc, orgID, orgCfg, vendor)
@@ -240,7 +241,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	}
 	relaySession := realtime.NewSession("speech-"+rc.RequestID, rc.RequestID, orgID, rc.Model, rc.Provider, client, upstream)
 	expire := time.AfterFunc(speechMaxSession, func() { relaySession.Close("max_duration") })
-	if stop := serverStop(r.Context()); stop != nil {
+	if stop := models.ServerStop(r.Context()); stop != nil {
 		defer context.AfterFunc(stop, func() {
 			relaySession.Close("server_shutdown")
 			sessionCancel()
@@ -285,7 +286,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	if voice := session.Voice(); voice != "" {
 		rc.SetMetadata("voice", voice)
 	}
-	rc.SetMetadata("close_reason", relaySession.CloseReason)
+	rc.SetMetadata("close_reason", relaySession.Reason())
 	h.engine.RunPostPlugins(context.WithoutCancel(r.Context()), rc)
 }
 

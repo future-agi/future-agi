@@ -120,8 +120,11 @@ type CheckInput struct {
 	// alongside Request by secret detection without replacing pass-through
 	// remediation or tool views.
 	InspectionRequest *models.ChatCompletionRequest `json:"inspection_request,omitempty"`
-	Response          *models.ChatCompletionResponse // nil for pre-stage
-	Metadata          map[string]string
+	// SentFields is set on a request passed through to the provider: fields that
+	// only a check that rewrites requests reads, and records (secret-detection).
+	SentFields models.SentFields              `json:"-"`
+	Response   *models.ChatCompletionResponse // nil for pre-stage
+	Metadata   map[string]string
 
 	// Action is the effective rule action for this invocation. Remediating
 	// guardrails (InputRemediator) redact matched request spans when Action is
@@ -140,8 +143,21 @@ type CheckInput struct {
 	// content. Empty for every other check.
 	Refusals []string
 
+	// MessagesOnly asks a check that rewrites the request for its messages alone:
+	// the run that confirms a rewrite compares nothing else.
+	MessagesOnly bool `json:"-"`
+
+	// Settled, when it is set, takes the result for the messages from a check that
+	// rewrites the request, before the check reads the rest of the request. A
+	// caller whose time limit ends after that goes on with it (settling).
+	Settled func(*CheckResult) `json:"-"`
+
 	// InspectionOnly marks a projection that must not be mutated for wire remediation.
 	InspectionOnly bool
+
+	// postDiagnostics holds post-stage framework diagnostics until the
+	// sequential post phase accepts the response; denied ones are discarded.
+	postDiagnostics *postDiagnostics
 }
 
 // CheckResult is the output of a guardrail check.
@@ -163,6 +179,17 @@ type CheckResult struct {
 	Action      Action                 // what action to take if triggered
 	Message     string                 // human-readable explanation
 	Details     map[string]interface{} // guardrail-specific metadata
+
+	// Places, set by a check that rewrites the request, is what it found outside
+	// the messages, with a score of its own. It decides about the rewrite of
+	// descriptions and is recorded (recordedResult). It never decides about the
+	// messages or refuses a request.
+	Places *CheckResult `json:"-"`
+
+	// Unread, set by a check that rewrites the request, says that its time ran
+	// out before it had read every place outside the messages. The messages are
+	// done, so the request goes on, and it is recorded (recordedResult).
+	Unread bool `json:"-"`
 }
 
 // Guardrail is the interface that all guardrail implementations must satisfy.

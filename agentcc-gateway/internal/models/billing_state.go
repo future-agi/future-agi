@@ -1,6 +1,10 @@
 package models
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"slices"
+	"time"
+)
 
 // Billing modes (rc.Billing.Mode and log-entry-v2 billing_mode).
 const (
@@ -51,6 +55,13 @@ type BillingState struct {
 
 	// AttemptHoldMicros is the most recent reservation, not the request sum.
 	AttemptHoldMicros int64
+	// HoldExcessMicros is the part of HoldMicros above the estimates of the
+	// attempts it was taken for. The next attempt's hold uses it up first.
+	HoldExcessMicros int64
+	// AttemptExcessMicros is the part of HoldExcessMicros that the most recent
+	// attempt's hold added, and UsageAttempts what UsageAttemptCount was then.
+	AttemptExcessMicros int64
+	UsageAttempts       int
 	// UnansweredMicros is what that attempt is charged when it is sent and its
 	// usage is never known. nil when its hold is the charge.
 	UnansweredMicros *int64
@@ -66,6 +77,7 @@ type BillingState struct {
 	HoldMicros          int64
 	Reserved            bool
 	HoldUnconfirmed     bool  // the ledger may have taken a hold the gateway got no answer for
+	BesideUncovered     bool  // the last hold was refused only because another uncovered call of the org runs
 	InclusiveHoldMicros int64 // current attempt's bound, not the request sum
 	InclusiveOutcomes   []InclusiveAttempt
 	InclusiveDispatched bool // cleanup must settle, never void, after dispatch
@@ -84,9 +96,26 @@ type BillingState struct {
 	CostSource     CostSource
 	UsageEstimated bool
 
-	CallCapUSD             *float64
+	CallCapUSD *float64
+	// Maximum is what the call may cost over all its attempts, nil for no limit.
+	// OutputCeiling is the largest limit that credits may choose for the next
+	// attempt under it, 0 for any. OutputLimitVendor is the maker whose own API the
+	// next attempt goes to (providers.OutputLimitVendor).
+	Maximum           *CallMaximum
+	OutputCeiling     int
+	OutputLimitVendor string
+	ToOpenRouter      bool
+	ToPerplexity      bool // its own API, which names its models without a prefix
+	// SendsTool says which tools, besides functions, the adapter of the next attempt
+	// sends on; nil for all, and for the fields of the body that ask for one.
+	SendsTool              func(name string) bool `json:"-"`
+	DearerField            string                 // a field that the Messages body has and its translation drops (agentbudget)
 	RunBudgetRemainingUSD  *float64
 	CreditsRemainingMicros *int64
+
+	// PDFs is what was counted in the PDFs that the request carries, in their order
+	// (admission.CountPDFs).
+	PDFs []PDFCount `json:"-"`
 
 	IdempotencyKey   string
 	IdempotentReplay bool
@@ -100,6 +129,41 @@ type BillingState struct {
 	KeyHoldID      string `json:"-"`
 	KeyHoldMicros  int64  `json:"-"`
 	KeyHoldInRedis bool   `json:"-"`
+	// KeyHoldUntil is when Redis gives the hold back by itself.
+	KeyHoldUntil time.Time `json:"-"`
+}
+
+// PDFCount is the number of pages of a PDF whose base64 has Size bytes. Without
+// Known there can be more.
+type PDFCount struct {
+	Size, Pages int
+	Known       bool
+}
+
+// CallMaximum is the most that a call may cost, and what each attempt under it
+// starts from (agentbudget CapAttempt). Micros is the lowest limit that the caller
+// or the run sets, CreditsMicros the org's limit on a call on credits; -1 is none.
+type CallMaximum struct {
+	Micros, CreditsMicros int64
+	Scope                 string
+	FromBudget, InRun     bool // Micros is a budget; the budget is a run's
+	PerCall               bool // the caller sets a maximum for this call alone
+	AllowUnpriced         bool
+	CompareOnly           bool // the request is pinned: refuse, never lower
+	// The output limits and the clamp header before the first attempt.
+	MaxTokens, MaxCompletionTokens *int
+	Clamped                        string
+	DefaultOutput                  int
+	// AttemptMicros is the most that the next attempt can cost. RunHeld is what
+	// the call holds on its run, -1 before that and without a run that has a limit.
+	AttemptMicros, RunHeld int64
+	// ListedFees is the part of AttemptMicros that is for searches and for reading
+	// files on an own key. The recorded cost of a call has no such list price, so a run
+	// holds it and never counts it as spent.
+	ListedFees int64
+	// CostOf is the most that the next attempt is charged for its usage, at the
+	// price that it was checked at; nil without a price.
+	CostOf func(*Usage) int64 `json:"-"`
 }
 
 // EndpointRef is one endpoint in a managed request's endpoint set.
@@ -119,6 +183,7 @@ func (b BillingState) Clone() BillingState {
 		}
 		b.AdmissionExtra = extras
 	}
+	b.PDFs = slices.Clone(b.PDFs)
 	b.InclusiveOutcomes = append([]InclusiveAttempt(nil), b.InclusiveOutcomes...)
 	if b.EndpointSet != nil {
 		b.EndpointSet = append([]EndpointRef(nil), b.EndpointSet...)
@@ -128,6 +193,10 @@ func (b BillingState) Clone() BillingState {
 		b.ReservePrice = &p
 	}
 	b.CallCapUSD = cloneFloat(b.CallCapUSD)
+	if b.Maximum != nil {
+		m := *b.Maximum
+		b.Maximum = &m
+	}
 	b.RunBudgetRemainingUSD = cloneFloat(b.RunBudgetRemainingUSD)
 	b.CreditsRemainingMicros = cloneInt64(b.CreditsRemainingMicros)
 	b.UnansweredMicros = cloneInt64(b.UnansweredMicros)

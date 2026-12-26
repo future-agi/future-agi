@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -43,20 +44,18 @@ func enforceCallerMetadata(r *http.Request, registration RouteInspection, key *a
 		if int64(len(body)) > maxBodySize {
 			return "", &models.APIError{Status: http.StatusRequestEntityTooLarge, Type: models.ErrTypeInvalidRequest, Code: "request_too_large", Message: fmt.Sprintf("Request body exceeds maximum size of %d bytes", maxBodySize)}
 		}
-		var envelope struct {
-			Metadata json.RawMessage `json:"metadata"`
-			Model    string          `json:"model"`
-			Request  *struct {
-				Metadata json.RawMessage `json:"metadata"`
-				Model    string          `json:"model"`
-			} `json:"request"`
-		}
-		if err := json.Unmarshal(body, &envelope); err == nil {
-			bodyMetadata = envelope.Metadata
-			rc.Model = envelope.Model
-			if registration.Pattern == "/v1/scheduled" && envelope.Request != nil {
-				bodyMetadata = envelope.Request.Metadata
-				rc.Model = envelope.Request.Model
+		if json.Valid(body) {
+			if registration.Pattern == "/v1/scheduled" {
+				if request := models.FieldValue(body, "request"); len(request) > 0 && !bytes.Equal(request, []byte("null")) {
+					body = request
+				}
+			}
+			var envelope struct {
+				Model string `json:"model"`
+			}
+			if err := json.Unmarshal(body, &envelope); err == nil {
+				bodyMetadata = models.FieldValue(body, "metadata")
+				rc.Model = envelope.Model
 			}
 		}
 	}
@@ -153,7 +152,7 @@ func metadataInferenceRequest(r *http.Request, registration RouteInspection) boo
 		if registration.Discriminator == "genai-action" {
 			// Match the router-owned action, not the inspection operation label,
 			// which includes a prefix and is not the native API action name.
-			_, action, _ := strings.Cut(r.URL.Query().Get("model_action"), ":")
+			_, action, _ := genaifmt.SplitModelAction(r.URL.Query().Get("model_action"))
 			switch action {
 			case "generateContent", "streamGenerateContent", "embedContent":
 				return true

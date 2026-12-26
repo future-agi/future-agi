@@ -168,6 +168,7 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil
 	}
+	models.LeaveBodyLine(ctx)
 	attachInspection(ctx, rc)
 	// Make the authoritative request context available to plugins without
 	// copying correlation fields into client-visible metadata or changing the
@@ -438,8 +439,8 @@ func (e *Engine) RunRequestPlugins(ctx context.Context, rc *models.RequestContex
 // order, and returns the first error, which it records on rc. It is for a
 // handler that receives an answer outside Process (a background response's
 // answer, refreshed on GET), so the plugins named still check that answer
-// before it is served: the guardrail plugin's output checks. No other plugin
-// runs, so nothing is priced, logged or counted again.
+// before it is served (the guardrail plugin's output checks), or book its cost
+// once. No other plugin runs.
 func (e *Engine) RunResponsePlugins(ctx context.Context, rc *models.RequestContext, names ...string) *models.APIError {
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil
@@ -634,6 +635,7 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 		rc.CaptureProviderUsage()
 	}
 	var blocked *models.APIError
+	var finalizers []func(bool)
 
 	// Phase 1: Sequential post-plugins (e.g., cost → credits dependency chain).
 	for _, p := range e.postSequential {
@@ -646,6 +648,9 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 		start := time.Now()
 		result := p.ProcessResponse(ctx, rc)
 		rc.RecordTiming("post_"+p.Name(), time.Since(start))
+		if result.FinalizeResponse != nil {
+			finalizers = append(finalizers, result.FinalizeResponse)
+		}
 
 		if result.Error != nil {
 			slog.Warn("post-plugin error",
@@ -667,7 +672,15 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 	if commit != nil && blocked == nil && len(rc.Errors) == 0 {
 		blocked = commitResponse(ctx, rc, commit)
 	}
-	if blocked == nil && len(rc.Errors) == 0 {
+	accepted := blocked == nil && len(rc.Errors) == 0
+	for i := range finalizers {
+		idx := i
+		if !accepted {
+			idx = len(finalizers) - 1 - i
+		}
+		finalizers[idx](accepted)
+	}
+	if accepted {
 		blocked = e.publish(ctx, rc, isCacheHit)
 	}
 

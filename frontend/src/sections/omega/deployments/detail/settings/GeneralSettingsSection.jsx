@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useReducer, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -11,9 +11,18 @@ import Typography from "@mui/material/Typography";
 
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { newIdempotencyKey } from "../../api/idempotency";
-import { HOLD_LABELS, servingRevision } from "../../lib/deploymentStatus";
+import {
+  HOLD_LABELS,
+  isClosing,
+  servingRevision,
+} from "../../lib/deploymentStatus";
 import { liveRevisionOf } from "../../lib/format";
-import { holdOf } from "../../lib/holdState";
+import {
+  deleteFailureOf,
+  holdOf,
+  runsWhileStopped,
+} from "../../lib/holdState";
+import { NO_STUDIO_PAGE, opensStudioPage } from "../../lib/reach";
 import { manageAction } from "../manage/manageActions";
 import {
   CopyableValue,
@@ -22,10 +31,12 @@ import {
   MONO_FONT,
   RoleReadOnlyNotice,
   SettingsCard,
+  Unread,
   errorText,
   isFeatureUnavailable,
   metadataVersionOf,
 } from "./SettingsPrimitives";
+import { githubSourceBody, githubSourceProblem } from "../../lib/githubSource";
 import GithubPushNotice from "./GithubPushNotice";
 
 function MetadataCard({ deployment, canManage, onUpdated }) {
@@ -268,9 +279,21 @@ function ServingCard({ deployment, canManage, onUpdated }) {
 
   // While it is held the server keeps the number and refuses a new revision.
   const hold = holdOf(deployment)?.kind;
-  const kept = hold && hold !== "deleting" ? deployment.liveRevision : null;
+  const runs = servingRevision(deployment);
+  // After a delete that failed nobody knows whether it is still there.
+  const isKept =
+    hold && hold !== "deleting" && !deleteFailureOf(deployment) && !runs;
+  const kept = isKept ? deployment.liveRevision : null;
+  // A stop holds the calls; the agent itself may run on.
+  const keptWords = runsWhileStopped(deployment) ? "keeps running" : "is kept";
+  const holdLabel = HOLD_LABELS[isClosing(deployment) ? "closing" : hold];
   // A new revision needs what a restart needs, so the reason is the same.
   const studioOff = manageAction(deployment, "restart").reason;
+  const opens = opensStudioPage(deployment);
+  const showsReason = Boolean(
+    live && canManage && studioOff && (opens || studio),
+  );
+  const reasonId = useId();
 
   const handleSaveStudio = async (nextStudio) => {
     if (!live || typeof api?.updateRevisionEnv !== "function") return;
@@ -302,16 +325,20 @@ function ServingCard({ deployment, canManage, onUpdated }) {
   return (
     <SettingsCard
       title="Serving"
-      description="What runs now, and whether people can open Studio at its address."
+      description={
+        opens
+          ? "What runs now, and whether people can open Studio at its address."
+          : "What runs now."
+      }
       testId="settings-general-serving"
     >
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2 }}>
         <Typography typography="s2" color="text.secondary">
           Live revision:{" "}
           <Box component="span" sx={{ fontFamily: MONO_FONT, color: "text.primary" }}>
-            {servingRevision(deployment) ?? "None"}
+            {runs ?? "None"}
           </Box>
-          {hold ? ` (${HOLD_LABELS[hold]}${kept ? `, revision ${kept} is kept` : ""})` : ""}
+          {hold ? ` (${holdLabel}${kept ? `, revision ${kept} ${keptWords}` : ""})` : ""}
         </Typography>
         {deployment.region ? (
           <Typography typography="s2" color="text.secondary">
@@ -331,21 +358,29 @@ function ServingCard({ deployment, canManage, onUpdated }) {
         ) : null}
       </Box>
 
-      {live ? (
+      {live && (opens || studio) ? (
         <FormControlLabel
           control={
             <Switch
               checked={studio}
               disabled={!canManage || Boolean(studioOff) || savingStudio}
               onChange={(e) => handleSaveStudio(e.target.checked)}
-              inputProps={{ "data-testid": "general-studio-toggle" }}
+              inputProps={{
+                "data-testid": "general-studio-toggle",
+                "aria-describedby": showsReason ? reasonId : undefined,
+              }}
             />
           }
           label="Expose Studio UI on this deployment (deploys a new revision)"
         />
       ) : null}
-      {live && canManage && studioOff ? (
+      {live && !opens && studio ? (
         <Typography typography="s2" color="text.secondary">
+          {NO_STUDIO_PAGE}
+        </Typography>
+      ) : null}
+      {showsReason ? (
+        <Typography id={reasonId} typography="s2" color="text.secondary">
           {studioOff}
         </Typography>
       ) : null}
@@ -372,11 +407,13 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
   const [previewsSetting, setPreviewsSetting] = useState(null);
   const [previewsList, setPreviewsList] = useState([]);
   const [unavailable, setUnavailable] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [isRead, setIsRead] = useState(false);
+  const [tries, readAgain] = useReducer((n) => n + 1, 0);
   const [repo, setRepo] = useState("");
   const [branch, setBranch] = useState("main");
   const [rootPath, setRootPath] = useState("");
-  const [webhookSecret, setWebhookSecret] = useState(null);
+  // What GitHub's settings ask for: shown once, after connecting or a new secret.
+  const [webhook, setWebhook] = useState(null);
   const [waitForCiEnabled, setWaitForCiEnabled] = useState(
     Boolean(deployment.waitForCi?.enabled),
   );
@@ -386,6 +423,13 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // The part of the card that asked last: its answer stands under its button.
+  const [part, setPart] = useState("source");
+  const begin = (name) => {
+    setPart(name);
+    setError("");
+    setNotice("");
+  };
 
   useEffect(() => {
     setWaitForCiEnabled(Boolean(deployment.waitForCi?.enabled));
@@ -395,7 +439,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
   useEffect(() => {
     let cancelled = false;
     if (typeof api?.getGithubSource !== "function") return undefined;
-    setLoading(true);
+    setError("");
     Promise.all([
       api.getGithubSource(deployment.id).catch((err) => {
         if (isFeatureUnavailable(err)) {
@@ -422,43 +466,36 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
         if (src?.path) setRootPath(src.path);
         if (prevSetting) setPreviewsSetting(prevSetting);
         setPreviewsList(Array.isArray(prevRows) ? prevRows : []);
+        setIsRead(true);
       })
       .catch((err) => {
         if (!cancelled) setError(errorText(err, "Could not load GitHub source."));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [api, deployment.id]);
+  }, [api, deployment.id, tries]);
 
   const handleConnect = async () => {
     if (typeof api?.connectGithubSource !== "function") return;
+    begin("source");
     if (!repo.trim() || !branch.trim()) {
       setError("Repository (owner/name) and branch are required.");
       return;
     }
     setSaving(true);
-    setError("");
-    setNotice("");
     try {
       const res = await api.connectGithubSource(
         deployment.id,
-        {
-          repo: repo.trim(),
-          branch: branch.trim(),
-          ...(rootPath.trim() ? { path: rootPath.trim() } : {}),
-        },
+        githubSourceBody(source, { repo, branch, path: rootPath }),
         { idempotencyKey: newIdempotencyKey("gh") },
       );
       setSource(res?.source || res);
-      if (res?.webhook?.secret) setWebhookSecret(res.webhook.secret);
+      if (res?.webhook?.secret) setWebhook(res.webhook);
       setNotice("GitHub source connected.");
       onUpdated?.();
     } catch (err) {
-      setError(errorText(err, "Failed to connect GitHub source."));
+      setError(githubSourceProblem(err));
     } finally {
       setSaving(false);
     }
@@ -466,13 +503,12 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
 
   const handleDisconnect = async () => {
     if (typeof api?.disconnectGithubSource !== "function") return;
+    begin("source");
     setSaving(true);
-    setError("");
-    setNotice("");
     try {
       await api.disconnectGithubSource(deployment.id);
       setSource({ connected: false });
-      setWebhookSecret(null);
+      setWebhook(null);
       setNotice("GitHub source disconnected.");
       onUpdated?.();
     } catch (err) {
@@ -484,13 +520,12 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
 
   const handleRotateWebhook = async () => {
     if (typeof api?.rotateGithubWebhookSecret !== "function") return;
+    begin("source");
     setSaving(true);
-    setError("");
-    setNotice("");
     try {
       const res = await api.rotateGithubWebhookSecret(deployment.id);
       if (res?.secret || res?.webhook?.secret) {
-        setWebhookSecret(res.secret || res.webhook.secret);
+        setWebhook(res.webhook ?? { secret: res.secret });
       }
       setNotice("GitHub webhook secret rotated.");
     } catch (err) {
@@ -502,6 +537,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
 
   const handleSaveWaitForCi = async () => {
     if (typeof api?.updateWaitForCi !== "function") return;
+    begin("ci");
     const mins = Number(waitForCiMinutes);
     if (
       waitForCiEnabled &&
@@ -511,8 +547,6 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
       return;
     }
     setSaving(true);
-    setError("");
-    setNotice("");
     try {
       const updated = await api.updateWaitForCi(
         deployment.id,
@@ -537,9 +571,8 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
     if (!previewsSetting || typeof api?.updatePreviewSettings !== "function") {
       return;
     }
+    begin("previews");
     setSaving(true);
-    setError("");
-    setNotice("");
     try {
       const updated = await api.updatePreviewSettings(deployment.id, {
         enabled: Boolean(previewsSetting.enabled),
@@ -555,20 +588,27 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
     }
   };
 
+  const answerOf = (name) =>
+    part === name ? (
+      <FeedbackBanners
+        error={error}
+        notice={notice}
+        testIdPrefix="general-github"
+      />
+    ) : null;
+
   return (
     <SettingsCard
       title="GitHub source, CI gate & pull-request previews"
-      description="Connect a GitHub repository for auto-deploy on push, require passing checks before deploying, and configure PR previews."
+      description="Connect a public GitHub repository for auto-deploy on push, require passing checks before deploying, and configure PR previews."
       testId="settings-general-github"
     >
       {unavailable ? (
         <Typography typography="s2" color="text.secondary">
           GitHub auto-deploy is not configured for this workspace.
         </Typography>
-      ) : loading ? (
-        <Typography typography="s2" color="text.secondary">
-          Loading GitHub source…
-        </Typography>
+      ) : !isRead ? (
+        <Unread error={error} />
       ) : (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
           <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
@@ -577,7 +617,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
               label="Repository (owner/repo)"
               value={repo}
               onChange={(e) => setRepo(e.target.value)}
-              disabled={!canManage || saving}
+              disabled={!canManage || saving || source?.mode === "app"}
               inputProps={{ "data-testid": "github-repo-input" }}
             />
             <TextField
@@ -638,6 +678,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
               </>
             ) : null}
           </Box>
+          {answerOf("source")}
           <GithubPushNotice
             deployment={deployment}
             source={source}
@@ -645,13 +686,34 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
             onSource={setSource}
             onLive={onUpdated}
           />
-          {webhookSecret ? (
-            <CopyableValue
-              label="Webhook secret (shown once)"
-              value={webhookSecret}
-              testId="github-webhook-secret-reveal"
-              secret
-            />
+          {webhook?.secret ? (
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+              {webhook.url ? (
+                <>
+                  <Typography typography="s2" color="text.secondary">
+                    One step is left, on GitHub: open the repository, Settings,
+                    Webhooks, Add webhook. Enter this address and this secret,
+                    choose the content type application/json
+                    {webhook.events?.includes("pull_request")
+                      ? " and the events Pushes and Pull requests."
+                      : " and the event Just the push event."}{" "}
+                    Until then a push deploys nothing.
+                  </Typography>
+                  <CopyableValue
+                    label="Webhook address"
+                    value={webhook.url}
+                    testId="github-webhook-url"
+                    secret
+                  />
+                </>
+              ) : null}
+              <CopyableValue
+                label="Webhook secret (shown once)"
+                value={webhook.secret}
+                testId="github-webhook-secret-reveal"
+                secret
+              />
+            </Box>
           ) : null}
 
           <Box
@@ -698,6 +760,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
               Save CI gate
             </Button>
           </Box>
+          {answerOf("ci")}
 
           {previewsSetting ? (
             <Box
@@ -772,6 +835,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
                   Save previews
                 </Button>
               </Box>
+              {answerOf("previews")}
               {previewsList.length > 0 ? (
                 <Typography typography="s3" color="text.secondary">
                   Active previews: {previewsList.length}
@@ -781,7 +845,13 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
           ) : null}
         </Box>
       )}
-      <FeedbackBanners error={error} notice={notice} testIdPrefix="general-github" />
+      {isRead ? null : (
+        <FeedbackBanners
+          error={error}
+          onRefresh={readAgain}
+          testIdPrefix="general-github"
+        />
+      )}
     </SettingsCard>
   );
 }

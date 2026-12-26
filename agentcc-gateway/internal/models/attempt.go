@@ -204,6 +204,40 @@ type Attempt struct {
 	// charges it at its own hold, or less (Pricing.WithoutUsage), whatever
 	// later attempts did.
 	DispatchedWithoutUsage bool `json:"-"`
+	// Unanswered is the same on any credentials: the attempt was sent and ended
+	// without an answer.
+	Unanswered bool `json:"-"`
+	// NotSent marks the attempt recorded for a provider the gateway could not
+	// set up (UnbuiltProvider): it failed before any call could be made.
+	NotSent bool `json:"-"`
+}
+
+// NeverSent reports whether the gateway made no call for a: it passed the
+// provider over, an open circuit refused it, or the provider could not be set
+// up. Its cost is a known zero.
+func (a *Attempt) NeverSent() bool {
+	return a.NotSent || a.Outcome == OutcomeSkipped || a.Outcome == OutcomeCircuitOpen
+}
+
+// UnbuiltProvider is a provider a request was routed to and that the gateway
+// could not set up, so no call was sent to it.
+type UnbuiltProvider struct {
+	Provider string
+	Model    string
+	Err      error // the answer the request would have got without a fallback
+	Class    ErrorClass
+	Origin   ErrorOrigin
+	Reason   string // the attempt reason of the fallback that took its place
+	At       time.Time
+}
+
+// MostMicros is the most that the attempt can have cost without the ListedFees of
+// its Pricing, 0 for a call without a maximum.
+func (a *Attempt) MostMicros() int64 {
+	if a.Pricing == nil {
+		return 0
+	}
+	return a.Pricing.MostMicros
 }
 
 // AttemptPricing is an immutable snapshot of the admitted cards. Keeping it
@@ -214,6 +248,9 @@ type AttemptPricing struct {
 	ReservePrice        *PriceCard
 	EndpointSet         []EndpointRef
 	InclusiveHoldMicros int64
+	MostMicros          int64              // CallMaximum.AttemptMicros without ListedFees
+	ListedFees          int64              // CallMaximum.ListedFees
+	CostOf              func(*Usage) int64 `json:"-"` // CallMaximum.CostOf
 }
 
 // WithoutUsage is what the attempt is charged when its usage is not known: its
@@ -245,6 +282,9 @@ func (p *AttemptPricing) withoutUsage(hold int64) int64 {
 // already made.
 func NewAttemptPricing(b *BillingState) *AttemptPricing {
 	p := &AttemptPricing{InclusiveHoldMicros: b.InclusiveHoldMicros, HoldMicros: b.AttemptHoldMicros, UnansweredMicros: cloneInt64(b.UnansweredMicros)}
+	if b.Maximum != nil {
+		p.MostMicros, p.ListedFees, p.CostOf = b.Maximum.AttemptMicros-b.Maximum.ListedFees, b.Maximum.ListedFees, b.Maximum.CostOf
+	}
 	if b.ReservePrice != nil {
 		card := b.ReservePrice.Clone()
 		p.ReservePrice = &card
@@ -313,6 +353,27 @@ func (rc *RequestContext) CanRecordAttempt() bool {
 	return len(rc.attempts) < MaxAttempts || rc.reclaimableLocked() >= 0
 }
 
+// BilledByUsage reports whether a is on Future AGI credits and reported usage or
+// a charge.
+func (a *Attempt) BilledByUsage() bool {
+	return a.CredentialType == CredentialManaged &&
+		(a.PromptTokens+a.CompletionTokens > 0 || (a.Usage != nil && a.Usage.Cost != nil && *a.Usage.Cost > 0))
+}
+
+// UsageAttemptCount is the number of attempts that are BilledByUsage. Such an
+// attempt keeps its slot, so the number never falls.
+func (rc *RequestContext) UsageAttemptCount() int {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	n := 0
+	for i := range rc.attempts {
+		if rc.attempts[i].BilledByUsage() {
+			n++
+		}
+	}
+	return n
+}
+
 // reclaimable reports whether a recorded attempt may give its slot to an
 // attempt that was sent: one never sent (skipped), or one that failed and
 // carries no charge. An attempt that served, one still in flight, one whose
@@ -335,7 +396,7 @@ func (a *Attempt) reclaimable() bool {
 // carriesCharge reports whether a holds any evidence that it was or may be
 // charged.
 func (a *Attempt) carriesCharge() bool {
-	return a.Billable || a.Usage != nil || a.DispatchedWithoutUsage ||
+	return a.Billable || a.Usage != nil || a.DispatchedWithoutUsage || (a.Unanswered && a.MostMicros() > 0) ||
 		a.PromptTokens != 0 || a.CompletionTokens != 0 || a.CachedTokens != 0 || a.CacheWriteTokens != 0 || a.ReasoningTokens != 0 ||
 		a.UpstreamCostMicros != 0 || a.BilledCostMicros != 0 || a.LandedCostMicros != 0
 }

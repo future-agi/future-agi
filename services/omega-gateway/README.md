@@ -143,7 +143,7 @@ omega_issuer_unavailable`; any other refusal is `401 omega_session_unavailable`.
 6. **EE** (`upstream.mjs`). What the route decision matched is what EE receives: if the URL fetch would send
    has any other path (a character the URL parser re-encodes, a dot segment, a fragment), the
    request is `400 bad_request_target` and nothing is sent. Only `accept`, `content-type`, `idempotency-key`, `if-match`,
-   `if-none-match`, `last-event-id` and the trace context reach EE beside the assertion. Bodies
+   `if-none-match`, `last-event-id`, `mcp-protocol-version`, `mcp-session-id` and the trace context reach EE beside the assertion. Bodies
    follow the manifest `body` class (`none` forwards nothing, `json` is capped at
    `OMEGA_MAX_BODY_BYTES`, `bundle` at `OMEGA_MAX_BUNDLE_BYTES`). The `timeout` class bounds
    the wait for EE's response headers (`read` and `stream` 15 s, `write` 30 s, `model` 35 s);
@@ -272,7 +272,10 @@ request. `src/channel-token/` holds it all; `server.mjs` only calls it.
 Set `OMEGA_CONSOLE_ORIGIN` to run a second listener (`OMEGA_CONSOLE_PORT`, default 8081) for the
 Console's own origin, same site as Future AGI but a different origin. It serves the Console build
 (`OMEGA_CONSOLE_STATIC_DIR`) with `Content-Security-Policy: default-src 'self'; script-src 'self';
-… frame-ancestors <Future AGI origin>` and the other security headers, and the same API under the
+… frame-ancestors <Future AGI origin>` and the other security headers. One file of the build,
+`sealed-page.html`, has a policy of its own: the Console frames it to show a web page an agent
+made. Styles inside that page apply, nothing is loaded from or sent to any address, and only the
+Console inside Future AGI may frame it. The listener also serves the same API under the
 base path, which here **accepts pre-minted assertions only**: a Future AGI browser token is
 `401 omega_assertion_required` and never reaches the issuer from this origin. Trusted Types are
 report-only until `OMEGA_CONSOLE_TRUSTED_TYPES=enforce`. CSP reports go to

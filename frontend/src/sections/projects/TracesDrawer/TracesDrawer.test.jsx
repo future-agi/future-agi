@@ -23,10 +23,12 @@ const state = vi.hoisted(() => ({
   loading: false,
   fetchingNext: false,
   noData: false,
+  pages: null,
   refetch: vi.fn(),
   params: {},
   totalCost: undefined,
   captureCoverage: undefined,
+  canEdit: false,
 }));
 vi.mock("react-router", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -43,23 +45,27 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
         isPlaceholderData: state.placeholder,
         isLoading: state.loading,
         isFetchingNextPage: state.fetchingNext,
-        data: state.noData ? undefined : {
-          pages: [
-            {
-              data: {
-                result: {
-                  response: [{ id: "cached-row" }],
-                  capture_coverage: state.captureCoverage,
-                  session_metadata: {
-                    next_session_id: "session-2",
-                    previous_session_id: "session-0",
-                    total_cost: state.totalCost,
+        data: state.noData
+          ? undefined
+          : state.pages
+            ? { pages: state.pages }
+            : {
+                pages: [
+                  {
+                    data: {
+                      result: {
+                        response: [{ id: "cached-row" }],
+                        capture_coverage: state.captureCoverage,
+                        session_metadata: {
+                          next_session_id: "session-2",
+                          previous_session_id: "session-0",
+                          total_cost: state.totalCost,
+                        },
+                      },
+                    },
                   },
-                },
+                ],
               },
-            },
-          ],
-        },
         fetchNextPage: state.fetchNext,
         hasNextPage: state.hasNext,
         isError: state.isError,
@@ -75,6 +81,9 @@ vi.mock("src/utils/axios", () => ({
 }));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceId: state.workspace }),
+}));
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: state.canEdit }),
 }));
 // The real hook binds the listener; state.scroll lets a test call the latest
 // callback directly.
@@ -161,6 +170,7 @@ describe("Session drawer navigation request", () => {
     state.loading = false;
     state.fetchingNext = false;
     state.noData = false;
+    state.pages = null;
     state.refetch.mockReset();
     state.params = {};
     state.totalCost = undefined;
@@ -511,6 +521,7 @@ describe("Session conversation paging", () => {
     state.loading = false;
     state.fetchingNext = false;
     state.noData = false;
+    state.pages = null;
     state.refetch.mockReset();
     state.params = {};
     state.totalCost = undefined;
@@ -987,5 +998,60 @@ describe("Session conversation paging", () => {
     );
     expect(state.annotator.projectId).toBe("p1");
     expect(state.history.traces).toEqual([]);
+  });
+
+  it.each([false, true])(
+    "passes canEdit=%s from useObserveProjectPermissions to InlineAnnotator",
+    (canEdit) => {
+      state.canEdit = canEdit;
+      render(
+        <TracesDrawer
+          open
+          onClose={vi.fn()}
+          projectId="p1"
+          rowData={{ session_id: "session-1" }}
+        />,
+      );
+      expect(state.annotator.canEdit).toBe(canEdit);
+    },
+  );
+
+  it("disables window-focus refetching on the infinite session query", () => {
+    render(
+      <TracesDrawer
+        open
+        onClose={vi.fn()}
+        projectId="p1"
+        rowData={{ session_id: "session-1" }}
+      />,
+    );
+    expect(state.options.refetchOnWindowFocus).toBe(false);
+  });
+
+  it("caps scroll-end and load-all paging at 200 loaded traces", async () => {
+    state.hasNext = true;
+    state.pages = Array.from({ length: 20 }, (_, pageIndex) => ({
+      data: {
+        result: {
+          response: Array.from({ length: 10 }, (_, rowIndex) => ({
+            id: `row-${pageIndex}-${rowIndex}`,
+          })),
+          next: true,
+        },
+      },
+    }));
+    render(
+      <TracesDrawer
+        open
+        onClose={vi.fn()}
+        projectId="p1"
+        rowData={{ session_id: "session-1" }}
+      />,
+    );
+    state.scroll();
+    await act(async () => {
+      await state.history.onLoadAll();
+    });
+    expect(state.fetchNext).not.toHaveBeenCalled();
   });
 });

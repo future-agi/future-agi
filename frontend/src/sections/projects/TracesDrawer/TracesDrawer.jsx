@@ -30,6 +30,7 @@ import { formatMs } from "src/utils/utils";
 import InlineAnnotator from "src/components/InlineAnnotator";
 import { CaptureCoverageNotice } from "src/components/traceDetail/TraceDetailPanel";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import { formatCost } from "../LLMTracing/formatters";
 
 function a11yProps(index) {
@@ -66,6 +67,7 @@ const TracesDrawer = ({
 
   const activeSessionId = currentSessionId || sessionId;
   const { currentWorkspaceId } = useWorkspace();
+  const { canEdit } = useObserveProjectPermissions();
   const hasListContext = navigationContext !== undefined;
   const contextInScope =
     !hasListContext ||
@@ -116,6 +118,8 @@ const TracesDrawer = ({
     },
     initialPageParam: 0,
     enabled: Boolean(activeSessionId) && contextInScope,
+    // Keep loaded session pages from re-fetching sequentially on every tab switch.
+    refetchOnWindowFocus: false,
   });
   // Disabled queries can retain cached data; global keepPreviousData can also
   // supply another context's pages. Gate every consumer, not only the arrows.
@@ -155,7 +159,8 @@ const TracesDrawer = ({
     if (
       loadingAll ||
       !contextInScope ||
-      (hasListContext && isPlaceholderData)
+      (hasListContext && isPlaceholderData) ||
+      countLoadedTraces(_traceDetail) >= MAX_LOADED_TRACES
     ) {
       return;
     }
@@ -189,7 +194,8 @@ const TracesDrawer = ({
       (hasListContext && isPlaceholderData) ||
       isFetchingNextPage ||
       isLoading ||
-      loadingAll
+      loadingAll ||
+      countLoadedTraces(_traceDetail) >= MAX_LOADED_TRACES
     ) {
       return;
     }
@@ -538,6 +544,7 @@ const TracesDrawer = ({
                 sourceType="trace_session"
                 sourceId={activeSessionId}
                 projectId={projectIdToUse}
+                canEdit={canEdit}
                 compact
               />
             </Box>

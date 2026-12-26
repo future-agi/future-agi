@@ -115,11 +115,12 @@ func TestReserveHoldsTheWorstCaseEstimate(t *testing.T) {
 	if res := g.plugin.ProcessRequest(context.Background(), rc); res.Error != nil {
 		t.Fatal(res.Error)
 	}
-	// (10 × 3 + 1000 × 15) micros × 1.05 = 15,781.5, rounded up.
-	if a := g.account(t); a.HeldMicros != 15_782 || rc.Billing.HoldMicros != 15_782 || !rc.Billing.Reserved {
-		t.Fatalf("held %d (rc %d, reserved %v), want 15782", a.HeldMicros, rc.Billing.HoldMicros, rc.Billing.Reserved)
+	// (625 × 3 + 1000 × 15) micros × 1.05 = 17,718.75, rounded up. The prompt
+	// counts 11 bytes of text, 86 of the other JSON and 528 for the template.
+	if a := g.account(t); a.HeldMicros != 17_719 || rc.Billing.HoldMicros != 17_719 || !rc.Billing.Reserved {
+		t.Fatalf("held %d (rc %d, reserved %v), want 17719", a.HeldMicros, rc.Billing.HoldMicros, rc.Billing.Reserved)
 	}
-	if rc.Billing.CreditsRemainingMicros == nil || *rc.Billing.CreditsRemainingMicros != 1_000_000-15_782 {
+	if rc.Billing.CreditsRemainingMicros == nil || *rc.Billing.CreditsRemainingMicros != 1_000_000-17_719 {
 		t.Fatalf("credits remaining = %v", rc.Billing.CreditsRemainingMicros)
 	}
 }
@@ -134,9 +135,9 @@ func TestReserveUsesTheHighestEndpointCard(t *testing.T) {
 		{ID: "e2", UpstreamProvider: "two", Price: models.PriceCard{Prompt: 2e-6, Completion: 2e-6}},
 	}
 	g.plugin.ProcessRequest(context.Background(), rc)
-	// (10 + 1000) × 3 micros × 1.05 = 3,181.5, rounded up.
-	if a := g.account(t); a.HeldMicros != 3_182 {
-		t.Fatalf("held %d, want 3182 at the highest card (price 3)", a.HeldMicros)
+	// (625 + 1000) × 3 micros × 1.05 = 5,118.75, rounded up.
+	if a := g.account(t); a.HeldMicros != 5_119 {
+		t.Fatalf("held %d, want 5119 at the highest card (price 3)", a.HeldMicros)
 	}
 	if rc.Billing.ReservePrice == nil || *rc.Billing.ReservePrice != rc.Billing.EndpointSet[1].Price {
 		t.Fatalf("ReservePrice = %+v, want the price-3 card", rc.Billing.ReservePrice)
@@ -237,7 +238,7 @@ func TestSettleBilledAmountOnce(t *testing.T) {
 	}
 	rec := out[0]
 	if rec["kind"] != "spend" || rec["request_id"] != "req-1" || rec["generation_id"] != "req-1" || rec["api_key_id"] != "key-1" ||
-		rec["billed_micros"] != "5670" || rec["hold_micros"] != "1607" || rec["cost_source"] != "provider_reported" ||
+		rec["billed_micros"] != "5670" || rec["hold_micros"] != "3541" || rec["cost_source"] != "provider_reported" ||
 		rec["model"] != "anthropic/claude-sonnet-5.5" || rec["provider"] != "openrouter" {
 		t.Fatalf("spend record = %v", rec)
 	}
@@ -390,17 +391,17 @@ func TestDefaultOutputIsTheSmallerOfModelMaxAndConfig(t *testing.T) {
 	defer rc.Release()
 	rc.Request.MaxTokens = nil
 	g.plugin.ProcessRequest(context.Background(), rc)
-	// (10 × 3 + 2000 × 15) × 1.05 = 31,531.5 → 31,532: the model's 2000 under the default 4096.
-	if a := g.account(t); a.HeldMicros != 31_532 {
-		t.Fatalf("held %d, want 31532", a.HeldMicros)
+	// (607 × 3 + 2000 × 15) × 1.05 = 33,412.05 → 33,413: the model's 2000 under the default 4096.
+	if a := g.account(t); a.HeldMicros != 33_413 {
+		t.Fatalf("held %d, want 33413", a.HeldMicros)
 	}
 	g.plugin.SetOrgMaxTokens(func(string) int { return 500 })
 	rc2 := managedRequest("req-2", 0)
 	defer rc2.Release()
 	rc2.Request.MaxTokens = nil
 	g.plugin.ProcessRequest(context.Background(), rc2)
-	// (10 × 3 + 500 × 15) × 1.05 = 7,906.5 → 7,907: the org's estimate wins.
-	if a := g.account(t); a.HeldMicros != 31_532+7_907 {
+	// (607 × 3 + 500 × 15) × 1.05 = 9,787.05 → 9,788: the org's estimate wins.
+	if a := g.account(t); a.HeldMicros != 33_413+9_788 {
 		t.Fatalf("held %d, want the org's 500-token estimate on top", a.HeldMicros)
 	}
 }
@@ -422,8 +423,9 @@ func TestReserveAddForFallbackHops(t *testing.T) {
 	if ok, _ := g.plugin.ReserveAdd(rc, "openrouter", "anthropic/claude-sonnet-5.5"); !ok {
 		t.Fatal("second managed hop refused")
 	}
-	if a := g.account(t); a.HeldMicros != 2*15_782 || rc.Billing.HoldMicros != 2*15_782 {
-		t.Fatalf("held %d (rc %d), want two hop holds on the request's hold", a.HeldMicros, rc.Billing.HoldMicros)
+	// The hop that ended keeps its estimate, the one that runs has its bound.
+	if a, want := g.account(t), int64(15_782+17_719); a.HeldMicros != want || rc.Billing.HoldMicros != want {
+		t.Fatalf("held %d (rc %d), want two hop holds of %d on the request's hold", a.HeldMicros, rc.Billing.HoldMicros, want)
 	}
 	rc.Request.MaxTokens = ptr(100_000)
 	if ok, err := g.plugin.ReserveAdd(rc, "openrouter", "anthropic/claude-sonnet-5.5"); ok || err != nil {
@@ -481,7 +483,7 @@ func TestFailedSettleIsNeverVoided(t *testing.T) {
 	if out := g.mem.Outbox(testOrg); len(out) != 0 {
 		t.Fatalf("outbox = %v, want no void after a failed settle", out)
 	}
-	if a := g.account(t); a.HeldMicros != 1_607 {
+	if a := g.account(t); a.HeldMicros != 3_541 {
 		t.Fatalf("held %d, want the hold left to expire", a.HeldMicros)
 	}
 }
@@ -497,7 +499,7 @@ func TestZeroHoldTTLKeepsTheDefault(t *testing.T) {
 	g.plugin.ProcessRequest(context.Background(), rc)
 	// A zero TTL would let the next RESERVE sweep this hold at once.
 	g.ledger.Reserve(context.Background(), testOrg, "next", 1, time.Minute, billing.ReserveNew)
-	if a := g.account(t); a.HeldMicros != 1_607+1 {
+	if a := g.account(t); a.HeldMicros != 3_541+1 {
 		t.Fatalf("held %d, want the first hold still held", a.HeldMicros)
 	}
 }

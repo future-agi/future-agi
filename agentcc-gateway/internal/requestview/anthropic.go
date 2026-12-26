@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // readAnthropic reads a Messages API body into the chat shape, in the order
@@ -90,7 +92,7 @@ func readAnthropic(d *doc) (*chat, error) {
 			if err != nil {
 				return nil, err
 			}
-			r.b.tool(name, description, o["input_schema"])
+			r.b.tool(name, description, o["input_schema"], at, "input_schema")
 		}
 	}
 
@@ -113,10 +115,14 @@ func readAnthropic(d *doc) (*chat, error) {
 				return nil, err
 			}
 			if !r.b.hasTool(mcpToolName(name)) {
-				r.b.tool(mcpToolName(name), "", nil)
+				r.b.tool(mcpToolName(name), "", nil, nil, "")
 			}
 		}
 	}
+	cfg, _ := d.object(top["output_config"])
+	// output_format is the beta's spelling.
+	r.b.c.sent = models.SentFields{ResponseSchemas: []json.RawMessage{cfg["format"], top["output_format"]},
+		Stop: top["stop_sequences"], Others: []json.RawMessage{top["metadata"]}}
 	return &r.b.c, nil
 }
 
@@ -203,6 +209,7 @@ func (r *anthropicReader) block(m *message, raw json.RawMessage, at path) error 
 			r.d.skipMedia(raw)
 		}
 		m.addImage(url)
+		r.d.mediaText(m, o, at)
 	case "document":
 		return r.document(m, o, at)
 	case "search_result":

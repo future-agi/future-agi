@@ -230,6 +230,8 @@ def test_a_check_that_never_started_fails_retryably_and_retry_starts_it(
     failure = check_failure(runtime)
     assert failure["code"] == "check_not_started"
     assert failure["retryable"] is True
+    runtime.preflighted_at = runtime.check_started_at
+    runtime.save(update_fields=["preflighted_at"])
 
     with (
         patch(
@@ -242,7 +244,10 @@ def test_a_check_that_never_started_fails_retryably_and_retry_starts_it(
         retry_preflight(version)
 
     started.assert_called_once_with(str(version.id))
-    assert _runtime(version).preflight_status == Status.PENDING
+    retried = _runtime(version)
+    assert retried.preflight_status == Status.PENDING
+    assert retried.preflighted_at == runtime.preflighted_at
+    assert "error" not in (retried.preflight_report or {})
 
 
 def _cancel_raising(error):

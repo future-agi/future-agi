@@ -8,6 +8,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -49,6 +50,10 @@ type callerKeyBudget struct {
 	Currency string  `json:"currency"`
 	Hard     bool    `json:"hard"`
 	Action   string  `json:"action,omitempty"`
+	// What the budget counted in its current period, and what is left of it.
+	// Both are left out while the gateway does not know the spend.
+	SpentUSD     *float64 `json:"spent_usd,omitempty"`
+	RemainingUSD *float64 `json:"remaining_usd,omitempty"`
 }
 
 type callerKeyAdmissionCap struct {
@@ -85,8 +90,8 @@ type callerKeyInfo struct {
 }
 
 // getCallerKeyHandler handles GET /v1/key, returning non-secret metadata,
-// limits, expiry, model/tool scopes, managed credit balance, and configured
-// budget caps for the caller's own API key.
+// limits, expiry, model/tool scopes, managed credit balance, configured
+// budget caps, and the spend of the key's budget for the caller's own API key.
 func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	id, key, ok := s.authenticateCallerKey(w, r)
@@ -114,10 +119,6 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 		DeniedTools:      key.DeniedTools,
 		MCPAllowedTools:  mcpAllowed,
 		MCPDeniedTools:   mcpDenied,
-		RateLimits: callerKeyRateLimit{
-			RPM: key.RateLimitRPM,
-			TPM: key.RateLimitTPM,
-		},
 	}
 
 	if key.IsManaged() {
@@ -127,9 +128,14 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var orgLimits *tenant.RateLimitConfig
 	if s.TenantStore != nil && id.OrgID != "" {
-		if orgCfg := s.TenantStore.Get(id.OrgID); orgCfg != nil && orgCfg.Budgets != nil {
-			if keyBudget := lookupOrgKeyBudget(orgCfg.Budgets, key); keyBudget != nil {
+		orgCfg := s.TenantStore.Get(id.OrgID)
+		if orgCfg != nil {
+			orgLimits = orgCfg.RateLimiting
+		}
+		if orgCfg != nil && orgCfg.Budgets != nil {
+			if budgetKey, keyBudget := lookupOrgKeyBudget(orgCfg.Budgets, key); keyBudget != nil {
 				period := keyBudget.Period
 				if period == "" {
 					period = orgCfg.Budgets.DefaultPeriod
@@ -148,6 +154,7 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 					Hard:     hard,
 					Action:   keyBudget.LevelAction(),
 				}
+				info.Budget.SpentUSD, info.Budget.RemainingUSD = s.keyBudgetSpend(id.OrgID, key, budgetKey, period, keyBudget.Limit)
 			}
 			if capCfg := orgCfg.Budgets.KeyIDs[key.ID]; capCfg != nil && capCfg.Limit != nil {
 				hard := true
@@ -165,6 +172,8 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	info.RateLimits.RPM, info.RateLimits.TPM = ratelimitplugin.LimitsOfKey(s.cfg.RateLimiting, orgLimits, key)
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]any{
@@ -175,18 +184,18 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 
 // lookupOrgKeyBudget resolves the active org-config key budget matching key
 // using the same candidate identifiers enforced by the budget plugin
-// (key ID, key name, and key prefix).
-func lookupOrgKeyBudget(budgets *tenant.BudgetsConfig, key *auth.APIKey) *tenant.BudgetLevelConfig {
+// (key ID, key name, and key prefix), with the identifier it is stored under.
+func lookupOrgKeyBudget(budgets *tenant.BudgetsConfig, key *auth.APIKey) (string, *tenant.BudgetLevelConfig) {
 	if budgets == nil || !budgets.Enabled || len(budgets.Keys) == 0 || key == nil {
-		return nil
+		return "", nil
 	}
 	for _, cand := range []string{key.ID, key.Name, key.KeyPrefix} {
 		if cand == "" {
 			continue
 		}
 		if cfg := budgets.Keys[cand]; cfg != nil && cfg.Limit > 0 {
-			return cfg
+			return cand, cfg
 		}
 	}
-	return nil
+	return "", nil
 }
