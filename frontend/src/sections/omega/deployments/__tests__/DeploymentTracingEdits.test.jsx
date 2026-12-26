@@ -134,7 +134,7 @@ describe("Tracing nobody touched", () => {
     expect(await traced()).toBeChecked();
     await typeName("brand-new");
     expect(await traced()).not.toBeChecked();
-    expect(screen.queryByTestId("tracing-left-out")).toBeNull();
+    expect(screen.queryByTestId("changes-left-out")).toBeNull();
     await next();
     const body = await deploy(engine);
     expect(body).toMatchObject({ name: "brand-new", observe: OFF, env: {} });
@@ -237,14 +237,14 @@ describe("Tracing the person changed", () => {
 
     await userEvent.type(nameField(), "-two");
     expect(await traced()).not.toBeChecked();
-    expect(screen.getByTestId("tracing-left-out")).toHaveTextContent(
+    expect(screen.getByTestId("changes-left-out")).toHaveTextContent(
       "does not apply to greeter-two",
     );
 
     await typeName("greeter");
     await screen.findByTestId("redeploy-notice");
     expect(await traced()).toBeChecked();
-    expect(screen.queryByTestId("tracing-left-out")).toBeNull();
+    expect(screen.queryByTestId("changes-left-out")).toBeNull();
   });
 });
 

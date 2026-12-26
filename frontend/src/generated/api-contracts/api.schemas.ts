@@ -1157,6 +1157,22 @@ export const InviteResendApiOrgLevel = {
 export interface InviteResendApi {
   invite_id: string;
   org_level?: InviteResendApiOrgLevel;
+  /** The workspaces and roles the invite offers from now on, in place of the earlier ones: a list of {"workspace_id": "<uuid>", "level": <int>}. Without it they stay as they are. */
+  workspace_access?: WorkspaceAccessInputApi[];
+  /** False sends no email. Where the members list shows invite links, it then shows a new one and the earlier link stops working. */
+  send_email?: boolean;
+}
+
+export interface InviteResendResultApi {
+  /** @minLength 1 */
+  message: string;
+  /** Present and true when the invite was renewed without an email, no link can be shown for this person, and an email would reach them. */
+  can_send_email?: boolean;
+}
+
+export interface InviteResendResponseApi {
+  status: boolean;
+  result: InviteResendResultApi;
 }
 
 export interface MemberWorkspaceAccessApi {
@@ -4719,6 +4735,9 @@ export const ConnectorVirtualBundleRequestApiMode = {
   router: "router",
 } as const;
 
+/**
+ * {"mode": "none"} next to require_approval_for_write false takes away the approval rule the bundle has: its tools then run without approval, except those that the own server of a connector lists.
+ */
 export type ConnectorVirtualBundleRequestApiApprovalPolicy = {
   [key: string]: string;
 };
@@ -4741,7 +4760,9 @@ export interface ConnectorVirtualBundleRequestApi {
    */
   connectors: string[];
   mode?: ConnectorVirtualBundleRequestApiMode;
+  /** Whether write and destructive tools need approval. Left out: a bundle that is saved already keeps its rule, a new one asks for approval. False keeps a weaker rule, and is refused for a bundle that has this one, unless approval_policy is {"mode": "none"}. */
   require_approval_for_write?: boolean;
+  /** {"mode": "none"} next to require_approval_for_write false takes away the approval rule the bundle has: its tools then run without approval, except those that the own server of a connector lists. */
   approval_policy?: ConnectorVirtualBundleRequestApiApprovalPolicy;
   /** @maxItems 64 */
   allowed_groups?: string[];
@@ -4765,6 +4786,10 @@ export interface ConnectorVirtualBundleResultApi {
   require_approval_for_write: boolean;
   approval?: ConnectorVirtualBundleResultApiApproval;
   allowed_groups?: string[];
+  /** Tools that the bundle refuses since this save, to everybody or to somebody. Written as connector/tool, some with a star. */
+  closed_tools: string[];
+  /** Tools that this save put on the bundle's approval list, because the own server of their connector lists them. Written like closed_tools. */
+  waiting_tools: string[];
   version: number;
   gateway_synced: boolean;
   /** @minLength 1 */
@@ -5366,12 +5391,20 @@ export interface GatewayConfigResultApi {
   logging?: GatewayConfigLoggingApi;
   guardrail_pipeline?: GatewayGuardrailPipelineApi;
   log_retention?: GatewayLogRetentionApi;
+  /** The tag budgets of budgets.tags that count every request with their tag, but block or throttle by that only after somebody has saved them again. */
+  waiting_tag_budgets?: string[];
   gateway: GatewayStatusApi;
 }
 
 export interface GatewayConfigResponseApi {
   status: boolean;
   result: GatewayConfigResultApi;
+}
+
+export interface GatewayBatchCountsApi {
+  completed: number;
+  failed: number;
+  cancelled: number;
 }
 
 export interface GatewayBatchSummaryApi {
@@ -5393,6 +5426,7 @@ export interface GatewayBatchDetailResultApi {
   total: number;
   max_concurrency: number;
   created_at: string;
+  counts?: GatewayBatchCountsApi;
   completed_at?: string;
   expires_at?: string;
   /** @minLength 1 */
@@ -5591,6 +5625,8 @@ export const GatewayMCPStatusResultApiDeploymentProfile = {
 
 export interface GatewayMCPFeaturesApi {
   approvals?: boolean;
+  /** Whether the gateway has a store for tool approvals. False: every call that needs approval is refused, and an approval rule cannot be switched on. Left out when the gateway does not say. */
+  approval_store?: boolean;
   /** Whether this deployment saves and serves Virtual MCP servers (the switch the virtual-bundle save checks). */
   virtual_servers: boolean;
   catalog?: boolean;
@@ -8056,6 +8092,21 @@ export interface MCPRunStopRequestApi {
   reason?: string;
 }
 
+export interface MCPRunStopResultApi {
+  /** @minLength 1 */
+  org_id: string;
+  /** @minLength 1 */
+  run_id: string;
+  stopped: boolean;
+  stop_reason: string;
+  calls: number;
+  max_calls: number;
+  on_breach: string;
+  paused: boolean;
+  stopped_scopes: string[];
+  scopes_left: string[];
+}
+
 export type RefusalEventApiCode =
   (typeof RefusalEventApiCode)[keyof typeof RefusalEventApiCode];
 
@@ -10004,6 +10055,16 @@ export interface SpendSummaryOrgApi {
 
 export type SpendSummaryResultApiOrgs = { [key: string]: SpendSummaryOrgApi };
 
+/**
+ * What the gateway counted for each tag budget of the organization over this period, by its tag. Sent to an Owner or Admin whose organization has one. A budget whose spend is not known is left out.
+ */
+export type SpendSummaryResultApiTagSpend = { [key: string]: number };
+
+/**
+ * For a tag budget whose spend is not known: since when the gateway counts it. A gateway without a shared store counts from its own start on.
+ */
+export type SpendSummaryResultApiTagSpendSince = { [key: string]: string };
+
 export interface SpendSummaryResultApi {
   period: SpendSummaryResultApiPeriod;
   period_start: string;
@@ -10012,6 +10073,12 @@ export interface SpendSummaryResultApi {
   /** As in the query, when it was sent. */
   until?: string;
   orgs: SpendSummaryResultApiOrgs;
+  /** What the whole organization spent. Sent to a member who reads the organization's requests in Analytics; orgs has the member's own only. */
+  organization_spend?: number;
+  /** What the gateway counted for each tag budget of the organization over this period, by its tag. Sent to an Owner or Admin whose organization has one. A budget whose spend is not known is left out. */
+  tag_spend?: SpendSummaryResultApiTagSpend;
+  /** For a tag budget whose spend is not known: since when the gateway counts it. A gateway without a shared store counts from its own start on. */
+  tag_spend_since?: SpendSummaryResultApiTagSpendSince;
   /** Sent when page_size is set. Empty on the last page. */
   next_cursor?: string;
 }

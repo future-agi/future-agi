@@ -29,12 +29,18 @@ func (b *Batch) Snapshot() Snapshot {
 }
 func (b *Batch) MarshalJSON() ([]byte, error) { return json.Marshal(b.Snapshot()) }
 
-// Counts are the item tallies get's summary reports: completed counts every
-// item that ran (failed ones included), cancelled every item that never ran.
+// Counts are the item tallies that get and a listing report, also while a batch
+// runs: completed counts the items that succeeded, failed those that ran without
+// success, cancelled every item that never ran.
 type Counts struct {
 	Completed int `json:"completed"`
 	Failed    int `json:"failed"`
 	Cancelled int `json:"cancelled"`
+}
+
+// Counts are b's items that have ended so far.
+func (b *Batch) Counts() Counts {
+	return Counts{Completed: int(b.completed.Load()), Failed: int(b.failed.Load()), Cancelled: int(b.cancelled.Load())}
 }
 
 // ListRow is one batch in a GET /-/batches listing, in either mode (733
@@ -109,6 +115,6 @@ func (b *Batch) rowIf(accept func() bool) (ListRow, bool) {
 		row.ExpiresAt = &at
 	}
 	b.mu.Unlock()
-	row.Counts = Counts{Completed: int(b.completed.Load()), Failed: int(b.failed.Load()), Cancelled: int(b.cancelled.Load())}
+	row.Counts = b.Counts()
 	return row, true
 }

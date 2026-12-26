@@ -192,6 +192,9 @@ EGRESS = "egress refused: a loopback address, which is never reachable"
         CONNECT,
         f"This server refused its stored credential. {REPLACE_IT}",
         f"The gateway could not connect to this server with its stored credential. {REPLACE_IT}",
+        f"This server has no stored credential. {REPLACE_IT.replace('replace it', 'add one')}",
+        "The gateway has no connection to this server. The server may be down.",
+        "This server was switched off or removed.",
         'config_invalid: server "docs": transport "ws" is not http or sse',
     ],
 )

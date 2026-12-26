@@ -587,6 +587,10 @@ const SPEND_STATE_WORDS = {
 const NO_MODEL_ACCESS =
   "The running app has no model access: this limit left it without when it started, or it has used up what it was given. When there is room under the limit, restart the app to give it model access again.";
 
+/** `modelAccess: false`: this server gives apps no access to models, so a limit would hold nothing. An older server does not say. */
+const NO_ACCESS_ON_THIS_SERVER =
+  "This server gives apps no model access, so there is no spend to limit. If this app calls a model, it needs a model key of its own: add it under Environment & Groups, for example OPENAI_API_KEY.";
+
 function ModelSpendLimitCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
   const [view, setView] = useState(null);
@@ -654,6 +658,23 @@ function ModelSpendLimitCard({ deployment, canManage }) {
     }
   };
 
+  const removeLimit = view?.monthlyLimitMicros ? (
+    <DangerButton
+      title="Remove the monthly limit?"
+      description={
+        view.modelAccess === false
+          ? "It limits nothing while this server gives apps no model access."
+          : `What ${deployment.name} spends on models is no longer stopped at ${formatUsdMicros(view.monthlyLimitMicros)} a month.`
+      }
+      color="inherit"
+      disabled={!canManage || saving}
+      onConfirm={() => handleSave(true)}
+      testId="model-spend-limit-clear"
+    >
+      Remove limit
+    </DangerButton>
+  ) : null;
+
   return (
     <SettingsCard
       title="Monthly model spend limit"
@@ -666,6 +687,25 @@ function ModelSpendLimitCard({ deployment, canManage }) {
         </Typography>
       ) : !view ? (
         <Unread error={error} />
+      ) : view.modelAccess === false ? (
+        <>
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            data-testid="model-spend-limit-no-access"
+          >
+            {NO_ACCESS_ON_THIS_SERVER}
+          </Typography>
+          {removeLimit ? (
+            <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
+              <Typography typography="s2" color="text.secondary">
+                A limit of {formatUsdMicros(view.monthlyLimitMicros)} a month is
+                stored. It limits nothing here.
+              </Typography>
+              {removeLimit}
+            </Box>
+          ) : null}
+        </>
       ) : (
         <>
           {view.state ? (
@@ -725,18 +765,7 @@ function ModelSpendLimitCard({ deployment, canManage }) {
             >
               {saving ? "Saving…" : "Save limit"}
             </Button>
-            {view?.monthlyLimitMicros ? (
-              <DangerButton
-                title="Remove the monthly limit?"
-                description={`What ${deployment.name} spends on models is no longer stopped at ${formatUsdMicros(view.monthlyLimitMicros)} a month.`}
-                color="inherit"
-                disabled={!canManage || saving}
-                onConfirm={() => handleSave(true)}
-                testId="model-spend-limit-clear"
-              >
-                Remove limit
-              </DangerButton>
-            ) : null}
+            {removeLimit}
           </Box>
         </>
       )}
