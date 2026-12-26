@@ -95,19 +95,24 @@ func TestAttemptInFlightIsNeverRenumbered(t *testing.T) {
 }
 
 // A provider that could not be set up was never called, so its entry takes no slot of a
-// full record from an attempt that was made.
+// full record from an attempt that was made, nor the last one, which the next needs.
 func TestAProviderThatWasNeverCalledTakesNoSlotOfAFullRecord(t *testing.T) {
-	rc := AcquireRequestContext()
-	defer rc.Release()
-	for i := range MaxAttempts {
-		rc.AddAttempt(failedAttempt(fmt.Sprintf("f-%d", i), false))
-	}
-	lost := failedAttempt("lost", false)
-	lost.NotSent = true
-	if got := rc.AddAttempt(lost); got.AttemptID != "" {
-		t.Errorf("recorded as %+v", got)
-	}
-	if snap := assertContiguous(t, rc); len(snap) != MaxAttempts || !hasModel(snap, "f-0") || hasModel(snap, "lost") {
-		t.Errorf("record %v; want the attempts that were made", attemptModels(snap))
+	for made, recorded := range map[int]bool{MaxAttempts - 2: true, MaxAttempts - 1: false, MaxAttempts: false} {
+		rc := AcquireRequestContext()
+		for i := range made {
+			rc.AddAttempt(failedAttempt(fmt.Sprintf("f-%d", i), false))
+		}
+		lost := failedAttempt("lost", false)
+		lost.NotSent = true
+		if got := rc.AddAttempt(lost); (got.AttemptID != "") != recorded {
+			t.Errorf("after %d attempts: recorded as %+v, want %v", made, got, recorded)
+		}
+		if made < MaxAttempts {
+			rc.AddAttempt(failedAttempt("next", false))
+		}
+		if snap := assertContiguous(t, rc); !hasModel(snap, "f-0") || hasModel(snap, "lost") != recorded || hasModel(snap, "next") != (made < MaxAttempts) {
+			t.Errorf("after %d attempts: record %v; want the attempts that were made", made, attemptModels(snap))
+		}
+		rc.Release()
 	}
 }

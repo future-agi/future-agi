@@ -247,35 +247,45 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 	}, ""
 }
 
-// recordUnbuilt returns the kind and reason to record an attempt with. When the
-// request's first one is made in place of a provider the gateway could not set up
-// (rc.UnbuiltPrimary), it is the model fallback, and that provider goes on the
-// record ahead of it: the same two entries a provider that refuses the connection
-// leaves. So do the providers of the fallback models that were passed over on the
-// way (rc.UnbuiltHops). Nothing was sent to them (NotSent), so they carry no
-// latency and no charge and do not feed the model's health.
+// recordUnbuilt returns the kind and reason to record an attempt with. When it is made
+// in place of a provider the gateway could not set up (rc.UnbuiltPrimary, and for the
+// fallback models rc.UnbuiltHops), that provider goes on the record ahead of it, and the
+// attempt is the model fallback: the same two entries a provider that refuses the
+// connection leaves. Nothing was sent to it (NotSent), so it carries no latency and no
+// charge and does not feed the model's health. reason is why the request moves on from
+// the attempt before; it stays when such a provider has none of its own.
 //
 // Only the record is told so, right before the attempt is added to it. What
 // decides whether the attempt may be sent, and what is held for it, sees the
 // request's first attempt, as it does without a record of the provider.
 func recordUnbuilt(rc *models.RequestContext, kind models.AttemptKind, reason string) (models.AttemptKind, string) {
-	if kind == models.AttemptPrimary {
-		u := rc.UnbuiltPrimary
-		if u == nil {
-			return kind, reason
+	first, hops := rc.UnbuiltPrimary, rc.UnbuiltHops
+	rc.UnbuiltPrimary, rc.UnbuiltHops = nil, nil
+	if first != nil {
+		addUnbuilt(rc, models.AttemptPrimary, models.ReasonNone, first)
+		if kind == models.AttemptPrimary {
+			kind, reason = fallbackKind(rc), first.Reason
 		}
-		rc.UnbuiltPrimary = nil
-		addUnbuilt(rc, kind, models.ReasonNone, u)
-		kind, reason = fallbackKind(rc), u.Reason
 	}
-	if len(rc.UnbuiltHops) > 0 {
-		for _, u := range rc.UnbuiltHops {
-			addUnbuilt(rc, kind, reason, u)
-			reason = u.Reason
+	for _, u := range hops {
+		addUnbuilt(rc, kind, reason, u)
+		if kind == models.AttemptPrimary { // nobody serves the model that was asked for
+			kind = fallbackKind(rc)
 		}
-		rc.UnbuiltHops = nil
+		reason = cmp.Or(u.Reason, reason)
 	}
 	return kind, reason
+}
+
+// movedOnFrom is why the request moves on from its latest attempt that was made, "" for
+// the first one.
+func movedOnFrom(rc *models.RequestContext) string {
+	for _, a := range slices.Backward(rc.AttemptsSnapshot()) {
+		if a.Outcome != models.OutcomeSkipped {
+			return routing.ReasonOfClass(a.ErrorClass)
+		}
+	}
+	return models.ReasonNone
 }
 
 func addUnbuilt(rc *models.RequestContext, kind models.AttemptKind, reason string, u *models.UnbuiltProvider) {
@@ -655,7 +665,7 @@ func (h *Handlers) logUnrecordable(rc *models.RequestContext, kind models.Attemp
 // not feed the model's health.
 func (h *Handlers) recordSkippedHop(rc *models.RequestContext, kind models.AttemptKind, reason, providerID, model string) {
 	class, origin := routing.ClassifyError(routing.SkipHop(nil, reason), 0)
-	kind, _ = recordUnbuilt(rc, kind, models.ReasonNone)
+	kind, _ = recordUnbuilt(rc, kind, movedOnFrom(rc))
 	rc.AddAttempt(models.Attempt{
 		Kind:           kind,
 		Reason:         reason,

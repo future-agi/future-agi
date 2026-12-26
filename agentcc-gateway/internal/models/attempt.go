@@ -332,7 +332,8 @@ func (rc *RequestContext) nextFinancialIDLocked() string {
 // carries no charge (reclaimable): that one is dropped, the attempts after it
 // move up one index (their AttemptIDs with it), and the new one is the last.
 // A new skipped attempt, never sent and never charged, is not recorded once
-// the record is full, nor is a provider that could not be set up (NotSent), nor
+// the record is full. A provider that could not be set up (NotSent) is not either
+// when it would take the last slot: the attempt after it needs that. Nor
 // is any attempt when no slot can be reclaimed: then
 // a is returned with Index 0 and an empty AttemptID. The gateway asks
 // CanRecordAttempt before it sends an attempt, so an attempt that was sent
@@ -343,7 +344,8 @@ func (rc *RequestContext) AddAttempt(a Attempt) Attempt {
 	if a.FinancialID == "" {
 		a.FinancialID = rc.nextFinancialIDLocked()
 	}
-	if len(rc.attempts) >= MaxAttempts && (a.Outcome == OutcomeSkipped || a.NotSent || !rc.reclaimSlotLocked()) {
+	if a.NotSent && len(rc.attempts) >= MaxAttempts-1 ||
+		len(rc.attempts) >= MaxAttempts && (a.Outcome == OutcomeSkipped || !rc.reclaimSlotLocked()) {
 		a.Index, a.AttemptID = 0, ""
 		return a
 	}

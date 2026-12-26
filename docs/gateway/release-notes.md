@@ -3493,8 +3493,10 @@ request itself.
   a provider that refuses the connection already left.
 - The same holds for a provider of a fallback model in the middle of a longer chain. When
   the gateway cannot set it up, because its host does not resolve or its settings are
-  wrong, it stands between the attempt before it and the model that answered. The last
-  model of a chain is not named: no attempt comes after it.
+  wrong, it stands between the attempt before it and the model that answered. It is named
+  too behind a model that nobody serves, and beside a provider that rests after failures.
+  The last model of a chain is not named: no attempt comes after it. A request with 15
+  attempts or more has no room for such an entry.
 - The search in **Logs** also finds a request by the name of a provider that
   failed in it.
 - `GET /agentcc/request-logs/export/` adds `failed_attempts` after the other

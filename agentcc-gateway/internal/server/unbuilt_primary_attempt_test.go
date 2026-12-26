@@ -82,12 +82,13 @@ func TestFallbackNamesTheProviderThatCouldNotBeSetUp(t *testing.T) {
 	// send returns the answer's status and the attempts the log is given. begun
 	// is the first attempt as the checks before it saw it.
 	var begun string
+	breakers := routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)
 	send := func(t *testing.T, body string) (int, []models.Attempt) {
 		t.Helper()
 		capture := &attemptsCapture{}
 		h := NewHandlers(registry, pipeline.NewEngine(authplugin.New(keys, true), capture), 1<<20, 5*time.Second, 10*time.Second,
 			nil, nil, nil,
-			routing.NewHealthMonitor(routing.NewLatencyTracker(0.2), routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)),
+			routing.NewHealthMonitor(routing.NewLatencyTracker(0.2), breakers),
 			nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, store, cache, keys)
 		begun = ""
 		h.hookObserver = func(hook, detail string, _ *models.RequestContext) {
@@ -161,12 +162,16 @@ func TestFallbackNamesTheProviderThatCouldNotBeSetUp(t *testing.T) {
 			{"after one that is down", "down-mini", "", "primary down error, model_fallback lost error status_5xx, model_fallback spare success network"},
 			{"the caller's models[]", "gone-mini", `,"models":["lost-mini","spare-mini"]`, "primary gone error, request_fallback lost error network, request_fallback spare success network"},
 			{"a chain that is gone through twice", "gone-longer", "", "primary gone error, model_fallback lost error network, model_fallback refuses error network, model_fallback refuses error network, model_fallback spare success network"},
+			{"behind a model that nobody serves", "nobody-has-it", `,"models":["lost-mini","spare-mini"]`, "primary lost error, request_fallback spare success network"},
 			{"with nothing after it, as before", "refuses-last", "", "primary refuses error"},
 		} {
 			t.Run("in the middle: "+tc.name+" stream="+stream, func(t *testing.T) {
 				status, attempts := send(t, `{"model":"`+tc.model+`","stream":`+stream+tc.extra+`,"messages":[{"role":"user","content":"hi"}]}`)
 				var got []string
 				for i, a := range attempts {
+					if i > 0 && a.StartedAt.Before(attempts[i-1].StartedAt) {
+						t.Errorf("attempt %d started at %v, before the one ahead of it at %v", i+1, a.StartedAt, attempts[i-1].StartedAt)
+					}
 					got = append(got, strings.TrimSpace(string(a.Kind)+" "+a.Provider+" "+string(a.Outcome)+" "+a.Reason))
 					if a.Index != i+1 || a.Provider == "lost" && (!a.NotSent || a.Billable || a.CredentialType != models.CredentialBYOK || !strings.Contains(a.ErrorMessage, `"lost"`) || !strings.Contains(a.ErrorMessage, "another-host.invalid")) {
 						t.Errorf("attempt %d = %+v", i+1, a)
@@ -184,6 +189,26 @@ func TestFallbackNamesTheProviderThatCouldNotBeSetUp(t *testing.T) {
 			})
 		}
 	}
+
+	// A fallback whose circuit is open is no attempt. The providers before and after it are
+	// named all the same.
+	t.Run("in the middle: behind an open circuit", func(t *testing.T) {
+		breakers = routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{Enabled: true, FailureThreshold: 1, SuccessThreshold: 1, Cooldown: time.Hour, GateDirectCalls: true}, nil)
+		defer func() { breakers = routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil) }()
+		for _, want := range []string{"gone down lost spare", "gone lost spare"} { // the first call opens it
+			status, attempts := send(t, `{"model":"gone-mini","models":["down-mini","lost-mini","spare-mini"],"messages":[{"role":"user","content":"hi"}]}`)
+			var got []string
+			for _, a := range attempts {
+				got = append(got, a.Provider)
+			}
+			if named := strings.Join(got, " "); status != http.StatusOK || named != want {
+				t.Errorf("status %d, attempts at %s, want %s", status, named, want)
+			}
+			if attempts[0].Kind != models.AttemptPrimary || attempts[len(attempts)-1].Reason != models.ReasonNetwork {
+				t.Errorf("attempts %+v", attempts)
+			}
+		}
+	})
 
 	// With nothing to take its place the answer names the provider, and no
 	// call was made.
@@ -236,5 +261,32 @@ func TestAFallbackModelNotesAProviderThatCouldNotBeSetUpWhenNothingServesIt(t *t
 				t.Errorf("noted for a choice that is no chain: %+v", rc.UnbuiltHops[0])
 			}
 		})
+	}
+}
+
+// Before an attempt that is skipped, such a provider has the reason of the failure before
+// it, and one without a reason of its own leaves that to the next.
+func TestAProviderThatCouldNotBeSetUpKeepsTheReasonOfTheMove(t *testing.T) {
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	(&Handlers{}).recordSkippedHop(rc, models.AttemptPrimary, models.ReasonPolicy, "p", "m")
+	rc.AddAttempt(models.Attempt{Kind: models.AttemptPrimary, Provider: "down", Model: "m", Outcome: models.OutcomeError, ErrorClass: models.ErrClassUpstream5xx})
+	rc.UnbuiltHops = []*models.UnbuiltProvider{{Provider: "blocked", Model: "m", Class: models.ErrClassUnknown, Origin: models.OriginGateway}, {Provider: "lost", Model: "m", Class: models.ErrClassNetwork, Reason: models.ReasonNetwork}}
+	(&Handlers{}).recordSkippedHop(rc, models.AttemptModelFallback, models.ReasonSkippedBudget, "dear", "m")
+	var got []string
+	for _, a := range rc.AttemptsSnapshot() {
+		got = append(got, a.Provider+":"+a.Reason)
+	}
+	if want := "p:policy down: blocked:status_5xx lost:status_5xx dear:skipped_budget"; strings.Join(got, " ") != want {
+		t.Errorf("got %s, want %s", strings.Join(got, " "), want)
+	}
+	if sentAttempt(rc) != true {
+		t.Error("the call to down was sent")
+	}
+	other := models.AcquireRequestContext()
+	defer other.Release()
+	other.AddAttempt(models.Attempt{Provider: "lost", Outcome: models.OutcomeError, NotSent: true})
+	if sentAttempt(other) {
+		t.Error("a provider that could not be set up was not sent anything")
 	}
 }

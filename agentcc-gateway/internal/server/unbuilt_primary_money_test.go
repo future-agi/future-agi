@@ -72,6 +72,7 @@ func TestFallbackFromAProviderThatCouldNotBeSetUpChargesTheSame(t *testing.T) {
 	ask := `,"max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`
 	for _, tc := range []struct{ name, path, direct, saved string }{
 		{"the org's chain", chat, `{"model":"gpt-4o"` + ask, `{"model":"gone-mini"` + ask},
+		{"such a provider behind a model that nobody serves", chat, `{"model":"gpt-4o"` + ask, `{"model":"nobody-has-it","models":["lost-mini","gpt-4o"]` + ask},
 		{"a chain with another such provider", chat, `{"model":"gpt-4o"` + ask, `{"model":"gone-long"` + ask},
 		{"the caller's models[]", chat, `{"model":"gpt-4o"` + ask, `{"model":"gone-mini","models":["gpt-4o"]` + ask},
 		{"messages", messages, `{"model":"gpt-4o"` + ask, `{"model":"gone-mini"` + ask},
@@ -92,7 +93,7 @@ func TestFallbackFromAProviderThatCouldNotBeSetUpChargesTheSame(t *testing.T) {
 			want, got := charged(tc.direct), charged(tc.saved)
 			attempts, _, _, _ := capture.last()
 			last := len(attempts) - 1
-			if want := map[bool]int{false: 2, true: 3}[strings.Contains(tc.saved, "gone-long")]; last != want-1 || attempts[0].Provider != "gone" || attempts[last].Outcome != models.OutcomeSuccess {
+			if want := map[bool]int{false: 2, true: 3}[strings.Contains(tc.saved, "gone-long")]; last != want-1 || attempts[0].Outcome != models.OutcomeError || !attempts[0].NotSent || attempts[last].Outcome != models.OutcomeSuccess {
 				t.Fatalf("attempts %+v; want the failed providers and the fallback", attempts)
 			}
 			if want["x-agentcc-charge"] == "" || want["x-agentcc-charge-known"] != "true" {

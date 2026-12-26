@@ -407,7 +407,7 @@ func TestSettledMarkerOutlivesTheWaitingCall(t *testing.T) {
 	if _, err := ledger.Settle(bg, "org", "req", waitingCall("org", "req").Fallback); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := ledger.client.Redis().Keys(bg, "*settled:req").Result()
+	keys, err := ledger.client.Redis().Keys(bg, ledger.prefix+"*settled:req").Result()
 	if err != nil || len(keys) != 1 {
 		t.Fatalf("settled markers %v (%v)", keys, err)
 	}
