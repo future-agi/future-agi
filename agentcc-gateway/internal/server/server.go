@@ -67,7 +67,7 @@ type Server struct {
 	configPath           string
 	reloadHooks          []func(*config.Config) // run after a config reload applied
 	httpServer           *http.Server
-	bodyLine             *middleware.BodyLine // nil when server.max_waiting_bodies is off
+	bodyLine             *middleware.BodyLine
 	bodyBudget           *middleware.BodyBudget
 	httpsServer          *http.Server
 	certs                *certReloader
@@ -163,6 +163,9 @@ type Server struct {
 	// budgetLevelSpend reads what a budget level has spent, for GET /v1/key
 	// (key_budget_spend.go); nil on a gateway without the budget plugin.
 	budgetLevelSpend func(orgID, level, key, period string) (usd float64, known bool)
+	// tagBudgetSpend reads what a tag budget has spent, for the Budgets page
+	// (admin_tag_budgets.go).
+	tagBudgetSpend func(orgID, key, period string) (usd float64, known bool, since time.Time)
 
 	// internalInspections records non-HTTP internal execution entrypoints in
 	// the route inspection inventory.
@@ -1059,6 +1062,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		adminRouter.Handle("PUT", "/-/orgs/{org_id}/config", orgHandlers.SetOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/config", orgHandlers.GetOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/ratelimits/usage", s.adminOrgRateLimitUsage)
+		adminRouter.Handle("GET", "/-/orgs/{org_id}/budgets/tags", s.adminOrgTagBudgets)
 		runGuards := newAdminRunGuardHandlers(orgHandlers, redisClient, cfg.Redis.Prefix)
 		adminRouter.handleEscapedParam("GET", "/-/orgs/{org_id}/runs/{run_id}/guard", "run_id", runGuards.handle(runGuardRead))
 		adminRouter.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/stop", "run_id", runGuards.handle(runGuardStop))
@@ -1298,8 +1302,13 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	}
 	sessionStreams := newSessionStreamRoutes(cfg)
 	s.bodyLine = newBodyLine(cfg.Server)
+	handler = answersTakeTurns(s.bodyLine)(handler)
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
-	handler = waitToDecode(s.bodyLine, cfg.Server.MaxRequestBodySize, checksOfCaller(engine))(handler)
+	bodies := s.bodyLine
+	if cfg.Server.MaxWaitingBodies <= 0 {
+		bodies = nil
+	}
+	handler = waitToDecode(bodies, cfg.Server.MaxRequestBodySize, checksOfCaller(engine))(handler)
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
 	s.bodyBudget = middleware.NewBodyBudget(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight)

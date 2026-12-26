@@ -993,6 +993,25 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   // In user mode there is no project context — observeId is null and all
   // grids/queries omit project_id so the backend scopes by org.
   const observeId = isUserMode ? null : routeObserveId;
+  // The view stays mounted when the project changes (header switch or
+  // Back/Forward). Start each project with none of the previous one's
+  // filters; its own stored filters are restored by the filtersStorageKey
+  // effect after this render commits.
+  const [filtersProjectId, setFiltersProjectId] = useState(observeId);
+  if (filtersProjectId !== observeId) {
+    setFiltersProjectId(observeId);
+    setExtraFiltersRaw([]);
+    setCompareExtraFiltersRaw([]);
+    setFilterChipsSaved(false);
+    setFilterTarget("primary");
+    setSkillLink({
+      source: null,
+      sort: null,
+      signature: null,
+      dateKey: null,
+      unreadable: false,
+    });
+  }
   const { mutate: addAnnotationValues } = useSpanAnnotationSave({
     projectId: observeId,
     onSaved: () => setOpenAnnotateDrawer(false),

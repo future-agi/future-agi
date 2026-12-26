@@ -91,6 +91,7 @@ class ProviderConfig(GatewayAdminContractModel):
     enabled: bool | None = None
     max_concurrent: int | None = Field(None, validation_alias=AliasChoices('max_concurrent', 'maxConcurrent'))
     conn_pool_size: int | None = Field(None, validation_alias=AliasChoices('conn_pool_size', 'connPoolSize'))
+    pass_unknown_options: bool | None = Field(None, validation_alias=AliasChoices('pass_unknown_options', 'passUnknownOptions'))
     aws_access_key_id: str | None = Field(None, validation_alias=AliasChoices('aws_access_key_id', 'awsAccessKeyId', 'awsAccessKeyID'))
     aws_secret_access_key: str | None = Field(None, validation_alias=AliasChoices('aws_secret_access_key', 'awsSecretAccessKey'))
     aws_region: str | None = Field(None, validation_alias=AliasChoices('aws_region', 'awsRegion'))
@@ -562,6 +563,7 @@ class BudgetLevelConfig(GatewayAdminContractModel):
     include_byok: bool | None = Field(None, validation_alias=AliasChoices('include_byok', 'includeByok'))
     alert_thresholds: list[Annotated[float, Field(gt=0)]] | None = Field(None, validation_alias=AliasChoices('alert_thresholds', 'alertThresholds'))
     throttle_rpm: Annotated[int, Field(ge=1)] | None = Field(None, validation_alias=AliasChoices('throttle_rpm', 'throttleRpm', 'throttleRPM'))
+    request_tags: bool | None = Field(None, validation_alias=AliasChoices('request_tags', 'requestTags'))
 
 
 class AdmissionCapRefusalMetadata(GatewayAdminContractModel):

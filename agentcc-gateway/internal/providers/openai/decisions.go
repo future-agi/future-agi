@@ -43,7 +43,7 @@ func (p *Provider) CreateDecision(ctx context.Context, req *models.DecisionReque
 	}
 	defer resp.Body.Close()
 
-	data, err := answer.Read(resp.Body, models.MaxDecisionResponseBytes+1)
+	data, err := answer.Read(ctx, resp.Body, models.MaxDecisionResponseBytes+1)
 	if err != nil {
 		if errors.Is(err, answer.ErrTooManyEntries) {
 			return nil, models.DecisionInvalidResponse(decisionsVendor)
@@ -57,7 +57,9 @@ func (p *Provider) CreateDecision(ctx context.Context, req *models.DecisionReque
 	if len(data) > models.MaxDecisionResponseBytes {
 		return nil, models.DecisionInvalidResponse(decisionsVendor)
 	}
-	parsed, ok := models.ParseDecisionResponse(data)
+	var parsed *models.DecisionResponse
+	var ok bool
+	answer.InTurn(ctx, len(data), func() { parsed, ok = models.ParseDecisionResponse(data) })
 	if !ok {
 		return nil, models.DecisionInvalidResponse(decisionsVendor)
 	}

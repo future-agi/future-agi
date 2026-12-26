@@ -1,7 +1,12 @@
 package models
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
+	"reflect"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -60,5 +65,89 @@ func TestJoinAnswerParts(t *testing.T) {
 	}
 	if got := AnswerText(json.RawMessage(`[{"type":"image_url"}]`)); got != `[{"type":"image_url"}]` {
 		t.Errorf("AnswerText without a text = %q", got)
+	}
+}
+
+type captureWarnHandler struct {
+	mu      sync.Mutex
+	records []slog.Record
+}
+
+func (h *captureWarnHandler) Enabled(_ context.Context, level slog.Level) bool {
+	return level >= slog.LevelWarn
+}
+
+func (h *captureWarnHandler) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	h.records = append(h.records, r.Clone())
+	h.mu.Unlock()
+	return nil
+}
+
+func (h *captureWarnHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *captureWarnHandler) WithGroup(string) slog.Handler      { return h }
+
+func TestAnswerPartsWarnsOnceForManyUnknownParts(t *testing.T) {
+	h := &captureWarnHandler{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(h))
+	defer slog.SetDefault(prev)
+
+	var items []string
+	items = append(items, `{"type":"text","text":"hello"}`)
+	for range 10 {
+		items = append(items, `{"type":"image_url","image_url":"x"}`)
+	}
+	for range 5 {
+		items = append(items, `{"type":"audio"}`)
+	}
+	items = append(items, `{"type":"INVALID!"}`, `{"type":""}`)
+	raw := json.RawMessage("[" + strings.Join(items, ",") + "]")
+
+	text, reasoning, ok := answerParts(raw)
+	if !ok || text != "hello" || reasoning != "" {
+		t.Fatalf("answerParts = (%q, %q, %v), want (%q, %q, true)", text, reasoning, ok, "hello", "")
+	}
+
+	h.mu.Lock()
+	records := append([]slog.Record(nil), h.records...)
+	h.mu.Unlock()
+
+	if len(records) != 1 {
+		t.Fatalf("warn count = %d, want 1", len(records))
+	}
+	var gotCount int64
+	var gotKinds []string
+	records[0].Attrs(func(a slog.Attr) bool {
+		switch a.Key {
+		case "count":
+			gotCount = a.Value.Int64()
+		case "kinds":
+			if s, ok := a.Value.Any().([]string); ok {
+				gotKinds = s
+			}
+		}
+		return true
+	})
+	if gotCount != 17 {
+		t.Errorf("count = %d, want 17", gotCount)
+	}
+	wantKinds := []string{"image_url", "audio", "unknown"}
+	if !reflect.DeepEqual(gotKinds, wantKinds) {
+		t.Errorf("kinds = %v, want %v", gotKinds, wantKinds)
+	}
+
+	// Known parts emit no warning.
+	h.mu.Lock()
+	h.records = nil
+	h.mu.Unlock()
+	if _, _, ok := answerParts(json.RawMessage(`[{"type":"text","text":"ok"},{"type":"reference"}]`)); !ok {
+		t.Fatal("expected ok for known parts")
+	}
+	h.mu.Lock()
+	afterKnown := len(h.records)
+	h.mu.Unlock()
+	if afterKnown != 0 {
+		t.Fatalf("warn count for known parts = %d, want 0", afterKnown)
 	}
 }

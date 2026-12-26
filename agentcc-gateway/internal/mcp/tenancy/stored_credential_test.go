@@ -1,0 +1,67 @@
+package tenancy
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/mcp"
+)
+
+// A token that an admin stored is no account of the person who calls. The answer
+// says what is wrong with it and who can replace it, not "Connect your account".
+func TestStoredCredentialIsNamedAsThat(t *testing.T) {
+	const (
+		remedy = "An Owner or Admin can replace it in Connectors & MCP > Security & approvals > Credentials."
+		stored = `{"enabled":true,"servers":{"github":{"url":"` + urlA + `","credential":{"mode":"shared","credential_id":"credential-one","state":"STATE","secret":{"type":"bearer","value":"synthetic"}}}}}`
+	)
+	down := errors.New("synthetic network fault")
+	for name, tc := range map[string]struct {
+		cfg    string
+		answer error
+		says   string // "" is no refusal for a credential
+	}{
+		"refused by the server": {strings.Replace(stored, "STATE", "active", 1), &mcp.HTTPStatusError{Status: 401}, "This server refused its stored credential. " + remedy},
+		"forbidden":             {strings.Replace(stored, "STATE", "active", 1), &mcp.HTTPStatusError{Status: 403}, "The gateway could not connect to this server with its stored credential. " + remedy},
+		"the server is down":    {strings.Replace(stored, "STATE", "active", 1), down, "The gateway could not connect to this server with its stored credential. " + remedy},
+		"expired":               {strings.Replace(stored, "STATE", "expired", 1), nil, "The stored credential of this server has expired. " + remedy},
+		"revoked":               {strings.Replace(stored, "STATE", "revoked", 1), nil, "The stored credential of this server was changed or removed. " + remedy},
+		"a person's own account": {`{"enabled":true,"servers":{"github":{"url":"` + urlA + `","credential":{"mode":"per_user"}}}}`, nil,
+			"Connect your account for this server to use its tools."},
+		"no credential": {`{"enabled":true,"servers":{"github":{"url":"` + urlA + `"}}}`, down, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, Options{RetryInitial: time.Hour, RetryMax: time.Hour})
+			r.factory.upstream(urlA, "search")
+			if tc.answer != nil {
+				d := *r.deps.Load()
+				d.ClientFactory = func(mcp.ClientConfig) (mcp.UpstreamClient, error) { return nil, tc.answer }
+				r.deps.Store(&d)
+			}
+			r.push("org-a", 1, tc.cfg)
+			_, pool := r.resolve("org-a")
+			if tc.answer != nil {
+				eventually(t, "the failure is known", func() bool { s, _ := pool.Server("github"); return s.LastError != "" })
+			}
+			_, err := pool.Client("github", "", mcp.AuthOverride{})
+			var d *mcp.Denial
+			if tc.says == "" {
+				if err == nil || errors.As(err, &d) {
+					t.Fatalf("a server without a credential answered %v, want its own failure", err)
+				}
+				return
+			}
+			requireCredentialRefusal(t, err)
+			if errors.As(err, &d); d.Message != tc.says {
+				t.Errorf("message = %q\n   want = %q", d.Message, tc.says)
+			}
+			if meta := d.Metadata.(map[string]any); meta["reason"] == mcp.StoredRefused || meta["reason"] == mcp.StoredNotConnected {
+				t.Errorf("reason = %v, which no client knows", meta["reason"])
+			}
+			if shown := mcp.UpstreamFailure(err, urlA); shown != tc.says {
+				t.Errorf("last_error = %q\n      want = %q", shown, tc.says)
+			}
+		})
+	}
+}

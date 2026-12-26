@@ -148,12 +148,12 @@ func RelayReadError(err error, status int, what string) *models.APIError {
 // ReadNativeRelayResponse returns only the status for a provider rejection.
 // The relay does not need the body to map it to a protocol-specific error.
 // what names the answer for a failed read (see RelayReadError).
-func ReadNativeRelayResponse(resp *http.Response, what string) ([]byte, int, error) {
+func ReadNativeRelayResponse(ctx context.Context, resp *http.Response, what string) ([]byte, int, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return nil, resp.StatusCode, nil
 	}
-	body, err := answer.Read(resp.Body, 10*1024*1024)
+	body, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, RelayReadError(err, resp.StatusCode, what)
 	}

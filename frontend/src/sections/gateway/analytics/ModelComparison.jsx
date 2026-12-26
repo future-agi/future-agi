@@ -59,6 +59,7 @@ export function boundPerRequestCost(value) {
 const rowCost = (value, row, of) =>
   costTotal(value, {
     unpriced: row?.unpriced_requests,
+    estimated: row?.estimated_cost_requests,
     requests: row?.request_count,
     cell: true,
     of,

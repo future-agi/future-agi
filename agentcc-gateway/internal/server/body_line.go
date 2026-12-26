@@ -23,15 +23,14 @@ type unreadBody struct {
 
 func (b *unreadBody) Read([]byte) (int, error) { return 0, b.err }
 
-// newBodyLine is the line of server.max_waiting_bodies, nil when that is off. One
-// CPU stays free of large bodies, for the checks of all other calls.
+// newBodyLine is the line for large answers, and for the large request bodies of
+// server.max_waiting_bodies. There is a place for each CPU, and with more
+// than one CPU, one of them stays free of bodies.
 func newBodyLine(cfg config.ServerConfig) *middleware.BodyLine {
-	if cfg.MaxWaitingBodies <= 0 {
-		return nil
-	}
-	places := max(runtime.GOMAXPROCS(0)-1, 1)
-	slog.Info("large request bodies wait for their turn", "decoded_at_once", places, "max_waiting", cfg.MaxWaitingBodies)
-	return middleware.NewBodyLine(places, cfg.MaxWaitingBodies, cfg.MaxInFlightCeiling())
+	places := runtime.GOMAXPROCS(0)
+	bodies := max(places-1, 1)
+	slog.Info("large answers and request bodies wait for their turn", "at_once", places, "bodies_at_once", bodies, "max_waiting_bodies", cfg.MaxWaitingBodies)
+	return middleware.NewBodyLine(places, bodies, cfg.MaxWaitingBodies, cfg.MaxInFlightCeiling())
 }
 
 // waitToDecode reads a body with lists that are decoded, gets the room that their
