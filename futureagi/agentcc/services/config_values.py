@@ -1,20 +1,27 @@
-"""Values of an organization's config that can only be a mistake.
+"""Values of an organization's config that cannot be right.
 
-They were saved and pushed as if they worked: a price below zero made calls count too
-little or nothing, a check's time limit below zero did nothing, and an alert channel
-without an address, or with the name of another one, lost its alerts without a word.
-
-Only what a save introduces or changes is refused. A value that is stored already never
-blocks a save of something else.
+Only a value that the gateway reads counts: a custom price or an alert channel does
+nothing while its part is off, and is taken then. Only what a save brings in is refused.
+A value that worked, or did harm, before the save never holds up a save of something
+else; switching its part on is a save that brings it in.
 """
 
-from collections import Counter
 from collections.abc import Iterator, Mapping
 from typing import Any
 
 from agentcc.services.config_push import OrgConfigRejected
+from agentcc.services.org_config_secrets import alerting_as_pushed
 
 _CHANNELS_WITH_AN_ADDRESS = ("webhook", "slack")
+# The gateway prices no call by the two batch prices beside these.
+_PRICES_PER_TOKEN = (
+    "input_per_token",
+    "inputPerToken",
+    "output_per_token",
+    "outputPerToken",
+    "cached_input_per_token",
+    "cachedInputPerToken",
+)
 
 
 class BadConfigValue(OrgConfigRejected):
@@ -22,36 +29,36 @@ class BadConfigValue(OrgConfigRejected):
 
     code = "bad_config_value"
 
-    def __init__(self, path: str, reason: str) -> None:
+    def __init__(self, path: str, sentence: str) -> None:
         self.param = path
-        super().__init__(f"{path} {reason}")
+        super().__init__(sentence)
 
 
 def reject_changed_bad_values(config: Any, stored: Any) -> None:
     """Refuse ``config`` for such a value that ``stored``, the active version or None,
-    does not hold. Run it after secrets are encrypted: an address that a save leaves
-    blank to keep is the stored one again then."""
-    held = dict(_numbers(stored))
-    for path, number in _numbers(config):
-        if _below_zero(number) and held.get(path) != number:
-            raise BadConfigValue(path, "must not be below zero.")
+    does not hold. Run it on the version as it is stored, after a masked secret was
+    put back: an address that was left blank is a missing one."""
+    held = dict(_prices(stored))
+    for path, price in _prices(config):
+        if _below_zero(price) and held.get(path) != price:
+            raise BadConfigValue(path, f"{path} must not be below zero.")
 
-    channels, before = _alert_channels(config), _alert_channels(stored)
-    without = {(name, kind) for _path, name, kind, url in before if not url}
-    for path, name, kind, url in channels:
-        needs_one = kind in _CHANNELS_WITH_AN_ADDRESS
-        if needs_one and not url and (name, kind) not in without:
+    channels, before = _live_channels(config), _live_channels(stored)
+    without = [(ch["name"], ch["type"]) for _path, ch in before if not ch["url"]]
+    for path, ch in channels:
+        needs_one = str(ch["type"] or "").lower() in _CHANNELS_WITH_AN_ADDRESS
+        if needs_one and not ch["url"] and (ch["name"], ch["type"]) not in without:
             raise BadConfigValue(
-                f"{path}.url", "is missing: the channel has nowhere to send an alert."
+                f"{path}.url",
+                f'Give the alert channel "{ch["name"] or ""}" a URL, or remove it.',
             )
-    used_before = Counter(name for _path, name, _kind, _url in before)
-    used: Counter[Any] = Counter()
-    for path, name, _kind, _url in channels:
-        used[name] += 1
-        if used[name] > max(1, used_before[name]):
+    for _path, ch in channels:
+        named = _different_ones(channels, ch["name"])
+        if len(named) > max(1, len(_different_ones(before, ch["name"]))):
             raise BadConfigValue(
-                f"{path}.name",
-                "is the name of another channel, and only one of them would get alerts.",
+                f"{named[-1][0]}.name",
+                f'Two alert channels have the name "{ch["name"] or ""}", and only one '
+                "of them would get alerts. Rename one.",
             )
 
 
@@ -66,38 +73,55 @@ def _below_zero(number: Any) -> bool:
         return False
 
 
-def _numbers(config: Any) -> Iterator[tuple[str, Any]]:
-    """(field path, value) of each price and of the checks' time limit."""
+def _prices(config: Any) -> Iterator[tuple[str, Any]]:
+    """(field path, value) of each price that the gateway counts calls with."""
     overrides = _mapping(getattr(config, "model_database", None)).get("overrides")
     for model, override in _mapping(overrides).items():
         for field, price in _mapping(_mapping(override).get("pricing")).items():
-            yield f"model_database.overrides.{model}.pricing.{field}", price
+            if field in _PRICES_PER_TOKEN:
+                yield f"model_database.overrides.{model}.pricing.{field}", price
     costs = _mapping(getattr(config, "cost_tracking", None))
+    if not costs.get("enabled"):
+        return
     custom = costs.get("custom_pricing") or costs.get("customPricing")
     for model, prices in _mapping(custom).items():
         for field, price in _mapping(prices).items():
             yield f"cost_tracking.custom_pricing.{model}.{field}", price
-    guardrails = _mapping(getattr(config, "guardrails", None))
-    limit = guardrails.get("timeout_ms", guardrails.get("timeoutMs"))
-    yield "guardrails.timeout_ms", limit
 
 
-def _alert_channels(config: Any) -> list[tuple[str, Any, str, Any]]:
-    """(field path, name, type, address) of each channel that is on, in both stored
-    shapes: a list, and a map by name."""
-    channels = _mapping(getattr(config, "alerting", None)).get("channels")
+Channels = list[tuple[str, dict[str, Any]]]
+
+
+def _live_channels(config: Any) -> Channels:
+    """(field path, channel) of each channel that is on, as the gateway gets it, from
+    both stored shapes: a list, and a map by name. None while alerting is off."""
+    alerting = _mapping(getattr(config, "alerting", None))
+    if not alerting.get("enabled"):
+        return []
+    channels = _mapping(alerting_as_pushed(alerting)).get("channels")
+    items: list[tuple[str, Any]]
     if isinstance(channels, Mapping):
+        # An entry's own name goes before its key (config_push._as_named_entries).
         items = [
-            (f"alerting.channels.{name}", name, channel)
-            for name, channel in channels.items()
+            (f"alerting.channels.{key}", {"name": key, **_mapping(channel)})
+            for key, channel in channels.items()
         ]
     else:
         items = [
-            (f"alerting.channels[{i}]", _mapping(channel).get("name"), channel)
+            (f"alerting.channels[{i}]", channel)
             for i, channel in enumerate(channels if isinstance(channels, list) else [])
         ]
     return [
-        (path, name, str(channel.get("type") or "").lower(), channel.get("url"))
-        for path, name, channel in items
+        (path, {key: channel.get(key) for key in ("name", "type", "url", "headers")})
+        for path, channel in items
         if isinstance(channel, Mapping) and channel.get("enabled") is not False
     ]
+
+
+def _different_ones(channels: Channels, name: Any) -> Channels:
+    """The channels with this name, an exact repeat left out: it changes nothing."""
+    found: Channels = []
+    for path, channel in channels:
+        if channel["name"] == name and channel not in [ch for _path, ch in found]:
+            found.append((path, channel))
+    return found

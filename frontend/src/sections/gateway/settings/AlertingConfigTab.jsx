@@ -37,7 +37,7 @@ import {
   extractChannels,
 } from "../monitoring/alertingModel";
 import { useTyped } from "./typedEntries";
-import { channelNameProblem } from "./valueProblems";
+import { channelNameProblem, lacksUrl } from "./valueProblems";
 
 const CONDITIONS = [
   { value: ">=", label: ">=" },
@@ -218,8 +218,8 @@ const AlertingConfigTab = ({
                       // A URL that carries a credential (a Slack incoming
                       // webhook, a token in its path or query) is stored
                       // write-only and reads back as a mask: dots with
-                      // Replace, never the mask as a value. Leaving it, or a
-                      // blank after Replace, keeps the stored URL.
+                      // Replace, never the mask as a value. Leaving it keeps
+                      // the stored URL; a blank after Replace does not.
                       <SecretField
                         label="URL"
                         value={ch.url}
@@ -235,6 +235,12 @@ const AlertingConfigTab = ({
                         size="small"
                         label="URL"
                         value={ch.url || ""}
+                        error={lacksUrl(ch)}
+                        helperText={
+                          lacksUrl(ch)
+                            ? "Without a URL its alerts go nowhere"
+                            : undefined
+                        }
                         onChange={(e) =>
                           handleChannelChange(idx, "url", e.target.value)
                         }

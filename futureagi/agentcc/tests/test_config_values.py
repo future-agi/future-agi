@@ -1,9 +1,7 @@
-"""A save is refused for a value that can only be a mistake, by every way of saving.
+"""A save is refused for a value that cannot be right, by every way of saving, and only
+for one that the gateway reads: what works, or does nothing, is saved as before."""
 
-A price below zero, a check's time limit below zero and an alert channel that has no
-address or the name of another one were saved as "applied" and did harm without a word.
-"""
-
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +11,7 @@ from agentcc.services.config_values import BadConfigValue, reject_changed_bad_va
 
 HOOK = {"name": "ops", "type": "webhook", "url": "https://hooks.example/a"}
 LOG = {"name": "dock", "type": "log"}
+OTHER_LOG = {**LOG, "headers": {"x-team": "b"}}
 NO_URL = {"name": "ops", "type": "webhook", "url": ""}
 
 
@@ -24,17 +23,29 @@ def _prices(field, price):
     return {"overrides": {"m": {"pricing": {field: price}}}}
 
 
+def _custom(field, price, enabled=True):
+    return {"enabled": enabled, "custom_pricing": {"m": {field: price}}}
+
+
+def _alerting(channels, enabled=True):
+    return {"enabled": enabled, "channels": channels}
+
+
 @pytest.mark.parametrize(
     ("section", "value", "path"),
     [
         ("model_database", _prices("input_per_token", -0.002), "pricing.input_per"),
         ("model_database", _prices("output_per_token", "-1"), "pricing.output_per"),
-        ("cost_tracking", {"custom_pricing": {"m": {"input_per_mtok": -1}}}, "m.input"),
-        ("cost_tracking", {"customPricing": {"m": {"outputPerMtok": -1}}}, "m.output"),
-        ("guardrails", {"timeout_ms": -5}, "guardrails.timeout_ms"),
-        ("alerting", {"channels": [LOG, NO_URL]}, "channels[1].url"),
-        ("alerting", {"channels": {"ops": {"type": "slack"}}}, "channels.ops.url"),
-        ("alerting", {"channels": [LOG, HOOK, LOG]}, "channels[2].name"),
+        ("cost_tracking", _custom("input_per_mtok", -1), "m.input"),
+        (
+            "cost_tracking",
+            {"enabled": True, "customPricing": {"m": {"outputPerMtok": -1}}},
+            "m.output",
+        ),
+        ("alerting", _alerting([LOG, NO_URL]), "channels[1].url"),
+        ("alerting", _alerting({"ops": {"type": "slack"}}), "channels.ops.url"),
+        ("alerting", _alerting([LOG, HOOK, OTHER_LOG]), "channels[2].name"),
+        ("alerting", _alerting({"a": LOG, "b": OTHER_LOG}), "channels.b.name"),
     ],
 )
 def test_it_is_refused_once_and_kept_when_stored(section, value, path):
@@ -43,7 +54,6 @@ def test_it_is_refused_once_and_kept_when_stored(section, value, path):
         with pytest.raises(BadConfigValue) as refused:
             reject_changed_bad_values(config, stored)
         assert path in refused.value.param
-        assert str(refused.value).startswith(refused.value.param)
 
     reject_changed_bad_values(config, config)
 
@@ -55,28 +65,65 @@ def test_it_is_refused_once_and_kept_when_stored(section, value, path):
         {"model_database": _prices("input_per_token", 0)},
         {"model_database": {"overrides": {"m": {}, "n": None}}},
         {"model_database": _prices("input_per_token", None)},
-        {"cost_tracking": {"custom_pricing": {"m": {"input_per_mtok": 0}}}},
+        {"cost_tracking": _custom("input_per_mtok", 0)},
         {"guardrails": {"timeout_ms": 0}},
         {"guardrails": {"timeout_ms": ""}},
-        {"alerting": {"channels": [HOOK, LOG, None]}},
-        {"alerting": {"channels": {"dock": {"type": "log"}, "ops": HOOK}}},
-        {"alerting": {"channels": [{**NO_URL, "enabled": False}]}},
-        {"alerting": {"channels": [LOG, {**LOG, "enabled": False}]}},
+        {"alerting": _alerting([HOOK, LOG, None])},
+        {"alerting": _alerting({"dock": {"type": "log"}, "ops": HOOK})},
+        {"alerting": _alerting([{**NO_URL, "enabled": False}])},
+        {"alerting": _alerting([LOG, {**OTHER_LOG, "enabled": False}])},
         {"alerting": None},
+        # The gateway takes a limit below zero like none, and any other as it stands.
+        {"guardrails": {"timeout_ms": -5}},
+        {"guardrails": {"timeout_ms": 90000}},
+        # An alert goes once to a channel that stands there twice.
+        {"alerting": _alerting([HOOK, HOOK])},
+        # The gateway reads none of these.
+        {"model_database": _prices("batch_input_per_token", -1)},
+        {"cost_tracking": _custom("input_per_mtok", -1, enabled=False)},
+        {"cost_tracking": {"custom_pricing": {"m": {"input_per_mtok": -1}}}},
+        {"alerting": _alerting([NO_URL, LOG, OTHER_LOG], enabled=False)},
+        {"alerting": {"channels": [NO_URL]}},
     ],
 )
 def test_ordinary_values_are_taken(sections):
     reject_changed_bad_values(_config(**sections), None)
 
 
+@pytest.mark.parametrize(
+    ("section", "stored"),
+    [
+        ("alerting", _alerting([NO_URL], enabled=False)),
+        ("alerting", _alerting([LOG, OTHER_LOG], enabled=False)),
+        ("cost_tracking", _custom("input_per_mtok", -1, enabled=False)),
+    ],
+)
+def test_switching_its_part_on_brings_a_stored_one_in(section, stored):
+    before = _config(**{section: stored})
+    reject_changed_bad_values(before, before)
+    with pytest.raises(BadConfigValue):
+        reject_changed_bad_values(
+            _config(**{section: {**stored, "enabled": True}}), before
+        )
+
+
+def test_a_channel_goes_by_its_own_name_and_not_by_its_key():
+    """As the push reads it. The page turns a map into a list, and changes nothing."""
+    channel = {**NO_URL, "name": "dock"}
+    stored = _config(alerting=_alerting({"a": channel}))
+    reject_changed_bad_values(_config(alerting=_alerting([channel])), stored)
+
+
 def test_a_stored_one_does_not_let_another_in():
     stored = _config(
-        model_database=_prices("input_per_token", -1), alerting={"channels": [LOG, LOG]}
+        model_database=_prices("input_per_token", -1),
+        alerting=_alerting([LOG, OTHER_LOG]),
     )
+    third = {**LOG, "headers": {"x-team": "c"}}
     for change in (
         {"model_database": _prices("input_per_token", -2)},
-        {"alerting": {"channels": [LOG, LOG, LOG]}},
-        {"alerting": {"channels": [LOG, NO_URL]}},
+        {"alerting": _alerting([LOG, OTHER_LOG, third])},
+        {"alerting": _alerting([LOG, NO_URL])},
     ):
         with pytest.raises(BadConfigValue):
             reject_changed_bad_values(_config(**change), stored)
@@ -97,14 +144,60 @@ class TestSaving:
                 {"model_database": _prices("input_per_token", -0.002)},
                 "model_database.overrides.m.pricing.input_per_token",
             ),
-            ({"alerting": {"channels": [NO_URL]}}, "alerting.channels[0].url"),
+            (
+                {"alerting": _alerting([NO_URL])},
+                'Give the alert channel "ops" a URL, or remove it.',
+            ),
+            (
+                {"alerting": _alerting([LOG, OTHER_LOG])},
+                'Two alert channels have the name "dock"',
+            ),
         ):
             answer = auth_client.post(url, sections, format="json")
             assert answer.status_code == 400, answer.content
-            assert path in answer.content.decode()
+            assert path in json.dumps(answer.json(), ensure_ascii=False).replace(
+                '\\"', '"'
+            )
         assert not AgentccOrgConfig.no_workspace_objects.filter(
             organization=organization
         ).exists()
+
+    @WAYS
+    def test_what_works_or_does_nothing_is_saved_as_before(
+        self, auth_client, organization, url
+    ):
+        for section, value in (
+            ("guardrails", {"timeout_ms": 50}),
+            ("guardrails", {"timeout_ms": 90000}),
+            ("guardrails", {"timeout_ms": 120000}),
+            ("guardrails", {"timeout_ms": -1}),
+            ("alerting", _alerting([LOG, NO_URL], enabled=False)),
+            ("alerting", _alerting([LOG, LOG])),
+            ("cost_tracking", _custom("input_per_mtok", -1, enabled=False)),
+            ("model_database", _prices("batch_input_per_token", -1)),
+        ):
+            answer = auth_client.post(url, {section: value}, format="json")
+            assert answer.status_code in (200, 201), (section, value, answer.content)
+            active = AgentccOrgConfig.no_workspace_objects.get(
+                organization=organization, is_active=True
+            )
+            stored = getattr(active, section)
+            assert {key: stored[key] for key in value} == value
+
+    @WAYS
+    def test_two_channels_with_one_secret_address_are_the_same(
+        self, auth_client, organization, url
+    ):
+        """Each is encrypted for itself, so what is stored differs."""
+        slack = {
+            "name": "ops",
+            "type": "slack",
+            "url": "https://hooks.slack.com/services/T000/B000/made-up",
+        }
+        answer = auth_client.post(
+            url, {"alerting": _alerting([slack, slack])}, format="json"
+        )
+        assert answer.status_code in (200, 201), answer.content
 
     def test_a_stored_one_does_not_hold_up_another_change(
         self, auth_client, organization
@@ -114,7 +207,7 @@ class TestSaving:
             version=1,
             is_active=True,
             model_database=_prices("input_per_token", -1),
-            alerting={"enabled": True, "channels": [NO_URL, LOG, LOG]},
+            alerting=_alerting([NO_URL, LOG, OTHER_LOG]),
         )
         answer = auth_client.post(
             "/agentcc/gateways/default/update-config/",

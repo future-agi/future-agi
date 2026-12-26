@@ -48,6 +48,7 @@ vi.mock("./ProviderConfigTab", stub);
 const HOOK = "https://hooks.example/a";
 const MASK = "__encrypted__0123456789abcdef";
 const LOG = { name: "dock", type: "log" };
+const LOG_B = { ...LOG, headers: { "x-team": "b" } };
 const CONFIG = {
   organization: "org-a",
   version: 1,
@@ -101,8 +102,10 @@ describe("a value that can only be a mistake", () => {
     const sentence =
       'Give the alert channel "ops" in Alerting a URL, or remove it.';
     expect(screen.getByText(sentence)).toBeInTheDocument();
+    expect(screen.getByLabelText("URL")).toBeInvalid();
     expect(save()).toBeDisabled();
     type("URL", HOOK);
+    expect(screen.getByLabelText("URL")).toBeValid();
     expect(screen.queryByText(sentence)).toBeNull();
     fireEvent.click(save());
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -144,11 +147,11 @@ describe("a value that can only be a mistake", () => {
       "guardrails",
       "Timeout (ms)",
       () => {},
-      "Give the timeout of the checks in Guardrails 100 to 60000 ms, or clear it.",
+      "Give the timeout of the checks in Guardrails as a whole number, or clear it.",
       "800",
     ],
   ])(
-    "holds up the save of a number below zero: %s",
+    "holds up the save of a number that cannot be meant: %s",
     async (tab, label, start, sentence, good) => {
       const { onClose } = open(tab);
       start();
@@ -164,15 +167,92 @@ describe("a value that can only be a mistake", () => {
   );
 });
 
+it("gives the usual time limits as advice, not as a barrier", () => {
+  open("guardrails");
+  const field = () => screen.getAllByLabelText("Timeout (ms)")[0];
+  expect(screen.getByText("100 to 60000 is usual")).toBeInTheDocument();
+  type("Timeout (ms)", "90000");
+  expect(field()).toBeValid();
+  type("Timeout (ms)", "1.5");
+  expect(field()).toBeInvalid();
+  expect(screen.getByText("Enter a whole number")).toBeInTheDocument();
+});
+
+// These pass on the version before this change, too: what was saved then still is.
+describe("a value that works, or that the gateway does not read", () => {
+  it.each(["50", "90000", "120000", "-1"])(
+    "saves a time limit for the checks of %s ms as it stands",
+    async (limit) => {
+      const { onClose } = open("guardrails");
+      type("Timeout (ms)", limit);
+      fireEvent.click(save());
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(sent().guardrails.timeout_ms).toBe(Number(limit));
+    },
+  );
+
+  it("saves an unfinished alert channel while alerting is off", async () => {
+    const { onClose } = open("alerting");
+    type("Channel name", "ops");
+    fireEvent.click(button("Add channel"));
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Enable per-org alerting" }),
+    );
+    fireEvent.click(save());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(sent().alerting.enabled).toBe(false);
+  });
+
+  const hook = { name: "ops", type: "webhook", url: HOOK };
+  const on = (channels, enabled = true) => ({
+    alerting: { enabled, channels },
+  });
+  it.each([
+    ["an exact repeat of a channel", on([hook, { ...hook }])],
+    ["two channels of one name, alerting off", on([hook, LOG_B, LOG], false)],
+    ["a second one that is off", on([LOG, { ...LOG_B, enabled: false }])],
+    [
+      "a batch price below zero",
+      {
+        model_database: {
+          overrides: { m: { pricing: { batch_input_per_token: -1 } } },
+        },
+      },
+    ],
+    [
+      "a custom price below zero, tracking off",
+      { cost_tracking: { custom_pricing: { m: { input_per_mtok: -1 } } } },
+    ],
+  ])("%s", (_, draft) => {
+    expect(valueProblem(draft, {})).toBeNull();
+  });
+
+  it("is looked at again when its part is switched on", () => {
+    const empty = { name: "ops", type: "webhook", url: "" };
+    expect(valueProblem(on([empty]), on([empty], false))).toMatch(/"ops"/);
+    expect(valueProblem(on([LOG, LOG_B]), on([LOG, LOG_B], false))).toMatch(
+      /have the name "dock"/,
+    );
+    const priced = (enabled) => ({
+      cost_tracking: { enabled, custom_pricing: { m: { input_per_mtok: -1 } } },
+    });
+    expect(valueProblem(priced(true), priced(false))).toMatch(/below zero/);
+    expect(valueProblem(priced(true), priced(true))).toBeNull();
+  });
+});
+
 describe("a value that is saved already", () => {
   const saved = {
-    guardrails: { timeout_ms: -5 },
+    guardrails: { timeout_ms: 1.5 },
     alerting: {
       enabled: true,
-      channels: [LOG, { ...LOG }, { name: "x", type: "webhook", url: "" }],
+      channels: [LOG, LOG_B, { name: "x", type: "webhook", url: "" }],
     },
     model_database: { overrides: { m: { pricing: { input_per_token: -1 } } } },
-    cost_tracking: { customPricing: { m: { input_per_mtok: -1 } } },
+    cost_tracking: {
+      enabled: true,
+      customPricing: { m: { input_per_mtok: -1 } },
+    },
   };
   const change = (section, value) =>
     valueProblem({ ...saved, [section]: value }, saved);
@@ -195,33 +275,34 @@ describe("a value that is saved already", () => {
     expect(
       change("alerting", {
         ...saved.alerting,
-        channels: [...saved.alerting.channels, { ...LOG }],
+        channels: [
+          ...saved.alerting.channels,
+          { ...LOG, type: "slack", url: HOOK },
+        ],
       }),
     ).toMatch(/have the name "dock"/);
   });
 
-  it("is an address that a blank keeps", () => {
+  // The server stores a blank as a blank, so it would lose the address.
+  it("is an address that stays as it is, and is not kept by a blank", () => {
     const hook = { name: "ops", type: "slack", url: MASK };
     const before = { alerting: { enabled: true, channels: { ops: hook } } };
-    const blank = {
-      alerting: { enabled: true, channels: [{ ...hook, url: "" }] },
-    };
-    expect(valueProblem(blank, before)).toBeNull();
-    expect(valueProblem(blank, {})).toMatch(/"ops" in Alerting a URL/);
-    expect(
-      valueProblem({ alerting: { ...blank.alerting, enabled: false } }, {}),
-    ).toBeNull();
+    const now = (url) => ({
+      alerting: { enabled: true, channels: [{ ...hook, url }] },
+    });
+    expect(valueProblem(now(MASK), before)).toBeNull();
+    expect(valueProblem(now(""), before)).toMatch(/"ops" in Alerting a URL/);
   });
 
   it.each([
     ["", false],
     [undefined, false],
-    [100, false],
-    [60000, false],
-    [99, true],
-    [60001, true],
-    [0, true],
+    [50, false],
+    [90000, false],
+    [0, false],
+    [-1, false],
     [150.5, true],
+    ["soon", true],
   ])("a timeout of the checks of %s", (timeout_ms, bad) => {
     expect(badCheckTimeout({ timeout_ms }, { timeout_ms: 800 })).toBe(bad);
   });
