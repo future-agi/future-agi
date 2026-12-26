@@ -4619,6 +4619,17 @@ refused until Redis is restored or a gateway is restarted. A gateway that starte
 without Redis now sets the start balances itself: see "A prepaid key keeps a
 right balance when Redis loses its data".
 
+### The log names a Redis address that is a read-only replica
+
+When the address of Redis leads to a read-only replica, writes fail and calls with an API key
+are refused. The gateway's log says so now and names the address, when it stops calling Redis
+and then at most once a minute.
+
+Proof: `TestTheLogNamesTheReplica`.
+
+**Who notices:** operators whose Redis address still leads to the old primary after a
+handover. **What to do:** let the address lead to the primary.
+
 ### A caller's own time limit no longer counts as a Redis failure
 
 When Redis fails, the gateway stops calling it for a while. A call to Redis that
