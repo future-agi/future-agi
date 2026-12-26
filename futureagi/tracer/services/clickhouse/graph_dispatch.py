@@ -1110,10 +1110,12 @@ _EXACT_BUCKET_INTERVAL_NAMESPACES = frozenset(
 )
 
 
-def stamp_exact_bucket_interval(namespace: str, payload: Any) -> Any:
-    """Mark observe graph payloads computed with coarse-interval preservation."""
+def stamp_exact_bucket_interval(namespace: str, interval: Any, payload: Any) -> Any:
+    """Mark coarse-interval observe payloads with coarse-interval preservation."""
 
     if namespace not in _EXACT_BUCKET_INTERVAL_NAMESPACES:
+        return payload
+    if str(interval or "").strip().lower() not in {"month", "year"}:
         return payload
     if namespace == "observe-eval-chart-series" and isinstance(payload, list):
         return [

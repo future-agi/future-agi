@@ -337,6 +337,7 @@ def _load_exact_payload(namespace: str, identity: dict[str, Any]) -> Any:
         # misses.
         return stamp_exact_bucket_interval(
             namespace,
+            identity.get("interval"),
             stamp_eval_choice_denominator(
                 namespace,
                 stamp_exact_window_bounds(

@@ -38,13 +38,13 @@ def test_validated_raw_graph_interval_preserves_month_on_long_window():
     end = start + timedelta(days=180)
     assert (
         graph_dispatch._validated_raw_graph_interval(
-            "month", start_date=start, end_date=end
+            interval="month", start_date=start, end_date=end
         )
         == "month"
     )
     assert (
         graph_dispatch._validated_raw_graph_interval(
-            "day", start_date=start, end_date=end
+            interval="day", start_date=start, end_date=end
         )
         == "week"
     )
@@ -62,8 +62,14 @@ def test_bucket_interval_rolling_deploy_stamp_and_strip():
     assert graph_dispatch._snapshot_keeps_coarse_interval(
         "observe-system-graph", day_id, raw_dict
     )
+    assert (
+        graph_dispatch.stamp_exact_bucket_interval(
+            "observe-system-graph", "day", raw_dict
+        )
+        is raw_dict
+    )
     stamped_dict = graph_dispatch.stamp_exact_bucket_interval(
-        "observe-system-graph", raw_dict
+        "observe-system-graph", "month", raw_dict
     )
     assert graph_dispatch._snapshot_keeps_coarse_interval(
         "observe-system-graph", month_id, stamped_dict
@@ -75,7 +81,7 @@ def test_bucket_interval_rolling_deploy_stamp_and_strip():
         "observe-eval-chart-series", month_id, raw_list
     )
     stamped_list = graph_dispatch.stamp_exact_bucket_interval(
-        "observe-eval-chart-series", raw_list
+        "observe-eval-chart-series", "month", raw_list
     )
     assert graph_dispatch._snapshot_keeps_coarse_interval(
         "observe-eval-chart-series", month_id, stamped_list

@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from hashlib import blake2b
 from math import isfinite
@@ -1780,10 +1780,7 @@ def _read_dashboard_snapshot(
     def accepts_version(payload):
         if not isinstance(payload, dict):
             return False
-        if (
-            expected is not None
-            and payload.get("eval_snapshot_semantics") != expected
-        ):
+        if expected is not None and payload.get("eval_snapshot_semantics") != expected:
             return False
         if (
             requested_granularity is not None

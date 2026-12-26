@@ -1052,6 +1052,12 @@ def fetch_session_graph_ch(
                 _SESSION_GRAPH_NAMESPACE, identity, payload
             )
 
+        def _strip_bucket_interval(payload: Any) -> dict[str, Any]:
+            cleaned = _without_exact_bucket_interval(payload)
+            if isinstance(cleaned, dict):
+                return cleaned
+            return {}
+
         if publishes_latency("session", metric_id) and session_latency_may_inline(
             analytics=analytics, project_id=str(project_id), filters=filters
         ):
@@ -1080,9 +1086,9 @@ def fetch_session_graph_ch(
                 and graph_payload_is_publishable(cached, allow_sampled=False)
             )
             if isinstance(cached, dict) and cached.get("query_refreshing") is True:
-                return _without_exact_bucket_interval(cached)
+                return _strip_bucket_interval(cached)
             if hit and not refresh and isinstance(cached, dict):
-                return _without_exact_bucket_interval(cached)
+                return _strip_bucket_interval(cached)
             if not hit:
                 inline = _inline_session_latency_graph(
                     analytics=analytics,
@@ -1100,7 +1106,7 @@ def fetch_session_graph_ch(
             # and the statement is not run inline; retrying cannot change the
             # missing workspace.
             raise BoundedGraphReadError("workspace_required", retryable=False)
-        return _without_exact_bucket_interval(
+        return _strip_bucket_interval(
             read_or_schedule_exact_snapshot(
                 _SESSION_GRAPH_NAMESPACE,
                 identity,
