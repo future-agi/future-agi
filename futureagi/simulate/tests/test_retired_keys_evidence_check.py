@@ -55,6 +55,9 @@ def _make_job_and_suite(origin: str):
         origin=origin,
         hash="sha256:" + uuid.uuid4().hex * 2,
         hash_kind=HashKind.TREE_V1,
+        archive_object_key=f"test/suites/{uuid.uuid4().hex}.tar.gz",
+        archive_sha256="0" * 64,
+        archive_size=128,
         created_by=user,
         scenario_count=1,
     )
@@ -92,6 +95,9 @@ def test_retired_keys_still_blocks_previously_published_deleted_row():
         origin=VersionOrigin.MANUAL,
         hash="sha256:" + uuid.uuid4().hex * 2,
         hash_kind=HashKind.TREE_V1,
+        archive_object_key=f"test/suites/{uuid.uuid4().hex}.tar.gz",
+        archive_sha256="0" * 64,
+        archive_size=128,
         created_by=user,
         scenario_count=1,
     )
