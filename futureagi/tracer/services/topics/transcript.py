@@ -639,9 +639,9 @@ def _answer(readings: dict, lens: str, part: str) -> str:
 
 
 def _number(value) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    return None
 
 
 def _whole(value) -> int | None:
@@ -662,6 +662,7 @@ def diagnosis(fact, eval_names: dict[str, str] | None = None) -> dict:
     signals = fact.signals if by_model and isinstance(fact.signals, dict) else {}
     metrics = fact.metrics if isinstance(fact.metrics, dict) else {}
     evals = fact.evals if isinstance(fact.evals, dict) else {}
+    names = eval_names or {}
     mode = str(fact.failure_mode or "").strip()
     failed = bool(by_model and fact.failure_present)
     quotes = []
@@ -693,7 +694,7 @@ def diagnosis(fact, eval_names: dict[str, str] | None = None) -> dict:
         },
         "evals": [
             {
-                "name": eval_names[config_id],
+                "name": names[config_id],
                 "passed": value.get("passed")
                 if isinstance(value.get("passed"), bool)
                 else None,
@@ -701,7 +702,7 @@ def diagnosis(fact, eval_names: dict[str, str] | None = None) -> dict:
                 "label": str(value.get("label") or ""),
             }
             for config_id, value in sorted(evals.items())
-            if isinstance(value, dict) and config_id in (eval_names or {})
+            if isinstance(value, dict) and config_id in names
         ],
     }
 
