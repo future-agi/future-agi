@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/testutil/toolentries"
@@ -44,5 +45,20 @@ func TestThePolicyHoldsForEachFormOfAnEntry(t *testing.T) {
 		if sent == 0 {
 			t.Errorf("allow %v, deny %v sends nothing", policy.Allow, policy.Deny)
 		}
+	}
+}
+
+func TestAnEntryWithVeryManyMembers(t *testing.T) {
+	plugin := New(config.ToolPolicyConfig{Enabled: true, DefaultAction: "strip", Deny: []string{toolentries.Other}}, nil)
+	rc := requestWithTools(t, "["+toolentries.Large(200_000)+"]")
+	defer rc.Release()
+	started := time.Now()
+	if got := plugin.ProcessRequest(context.Background(), rc); got.Error == nil || got.Error.Code != "contradictory_tool" || time.Since(started) > 20*time.Second {
+		t.Errorf("%+v after %s", got.Error, time.Since(started))
+	}
+	ended, end := context.WithCancel(context.Background())
+	end()
+	if got := plugin.ProcessRequest(ended, rc); got.Error == nil || got.Error.Code == "contradictory_tool" {
+		t.Errorf("after the end of the request: %+v", got.Error)
 	}
 }

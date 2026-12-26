@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -136,22 +135,21 @@ func (g *ToolPermGuardrail) Check(ctx context.Context, input *guardrails.CheckIn
 				Message: "tool permission cannot read the functions this request offers: each needs a name",
 			}
 		}
-		if g.mode != "audit" && slices.ContainsFunc(offered, func(t models.Tool) bool {
-			return t.RepeatsAMember() || slices.ContainsFunc(t.Readings(), func(t models.Tool) bool {
-				return t.Type == models.ToolTypeCustom && t.ContradictsItsType()
-			})
-		}) {
-			return &guardrails.CheckResult{
-				Pass:    false,
-				Score:   1.0,
-				Message: "tool permission cannot tell which tool an entry in tools means: it has two types or two names, or a member twice",
-			}
-		}
 		// Each way in which a provider can read an entry: a list of allowed tools has to
 		// allow all of them, and a list of denied ones denies any.
 		for _, tool := range offered {
-			readings := tool.Readings()
+			if err := ctx.Err(); err != nil {
+				return &guardrails.CheckResult{Pass: false, Score: 1.0, Message: fmt.Sprintf("tool permission check interrupted: %v", err), Err: err}
+			}
+			readings, clear := tool.Readings()
 			for _, tool := range readings {
+				if g.mode != "audit" && (!clear || tool.Type == models.ToolTypeCustom && tool.ContradictsItsType()) {
+					return &guardrails.CheckResult{
+						Pass:    false,
+						Score:   1.0,
+						Message: fmt.Sprintf("tool permission cannot tell which tool an entry in tools means: it has two types or two names, a member twice, or more than %d members", models.MaxToolMembers),
+					}
+				}
 				// The capability the provider will forward, not the function name
 				// beside it. An entry naming one capability in its type and another
 				// in its function passed a denylist for the first and was sent

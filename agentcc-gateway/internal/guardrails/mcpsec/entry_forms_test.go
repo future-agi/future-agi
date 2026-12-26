@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -35,5 +36,22 @@ func TestABlockedToolInEachFormOfAnEntry(t *testing.T) {
 	}
 	if passed == 0 {
 		t.Error("nothing passes")
+	}
+}
+
+func TestAnEntryWithVeryManyMembers(t *testing.T) {
+	check := New("mcp", map[string]any{"blocked_tools": toolentries.Other})
+	req := &models.ChatCompletionRequest{}
+	if err := json.Unmarshal([]byte(`{"model":"m","messages":[],"tools":[`+toolentries.Large(200_000)+`]}`), req); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	if got := check.Check(context.Background(), &guardrails.CheckInput{Request: req}); got.Pass || time.Since(started) > 20*time.Second {
+		t.Errorf("%+v after %s", got, time.Since(started))
+	}
+	ended, end := context.WithCancel(context.Background())
+	end()
+	if got := check.Check(ended, &guardrails.CheckInput{Request: req}); got.Pass || got.Err == nil {
+		t.Errorf("after the end of the request: %+v", got)
 	}
 }

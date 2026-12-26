@@ -200,13 +200,17 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	removedNames := 0 // of tools on servers
 nextTool:
 	for _, tool := range rc.Request.Tools {
-		if tool.RepeatsAMember() {
-			return pipeline.ResultError(models.ErrBadRequest(
-				"contradictory_tool", "a tools entry has a member twice; it may name only one tool"))
+		if err := nativeContextError(ctx, rc); err != nil {
+			return pipeline.ResultError(err)
+		}
+		readings, clear := tool.Readings()
+		if !clear {
+			return pipeline.ResultError(models.ErrBadRequest("contradictory_tool", fmt.Sprintf(
+				"a tools entry has a member twice, or more than %d members; it may name only one tool", models.MaxToolMembers)))
 		}
 		kept := tool
 		// Each way in which a provider can read the entry has to pass.
-		for _, tool := range tool.Readings() {
+		for _, tool := range readings {
 			// An entry that declares a non-function type and a function name asks
 			// for two things at once. Enforcing either one would leave the other
 			// unchecked, so it is refused rather than resolved.

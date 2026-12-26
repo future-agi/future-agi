@@ -302,20 +302,17 @@ func appendRequestText(ctx context.Context, parts *[]string, req *models.ChatCom
 		appendMessageText(parts, req.Messages[i])
 	}
 	for _, t := range req.Tools {
-		if custom, ok := t.Custom(); ok {
-			*parts = append(*parts, custom.Name, custom.Description)
-			appendTextOrJSONStrings(parts, string(custom.Format))
-			continue
+		readings, _ := t.Readings()
+		for _, read := range readings { // a provider can read any of them
+			if custom, ok := read.Custom(); ok {
+				*parts = append(*parts, custom.Name, custom.Description)
+				appendTextOrJSONStrings(parts, string(custom.Format))
+			}
+			if len(readings) > 1 {
+				appendFunctionText(parts, read.Function)
+			}
 		}
-		if t.Function.Name != "" {
-			*parts = append(*parts, t.Function.Name)
-		}
-		if t.Function.Description != "" {
-			*parts = append(*parts, t.Function.Description)
-		}
-		if len(t.Function.Parameters) > 0 {
-			appendTextOrJSONStrings(parts, string(t.Function.Parameters))
-		}
+		appendFunctionText(parts, t.Function)
 	}
 	if len(req.Stop) > 0 {
 		appendTextOrJSONStrings(parts, string(req.Stop))
@@ -335,6 +332,18 @@ func appendRequestText(ctx context.Context, parts *[]string, req *models.ChatCom
 		for _, k := range keys {
 			appendTextOrJSONStrings(parts, string(req.Extra[k]))
 		}
+	}
+}
+
+func appendFunctionText(parts *[]string, function models.ToolFunction) {
+	if function.Name != "" {
+		*parts = append(*parts, function.Name)
+	}
+	if function.Description != "" {
+		*parts = append(*parts, function.Description)
+	}
+	if len(function.Parameters) > 0 {
+		appendTextOrJSONStrings(parts, string(function.Parameters))
 	}
 }
 

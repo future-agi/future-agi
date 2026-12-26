@@ -235,6 +235,16 @@ func (g *SecretsGuardrail) rewriteDefinitions(ctx context.Context, input *guardr
 		leave(t.Function.Name, tool+"name")
 		t.Function.Description = scan(tool, "", kept)(t.Function.Description, guardrails.SchemaDescription)
 		t.Function.Parameters = rewrite(guardrails.RewriteSchema, t.Function.Parameters, scan(tool, "parameter ", kept))
+		if readings, _ := t.Readings(); len(readings) > 1 { // providers can read it in two ways
+			for _, read := range readings {
+				leave(read.OwnName(), tool+"name")
+				if custom, ok := read.Custom(); ok {
+					leave(custom.Description, tool+"description")
+				}
+				scan(tool, "", true)(read.Function.Description, guardrails.SchemaDescription)
+				rewrite(guardrails.RewriteSchema, read.Function.Parameters, scan(tool, "parameter ", true))
+			}
+		}
 	}
 	if f := req.ResponseFormat; f != nil {
 		f.JSONSchema = rewrite(guardrails.RewriteResponseSchema, f.JSONSchema, scan(response, "", false))

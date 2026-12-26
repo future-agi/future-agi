@@ -4491,7 +4491,8 @@ Proof: `TestACustomCallReachesTheClientAndTheLogWhole`, `TestTheChecksReadCustom
 forbids a custom tool by its name now holds, and a list that allows only some tools can
 name one. Before, such a list let custom tools through only with the entry `custom`, which
 still means all of them. An entry of type `builtin_function` goes by the name of its function
-in such a list too. **What to do:** nothing.
+in such a list too. Where a rule on tools holds, an entry that has a member twice, or more
+than 200 members, is refused; no client library writes one. **What to do:** nothing.
 
 ### A limit refusal says which limit it is, also with a guardrail
 

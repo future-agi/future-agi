@@ -59,6 +59,16 @@ func Entries() []string {
 	return all
 }
 
+// Large is an entry with n members beside those that name it.
+func Large(n int) string {
+	var entry strings.Builder
+	entry.WriteString(`{"type":"custom","custom":{"name":"get_weather"}`)
+	for i := range n {
+		fmt.Fprintf(&entry, `,"m%06d":1`, i)
+	}
+	return entry.String() + "}"
+}
+
 // Tool is what a provider takes an entry for.
 type Tool struct{ Type, Name string }
 

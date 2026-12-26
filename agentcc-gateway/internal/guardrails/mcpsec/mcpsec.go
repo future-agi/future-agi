@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // Common injection patterns to detect in MCP tool arguments.
@@ -143,11 +144,19 @@ func (g *MCPSecGuardrail) Check(ctx context.Context, input *guardrails.CheckInpu
 			violations = append(violations, "the functions this request offers cannot be read: each needs a name")
 		}
 		for _, tool := range offered {
-			if len(g.blockedTools) > 0 && tool.RepeatsAMember() {
-				violations = append(violations, "a tool that this request offers cannot be read: it has a member twice")
+			if len(g.blockedTools) == 0 {
+				break
+			}
+			if err := ctx.Err(); err != nil {
+				return &guardrails.CheckResult{Pass: false, Score: 1.0, Message: fmt.Sprintf("mcp security check interrupted: %v", err), Err: err}
+			}
+			readings, clear := tool.Readings()
+			if !clear {
+				violations = append(violations, fmt.Sprintf("a tool that this request offers cannot be read: it has a member twice, or more than %d", models.MaxToolMembers))
+				continue
 			}
 			var names []string
-			for _, read := range tool.Readings() {
+			for _, read := range readings {
 				for _, name := range []string{read.OwnName(), read.Function.Name} {
 					if !slices.Contains(names, name) {
 						names = append(names, name)
