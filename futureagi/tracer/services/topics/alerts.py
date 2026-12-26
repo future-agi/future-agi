@@ -533,7 +533,8 @@ def save_alert(
     name=None,
 ) -> UserAlertMonitor:
     """Creates the alert, or updates the one already watching this topic (or
-    the project, for a project-wide alert) in this lens for this kind. A new
+    the project, for a project-wide alert) in this lens for this kind (and
+    measure, where the kind sets one against a line). A new
     alert with no webhook and no email sends to the project's saved Topics
     webhook; with none saved it raises NoDestination."""
     config = TopicConfig.objects.filter(project=project).first()
@@ -556,15 +557,24 @@ def save_alert(
         unit_many=many,
     )
     slack = (slack_webhook_url or "").strip() or None
+    same = {"filters__kind": kind, "filters__lens": lens}
+    if kind in MEASURE_KINDS:
+        # Latency back above its line and resolution back above its goal are
+        # two alerts: saving one leaves the other.
+        same["filters__measure"] = measure
     with transaction.atomic():
+        # Two saves at once take turns on the project's settings row: the
+        # second finds what the first made and changes it.
+        TopicConfig._base_manager.select_for_update(no_key=True, of=("self",)).filter(
+            project=project
+        ).first()
         existing = (
             UserAlertMonitor.no_workspace_objects.select_for_update()
             .filter(
                 project=project,
                 metric=metric,
                 metric_type__in=TOPIC_METRIC_TYPES,
-                filters__kind=kind,
-                filters__lens=lens,
+                **same,
             )
             .order_by("created_at")
             .first()

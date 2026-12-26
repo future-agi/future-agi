@@ -14,9 +14,11 @@ The live value the rows show is stubbed.
 
 from __future__ import annotations
 
+import threading
 import uuid
 
 import pytest
+from django.db import connection
 from rest_framework import status
 
 from tracer.models.monitor import UserAlertMonitor
@@ -130,6 +132,71 @@ def test_a_second_alert_for_the_same_condition_updates_the_first(
     # No webhook on the second call keeps the saved one.
     assert monitor.slack_webhook_url == SLACK
     assert monitor.name.endswith("below 80%")
+
+
+def test_an_alert_on_another_measure_leaves_the_first(auth_client, observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    first, second = (
+        create(
+            auth_client,
+            observe_project,
+            topic_id=str(refunds.id),
+            kind="measure_above",
+            measure=measure,
+            threshold=threshold,
+        ).json()["result"]["alert"]
+        for measure, threshold in (("resolution_rate", 0.9), ("ended_badly", 0.2))
+    )
+
+    assert first["id"] != second["id"]
+    kept = UserAlertMonitor.objects.get(id=first["id"])
+    assert kept.filters["measure"] == "resolution_rate"
+    assert kept.critical_threshold_value == 0.9
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_saves_at_once_make_one_alert(auth_client, observe_project, monkeypatch):
+    """Both look for the topic's alert before either has saved it, unless the
+    second waits for the first."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    both = threading.Barrier(2)
+    named = alerts._unique_name
+
+    def name_together(*args, **kwargs):
+        try:
+            both.wait(timeout=1)
+        except threading.BrokenBarrierError:
+            pass
+        return named(*args, **kwargs)
+
+    monkeypatch.setattr(alerts, "_unique_name", name_together)
+
+    def save():
+        try:
+            alerts.save_alert(
+                observe_project,
+                organization=observe_project.organization,
+                workspace=observe_project.workspace,
+                user=None,
+                topic=refunds,
+                lens="want",
+                kind="measure_above",
+                measure="resolution_rate",
+                threshold=0.9,
+                emails=["owner@example.com"],
+            )
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=save) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+
+    assert UserAlertMonitor.objects.filter(project=observe_project).count() == 1
 
 
 def test_one_monitor_per_condition(auth_client, observe_project):
