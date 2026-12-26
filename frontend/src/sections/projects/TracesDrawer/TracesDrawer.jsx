@@ -55,6 +55,8 @@ const TracesDrawer = ({
   userIdForUserMode,
   navigationContext,
   topic,
+  steps = null,
+  notice = null,
 }) => {
   const theme = useTheme();
   const { projectId, observeId } = useParams();
@@ -303,15 +305,20 @@ const TracesDrawer = ({
           }}
         >
           <Header
-            hasNextTrace={hasNextTrace}
-            hasPrevTrace={hasPrevTrace}
-            handleNextTrace={() => handleTraceNavigation("next")}
-            handlePrevTrace={() => handleTraceNavigation("prev")}
+            hasNextTrace={steps ? Boolean(steps.onNext) : hasNextTrace}
+            hasPrevTrace={steps ? Boolean(steps.onPrev) : hasPrevTrace}
+            handleNextTrace={() =>
+              steps ? steps.onNext() : handleTraceNavigation("next")
+            }
+            handlePrevTrace={() =>
+              steps ? steps.onPrev() : handleTraceNavigation("prev")
+            }
             onClose={handleClose}
             rowData={sessionMetadata}
             isNextLoading={isNextLoading}
             isPrevLoading={isPrevLoading}
           />
+          {notice}
           <Box display="flex" gap={1}>
             {isInitialLoading || isNextLoading || isPrevLoading ? (
               <>
@@ -589,6 +596,11 @@ TracesDrawer.propTypes = {
   navigationContext: PropTypes.object,
   // The conversation's topic, shown as a chip leading to it: {name, href}.
   topic: PropTypes.shape({ name: PropTypes.string, href: PropTypes.string }),
+  // Previous and next in the opener's own list, instead of the server's order
+  // of sessions: a missing one ends that way.
+  steps: PropTypes.shape({ onPrev: PropTypes.func, onNext: PropTypes.func }),
+  // Why this session is open, under the header.
+  notice: PropTypes.node,
 };
 
 export default TracesDrawer;

@@ -594,6 +594,11 @@ const TraceDetailDrawerV2 = ({
   // Offer Delete trace in the header. Only a host that lists the project's
   // traces turns it on, so it can refresh that list after a delete.
   allowDelete = false,
+  // Why this trace is open, above its tabs: a node, or a function that is
+  // handed { annotate } to open the annotation form.
+  notice = null,
+  // Open with the annotation form at hand.
+  initialAnnotate = false,
 }) => {
   const navigate = useNavigate();
   const canDeleteTraces = useCanDeleteTraces();
@@ -664,7 +669,9 @@ const TraceDetailDrawerV2 = ({
   // Action dialog/drawer state
   const [queueAnchorEl, setQueueAnchorEl] = useState(null);
   const [datasetDrawerOpen, setDatasetDrawerOpen] = useState(false);
-  const [annotateDrawerOpen, setAnnotateDrawerOpen] = useState(null);
+  const [annotateDrawerOpen, setAnnotateDrawerOpen] = useState(() =>
+    initialAnnotate ? { spanId: initialSpanId } : null,
+  );
   const [addLabelDrawerOpen, setAddLabelDrawerOpen] = useState(false);
   const [tagsAnchorEl, setTagsAnchorEl] = useState(null);
 
@@ -1484,6 +1491,12 @@ const TraceDetailDrawerV2 = ({
           canDelete={canDeleteTraces}
           deleteDisabledReason={TRACE_DELETE_NOTICE}
         />
+
+        {typeof notice === "function"
+          ? notice({
+              annotate: () => setAnnotateDrawerOpen({ spanId: initialSpanId }),
+            })
+          : notice}
 
         {/* Toolbar — tab bar + filter/display/save buttons */}
         <DrawerToolbar
@@ -2361,6 +2374,8 @@ TraceDetailDrawerV2.propTypes = {
   readOnly: PropTypes.bool,
   sharedToken: PropTypes.string,
   displayTemplate: PropTypes.object,
+  notice: PropTypes.oneOfType([PropTypes.node, PropTypes.func]),
+  initialAnnotate: PropTypes.bool,
 };
 
 export default React.memo(TraceDetailDrawerV2);
