@@ -553,7 +553,7 @@ func TestACallThatEndsAfterItsFilesIsNotSent(t *testing.T) {
 		files++
 		return io.NopCloser(io.MultiReader(strings.NewReader("a file"), readerFunc(func([]byte) (int, error) { cancel(); return 0, io.EOF })))
 	})
-	if _, err := newInvokeBody(ctx, requestWithFiles(1, "image")); err == nil || files != 1 {
+	if _, err := newInvokeBody(ctx, requestWithFiles(1, "image")); !models.NotSent(err) || files != 1 {
 		t.Errorf("error %v after %d files, want an end before the call", err, files)
 	}
 }
@@ -610,8 +610,8 @@ func TestABrokenFileDoesNotMakeACallWaitForAll(t *testing.T) {
 	})
 }
 
-// While Bedrock works, a call holds its files once. When Bedrock answers, it holds
-// nothing, however long the answer is.
+// A call holds its files once while they are sent, and nothing soon after that, however
+// long the answer is.
 func TestTheRoomOfFilesIsGivenBack(t *testing.T) {
 	const text = 40_000 // base64 of 30,000 bytes
 	for _, stream := range []bool{false, true} {
@@ -709,6 +709,9 @@ func TestABodyThatWasSentIsNotKept(t *testing.T) {
 		again, _ := req.GetBody()
 		time.Sleep(time.Hour) // a slow connection
 		send(again)
+		time.Sleep(resendTime - 1)
+		third, _ := req.GetBody()
+		send(third) // the time begins again
 		time.Sleep(resendTime - 1)
 		if gone(body) {
 			t.Error("the body is gone before it can fail")

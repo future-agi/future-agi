@@ -23,7 +23,8 @@ type invokeBody struct {
 	mu      sync.Mutex
 	files   *namedFiles
 	data    []byte
-	readers int // that have not read all of it
+	readers int         // that have not read all of it
+	sent    *time.Timer // closes it after resendTime, nil before it was read once
 }
 
 // resendTime is how long a body that was sent is kept, so that it can be sent again. A
@@ -142,7 +143,11 @@ func (r *invokeBodyReader) doneLocked() {
 	if b.readers--; b.readers > 0 || b.data == nil {
 		return
 	}
-	time.AfterFunc(resendTime, func() {
+	if b.sent != nil {
+		b.sent.Reset(resendTime)
+		return
+	}
+	b.sent = time.AfterFunc(resendTime, func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		if b.readers == 0 {

@@ -67,11 +67,11 @@ func TestACallThatEndsWhileItsFilesLoadIsNotSent(t *testing.T) {
 		silent  bool          // Bedrock gets the call and does not answer
 	}{
 		{name: "the caller leaves", files: hanging, leaves: true},
-		{name: "the time of the call ends", files: hanging, timeout: 100 * time.Millisecond, status: http.StatusGatewayTimeout},
-		{name: "the time of the request ends", files: hanging, whole: 100 * time.Millisecond, status: http.StatusGatewayTimeout},
+		{name: "the time of the call ends", files: hanging, timeout: 100 * time.Millisecond, status: http.StatusRequestTimeout},
+		{name: "the time of the request ends", files: hanging, whole: 100 * time.Millisecond, status: http.StatusRequestTimeout},
 		{name: "the files are too large", files: tooLarge, status: http.StatusRequestEntityTooLarge},
 		{name: "Bedrock cannot be reached", files: loads, status: http.StatusBadGateway, refused: true},
-		{name: "Bedrock does not answer", files: loads, timeout: 100 * time.Millisecond, status: http.StatusGatewayTimeout, silent: true},
+		{name: "Bedrock does not answer", files: loads, timeout: time.Second, status: http.StatusGatewayTimeout, silent: true},
 	} {
 		for _, stream := range []string{"false", "true"} {
 			t.Run(tc.name+", stream="+stream, func(t *testing.T) {
@@ -112,8 +112,7 @@ func TestACallThatEndsWhileItsFilesLoadIsNotSent(t *testing.T) {
 				w := atHoldChat(ctx, g, `{"model":"anthropic/claude-sonnet-5.5","max_tokens":4096,"stream":`+stream+`,"messages":[{"role":"user","content":[`+
 					`{"type":"text","text":"hi"},{"type":"image_url","image_url":{"url":"https://files.example/a.png"}}]}]}`, nil)
 
-				ownTime := tc.timeout+tc.whole > 0 && w.Code == http.StatusRequestTimeout
-				if tc.status != 0 && w.Code != tc.status && !ownTime {
+				if tc.status != 0 && w.Code != tc.status {
 					t.Errorf("status %d, want %d: %s", w.Code, tc.status, w.Body)
 				}
 				if obs := window.observations(); !tc.silent && (len(obs) != 1 || obs[0].unreadable != "" || obs[0].settled != 0) {
