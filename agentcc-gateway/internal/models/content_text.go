@@ -34,17 +34,18 @@ var partTypes = func() map[string][]string {
 var textTypes = []string{"text", "input_text", "output_text", "summary_text", "refusal"}
 
 // textFields are the fields that hold text the model reads in the parts, blocks
-// and items of the providers' APIs: a text, a refusal, a title, and a tool's
-// output (output, content, a command's stdout and stderr, a code interpreter's
-// logs, a changed file's lines). Fields that hold ids, URLs or encoded data are
-// not among them.
-var textFields = []string{"text", "refusal", "content", "title", "output", "stdout", "stderr", "logs", "lines"}
+// and items of the providers' APIs: a text, a refusal, a title, document
+// context, and a tool's output (output, content, a command's stdout and stderr,
+// a code interpreter's logs, a changed file's lines). Fields that hold ids,
+// URLs or encoded data are not among them.
+var textFields = []string{"text", "refusal", "content", "title", "context", "output", "stdout", "stderr", "logs", "lines"}
 
-// The numbers of the fields: the type, and the first that holds text.
+// The numbers of the fields: the type, document source, and the first that holds text.
 const (
-	partKind  = 0 // in ContentPartShape and textObjectShape
-	partText  = 2 // in ContentPartShape
-	textValue = 1 // in textObjectShape
+	partKind   = 0 // in ContentPartShape and textObjectShape
+	partSource = 2 // in ContentPartShape
+	partText   = 3 // in ContentPartShape
+	textValue  = 1 // in textObjectShape
 )
 
 // TextField is the field that name spells, in any way a parser may match to one,
@@ -135,9 +136,40 @@ func (w *contentWalk) object(pos int, fields []string, inText bool) int {
 			pos = skipJSONValue(w.raw, pos)
 			continue
 		}
+		if fields == nil && w.raw[pos] == '{' {
+			if idx, _ := ContentPartShape.field(name); idx == partSource {
+				pos = w.documentSource(pos)
+				continue
+			}
+		}
 		pos = w.value(pos, field != "", within)
 	}
 	return pos + 1
+}
+
+// documentSource walks a document part's source object: for type "text" it
+// reads source.data, for type "content" it reads source.content, and for any
+// other source type (such as base64 or url) it skips the object so encoded
+// data is never read as text.
+func (w *contentWalk) documentSource(pos int) int {
+	switch w.partType(pos) {
+	case "text":
+		for pos = skipJSONWS(w.raw, pos+1); w.raw[pos] != '}'; pos = nextJSONMember(w.raw, pos) {
+			keyEnd := skipJSONString(w.raw, pos)
+			name := jsonKeyName(w.raw[pos:keyEnd])
+			pos = jsonMemberValue(w.raw, keyEnd)
+			if idx, _ := documentSourceShape.field(name); idx == 1 { // "data"
+				pos = w.value(pos, true, false)
+			} else {
+				pos = skipJSONValue(w.raw, pos)
+			}
+		}
+		return pos + 1
+	case "content":
+		return w.object(pos, nil, false)
+	default:
+		return skipJSONValue(w.raw, pos)
+	}
 }
 
 // value walks the value at pos. isText says whether it is a text field's: then
