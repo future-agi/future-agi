@@ -281,7 +281,7 @@ func (a *InternalServiceAuth) Authenticate(next http.Handler) http.Handler {
 			return
 		}
 		ctx := context.WithValue(r.Context(), internalServicePrincipalKey{}, internalServicePrincipal{org: org, workspace: workspace})
-		ctx = context.WithValue(ctx, keyIdentityContextKey{}, auth.Identity{KeyID: "internal-service", OrgID: org})
+		ctx = withKeyIdentity(ctx, auth.Identity{KeyID: "internal-service", OrgID: org})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
