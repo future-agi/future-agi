@@ -277,3 +277,50 @@ func TestACallThatEndsWhenItIsServedHoldsNothing(t *testing.T) {
 	}
 	empty(t, r)
 }
+
+func TestARoomBorrowsForThoseThatWaitBehindSlowOnes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lender := &bank{free: 60}
+		r := New(80, 0).KeepLast(10).Borrow(lender, 10)
+		wait := func(n int64) (s *Share, served bool) {
+			s = r.Share("a")
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			return s, s.Wait(ctx, n) == nil
+		}
+
+		// Calls that still work end soon: nothing is lent for those behind them.
+		working, _ := wait(60)
+		if _, served := wait(40); served || lender.lent != 0 {
+			t.Fatalf("served: %t, %d are lent", served, lender.lent)
+		}
+		working.Close()
+
+		var slow []*Share
+		for range 6 {
+			s, served := wait(40)
+			if !served {
+				break
+			}
+			s.Keep(15)
+			slow = append(slow, s)
+		}
+		if len(slow) != 6 || lender.lent == 0 {
+			t.Fatalf("%d slow calls were served, and %d are lent", len(slow), lender.lent)
+		}
+
+		lender.wanted = true
+		before := lender.lent
+		slow[0].Close()
+		slow[1].Close()
+		if lender.lent >= before {
+			t.Error("two calls ended, and the owner that waits got nothing back")
+		}
+		for _, s := range slow[2:] {
+			s.Close()
+		}
+		if lender.lent != 0 || r.limit != 80 || r.used != 0 {
+			t.Errorf("at the end %d are lent, the room is %d and holds %d", lender.lent, r.limit, r.used)
+		}
+	})
+}

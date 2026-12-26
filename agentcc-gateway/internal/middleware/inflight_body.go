@@ -91,13 +91,14 @@ type BodyLoan struct {
 	most    int64
 }
 
-// Loan returns the loan of at most most bytes of memory, and at most of half the budget:
-// so much is there for bodies at any time. It is nil for a budget without a total.
-func (b *BodyBudget) Loan(most int64) *BodyLoan {
+// Loan returns a loan of so many quarters of the memory for bodies: that of the budget,
+// or memory when this is less. All loans of the budget count together, and the rest is
+// there for bodies at any time. It is nil for a budget without a total.
+func (b *BodyBudget) Loan(memory int64, quarters int64) *BodyLoan {
 	if b == nil || b.tracker.totalLimit <= 0 {
 		return nil
 	}
-	return &BodyLoan{tracker: b.tracker, most: min(most, b.tracker.totalLimit/2*plannedPerByte)}
+	return &BodyLoan{tracker: b.tracker, most: min(memory, b.tracker.totalLimit*plannedPerByte) / 4 * quarters}
 }
 
 // Lend takes n bytes, unless a body waits or needs them.

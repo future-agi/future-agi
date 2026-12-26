@@ -14,14 +14,15 @@ import (
 // Callers that hold the same take turns. One that does not fit yet lets others pass, as
 // long as it would not fit without them either.
 type Room struct {
-	limit int64 // what all calls hold together
 	spare int64 // what a caller that holds more than half leaves for the others
 	last  int64 // that only a caller that holds nothing gets
 
-	mu   sync.Mutex
-	used int64
-	held map[string]int64 // by caller
-	line []*waiter        // the oldest first, those of a caller that was just served last
+	mu    sync.Mutex
+	limit int64 // what all calls hold together, with the loan
+	loan  loan
+	used  int64
+	held  map[string]int64 // by caller
+	line  []*waiter        // the oldest first, those of a caller that was just served last
 
 	shares map[*Share]struct{} // that hold something
 	begun  int64               // the shares that have held something so far
@@ -32,6 +33,7 @@ type Share struct {
 	room   *Room
 	caller string
 	held   int64
+	kept   bool  // see Keep
 	number int64 // of the shares, in the order in which they got something
 }
 
@@ -53,6 +55,14 @@ func New(limit, spare int64) *Room {
 // limit less n.
 func (r *Room) KeepLast(n int64) *Room {
 	r.last = n
+	return r
+}
+
+// Borrow lets the calls that find no room use memory of lender, in parts of part bytes,
+// when more than half of the room is held by shares that have ended their work (Keep).
+// Those can stay for long. Call it before the first share.
+func (r *Room) Borrow(lender Lender, part int64) *Room {
+	r.loan = loan{from: lender, part: part}
 	return r
 }
 
@@ -114,15 +124,14 @@ func (s *Share) Wait(ctx context.Context, n int64) error {
 	return ctx.Err()
 }
 
-// Keep gives back all but n bytes.
+// Keep gives back all but n bytes. The work of the call has ended, and it asks for no more.
 func (s *Share) Keep(n int64) {
 	r := s.room
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if n < s.held {
-		r.add(s, n-s.held)
-		r.serve()
-	}
+	s.kept = true
+	r.add(s, min(n-s.held, 0))
+	r.serve()
 }
 
 // Close gives back all that the share holds.
@@ -195,9 +204,33 @@ func (r *Room) fitting() *waiter {
 	return other
 }
 
-// serve gives the calls in line their bytes, as long as they fit. The other calls of a
-// caller that is served go to the end of the line.
+// serve gives the calls in line their bytes, as long as they fit, and borrows for them.
 func (r *Room) serve() {
+	r.limit -= r.loan.giveBack(r.limit-r.used, len(r.line) > 0)
+	r.serveFitting()
+	for own := r.limit - r.loan.lent; len(r.line) > 0 && r.keptBytes() > own/2; {
+		more := r.loan.take()
+		if more == 0 {
+			return
+		}
+		r.limit += more
+		r.serveFitting()
+	}
+}
+
+// keptBytes is what the shares hold that have ended their work.
+func (r *Room) keptBytes() (n int64) {
+	for s := range r.shares {
+		if s.kept {
+			n += s.held
+		}
+	}
+	return n
+}
+
+// serveFitting gives the calls in line their bytes, as long as they fit. The other calls
+// of a caller that is served go to the end of the line.
+func (r *Room) serveFitting() {
 	for w := r.fitting(); w != nil; w = r.fitting() {
 		var others, own []*waiter
 		for _, o := range r.line {

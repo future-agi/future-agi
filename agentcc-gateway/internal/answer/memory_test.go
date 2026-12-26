@@ -288,7 +288,7 @@ func TestALargeAnswerOfKnownLengthIsNotPassedForEver(t *testing.T) {
 							default:
 							}
 							ctx, done := WithMemory(t.Context(), m, "small"+strconv.Itoa(i%3), chatWeight)
-							text := io.MultiReader(bytes.NewReader(make([]byte, 150_000)), waitUntil{ctx, time.Second, nil}, bytes.NewReader(make([]byte, 50_000)))
+							text := io.MultiReader(bytes.NewReader(make([]byte, 150_000)), waitUntil{ctx, time.Second, io.EOF}, bytes.NewReader(make([]byte, 50_000)))
 							if _, err := Read(ctx, response(text), 10*mib); err != nil {
 								t.Error(err)
 							}

@@ -13,26 +13,16 @@ import (
 // them to arrive whole. When there is no room for an ordinary step, it picks such a text
 // and sets aside all that this one can still need.
 type Texts struct {
-	usual  int64 // the most that an ordinary text needs
-	lender Lender
+	usual int64 // the most that an ordinary text needs
 
 	mu     sync.Mutex
-	limit  int64 // what all texts hold together, with what is lent
-	lent   int64
+	limit  int64 // what all texts hold together, with the loan
+	loan   loan
 	used   int64
 	held   map[string]int64 // by caller
 	picked []*Text
 	line   []*textStep // that wait, the oldest text first
 	texts  int64       // that have come so far
-}
-
-// Lender has memory that is often free. Its methods must not call Texts.
-type Lender interface {
-	// Lend gives n bytes of it away, or reports false.
-	Lend(n int64) bool
-	GiveBack(n int64)
-	// Wanted reports whether the owner of the memory waits for some of it.
-	Wanted() bool
 }
 
 // Text is what one text holds of Texts. It is not for concurrent use.
@@ -59,7 +49,7 @@ func NewTexts(limit, usual int64) *Texts {
 
 // Borrow lets the texts that find no room use memory of lender. Call it before the first
 // text.
-func (r *Texts) Borrow(lender Lender) { r.lender = lender }
+func (r *Texts) Borrow(lender Lender) { r.loan = loan{from: lender, part: r.usual} }
 
 // Text is a text of caller that needs at most most bytes. Close gives back what it holds.
 func (r *Texts) Text(caller string, most int64) *Text {
@@ -135,40 +125,28 @@ func (r *Texts) drop(t *Text) {
 // serve gives the steps in line their bytes, as long as they fit, and borrows for those
 // that do not.
 func (r *Texts) serve() {
-	r.giveBack()
+	r.limit -= r.loan.giveBack(r.free(), len(r.line) > 0)
 	r.serveFitting()
-	for len(r.line) > 0 && r.lender != nil && r.lender.Lend(r.usual) {
-		r.limit += r.usual
-		r.lent += r.usual
+	for len(r.line) > 0 {
+		more := r.loan.take()
+		if more == 0 {
+			return
+		}
+		r.limit += more
 		r.serveFitting()
-	}
-}
-
-// giveBack returns what is lent and not needed: by no text, or by none that has come so
-// far while the owner waits for it.
-func (r *Texts) giveBack() {
-	for r.lent > 0 {
-		keep := r.usual
-		if len(r.line) == 0 {
-			keep = 3 * r.usual // so that the next steps fit too
-		} else if !r.lender.Wanted() {
-			return
-		}
-		if r.free() < keep {
-			return
-		}
-		r.limit -= r.usual
-		r.lent -= r.usual
-		r.lender.GiveBack(r.usual)
 	}
 }
 
 func (r *Texts) serveFitting() {
 	for {
 		next := -1
+		begun, due := r.begunCallers(), []*textStep(nil)
 		for i, w := range r.line {
-			if (next < 0 || r.before(w.text, r.line[next].text)) && r.fits(w) {
+			if (next < 0 || r.before(w.text, r.line[next].text)) && r.fits(w, begun, due) {
 				next = i
+			}
+			if w.text.passed >= r.limit {
+				due = append(due, w)
 			}
 		}
 		if next < 0 {
@@ -194,17 +172,15 @@ func (r *Texts) serveFitting() {
 // mayBegin reports whether a text that holds nothing may begin. It does not go before
 // the texts of its caller that have begun, nor before one that is due: one that others
 // have passed with more than the room holds. A caller may still pass an ordinary one
-// that is due, when it holds no more than the caller of that one.
-func (r *Texts) mayBegin(w *textStep) bool {
-	for _, o := range r.line {
-		if o == w {
-			break
-		}
-		if due := o.text.passed >= r.limit; due && (o.text.most > r.usual || r.held[w.text.caller] > r.held[o.text.caller] || o.text.caller == w.text.caller) {
+// that is due, when it holds no more than the caller of that one. begun is the callers
+// with a text that has begun and waits, and due is the older texts that are due.
+func (r *Texts) mayBegin(w *textStep, begun map[string]bool, due []*textStep) bool {
+	for _, o := range due {
+		if o.text.most > r.usual || r.held[w.text.caller] > r.held[o.text.caller] || o.text.caller == w.text.caller {
 			return false
 		}
 	}
-	return !r.begunWaits(w.text.caller)
+	return !begun[w.text.caller]
 }
 
 // before reports whether a goes before b, which is older: a text that has begun goes
@@ -216,11 +192,11 @@ func (r *Texts) before(a, b *Text) bool {
 	return r.held[a.caller] < r.held[b.caller]
 }
 
-func (r *Texts) fits(w *textStep) bool {
+func (r *Texts) fits(w *textStep, begun map[string]bool, due []*textStep) bool {
 	if slices.Contains(r.picked, w.text) {
 		return true
 	}
-	if w.text.held == 0 && !r.mayBegin(w) {
+	if w.text.held == 0 && !r.mayBegin(w, begun, due) {
 		return false
 	}
 	return r.ordinary(w) || r.canPick(w.text)
@@ -265,9 +241,15 @@ func (r *Texts) allWait() bool {
 	return held == r.used
 }
 
-// begunWaits reports whether a text of caller that has begun waits.
-func (r *Texts) begunWaits(caller string) bool {
-	return slices.ContainsFunc(r.line, func(w *textStep) bool { return w.text.held > 0 && w.text.caller == caller })
+// begunCallers is the callers with a text in line that has begun.
+func (r *Texts) begunCallers() map[string]bool {
+	callers := make(map[string]bool)
+	for _, w := range r.line {
+		if w.text.held > 0 {
+			callers[w.text.caller] = true
+		}
+	}
+	return callers
 }
 
 // free is what no text holds and none that was picked can still need.

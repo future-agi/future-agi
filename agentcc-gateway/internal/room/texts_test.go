@@ -348,13 +348,13 @@ func TestAWaitForATextEndsWithItsContext(t *testing.T) {
 	})
 }
 
-// loan is a Lender of free bytes.
-type loan struct {
+// bank is a Lender of free bytes.
+type bank struct {
 	free, lent int64
 	wanted     bool
 }
 
-func (l *loan) Lend(n int64) bool {
+func (l *bank) Lend(n int64) bool {
 	if l.wanted || l.lent+n > l.free {
 		return false
 	}
@@ -362,13 +362,13 @@ func (l *loan) Lend(n int64) bool {
 	return true
 }
 
-func (l *loan) GiveBack(n int64) { l.lent -= n }
-func (l *loan) Wanted() bool     { return l.wanted }
+func (l *bank) GiveBack(n int64) { l.lent -= n }
+func (l *bank) Wanted() bool     { return l.wanted }
 
 func TestTextsBorrowWhatTheyNeedAndGiveItBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const usual = 10
-		r, lender := NewTexts(40, usual), &loan{free: 60}
+		r, lender := NewTexts(40, usual), &bank{free: 60}
 		r.Borrow(lender)
 		var texts []*Text
 		take := func(n int64) bool {

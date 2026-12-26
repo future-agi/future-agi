@@ -50,8 +50,12 @@ func NewMemory(size int64) *Memory {
 	return &Memory{texts: room.NewTexts(texts, usualText), work: room.New(work, 0).KeepLast(last), most: work - last}
 }
 
-// Borrow lets the texts use memory of lender too, when their own part is full.
-func (m *Memory) Borrow(lender room.Lender) { m.texts.Borrow(lender) }
+// Borrow lets the answers use the memory of others when their own is full: that of texts
+// for those that arrive, and that of work when slow clients hold most of the part for it.
+func (m *Memory) Borrow(texts, work room.Lender) {
+	m.texts.Borrow(texts)
+	m.work.Borrow(work, usualText)
+}
 
 // Weight is what an answer needs for each byte of its text, the text included: while the
 // gateway works on it, and while the client reads it.
