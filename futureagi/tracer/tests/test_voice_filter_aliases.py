@@ -662,3 +662,16 @@ def test_generic_bounded_trace_uses_shared_voice_normalized_aliases():
     assert "'cost_breakdown.total'" in query
     assert "completed" in params.values()
     assert 5.0 in params.values()
+
+
+@pytest.mark.unit
+def test_voice_duration_filter_includes_span_time_fallback():
+    query, params = _voice_builder(
+        _system_filter("duration", "number", "greater_than", 0),
+    ).build_filter_match_query(["trace-a"])
+
+    assert "call.duration" in query
+    assert "end_time IS NOT NULL" in query
+    assert "toUnixTimestamp64Micro(end_time)" in query
+    assert "toUnixTimestamp64Micro(start_time)" in query
+    assert 0.0 in params.values()
