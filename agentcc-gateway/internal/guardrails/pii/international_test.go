@@ -16,25 +16,26 @@ func TestNumbersOfOtherCountries(t *testing.T) {
 	const phone, iban = "[REDACTED:phone]", "[REDACTED:iban]"
 	for text, want := range map[string]string{
 		"phone +34 612 345 678 and (415) 555-0132": "phone " + phone + " and " + phone,
-		"+34612345678":                            phone,
-		"tel:+4915123456789":                      "tel:" + phone,
-		"+49 151 23456789.":                       phone + ".",
-		"+44 20 7946 0958 or +44 (0)20 7946 0958": phone + " or " + phone,
-		"+44 207 946 0958":                        phone, // a part of it has the form of a US number
-		"+47 22 12 34 56, +45 32-12-34-56":        phone + ", " + phone,
-		"+33.1.23.45.67.89":                       phone,
-		"+91\u00a098765\u00a043210":               phone,
-		"(+34) 612 345 678":                       "(" + phone,
-		"+298 123456":                             phone, // nine digits
-		"+298 123 456, +376312345, +597 421 234":  phone + ", " + phone + ", " + phone,
-		"+46 8 123 456":                           phone,
-		"+34 900 100 000":                         phone,
-		"+234 567 890 123":                        phone, // twelve digits
-		"+34 612 345 678 +49 151 23456789":        phone + " " + phone,
-		"+34 612 345 678 12345678 parts":          phone + " 12345678 parts",
-		"+1 4155 550132 and +14155550132":         phone + " and " + phone,
-		"pay ES91 2100 0418 4502 0005 1332 now":   "pay " + iban + " now",
-		"NO93 8601 1117 947":                      iban,
+		"+34612345678":                                             phone,
+		"tel:+4915123456789":                                       "tel:" + phone,
+		"+49 151 23456789.":                                        phone + ".",
+		"+44 20 7946 0958 or +44 (0)20 7946 0958":                  phone + " or " + phone,
+		"+44 207 946 0958":                                         phone, // a part of it has the form of a US number
+		"+47 22 12 34 56, +45 32-12-34-56":                         phone + ", " + phone,
+		"+33.1.23.45.67.89":                                        phone,
+		"+91\u00a098765\u00a043210":                                phone,
+		"(+34) 612 345 678":                                        "(" + phone,
+		"+298 123456":                                              phone, // nine digits
+		"+352 261 234 or +252612345":                               phone + " or " + phone,
+		"+298 123 456, +376312345, +597 421 234":                   phone + ", " + phone + ", " + phone,
+		"+46 8 123 456":                                            phone,
+		"+34 900 100 000":                                          phone,
+		"+234 567 890 123":                                         phone, // twelve digits
+		"+34 612 345 678 +49 151 23456789":                         phone + " " + phone,
+		"+34 612 345 678 12345678 parts":                           phone + " 12345678 parts",
+		"+1 4155 550132 and +14155550132":                          phone + " and " + phone,
+		"pay ES91 2100 0418 4502 0005 1332 now":                    "pay " + iban + " now",
+		"NO93 8601 1117 947":                                       iban,
 		"DE89-3704-0044-0532-0130-00, GB82 WEST 1234 5698 7654 32": iban + ", " + iban,
 		"BE68 5390 0754 7034 IS THE ONE":                           iban + " IS THE ONE",
 		"DE89 3704 0044 0532 0130 00.":                             iban + ".",

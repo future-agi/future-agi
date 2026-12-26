@@ -45,10 +45,11 @@ func withInternationalPhones(text string, matches [][]int) [][]int {
 // ones in use have 9, and a shorter one looks like an amount: "+34 612 345".
 const minPhoneDigits, maxPhoneDigits = 9, 15
 
-// shortNumbers are the country codes of three digits whose numbers have six: the Faroe
-// Islands, Greenland, Andorra, Saint Pierre, Suriname, Australia's outer territories,
-// Wallis and Futuna, and New Caledonia.
-var shortNumbers = []string{"298", "299", "376", "508", "597", "672", "681", "687"}
+// shortNumbers are the country codes of three digits that have fixed or mobile numbers of
+// six, by the lengths in the metadata of libphonenumber.
+var shortNumbers = []string{
+	"252", "298", "299", "352", "358", "359", "376", "421", "508", "597", "672", "681", "685", "687", "688", "690", "880",
+}
 
 // readsAsAmount reports whether number, which begins with "+", is one that a text means as
 // an amount or a change: millions, or nine digits written as other numbers are, whole or
