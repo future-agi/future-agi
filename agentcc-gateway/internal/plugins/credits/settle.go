@@ -33,7 +33,8 @@ const UsageDispatchedWithoutUsage = "dispatched_without_usage"
 // finishManaged ends a managed request's billing after the cost plugin priced it: SETTLE
 // at rc.Billing.BilledMicros, or VOID when nothing was billed (an error, a
 // cache hit, a short-circuit). An attempt dispatched without usage is charged
-// at its hold (chargeAtHold). It reports whether the request was billed to
+// at its hold (chargeAtHold). A call whose provider tells its cost later waits
+// for it (waitForCost). It reports whether the request was billed to
 // its org, so a managed key is never charged for it too.
 func (p *Plugin) finishManaged(rc *models.RequestContext) bool {
 	org := orgIDOf(rc)
@@ -54,14 +55,25 @@ func (p *Plugin) finishManaged(rc *models.RequestContext) bool {
 		p.void(rc, org, "cache_hit")
 	case len(rc.Billing.InclusiveOutcomes) > 0:
 		p.settle(rc, org) // explicit provider cost zero is a spend, not a void
-	case p.chargeAtHold(rc):
+	default:
+		p.settleOrWait(rc, org)
+	}
+	return true
+}
+
+// settleOrWait settles or voids a request that is not billed as a whole by its
+// provider's receipt, or lets it wait for the cost of its last attempt.
+func (p *Plugin) settleOrWait(rc *models.RequestContext, org string) {
+	atHold := p.chargeAtHold(rc)
+	switch {
+	case p.waitForCost(rc, org):
+	case atHold:
 		p.settle(rc, org) // dispatched without usage: its hold, never a void
 	case rc.Billing.BilledMicros <= 0:
 		p.void(rc, org, "not_billed")
 	default:
 		p.settle(rc, org)
 	}
-	return true
 }
 
 // logOverrun reports an answer more than 1% above the output limit that the
@@ -254,6 +266,7 @@ func (p *Plugin) settleRecord(rc *models.RequestContext, org string, rec billing
 			"request_id", rc.RequestID, "org_id", org, "billed_micros", rec.BilledMicros, "error", err)
 		return
 	}
+	settledLater(rc, res)
 	if res.Applied && !res.AccountMissing {
 		p.recordRemaining(rc, res.Account)
 	}
@@ -281,6 +294,7 @@ func (p *Plugin) void(rc *models.RequestContext, org, reason string) {
 			"org_id", org, "reason", reason, "error", err)
 		return
 	}
+	settledLater(rc, res)
 	if res.Applied && !res.AccountMissing {
 		p.recordRemaining(rc, res.Account)
 	}

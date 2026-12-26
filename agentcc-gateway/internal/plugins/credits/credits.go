@@ -66,8 +66,10 @@ type Plugin struct {
 	// noFiles reports that a model takes no files, so that a PDF for it is read for
 	// a fee; nil or false is not known.
 	noFiles func(providerID, model string) bool
-	// bookers count a call's cost after this plugin (SetBookers).
-	bookers []finalcost.Booker
+	// late and lateWorker let a call wait for its cost (SetLateCosts).
+	late        *LateCosts
+	lateWorker  *finalcost.Worker
+	lateRunning sync.WaitGroup
 	// unknownMax is the models whose missing maximum output was logged.
 	unknownMax sync.Map
 }

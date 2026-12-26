@@ -27,6 +27,7 @@ type memOrg struct {
 	holds      map[string]int64
 	holdExp    map[string]time.Time
 	settled    map[string]time.Time // hold id → when the marker expires
+	late       map[string]bool      // the hold ids in settled whose settlement was Late
 	outbox     []map[string]string
 	owned      map[string]*OwnedRequest
 	quarantine map[string]bool
@@ -62,7 +63,7 @@ func (l *MemoryLedger) Kind() string { return KindMemory }
 func (l *MemoryLedger) org(id string) *memOrg {
 	o := l.orgs[id]
 	if o == nil {
-		o = &memOrg{holds: map[string]int64{}, holdExp: map[string]time.Time{}, settled: map[string]time.Time{}, owned: map[string]*OwnedRequest{}, quarantine: map[string]bool{}}
+		o = &memOrg{holds: map[string]int64{}, holdExp: map[string]time.Time{}, settled: map[string]time.Time{}, late: map[string]bool{}, owned: map[string]*OwnedRequest{}, quarantine: map[string]bool{}}
 		l.orgs[id] = o
 	}
 	return o
@@ -190,7 +191,10 @@ func (l *MemoryLedger) finish(org, holdID string, rec Settlement, spend int64) (
 		return l.finishOwnedMemory(o, org, holdID, rec)
 	}
 	if until, ok := o.settled[holdID]; ok && until.After(now) {
-		return SettleResult{Account: o.acct}, nil
+		return SettleResult{Account: o.acct, Late: o.late[holdID]}, nil
+	}
+	if rec.Late {
+		o.late[holdID] = true
 	}
 	o.release(holdID)
 	if o.waiting == holdID {

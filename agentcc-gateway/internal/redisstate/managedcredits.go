@@ -170,14 +170,18 @@ func (s *ManagedCreditStore) finish(ctx context.Context, org, holdID string, rec
 	}
 	k := s.keys(org)
 	fields := rec.Fields()
-	args := make([]any, 0, 3+len(fields))
+	args := make([]any, 0, 5+len(fields))
 	// A managed tool spend is clamped to the account's room inside the script
 	// (the cap is hard); a model spend keeps its allowed overshoot.
 	clamp := 0
 	if rec.Kind == billing.KindSpend && rec.Product != "" {
 		clamp = 1
 	}
-	args = append(args, holdID, max(spend, 0), int64(billing.SettledMarkerTTL/time.Second), clamp)
+	marker := "1"
+	if rec.Late {
+		marker = settledLate
+	}
+	args = append(args, holdID, max(spend, 0), int64(billing.SettledMarkerTTL/time.Second), clamp, marker)
 	for _, f := range fields {
 		args = append(args, f)
 	}
@@ -200,6 +204,9 @@ func (s *ManagedCreditStore) finish(ctx context.Context, org, holdID string, rec
 	res := billing.SettleResult{Account: acct}
 	switch status {
 	case "duplicate":
+		return res, nil
+	case "duplicate_late":
+		res.Late = true
 		return res, nil
 	case "ok_missing":
 		res.AccountMissing = true
@@ -421,11 +428,15 @@ end
 return 1
 `)
 
+// settledLate is the settled marker of a Settlement.Late; every other one is 1. A
+// gateway that does not know it only asks whether there is a marker.
+const settledLate = "late"
+
 // settleScript is SETTLE and VOID, once per hold id: release hold ARGV[1], give back
 // the place of the call in waiting_next when ARGV[1] was waiting (KEEPWAITING),
 // add ARGV[2] micros to spent (overshoot allowed; 0 for a void), XADD the
-// record (ARGV[5] on, field value pairs) to the outbox and set the settled
-// marker for ARGV[3] seconds. When ARGV[4] is 1 (a managed tool spend) the
+// record (ARGV[6] on, field value pairs) to the outbox and set the settled
+// marker to ARGV[5] for ARGV[3] seconds. When ARGV[4] is 1 (a managed tool spend) the
 // spend is clamped HERE, atomically, to the account's room left after the
 // hold is released (granted - spent - other holds, never below 0), so
 // concurrent over-cost settles can never push spent past granted. The record's
@@ -436,7 +447,9 @@ return 1
 // KEYS: acct, holds, holdexp, settled marker, outbox.
 var settleScript = redis.NewScript(luaState + `
 if redis.call('EXISTS', KEYS[6]) == 1 then return redis.error_reply('ownership changed; retry owned settlement') end
-if redis.call('EXISTS', KEYS[4]) == 1 then return state('duplicate') end
+local settled = redis.call('GET', KEYS[4])
+if settled == '` + settledLate + `' then return state('duplicate_late') end
+if settled then return state('duplicate') end
 release(ARGV[1])
 local place = redis.call('HMGET', KEYS[1], 'uncovered', 'waiting', 'waiting_next')
 if place[2] == ARGV[1] and place[3] then
@@ -461,7 +474,7 @@ elseif tonumber(ARGV[2]) > 0 then
       loss = cut
       spend = room
       status = 'ok_clamped'
-      for i = 5, #ARGV - 1, 2 do
+      for i = 6, #ARGV - 1, 2 do
         if ARGV[i] == 'billed_micros' then ARGV[i + 1] = luaInt(room) end
         if ARGV[i] == 'platform_loss_micros' then ARGV[i + 1] = luaInt((tonumber(ARGV[i + 1]) or 0) + cut) end
       end
@@ -469,8 +482,8 @@ elseif tonumber(ARGV[2]) > 0 then
   end
   if spend > 0 then redis.call('HINCRBY', KEYS[1], 'spent', luaInt(spend)) end
 end
-redis.call('XADD', KEYS[5], '*', unpack(ARGV, 5))
-redis.call('SET', KEYS[4], '1', 'EX', ARGV[3])
+redis.call('XADD', KEYS[5], '*', unpack(ARGV, 6))
+redis.call('SET', KEYS[4], ARGV[5], 'EX', ARGV[3])
 local reply = state(status)
 table.insert(reply, luaInt(loss))
 return reply

@@ -774,6 +774,7 @@ func (p *Plugin) Drain(ctx context.Context) DrainSummary {
 		ctx = context.Background()
 	}
 	p.stopKeyReplay(ctx) // what it sends is missing in the summary
+	p.stopLateCosts(ctx)
 
 	seen := make(map[string]struct{})
 	var keys []string

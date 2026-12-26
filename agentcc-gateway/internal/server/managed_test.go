@@ -41,6 +41,8 @@ const upstreamCost = 0.007
 // every response, as OpenRouter does, and remembers what it was sent.
 type recordingUpstream struct {
 	*httptest.Server
+	// costs, when set, answers the lookups of what a call cost.
+	costs atomic.Pointer[http.HandlerFunc]
 	mu            sync.Mutex
 	models        []string
 	auths         []string
@@ -90,6 +92,10 @@ func startRecordingUpstream(t *testing.T) *recordingUpstream {
 	t.Helper()
 	u := &recordingUpstream{}
 	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if costs := u.costs.Load(); costs != nil && strings.HasSuffix(r.URL.Path, "/generation") {
+			(*costs)(w, r)
+			return
+		}
 		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 			w.WriteHeader(http.StatusOK)
 			return

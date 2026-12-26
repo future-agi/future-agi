@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -64,7 +65,7 @@ func TestOnlyTheLastSentAttemptWaits(t *testing.T) {
 // for changes.
 func TestWaitingRecordAndItsFinalCost(t *testing.T) {
 	g := newManagedGateway(t, 1_000_000)
-	g.plugin.SetBookers(noteBooker{name: "one", note: `{"a":1}`}, noteBooker{name: "none"})
+	g.plugin.SetLateCosts(LateCosts{Bookers: []finalcost.Booker{noteBooker{name: "one", note: `{"a":1}`}, noteBooker{name: "none"}}})
 	rc := stoppedRequest(t, g, "req", 0, 1000, 700, 315)
 	defer rc.Release()
 	first := rc.AttemptsSnapshot()[0]
@@ -115,6 +116,7 @@ func TestFinalCostKeepsTheOtherAttempts(t *testing.T) {
 	rc.AddAttempt(models.Attempt{CredentialType: models.CredentialManaged, Billable: true, BilledCostMicros: 315, UpstreamCostMicros: 300, LandedCostMicros: 300})
 	rc.Billing.BilledMicros, rc.Billing.UpstreamMicros, rc.Billing.LandedMicros, rc.Billing.MarkupBps = 385, 360, 365, 500
 	rc.Billing.UsageEstimated = true
+	g.plugin.SetLateCosts(LateCosts{})
 	rec, err := g.plugin.waitingRecord(rc, testOrg, rc.AttemptsSnapshot()[1], models.CostLookup{}, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +130,7 @@ func TestFinalCostKeepsTheOtherAttempts(t *testing.T) {
 func TestWaitingRecordNeedsEveryBooking(t *testing.T) {
 	g := newManagedGateway(t, 1_000_000)
 	broken := errors.New("broken")
-	g.plugin.SetBookers(noteBooker{name: "budget", err: broken})
+	g.plugin.SetLateCosts(LateCosts{Bookers: []finalcost.Booker{noteBooker{name: "budget", err: broken}}})
 	rc := managedRequest("req", 1000)
 	defer rc.Release()
 	if _, err := g.plugin.waitingRecord(rc, testOrg, models.Attempt{}, models.CostLookup{}, time.Now()); !errors.Is(err, broken) {

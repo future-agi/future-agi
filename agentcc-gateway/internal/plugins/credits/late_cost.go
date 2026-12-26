@@ -1,8 +1,10 @@
 package credits
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -12,10 +14,149 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 )
 
-// SetBookers sets the plugins that count a call's cost after this one. A call that
-// waits for its cost is counted there when it is settled. Set them before the gateway
-// serves.
-func (p *Plugin) SetBookers(bookers ...finalcost.Booker) { p.bookers = bookers }
+// LateCosts lets a call whose provider tells its cost later wait for that cost.
+type LateCosts struct {
+	Store  finalcost.Store
+	Limits finalcost.Limits
+	// Lookups are finalcost.Worker.Lookups. With none, no call waits, and those that
+	// do are settled.
+	Lookups    []time.Duration
+	MaxLookups int
+	Cost       func(context.Context, finalcost.Record) (int64, error)
+	// Bookers count a call's cost after this plugin. A call that waits is counted there
+	// when it is settled.
+	Bookers []finalcost.Booker
+	Now     func() time.Time // nil is time.Now
+}
+
+// SetLateCosts lets calls wait for their cost. Without it, a call is settled when it
+// ends. Call it before the gateway serves.
+func (p *Plugin) SetLateCosts(l LateCosts) {
+	if l.Now == nil {
+		l.Now = time.Now
+	}
+	p.late = &l
+	p.lateWorker = &finalcost.Worker{
+		Store: l.Store, Lookups: l.Lookups, MaxLookups: max(l.MaxLookups, 1), Now: l.Now,
+		Cost: l.Cost, AtCost: atFinalCost, Keep: p.keepWaiting, Settle: p.settleLate,
+	}
+}
+
+// LateCostWorker is the worker that settles the calls that wait, nil without
+// SetLateCosts.
+func (p *Plugin) LateCostWorker() *finalcost.Worker { return p.lateWorker }
+
+// StartLateCosts runs the worker until ctx ends. Drain waits for it.
+func (p *Plugin) StartLateCosts(ctx context.Context) {
+	if p.lateWorker != nil {
+		p.lateRunning.Go(func() { p.lateWorker.Run(ctx) })
+	}
+}
+
+// stopLateCosts waits until the worker, whose ctx has ended, has stopped, at most
+// until ctx ends. Another replica goes on with the calls.
+func (p *Plugin) stopLateCosts(ctx context.Context) {
+	stopped := make(chan struct{})
+	go func() {
+		p.lateRunning.Wait()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+	}
+}
+
+// firstLookup is the least time from the end of a call to its first lookup.
+const firstLookup = 2 * time.Second
+
+// settledLater leaves rc's call to the worker that settled it, when res says that one
+// did: it also counts the call and logs its cost.
+func settledLater(rc *models.RequestContext, res billing.SettleResult) {
+	if res.Late {
+		rc.Billing.WaitsForCost = true
+	}
+}
+
+// waitForCost lets rc's call wait for its cost, when its provider can tell it. rc's
+// billing is already what the call is charged when no cost comes. It reports false
+// when the call is to be settled at once.
+//
+// When the save fails although the call was saved, both the request and a worker
+// settle the call. The ledger takes the first one. That is the request, unless Redis
+// is slower than firstLookup, and settledLater handles the other case.
+func (p *Plugin) waitForCost(rc *models.RequestContext, org string) bool {
+	if p.late == nil || len(p.late.Lookups) == 0 {
+		return false
+	}
+	a, lookup, ok := lateCostAttempt(rc)
+	if !ok {
+		return false
+	}
+	now := p.late.Now()
+	rec, err := p.waitingRecord(rc, org, a, lookup, now)
+	if err == nil {
+		err = p.late.Store.Save(context.Background(), rec, now.Add(max(p.late.Lookups[0], firstLookup)), p.late.Limits)
+	}
+	if err != nil {
+		slog.Warn("managed credits: a call does not wait for its cost and is charged at once", "request_id", rc.RequestID,
+			"org_id", org, "charged_micros", rec.Fallback.BilledMicros, "error", err)
+		return false
+	}
+	rc.Billing.WaitsForCost, rc.Billing.Reserved = true, false
+	p.keepWaiting(context.Background(), rec)
+	return true
+}
+
+// keepWaiting lets everything that rec holds live until its next lookup, and a hold's
+// normal time more. A hold that ends early lets the org spend more; the call is still
+// charged.
+func (p *Plugin) keepWaiting(ctx context.Context, rec finalcost.Record) {
+	now := p.late.Now()
+	ttl := finalcost.LatestNext(p.late.Lookups, rec.EndedAt, now).Sub(now) + p.settings.holdTTL()
+	if _, err := p.orgLedger.KeepWaiting(ctx, rec.OrgID, rec.HoldID, ttl); err != nil {
+		slog.Warn("managed credits: the hold of a call that waits for its cost may end early",
+			"request_id", rec.HoldID, "org_id", rec.OrgID, "error", err)
+	}
+	for _, b := range p.late.Bookers {
+		booking, ok := rec.Bookings[b.Name()]
+		if !ok {
+			continue
+		}
+		if err := b.Keep(ctx, booking, ttl); err != nil {
+			slog.Warn("managed credits: a budget may stop holding a call that waits for its cost",
+				"request_id", rec.HoldID, "org_id", rec.OrgID, "budget", b.Name(), "error", err)
+		}
+	}
+}
+
+// settleLate settles rec at rec.Decided. Only the settlement that the ledger applied
+// is counted by the bookers, so that no budget counts a call twice.
+func (p *Plugin) settleLate(ctx context.Context, rec finalcost.Record) error {
+	s := *rec.Decided
+	s.Late = true
+	settle := p.orgLedger.Settle
+	if s.BilledMicros <= 0 {
+		settle = p.orgLedger.Void
+	}
+	res, err := settle(ctx, rec.OrgID, rec.HoldID, s)
+	if err != nil || !res.Applied {
+		return err
+	}
+	slog.Info("managed credits: settled a call that waited for its cost", "request_id", rec.HoldID, "org_id", rec.OrgID,
+		"charged_micros", s.BilledMicros, "without_cost_micros", rec.Fallback.BilledMicros, "cost_source", s.CostSource)
+	for _, b := range p.late.Bookers {
+		booking, ok := rec.Bookings[b.Name()]
+		if !ok {
+			continue
+		}
+		if err := b.Book(ctx, booking, max(s.BilledMicros, 0)); err != nil {
+			slog.Error("managed credits: a budget does not count a call that waited for its cost",
+				"request_id", rec.HoldID, "org_id", rec.OrgID, "budget", b.Name(), "micros", s.BilledMicros, "error", err)
+		}
+	}
+	return nil
+}
 
 // lateCostAttempt is rc's attempt whose cost can still be asked for: its last one that
 // was sent. ok is false for a request that ends as it is.
@@ -46,7 +187,7 @@ func (p *Plugin) waitingRecord(rc *models.RequestContext, org string, a models.A
 		Provider: a.Provider, GenerationID: lookup.GenerationID, Credential: lookup.Credential,
 		EndedAt: endedAt, Bookings: map[string]json.RawMessage{},
 	}
-	for _, b := range p.bookers {
+	for _, b := range p.late.Bookers {
 		booking, err := b.Booking(rc)
 		if err != nil {
 			return rec, fmt.Errorf("%s: %w", b.Name(), err)

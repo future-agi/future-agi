@@ -17,16 +17,24 @@ import (
 // key has spent, in micros.
 func newKeyBudgetGateway(t *testing.T, limit string) (*managedTestGateway, func() int64) {
 	t.Helper()
+	g, spent, _ := newKeyBudgetGatewayWith(t, limit)
+	return g, spent
+}
+
+// newKeyBudgetGatewayWith is newKeyBudgetGateway with the plugin of the budget.
+func newKeyBudgetGatewayWith(t *testing.T, limit string) (*managedTestGateway, func() int64, *keyscopeplugin.Plugin) {
+	t.Helper()
 	keys := []config.AuthKeyConfig{{
 		Name: "org-user", Key: managedOrgKey, Owner: "user", KeyType: "byok",
 		Metadata: map[string]string{"org_id": "org-m", ks.MetaBudgetLimitUSD: limit, ks.MetaBudgetPeriod: "monthly"},
 	}}
 	store := auth.NewKeyStore(config.AuthConfig{Enabled: true, Keys: keys})
 	spend := ks.NewSpend(nil)
+	budgetPlugin := keyscopeplugin.New(store, spend)
 	g := newManagedTestGatewayWith(t, managedOptIn(), managedGatewayOptions{
 		authPlugin:   true,
 		configure:    func(cfg *config.Config) { cfg.Auth.Keys = keys },
-		extraPlugins: []pipeline.Plugin{keyscopeplugin.New(store, spend)},
+		extraPlugins: []pipeline.Plugin{budgetPlugin},
 	})
 	g.ledger.SetMicros("org-m", auth.USDToMicros(1))
 	key := store.Lookup(managedOrgKey)
@@ -34,7 +42,7 @@ func newKeyBudgetGateway(t *testing.T, limit string) (*managedTestGateway, func(
 	if !ok {
 		t.Fatal("the key has no budget")
 	}
-	return g, func() int64 { return spend.Spent("org-m", key.ID, budget, time.Now()) }
+	return g, func() int64 { return spend.Spent("org-m", key.ID, budget, time.Now()) }, budgetPlugin
 }
 
 // A key's budget counts what credits charged, also for a call without an answer.

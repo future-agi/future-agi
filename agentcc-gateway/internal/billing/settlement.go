@@ -30,11 +30,14 @@ type Settlement struct {
 	// UnansweredMicros is OwnedAttempt.UnansweredMicros of the attempt that is
 	// about to be sent, by its id. Private as well.
 	UnansweredMicros map[string]int64 `json:",omitempty"`
-	Kind             string
-	RequestID        string
-	GenerationID     string
-	OrgID            string
-	APIKeyID         string
+	// Late says that the call waited for its cost and is settled after its request
+	// ended. The ledger remembers it (SettleResult.Late); the record does not have it.
+	Late         bool `json:"-"`
+	Kind         string
+	RequestID    string
+	GenerationID string
+	OrgID        string
+	APIKeyID     string
 	// WorkspaceID is the validated internal-service workspace label only.
 	// Empty is omitted in both durable JSON and the outbox wire contract.
 	WorkspaceID string `json:"workspace_id,omitempty"`

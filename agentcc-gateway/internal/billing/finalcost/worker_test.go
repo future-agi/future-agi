@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -114,7 +115,7 @@ func (l *lab) run(t *testing.T) {
 		if l.store.due.After(l.clock) {
 			l.clock = l.store.due
 		}
-		l.step(context.Background())
+		l.Step(context.Background())
 	}
 	t.Fatal("the call still waits after 200 steps")
 }
@@ -210,7 +211,7 @@ func TestDecidedAmountOutlivesTheWorker(t *testing.T) {
 func TestNothingIsSettledThatWasNotSaved(t *testing.T) {
 	l := newLab(t, 90)
 	l.clock = l.store.due
-	l.step(context.Background())
+	l.Step(context.Background())
 	l.clock = l.store.due
 	l.store.fail = func(op string) error {
 		if op == "update" {
@@ -218,7 +219,7 @@ func TestNothingIsSettledThatWasNotSaved(t *testing.T) {
 		}
 		return nil
 	}
-	l.step(context.Background())
+	l.Step(context.Background())
 	if len(l.asked) != 2 || len(l.settled) != 0 {
 		t.Fatalf("settled at %v after %d lookups, before the decision was saved", l.settled, len(l.asked))
 	}
@@ -239,7 +240,7 @@ func TestLostClaimSettlesNothing(t *testing.T) {
 		l.store.token = "another worker"
 		return cost(ctx, rec)
 	}
-	l.step(context.Background())
+	l.Step(context.Background())
 	if len(l.settled) != 0 || l.store.rec == nil || l.store.rec.Decided != nil {
 		t.Fatalf("a worker without a claim settled %v", l.settled)
 	}
@@ -253,9 +254,36 @@ func TestStoppingGatewayGivesTheCallBack(t *testing.T) {
 		stop()
 		return 0, ctx.Err()
 	}
-	l.step(ctx)
+	l.Step(ctx)
 	if len(l.settled) != 0 || l.store.rec == nil || l.store.rec.Decided != nil || l.store.due.After(l.clock) {
 		t.Fatalf("the call must be due again at once: settled %v, due %s", l.settled, l.store.due)
+	}
+}
+
+// A gateway that stops while it learns the final cost still settles the call.
+func TestStoppingGatewayEndsASettlement(t *testing.T) {
+	l := newLab(t, 90, 90)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	ask, settle := l.Cost, l.Settle
+	l.Cost = func(c context.Context, rec Record) (int64, error) {
+		if len(l.asked) == 1 {
+			stop()
+		}
+		return ask(c, rec)
+	}
+	l.Settle = func(c context.Context, rec Record) error {
+		if c.Err() != nil {
+			return c.Err()
+		}
+		return settle(c, rec)
+	}
+	for range 2 {
+		l.clock = l.store.due
+		l.Step(ctx)
+	}
+	if ctx.Err() == nil || !slices.Equal(l.settled, []int64{90}) || l.store.rec != nil {
+		t.Errorf("settled %v, and it still waits: %v", l.settled, l.store.rec != nil)
 	}
 }
 

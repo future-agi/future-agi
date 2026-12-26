@@ -37,6 +37,9 @@ type Worker struct {
 	// Cost asks the provider once for the cost, in upstream micros. An error that is
 	// not inclusive.ErrNoCost means not yet.
 	Cost func(context.Context, Record) (int64, error)
+	// Keep lets what rec holds live until it is worked on again. It runs with every
+	// claim; nil keeps nothing.
+	Keep func(ctx context.Context, rec Record)
 	// AtCost is rec's settlement at a final cost.
 	AtCost func(rec Record, upstreamMicros int64) billing.Settlement
 	// Settle settles rec at rec.Decided. The ledger does it once for each hold.
@@ -49,14 +52,11 @@ type Worker struct {
 
 // Run works until ctx ends.
 func (w *Worker) Run(ctx context.Context) {
-	if w.Now == nil {
-		w.Now = time.Now
-	}
 	var running sync.WaitGroup
 	for range w.MaxLookups {
 		running.Go(func() {
 			for ctx.Err() == nil {
-				if w.step(ctx) {
+				if w.Step(ctx) {
 					continue
 				}
 				select {
@@ -71,9 +71,9 @@ func (w *Worker) Run(ctx context.Context) {
 	running.Wait()
 }
 
-// step works on one call that is due. It reports whether to go on with the next at once.
-func (w *Worker) step(ctx context.Context) bool {
-	now := w.Now()
+// Step works on one call that is due. It reports whether to go on with the next at once.
+func (w *Worker) Step(ctx context.Context) bool {
+	now := w.now()
 	c, err := w.Store.Claim(ctx, now, now.Add(lease))
 	if errors.Is(err, ErrNotReadable) {
 		return true
@@ -96,13 +96,17 @@ func (w *Worker) step(ctx context.Context) bool {
 // advance asks for c's cost or, when it is decided, settles c. After an error the
 // next claim goes on from what was saved. more is false when the calls behind c would
 // have to wait for their turn too.
-func (w *Worker) advance(ctx context.Context, c *Claim) (more bool, err error) {
-	if w.Now().Sub(c.EndedAt) > MaxAge {
+func (w *Worker) advance(running context.Context, c *Claim) (more bool, err error) {
+	ctx := context.WithoutCancel(running) // a gateway that stops ends what it has begun
+	if w.now().Sub(c.EndedAt) > MaxAge {
 		LogDropped(c.Record, "too old to be settled only once")
 		return true, w.Store.End(ctx, c)
 	}
+	if w.Keep != nil {
+		w.Keep(ctx, c.Record)
+	}
 	if c.Decided == nil {
-		due, asked := w.ask(ctx, c)
+		due, asked := w.ask(running, c)
 		if err := w.Store.Update(ctx, c, due); err != nil || c.Decided == nil {
 			return asked, err
 		}
@@ -132,9 +136,9 @@ func LogDropped(rec Record, why string) {
 // without an answer says nothing about the cost and does not count. A cost of 0 is
 // one that the provider does not know yet.
 func (w *Worker) ask(ctx context.Context, c *Claim) (due time.Time, asked bool) {
-	w.pace.paused(c.Provider, w.Now(), c.PausedUntil)
+	w.pace.paused(c.Provider, w.now(), c.PausedUntil)
 	for {
-		turn := w.Now()
+		turn := w.now()
 		wait, ok := w.pace.turn(c.Provider, turn)
 		if !ok {
 			return w.refused(c, wait), false
@@ -144,7 +148,7 @@ func (w *Worker) ask(ctx context.Context, c *Claim) (due time.Time, asked bool) 
 		}
 		select {
 		case <-ctx.Done():
-			return w.Now(), false
+			return w.now(), false
 		case <-time.After(wait):
 		}
 		if !w.pace.slowedSince(c.Provider, turn) {
@@ -154,7 +158,7 @@ func (w *Worker) ask(ctx context.Context, c *Claim) (due time.Time, asked bool) 
 	lookup, cancel := context.WithTimeout(ctx, lookupTimeout)
 	micros, err := w.Cost(lookup, c.Record)
 	cancel()
-	now := w.Now()
+	now := w.now()
 	if err != nil && ctx.Err() != nil {
 		return now, true // the gateway stops: another replica asks
 	}
@@ -179,7 +183,7 @@ func (w *Worker) ask(ctx context.Context, c *Claim) (due time.Time, asked bool) 
 	case errors.Is(err, inclusive.ErrNoCost), now.Sub(c.EndedAt) >= w.longestWait():
 		w.decideFallback(c, err)
 	default:
-		return w.next(c.EndedAt, now), true
+		return next(w.Lookups, c.EndedAt, now), true
 	}
 	return now.Add(lease), true
 }
@@ -187,7 +191,7 @@ func (w *Worker) ask(ctx context.Context, c *Claim) (due time.Time, asked bool) 
 // refused puts c back for wait, because the provider does not look at the moment. So
 // this is not c's last lookup, but c does not wait for another one for ever.
 func (w *Worker) refused(c *Claim, wait time.Duration) (due time.Time) {
-	now := w.Now()
+	now := w.now()
 	if now.Sub(c.EndedAt) >= w.longestWait() {
 		if c.RefusedFrom.IsZero() {
 			c.RefusedFrom = now
@@ -198,6 +202,13 @@ func (w *Worker) refused(c *Claim, wait time.Duration) (due time.Time) {
 		}
 	}
 	return now.Add(min(wait, time.Minute))
+}
+
+func (w *Worker) now() time.Time {
+	if w.Now == nil {
+		return time.Now()
+	}
+	return w.Now()
 }
 
 func (w *Worker) decideFallback(c *Claim, err error) {
@@ -214,12 +225,18 @@ func (w *Worker) longestWait() time.Duration {
 }
 
 // next is the first lookup time after now of a call that ended at ended.
-func (w *Worker) next(ended, now time.Time) time.Time {
+func next(lookups []time.Duration, ended, now time.Time) time.Time {
 	soonest := now.Add(minGap)
-	for _, after := range w.Lookups {
+	for _, after := range lookups {
 		if at := ended.Add(after); at.After(soonest) {
 			return at
 		}
 	}
 	return soonest
+}
+
+// LatestNext is the latest time of the lookup after one that starts at now, however
+// long that one takes. ended is the end of the call.
+func LatestNext(lookups []time.Duration, ended, now time.Time) time.Time {
+	return next(lookups, ended, now.Add(lease))
 }
