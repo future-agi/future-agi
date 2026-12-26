@@ -85,7 +85,7 @@ func QualifyCapChat(rc *models.RequestContext, prices models.PriceLookup, manage
 			return CapUnenforceable("strict caps require fixed prices whose dimensions are bounded by the chat estimator")
 		}
 	}
-	card, estimate, ok := capHighestCard(set, req, markup, out)
+	card, estimate, ok := CapHighestCard(set, req, markup, out)
 	if !ok || estimate > 1_000_000_000_000_000 {
 		return CapUnenforceable("strict quote unavailable or out of range")
 	}
@@ -186,7 +186,9 @@ func capWorstCaseMicros(req *models.ChatCompletionRequest, price models.PriceCar
 	return billing.WithMarkup(usd, markupBps)
 }
 
-func capHighestCard(set []models.EndpointRef, req *models.ChatCompletionRequest, markupBps, defaultMaxOut int) (card models.PriceCard, micros int64, ok bool) {
+// CapHighestCard returns the highest-cost billable endpoint card and its
+// conservative strict-cap micro-dollar quote for req.
+func CapHighestCard(set []models.EndpointRef, req *models.ChatCompletionRequest, markupBps, defaultMaxOut int) (card models.PriceCard, micros int64, ok bool) {
 	inTokens, bounded := capInputTokensUpperBound(req)
 	if !bounded {
 		return models.PriceCard{}, 0, false
