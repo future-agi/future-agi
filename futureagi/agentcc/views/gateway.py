@@ -270,6 +270,11 @@ from agentcc.services.provider_key_hint import (
     with_key_hint,
 )
 from agentcc.services.provider_label import MANAGED
+from agentcc.services.retention import (
+    log_retention_state,
+    save_entered_retention,
+    without_cleared_days,
+)
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
     GATEWAY_SILENT,
@@ -1520,6 +1525,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             result["providers"] = providers_map
             result["gateway_log_storage_mode"] = storage_mode
             result["logging"] = logging_info
+            if org is not None:
+                result["log_retention"] = log_retention_state(
+                    org, org_config.privacy if org_config is not None else None
+                )
             if gateway_node_batch is not None:
                 result["batch"] = gateway_node_batch
             gateway_info: dict[str, Any] = {"status": gateway_status}
@@ -1845,6 +1854,16 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             submitted, organization=org, lookups=lookups
                         )
                     setattr(cfg, field, value)
+                if "privacy" in config_patch:
+                    cfg.privacy = without_cleared_days(
+                        config_patch["privacy"], cfg.privacy
+                    )
+
+            def _saved(cfg: AgentccOrgConfig) -> None:
+                if "privacy" in config_patch:
+                    save_entered_retention(
+                        org, config_patch["privacy"], cfg.privacy, request.user
+                    )
 
             updater = _validate_guardrail_edit(
                 _updater,
@@ -1860,6 +1879,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 expected_version=expected_version,
                 expected_sections=tuple(config_patch),
                 lock_credentials=bool(mcp_servers),
+                on_saved=_saved,
             )
             data = {"version": new_config.version, "gateway_synced": synced}
             if "guardrails" in config_patch:
@@ -4198,6 +4218,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         expected_version=None,
         expected_sections=(),
         lock_credentials=False,
+        on_saved: Callable[[AgentccOrgConfig], None] | None = None,
     ):
         with collect_sync_warnings() as warnings, transaction.atomic():
             if lock_credentials:
@@ -4274,6 +4295,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             require_licence_to_turn_on(active_config, new_config)
             require_cap_ledger_for_activation(active_config, new_config)
             new_config.save()
+            if on_saved is not None:
+                on_saved(new_config)
 
         # After the commit: the removal of a replaced token has run then.
         synced = self._push_current_config(org, new_config)
