@@ -473,11 +473,34 @@ def restored_with_caps_off(
     restored: AgentccOrgConfig, user: User | None
 ) -> AgentccOrgConfig:
     """An unsaved next version: a copy of ``restored`` with daily caps off."""
-    config = _copy_of(restored, restored.organization)
+    config = _restored_copy(restored, user, "daily caps off")
     budgets = dict(config.budgets or {})
     budgets.pop("admissionCapsEnabled", None)
     budgets["admission_caps_enabled"] = False
     config.budgets = budgets
+    return config
+
+
+def restored_with_raw_logs(
+    restored: AgentccOrgConfig, user: User | None
+) -> AgentccOrgConfig:
+    """An unsaved next version: a copy of ``restored`` that stores raw gateway logs."""
+    config = _restored_copy(restored, user, "raw gateway logs")
+    privacy = dict(config.privacy or {})
+    privacy.pop("gatewayLogStorageMode", None)
+    privacy["gateway_log_storage_mode"] = "raw_050"
+    config.privacy = privacy
+    return config
+
+
+def _restored_copy(
+    restored: AgentccOrgConfig, user: User | None, change: str
+) -> AgentccOrgConfig:
+    if restored._state.adding:
+        # Already such a copy, with another change.
+        restored.change_description += f" and {change}"
+        return restored
+    config = _copy_of(restored, restored.organization)
     config.version = (
         AgentccOrgConfig.no_workspace_objects.filter(
             organization_id=restored.organization_id, deleted=False
@@ -486,7 +509,7 @@ def restored_with_caps_off(
     ) + 1
     config.created_by = user
     config.change_description = (
-        f"Restored from version {restored.version} with daily caps off"
+        f"Restored from version {restored.version} with {change}"
     )
     return config
 
