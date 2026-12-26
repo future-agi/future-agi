@@ -288,3 +288,27 @@ def test_check_broken_receipt_normalizes_domain_to_grading_and_sets_copy(
         projected_call.call_metadata["hosted_harness_receipt"]["failure"]["domain"]
         == "grading"
     )
+
+
+def test_evidence_missing_receipt_normalizes_domain_to_artifact_and_sets_copy(
+    projected_call,
+):
+    message = _apply_ungraded_receipt(
+        projected_call,
+        {
+            "domain": "simulator",
+            "code": "evidence_missing",
+            "message": "tool capture failed for this scenario's call",
+        },
+    )
+
+    assert (
+        "This trial couldn't be scored because required tool evidence wasn't captured."
+        in message
+    )
+    assert "simulator" not in message.lower()
+    assert projected_call.call_metadata["harness_grading_status"] == "failed"
+    assert (
+        projected_call.call_metadata["hosted_harness_receipt"]["failure"]["domain"]
+        == "artifact"
+    )

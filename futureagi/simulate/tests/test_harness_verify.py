@@ -2091,7 +2091,7 @@ class TestWhatACodingAgentReads:
 
         assert response.status_code == 200, response.content
         rows = {row["id"]: row for row in response.json()["results"]}
-        assert rows[str(calls[0].id)]["failure_domain"] == "simulator"
+        assert rows[str(calls[0].id)]["failure_domain"] == "artifact"
         assert rows[str(calls[0].id)]["failure_code"] == "evidence_missing"
         # A code that is not a code is free text; it is left out.
         assert rows[str(calls[1].id)]["failure_domain"] == "simulator"

@@ -37,7 +37,9 @@ from simulate.types import (
 )
 
 _SCENARIO_DOMAINS = frozenset({"simulator", "environment"})
-_ENDED_FAILURE_CODES = SCENARIO_FAILURE_CODES | frozenset({"check_broken"})
+_ENDED_FAILURE_CODES = SCENARIO_FAILURE_CODES | frozenset(
+    {"check_broken", "evidence_missing"}
+)
 
 # A worker's end when the trial stopped it before it returned; one that returned or never ran has none.
 CUT_SHORT_STATES: frozenset[WorkerState] = frozenset(

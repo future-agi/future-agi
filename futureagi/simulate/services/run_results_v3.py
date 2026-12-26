@@ -19,9 +19,11 @@ from django.utils import timezone
 from model_hub.models.develop_dataset import Cell
 from simulate.constants.hosted_harness import (
     EGRESS_BLOCKED,
+    REGISTRY_TRIAL_FAILURES,
     SCENARIO_FAILURE_CODES,
     blocked_hosts_from,
     egress_blocked_message,
+    failure_domain_of,
 )
 from simulate.models import (
     CallExecution,
@@ -1145,15 +1147,12 @@ _FAILURE_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 def _failure_fields(receipt: Mapping[str, Any]) -> dict[str, str | None]:
     failure = receipt.get("failure")
     failure = failure if isinstance(failure, Mapping) else {}
-    domain, code = failure.get("domain"), failure.get("code")
-    normalized_code = (
-        code if isinstance(code, str) and _FAILURE_CODE.fullmatch(code) else None
-    )
-    if normalized_code == "check_broken":
-        domain = "grading"
+    domain, code = failure_domain_of(failure), failure.get("code")
     return {
         "failure_domain": domain if domain in HARNESS_FAILURE_DOMAINS else None,
-        "failure_code": normalized_code,
+        "failure_code": (
+            code if isinstance(code, str) and _FAILURE_CODE.fullmatch(code) else None
+        ),
     }
 
 
@@ -1250,6 +1249,10 @@ def _reader_failure_reason(receipt: Mapping[str, Any]) -> str | None:
     code = failure.get("code")
     if code == EGRESS_BLOCKED:
         return egress_blocked_message(blocked_hosts_from(failure))
+    if isinstance(code, str) and code in REGISTRY_TRIAL_FAILURES:
+        from simulate.services.harness_failure_attribution import receipt_failure_copy
+
+        return receipt_failure_copy(code)
     if isinstance(code, str) and code in _FIXED_FAILURE_REASONS:
         return _FIXED_FAILURE_REASONS[code]
     if code not in _READER_FAILURES:

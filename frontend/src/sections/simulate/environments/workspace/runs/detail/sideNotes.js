@@ -13,6 +13,11 @@ const SIDE_NOTES = {
     title: COMPARE_COPY.environmentTitle,
     fix: COMPARE_COPY.environmentFix,
   },
+  artifact: {
+    tag: COMPARE_COPY.artifactTag,
+    title: COMPARE_COPY.artifactTitle,
+    fix: COMPARE_COPY.artifactFix,
+  },
 };
 export const sideNoteOf = (task) => SIDE_NOTES[task?.failureDomain] ?? null;
 
