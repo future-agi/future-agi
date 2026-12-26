@@ -2,12 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   agoText,
   agreementText,
+  answerBasis,
   answerName,
-  answerSentence,
+  answerNote,
+  answerTitle,
   changeCell,
   changeSentence,
   compareText,
   crossedAnswers,
+  endUsersText,
   giversText,
   headline,
   itemsText,
@@ -29,7 +32,7 @@ import {
 // Every sentence for each kind of score, and for none, one and very many.
 
 const withScale = (report) => ({ ...report, scale: report.details.scale });
-const say = (report) => answerSentence(withScale(report));
+const say = (report) => answerTitle(withScale(report));
 
 describe("numbers", () => {
   it("never rounds something to nothing nor most to all", () => {
@@ -55,12 +58,19 @@ describe("numbers", () => {
     expect(lengthText({ start: from, end: "2026-12-01T00:00:00Z" })).toBe(
       "30 days",
     );
-    // The seven days of a preset start on the hour, a little early.
-    expect(lengthText({ start: from, end: "2026-11-08T07:00:00Z" })).toBe(
+    // "Past 30D" is thirty days and what has passed of today, and a day is a
+    // day when the clocks change in it.
+    expect(lengthText({ start: from, end: "2026-12-01T22:30:00Z" })).toBe(
+      "30 days",
+    );
+    expect(lengthText({ start: from, end: "2026-11-07T23:00:00Z" })).toBe(
       "7 days",
     );
     expect(lengthText({ start: from, end: "2026-11-02T00:00:00Z" })).toBe(
       "day",
+    );
+    expect(lengthText({ start: from, end: "2026-11-02T12:00:00Z" })).toBe(
+      "36 hours",
     );
     expect(lengthText({ start: from, end: "2026-11-01T06:00:00Z" })).toBe(
       "6 hours",
@@ -125,7 +135,11 @@ describe("the row of a score", () => {
       thumbs({ delta: 0.08, clear: true, better: true }),
       against,
     );
-    expect(up).toMatchObject({ text: "8 points up", tone: "good" });
+    expect(up).toMatchObject({
+      text: "8 points up",
+      tone: "good",
+      from: "from 68%",
+    });
     expect(up.hint).toBe(
       "The 30 days before: 68% of 380 answers. More than chance would explain.",
     );
@@ -212,28 +226,26 @@ describe("the row of a score", () => {
 });
 
 describe("the answer of one score", () => {
-  it("is a sentence for each kind", () => {
-    expect(say(thumbsReport())).toBe("75% thumbs up, from 4 answers");
-    expect(say(starReport([1, 0, 2, 4, 3]))).toBe(
-      "3.8 of 5 stars on average, from 10 ratings",
-    );
-    expect(
-      say(
-        thumbsReport({
-          distribution: {
-            label: label("a"),
-            kind: "numeric",
-            n: 1208,
-            mean: 72.4,
-            categories: [],
-          },
-          details: {
-            headline: { value: 72.4, category: null },
-            scale: { min: 0, max: 100 },
-          },
-        }),
-      ),
-    ).toBe("72.4 on average on a scale of 0 to 100, from 1,208 scores");
+  const averaged = thumbsReport({
+    distribution: {
+      label: label("a"),
+      kind: "numeric",
+      n: 1208,
+      mean: 72.4,
+      categories: [],
+    },
+    details: {
+      headline: { value: 72.4, category: null },
+      scale: { min: 0, max: 100 },
+    },
+  });
+  const written = (n) =>
+    thumbsReport({ distribution: { label: label("w"), kind: "text", n } });
+
+  it("starts with its name, in one form for each kind", () => {
+    expect(say(thumbsReport())).toBe("Helpful: 75% thumbs up");
+    expect(say(starReport([1, 0, 2, 4, 3]))).toBe("Quality: 3.8 of 5 stars");
+    expect(say(averaged)).toBe("helpfulness: 72.4 on average");
     expect(
       say(
         thumbsReport({
@@ -248,14 +260,19 @@ describe("the answer of one score", () => {
           details: { headline: { value: 146 / 240, category: "Correct" } },
         }),
       ),
-    ).toBe("“Correct” was given most: in 61% of 240 answers");
-    expect(
-      say(
-        thumbsReport({
-          distribution: { label: label("w"), kind: "text", n: 38 },
-        }),
-      ),
-    ).toBe("38 written answers");
+    ).toBe("Verdict: 61% Correct");
+    expect(say(written(38))).toBe("Why: 38 written answers");
+  });
+
+  it("says what the title is made of, and on what scale", () => {
+    expect(answerBasis(withScale(thumbsReport()))).toBe("From 4 answers");
+    expect(answerBasis(withScale(averaged))).toBe("From 1,208 answers");
+    expect(answerNote(withScale(averaged))).toBe("On a scale of 0 to 100.");
+    // Said already, or nothing to say.
+    expect(answerBasis(withScale(written(38)))).toBe("");
+    expect(answerBasis(withScale(starReport([0, 0, 0, 1, 0])))).toBe("");
+    expect(answerNote(withScale(starReport([1, 0, 0, 1, 0])))).toBe("");
+    expect(answerNote(withScale(thumbsReport()))).toBe("");
   });
 
   it("does not average or share out a single answer", () => {
@@ -271,21 +288,19 @@ describe("the answer of one score", () => {
         headline: { value: category === "up" ? 1 : 0, category: "up" },
       },
     });
-    expect(say(thumbsReport(one("down")))).toBe("1 answer: thumbs down");
-    expect(say(thumbsReport(one("up")))).toBe("1 answer: thumbs up");
-    expect(say(starReport([0, 0, 0, 1, 0]))).toBe("1 rating: 4 of 5 stars");
-    expect(
-      say(
-        thumbsReport({
-          distribution: { label: label("w"), kind: "text", n: 1 },
-        }),
-      ),
-    ).toBe("1 written answer");
+    expect(say(thumbsReport(one("down")))).toBe(
+      "Helpful: one answer, thumbs down",
+    );
+    expect(say(thumbsReport(one("up")))).toBe("Helpful: one answer, thumbs up");
+    expect(say(starReport([0, 0, 0, 1, 0]))).toBe(
+      "Quality: one answer, 4 of 5 stars",
+    );
+    expect(say(written(1))).toBe("Why: 1 written answer");
   });
 
   it("names no leader where answers are level", () => {
     const level = (count) =>
-      say(
+      withScale(
         thumbsReport({
           distribution: {
             label: label("c"),
@@ -298,11 +313,12 @@ describe("the answer of one score", () => {
           details: { headline: { value: 0.5, category: "Correct" } },
         }),
       );
-    expect(level(12)).toBe(
-      "No answer leads: “Correct” and “Wrong” were given 12 times each",
+    expect(answerTitle(level(12))).toBe("Verdict: no answer leads");
+    expect(answerNote(level(12))).toBe(
+      "“Correct” and “Wrong” were given 12 times each.",
     );
-    expect(level(1)).toBe(
-      "No answer leads: “Correct” and “Wrong” were given 1 time each",
+    expect(answerNote(level(1))).toBe(
+      "“Correct” and “Wrong” were given 1 time each.",
     );
   });
 
@@ -315,18 +331,25 @@ describe("the answer of one score", () => {
           }),
         ),
       );
+    const was = "In the 30 days before it was 68% of 380 answers:";
     expect(change(0.08, true)).toBe(
-      "That is 8 points higher than in the 30 days before (68% of 380).",
+      `${was} 8 points up since, more than chance explains.`,
     );
     expect(change(-0.08, true)).toBe(
-      "That is 8 points lower than in the 30 days before (68% of 380).",
+      `${was} 8 points down since, more than chance explains.`,
     );
-    expect(change(0.05, false)).toBe(
-      "In the 30 days before it was 68% of 380; the difference could be chance.",
-    );
-    expect(change(0.001, false)).toBe(
-      "The same as in the 30 days before (68% of 380).",
-    );
+    expect(change(0.05, false)).toBe(`${was} no clear change.`);
+    expect(change(0.001, false)).toBe(`${was} the same.`);
+    expect(
+      changeSentence(
+        withScale(
+          thumbsReport({
+            distribution: { label: label("w"), kind: "text" },
+            details: { before: { n: 1, value: null }, change: null },
+          }),
+        ),
+      ),
+    ).toBe("In the 30 days before there was 1.");
     expect(
       changeSentence(withScale(thumbsReport({ details: { before: null } }))),
     ).toBe("Nobody gave this score in the 30 days before.");
@@ -336,7 +359,7 @@ describe("the answer of one score", () => {
           thumbsReport({ details: { before: null, before_too_many: true } }),
         ),
       ),
-    ).toBe("The 30 days before hold too many scores to compare with.");
+    ).toBe("The 30 days before hold too many answers to compare with.");
     expect(
       changeSentence(
         withScale(
@@ -349,7 +372,7 @@ describe("the answer of one score", () => {
         ),
       ),
     ).toBe(
-      "That is 0.3 stars lower than in the 30 days before (3.5, from 229).",
+      "In the 30 days before it was 3.5, from 229 answers: 0.3 stars down since, more than chance explains.",
     );
   });
 
@@ -357,7 +380,7 @@ describe("the answer of one score", () => {
     expect(worstAnswer(thumbsReport())).toEqual({
       index: 1,
       count: 1,
-      text: "1 answer was thumbs down, on",
+      text: "Thumbs down was given once, on",
     });
     expect(worstAnswer(starReport([0, 14, 2, 1, 1]))).toMatchObject({
       index: 1,
@@ -423,69 +446,146 @@ describe("whether they agree", () => {
   const thumbs = { label: label("t"), kind: "categorical" };
   const stars = { label: label("s"), kind: "numeric" };
 
-  it("says it in counts, against chance, and names the measure in the hint", () => {
-    const { verdict, text, hint } = agreementText(reviewers(), thumbs);
-    expect(`${verdict} ${text}`).toBe(
-      "They mostly agree. Two or more people scored the same 100 traces and gave the same answer on 82. By chance it would be about 50.",
+  it("leads with the count, and names the measure only in the hint", () => {
+    const { fact, means, hint } = agreementText(reviewers(), thumbs);
+    expect(fact).toBe(
+      "They agree on 82 of 100 traces; by chance it would be about 50.",
+    );
+    expect(means).toBe(
+      "Far better than chance, with some differences to settle.",
     );
     expect(hint).toMatch(/^Krippendorff's alpha 0\.64/);
-    expect(text).not.toMatch(/alpha|kappa|Krippendorff/i);
+    expect(`${fact} ${means}`).not.toMatch(/alpha|kappa|Krippendorff/i);
   });
 
   it.each([
-    [0.9, "They nearly always agree."],
-    [0.45, "They often differ."],
-    [0.2, "They agree little more than by chance."],
-    [0, "They agree no more than by chance."],
-    [-0.4, "They agree no more than by chance."],
-  ])("reads an alpha of %s", (alpha, verdict) => {
-    expect(agreementText(reviewers({ alpha }), thumbs).verdict).toBe(verdict);
+    [0.9, "One reviewer's answer says what the others would."],
+    [0.45, "Better than chance, not enough to rely on one reviewer."],
+    [
+      0.2,
+      "Little better than chance: settle what the answers mean first.",
+    ],
+    [0, "No better than chance: settle what the answers mean first."],
+    [-0.4, "No better than chance: settle what the answers mean first."],
+  ])("says what an alpha of %s means", (alpha, means) => {
+    expect(agreementText(reviewers({ alpha }), thumbs).means).toBe(means);
   });
 
   it("measures numbers by how far they are apart", () => {
-    const { text } = agreementText(
-      reviewers({ typical_gap: 0.62, random_gap: 1.3, agreed: 41 }),
-      stars,
-      { min: 1, max: 5 },
+    const apart = { typical_gap: 0.62, random_gap: 1.3, agreed: 41 };
+    expect(
+      agreementText(reviewers(apart), stars, { min: 1, max: 5 }).fact,
+    ).toBe(
+      "They gave the same stars on 41 of 100 traces. Their answers are 0.6 stars apart on average; two picked at random would be 1.3 stars apart.",
     );
-    expect(text).toBe(
-      "Two or more people scored the same 100 traces and gave the same stars on 41. Their answers are 0.6 stars apart on average; two picked at random would be 1.3 stars apart.",
+    expect(
+      agreementText(
+        reviewers(apart),
+        { label: label("a"), kind: "numeric" },
+        { min: 0, max: 10 },
+      ).fact,
+    ).toBe(
+      "Two or more people scored 100 traces. Their answers are 0.6 apart on average; two picked at random would be 1.3 apart.",
     );
   });
 
   it("claims nothing from nothing, little or one kind of answer", () => {
     expect(
-      agreementText(reviewers({ n: 0, items: items(), agreed: 0 }), thumbs)
-        .text,
-    ).toBe("Nothing here was scored by two people, so there is no telling.");
+      agreementText(reviewers({ n: 0, items: items(), agreed: 0 }), thumbs),
+    ).toEqual({
+      fact: "Nothing here was scored by two people, so nothing says whether they agree.",
+      means: "",
+      hint: "",
+    });
     expect(
       agreementText(
         reviewers({ n: 1, items: items(1), agreed: 0, alpha: 0 }),
         thumbs,
       ),
     ).toEqual({
-      verdict: "",
-      text: "Two or more people scored the same trace: too few to say whether they agree.",
+      fact: "Two or more people scored 1 trace: too few to say whether they agree.",
+      means: "",
       hint: "",
     });
+    // One answer only was ever given: nothing measures how much that says.
     expect(
       agreementText(
         reviewers({ n: 12, items: items(12), agreed: 12, alpha: null }),
         thumbs,
       ),
-    ).toMatchObject({
-      verdict: "They all agree.",
-      text: "Two or more people scored the same 12 traces, and gave the same answer each time.",
-    });
+    ).toEqual({ fact: "They agree on all 12 traces.", means: "", hint: "" });
   });
 
   it("does not call spans and sessions traces", () => {
     expect(
-      agreementText(reviewers({ items: items(0, 0, 100) }), thumbs).text,
-    ).toMatch(/the same 100 sessions/);
+      agreementText(reviewers({ items: items(0, 0, 100) }), thumbs).fact,
+    ).toMatch(/of 100 sessions/);
     expect(
-      agreementText(reviewers({ items: items(60, 40) }), thumbs).text,
-    ).toMatch(/the same 100 items/);
+      agreementText(reviewers({ items: items(60, 40) }), thumbs).fact,
+    ).toMatch(/of 100 items/);
+  });
+});
+
+describe("reviewers and end users", () => {
+  const thumbs = { label: label("t"), kind: "categorical" };
+  const shared = (rest) => ({
+    n: 70,
+    items: items(70),
+    same: 49,
+    differ: 21,
+    reviewers_mean: null,
+    end_users_mean: null,
+    opposed: [
+      { reviewers: ["down"], end_user: ["up"], n: 10 },
+      { reviewers: ["up"], end_user: ["down"], n: 2 },
+    ],
+    ...rest,
+  });
+
+  it("says who said what where they are of two minds", () => {
+    expect(endUsersText(shared(), thumbs)).toEqual({
+      fact: "They gave the same answer on 49 of 70 traces.",
+      detail:
+        "On 10 the end user said thumbs up and every reviewer thumbs down; on 2 it was the other way round. On 9 the reviewers differ among themselves.",
+    });
+  });
+
+  it("names categories, and only what there is", () => {
+    expect(
+      endUsersText(
+        shared({
+          same: 68,
+          differ: 2,
+          opposed: [{ reviewers: ["Wrong"], end_user: ["Correct"], n: 2 }],
+        }),
+        { label: label("c"), kind: "categorical" },
+      ).detail,
+    ).toBe("On 2 the end user said “Correct” and every reviewer “Wrong”.");
+    expect(
+      endUsersText(shared({ same: 69, differ: 1, opposed: [] }), thumbs).detail,
+    ).toBe("On 1 the reviewers differ among themselves.");
+  });
+
+  it("sets averages against each other for stars", () => {
+    expect(
+      endUsersText(
+        shared({ reviewers_mean: 3.21, end_users_mean: 4.08, opposed: [] }),
+        { label: label("s"), kind: "numeric" },
+        { min: 1, max: 5 },
+      ).detail,
+    ).toBe(
+      "On average the reviewers gave 3.2 stars, the end users 4.1.",
+    );
+  });
+
+  it("has nothing to add where they all say the same", () => {
+    expect(
+      endUsersText(shared({ n: 5, items: items(5), same: 5 }), thumbs),
+    ).toEqual({ fact: "They gave the same answer on all 5 traces.", detail: "" });
+    expect(
+      endUsersText(shared({ n: 1, items: items(0, 0, 1), same: 1 }), thumbs)
+        .fact,
+    ).toBe("They gave the same answer on 1 session.");
   });
 });
 

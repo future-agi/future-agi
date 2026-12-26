@@ -1,41 +1,59 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
-import { Link as RouterLink, useLocation, useParams } from "react-router-dom";
-import { Box, Link, MenuItem, Stack, TextField } from "@mui/material";
+import {
+  useLocation,
+  useNavigate,
+  useNavigationType,
+  useParams,
+} from "react-router-dom";
+import { Box, Stack, Typography } from "@mui/material";
+import { useQueryClient } from "@tanstack/react-query";
 import ErrorState from "src/components/error-state";
 import ContentSkeleton from "src/components/content-skeleton";
-import Iconify from "src/components/iconify";
-import CustomTooltip from "src/components/tooltip";
 import {
+  fetchNewestTraceId,
+  scoreAnalyticsKeys,
   useScoreAnalytics,
   useScoreOverview,
 } from "src/api/project/score-analytics";
 import { useUrlState } from "src/routes/hooks/use-url-state";
-import DateRangePill from "../LLMTracing/DateRangePill";
+import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
+import { OBSERVE_LIST_REFRESH_EVENT } from "../observeEvents";
 import { observePresetDateFilter } from "../timeWindowPresets";
 import { useObserveUrlDateFilter } from "../LLMTracing/useLLMTracingFilters";
-import { NoScoresHere, NoScoresYet, TooManyScores } from "./NoScores";
+import {
+  NoScoresHere,
+  NoScoresYet,
+  RangeTooLong,
+  TooManyScores,
+} from "./NoScores";
 import OneScore from "./OneScore";
-import ScoresOverview, { OverviewLead } from "./ScoresOverview";
-import { toApiWindow } from "./scoreBars";
-import { FOCUS_SX, TEXT_LINK_SX } from "./scoreParts";
+import OpenedItem from "./OpenedItem";
+import ScoreControls, { ScoreCrumb } from "./ScoreControls";
+import { SHOWN_PARAM } from "./ScorePart";
+import ScoresOverview, {
+  OverviewLead,
+  OverviewLoading,
+  OverviewTitle,
+} from "./ScoresOverview";
+import { isTooLong, toApiWindow } from "./scoreBars";
 
 // The Annotation scores tab: all scores of the project, or the one named in
-// the address (?score=, with ?compare= set against another). The source and
+// the address (?score=, with ?compare= set against another). Who gave them and
 // the dates are in the address too, so a link shows what its sender saw.
 
-// Matches model_hub ScoreSource.
-const SOURCES = [
-  { value: "", label: "Everyone" },
-  { value: "human", label: "People" },
-  { value: "end_user", label: "End users" },
-  { value: "api", label: "API" },
-  { value: "auto", label: "Automatic" },
-  { value: "imported", label: "Imported" },
-];
 // Scores come in more slowly than traces: a month by default, so there is
 // something to see and an equally long month to set it against.
 const DEFAULT_RANGE = "30D";
+const LONGEST_RANGE = "12M";
 
 const errorText = (error) =>
   (typeof error?.result === "string" ? error.result : null) ??
@@ -43,8 +61,15 @@ const errorText = (error) =>
   error?.message ??
   "Annotation scores could not be loaded.";
 
+/** Whether the server could not read what the address says in `field`. */
+const isUnreadable = (error, field) =>
+  error?.statusCode === 400 && String(errorText(error)).includes(field);
+
+/** A score the project does not have, or no score's address at all. */
 const isNotFound = (error) =>
-  error?.statusCode === 404 || error?.code === "not_found";
+  error?.statusCode === 404 ||
+  error?.code === "not_found" ||
+  isUnreadable(error, "label_id");
 
 const timeZone = () => {
   try {
@@ -54,81 +79,82 @@ const timeZone = () => {
   }
 };
 
-function Controls({
-  source,
-  setSource,
-  clearSource,
-  dateFilter,
-  dateOption,
-  setDate,
-}) {
-  const sourceLabel =
-    SOURCES.find((item) => item.value === source)?.label ?? source;
-  return (
-    <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-      <TextField
-        select
-        size="small"
-        value={source}
-        onChange={(event) =>
-          event.target.value ? setSource(event.target.value) : clearSource()
-        }
-        sx={{ minWidth: 150 }}
-        SelectProps={{
-          displayEmpty: true,
-          SelectDisplayProps: { "aria-label": `Given by: ${sourceLabel}` },
-          renderValue: () => (
-            <>
-              <Box component="span" sx={{ color: "text.tertiary" }}>
-                Given by
-              </Box>{" "}
-              {sourceLabel}
-            </>
-          ),
-        }}
-      >
-        {SOURCES.map((item) => (
-          <MenuItem key={item.value} value={item.value}>
-            {item.label}
-          </MenuItem>
-        ))}
-      </TextField>
-      <DateRangePill
-        dateFilter={{ dateFilter, dateOption }}
-        setDateFilter={setDate}
-        sx={{ height: 28 }}
-      />
-      <CustomTooltip
-        show
-        title="Dates here are when a score was given, not when its trace ran. The filters of the Trace list do not apply."
-      >
-        <Box
-          component="span"
-          tabIndex={0}
-          role="img"
-          aria-label="Dates here are when a score was given, not when its trace ran. The filters of the Trace list do not apply."
-          sx={{ display: "inline-flex", color: "text.tertiary", ...FOCUS_SX }}
-        >
-          <Iconify icon="solar:info-circle-linear" width={14} />
-        </Box>
-      </CustomTooltip>
-    </Stack>
+/** Reload and Auto refresh of the header read this page again. True while a
+ * pressed Reload is under way. */
+function useHeaderReload(observeId) {
+  const queryClient = useQueryClient();
+  const { setHeaderConfig } = useObserveHeader() ?? {};
+  const [isReloading, setIsReloading] = useState(false);
+  const read = useCallback(
+    () => queryClient.invalidateQueries({ queryKey: scoreAnalyticsKeys.all }),
+    [queryClient],
   );
+  const refreshData = useCallback(() => {
+    setIsReloading(true);
+    Promise.resolve(read()).finally(() => setIsReloading(false));
+    // Done here: the header need not ask the lists.
+    return true;
+  }, [read]);
+  useEffect(() => {
+    setHeaderConfig?.({ text: "Annotation scores", refreshData });
+  }, [setHeaderConfig, refreshData]);
+  useEffect(() => {
+    const onRefresh = (event) => {
+      const { observeId: project, target } = event.detail ?? {};
+      if (project === observeId && !target) read();
+    };
+    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, onRefresh);
+    return () =>
+      window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, onRefresh);
+  }, [observeId, read]);
+  return { isReloading, read };
 }
-Controls.propTypes = {
-  source: PropTypes.string,
-  setSource: PropTypes.func.isRequired,
-  clearSource: PropTypes.func.isRequired,
-  dateFilter: PropTypes.array,
-  dateOption: PropTypes.string,
-  setDate: PropTypes.func.isRequired,
-};
+
+// Where each visited address of this page was scrolled to.
+const scrolledTo = new Map();
+
+/** The page scrolls inside itself, so the browser does not bring back where
+ * it was: this does, once there is something to scroll. */
+function useKeptScroll(isReady) {
+  const { key } = useLocation();
+  const arrivedBy = useNavigationType();
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    if (!isReady || !ref.current) return;
+    if (arrivedBy === "POP") ref.current.scrollTop = scrolledTo.get(key) ?? 0;
+    if (arrivedBy === "PUSH") ref.current.scrollTop = 0;
+  }, [isReady, key, arrivedBy]);
+  const onScroll = (event) => {
+    if (event.target === ref.current)
+      scrolledTo.set(key, ref.current.scrollTop);
+  };
+  return { ref, onScroll };
+}
+
+/** Who gave the scores to look at, from the address and to it. */
+function useGiver() {
+  const [source, setSource, clearSource] = useUrlState("source", "");
+  const [person, setPerson, clearPerson] = useUrlState("person", "");
+  const setGiver = useCallback(
+    (nextSource, nextPerson = "") => {
+      if (nextSource) setSource(nextSource);
+      else clearSource();
+      if (nextPerson) setPerson(nextPerson);
+      else clearPerson();
+    },
+    [setSource, clearSource, setPerson, clearPerson],
+  );
+  return { source: person ? "human" : source, person, setGiver };
+}
 
 function ScoresPage({ observeId }) {
+  const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const [scoreId, , clearScore] = useUrlState("score", "");
   const [compareId, setCompareId, clearCompare] = useUrlState("compare", "");
-  const [source, setSource, clearSource] = useUrlState("source", "");
+  const { source, person, setGiver } = useGiver();
+  const { canEdit } = useObserveProjectPermissions();
+  const { isReloading, read } = useHeaderReload(observeId);
   const defaultDate = useMemo(
     () => ({
       dateFilter: observePresetDateFilter(DEFAULT_RANGE),
@@ -136,18 +162,28 @@ function ScoresPage({ observeId }) {
     }),
     [],
   );
-  const [{ dateFilter, dateOption }, setDate] = useObserveUrlDateFilter(
+  const [addressDate, setDate] = useObserveUrlDateFilter(
     "scoreDateFilter",
     defaultDate,
   );
+  // Dates that cannot be read are none: the page and its button both say the
+  // range that is shown.
+  const readable = toApiWindow(addressDate?.dateFilter, addressDate?.dateOption);
+  const { dateFilter, dateOption } = readable ? addressDate : defaultDate;
   const isOne = Boolean(scoreId);
 
+  const range = useMemo(
+    () => toApiWindow(dateFilter, dateOption),
+    [dateFilter, dateOption],
+  );
+  const tooLong = isTooLong(range);
   const shared = useMemo(
     () => ({
-      ...toApiWindow(dateFilter),
+      ...range,
       ...(source && { score_source: source }),
+      ...(person && { annotator_id: person }),
     }),
-    [dateFilter, source],
+    [range, source, person],
   );
   const oneParams = useMemo(
     () => ({
@@ -160,15 +196,18 @@ function ScoresPage({ observeId }) {
     [shared, scoreId, compareId],
   );
   const overviewQuery =
-    useScoreOverview(observeId, shared, { enabled: !isOne }) ?? {};
+    useScoreOverview(observeId, shared, { enabled: !isOne && !tooLong }) ?? {};
   const oneQuery =
-    useScoreAnalytics(observeId, oneParams, { enabled: isOne }) ?? {};
+    useScoreAnalytics(observeId, oneParams, {
+      enabled: isOne && !tooLong,
+    }) ?? {};
   const { data, isLoading, isError, error, refetch, isFetching } = isOne
     ? oneQuery
     : overviewQuery;
 
-  // A score or comparison the project doesn't have (deleted, or a link from
-  // another project) is dropped: the page falls back to what there is.
+  // A score or comparison the project doesn't have (deleted, a link from
+  // another project, or no score's address at all) is dropped: the page falls
+  // back to what there is.
   const [missing, setMissing] = useState(false);
   const notFound = isOne && isError && isNotFound(error);
   useEffect(() => {
@@ -180,12 +219,17 @@ function ScoresPage({ observeId }) {
     clearScore();
     setMissing(true);
   }, [notFound, compareId, clearCompare, clearScore]);
+  const isNobody = isError && Boolean(person) && isUnreadable(error, "annotator_id");
+  useEffect(() => {
+    if (isNobody) setGiver("");
+  }, [isNobody, setGiver]);
 
-  // All scores of the project and each of them keep the source and the dates.
+  // All scores of the project and each of them keep the giver and the dates.
   const hrefWith = useCallback(
     (id) => {
       const params = new URLSearchParams(search);
       params.delete("compare");
+      params.delete(SHOWN_PARAM);
       if (id) params.set("score", id);
       else params.delete("score");
       const query = params.toString();
@@ -195,28 +239,71 @@ function ScoresPage({ observeId }) {
   );
 
   const setRange = useCallback(
-    (range) =>
+    (picked, option = "Custom") =>
       setDate((current) => ({
-        ...current,
-        dateFilter: range,
-        dateOption: "Custom",
+        ...(current && typeof current === "object" ? current : {}),
+        dateFilter: picked,
+        dateOption: option,
       })),
     [setDate],
   );
+
+  // The newest trace, with the annotation form at hand.
+  const [annotated, setAnnotated] = useState(null);
+  const annotateNewest = useCallback(async () => {
+    const list = `/dashboard/observe/${observeId}/llm-tracing?tab=traces&selectedTab=trace`;
+    try {
+      const traceId = await fetchNewestTraceId(observeId);
+      if (!traceId) {
+        navigate(list);
+        return;
+      }
+      setAnnotated({
+        entries: [{ item: { source_type: "trace", trace_id: traceId } }],
+        index: 0,
+        annotate: true,
+      });
+    } catch {
+      navigate(list);
+    }
+  }, [observeId, navigate]);
+  const onAnnotate = canEdit ? annotateNewest : undefined;
 
   // Placeholder data of the score shown before is not this score's.
   const report =
     isOne && data?.distribution?.label?.id === scoreId ? data : null;
   const overview = !isOne && data?.scores ? data : null;
+  const isNarrowed = Boolean(source || person);
   const isNew =
     overview !== null &&
     !overview.scores.length &&
     !overview.last_at &&
-    !source;
+    !isNarrowed;
+  const givers =
+    (report ? report.details?.given_by : overview?.given_by) ??
+    data?.given_by ??
+    [];
+  const givenBy = {
+    source,
+    person: person
+      ? {
+          id: person,
+          name:
+            givers.find((entry) => entry.annotator_id === person)?.name ?? null,
+        }
+      : null,
+  };
 
-  let lead = null;
   let body;
-  if (isError && error?.code === "too_many_scores") {
+  if (tooLong) {
+    body = (
+      <RangeTooLong
+        onYear={() =>
+          setRange(observePresetDateFilter(LONGEST_RANGE), LONGEST_RANGE)
+        }
+      />
+    );
+  } else if (isError && error?.code === "too_many_scores") {
     body = (
       <TooManyScores
         detail={errorText(error)}
@@ -224,7 +311,7 @@ function ScoresPage({ observeId }) {
         onRange={setRange}
       />
     );
-  } else if (isError && !notFound) {
+  } else if (isError && !notFound && !isNobody) {
     body = (
       <ErrorState
         title="Annotation scores could not be loaded"
@@ -235,93 +322,101 @@ function ScoresPage({ observeId }) {
     );
   } else if (isOne && report) {
     body = report.distribution.n ? (
-      <OneScore
-        projectId={observeId}
-        report={report}
-        source={source}
-        labels={report.labels}
-        compareId={compareId}
-        onCompare={(id) => (id ? setCompareId(id) : clearCompare())}
-      />
+      <>
+        {report.counted_from && (
+          <Typography
+            role="note"
+            sx={{
+              fontSize: 12,
+              lineHeight: "18px",
+              color: "text.secondary",
+              mb: 1.5,
+            }}
+          >
+            This range holds more answers than one page counts. The numbers
+            cover those given since{" "}
+            {new Date(report.counted_from).toLocaleString()}. Pick a shorter
+            range for all of them.
+          </Typography>
+        )}
+        <OneScore
+          projectId={observeId}
+          report={report}
+          source={source}
+          person={givenBy.person}
+          labels={report.labels}
+          compareId={compareId}
+          onCompare={(id) => (id ? setCompareId(id) : clearCompare())}
+          onSaved={read}
+        />
+      </>
     ) : (
       <NoScoresHere
-        name={report.distribution.label.name}
-        source={source}
+        label={report.distribution.label}
+        givenBy={givenBy}
         lastAt={report.details?.last_at}
         dateFilter={dateFilter}
         onRange={setRange}
-        onClearSource={clearSource}
+        onEveryone={() => setGiver("")}
+        onAnnotate={onAnnotate}
       />
     );
   } else if (overview) {
     if (overview.scores.length) {
-      lead = <OverviewLead overview={overview} />;
-      body = <ScoresOverview overview={overview} scoreHref={hrefWith} />;
+      body = (
+        <>
+          <OverviewLead overview={overview} scoreHref={hrefWith} />
+          <ScoresOverview overview={overview} scoreHref={hrefWith} />
+        </>
+      );
     } else if (isNew) {
-      body = <NoScoresYet projectId={observeId} />;
+      body = <NoScoresYet onAnnotate={onAnnotate} />;
     } else {
       body = (
         <NoScoresHere
-          source={source}
+          givenBy={givenBy}
           lastAt={overview.last_at}
           countedFrom={overview.counted_from}
           dateFilter={dateFilter}
           onRange={setRange}
-          onClearSource={clearSource}
+          onEveryone={() => setGiver("")}
         />
       );
     }
   } else {
-    body = (
+    body = isOne ? (
       <ContentSkeleton variant="panel" label="Loading annotation scores" />
+    ) : (
+      <OverviewLoading />
     );
   }
 
+  // The name is known before the score is read when it was a row just now.
+  const listed = overviewQuery.data;
+  const labels =
+    data?.labels ??
+    [
+      ...(listed?.scores ?? []).map((row) => row.label),
+      ...(listed?.unscored ?? []),
+    ];
   const name =
     report?.distribution.label.name ??
-    data?.labels?.find((label) => label.id === scoreId)?.name;
-  const crumb = isOne && (
-    <Stack
-      component="nav"
-      aria-label="Annotation scores"
-      direction="row"
-      gap={0.75}
-      alignItems="center"
-      sx={{ fontSize: 13, lineHeight: "20px", minWidth: 0 }}
-    >
-      <Link
-        component={RouterLink}
-        to={hrefWith("")}
-        sx={{
-          ...TEXT_LINK_SX,
-          color: "text.secondary",
-          whiteSpace: "nowrap",
-          textDecoration: "none",
-          "&:hover": { textDecoration: "underline" },
-        }}
-      >
-        Annotation scores
-      </Link>
-      <Box component="span" aria-hidden sx={{ color: "text.disabled" }}>
-        /
-      </Box>
-      <Box
-        component="span"
-        aria-current="page"
-        sx={{
-          fontWeight: 600,
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-        }}
-      >
-        {name ?? "…"}
-      </Box>
-    </Stack>
-  );
+    labels.find((label) => label.id === scoreId)?.name;
+  const scroll = useKeptScroll(Boolean(report || overview));
+  // Reading again in the background changes nothing on the page; other dates
+  // or another giver, and a pressed Reload, are seen to be under way.
+  const isBusy =
+    isReloading ||
+    (isFetching &&
+      !isLoading &&
+      Boolean((isOne ? oneQuery : overviewQuery).isPlaceholderData));
 
   return (
-    <Box sx={{ p: { xs: 1.5, md: 2 }, overflow: "auto", height: 1 }}>
+    <Box
+      ref={scroll.ref}
+      onScroll={scroll.onScroll}
+      sx={{ p: { xs: 1.5, md: 2 }, overflow: "auto", height: 1 }}
+    >
       <Box sx={{ maxWidth: 1280 }}>
         <Stack
           direction="row"
@@ -329,29 +424,41 @@ function ScoresPage({ observeId }) {
           alignItems="flex-start"
           justifyContent="space-between"
           flexWrap="wrap"
-          sx={{ mb: 2 }}
+          sx={{ mb: isOne ? 1.5 : 2 }}
         >
           <Box sx={{ flex: "1 1 320px", minWidth: 0 }}>
-            {crumb || lead}
+            {isOne ? (
+              <ScoreCrumb
+                name={name}
+                scoreId={scoreId}
+                labels={labels}
+                scoreHref={hrefWith}
+              />
+            ) : (
+              <OverviewTitle />
+            )}
             {!isOne && missing && (
               <Box
                 role="status"
                 sx={{
                   fontSize: 12,
                   lineHeight: "18px",
+                  mt: 0.5,
                   color: "text.secondary",
                 }}
               >
-                That score is not in this project. These are the ones that are.
+                That score is not in this project.
+                {overview?.scores.length > 0 && " These are the ones that are."}
               </Box>
             )}
           </Box>
           {/* Nothing to narrow down where there is no score at any time. */}
           {!isNew && (
-            <Controls
+            <ScoreControls
+              givers={givers}
               source={source}
-              setSource={setSource}
-              clearSource={clearSource}
+              person={person}
+              onGiver={setGiver}
               dateFilter={dateFilter}
               dateOption={dateOption}
               setDate={setDate}
@@ -359,15 +466,21 @@ function ScoresPage({ observeId }) {
           )}
         </Stack>
         <Box
-          aria-busy={isFetching && !isLoading ? "true" : undefined}
-          sx={{
-            transition: "opacity 150ms",
-            opacity: isFetching && !isLoading ? 0.6 : 1,
-          }}
+          aria-busy={isBusy ? "true" : undefined}
+          sx={{ transition: "opacity 150ms", opacity: isBusy ? 0.6 : 1 }}
         >
           {body}
         </Box>
       </Box>
+      {annotated && (
+        <OpenedItem
+          projectId={observeId}
+          opened={annotated}
+          onMove={() => {}}
+          onClose={() => setAnnotated(null)}
+          onSaved={read}
+        />
+      )}
     </Box>
   );
 }

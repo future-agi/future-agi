@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
-  Link,
   Table,
   TableBody,
   TableCell,
@@ -11,11 +10,16 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
-import { Link as RouterLink } from "react-router-dom";
 import CustomTooltip from "src/components/tooltip";
 import { markColor } from "./scoreColors";
 import { itemHref } from "./scoreLinks";
-import { FOCUS_SX, Hint, TEXT_LINK_SX } from "./scoreParts";
+import {
+  FOCUS_SX,
+  Hint,
+  ItemLink,
+  TEXT_LINK_SX,
+  useOneTabStop,
+} from "./scoreParts";
 import {
   compareText,
   crossedAnswers,
@@ -37,25 +41,45 @@ const refOf = (entry) => ({
   span_id: entry.span_id,
 });
 
-function Points({ projectId, points, xName, yName, at }) {
-  const range = (key) => {
+/** The points by where they are drawn: several traces with the same two
+ * answers are one dot, which opens them one after the other. */
+const dotsOf = (points) => {
+  const dots = new Map();
+  points.forEach((point) => {
+    const key = `${point.x}|${point.y}`;
+    if (!dots.has(key)) dots.set(key, { x: point.x, y: point.y, points: [] });
+    dots.get(key).points.push(point);
+  });
+  // In reading order, for the arrow keys.
+  return [...dots.values()].sort((a, b) => a.x - b.x || a.y - b.y);
+};
+
+const DOT = { hit: 14, one: 7, most: 13 };
+
+function Points({ projectId, points, x, y, itemsFrom }) {
+  const stops = useOneTabStop();
+  // The scale of the score, where it has one, so that answers between 0 and
+  // 0.6 of 1 look like that; wider where an answer lies outside it.
+  const range = (key, scale) => {
     const values = points.map((point) => point[key]);
-    const min = Math.min(...values);
-    const max = Math.max(...values);
+    const min = Math.min(scale?.min ?? Infinity, ...values);
+    const max = Math.max(scale?.max ?? -Infinity, ...values);
     return min === max ? [min - 1, max + 1] : [min, max];
   };
-  const [x0, x1] = range("x");
-  const [y0, y1] = range("y");
+  const [x0, x1] = range("x", x.scale);
+  const [y0, y1] = range("y", y.scale);
   const scaleOf = (min, max) => ({ min, max });
+  const dots = dotsOf(points);
   return (
     <Box sx={{ maxWidth: 640 }}>
       <Typography variant="caption" sx={{ color: "text.tertiary" }}>
-        {yName}, {number(y0, null, scaleOf(y0, y1))} to{" "}
+        {y.name}, {number(y0, null, scaleOf(y0, y1))} to{" "}
         {number(y1, null, scaleOf(y0, y1))}
       </Typography>
       <Box
         role="group"
-        aria-label={`${xName} against ${yName}`}
+        aria-label={`${x.name} against ${y.name}. Arrow keys move between the dots`}
+        {...stops.group}
         sx={{
           position: "relative",
           height: PLOT,
@@ -65,40 +89,49 @@ function Points({ projectId, points, xName, yName, at }) {
           borderColor: "divider",
         }}
       >
-        {points.map((point) => {
-          const href = itemHref(projectId, refOf(point), at);
-          const words = `${xName} ${number(
-            point.x,
+        {dots.map((dot, index) => {
+          const count = dot.points.length;
+          const said = `${x.name} ${number(
+            dot.x,
             null,
             scaleOf(x0, x1),
-          )}, ${yName} ${number(point.y, null, scaleOf(y0, y1))}`;
-          const id = point.trace_id || point.span_id;
+          )}, ${y.name} ${number(dot.y, null, scaleOf(y0, y1))}`;
+          const words =
+            count > 1 ? `${said}: ${count.toLocaleString()} of them` : said;
+          const entries = dot.points.map((point) => ({
+            item: refOf(point),
+            said,
+          }));
+          const href = itemHref(projectId, entries[0].item, itemsFrom);
+          // The area grows with how many there are, up to what still fits.
+          const size = Math.min(DOT.most, DOT.one * Math.sqrt(count));
           return (
-            <CustomTooltip key={id} show title={words}>
+            <CustomTooltip key={`${dot.x}|${dot.y}`} show title={words}>
               <Box
-                component={href ? RouterLink : "span"}
-                {...(href && { to: href })}
-                aria-label={href ? `${words}. Open the trace` : words}
+                component={href ? ItemLink : "span"}
+                {...(href && { entries, index: 0, href })}
+                {...stops.item(index, Boolean(href))}
+                data-testid="score-dot"
+                aria-label={href ? `${words}. Open` : words}
                 role={href ? undefined : "img"}
                 sx={{
                   position: "absolute",
-                  // Twelve pixels to hit, seven to see.
-                  width: 12,
-                  height: 12,
-                  ml: "-6px",
-                  mb: "-6px",
-                  left: `${4 + ((point.x - x0) / (x1 - x0)) * 92}%`,
-                  bottom: `${4 + ((point.y - y0) / (y1 - y0)) * 92}%`,
+                  width: DOT.hit,
+                  height: DOT.hit,
+                  ml: `${-DOT.hit / 2}px`,
+                  mb: `${-DOT.hit / 2}px`,
+                  left: `${4 + ((dot.x - x0) / (x1 - x0)) * 92}%`,
+                  bottom: `${4 + ((dot.y - y0) / (y1 - y0)) * 92}%`,
                   borderRadius: "50%",
                   "&::after": {
                     content: '""',
                     position: "absolute",
-                    inset: "2.5px",
+                    inset: `${(DOT.hit - size) / 2}px`,
                     borderRadius: "50%",
                     bgcolor: markColor,
-                    opacity: 0.6,
+                    opacity: 0.65,
                   },
-                  "&:hover::after": { opacity: 1, inset: "1px" },
+                  "&:hover::after": { opacity: 1 },
                   ...FOCUS_SX,
                 }}
               />
@@ -111,29 +144,38 @@ function Points({ projectId, points, xName, yName, at }) {
         component="p"
         sx={{ color: "text.tertiary", textAlign: "right" }}
       >
-        {xName}, {number(x0, null, scaleOf(x0, x1))} to{" "}
+        {x.name}, {number(x0, null, scaleOf(x0, x1))} to{" "}
         {number(x1, null, scaleOf(x0, x1))}
       </Typography>
     </Box>
   );
 }
+const axisShape = PropTypes.shape({
+  name: PropTypes.string.isRequired,
+  scale: PropTypes.object,
+});
 Points.propTypes = {
   projectId: PropTypes.string,
   points: PropTypes.array.isRequired,
-  xName: PropTypes.string.isRequired,
-  yName: PropTypes.string.isRequired,
-  at: PropTypes.string,
+  x: axisShape.isRequired,
+  y: axisShape.isRequired,
+  itemsFrom: PropTypes.string,
 };
 
-function Cells({ projectId, label, agreement, at }) {
+function Cells({ projectId, label, agreement, itemsFrom }) {
   const theme = useTheme();
   const { labels, matrix, pairs } = agreement;
   const { rows, columns } = crossedAnswers(agreement);
   const type = label.type;
   const top = Math.max(...matrix.flat(), 1);
   const [picked, setPicked] = useState(null);
-  const listed = picked
-    ? (pairs ?? []).filter((pair) => pair.a === picked.a && pair.b === picked.b)
+  const said =
+    picked &&
+    `${label.name} ${valueName(type, picked.a)}, ${agreement.label.name} ${valueName(type, picked.b)}`;
+  const entries = picked
+    ? (pairs ?? [])
+        .filter((pair) => pair.a === picked.a && pair.b === picked.b)
+        .map((pair) => ({ item: refOf(pair), said }))
     : [];
   return (
     <>
@@ -220,19 +262,22 @@ function Cells({ projectId, label, agreement, at }) {
         {!picked && "Pick a number to list what is behind it."}
         {picked && (
           <>
-            {label.name} {valueName(type, picked.a)}, {agreement.label.name}{" "}
-            {valueName(type, picked.b)}:{" "}
-            {listed.map((pair, index) => {
-              const ref = refOf(pair);
-              const href = itemHref(projectId, ref, at);
-              const id = pair.trace_id || pair.span_id;
+            {said}:{" "}
+            {entries.map(({ item }, index) => {
+              const href = itemHref(projectId, item, itemsFrom);
+              const id = item.trace_id || item.span_id;
               return (
                 <React.Fragment key={id}>
                   {index > 0 && ", "}
                   {href ? (
-                    <Link component={RouterLink} to={href} sx={TEXT_LINK_SX}>
+                    <ItemLink
+                      entries={entries}
+                      index={index}
+                      href={href}
+                      sx={TEXT_LINK_SX}
+                    >
                       {id.slice(0, 8)}
-                    </Link>
+                    </ItemLink>
                   ) : (
                     id.slice(0, 8)
                   )}
@@ -251,10 +296,16 @@ Cells.propTypes = {
   projectId: PropTypes.string,
   label: PropTypes.object.isRequired,
   agreement: PropTypes.object.isRequired,
-  at: PropTypes.string,
+  itemsFrom: PropTypes.string,
 };
 
-export default function CompareScores({ projectId, label, agreement, at }) {
+export default function CompareScores({
+  projectId,
+  label,
+  scale,
+  agreement,
+  itemsFrom,
+}) {
   const say = (text) => (
     <Typography
       sx={{
@@ -291,16 +342,16 @@ export default function CompareScores({ projectId, label, agreement, at }) {
         <Points
           projectId={projectId}
           points={agreement.points}
-          xName={label.name}
-          yName={other.name}
-          at={at}
+          x={{ name: label.name, scale }}
+          y={{ name: other.name, scale: agreement.scale }}
+          itemsFrom={itemsFrom}
         />
       ) : (
         <Cells
           projectId={projectId}
           label={label}
           agreement={agreement}
-          at={at}
+          itemsFrom={itemsFrom}
         />
       )}
       {numeric && agreement.points_truncated && (
@@ -315,6 +366,7 @@ export default function CompareScores({ projectId, label, agreement, at }) {
 CompareScores.propTypes = {
   projectId: PropTypes.string,
   label: PropTypes.object.isRequired,
+  scale: PropTypes.object,
   agreement: PropTypes.object,
-  at: PropTypes.string,
+  itemsFrom: PropTypes.string,
 };

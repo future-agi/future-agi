@@ -1,12 +1,20 @@
-import React, { useId, useState } from "react";
+import React, {
+  createContext,
+  forwardRef,
+  useContext,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import { Box, Link, Menu, MenuItem } from "@mui/material";
 import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { dsRadius } from "src/theme/ds-tokens";
-import { barHeights, isHeadlineBar } from "./scoreBars";
+import { barHeights, isHeadlineBar, spreadNames } from "./scoreBars";
 import { markColor, quietMarkColor } from "./scoreColors";
+import { GIVER_NAMES, answerName } from "./scoreText";
 
 // Small pieces the Annotation scores page is made of.
 
@@ -64,6 +72,93 @@ export function ScoreTypeIcon({ type }) {
   );
 }
 ScoreTypeIcon.propTypes = { type: PropTypes.string.isRequired };
+
+const STEPS = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+
+/**
+ * Many marks, one stop of the Tab key: the arrow keys move between them, Home
+ * and End go to the first and last. Spread `group` on what holds them and
+ * `item(index, canFocus)` on each.
+ */
+export function useOneTabStop() {
+  const [current, setCurrent] = useState(null);
+  const first = useRef(null);
+  first.current = null;
+  const onKeyDown = (event) => {
+    const isEnd = event.key === "Home" || event.key === "End";
+    if (!STEPS[event.key] && !isEnd) return;
+    const stops = [...event.currentTarget.querySelectorAll("[data-stop]")];
+    const at = stops.indexOf(event.target.closest("[data-stop]"));
+    if (at < 0) return;
+    event.preventDefault();
+    const next = isEnd
+      ? event.key === "Home"
+        ? 0
+        : stops.length - 1
+      : at + STEPS[event.key];
+    stops[next]?.focus();
+  };
+  return {
+    group: { onKeyDown },
+    item: (index, canFocus = true) => {
+      if (!canFocus) return {};
+      if (first.current == null) first.current = index;
+      return {
+        "data-stop": index,
+        tabIndex: index === (current ?? first.current) ? 0 : -1,
+        onFocus: () => setCurrent(index),
+      };
+    },
+  };
+}
+
+/** What a listed trace, span or session does when it is pressed: the page
+ * opens it beside the list it is in (OpenedItem). */
+export const OpenItemContext = createContext(null);
+
+/**
+ * A link to one listed trace, span or session. A plain click opens it here,
+ * with the rest of `entries` to step through; any other way of opening a link
+ * goes to its page (`href`).
+ */
+export const ItemLink = forwardRef(function ItemLink(
+  { entries, index, href, children, sx, ...other },
+  ref,
+) {
+  const open = useContext(OpenItemContext);
+  return (
+    <Box
+      ref={ref}
+      component={RouterLink}
+      to={href ?? ""}
+      onClick={(event) => {
+        if (
+          !open ||
+          !href ||
+          event.button !== 0 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey
+        )
+          return;
+        event.preventDefault();
+        open(entries, index);
+      }}
+      sx={sx}
+      {...other}
+    >
+      {children}
+    </Box>
+  );
+});
+ItemLink.propTypes = {
+  entries: PropTypes.array.isRequired,
+  index: PropTypes.number.isRequired,
+  href: PropTypes.string,
+  children: PropTypes.node,
+  sx: PropTypes.object,
+};
 
 /**
  * A mark that opens what it counts. With one kind behind it (traces, say) it
@@ -135,6 +230,43 @@ OpensItems.propTypes = {
   title: PropTypes.node,
   sx: PropTypes.object,
   children: PropTypes.node,
+};
+
+/** Who said what of one thing: "Asha Thumbs up". */
+export function AnswerChip({ answer, type, scale }) {
+  const who =
+    answer.score_source === "human"
+      ? (answer.name || "Someone").split(" ")[0]
+      : GIVER_NAMES[answer.score_source] ?? answer.score_source;
+  return (
+    <Box
+      component="span"
+      sx={{
+        fontSize: 12,
+        lineHeight: "18px",
+        px: 0.75,
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: `${dsRadius.sm}px`,
+        whiteSpace: "nowrap",
+        color: "text.secondary",
+        // End users stand apart from the reviewers beside them.
+        ...(answer.score_source !== "human" && {
+          bgcolor: "background.neutral",
+        }),
+      }}
+    >
+      {who}{" "}
+      <Box component="span" sx={{ color: "text.primary", fontWeight: 600 }}>
+        {answerName(type, answer, scale)}
+      </Box>
+    </Box>
+  );
+}
+AnswerChip.propTypes = {
+  answer: PropTypes.object.isRequired,
+  type: PropTypes.string.isRequired,
+  scale: PropTypes.object,
 };
 
 /** "271 traces, 9 spans and 4 sessions", each a link to its list. */
@@ -218,36 +350,73 @@ export function ShareLine({ share, height = 8 }) {
 }
 ShareLine.propTypes = { share: PropTypes.number, height: PropTypes.number };
 
-/** The small drawing of a row: how the answers spread. */
+/** The small drawing of a row: how the answers spread, in the colours of the
+ * score's own page. On hover it names every bar. */
 export function MiniSpread({ row }) {
   const { spread, label } = row;
   if (!spread?.length) return null;
-  if (label.type === "thumbs_up_down")
-    return <ShareLine share={row.headline.value} />;
   const heights = barHeights(spread.map((bar) => bar.count));
+  const names = spreadNames(row);
   return (
-    <Box
-      aria-hidden
-      sx={{ display: "flex", alignItems: "flex-end", gap: "2px", height: 22 }}
-    >
-      {spread.map((bar, index) => (
+    <CustomTooltip
+      show
+      title={
         <Box
-          // eslint-disable-next-line react/no-array-index-key
-          key={index}
+          component="span"
           sx={{
-            flex: 1,
-            height: `${heights[index]}%`,
-            minHeight: "1px",
-            borderRadius: `${dsRadius.xs}px ${dsRadius.xs}px 0 0`,
-            bgcolor: bar.count
-              ? isHeadlineBar(row, bar)
-                ? markColor
-                : quietMarkColor
-              : "divider",
+            display: "grid",
+            gridTemplateColumns: "minmax(0, max-content) auto",
+            columnGap: 1.5,
+            fontVariantNumeric: "tabular-nums",
           }}
-        />
-      ))}
-    </Box>
+        >
+          {names.map(({ name, share }, index) => (
+            // eslint-disable-next-line react/no-array-index-key
+            <React.Fragment key={index}>
+              <span>{name}</span>
+              <Box component="span" sx={{ textAlign: "right" }}>
+                {share}
+              </Box>
+            </React.Fragment>
+          ))}
+        </Box>
+      }
+    >
+      <Box aria-hidden data-testid="score-spread">
+        {label.type === "thumbs_up_down" ? (
+          <Box sx={{ py: 0.75 }}>
+            <ShareLine share={row.headline.value} />
+          </Box>
+        ) : (
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "flex-end",
+              gap: "2px",
+              height: 22,
+            }}
+          >
+            {spread.map((bar, index) => (
+              <Box
+                // eslint-disable-next-line react/no-array-index-key
+                key={index}
+                sx={{
+                  flex: 1,
+                  height: `${heights[index]}%`,
+                  minHeight: "1px",
+                  borderRadius: `${dsRadius.xs}px ${dsRadius.xs}px 0 0`,
+                  bgcolor: bar.count
+                    ? row.kind === "numeric" || isHeadlineBar(row, bar)
+                      ? markColor
+                      : quietMarkColor
+                    : "divider",
+                }}
+              />
+            ))}
+          </Box>
+        )}
+      </Box>
+    </CustomTooltip>
   );
 }
 MiniSpread.propTypes = { row: PropTypes.object.isRequired };

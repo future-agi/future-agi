@@ -9,44 +9,65 @@ import { paths } from "src/routes/paths";
 import { formatDate } from "src/utils/report-utils";
 import { giversText } from "./scoreText";
 
-// Nothing to show: no scores yet, none in the range, or none from the picked
-// giver. Each says which it is and leads on.
+// Nothing to show: no scores yet, a score nobody has given, none in the range,
+// or none from the picked giver. Each says which it is and leads on.
 
 const CLOUD_API = "https://api.futureagi.com";
 
-/** The request that scores a trace, for this install. */
-const scoreSnippet = (apiUrl) => `curl -X POST ${
-  apiUrl || CLOUD_API
-}/model-hub/scores/ \\
+/** An answer to each kind of score, as the API takes it. */
+const ANSWERS = {
+  thumbs_up_down: '{"value": "up"}',
+  star: '{"rating": 4}',
+  numeric: '{"value": 72}',
+  categorical: '{"selected": ["Correct"]}',
+  text: '{"text": "Too long"}',
+};
+// A named score has options, or a scale, of its own.
+const ANSWERS_TO_ONE = {
+  ...ANSWERS,
+  numeric: '{"value": <a number on its scale>}',
+  categorical: '{"selected": ["<one of its options>"]}',
+};
+
+/** The request that scores a trace, for this install; with `label` for that
+ * score, else with what the other kinds take. */
+const scoreSnippet = (apiUrl, label) =>
+  `curl -X POST ${apiUrl || CLOUD_API}/model-hub/scores/ \\
   -H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
     "source_type": "trace",
     "source_id": "<trace id>",
-    "label_id": "<id of the label, from Annotations>",
-    "value": {"value": "up"},
+    "label_id": "${label ? label.id : "<id of the label, from Annotations>"}",
+    "value": ${ANSWERS_TO_ONE[label?.type] ?? ANSWERS.thumbs_up_down},
     "score_source": "api"
-  }'
-# Stars: {"rating": 4}. A number: {"value": 72}.
-# A category: {"selected": ["Correct"]}. Text: {"text": "Too long"}.`;
+  }'${
+    label
+      ? ""
+      : `
+# Stars: ${ANSWERS.star}. A number: ${ANSWERS.numeric}.
+# A category: ${ANSWERS.categorical}. Text: ${ANSWERS.text}.`
+  }`;
 
-export function NoScoresYet({ projectId }) {
+/** Ways to give a first score. `label`: of this one, else of any. */
+function FirstScore({ title, description, label, onAnnotate }) {
   const sdkUrls = useSdkUrls();
   return (
     <EmptyState
       icon="solar:star-linear"
-      title="No scores in this project yet"
-      description="A score is what a person, an end user or your own code says about a trace, a span or a session: thumbs, stars, a number, a category or a comment."
+      title={title}
+      description={description}
       action={
-        <Button
-          size="small"
-          variant="contained"
-          color="primary"
-          component={RouterLink}
-          to={`/dashboard/observe/${projectId}/llm-tracing?tab=traces&selectedTab=trace`}
-        >
-          Annotate a trace
-        </Button>
+        onAnnotate ? (
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            onClick={onAnnotate}
+          >
+            Annotate the newest trace
+          </Button>
+        ) : null
       }
       secondaryAction={
         <Button
@@ -73,13 +94,33 @@ export function NoScoresYet({ projectId }) {
         },
       ]}
       quickstart={{
-        title: "Score a trace from code",
-        snippets: [{ label: "curl", code: scoreSnippet(sdkUrls?.apiUrl) }],
+        title: label
+          ? `Give ${label.name} from code`
+          : "Score a trace from code",
+        snippets: [
+          { label: "curl", code: scoreSnippet(sdkUrls?.apiUrl, label) },
+        ],
       }}
     />
   );
 }
-NoScoresYet.propTypes = { projectId: PropTypes.string };
+FirstScore.propTypes = {
+  title: PropTypes.string.isRequired,
+  description: PropTypes.string.isRequired,
+  label: PropTypes.object,
+  onAnnotate: PropTypes.func,
+};
+
+export function NoScoresYet({ onAnnotate }) {
+  return (
+    <FirstScore
+      title="No scores in this project yet"
+      description="A score is what a person, an end user or your own code says about a trace, a span or a session: thumbs, stars, a number, a category or a comment."
+      onAnnotate={onAnnotate}
+    />
+  );
+}
+NoScoresYet.propTypes = { onAnnotate: PropTypes.func };
 
 /** The range as long as the one asked for (a month at least), ending on the
  * day of the last score. */
@@ -101,7 +142,13 @@ function shorterRange(dateFilter, now = new Date()) {
   return [formatDate(subDays(end, days > 8 ? 7 : 1)), formatDate(end)];
 }
 
-/** One score given more often than the page reads at once. */
+const rangeText = (range) =>
+  `Show ${format(new Date(range[0]), "d MMM")} to ${format(
+    new Date(range[1]),
+    "d MMM yyyy",
+  )}`;
+
+/** The score compared with was given more often than the page reads at once. */
 export function TooManyScores({ detail, dateFilter, onRange }) {
   const range = shorterRange(dateFilter);
   return (
@@ -117,8 +164,7 @@ export function TooManyScores({ detail, dateFilter, onRange }) {
             variant="contained"
             onClick={() => onRange(range)}
           >
-            Show {format(new Date(range[0]), "d MMM")} to{" "}
-            {format(new Date(range[1]), "d MMM yyyy")}
+            {rangeText(range)}
           </Button>
         ) : null
       }
@@ -131,21 +177,52 @@ TooManyScores.propTypes = {
   onRange: PropTypes.func,
 };
 
-/** Scores exist, only not here. In a range of very many scores only the latest
- * are looked through, from `countedFrom` on. */
+/** A range longer than a year: the page reads a year at a time. */
+export function RangeTooLong({ onYear }) {
+  return (
+    <EmptyState
+      variant="no-results"
+      icon="solar:calendar-linear"
+      title="Annotation scores show up to a year at a time"
+      description="This range is longer. Pick a shorter one, or see the last twelve months."
+      action={
+        <Button size="small" variant="contained" onClick={onYear}>
+          Show the last 12 months
+        </Button>
+      }
+    />
+  );
+}
+RangeTooLong.propTypes = { onYear: PropTypes.func.isRequired };
+
+/** Scores exist, only not here; or this one was never given. In a range of
+ * very many scores only the latest are looked through, from `countedFrom` on. */
 export function NoScoresHere({
-  name,
-  source,
+  label,
+  givenBy,
   lastAt,
   countedFrom,
   dateFilter,
   onRange,
-  onClearSource,
+  onEveryone,
+  onAnnotate,
 }) {
-  const [giver] = source
-    ? giversText({ sources: [{ score_source: source }] }, true)
-    : [];
-  const what = name ? `No ${name} scores` : "No scores";
+  const { source, person } = givenBy ?? {};
+  const [giver] = person
+    ? [person.name || "that person"]
+    : source
+      ? giversText({ sources: [{ score_source: source }] }, true)
+      : [];
+  if (label && !giver && !lastAt)
+    return (
+      <FirstScore
+        title={`Nobody has given ${label.name} yet`}
+        description="It shows here with its first answer, from a person, an end user or your own code."
+        label={label}
+        onAnnotate={onAnnotate}
+      />
+    );
+  const what = label ? `No ${label.name} answers` : "No scores";
   const who = giver ? ` from ${giver}` : "";
   const when = countedFrom
     ? `since ${format(new Date(countedFrom), "d MMMM, HH:mm")}`
@@ -159,9 +236,7 @@ export function NoScoresHere({
       description={
         lastAt
           ? `The last one was given on ${format(new Date(lastAt), "d MMMM yyyy")}.`
-          : source
-            ? "There are none outside it either."
-            : "Nobody has given one yet."
+          : "There are none outside it either."
       }
       action={
         range ? (
@@ -170,14 +245,13 @@ export function NoScoresHere({
             variant="contained"
             onClick={() => onRange(range)}
           >
-            Show {format(new Date(range[0]), "d MMM")} to{" "}
-            {format(new Date(range[1]), "d MMM yyyy")}
+            {rangeText(range)}
           </Button>
         ) : null
       }
       secondaryAction={
-        source ? (
-          <Button size="small" variant="outlined" onClick={onClearSource}>
+        giver ? (
+          <Button size="small" variant="outlined" onClick={onEveryone}>
             Show scores from everyone
           </Button>
         ) : null
@@ -186,11 +260,15 @@ export function NoScoresHere({
   );
 }
 NoScoresHere.propTypes = {
-  name: PropTypes.string,
-  source: PropTypes.string,
+  label: PropTypes.object,
+  givenBy: PropTypes.shape({
+    source: PropTypes.string,
+    person: PropTypes.object,
+  }),
   lastAt: PropTypes.string,
   countedFrom: PropTypes.string,
   dateFilter: PropTypes.array,
   onRange: PropTypes.func,
-  onClearSource: PropTypes.func,
+  onEveryone: PropTypes.func,
+  onAnnotate: PropTypes.func,
 };

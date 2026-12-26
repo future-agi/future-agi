@@ -23,6 +23,14 @@ export const SOURCE_LABELS = {
   imported: "Imported",
 };
 
+/** One giver beside what it gave, where people are named. */
+export const GIVER_NAMES = {
+  end_user: "End user",
+  api: "API",
+  auto: "Automatic",
+  imported: "Imported",
+};
+
 /** A share as people say it. Never 0% of something there is, nor 100% of
  * something with an exception. */
 export function percent(ratio) {
@@ -94,12 +102,13 @@ export function headline({ label, kind, headline: top, scale, latest }) {
 }
 
 /** How long a range is, in the words that name it: "30 days", "day",
- * "6 hours". */
+ * "6 hours". A day begun is not one more ("Past 30D" is 30 days and today),
+ * and one an hour short, when the clocks change, is still one. */
 export function lengthText(window) {
   const ms = new Date(window.end) - new Date(window.start);
-  const days = Math.round(ms / DAY_MS);
+  const days = Math.floor(ms / DAY_MS + 0.043);
   if (days >= 2) return `${days} days`;
-  if (ms > DAY_MS * 0.9) return "day";
+  if (Math.abs(ms - DAY_MS) < DAY_MS * 0.1) return "day";
   return plural(Math.max(1, Math.round(ms / 3600000)), "hour");
 }
 
@@ -123,9 +132,10 @@ const beforeValue = ({ label, kind, scale }, before) =>
     ? percent(before.value)
     : number(before.value, label.type, scale);
 
-/** The change against the period before, for a cell: { text, tone, hint }.
+/** The change against the period before, for a cell: { text, tone, hint, from }.
  * A tone is given only to a change larger than chance would explain, and is
- * good or bad only where the score says which way is better. */
+ * good or bad only where the score says which way is better. `from` is what
+ * it was, beside such a change. */
 export function changeCell(row, { beforeWindow, beforeCounted = true }) {
   const period = beforeText(beforeWindow);
   if (!beforeCounted)
@@ -174,6 +184,7 @@ export function changeCell(row, { beforeWindow, beforeCounted = true }) {
     text: `${moved} ${row.change.delta > 0 ? "up" : "down"}`,
     tone: better == null ? "known" : better ? "good" : "bad",
     hint: `${capital(period)}: ${wasText}. More than chance would explain.`,
+    from: `from ${beforeValue(row, row.before)}`,
   };
 }
 
@@ -211,50 +222,71 @@ export function itemNoun(items) {
   return kinds.length === 1 ? kinds[0] : "items";
 }
 
-/** The answer of one score in a sentence. */
-export function answerSentence({ distribution, scale, details }) {
-  const { label, kind, n, categories } = distribution;
-  const top = details.headline;
-  if (kind === "text") return plural(n, "written answer");
-  if (n === 1) {
-    if (kind === "categorical") {
-      const given = categories.filter((entry) => entry.count);
-      return `1 answer: ${list(
-        given.map((entry) =>
-          label.type === "thumbs_up_down"
-            ? valueName(label.type, entry.value).toLowerCase()
-            : `“${entry.value}”`,
-        ),
-      )}`;
-    }
-    const only = number(distribution.mean, label.type, scale);
-    return label.type === "star"
-      ? `1 rating: ${only} of ${scale?.max ?? 5} stars`
-      : `1 score: ${only}`;
-  }
-  if (label.type === "thumbs_up_down")
-    return `${capital(percent(top.value))} thumbs up, from ${plural(n, "answer")}`;
-  if (label.type === "star")
-    return `${number(top.value, "star")} of ${
-      scale?.max ?? 5
-    } stars on average, from ${plural(n, "rating")}`;
-  if (kind === "numeric") {
-    const range = scaleText(scale);
-    return `${number(top.value, label.type, scale)} on average${
-      range ? ` on a scale of ${range}` : ""
-    }, from ${plural(n, "score")}`;
-  }
+/** The answers given most often, when several were given equally often. */
+function levelLeaders({ label, kind, categories }) {
+  if (kind !== "categorical" || label.type === "thumbs_up_down") return [];
   const most = Math.max(...categories.map((entry) => entry.count));
   const leaders = categories.filter((entry) => entry.count === most);
-  if (leaders.length > 1)
-    return `No answer leads: ${list(
-      leaders.slice(0, 3).map((entry) => `“${entry.value}”`),
-    )}${
+  return leaders.length > 1 ? leaders : [];
+}
+
+/** What one score says, with its name: "Helpful: 65% thumbs up". */
+export function answerTitle({ distribution, scale, details }) {
+  const { label, kind, n, categories } = distribution;
+  const top = details.headline;
+  const says = () => {
+    if (kind === "text") return plural(n, "written answer");
+    if (n === 1) {
+      if (kind === "categorical")
+        return `one answer, ${list(
+          categories
+            .filter((entry) => entry.count)
+            .map((entry) =>
+              label.type === "thumbs_up_down"
+                ? valueName(label.type, entry.value).toLowerCase()
+                : entry.value,
+            ),
+        )}`;
+      const only = number(distribution.mean, label.type, scale);
+      return label.type === "star"
+        ? `one answer, ${only} of ${scale?.max ?? 5} stars`
+        : `one answer, ${only}`;
+    }
+    if (label.type === "star")
+      return `${number(top.value, "star")} of ${scale?.max ?? 5} stars`;
+    if (kind === "numeric")
+      return `${number(top.value, label.type, scale)} on average`;
+    if (label.type === "thumbs_up_down")
+      return `${percent(top.value)} thumbs up`;
+    return levelLeaders(distribution).length
+      ? "no answer leads"
+      : `${percent(top.value)} ${top.category}`;
+  };
+  return `${label.name}: ${says()}`;
+}
+
+/** What the title leaves out, before what was scored is named: how many
+ * answers it is made from. "" where the title has said it. */
+export function answerBasis({ distribution }) {
+  const { kind, n } = distribution;
+  if (kind === "text" || n === 1) return "";
+  return `From ${plural(n, "answer")}`;
+}
+
+/** What has to be known to read the title: the scale of a number, or which
+ * answers are level. "" for the rest. */
+export function answerNote({ distribution, scale }) {
+  const leaders = levelLeaders(distribution);
+  if (leaders.length)
+    return `${list(leaders.slice(0, 3).map((entry) => `“${entry.value}”`))}${
       leaders.length > 3 ? " and others" : ""
-    } were given ${most.toLocaleString()} ${most === 1 ? "time" : "times"} each`;
-  return `“${top.category}” was given most: in ${percent(
-    top.value,
-  )} of ${plural(n, "answer")}`;
+    } were given ${leaders[0].count.toLocaleString()} ${
+      leaders[0].count === 1 ? "time" : "times"
+    } each.`;
+  const range = scaleText(scale);
+  return distribution.label.type === "numeric" && range
+    ? `On a scale of ${range}.`
+    : "";
 }
 
 /** What the period before says about it, in a sentence; "" when unknown. */
@@ -263,24 +295,25 @@ export function changeSentence({ distribution, scale, details }) {
   const { before, change, before_window: window, before_too_many } = details;
   const period = beforeText(window);
   if (before_too_many)
-    return `${capital(period)} hold too many scores to compare with.`;
+    return `${capital(period)} hold too many answers to compare with.`;
   if (!before) return `Nobody gave this score in ${period}.`;
   if (kind === "text")
-    return `${capital(period)} had ${plural(before.n, "answer")}.`;
+    return `In ${period} there ${before.n === 1 ? "was" : "were"} ${before.n.toLocaleString()}.`;
   if (!change) return "";
   const row = { label, kind, scale };
-  const was =
-    kind === "categorical"
-      ? `${beforeValue(row, before)} of ${before.n.toLocaleString()}`
-      : `${beforeValue(row, before)}, from ${before.n.toLocaleString()}`;
+  const was = `In ${period} it was ${beforeValue(row, before)}${
+    kind === "categorical" ? " of" : ", from"
+  } ${plural(before.n, "answer")}`;
   const moved = distance(row, change.delta);
-  if (!moved) return `The same as in ${period} (${was}).`;
-  if (!change.clear)
-    return `In ${period} it was ${was}; the difference could be chance.`;
-  return `That is ${moved} ${
-    change.delta > 0 ? "higher" : "lower"
-  } than in ${period} (${was}).`;
+  if (!moved) return `${was}: the same.`;
+  if (!change.clear) return `${was}: no clear change.`;
+  return `${was}: ${moved} ${
+    change.delta > 0 ? "up" : "down"
+  } since, more than chance explains.`;
 }
+
+const times = (count) =>
+  count === 1 ? "once" : `${count.toLocaleString()} times`;
 
 /** The answers most worth opening: the thumbs down, or the lowest stars.
  * Null where the score does not say which end is bad, or nobody was there. */
@@ -293,9 +326,7 @@ export function worstAnswer({ distribution }) {
     return {
       index,
       count,
-      text: `${plural(count, "answer")} ${
-        count === 1 ? "was" : "were"
-      } thumbs down, on`,
+      text: `Thumbs down was given ${times(count)}, on`,
     };
   }
   if (label.type === "star") {
@@ -307,9 +338,9 @@ export function worstAnswer({ distribution }) {
     return {
       index,
       count: bucket.count,
-      text: `The lowest, ${plural(bucket.lower, "star")}, was given ${
-        bucket.count === 1 ? "once" : `${bucket.count.toLocaleString()} times`
-      }, on`,
+      text: `The lowest, ${plural(bucket.lower, "star")}, was given ${times(
+        bucket.count,
+      )}, on`,
     };
   }
   return null;
@@ -330,33 +361,45 @@ export const measureValue = ({ label, kind }, value, scale) =>
       ? ""
       : number(value, label.type, scale);
 
-/** How much the people agree, from the measure's usual bands. */
-function agreementVerdict(alpha) {
-  if (alpha >= 0.8) return "They nearly always agree.";
-  if (alpha >= 0.6) return "They mostly agree.";
-  if (alpha >= 0.3) return "They often differ.";
-  if (alpha > 0.1) return "They agree little more than by chance.";
-  return "They agree no more than by chance.";
+/** What the agreement of the reviewers means for whoever relies on one of
+ * them, from the measure's usual bands. */
+function agreementMeans(alpha) {
+  if (alpha >= 0.8) return "One reviewer's answer says what the others would.";
+  if (alpha >= 0.6)
+    return "Far better than chance, with some differences to settle.";
+  if (alpha >= 0.3)
+    return "Better than chance, not enough to rely on one reviewer.";
+  if (alpha > 0.1)
+    return "Little better than chance: settle what the answers mean first.";
+  return "No better than chance: settle what the answers mean first.";
 }
 
-/** Whether the people who scored the same things agree:
- * { verdict, text, hint }. */
+/** "75 traces", "1 trace", for things of one kind; "12 items" for several. */
+const countOf = (n, items) => {
+  const noun = itemNoun(items);
+  return n === 1 ? `1 ${noun.replace(/s$/, "")}` : `${n.toLocaleString()} ${noun}`;
+};
+
+const apart = (value, type, scale) => {
+  const text = number(value, type, scale);
+  return type === "star" ? `${text} ${text === "1" ? "star" : "stars"}` : text;
+};
+
+/** Whether the people who scored the same things agree: { fact, means, hint }.
+ * The fact is counted; what it means follows from the measure in the hint. */
 export function agreementText(reviewers, { label, kind }, scale) {
-  const { n, agreed, expected, alpha } = reviewers;
-  const noun = itemNoun(reviewers.items);
+  const { n, agreed, expected, alpha, typical_gap, random_gap } = reviewers;
+  const shared = countOf(n, reviewers.items);
   if (!n)
     return {
-      verdict: "",
-      text: "Nothing here was scored by two people, so there is no telling.",
+      fact: "Nothing here was scored by two people, so nothing says whether they agree.",
+      means: "",
       hint: "",
     };
-  const same = `Two or more people scored the same ${
-    n === 1 ? noun.replace(/s$/, "") : `${n.toLocaleString()} ${noun}`
-  }`;
   if (n < reviewers.min_overlap)
     return {
-      verdict: "",
-      text: `${same}: too few to say whether they agree.`,
+      fact: `Two or more people scored ${shared}: too few to say whether they agree.`,
+      means: "",
       hint: "",
     };
   const hint =
@@ -365,42 +408,97 @@ export function agreementText(reviewers, { label, kind }, scale) {
       : `Krippendorff's alpha ${alpha.toFixed(
           2,
         )}: 1 is full agreement, 0 is what chance gives.`;
+  const means = alpha == null ? "" : agreementMeans(alpha);
   if (agreed === n)
-    return {
-      verdict: "They all agree.",
-      text: `${same}, and gave the same answer each time.`,
-      hint,
-    };
-  const verdict = alpha == null ? "" : agreementVerdict(alpha);
-  const chance = Math.round(expected ?? 0);
+    return { fact: `They agree on all ${shared}.`, means, hint };
   if (kind === "categorical")
     return {
-      verdict,
-      text: `${same} and gave the same answer on ${agreed.toLocaleString()}. By chance it would be about ${chance.toLocaleString()}.`,
+      fact: `They agree on ${agreed.toLocaleString()} of ${shared}; by chance it would be about ${Math.round(
+        expected ?? 0,
+      ).toLocaleString()}.`,
+      means,
       hint,
     };
-  const apart = (value) => {
-    const text = number(value, label.type, scale);
-    return label.type === "star"
-      ? `${text} ${text === "1" ? "star" : "stars"}`
-      : text;
-  };
   const gaps =
-    reviewers.typical_gap != null && reviewers.random_gap != null
-      ? `Their answers are ${apart(
-          reviewers.typical_gap,
-        )} apart on average; two picked at random would be ${apart(
-          reviewers.random_gap,
+    typical_gap != null && random_gap != null
+      ? `${apart(typical_gap, label.type, scale)} apart on average; two picked at random would be ${apart(
+          random_gap,
+          label.type,
+          scale,
         )} apart.`
       : "";
   return {
-    verdict,
-    text:
+    fact:
       label.type === "star"
-        ? `${same} and gave the same stars on ${agreed.toLocaleString()}. ${gaps}`
-        : `${same}. ${gaps}`,
+        ? `They gave the same stars on ${agreed.toLocaleString()} of ${shared}.${
+            gaps && ` Their answers are ${gaps}`
+          }`
+        : `Two or more people scored ${shared}.${
+            gaps && ` Their answers are ${gaps}`
+          }`,
+    means,
     hint,
   };
+}
+
+/** What reviewers and end users said of the same things: { fact, detail }. */
+export function endUsersText(shared, { label, kind }, scale) {
+  const { n, same, differ, opposed, reviewers_mean, end_users_mean } = shared;
+  const both = countOf(n, shared.items);
+  if (same === n)
+    return {
+      fact: `They gave the same answer on ${n === 1 ? both : `all ${both}`}.`,
+      detail: "",
+    };
+  const fact = `They gave the same answer on ${same.toLocaleString()} of ${both}.`;
+  if (kind !== "categorical")
+    return {
+      fact,
+      detail:
+        reviewers_mean == null || end_users_mean == null
+          ? ""
+          : `On average the reviewers gave ${apart(
+              reviewers_mean,
+              label.type,
+              scale,
+            )}, the end users ${number(end_users_mean, label.type, scale)}.`,
+    };
+  const say = (values) =>
+    list(
+      values.map((value) =>
+        label.type === "thumbs_up_down"
+          ? valueName(label.type, value).toLowerCase()
+          : `“${value}”`,
+      ),
+    );
+  const [first, second] = opposed;
+  const parts = [];
+  if (first)
+    parts.push(
+      `On ${first.n.toLocaleString()} the end user said ${say(
+        first.end_user,
+      )} and every reviewer ${say(first.reviewers)}`,
+    );
+  if (second) {
+    const reverse =
+      say(second.end_user) === say(first.reviewers) &&
+      say(second.reviewers) === say(first.end_user);
+    parts.push(
+      `on ${second.n.toLocaleString()} ${
+        reverse
+          ? "it was the other way round"
+          : `${say(second.end_user)} and ${say(second.reviewers)}`
+      }`,
+    );
+  }
+  const split =
+    differ - opposed.reduce((sum, entry) => sum + entry.n, 0);
+  const sentences = [
+    parts.length && `${parts.join("; ")}.`,
+    split > 0 &&
+      `On ${split.toLocaleString()} the reviewers differ among themselves.`,
+  ].filter(Boolean);
+  return { fact, detail: sentences.join(" ") };
 }
 
 const spread = (values) => {

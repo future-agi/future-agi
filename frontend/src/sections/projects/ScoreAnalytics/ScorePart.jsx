@@ -1,0 +1,98 @@
+import React, { useCallback } from "react";
+import PropTypes from "prop-types";
+import { Box, Button, Typography } from "@mui/material";
+import { useUrlState } from "src/routes/hooks/use-url-state";
+
+// The frame of a part of one score's page, and its lists that show a few and
+// then all.
+
+export const text12 = { fontSize: 12, lineHeight: "18px" };
+export const NUM = { fontVariantNumeric: "tabular-nums" };
+/** A row of a list, as wide as its part with room for the hover. */
+export const ROW_SX = {
+  display: "grid",
+  alignItems: "center",
+  columnGap: 1.25,
+  minHeight: 28,
+  width: "calc(100% + 12px)",
+  px: 0.75,
+  mx: -0.75,
+  boxSizing: "border-box",
+};
+
+export function Part({ title, aside, children, sx }) {
+  return (
+    <Box
+      component="section"
+      aria-label={typeof title === "string" ? title : undefined}
+      sx={{ px: 2, pt: 1.5, pb: 2, minWidth: 0, ...sx }}
+    >
+      <Box
+        sx={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          columnGap: 2,
+          rowGap: 0.5,
+          mb: 1,
+        }}
+      >
+        <Typography
+          component="h2"
+          sx={{ fontSize: 13, lineHeight: "18px", fontWeight: 600 }}
+        >
+          {title}
+        </Typography>
+        {aside}
+      </Box>
+      {children}
+    </Box>
+  );
+}
+Part.propTypes = {
+  title: PropTypes.node,
+  aside: PropTypes.node,
+  children: PropTypes.node,
+  sx: PropTypes.object,
+};
+
+export function ShowMore({ open, onClick, children, disabled }) {
+  return (
+    <Button
+      size="small"
+      onClick={onClick}
+      disabled={disabled}
+      aria-expanded={open}
+      sx={{ mt: 0.5, ml: -0.75, px: 0.75, color: "text.link" }}
+    >
+      {children}
+    </Button>
+  );
+}
+ShowMore.propTypes = {
+  open: PropTypes.bool,
+  onClick: PropTypes.func,
+  children: PropTypes.node,
+  disabled: PropTypes.bool,
+};
+
+/** The address keeps which lists show all, so coming back finds them so. */
+export const SHOWN_PARAM = "shown";
+
+/** Whether the list called `part` shows all: [isOpen, toggle]. */
+export function useShown(part) {
+  const [value, setValue, clear] = useUrlState(SHOWN_PARAM, "");
+  const parts = String(value).split(",").filter(Boolean);
+  const isOpen = parts.includes(part);
+  const toggle = useCallback(() => {
+    const now = new URLSearchParams(window.location.search).get(SHOWN_PARAM);
+    const others = (now ?? "")
+      .split(",")
+      .filter((entry) => entry && entry !== part);
+    const next = isOpen ? others : [...others, part];
+    if (next.length) setValue(next.join(","));
+    else clear();
+  }, [part, isOpen, setValue, clear]);
+  return [isOpen, toggle];
+}

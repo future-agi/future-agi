@@ -1,31 +1,25 @@
-import React from "react";
+import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
-import { format } from "date-fns";
+import { format, isSameYear } from "date-fns";
 import { FEW_ANSWERS, barHeights, trendModel } from "./scoreBars";
-import { markColor } from "./scoreColors";
-import { OpensItems } from "./scoreParts";
+import { faintMarkColor, markColor, quietMarkColor } from "./scoreColors";
+import { ItemsInText, OpensItems, useOneTabStop } from "./scoreParts";
 import { beforeText, measureName, measureValue, plural } from "./scoreText";
 
 // The headline day by day (or week by week), with how many answers each day
-// had under it, and the period before as a dashed line. Each day is a link as
-// tall as the chart, to what was scored that day. The chart is as tall as its
-// place, within reason.
+// had under it, and the period before as a dashed line. Single days of few
+// answers swing by chance: they are drawn faint, the line goes through the
+// days around each, and only a day that chance does not explain is marked.
+// Each day is a link as tall as the chart, to what was scored that day; with
+// a finger, sliding along the chart names the day and its link below it. The
+// chart is as tall as its place, within reason.
 
-const PLOT = { min: 116, max: 220 };
+const PLOT = { min: 132, max: 260 };
 const VOLUME = 26;
 const GAP = 8;
 const AXIS = 44;
-
-const dayText = (point, step) => {
-  const from = new Date(point.start);
-  if (step === "day") return format(from, "d MMM");
-  return `${format(from, "d MMM")} to ${format(
-    new Date(new Date(point.end) - 1),
-    "d MMM",
-  )}`;
-};
 
 /** Which days carry a date under the chart: all of a few, else the ends and
  * one between. */
@@ -75,37 +69,139 @@ function Ticks({ ticks }) {
 }
 Ticks.propTypes = { ticks: PropTypes.arrayOf(PropTypes.string).isRequired };
 
+/** One day: a small faint dot, or a full one where the line goes through the
+ * days themselves or chance does not explain the day. */
+function Dot({ point, isFaint }) {
+  const few = point.n < FEW_ANSWERS && !point.unusual;
+  const size = point.unusual ? 9 : isFaint ? 5 : 7;
+  return (
+    <Box
+      sx={{
+        position: "absolute",
+        top: 0,
+        left: "50%",
+        bottom: VOLUME + GAP,
+      }}
+    >
+      <Box
+        className="score-dot"
+        data-testid={point.unusual ? "score-day-unusual" : undefined}
+        sx={{
+          position: "absolute",
+          top: fromTop(point.height),
+          width: size,
+          height: size,
+          ml: `${-size / 2}px`,
+          mt: `${-size / 2}px`,
+          borderRadius: "50%",
+          boxSizing: "border-box",
+          transition: "transform 100ms",
+          ...(isFaint && !point.unusual
+            ? { bgcolor: faintMarkColor }
+            : {
+                border: "1.5px solid",
+                borderColor: markColor,
+                bgcolor: few ? "background.paper" : markColor,
+              }),
+          // On top of the line, apart from it.
+          ...(point.unusual && {
+            boxShadow: (theme) =>
+              `0 0 0 2px ${theme.palette.background.paper}`,
+          }),
+        }}
+      />
+    </Box>
+  );
+}
+Dot.propTypes = { point: PropTypes.object.isRequired, isFaint: PropTypes.bool };
+
 export default function ScoreTrend({ report, linksOf }) {
   const theme = useTheme();
-  const { distribution, trend_step: step } = report;
+  const { distribution, trend_step: step, window } = report;
   const scale = report.details.scale;
   const model = trendModel({ ...report, scale });
-  const { points } = model;
+  const { points, line } = model;
   const measure = measureName(distribution, report.details.headline.category);
   const say = (value) => measureValue(distribution, value, scale);
   const isText = distribution.kind === "text";
+  const isFaint = line.over > 1;
   const volumes = barHeights(points.map((point) => point.n));
   const at = (index) => ((index + 0.5) / points.length) * 100;
-  const line = points
-    .map((point, index) =>
-      point.height == null ? null : `${at(index)},${(1 - point.height) * 100}`,
+  const path = line.heights
+    .map((height, index) =>
+      height == null ? null : `${at(index)},${(1 - height) * 100}`,
     )
     .filter(Boolean)
     .join(" ");
   const ticks = [model.max, (model.max + model.min) / 2, model.min].map(say);
   const dates = labelled(points.length);
+  const dayForm = isSameYear(new Date(window.start), new Date(window.end))
+    ? "d MMM"
+    : "d MMM yyyy";
+  const dayText = (point) => {
+    const from = new Date(point.start);
+    if (step === "day") return format(from, dayForm);
+    return `${format(from, "d MMM")} to ${format(
+      new Date(new Date(point.end) - 1),
+      dayForm,
+    )}`;
+  };
+  const wordsOf = (point) => {
+    const answers = plural(point.n, "answer");
+    if (isText || !point.n) return `${dayText(point)}: ${answers}`;
+    return `${dayText(point)}: ${say(point.value)} ${
+      distribution.kind === "categorical" ? measure.toLowerCase() : "on average"
+    }, ${answers}${
+      point.unusual ? ". Further off than chance explains" : ""
+    }`;
+  };
+  const linksOfDay = (point) =>
+    linksOf(point.items, { from: point.start, to: point.end });
+
   // What the marks mean, only for the ones that are there.
+  const unusual = points.filter((point) => point.unusual).length;
+  const one = step === "week" ? "week" : "day";
   const key = isText
     ? []
     : [
+        isFaint && `Line: ${line.over} days together. Dots: single days,`,
+        isFaint &&
+          (unusual
+            ? "large where chance does not explain the day."
+            : "none further off than chance explains."),
+        !isFaint &&
+          unusual > 0 &&
+          `Large: a ${one} further off than chance explains.`,
         model.before &&
           `Dashed: ${say(model.before.value)} in ${beforeText(
             report.details.before_window,
           )}.`,
-        points.some((point) => point.n && point.n < FEW_ANSWERS) &&
+        !isFaint &&
+          points.some(
+            (point) => point.n && point.n < FEW_ANSWERS && !point.unusual,
+          ) &&
           `Hollow: fewer than ${FEW_ANSWERS} answers.`,
         "Grey bars: how many answers.",
       ].filter(Boolean);
+
+  const stops = useOneTabStop();
+  // A finger is wider than a day: it picks the day under it, and the line
+  // below the chart holds the link.
+  const [touched, setTouched] = useState(null);
+  const byTouch = useRef(false);
+  const pick = (event) => {
+    byTouch.current = event.pointerType === "touch";
+    if (!byTouch.current) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    const share = (event.clientX - box.left) / box.width;
+    setTouched(
+      Math.min(
+        points.length - 1,
+        Math.max(0, Math.floor(share * points.length)),
+      ),
+    );
+  };
+  const picked = touched == null ? null : points[touched];
 
   return (
     <Box
@@ -113,7 +209,8 @@ export default function ScoreTrend({ report, linksOf }) {
     >
       <Box
         role="group"
-        aria-label={`${measure}, ${step} by ${step}`}
+        aria-label={`${measure}, ${step} by ${step}. Arrow keys move between ${step}s`}
+        {...stops.group}
         sx={{
           position: "relative",
           ml: `${AXIS}px`,
@@ -155,11 +252,12 @@ export default function ScoreTrend({ report, linksOf }) {
               }}
             >
               <polyline
-                points={line}
+                points={path}
                 fill="none"
                 stroke={markColor(theme)}
                 strokeWidth={2}
                 strokeLinejoin="round"
+                strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
               />
             </Box>
@@ -189,28 +287,30 @@ export default function ScoreTrend({ report, linksOf }) {
                   mx: "auto",
                   maxWidth: 24,
                   borderRadius: "2px 2px 0 0",
-                  bgcolor: isText ? markColor : "divider",
+                  bgcolor: isText ? quietMarkColor : "divider",
                 }}
               />
             </Box>
           ))}
         </Box>
-        <Box sx={{ position: "absolute", inset: 0, display: "flex" }}>
-          {points.map((point) => {
-            const few = point.n < FEW_ANSWERS;
-            const when = dayText(point, step);
-            const answers = plural(point.n, "answer");
-            const words = isText
-              ? `${when}: ${answers}`
-              : `${when}: ${say(point.value)} ${
-                  distribution.kind === "categorical"
-                    ? measure.toLowerCase()
-                    : "on average"
-                }, ${answers}`;
-            const links = linksOf(point.items, {
-              from: point.start,
-              to: point.end,
-            });
+        <Box
+          onPointerDown={pick}
+          onPointerMove={pick}
+          onClickCapture={(event) => {
+            if (!byTouch.current) return;
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          sx={{
+            position: "absolute",
+            inset: 0,
+            display: "flex",
+            touchAction: "pan-y",
+          }}
+        >
+          {points.map((point, index) => {
+            const words = wordsOf(point);
+            const links = linksOfDay(point);
             return (
               <OpensItems
                 key={point.date}
@@ -224,40 +324,18 @@ export default function ScoreTrend({ report, linksOf }) {
                   </>
                 }
                 data-testid="score-day"
+                {...stops.item(index, links.length > 0)}
                 sx={{
                   position: "relative",
                   flex: 1,
                   minWidth: 0,
                   p: 0,
                   "&:hover .score-dot": { transform: "scale(1.5)" },
+                  ...(touched === index && { bgcolor: "action.selected" }),
                 }}
               >
                 {!isText && point.height != null && (
-                  <Box
-                    sx={{
-                      position: "absolute",
-                      top: 0,
-                      left: "50%",
-                      bottom: VOLUME + GAP,
-                    }}
-                  >
-                    <Box
-                      className="score-dot"
-                      sx={{
-                        position: "absolute",
-                        top: fromTop(point.height),
-                        width: { xs: 5, sm: 7 },
-                        height: { xs: 5, sm: 7 },
-                        ml: { xs: "-2.5px", sm: "-3.5px" },
-                        mt: { xs: "-2.5px", sm: "-3.5px" },
-                        borderRadius: "50%",
-                        border: "1.5px solid",
-                        borderColor: markColor,
-                        bgcolor: few ? "background.paper" : markColor,
-                        transition: "transform 100ms",
-                      }}
-                    />
-                  </Box>
+                  <Dot point={point} isFaint={isFaint} />
                 )}
               </OpensItems>
             );
@@ -283,10 +361,23 @@ export default function ScoreTrend({ report, linksOf }) {
               whiteSpace: "nowrap",
             }}
           >
-            {format(new Date(points[index].start), "d MMM")}
+            {format(new Date(points[index].start), dayForm)}
           </Typography>
         ))}
       </Box>
+      {picked && (
+        <Typography
+          role="status"
+          sx={{ fontSize: 12, lineHeight: "18px", mt: 1, ml: `${AXIS}px` }}
+        >
+          {wordsOf(picked)}.{" "}
+          {linksOfDay(picked).length > 0 && (
+            <>
+              Open <ItemsInText links={linksOfDay(picked)} />.
+            </>
+          )}
+        </Typography>
+      )}
       {key.length > 0 && (
         <Typography
           variant="caption"

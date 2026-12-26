@@ -1,3 +1,4 @@
+import { startOfDay } from "date-fns";
 import { formatDate } from "src/utils/report-utils";
 import { OBSERVE_LINK_FILTER_PARAM } from "../LLMTracing/common";
 import { SCORE_FILTER_TYPE } from "../LLMTracing/scoreFilter";
@@ -7,9 +8,29 @@ import { SCORE_FILTER_TYPE } from "../LLMTracing/scoreFilter";
 
 const DAY_MS = 24 * 3600 * 1000;
 // The lists' own date range is when a trace began, and it was scored later,
-// sometimes much later. A year reaches back far enough and is a range the
-// lists offer themselves; the filter carries when the score was given.
+// sometimes much later. The server says when the first of the scored traces
+// began; where it cannot, a year reaches back far enough and is a range the
+// lists offer themselves. The filter carries when the score was given.
 const TRACE_LOOKBACK_DAYS = 365;
+
+/** The dates a list needs to hold what was scored between two instants: from
+ * the day the first scored trace began. */
+const listDates = (to, itemsFrom, scoredFrom) => {
+  const from = itemsFrom
+    ? startOfDay(new Date(itemsFrom)).getTime()
+    : Math.min(
+        scoredFrom ? new Date(scoredFrom).getTime() : to,
+        to - TRACE_LOOKBACK_DAYS * DAY_MS,
+      );
+  return JSON.stringify({
+    // The list reads whole seconds: a trace of the last one counts.
+    dateFilter: [
+      formatDate(new Date(Math.min(from, to))),
+      formatDate(new Date(to + 1000)),
+    ],
+    dateOption: "Custom",
+  });
+};
 
 /** What was scored, in the order it is named. `source` is the score's
  * source_type, `noun` the word for one. */
@@ -18,6 +39,9 @@ export const ITEM_KINDS = [
   { key: "spans", source: "observation_span", noun: "span" },
   { key: "sessions", source: "trace_session", noun: "session" },
 ];
+
+const countText = (count, kind) =>
+  `${count.toLocaleString()} ${kind.noun}${count === 1 ? "" : "s"}`;
 
 const atLeast = (value) => ({
   filter_type: "number",
@@ -32,6 +56,8 @@ const below = (value) => ({
 
 /** The answers a bar counts, as the server counted them. */
 export function barAnswer(type, { value, lower, upper, isLast = false }) {
+  if (type === "text")
+    return [{ filter_type: "text", filter_op: "equals", filter_value: value }];
   if (type === "thumbs_up_down")
     return [
       { filter_type: "thumbs", filter_op: "equals", filter_value: value },
@@ -51,8 +77,13 @@ export function barAnswer(type, { value, lower, upper, isLast = false }) {
 }
 
 /** One score filter as the lists read it. `given` narrows the page's own
- * range and source: { from, to, source, person, answer }. */
-export function scoreFilterItem(label, kind, given) {
+ * range and source: { from, to, source, person, answer }. Its name is what the
+ * list's chip shows: with `count`, how many the page counted, "36 traces with
+ * Helpful by Ben Ortiz". */
+export function scoreFilterItem(label, kind, given, count) {
+  const name = given.person?.name
+    ? `${label.name} by ${given.person.name}`
+    : label.name;
   const value = { source_type: kind.source };
   if (given.answer) value.answer = given.answer;
   if (given.from) value.scored_from = new Date(given.from).toISOString();
@@ -61,9 +92,8 @@ export function scoreFilterItem(label, kind, given) {
   if (given.person !== undefined) value.annotator_id = given.person?.id ?? null;
   return {
     column_id: label.id,
-    display_name: given.person?.name
-      ? `${label.name} by ${given.person.name}`
-      : label.name,
+    display_name:
+      count == null ? name : `${countText(count, kind)} with ${name}`,
     output_type: label.type,
     filter_config: {
       col_type: "ANNOTATION",
@@ -92,25 +122,22 @@ const PLACES = {
   },
 };
 
-export function itemsHref(projectId, label, kind, given, now = Date.now()) {
+/** `given.itemsFrom` is when the first of the scored traces began. */
+export function itemsHref(
+  projectId,
+  label,
+  kind,
+  given,
+  now = Date.now(),
+  count = undefined,
+) {
   const place = PLACES[kind.key];
   const params = new URLSearchParams(place.params);
   const to = Math.min(given.to ? new Date(given.to).getTime() : now, now);
-  const from = Math.min(
-    given.from ? new Date(given.from).getTime() : to,
-    to - TRACE_LOOKBACK_DAYS * DAY_MS,
-  );
-  params.set(
-    place.date,
-    JSON.stringify({
-      // The list reads whole seconds: a trace of the last one counts.
-      dateFilter: [formatDate(new Date(from)), formatDate(new Date(to + 1000))],
-      dateOption: "Custom",
-    }),
-  );
+  params.set(place.date, listDates(to, given.itemsFrom, given.from));
   params.set(
     OBSERVE_LINK_FILTER_PARAM,
-    JSON.stringify([scoreFilterItem(label, kind, given)]),
+    JSON.stringify([scoreFilterItem(label, kind, given, count)]),
   );
   return `/dashboard/observe/${projectId}/${place.path}?${params.toString()}`;
 }
@@ -121,30 +148,19 @@ export function openLinks(projectId, label, counts, given, now) {
   return ITEM_KINDS.filter((kind) => counts?.[kind.key] > 0).map((kind) => ({
     key: kind.key,
     count: counts[kind.key],
-    text: `${counts[kind.key].toLocaleString()} ${kind.noun}${
-      counts[kind.key] === 1 ? "" : "s"
-    }`,
-    href: itemsHref(projectId, label, kind, given, now),
+    text: countText(counts[kind.key], kind),
+    href: itemsHref(projectId, label, kind, given, now, counts[kind.key]),
   }));
 }
 
-/** One trace, span or session of a list. A session has no page of its own:
- * the Trace list opens on its traces. */
-export function itemHref(projectId, item, at, now = Date.now()) {
+/** One trace, span or session of a list, as a page of its own. A session has
+ * none: the Trace list opens on its traces. */
+export function itemHref(projectId, item, itemsFrom, now = Date.now()) {
   if (item.source_type === "trace_session") {
     if (!item.session_id) return null;
     const params = new URLSearchParams({ tab: "traces", selectedTab: "trace" });
-    const to = Math.min(at ? new Date(at).getTime() : now, now);
-    params.set(
-      "primaryTraceDateFilter",
-      JSON.stringify({
-        dateFilter: [
-          formatDate(new Date(to - TRACE_LOOKBACK_DAYS * DAY_MS)),
-          formatDate(new Date(to + 1000)),
-        ],
-        dateOption: "Custom",
-      }),
-    );
+    // A session goes on after it was scored: its later traces belong to it.
+    params.set("primaryTraceDateFilter", listDates(now, itemsFrom));
     params.set(
       OBSERVE_LINK_FILTER_PARAM,
       JSON.stringify([

@@ -1,12 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
   barHeights,
+  calmLine,
+  isTooLong,
   scoreBars,
+  spreadNames,
   toApiWindow,
   trendModel,
   trendSlots,
 } from "../scoreBars";
-import { WINDOW, items, label, starReport, thumbsReport } from "./fixtures";
+import {
+  WINDOW,
+  items,
+  label,
+  overviewRow,
+  starReport,
+  thumbsReport,
+} from "./fixtures";
 
 const withScale = (report) => ({ ...report, scale: report.details.scale });
 const numeric = (distribution, details) =>
@@ -185,7 +195,93 @@ describe("the asked range", () => {
         end_date: end.toISOString(),
       },
     );
-    expect(toApiWindow(null)).toEqual({});
+    expect(toApiWindow(null)).toBeNull();
+    expect(toApiWindow(["yesterday", "2026-11-08 00:00:00"])).toBeNull();
     expect(WINDOW.start).toBe("2026-11-01T00:00:00Z");
+  });
+
+  it("starts a range of days back with its first day", () => {
+    const picked = ["2026-11-01 14:00:00", "2026-12-02 00:00:00"];
+    const from = (option) => toApiWindow(picked, option).start_date;
+    expect(from("30D")).toBe(new Date(2026, 10, 1).toISOString());
+    // Picked by hand, the hour is meant.
+    expect(from("Custom")).toBe(new Date(2026, 10, 1, 14).toISOString());
+  });
+
+  it("knows a range the server would refuse", () => {
+    const years = (n) =>
+      toApiWindow([`${2026 - n}-11-01 00:00:00`, "2026-11-01 00:00:00"]);
+    expect(isTooLong(years(1))).toBe(false);
+    expect(isTooLong(years(2))).toBe(true);
+  });
+});
+
+describe("the line through the days", () => {
+  const day = (n, value) => ({ n, value });
+  const month = (n) =>
+    Array.from({ length: 30 }, (_, index) => day(n, index % 2 ? 1 : 0));
+
+  it("goes through the days around each where a day holds few answers", () => {
+    const { values, over } = calmLine(month(4), "day");
+    expect(over).toBe(7);
+    // Up and down each day, and the line stays where they are on average.
+    const inner = values.slice(3, -3);
+    expect(Math.max(...inner)).toBeLessThan(0.6);
+    expect(Math.min(...inner)).toBeGreaterThan(0.4);
+  });
+
+  it("weighs a day by its answers, and draws nothing outside them", () => {
+    const points = [
+      ...Array.from({ length: 5 }, () => day(0, null)),
+      day(9, 1),
+      day(1, 0),
+      ...Array.from({ length: 13 }, () => day(0, null)),
+    ];
+    const { values } = calmLine(points, "day");
+    expect(values[5]).toBe(0.9);
+    expect(values[4]).toBeNull();
+    expect(values[7]).toBeNull();
+  });
+
+  it("is the days themselves where they are steady, few, or weeks", () => {
+    const same = (points, step) => calmLine(points, step).over === 1;
+    expect(same(month(40), "day")).toBe(true);
+    expect(same(month(4).slice(0, 7), "day")).toBe(true);
+    expect(same(month(4), "week")).toBe(true);
+    expect(same(month(4), "day")).toBe(false);
+  });
+});
+
+describe("the small drawing of a row", () => {
+  it("names every bar with its share", () => {
+    expect(
+      spreadNames(
+        overviewRow("c", {
+          n: 40,
+          spread: [
+            { value: "Correct", lower: null, upper: null, count: 30 },
+            { value: "Wrong", lower: null, upper: null, count: 0 },
+            { value: null, lower: null, upper: null, count: 10 },
+          ],
+        }),
+      ),
+    ).toEqual([
+      { name: "Correct", share: "75%" },
+      { name: "Wrong", share: "0%" },
+      { name: "All others", share: "25%" },
+    ]);
+    const bar = (lower, upper, count) => ({ value: null, lower, upper, count });
+    expect(
+      spreadNames(overviewRow("s", { n: 2, spread: [bar(1, 1, 2)] })),
+    ).toEqual([{ name: "1 star", share: "100%" }]);
+    expect(
+      spreadNames(
+        overviewRow("a", {
+          n: 2,
+          scale: { min: 0, max: 10 },
+          spread: [bar(0, 5, 1)],
+        }),
+      )[0].name,
+    ).toBe("0–5");
   });
 });

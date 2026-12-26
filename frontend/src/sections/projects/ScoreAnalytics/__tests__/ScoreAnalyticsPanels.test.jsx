@@ -1,6 +1,12 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { renderWithRouter } from "src/utils/test-utils";
 import CompareScores from "../CompareScores";
 import OneScore from "../OneScore";
@@ -15,7 +21,45 @@ import {
   thumbsReport,
 } from "./fixtures";
 
+const { trace, session, get, createScore } = vi.hoisted(() => ({
+  trace: vi.fn(),
+  session: vi.fn(),
+  get: vi.fn(),
+  createScore: vi.fn(),
+}));
+
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ user: { id: "me" } }),
+}));
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: true }),
+}));
+vi.mock("src/api/scores/scores", () => ({
+  useCreateScore: () => ({ mutate: createScore, isPending: false }),
+}));
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  default: { get },
+}));
+// The two drawers are products of their own; what they are handed is ours.
+vi.mock("src/components/traceDetail/TraceDetailDrawerV2", () => ({
+  default: (props) => {
+    trace(props);
+    return <div role="dialog">{props.notice({ annotate: vi.fn() })}</div>;
+  },
+}));
+vi.mock("src/sections/projects/TracesDrawer/TracesDrawer", () => ({
+  default: (props) => {
+    session(props);
+    return <div role="dialog">{props.notice}</div>;
+  },
+}));
+
+beforeEach(() => {
+  [trace, session, createScore].forEach((mock) => mock.mockClear());
+  get.mockReset();
+});
 
 const NOW = Date.parse("2026-11-20T12:00:00Z");
 const one = (report, props) =>
@@ -40,7 +84,10 @@ describe("all scores", () => {
   const show = (data) =>
     renderWithRouter(
       <>
-        <OverviewLead overview={data} />
+        <OverviewLead
+          overview={data}
+          scoreHref={(id) => `/scores?score=${id}`}
+        />
         <ScoresOverview
           overview={data}
           scoreHref={(id) => `/scores?score=${id}`}
@@ -70,7 +117,7 @@ describe("all scores", () => {
         overviewRow("w", { kind: "text", latest: "Too long", n: 2 }),
       ]),
     );
-    expect(screen.getByText("1,210 scores")).toBeInTheDocument();
+    expect(screen.getByText("2 scores, 1,210 answers")).toBeInTheDocument();
     expect(
       screen.getByText(/9 traces, 2 spans and 1 session, given by 2 people/),
     ).toBeInTheDocument();
@@ -79,13 +126,56 @@ describe("all scores", () => {
     ).getAllByRole("link");
     // Each link says its whole row.
     expect(thumbs).toHaveAccessibleName(
-      "Helpful: 76% thumbs up. 1,208 scores. 8 points up. given by 5 people, end users. last 15 d ago",
+      "Helpful: 76% thumbs up. 1,208 answers. 8 points up from 68%. given by 5 people, end users. last 15 d ago",
     );
     expect(thumbs).toHaveAttribute("href", "/scores?score=t");
     expect(thumbs).toHaveTextContent("76% thumbs up");
     expect(thumbs).toHaveTextContent("8 points up");
     expect(thumbs).toHaveTextContent("5 people, end users");
     expect(text).toHaveTextContent("“Too long”");
+  });
+
+  it("leads to the scores whose reviewers differ, the most first", () => {
+    show(
+      overview([
+        overviewRow("t", { differ: 23 }),
+        overviewRow("s", { differ: 38 }),
+        overviewRow("c"),
+      ]),
+    );
+    const line = screen.getByTestId("scores-differ");
+    expect(
+      within(line)
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([
+      ["Quality 38", "/scores?score=s"],
+      ["Helpful 23", "/scores?score=t"],
+    ]);
+  });
+
+  it("says nothing of reviewers where none differ", () => {
+    show(overview([overviewRow("t")]));
+    expect(screen.queryByTestId("scores-differ")).toBeNull();
+  });
+
+  it("names every bar of a row's drawing on hover", async () => {
+    show(
+      overview([
+        overviewRow("c", {
+          n: 40,
+          headline: { value: 0.75, category: "Correct" },
+          spread: [
+            { value: "Correct", lower: null, upper: null, count: 30 },
+            { value: "Wrong", lower: null, upper: null, count: 10 },
+          ],
+        }),
+      ]),
+    );
+    fireEvent.mouseOver(screen.getByTestId("score-spread"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Correct75%Wrong25%",
+    );
   });
 
   it("names the scores nobody gave in the range", () => {
@@ -110,7 +200,7 @@ describe("all scores", () => {
     );
     expect(screen.getByText(/Nobody gave these since then/)).toBeVisible();
     expect(screen.getByRole("note")).toHaveTextContent(
-      /more scores than one page counts/,
+      /more answers than one page counts/,
     );
     expect(screen.getByText("not compared")).toBeInTheDocument();
     expect(screen.getByText(/more scores than are listed/)).toHaveTextContent(
@@ -123,10 +213,12 @@ describe("one score", () => {
   it("answers first, in a sentence that opens the thumbs down", () => {
     one(thumbsReport());
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-      "75% thumbs up, from 4 answers",
+      "Helpful: 75% thumbs up",
     );
-    const sentence = screen.getByText(/the difference could be chance/);
-    expect(sentence).toHaveTextContent("1 answer was thumbs down, on 1 trace.");
+    const sentence = screen.getByText(/no clear change/);
+    expect(sentence).toHaveTextContent(
+      "From 4 answers on 4 traces. In the 30 days before it was 70% of 10 answers: no clear change. Thumbs down was given once, on 1 trace.",
+    );
     const link = within(sentence).getByRole("link", { name: "1 trace" });
     expect(filterOf(link)).toMatchObject({
       source_type: "trace",
@@ -192,11 +284,14 @@ describe("one score", () => {
   it("opens a day with the hours it covers, and none that has no answer", () => {
     one(thumbsReport());
     expect(screen.getAllByTestId("score-day").length).toBeGreaterThan(15);
+    // Days of three answers and one say little: the line goes through seven
+    // together, and no day is said to stand out.
     expect(
       screen.getByText(
-        "Dashed: 70% in the 30 days before. Hollow: fewer than 5 answers. Grey bars: how many answers.",
+        "Line: 7 days together. Dots: single days, none further off than chance explains. Dashed: 70% in the 30 days before. Grey bars: how many answers.",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByTestId("score-day-unusual")).toBeNull();
     const days = screen
       .getAllByTestId("score-day")
       .filter((day) => day.tagName === "A");
@@ -224,46 +319,228 @@ describe("one score", () => {
     expect(filterOf(users)).not.toHaveProperty("annotator_id");
   });
 
-  it("lists where two people differ, side by side, five and then all", async () => {
-    const difference = (index) => ({
-      item: {
-        source_type: "trace",
-        trace_id: `trace-${index}`,
-        span_id: null,
-        session_id: null,
-        title: index ? `Question ${index}` : null,
-      },
-      at: "2026-11-05T10:00:00Z",
-      gap: null,
-      answers: [
-        { annotator_id: "1", name: "Asha Rao", value: null, values: ["up"] },
-        { annotator_id: "2", name: "Ben Ortiz", value: null, values: ["down"] },
-      ],
+  const said = (score_source, annotator_id, name, vote) => ({
+    score_source,
+    annotator_id,
+    name,
+    value: null,
+    values: [vote],
+  });
+  const asha = said("human", "1", "Asha Rao", "up");
+  const ben = said("human", "2", "Ben Ortiz", "down");
+  const difference = (index, answers = [asha, ben], item = {}) => ({
+    item: {
+      source_type: "trace",
+      trace_id: `trace-${index}`,
+      span_id: null,
+      session_id: null,
+      title: index ? `Question ${index}` : null,
+      ...item,
+    },
+    at: "2026-11-05T10:00:00Z",
+    gap: null,
+    answers,
+  });
+  const reviewers = (rest) => ({
+    n: 40,
+    items: items(40),
+    min_overlap: 5,
+    agreed: 33,
+    expected: 20.4,
+    alpha: 0.65,
+    typical_gap: null,
+    random_gap: null,
+    differ: 7,
+    differences: [...Array(7).keys()].map((index) => difference(index)),
+    ...rest,
+  });
+
+  it("goes through a list beside the page, and keeps the list as it was", async () => {
+    one(thumbsReport({ details: { reviewers: reviewers() } }));
+    fireEvent.click(screen.getAllByTestId("score-difference")[1]);
+    const strip = await screen.findByTestId("score-said");
+    expect(strip).toHaveTextContent("HelpfulAsha Thumbs upBen Thumbs down");
+    expect(strip).toHaveTextContent("2 of 7");
+    expect(trace.mock.lastCall[0]).toMatchObject({
+      open: true,
+      traceId: "trace-1",
+      projectId: "p1",
+      hasPrev: true,
+      hasNext: true,
+    });
+    act(() => trace.mock.lastCall[0].onNext());
+    expect(trace.mock.lastCall[0].traceId).toBe("trace-2");
+    expect(screen.getByTestId("score-said")).toHaveTextContent("3 of 7");
+    act(() => trace.mock.lastCall[0].onClose());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getAllByTestId("score-difference")).toHaveLength(5);
+  });
+
+  it("takes the reader's own answer in one press", async () => {
+    const onSaved = vi.fn();
+    one(thumbsReport({ details: { reviewers: reviewers() } }), { onSaved });
+    fireEvent.click(screen.getByRole("button", { name: "Go through the 7" }));
+    await screen.findByTestId("score-said");
+    const answers = within(
+      screen.getByRole("group", { name: "Your answer to Helpful" }),
+    );
+    fireEvent.click(answers.getByRole("button", { name: "Thumbs down" }));
+    const [asked, { onSuccess }] = createScore.mock.lastCall;
+    expect(asked).toEqual({
+      sourceType: "trace",
+      sourceId: "trace-0",
+      labelId: "t",
+      value: { value: "down" },
+    });
+    act(() => onSuccess());
+    expect(onSaved).toHaveBeenCalled();
+    expect(
+      answers.getByRole("button", { name: "Thumbs down" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      answers.getByRole("button", { name: "Thumbs up" }),
+    ).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("leaves a link that is to open elsewhere to the browser", () => {
+    one(thumbsReport({ details: { reviewers: reviewers() } }));
+    fireEvent.click(screen.getAllByTestId("score-difference")[1], {
+      metaKey: true,
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens a session as a session, with J and K through the list", async () => {
+    const session_id = (index) => ({
+      source_type: "trace_session",
+      trace_id: null,
+      session_id: `session-${index}`,
     });
     one(
       thumbsReport({
         details: {
-          reviewers: {
-            n: 40,
-            items: items(40),
-            min_overlap: 5,
-            agreed: 33,
-            expected: 20.4,
-            alpha: 0.65,
-            typical_gap: null,
-            random_gap: null,
-            differ: 7,
-            differences: [...Array(7).keys()].map(difference),
-          },
+          reviewers: reviewers({
+            items: items(0, 0, 40),
+            differ: 2,
+            differences: [0, 1].map((index) =>
+              difference(index, [asha, ben], session_id(index)),
+            ),
+          }),
         },
       }),
     );
-    expect(screen.getByText(/gave the same answer on 33/)).toHaveTextContent(
-      "They mostly agree. Two or more people scored the same 40 traces and gave the same answer on 33. By chance it would be about 20.",
+    fireEvent.click(screen.getAllByTestId("score-difference")[0]);
+    await screen.findByTestId("score-said");
+    expect(session.mock.lastCall[0]).toMatchObject({
+      open: true,
+      rowData: { session_id: "session-0" },
+      steps: { onPrev: undefined },
+    });
+    fireEvent.keyDown(document.body, { key: "j" });
+    expect(session.mock.lastCall[0].rowData.session_id).toBe("session-1");
+    fireEvent.keyDown(document.body, { key: "k" });
+    expect(session.mock.lastCall[0].rowData.session_id).toBe("session-0");
+  });
+
+  it("sets the reviewers against the end users, with a list of its own", () => {
+    const user = said("end_user", null, null, "up");
+    const report = thumbsReport({
+      details: {
+        reviewers: reviewers(),
+        end_users: {
+          n: 70,
+          items: items(70),
+          same: 69,
+          differ: 1,
+          reviewers_mean: null,
+          end_users_mean: null,
+          opposed: [{ reviewers: ["down"], end_user: ["up"], n: 1 }],
+          differences: [difference(9, [ben, user])],
+        },
+      },
+    });
+    const { unmount } = one(report);
+    const group = within(
+      screen.getByRole("group", { name: "Reviewers and end users" }),
+    );
+    expect(group.getByText(/the same answer on 69 of 70 traces/)).toBeVisible();
+    expect(group.getByTestId("score-difference")).toHaveTextContent(
+      "Question 95 NovBen Thumbs downEnd user Thumbs up",
+    );
+    unmount();
+    // One giver alone has nobody to differ with.
+    for (const props of [
+      { source: "end_user" },
+      { source: "api" },
+      { source: "human", person: { id: "1", name: "Asha Rao" } },
+    ]) {
+      const { unmount: close } = one(report, props);
+      expect(screen.queryByText("Do they agree?")).toBeNull();
+      close();
+    }
+    report.details.people = report.details.people.slice(1);
+    one(report);
+    expect(screen.queryByText("Do they agree?")).toBeNull();
+  });
+
+  it("marks a day that chance does not explain", () => {
+    const report = thumbsReport();
+    report.trend[1] = { ...report.trend[1], unusual: true };
+    one(report);
+    expect(screen.getAllByTestId("score-day-unusual")).toHaveLength(1);
+    expect(
+      screen.getByText(/large where chance does not explain the day/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Further off than chance explains/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("is one stop of the Tab key, with the arrows between the days", () => {
+    one(thumbsReport());
+    const days = screen
+      .getAllByTestId("score-day")
+      .filter((day) => day.tagName === "A");
+    const stops = () => days.map((day) => day.getAttribute("tabindex"));
+    expect(stops()).toEqual(["0", "-1"]);
+    act(() => days[0].focus());
+    fireEvent.keyDown(days[0], { key: "ArrowRight" });
+    expect(days[1]).toHaveFocus();
+    expect(stops()).toEqual(["-1", "0"]);
+    fireEvent.keyDown(days[1], { key: "Home" });
+    expect(days[0]).toHaveFocus();
+  });
+
+  it("says why the shares of a score with several answers add up to more", () => {
+    one(
+      thumbsReport({
+        distribution: {
+          label: label("c"),
+          categories: [
+            { value: "Slow", count: 3 },
+            { value: "Rude", count: 3 },
+          ],
+        },
+        details: { headline: { value: 0.75, category: "Slow" } },
+      }),
+    );
+    expect(
+      screen.getByText(/add up to more than 100%/),
+    ).toBeInTheDocument();
+  });
+
+  it("lists where two people differ, side by side, five and then all", async () => {
+    one(thumbsReport({ details: { reviewers: reviewers() } }));
+    expect(screen.getByText(/They agree on 33/)).toHaveTextContent(
+      "They agree on 33 of 40 traces; by chance it would be about 20.",
     );
     // The measure's name is in the hint alone.
     expect(screen.queryByText(/Krippendorff|kappa/i)).toBeNull();
-    fireEvent.mouseOver(screen.getByText("They mostly agree."));
+    fireEvent.mouseOver(
+      screen.getByText(
+        "Far better than chance, with some differences to settle.",
+      ),
+    );
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       /^Krippendorff's alpha 0\.65/,
     );
@@ -307,7 +584,10 @@ describe("one score", () => {
       },
     };
     const { unmount } = one(thumbsReport({ details: { written: [written] } }));
-    expect(screen.getByText("Latest comments")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Comments" })).toBeVisible();
+    // All of them are here: nothing more to show, nothing to search.
+    expect(screen.queryByRole("textbox", { name: /Search/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Show more/ })).toBeNull();
     const row = screen.getByTestId("score-written");
     expect(row).toHaveAttribute("href", "/dashboard/observe/p1/trace/trace-9");
     expect(row).toHaveTextContent("Where is my refund?");
@@ -325,11 +605,118 @@ describe("one score", () => {
       }),
     );
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-      "1 written answer",
+      "Why: 1 written answer",
     );
-    expect(screen.getByText("Latest answers")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Answers" })).toBeVisible();
     expect(screen.queryByTestId("score-bar")).toBeNull();
     expect(screen.queryByText("Do they agree?")).toBeNull();
+  });
+
+  const comment = (index) => ({
+    text: `Comment ${index}`,
+    value: null,
+    values: ["down"],
+    score_source: "human",
+    name: "Asha Rao",
+    at: new Date(Date.UTC(2026, 10, 5, 10, 60 - index)).toISOString(),
+    item: {
+      source_type: "trace",
+      trace_id: `trace-${index}`,
+      span_id: null,
+      session_id: null,
+      title: `Question ${index}`,
+    },
+  });
+  const comments = (from, to) =>
+    Array.from({ length: to - from }, (_, index) => comment(from + index));
+  const answersWith = (total, written) =>
+    get.mockResolvedValueOnce({ data: { result: { total, written } } });
+
+  it("pages through all comments, and says how many there are", async () => {
+    one(
+      thumbsReport({
+        details: { written: comments(0, 20), written_total: 43 },
+      }),
+      { source: "human", person: { id: "asha", name: "Asha Rao" } },
+    );
+    expect(screen.getByText("The latest 5 of 43")).toBeInTheDocument();
+    expect(screen.getAllByTestId("score-written")).toHaveLength(5);
+    expect(get).not.toHaveBeenCalled();
+    answersWith(43, comments(0, 20));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show more of the 43" }),
+    );
+    // One given while reading moved the rest down: it is not shown twice.
+    answersWith(43, comments(19, 39));
+    fireEvent.click(await screen.findByRole("button", { name: "Show 20 more" }));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("score-written")).toHaveLength(39),
+    );
+    expect(get.mock.calls.map(([, { params }]) => params)).toMatchObject([
+      { project_id: "p1", label_id: "t", offset: 0, annotator_id: "asha" },
+      { offset: 20 },
+    ]);
+  });
+
+  it("finds the comments that contain a word", async () => {
+    one(
+      thumbsReport({
+        details: { written: comments(0, 20), written_total: 43 },
+      }),
+    );
+    answersWith(1, [comment(31)]);
+    fireEvent.change(screen.getByRole("textbox", { name: "Search comments" }), {
+      target: { value: " comment 31 " },
+    });
+    expect(await screen.findByText("1 comment of 43")).toBeInTheDocument();
+    expect(get.mock.lastCall[1].params.search).toBe("comment 31");
+    expect(screen.getByTestId("score-written")).toHaveTextContent("Comment 31");
+    // It opens with what was written above it.
+    fireEvent.click(screen.getByTestId("score-written"));
+    expect(await screen.findByTestId("score-said")).toHaveTextContent(
+      "“Comment 31” Asha Rao, thumbs down",
+    );
+  });
+
+  it("says when no comment contains it", async () => {
+    one(
+      thumbsReport({
+        details: { written: comments(0, 20), written_total: 43 },
+      }),
+    );
+    answersWith(0, []);
+    fireEvent.change(screen.getByRole("textbox", { name: "Search comments" }), {
+      target: { value: "refund" },
+    });
+    expect(
+      await screen.findByText("No comment contains “refund”."),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("score-written")).toBeNull();
+  });
+
+  it("leads a text score with what was written most", () => {
+    one(
+      thumbsReport({
+        distribution: { label: label("w"), kind: "text", n: 9 },
+        details: {
+          headline: { value: null, category: null },
+          reviewers: null,
+          said_most: [
+            { text: "Too long", n: 4, items: items(4) },
+            { text: "Wrong order", n: 2, items: items(1, 0, 1) },
+          ],
+          written: comments(0, 9).map((entry) => ({ ...entry, values: [] })),
+        },
+      }),
+    );
+    expect(
+      screen.getByText(/Written most often, 4 times: “Too long”/),
+    ).toBeInTheDocument();
+    const [most] = screen.getAllByTestId("score-bar");
+    expect(most).toHaveAccessibleName("Too long: 4 answers. Opens 4 traces");
+    expect(filterOf(most).answer).toEqual([
+      { filter_type: "text", filter_op: "equals", filter_value: "Too long" },
+    ]);
   });
 
   it("offers only the scores this one can be set against", () => {
@@ -344,23 +731,23 @@ describe("one score", () => {
       unmount();
       return names;
     };
-    // Stars are numbers; thumbs compare with thumbs only.
-    expect(offered(starReport([1, 0, 0, 0, 2]))).toEqual([
-      "No comparison",
-      "helpfulness",
-      "accuracy",
-    ]);
-    expect(offered(thumbsReport())).toBeNull();
-    expect(offered(thumbsReport(), { compareId: "c" })).toEqual([
+    const stars = (compare_with) =>
+      starReport([1, 0, 0, 0, 2], { details: { compare_with } });
+    // How many traces have both; without a number where they are not counted.
+    expect(
+      offered(
+        stars([
+          { ...label("a"), n: 58 },
+          { ...label("b"), n: null },
+        ]),
+      ),
+    ).toEqual(["No comparison", "helpfulness58 in common", "accuracy"]);
+    // Nothing shares enough: the part is left out, unless the address asks.
+    expect(offered(stars([]))).toBeNull();
+    expect(offered(stars([]), { compareId: "c" })).toEqual([
       "No comparison",
       "Verdict",
     ]);
-    // Scores of sessions are not paired.
-    expect(
-      offered(
-        starReport([1, 0, 0, 0, 2], { details: { items: items(0, 0, 3) } }),
-      ),
-    ).toBeNull();
   });
 
   it("says when rarer values are left out", () => {
@@ -389,8 +776,8 @@ describe("two scores", () => {
       <CompareScores
         projectId="p1"
         label={label(name)}
-        agreement={agreement}
-        at="2026-12-01T00:00:00Z"
+        scale={{ min: 0, max: 10 }}
+        agreement={agreement && { scale: { min: 0, max: 1 }, ...agreement }}
       />,
     );
 
@@ -404,19 +791,30 @@ describe("two scores", () => {
       pearson: 0.8,
       spearman: 0.75,
       points: [
-        { x: 1, y: 2, trace_id: "t1", span_id: null },
-        { x: 2, y: 1, trace_id: "t2", span_id: null },
+        { x: 1, y: 0.2, trace_id: "t1", span_id: null },
+        { x: 2, y: 0.1, trace_id: "t2", span_id: null },
+        { x: 2, y: 0.1, trace_id: "t3", span_id: null },
       ],
       points_truncated: true,
     });
+    // On the scales of the two scores, not only as far as the answers go.
+    expect(screen.getByText("accuracy, 0 to 1")).toBeInTheDocument();
+    expect(screen.getByText("helpfulness, 0 to 10")).toBeInTheDocument();
+    // Two traces in the same place are one dot that says so.
+    expect(screen.getAllByTestId("score-dot")).toHaveLength(2);
+    expect(
+      screen.getByRole("link", {
+        name: "helpfulness 2, accuracy 0.1: 2 of them. Open",
+      }),
+    ).toHaveAttribute("href", "/dashboard/observe/p1/trace/t2");
     expect(
       screen.getByText(/accuracy is nearly always high too/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Pearson|Spearman/)).toBeNull();
     expect(
-      screen.getByRole("link", { name: /helpfulness 1, accuracy 2/ }),
+      screen.getByRole("link", { name: "helpfulness 1, accuracy 0.2. Open" }),
     ).toHaveAttribute("href", "/dashboard/observe/p1/trace/t1");
-    expect(screen.getByText(/The chart shows 2 of 600/)).toBeInTheDocument();
+    expect(screen.getByText(/The chart shows 3 of 600/)).toBeInTheDocument();
   });
 
   it("shows one table for two sets of answers, and lists a cell", () => {

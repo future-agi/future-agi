@@ -172,9 +172,32 @@ describe("the list behind a number", () => {
     ).toBe(NOW + 1000);
   });
 
+  it("looks from the day the first of them began, where the server says so", () => {
+    const { dates } = read(
+      itemsHref(
+        "p1",
+        label("t"),
+        traces,
+        { ...RANGE, itemsFrom: new Date(2026, 9, 28, 15, 20).toISOString() },
+        NOW,
+      ),
+    );
+    expect(dates("primaryTraceDateFilter")[0]).toBe("2026-10-28 00:00:00");
+  });
+
+  it("lists the traces behind a written answer by its text", () => {
+    expect(barAnswer("text", { value: "Too long" })).toEqual([
+      { filter_type: "text", filter_op: "equals", filter_value: "Too long" },
+    ]);
+  });
+
   it("offers a list for each kind there is, counted as the server did", () => {
     const links = openLinks("p1", label("t"), items(271, 0, 1), RANGE, NOW);
     expect(links.map((link) => link.text)).toEqual(["271 traces", "1 session"]);
+    // The list says how many the page counted.
+    expect(
+      links.map((link) => read(link.href).filter.display_name),
+    ).toEqual(["271 traces with Helpful", "1 session with Helpful"]);
     expect(openLinks("p1", label("t"), items(), RANGE, NOW)).toEqual([]);
     expect(openLinks("p1", label("t"), undefined, RANGE, NOW)).toEqual([]);
   });
@@ -195,14 +218,15 @@ describe("one scored thing", () => {
   });
 
   it("opens the traces of a session", () => {
-    const { path, filter } = read(
+    const { path, filter, dates } = read(
       itemHref(
         "p1",
         { source_type: "trace_session", session_id: "s1" },
-        RANGE.to,
+        new Date(2026, 9, 28, 15, 20).toISOString(),
         NOW,
       ),
     );
+    expect(dates("primaryTraceDateFilter")[0]).toBe("2026-10-28 00:00:00");
     expect(path).toBe("/dashboard/observe/p1/llm-tracing");
     expect(filter.column_id).toBe("session_id");
     expect(filter.filter_config.filter_value).toBe("s1");

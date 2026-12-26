@@ -1,6 +1,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
@@ -18,10 +19,16 @@ vi.mock("src/api/project/score-analytics", () => {
     return hook[which];
   };
   return {
+    scoreAnalyticsKeys: { all: ["score-analytics"] },
+    fetchNewestTraceId: vi.fn(),
+    useScoreWritten: () => ({}),
     useScoreAnalytics: answer("report"),
     useScoreOverview: answer("list"),
   };
 });
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: true }),
+}));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("../../LLMTracing/DateRangePill", () => ({
   default: ({ setDateFilter }) => (
@@ -49,21 +56,23 @@ function LocationProbe() {
 const renderView = (route = "/dashboard/observe/p1/score-analytics") => {
   window.history.replaceState({}, "", route);
   return render(
-    <ThemeProvider theme={theme}>
-      <BrowserRouter>
-        <Routes>
-          <Route
-            path="/dashboard/observe/:observeId/score-analytics"
-            element={
-              <>
-                <ScoreAnalyticsView />
-                <LocationProbe />
-              </>
-            }
-          />
-        </Routes>
-      </BrowserRouter>
-    </ThemeProvider>,
+    <QueryClientProvider client={new QueryClient()}>
+      <ThemeProvider theme={theme}>
+        <BrowserRouter>
+          <Routes>
+            <Route
+              path="/dashboard/observe/:observeId/score-analytics"
+              element={
+                <>
+                  <ScoreAnalyticsView />
+                  <LocationProbe />
+                </>
+              }
+            />
+          </Routes>
+        </BrowserRouter>
+      </ThemeProvider>
+    </QueryClientProvider>,
   );
 };
 
@@ -75,7 +84,11 @@ beforeEach(() => {
   hook.list = {
     isLoading: false,
     isError: false,
-    data: overview([overviewRow("t")]),
+    data: overview([overviewRow("t")], {
+      given_by: [
+        { score_source: "api", annotator_id: null, name: null, n: 10 },
+      ],
+    }),
   };
 });
 
@@ -114,7 +127,7 @@ describe("ScoreAnalyticsView URL persistence", () => {
       `/dashboard/observe/p1/score-analytics?score=t&scoreDateFilter=${stalePreset}`,
     );
 
-    const freshWindow = toApiWindow(observePresetDateFilter("7D"));
+    const freshWindow = toApiWindow(observePresetDateFilter("7D"), "7D");
     expect(lastParams().start_date).toBe(freshWindow.start_date);
     expect(lastParams().end_date).toBe(freshWindow.end_date);
   });
@@ -124,7 +137,7 @@ describe("ScoreAnalyticsView URL persistence", () => {
 
     fireEvent.mouseDown(screen.getByRole("combobox", { name: /^Given by/ }));
     fireEvent.click(
-      within(screen.getByRole("listbox")).getByRole("option", { name: "API" }),
+      within(screen.getByRole("listbox")).getByRole("option", { name: /^API/ }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Pick range" }));
 
