@@ -62,7 +62,11 @@ interface LinkAgentPayload {
 
 const PICKER_PAGE_SIZE = 100;
 
-function LinkAgentPickerDialog({
+/**
+ * Pick which agent sends the project's traces, or connect one. Whoever opens
+ * it closes it; once linked, the project's detail and environments read again.
+ */
+export function LinkAgentPickerDialog({
   projectId,
   projectName,
   onClose,

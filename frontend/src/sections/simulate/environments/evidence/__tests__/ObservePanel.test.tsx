@@ -276,6 +276,53 @@ describe("ObservePanel", () => {
     );
   });
 
+  // Among all of the project's sessions nobody would find the ones a topic
+  // handed over, so they are listed alone, over the days they are from.
+  it("lists a topic's sessions alone first, ticked, and all of them when asked", async () => {
+    const ids = ["s1aaaaaa-0000", "s2bbbbbb-0000"];
+    const { post } = show(
+      {},
+      {
+        kind: "session",
+        projectId: PROJECT,
+        ids,
+        fromObserve: true,
+        topic: { topic_id: "t1", name: "Refund status" },
+        window: {
+          start: "2026-12-07T00:00:00.000Z",
+          end: "2026-12-14T00:00:00.000Z",
+        },
+      },
+    );
+    await screen.findByText("Where is my refund?");
+    const only = {
+      column_id: "session_id",
+      filter_config: {
+        filter_type: "text",
+        filter_op: "in",
+        filter_value: ids,
+      },
+    };
+    const [first] = listFilters(post);
+    expect(first).toEqual(expect.arrayContaining([only]));
+    expect(JSON.stringify(first)).toContain("2026-12-07");
+    expect(pickBox(ids[0])).toBeChecked();
+    expect(pickBox(ids[1])).toBeChecked();
+    expect(screen.getByTestId("observe-count")).toHaveTextContent(
+      "from the topic “Refund status”",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all sessions" }));
+    await waitFor(() =>
+      expect(listFilters(post).at(-1)).not.toEqual(
+        expect.arrayContaining([only]),
+      ),
+    );
+    expect(
+      screen.getByRole("button", { name: "Show the 2 handed over" }),
+    ).toBeInTheDocument();
+  });
+
   it("refuses a select-all larger than one import", async () => {
     show({
       [`POST ${SESSIONS}`]: sessionPage(ROWS, { total: 2500 }),

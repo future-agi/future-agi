@@ -107,6 +107,7 @@ import {
 } from "./designReview/designReview.utils";
 import AgentMoveBanner from "./AgentMoveBanner";
 import ContinueFixingBanner from "./ContinueFixingBanner";
+import ReturnToTopicBanner from "./ReturnToTopicBanner";
 import VersionBar from "./VersionBar";
 import WorkspaceDraftBar from "./drafts/WorkspaceDraftBar";
 import TemplateLockBanner from "./TemplateLockBanner";
@@ -2069,6 +2070,7 @@ export default function EnvironmentWorkspace() {
             }
           />
           <ContinueFixingBanner ready={envLive} />
+          <ReturnToTopicBanner environmentId={env.id} ready={envLive} />
         </>
       )}
 

@@ -181,6 +181,27 @@ describe("DraftSettings", () => {
     });
   });
 
+  it("keeps the topic the picks are from, and names the suite after it", async () => {
+    post.mockResolvedValue({ data: { id: IMPORT } });
+    observe(2, {
+      topic: {
+        topic_id: "t1",
+        name: "Refund status",
+        filters: "Status is ERROR",
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create 2 drafts" }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post.mock.calls[0]).toEqual([
+      BASE,
+      expect.objectContaining({
+        ids: ["s1", "s2"],
+        topic: { topic_id: "t1", filters: "Status is ERROR" },
+        suite: "Refund status",
+      }),
+    ]);
+  });
+
   it("sends a select-all as the filter selection, not ids", async () => {
     post.mockResolvedValue({ data: { id: IMPORT } });
     const selection = {

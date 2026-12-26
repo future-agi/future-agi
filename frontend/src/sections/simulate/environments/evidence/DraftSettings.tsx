@@ -98,7 +98,11 @@ export default function DraftSettings(props: DraftSettingsProps) {
   const [editingStarting, setEditingStarting] = useState(false);
   const [variationsPerCase, setVariationsPerCase] = useState<number>(3);
   const [reproduce, setReproduce] = useState<boolean>(supportsReproduce);
-  const [suite, setSuite] = useState("");
+  // The tests of an Insights topic are found by its name in the environment.
+  const topic = "topic" in picks ? picks.topic : undefined;
+  const [suite, setSuite] = useState(() =>
+    (topic?.name ?? "").slice(0, SUITE_CHARS),
+  );
   const [tags, setTags] = useState("");
   // Dataset rows: the person says they come from production, per import.
   const [production, setProduction] = useState(false);
@@ -179,6 +183,14 @@ export default function DraftSettings(props: DraftSettingsProps) {
         projectId: props.picks.projectId,
         ids: props.picks.selection ? undefined : props.picks.ids,
         selection: props.picks.selection,
+        ...(topic
+          ? {
+              topic: {
+                topic_id: topic.topic_id,
+                filters: topic.filters ?? "",
+              },
+            }
+          : {}),
       };
     let created: { id: string };
     try {

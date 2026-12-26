@@ -9,7 +9,6 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { paths } from "src/routes/paths";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import {
   useLinkedEnvironments,
@@ -17,7 +16,7 @@ import {
   type ObserveKind,
   type ObserveSelection,
 } from "src/api/simulate-environments/evidenceReview";
-import { ADD_PARAM } from "./sourcePanel";
+import { handoffTarget } from "./sourcePanel";
 import LinkProjectModal, { type LinkedAgentRef } from "./LinkProjectModal";
 import { HANDOFF_COPY } from "./reviewCopy";
 
@@ -36,12 +35,6 @@ export interface ObserveHandoffProps {
   linkedAgent?: LinkedAgentRef | null;
   onClose: () => void;
 }
-
-// Where the picks land: the environment's Add scenarios drawer, on "From
-// production", with the picks in router state. A filter does not fit in a
-// URL, so a reload keeps the tile and loses the picks.
-const handoffTarget = (envId: string, kind: ObserveKind) =>
-  `${paths.dashboard.simulate.environments.workspaceTab(envId, "scenarios")}&${ADD_PARAM}=production&kind=${kind}`;
 
 // B7: secondary line showing which agent and pinned version/branch@sha each
 // environment tests, so a project linked to several environments is unambiguous.

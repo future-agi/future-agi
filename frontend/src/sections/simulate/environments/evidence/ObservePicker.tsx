@@ -29,6 +29,7 @@ import { useDebounce } from "src/hooks/use-debounce";
 import { fDateTime } from "src/utils/format-time";
 import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
 import {
+  CUSTOM,
   defaultScope,
   makeScope,
   presetWindow,
@@ -39,6 +40,7 @@ import {
 import {
   MAX_IMPORT_SOURCES,
   fetchObservePage,
+  idsFilter,
   observeSelection,
   searchFilter,
   useEvidencePeek,
@@ -212,14 +214,26 @@ export default function ObservePicker({
   const [kind, setKind] = useState<ObserveKind>(startKind);
   const autoSwitchedToTrace = useRef(false);
   // A select-all from Observe brings its filter: the list shows what it picks.
+  // Picks from a topic bring the days they are from.
+  const topic = preselected?.topic;
   const [scope, setScope] = useState(() =>
     preselected?.selection
       ? makeScope({
           unit: unitOf(startKind),
           filters: preselected.selection.filter as never[],
         })
-      : defaultScope(unitOf(startKind)),
+      : preselected?.window
+        ? makeScope({
+            unit: unitOf(startKind),
+            dateOption: CUSTOM,
+            window: [preselected.window.start, preselected.window.end],
+          })
+        : defaultScope(unitOf(startKind)),
   );
+  // The picks a topic handed over are shown alone first: among all of the
+  // project's sessions nobody would find them.
+  const handedIds = topic ? preselected?.ids : undefined;
+  const [onlyPicks, setOnlyPicks] = useState(Boolean(handedIds?.length));
   const [search, setSearch] = useState("");
   const term = useDebounce(search.trim(), 300) as string;
   const [selection, setSelection] = useState<Selection>(() => {
@@ -239,8 +253,12 @@ export default function ObservePicker({
   const [open, setOpen] = useState<string | null>(null);
 
   const filters = useMemo(
-    () => [...scopeApiFilters(scope), ...searchFilter(kind, term)],
-    [scope, kind, term],
+    () => [
+      ...scopeApiFilters(scope),
+      ...searchFilter(kind, term),
+      ...(onlyPicks && handedIds ? idsFilter(kind, handedIds) : []),
+    ],
+    [scope, kind, term, onlyPicks, handedIds],
   );
   const list = useObserveRows({ kind, projectId: project.id, filters });
   const rows = useMemo(
@@ -391,6 +409,7 @@ export default function ObservePicker({
     if (!next || next === kind) return;
     setKind(next);
     setSelection(NONE);
+    setOnlyPicks(false);
     setScope((current) => scopeForUnit(current, unitOf(next)).scope);
     setOpen(null);
   };
@@ -403,6 +422,7 @@ export default function ObservePicker({
       count,
       projectId: project.id,
       projectName: project.name,
+      ...(topic && kind === startKind ? { topic } : {}),
       ...(selection.mode === "all"
         ? {
             ids: rows
@@ -648,11 +668,24 @@ export default function ObservePicker({
                     : totalText,
                 )
               : OBSERVE_COPY.inRange(totalText, kind)}
-            {fromObserve.current && count
-              ? ` · ${OBSERVE_COPY.preselected(count)}`
-              : ""}
+            {topic && count
+              ? ` · ${OBSERVE_COPY.fromTopic(topic.name)}`
+              : fromObserve.current && count
+                ? ` · ${OBSERVE_COPY.preselected(count)}`
+                : ""}
           </Typography>
-          {selection.mode === "all" ? (
+          {handedIds?.length && kind === startKind ? (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => setOnlyPicks((shown) => !shown)}
+            >
+              {onlyPicks
+                ? OBSERVE_COPY.showAll(kind)
+                : OBSERVE_COPY.showPicks(handedIds.length)}
+            </Button>
+          ) : null}
+          {onlyPicks ? null : selection.mode === "all" ? (
             <Button size="small" onClick={() => setSelection(NONE)}>
               {OBSERVE_COPY.clearSelection}
             </Button>

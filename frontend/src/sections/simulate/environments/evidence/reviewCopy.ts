@@ -91,6 +91,10 @@ export const OBSERVE_COPY = {
     `Every ${KIND_NOUN[kind]} matching, ${m}`,
   clearSelection: "Clear selection",
   preselected: (k: number) => `${k.toLocaleString("en-US")} picked in Observe`,
+  // Handed over by an Insights topic, whose picks are listed alone first.
+  fromTopic: (name: string) => `from the topic “${name}”`,
+  showAll: (kind: ObserveKind) => `Show all ${KIND_NOUN[kind]}s`,
+  showPicks: (k: number) => `Show the ${k.toLocaleString("en-US")} handed over`,
   traces: (n: number) => plural(n, "trace"),
   failed: "Failed",
   alreadyAdded: "Already added",

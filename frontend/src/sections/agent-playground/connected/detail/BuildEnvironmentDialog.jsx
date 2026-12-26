@@ -389,9 +389,17 @@ export function defaultEnvironmentName(agentName) {
 /**
  * Build an environment from this agent: name it, describe what it should test,
  * pick a checked version and starting scenario count, attach files or a
- * Knowledge Base, review preflight, and build.
+ * Knowledge Base, review preflight, and build. A page that opens it for a
+ * purpose fills in what to test (`initialTestFocus`) and is told the
+ * environment's id once its build starts (`onBuilding`).
  */
-export default function BuildEnvironmentDialog({ agent, open, onClose }) {
+export default function BuildEnvironmentDialog({
+  agent,
+  open,
+  onClose,
+  initialTestFocus = "",
+  onBuilding,
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const reduceMotion = usePrefersReducedMotion();
@@ -481,7 +489,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   );
   const scenarioCount = scenarioCountOf(scenarioText);
   const sources = useBuildSources();
-  const [testFocus, setTestFocus] = useState("");
+  const [testFocus, setTestFocus] = useState(initialTestFocus);
   const [building, setBuilding] = useState(false);
   const inFlight = useRef(false);
   const buildKey = useRef(null);
@@ -813,6 +821,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       queryClient.invalidateQueries({
         queryKey: agentDetailQueryKey(agent.id),
       });
+      onBuilding?.(dto.job.job_id);
       onClose();
       navigate(paths.dashboard.simulate.environments.detail(dto.job.job_id));
     } catch (e) {
@@ -1163,4 +1172,6 @@ BuildEnvironmentDialog.propTypes = {
   agent: PropTypes.object.isRequired,
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
+  initialTestFocus: PropTypes.string,
+  onBuilding: PropTypes.func,
 };
