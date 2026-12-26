@@ -1,8 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { cutMessages, isCutOff } from "./readerCut";
 import { noOf, placeOf, turnName } from "./readerModel";
 import { tidy } from "./readerText";
-import { inWords } from "./readerWords";
 
 // Where the reader stands in the words: opening on the break, going to a
 // turn or a quote, which turn is being read, and keeping the words still
@@ -161,36 +161,23 @@ export default function useReaderPlace({
     return Math.max(2, Math.min(8, Math.floor(free / LINE)));
   };
 
-  // Cuts the long messages of the user by the height they are drawn in, and
-  // says on the way to the rest which quotes it hides.
+  // Cuts the long messages of the user. One that would lose less than three
+  // lines stands whole, but above the break, where the room is what it is.
+  const heights = useRef(new WeakMap());
+  const letters = useRef(0);
   const cutLong = () => {
-    const asks = [...(root.current?.querySelectorAll(".talk .ask") ?? [])]
-      .map((ask) => ({ ask, bubble: ask.querySelector(".bub") }))
-      .filter((one) => one.bubble);
-    asks.forEach((one) => {
-      const n = Number(one.ask.closest(".turn").dataset.x);
-      one.rows = rowsOf(one.ask, n);
-      one.long = one.bubble.scrollHeight - BUBBLE > one.rows * LINE + LINE + 4;
+    const asks = [...(root.current?.querySelectorAll(".talk .ask") ?? [])];
+    const list = asks.map((ask) => {
+      const n = Number(ask.closest(".turn").dataset.x);
+      const tied = wide && n === model.home && Boolean(model.brokeAt);
+      return {
+        ask,
+        rows: rowsOf(ask, n),
+        slack: tied && !isLow() ? LINE + 4 : 3 * LINE - 4,
+      };
     });
-    asks.forEach(({ ask, bubble, rows, long }) => {
-      ask.toggleAttribute("data-long", long);
-      ask.toggleAttribute("data-cut", long && !("whole" in ask.dataset));
-      bubble.style.setProperty("--rows", rows);
-    });
-    asks.forEach(({ ask, bubble }) => {
-      const label = ask.querySelector(".hides");
-      if (!label) return;
-      const end = bottomOf(bubble) - 30;
-      const hidden = ask.hasAttribute("data-cut")
-        ? [...bubble.querySelectorAll(".q[data-v]:not(.door)")].filter(
-            (el) => bottomOf(el) > end,
-          )
-        : [];
-      const names = [...new Set(hidden.map((el) => el.dataset.v))];
-      label.textContent = names.length
-        ? `, with ${names.length > 1 ? "quotes" : "quote"} ${inWords(names)}`
-        : "";
-    });
+    const stamp = `${scroller()?.clientWidth}-${letters.current}`;
+    cutMessages(list, { heights: heights.current, stamp });
   };
 
   const headroom = () => {
@@ -363,8 +350,8 @@ export default function useReaderPlace({
       const e = placeOf(model, wait.v);
       const { index, x: n, role } = e.msg;
       const el = find(`[data-m="${index}"] .q[data-v="${wait.v}"]`);
-      const bubble = el?.closest(".ask[data-cut]")?.querySelector(".bub");
-      const hidden = bubble && bottomOf(el) > bottomOf(bubble);
+      const win = el?.closest(".ask[data-cut]")?.querySelector(".win");
+      const hidden = win && isCutOff(win, el);
       const folded = el?.closest("[hidden], .folded");
       if ((!el || hidden || folded) && !wait.tried) {
         // Its words are in a part that is folded: that part opens.
@@ -523,7 +510,11 @@ export default function useReaderPlace({
   again.current = settleAgain;
   useLayoutEffect(() => {
     let live = true;
-    document.fonts?.ready?.then(() => live && again.current());
+    document.fonts?.ready?.then(() => {
+      if (!live) return;
+      letters.current += 1;
+      again.current();
+    });
     if (typeof ResizeObserver === "undefined") return () => (live = false);
     let size = null;
     const observer = new ResizeObserver(([entry]) => {

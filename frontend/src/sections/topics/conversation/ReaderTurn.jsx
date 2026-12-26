@@ -95,7 +95,9 @@ Numbered.propTypes = { x: PropTypes.object.isRequired };
 
 // A long message is cut by the height it is drawn in, not by its letters:
 // another script is wider. How many lines it may have is decided where the
-// room is known (useReaderPlace), which writes `data-cut` on it.
+// room is known (useReaderPlace), which writes `data-cut` on it and shows the
+// part that matters: the words the reading quotes, else its end, where one
+// asks. Its first line then stands above that part.
 function UserWords({ message, x, first, whole }) {
   const { model, act } = useReader();
   const text = message.text.trim();
@@ -108,8 +110,16 @@ function UserWords({ message, x, first, whole }) {
       <div className="say">
         {first && <Numbered x={x} />}
         {text ? (
-          <div className="bub" dir="auto" lang={model.lang || undefined}>
-            <MarkedText text={text} marks={marks} code={code} />
+          <div
+            className="bub"
+            dir="auto"
+            lang={model.lang || undefined}
+            // Drawn by the sheet, so the words stand in the page once.
+            data-first={text.slice(0, 160).split("\n")[0]}
+          >
+            <div className="win" dir="auto">
+              <MarkedText text={text} marks={marks} code={code} />
+            </div>
           </div>
         ) : (
           <p className="empty">No words in this message</p>

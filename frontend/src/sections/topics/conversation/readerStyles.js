@@ -29,6 +29,11 @@ const lines = (n) => ({
 // A box that goes on to the right fades there.
 const fade = "linear-gradient(to right, black calc(100% - 32px), transparent)";
 const goesOn = { maskImage: fade, WebkitMaskImage: fade };
+// One that goes on above and below, by so much.
+const faded = (top, bottom) => {
+  const both = `linear-gradient(transparent, black ${top}, black calc(100% - ${bottom}), transparent)`;
+  return { maskImage: both, WebkitMaskImage: both };
+};
 const SPACED = new Set(
   "p px py pt pb pl pr m mx my mt mb ml mr gap".split(" "),
 );
@@ -703,11 +708,23 @@ const words = {
     textAlign: "start",
     whiteSpace: "pre-wrap",
   },
-  "& .ask[data-cut] .bub": {
-    maxHeight: "calc(var(--rows) * 22px + 16px)",
-    overflow: "hidden",
-    maskImage: "linear-gradient(black calc(100% - 36px), transparent)",
-    WebkitMaskImage: "linear-gradient(black calc(100% - 36px), transparent)",
+  // Cut: the part that matters, moved there by its scroll, without its empty
+  // lines, and above it the first line where that part begins further in.
+  "& .ask[data-cut]": {
+    "& .blank": { display: "none" },
+    "& .win": { maxHeight: "calc(var(--rows) * 22px)", overflow: "hidden" },
+    "&[data-off] .bub::before": {
+      content: 'attr(data-first) " …"',
+      display: "block",
+      ...cut,
+      color: "text.secondary",
+    },
+    "&[data-off] .win": {
+      maxHeight: "calc((var(--rows) - 1) * 22px)",
+      ...faded("6px", "0px"),
+    },
+    "&[data-goes-on] .win": faded("0px", "26px"),
+    "&[data-off][data-goes-on] .win": faded("6px", "26px"),
   },
   "& .here": { position: "relative", mb: 0.75 },
   "& .what": {

@@ -166,45 +166,6 @@ export function InObserve() {
 
 const GLUED = 24;
 
-// One marked stretch, with the letters of the quotes that end there. A
-// letter never stands alone at the start of a line: it stays with the last
-// word of its quote.
-function Marked({ words, mark, last, letters }) {
-  const props = {
-    className: markClass(mark).join(" "),
-    "data-v": mark.n ?? undefined,
-  };
-  const ends = letters ? lettered(last) : [];
-  if (!ends.length) return <mark {...props}>{words}</mark>;
-  const shown = ends.map((one) => (
-    <Letter key={one.n} v={one.v} to="claim" red={one.red} />
-  ));
-  const k = words.search(/\S+\s*$/);
-  if (k <= 0 || words.length - k > GLUED) {
-    return (
-      <>
-        <mark {...props}>{words}</mark>
-        {shown}
-      </>
-    );
-  }
-  return (
-    <>
-      <mark {...props}>{words.slice(0, k)}</mark>
-      <span className="glue">
-        <mark {...props}>{words.slice(k)}</mark>
-        {shown}
-      </span>
-    </>
-  );
-}
-Marked.propTypes = {
-  words: PropTypes.string.isRequired,
-  mark: PropTypes.object.isRequired,
-  last: PropTypes.array.isRequired,
-  letters: PropTypes.bool,
-};
-
 // Empty lines are elements of their own, for a message that is cut leaves them
 // out.
 const EMPTY = /(\n(?:[^\S\n]*\n)+)/;
@@ -221,6 +182,45 @@ const airy = (words) =>
         ),
       )
     : words;
+
+// One marked stretch, with the letters of the quotes that end there. A
+// letter never stands alone at the start of a line: it stays with the last
+// word of its quote.
+function Marked({ words, mark, last, letters }) {
+  const props = {
+    className: markClass(mark).join(" "),
+    "data-v": mark.n ?? undefined,
+  };
+  const ends = letters ? lettered(last) : [];
+  if (!ends.length) return <mark {...props}>{airy(words)}</mark>;
+  const shown = ends.map((one) => (
+    <Letter key={one.n} v={one.v} to="claim" red={one.red} />
+  ));
+  const k = words.search(/\S+\s*$/);
+  if (k <= 0 || words.length - k > GLUED) {
+    return (
+      <>
+        <mark {...props}>{airy(words)}</mark>
+        {shown}
+      </>
+    );
+  }
+  return (
+    <>
+      <mark {...props}>{airy(words.slice(0, k))}</mark>
+      <span className="glue">
+        <mark {...props}>{words.slice(k)}</mark>
+        {shown}
+      </span>
+    </>
+  );
+}
+Marked.propTypes = {
+  words: PropTypes.string.isRequired,
+  mark: PropTypes.object.isRequired,
+  last: PropTypes.array.isRequired,
+  letters: PropTypes.bool,
+};
 
 /** Code a user pasted: it does not wrap, for an arrow under a line points at
  * a place in it, and scrolls in itself. */
