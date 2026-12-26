@@ -1,4 +1,6 @@
-"""Collector invalidation hooks when Experiment projects are created or renamed."""
+"""Collector invalidation hooks when projects are renamed,
+or Experiment projects are created.
+"""
 
 import uuid
 from contextlib import nullcontext
@@ -18,10 +20,11 @@ from tracer.views.project import ProjectView
     [
         ("experiment", "old-exp", "new-exp", True),
         ("experiment", "same-exp", "same-exp", False),
-        ("observe", "old-obs", "new-obs", False),
+        ("observe", "old-obs", "new-obs", True),
+        ("observe", "same-obs", "same-obs", False),
     ],
 )
-def test_update_project_name_invalidation_for_experiment_rename(
+def test_update_project_name_invalidation_on_rename(
     trace_type, old_name, new_name, should_publish
 ):
     project_id = uuid.uuid4()
