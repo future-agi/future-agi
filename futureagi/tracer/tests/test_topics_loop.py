@@ -5,6 +5,7 @@ in Simulate are read in simulate/tests/test_topics_loop_tests.py."""
 
 from __future__ import annotations
 
+import threading
 import uuid
 from datetime import timedelta
 from importlib import import_module
@@ -12,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 from django.conf import settings as django_settings
+from django.db import connection, transaction
 from django.urls import path
 from django.utils import timezone
 from rest_framework import status
@@ -26,6 +28,7 @@ from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
 )
 from tracer.tests.test_instant_eval_insights_licensing import enterprise
+from tracer.views.dataset import _locked_topic_dataset
 from tracer.views.topics.loop import TopicLoopView
 
 NEW_DATASET = "/tracer/dataset/add_to_new_dataset/"
@@ -214,11 +217,16 @@ class TestEval:
         )
 
         _task(observe_project, config, topic=orders, status=EvalTaskStatus.RUNNING)
+        _task(observe_project, config, topic=refunds, status=EvalTaskStatus.RUNNING)
 
         found = loop.loop_of(observe_project, refunds.id)["eval"]
         assert found["shared"] is True
-        # The other topic's run is not this one's to stop.
+        # Neither the other topic's run nor one somebody started later is the
+        # step's to stop.
         assert found["run_id"] == str(run.id)
+
+        EvalTask.objects.filter(id=run.id).update(status=EvalTaskStatus.COMPLETED)
+        assert loop.loop_of(observe_project, refunds.id)["eval"]["run_id"] is None
 
 
 @pytest.mark.django_db
@@ -365,6 +373,37 @@ class TestRoute:
         client = _topics.viewer(organization, workspace)
         response = self._get(client, observe_project, refunds.id)
         assert response.status_code == status.HTTP_200_OK, response.content
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_requests_at_once_take_turns_on_the_topic(observe_project, workspace):
+    """Without the lock both look for the topic's dataset before either has
+    made it, and both make one."""
+    refunds = _topics.topic(observe_project, "Refunds")
+    both = threading.Barrier(2)
+
+    def build():
+        try:
+            with transaction.atomic():
+                made = _locked_topic_dataset(refunds, workspace)
+                try:
+                    both.wait(timeout=1)
+                except threading.BrokenBarrierError:
+                    pass
+                if made is None:
+                    _dataset_for(refunds)
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=build) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+
+    ids = [str(refunds.id)]
+    found = loop.topic_datasets(observe_project, ids, workspace=workspace)
+    assert found.count() == 1
 
 
 @pytest.mark.django_db

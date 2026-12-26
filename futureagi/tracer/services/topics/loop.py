@@ -28,6 +28,7 @@ from datetime import timedelta
 from typing import Any
 
 from django.db.models import Count
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.utils import timezone
 
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
@@ -77,6 +78,8 @@ TESTS_OF_STATUS = {
     "added": "added",
     "duplicate": "repeated",
 }
+# The newest live tasks of a project that are read.
+MAX_LIVE = 200
 # A live task that is gone or broken is no eval.
 ENDED = (EvalTaskStatus.DELETED, EvalTaskStatus.FAILED)
 # A run of an eval's question that still answers.
@@ -172,63 +175,70 @@ def _question(config) -> str:
 def topic_eval(project, ids: list[str]) -> dict | None:
     """The live eval that asks every new session a question first asked of the
     topic: one that answers before a paused one, then the newest. ``run_id`` is
-    the run of that question on the topic that still answers, if any, and
+    the run on the topic it was made with, while that still answers, and
     ``shared`` whether the question was asked of another topic too, so stopping
     it here would stop it there."""
-    # Deleted runs count: clearing one from Ask's history leaves the eval.
-    runs = EvalTask._base_manager.filter(
-        project=project, filters__instant_topic__topic_id__in=ids
-    )
-    asked = set(runs.values_list("evals__id", flat=True)) - {None}
-    if not asked:
-        return None
-    tasks = (
-        EvalTask.no_workspace_objects.filter(
-            project=project, run_type=RunType.CONTINUOUS, evals__in=asked
+    live = [
+        task
+        for task in EvalTask.no_workspace_objects.filter(
+            project=project, run_type=RunType.CONTINUOUS
         )
         .exclude(status__in=ENDED)
-        .distinct()
         .order_by("-created_at")
-        .prefetch_related("evals")
-    )
-    whole = [
-        task
-        for task in tasks
+        .prefetch_related("evals")[:MAX_LIVE]
         if not _narrowed(task.filters)
         and not task.sampling_policy
         and task.sampling_rate in (None, 100)
     ]
-    whole.sort(key=lambda task: task.status not in ANSWERING)
-    if not whole:
+    live.sort(key=lambda task: task.status not in ANSWERING)
+    configs = list({config.id for task in live for config in task.evals.all()})
+    if not configs:
         return None
-    task = whole[0]
-    configs = [config for config in task.evals.all() if config.id in asked]
-    others = (
-        EvalTask._base_manager.filter(
-            project=project,
-            evals__in=[config.id for config in configs],
-            filters__instant_topic__topic_id__isnull=False,
-        )
-        .exclude(filters__instant_topic__topic_id__in=ids)
-        .exists()
-    )
-    run = (
-        runs.filter(
-            deleted=False,
-            status__in=ANSWERING,
-            evals__in=[config.id for config in configs],
-        )
+    # The runs of the live questions alone: a run keeps every id it read, so
+    # the others' filters are left unread. Deleted runs count: clearing one
+    # from Ask's history leaves the eval.
+    runs = list(
+        EvalTask._base_manager.filter(project=project, evals__in=configs)
         .exclude(run_type=RunType.CONTINUOUS)
+        .annotate(
+            asked_topic=KeyTextTransform(
+                "topic_id", KeyTransform("instant_topic", "filters")
+            )
+        )
+        .filter(asked_topic__isnull=False)
         .order_by("-created_at")
-        .first()
+        .values("id", "evals__id", "asked_topic", "status", "deleted", "created_at")
+    )
+    asked = {run["evals__id"] for run in runs if run["asked_topic"] in ids}
+    task = next(
+        (one for one in live if any(c.id in asked for c in one.evals.all())), None
+    )
+    if task is None:
+        return None
+    [config, *_] = [config for config in task.evals.all() if config.id in asked]
+    same = [run for run in runs if run["evals__id"] == config.id]
+    # Create eval starts its run, then saves the live task: a run of the same
+    # question started later is someone's own.
+    made_with = next(
+        (
+            run
+            for run in same
+            if run["asked_topic"] in ids and run["created_at"] <= task.created_at
+        ),
+        None,
+    )
+    answering = (
+        made_with is not None
+        and not made_with["deleted"]
+        and made_with["status"] in ANSWERING
     )
     return {
         "id": str(task.id),
         "name": task.name or "",
         "status": task.status,
-        "question": _question(configs[0]) if configs else "",
-        "run_id": str(run.id) if run is not None else None,
-        "shared": others,
+        "question": _question(config),
+        "run_id": str(made_with["id"]) if answering else None,
+        "shared": any(run["asked_topic"] not in ids for run in same),
         "created_at": task.created_at,
     }
 
