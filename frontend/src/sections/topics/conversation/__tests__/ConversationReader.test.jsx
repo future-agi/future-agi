@@ -396,14 +396,19 @@ describe("going through a list", () => {
         name: "Conversation 2 of 3: show the list",
       }),
     ).toHaveTextContent("2 of 3");
+    // In the bar and at the end of the words, both with what waits there.
+    const next = screen.getAllByRole("button", {
+      name: "Next: Wrong order cancelled",
+    });
+    expect(next).toHaveLength(2);
     expect(
-      screen.getByRole("button", { name: "Next: Wrong order cancelled" }),
-    ).toBeVisible();
+      screen.getByRole("button", { name: "Prev: Unchanged code claimed fixed" }),
+    ).toBeEnabled();
     key("j");
     expect(onOpen).toHaveBeenLastCalledWith("b");
     key("k");
     expect(onOpen).toHaveBeenLastCalledWith("a");
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(next[0]);
     expect(onOpen).toHaveBeenLastCalledWith("b");
   });
 
@@ -411,8 +416,8 @@ describe("going through a list", () => {
     const named = { ...row("b", "Refund claimed too early"), ask: "**Where** is it?" };
     mount(refund(), { walk: walkOf(ids, ID, { ...rows, b: named }) });
     expect(
-      screen.getByRole("button", { name: "Next: Where is it?" }),
-    ).toBeVisible();
+      screen.getAllByRole("button", { name: "Next: Where is it?" }),
+    ).toHaveLength(2);
   });
 
   it("leaves the keys alone while one types, with a modifier, or without a list", () => {
@@ -429,7 +434,7 @@ describe("going through a list", () => {
     const map = mount(refund());
     key("j");
     expect(map.onOpen).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Next/ })).toBeNull();
   });
 
   it("stops at both ends and starts at the first for one outside the range", () => {
@@ -444,7 +449,7 @@ describe("going through a list", () => {
     };
     const { onOpen } = mount(refund(), { walk: outside });
     expect(screen.getByText("Not in this time range")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getAllByRole("button", { name: /^Next: Unch/ })[0]);
     expect(onOpen).toHaveBeenCalledWith("a");
   });
 

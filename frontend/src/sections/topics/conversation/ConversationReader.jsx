@@ -137,6 +137,7 @@ function Bar({
           data-step={d}
           startIcon={<Iconify icon={icon} width={14} />}
           aria-keyshortcuts={key}
+          aria-label={name ? `${d < 0 ? "Prev" : "Next"}: ${name}` : undefined}
           onClick={(event) => onStep(d, event.detail === 0)}
         >
           {d < 0 ? "Prev" : "Next"}

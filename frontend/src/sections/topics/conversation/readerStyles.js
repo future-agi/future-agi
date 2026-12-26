@@ -127,6 +127,8 @@ const controls = {
     textDecoration: "none",
     display: "inline-flex",
     alignItems: "center",
+    gap: 0.5,
+    "& > svg, & > .iconify": { flex: "none" },
     "&:hover": { color: "text.primary", bgcolor: "action.hover" },
     "&[aria-pressed='true']": {
       bgcolor: "action.selected",

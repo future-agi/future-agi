@@ -6,6 +6,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
+import Iconify from "src/components/iconify";
 import { count, grouped, plain, same, tidy } from "./readerText";
 import {
   isRead,
@@ -240,7 +241,8 @@ export default function ReaderList({
         <p>{`${grouped(seen)} of ${grouped(total)} opened`}</p>
         {next && (
           <Press className="text" onClick={() => onPick(next)}>
-            Next not opened
+            <Iconify icon="solar:alt-arrow-down-linear" width={12} />
+            Next unopened
           </Press>
         )}
       </div>
