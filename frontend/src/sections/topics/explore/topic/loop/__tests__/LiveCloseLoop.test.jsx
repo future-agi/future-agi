@@ -1232,8 +1232,9 @@ describe("Build tests", () => {
       it("offers the rest, and says how many are there", async () => {
         h.made = { shared: others(uuid(1), uuid(2)) };
         const panel = await openTests();
+        expect(tile("Build tests")).toHaveAttribute("data-step-done", "true");
         expect(tile("Build tests")).toHaveTextContent(
-          "2 already in an environment",
+          "Environment · 2 tests through another topic",
         );
         expect(choice(panel, "Environment")).toBeChecked();
         expect(panel).toHaveTextContent("1 more of 45 that went wrong");

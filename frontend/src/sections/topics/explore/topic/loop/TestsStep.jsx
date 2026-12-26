@@ -8,7 +8,6 @@ import {
   CHOICES,
   FAILING_CAP,
   PASSING_CAP,
-  caseCounts,
   counted,
   environmentNews,
   environmentSituation,
@@ -229,7 +228,6 @@ export default function TestsStep({
     dataset: made?.dataset,
     tests: made?.tests,
     shared: made?.shared,
-    wrong: caseCounts(topic, lens).wrong,
     situation:
       environments.data && runnerReady
         ? environmentSituation({ environments: environments.data })

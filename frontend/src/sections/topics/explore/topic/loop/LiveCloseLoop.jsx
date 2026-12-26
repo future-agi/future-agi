@@ -21,7 +21,6 @@ import {
   STEP_IDS,
   TRACKED_STEPS,
   askedStep,
-  caseCounts,
   filterWords,
   fixLine,
   fixTip,
@@ -139,7 +138,6 @@ export default function LiveCloseLoop({
       dataset: made?.dataset,
       tests: made?.tests,
       shared: made?.shared,
-      wrong: caseCounts(topic, lens).wrong,
     }).done,
     [STEP_IDS.watch]: watched?.status === "on",
   };

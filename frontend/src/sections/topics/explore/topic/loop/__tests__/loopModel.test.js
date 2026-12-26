@@ -401,7 +401,7 @@ describe("the Build tests tile", () => {
     );
   });
 
-  it("is done through other topics once none is left to add", () => {
+  it("counts tests that another topic made of its sessions, and says so", () => {
     const there = (sessions, tests) => ({
       shared: [
         {
@@ -410,23 +410,23 @@ describe("the Build tests tile", () => {
           tests,
         },
       ],
-      wrong: 43,
     });
-    expect(testsState(there(41, 41))).toEqual({
+    expect(testsState(there(43, 40))).toEqual({
+      done: true,
+      text: "Environment · 40 tests through another topic",
+    });
+    // Drafts are no tests yet, whoever sent them.
+    expect(testsState(there(41, 0))).toEqual({
       done: false,
       text: "41 already in an environment",
     });
-    expect(testsState(there(43, 43))).toEqual({
-      done: true,
-      text: "Environment",
-    });
-    // Drafts are no tests yet, and nothing wrong needs none.
-    expect(testsState(there(43, 40)).done).toBe(false);
-    expect(testsState({ ...there(3, 3), wrong: 0 }).done).toBe(false);
     // What the topic made itself is said first.
     expect(
-      testsState({ ...there(41, 41), tests: tests({ to_save: 2 }) }).text,
-    ).toBe("2 tests to save");
+      testsState({ ...there(41, 41), tests: tests({ to_save: 2 }) }),
+    ).toEqual({ done: true, text: "Environment · 2 tests to save" });
+    expect(
+      testsState({ ...there(41, 41), tests: tests({ added: 2 }) }).text,
+    ).toBe("Environment");
   });
 
   it("says what a person does next with the tests of an environment", () => {

@@ -686,17 +686,18 @@ export const environmentNews = (situation) =>
 /**
  * The Build tests tile: `{done, text}`. Done once a dataset is built or a
  * session is a test in an environment that a run takes; what waits there is
- * said beside it, or alone when nothing is done yet. Sessions that are tests
- * through another topic (`shared`) make it done once they are all of the
- * `wrong` ones, for then none is left to add. Null text: nothing was started.
+ * said beside it, or alone when nothing is done yet. A session that is a test
+ * through another topic (`shared`) counts as one of its own does, whatever
+ * days the page shows, and the tile says that it came from there. Null text:
+ * nothing was started.
  */
-export function testsState({ dataset, tests, shared, wrong = 0, situation }) {
+export function testsState({ dataset, tests, shared, situation }) {
   const totals = testTotals(tests);
   const there = sharedMost(shared);
-  const covered = wrong > 0 && there.tests >= wrong;
+  const others = totals.added > 0 ? 0 : there.tests;
   const made = [
     dataset && "dataset",
-    (totals.added > 0 || covered) && "environment",
+    totals.added + others > 0 && "environment",
   ].filter(Boolean);
   const pending =
     totals.to_review > 0
@@ -707,9 +708,11 @@ export function testsState({ dataset, tests, shared, wrong = 0, situation }) {
           ? `${formatCount(totals.drafting)} being drafted`
           : totals.waiting > 0
             ? `${formatCount(totals.waiting)} not drafted yet`
-            : totals.added > 0
-              ? null
-              : environmentNews(situation);
+            : others > 0
+              ? `${counted(others, TEST)} through another topic`
+              : totals.added > 0
+                ? null
+                : environmentNews(situation);
   if (made.length)
     return {
       done: true,
