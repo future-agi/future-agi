@@ -175,6 +175,7 @@ from model_hub.utils.annotation_queue_helpers import (
     calculate_agreement,
     canonical_score_value,
     dataset_cells_by_row,
+    default_queue_name,
     eval_metrics_from_call_execution,
     eval_output_value,
     evaluate_rule,
@@ -5333,7 +5334,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
                 queue = AnnotationQueue.objects.create(
                     is_default=True,
-                    name=f"Default - {getattr(entity, 'name', None) or getattr(entity, 'agent_name', str(entity))}",
+                    name=default_queue_name(
+                        getattr(entity, "name", None)
+                        or getattr(entity, "agent_name", str(entity))
+                    ),
                     description=f"Default annotation queue for {getattr(entity, 'name', None) or getattr(entity, 'agent_name', str(entity))}",
                     status=AnnotationQueueStatusChoices.ACTIVE.value,
                     organization=org,

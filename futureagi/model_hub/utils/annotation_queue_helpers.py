@@ -582,6 +582,15 @@ class DefaultQueueArchived(Exception):
         self.queue = queue
 
 
+_DEFAULT_QUEUE_NAME_PREFIX = "Default - "
+_DEFAULT_QUEUE_NAME_MAX_LENGTH = 255
+
+
+def default_queue_name(scope_name: str) -> str:
+    """Build a default annotation queue name that fits within 255 characters."""
+    return f"{_DEFAULT_QUEUE_NAME_PREFIX}{scope_name}"[:_DEFAULT_QUEUE_NAME_MAX_LENGTH]
+
+
 def resolve_default_queue_for_source(source_type, source_obj, organization, user):
     """Return the active default ``AnnotationQueue`` for *source_obj*, creating
     one if neither an active nor an archived default exists for the scope.
@@ -663,7 +672,7 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
 
     queue = AnnotationQueue.objects.create(
         is_default=True,
-        name=f"Default - {scope_name}",
+        name=default_queue_name(scope_name),
         description=f"Default annotation queue for {scope_name}",
         status=AnnotationQueueStatusChoices.ACTIVE.value,
         organization=organization,
