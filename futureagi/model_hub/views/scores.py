@@ -300,7 +300,11 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
     ):
         required_by_queue[ql.queue_id].add(ql.label_id)
 
-    from model_hub.views.annotation_queues import _has_queue_role
+    from model_hub.views.annotation_queues import (
+        _has_queue_role,
+        _item_has_required_label_coverage,
+        _scores_for_queue_item,
+    )
 
     role_cache: dict[Any, bool] = {}
     for qi in queue_items:
@@ -322,16 +326,32 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
             if not can_annotate:
                 continue
 
-        # If all required labels are scored *for this queue_item*, mark it complete
+        # If all required labels are scored *for this queue_item*, evaluate
+        # the queue's annotations_required and requires_review settings before
+        # transitioning status.
         if required_label_ids <= scored_by_item.get(qi.id, set()):
-            qi.status = QueueItemStatus.COMPLETED.value
-            qi.save(update_fields=["status", "updated_at"])
-            logger.info(
-                "queue_item_auto_completed",
-                queue_item_id=str(qi.id),
-                source_type=source_type,
-                annotator_id=str(annotator.id) if annotator else None,
+            required_count = max(int(qi.queue.annotations_required or 1), 1)
+            annotation_count = (
+                _scores_for_queue_item(qi).values("annotator").distinct().count()
             )
+            has_coverage = _item_has_required_label_coverage(qi, required_label_ids)
+            if annotation_count >= required_count and has_coverage:
+                if qi.queue.requires_review:
+                    qi.status = QueueItemStatus.IN_PROGRESS.value
+                    qi.review_status = "pending_review"
+                    qi.save(update_fields=["status", "review_status", "updated_at"])
+                else:
+                    qi.status = QueueItemStatus.COMPLETED.value
+                    qi.save(update_fields=["status", "updated_at"])
+                    logger.info(
+                        "queue_item_auto_completed",
+                        queue_item_id=str(qi.id),
+                        source_type=source_type,
+                        annotator_id=str(annotator.id) if annotator else None,
+                    )
+            elif qi.status != QueueItemStatus.IN_PROGRESS.value:
+                qi.status = QueueItemStatus.IN_PROGRESS.value
+                qi.save(update_fields=["status", "updated_at"])
 
 
 def _auto_create_queue_items_for_default_queues(
