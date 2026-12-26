@@ -396,9 +396,7 @@ class TestSessionEvalLogsLifecycle:
             )
             seed_ch_eval_loggers([row])
 
-            response = auth_client.get(
-                f"/tracer/trace-session/{session.id}/eval_logs/"
-            )
+            response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
             assert response.status_code == status.HTTP_200_OK
             result = _result(response)
             assert result["total"] == 1
@@ -439,9 +437,7 @@ class TestSessionEvalLogsLifecycle:
             )
             seed_ch_eval_loggers([pending_row, running_row])
 
-            response = auth_client.get(
-                f"/tracer/trace-session/{session.id}/eval_logs/"
-            )
+            response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
             assert response.status_code == status.HTTP_200_OK
             result = _result(response)
             assert result["total"] == 2
@@ -474,9 +470,7 @@ class TestSessionEvalLogsLifecycle:
             )
             seed_ch_eval_loggers([row])
 
-            response = auth_client.get(
-                f"/tracer/trace-session/{session.id}/eval_logs/"
-            )
+            response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
             assert response.status_code == status.HTTP_200_OK
             result = _result(response)
             assert result["total"] == 1
@@ -501,9 +495,7 @@ class TestSessionEvalLogsLifecycle:
             )
         )
 
-        response = auth_client.get(
-            f"/tracer/trace-session/{session.id}/eval_logs/"
-        )
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
         assert response.status_code == status.HTTP_200_OK
         result = _result(response)
         assert result["total"] == 1
