@@ -22,6 +22,8 @@ func TestASecretInEachFormOfATool(t *testing.T) {
 		`{"type":"builtin_function","function":{"name":"f","description":"SECRET"},"Function":{"name":"f"}}`,
 		`{"type":"custom","custom":{"name":"f","description":"SECRET"},"Custom":{"name":"f"}}`,
 		`{"type":"custom","custom":{"name":"f","Description":"SECRET"}}`,
+		`{"type":"builtin_function","function":{"name":"f","description":"SECRET"},"Function":{"name":"f","description":"another text"}}`,
+		`{"type":"custom","custom":{"name":"f","description":"SECRET"},"Custom":{"name":"f","description":"another text"}}`,
 		`{"type":"custom","custom":{"name":"f"},"function":{"name":"f","description":"SECRET"}}`,
 	} {
 		for text, pass := range map[string]bool{secret: false, "what it does": true} {

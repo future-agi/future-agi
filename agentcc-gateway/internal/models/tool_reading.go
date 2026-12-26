@@ -56,13 +56,13 @@ func readTool(raw json.RawMessage) Tool {
 
 // foldMembers writes the members of known in their exact letters, and those of within in the
 // function and the custom part. other is false when they are so already, and folded is raw
-// then. It looks at each member once.
+// then. It looks at each member once, and at none of an object with too many.
 func foldMembers(raw json.RawMessage, known map[string]string, within ...map[string]string) (folded json.RawMessage, other, clear bool) {
-	members, err := objectMembers(raw)
-	if err != nil {
-		return raw, false, true
+	members, more, err := firstMembers(raw, MaxToolMembers)
+	if err != nil || more {
+		return raw, false, !more
 	}
-	clear = len(members) <= MaxToolMembers
+	clear = true
 	object, seen := make(map[string]json.RawMessage, len(members)), make(map[string]bool, len(members))
 	for _, m := range members {
 		fold, name, value := foldName(m.key), m.key, m.value
