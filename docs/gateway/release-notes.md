@@ -7,34 +7,6 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
-### A request or token limit given to a new key holds
-
-- A key made with `rate_limit_rpm` or `rate_limit_tpm` (`POST /agentcc/api-keys/`) is
-  held to it by the gateway: the next request in the same minute gets 429, as with
-  the limits of a key in the config file. Before, the limit was stored and shown and
-  limited nothing.
-- **Keys that exist stay as they are.** Their number is a note that nobody enforced,
-  and the key's page says "not enforced" beside it. To hold such a key to a limit,
-  make a new one, or replace it and give the limit. A replacement without one keeps
-  the note a note.
-- The limit cannot lift the organization's limit per key or the node's: the tighter
-  one counts. A key of the config file keeps its own limit instead of theirs, as
-  before.
-- An Owner or Admin changes the limit through the key's `metadata`
-  (`{"rate_limit_rpm": "10"}`), and `"0"` takes it off. An edit of the metadata that
-  does not name it keeps it. A member cannot change it.
-- `GET /v1/key` names the limit that holds, also when it is the organization's limit
-  per key. Before, it said 0 for both.
-- The metadata entry `rate_limits_enforced` names the limits that hold. A gateway of an
-  older version ignores it, and then the limit holds once the gateway is updated.
-
-Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
-`test_the_gateway_is_told_which_limits_hold_a_new_key`,
-`test_an_edit_keeps_or_changes_a_limit_that_holds`.
-
-**Who notices:** companies that make keys through the API with a limit. **What to do:**
-check the numbers that your program sends: they count now for each new key.
-
 ### A changed gateway key takes effect on every gateway
 
 - Where several gateways, or one with Redis, serve an install, a gateway leaves a copy
@@ -50,6 +22,46 @@ Proof: `TestTheListDecidesOverAnOlderCopy`,
 `TestAnEditedKeyReachesTheOtherGatewayWhole`, `TestTheSharedCopyFollowsTheExpiry`.
 
 **Who notices:** owners who change a key's expiry. **What to do:** nothing.
+
+### A request or token limit given to a new key holds
+
+- A key made with `rate_limit_rpm` or `rate_limit_tpm` (`POST /agentcc/api-keys/`) is
+  held to it by the gateway: the next request in the same minute gets 429, as with
+  the limits of a key in the config file. Before, the limit was stored and shown and
+  limited nothing.
+- **Keys that exist stay as they are.** Their number is a note that nobody enforced,
+  and the key's page says "not enforced" beside it. To hold such a key to a limit,
+  make a new one, or replace it and give the limit. A replacement without one keeps
+  the note a note.
+- The limit cannot lift the organization's limit per key or the node's: the tighter
+  one counts. A key of the config file keeps its own limit instead of theirs, as
+  before.
+- An Owner or Admin changes the limit through the key's `metadata`
+  (`{"rate_limit_rpm": "10"}`), and `"0"` takes it off. An edit of the metadata that
+  does not name it keeps it. A member cannot change it. The number is a whole one up to
+  1000000000. More than that in a request that makes a key is taken as 1000000000.
+- A key made with one of the two limits can get the other one by an edit. A key made
+  with none cannot: the number is saved as a note, as before. Replace the key and give
+  the limit.
+- `GET /v1/key` names the limit that holds: the key's own, the organization's per key or
+  the node's (`rate_limiting.global_rpm`). It says 0 where none does, and where the
+  gateway counts no limits (`rate_limiting.enabled: false`). Before, it named only a
+  limit from the config file.
+- The metadata entry `rate_limits_enforced` names the limits that hold. The platform
+  writes it, and drops what a request sends under that name. A gateway of an older
+  version ignores it: while an update runs, the gateways that are not updated yet do not
+  hold a new key to its limit.
+
+Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
+`TestALimitIsChangedBesideCallsOfTheKey`,
+`test_the_gateway_is_told_which_limits_hold_a_new_key`,
+`test_an_edit_keeps_or_changes_a_limit_that_holds`,
+`test_a_limit_that_was_taken_off_can_be_set_again`,
+`test_an_edit_gives_a_limit_only_to_a_key_that_has_one`,
+`test_an_edit_does_not_undo_a_limit_that_changes_meanwhile`.
+
+**Who notices:** companies that make keys through the API with a limit. **What to do:**
+check the numbers that your program sends: they count now for each new key.
 
 ### The key self-check says what the key's budget has spent
 
@@ -5976,8 +5988,8 @@ key gate now applies the same rules on every route it gates. It checks the
 client address described in U3, so a rule means what that address means:
 behind a proxy, set `server.trusted_proxies` first. Automation that reached
 those routes from outside its allow list now gets 403. A key's
-`allowed_ips` applies only to keys in the gateway's config file: the
-platform's API does not offer it (C22).
+`allowed_ips` holds for a key of the gateway's config file and for one made
+through the platform.
 
 **C18. The guardrail policy header needs permission.** When the gateway has
 any guardrail rule in its config file, `X-Guardrail-Policy` from a key
@@ -9084,10 +9096,11 @@ neither served nor named is dropped, as before.
   is read up to 10 MiB: a longer one is cut there, so its usage cannot be
   read and it is not priced on any key, and the client gets the cut body
   with 200.
-- **Per-key rate limits and IP allow lists are not offered yet for keys
-  made through the platform** (C22). The gateway reads only `log_content`
-  from such a key. On a key defined in the gateway's own config file
-  (`auth.keys`), `rate_limit_rpm`, `rate_limit_tpm` and `allowed_ips` apply.
+- **A key made through the platform before its limits held is not held to
+  them.** Its `rate_limit_rpm` and `rate_limit_tpm` are notes, and an edit does
+  not change that ("A request or token limit given to a new key holds" above).
+  Replace the key and give the limit. Its `allowed_ips` hold.
+- **A key's token limit is checked before a call and charged after it.**
   A key's `rate_limit_tpm` is counted on each replica even with Redis (with N
   replicas a key can use up to N times its limit), and it is checked before a
   call and charged with the call's tokens after it, so one request can take a key past

@@ -41,6 +41,7 @@ was reserved nor a guessed one is ever sent.
 import hashlib
 import hmac
 import ipaddress
+import re
 
 from django.conf import settings
 
@@ -63,9 +64,11 @@ PLATFORM_BYOK_RELAY = "auth_platform_byok"
 PLATFORM_ALLOWED_IPS = "auth_allowed_ips"
 # The limits in a key's metadata, and beside them the names of those that the gateway
 # holds the key to, with commas between. Keys made before it did have the numbers
-# alone, and they stay notes.
+# alone, and they stay notes. Only the platform writes the names: what a caller sends
+# under that entry is dropped.
 KEY_LIMITS = ("rate_limit_rpm", "rate_limit_tpm")
 KEY_LIMITS_ENFORCED = "rate_limits_enforced"
+MAX_KEY_LIMIT = 1_000_000_000
 KEY_BILLING_METADATA = "billing"
 PLATFORM_FUNDED_BILLING = "platform_funded"
 # The ``purpose`` of an RL session's own key in the platform's organization: its log rows are
@@ -120,24 +123,51 @@ def held_limits(metadata):
     return {
         name: str(metadata[name])
         for name in KEY_LIMITS
-        if name in held and metadata.get(name)
+        if name in held and metadata.get(name) not in (None, "")
     }
 
 
-def with_held_limits(metadata, stored):
-    """``metadata`` for a key that has ``stored``, with the limits it is held to.
+def edited_limits(metadata, stored):
+    """The limits that an edit to ``metadata`` changes on a key that has ``stored``.
 
-    An edit that does not name such a limit keeps it. One that does changes it, and
-    "0" takes it off.
+    "0" takes a limit off, and the key can get another one later. A key that is held to
+    one limit can get the other one. One that is held to none stays so: its numbers are
+    notes, and an edit of a note must not start to limit a key in use.
     """
     held = held_limits(stored)
-    if not held:
+    edited = {}
+    for name in KEY_LIMITS if held else ():
+        if name not in metadata or str(metadata[name]) == str(stored.get(name)):
+            continue
+        text = str(metadata[name]).strip()
+        if not re.fullmatch("[0-9]{1,10}", text) or int(text) > MAX_KEY_LIMIT:
+            raise ValueError(
+                f"{name} must be a whole number up to {MAX_KEY_LIMIT}, 0 for no limit."
+            )
+        text = str(int(text))
+        if text != held.get(name):
+            edited[name] = text
+    return edited
+
+
+def with_held_limits(metadata, stored, edited):
+    """``metadata`` for a key that has ``stored``, with the limits it is held to:
+    those of ``stored``, and ``edited`` in place of them."""
+    limits = held_limits(stored) | edited
+    kept = {
+        name: value
+        for name, value in metadata.items()
+        if name != KEY_LIMITS_ENFORCED and name not in limits
+    }
+    return with_new_limits(kept, limits)
+
+
+def with_new_limits(metadata, limits):
+    """``metadata`` for a key that the gateway holds to ``limits``."""
+    if not limits:
         return metadata
-    kept = {**held, **metadata, KEY_LIMITS_ENFORCED: ",".join(held)}
-    for name in held:
-        if not str(kept[name]).strip().isdecimal():
-            raise ValueError(f"{name} must be a whole number, 0 for no limit.")
-    return kept
+    names = ",".join(name for name in KEY_LIMITS if name in limits)
+    return {**metadata, **limits, KEY_LIMITS_ENFORCED: names}
 
 
 def platform_speech_marker(gateway_key_id):

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -35,4 +36,21 @@ func TestTheLimitsOfAKeyComeWithIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("of the config file, after an edit", ks.Get(file.ID), 3, 0, false)
+
+	// The copy that another gateway left names them in the metadata alone.
+	hash := HashKey("sk-shared")
+	ks.SetSharedKeyLookup(func(context.Context, string) (*APIKey, error) {
+		return &APIKey{ID: "k-shared", KeyHash: hash, Status: "active", Source: "sync", Metadata: marked}, nil
+	})
+	want("of another gateway", ks.Lookup("sk-shared"), 7, 900, true)
+
+	if rpm, tpm, tighten := ks.OwnLimits("k-shared"); rpm != 7 || tpm != 900 || !tighten {
+		t.Errorf("OwnLimits: %d, %d, %v", rpm, tpm, tighten)
+	}
+	if rpm, tpm, tighten := ks.OwnLimits(file.ID); rpm != 3 || tpm != 0 || tighten {
+		t.Errorf("OwnLimits of the config file's key: %d, %d, %v", rpm, tpm, tighten)
+	}
+	if rpm, tpm, tighten := ks.OwnLimits("nobody"); rpm != 0 || tpm != 0 || tighten {
+		t.Errorf("OwnLimits of no key: %d, %d, %v", rpm, tpm, tighten)
+	}
 }

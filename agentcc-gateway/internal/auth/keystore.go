@@ -630,6 +630,7 @@ func (ks *KeyStore) lookupOrFetch(ctx context.Context, hash string) *APIKey {
 		exp := *fetched.ExpiresAt
 		fetched.createdExpiresAt = &exp
 	}
+	fetched.takeLimitsFromMetadata()
 	ks.markAddedLocked(fetched)
 	ks.byHash[hash] = fetched
 	ks.byID[fetched.ID] = fetched
@@ -766,6 +767,18 @@ func (k *APIKey) takeLimitsFromMetadata() {
 // organization or the node sets for every key: whoever may make a key chooses them. The
 // operator's own, in the config file, replace those.
 func (k *APIKey) LimitsOnlyTighten() bool { return k.Source != "config" }
+
+// OwnLimits returns the limits per minute of the key with this ID, 0 for none, and its
+// LimitsOnlyTighten, read under the store lock: an edit of the key changes them.
+func (ks *KeyStore) OwnLimits(id string) (rpm, tpm int, onlyTighten bool) {
+	ks.mu.RLock()
+	defer ks.mu.RUnlock()
+	key := ks.byID[id]
+	if key == nil {
+		return 0, 0, false
+	}
+	return key.RateLimitRPM, key.RateLimitTPM, key.LimitsOnlyTighten()
+}
 
 // metadataExpiry is the expiry an ephemeral key's metadata asks for:
 // expires_at (RFC 3339, with or without fractional seconds), else a positive

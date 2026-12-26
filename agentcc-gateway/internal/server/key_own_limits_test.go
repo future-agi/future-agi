@@ -30,8 +30,9 @@ func TestAKeyIsHeldToTheLimitItWasMadeWith(t *testing.T) {
 		metadata map[string]string
 		org      *tenant.RateLimitConfig
 		node     int
-		served   int // of 6 calls, before the first 429
-		rpm, tpm int // what GET /v1/key names
+		off      bool // the gateway counts no limits
+		served   int  // of 6 calls, before the first 429
+		rpm, tpm int  // what GET /v1/key names
 		edit     map[string]string
 	}{
 		{name: "requests", metadata: map[string]string{"rate_limit_rpm": "2", "rate_limits_enforced": "rate_limit_rpm"}, served: 2, rpm: 2},
@@ -42,7 +43,10 @@ func TestAKeyIsHeldToTheLimitItWasMadeWith(t *testing.T) {
 		{name: "above the organization's", metadata: map[string]string{"rate_limit_rpm": "1000", "rate_limits_enforced": "rate_limit_rpm"}, org: &tenant.RateLimitConfig{Enabled: true, PerKeyRPM: 3}, served: 3, rpm: 3},
 		{name: "below the organization's", metadata: map[string]string{"rate_limit_rpm": "2", "rate_limits_enforced": "rate_limit_rpm"}, org: &tenant.RateLimitConfig{Enabled: true, PerKeyRPM: 5}, served: 2, rpm: 2},
 		{name: "the organization's alone", org: &tenant.RateLimitConfig{Enabled: true, PerKeyRPM: 3}, served: 3, rpm: 3},
-		{name: "above the node's", metadata: map[string]string{"rate_limit_rpm": "1000", "rate_limits_enforced": "rate_limit_rpm"}, node: 4, served: 4, rpm: 1000},
+		{name: "above the node's", metadata: map[string]string{"rate_limit_rpm": "1000", "rate_limits_enforced": "rate_limit_rpm"}, node: 4, served: 4, rpm: 4},
+		{name: "the node's alone", node: 4, served: 4, rpm: 4},
+		{name: "above the node's, in an organization with another", metadata: map[string]string{"rate_limit_rpm": "1000", "rate_limits_enforced": "rate_limit_rpm"}, org: &tenant.RateLimitConfig{Enabled: true, PerKeyTPM: 90000}, node: 4, served: 4, rpm: 4, tpm: 90000},
+		{name: "limits are off", metadata: map[string]string{"rate_limit_rpm": "2", "rate_limits_enforced": "rate_limit_rpm"}, org: &tenant.RateLimitConfig{Enabled: true, PerKeyRPM: 1}, node: 1, off: true, served: calls},
 		{name: "changed", metadata: map[string]string{"rate_limit_rpm": "5", "rate_limits_enforced": "rate_limit_rpm"}, edit: map[string]string{"rate_limit_rpm": "1"}, served: 1, rpm: 1},
 		{name: "taken off", metadata: map[string]string{"rate_limit_rpm": "1", "rate_limits_enforced": "rate_limit_rpm"}, edit: map[string]string{"rate_limit_rpm": "0"}, served: calls},
 	} {
@@ -50,7 +54,7 @@ func TestAKeyIsHeldToTheLimitItWasMadeWith(t *testing.T) {
 			cfg := config.DefaultConfig()
 			cfg.Auth.Enabled = true
 			cfg.Admin.Token = adminToken
-			cfg.RateLimiting = config.RateLimitConfig{Enabled: true, GlobalRPM: tc.node}
+			cfg.RateLimiting = config.RateLimitConfig{Enabled: !tc.off, GlobalRPM: tc.node}
 			cfg.Providers["openai"] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "k", APIFormat: "openai", Models: []string{"gpt-4o"}}
 			registry, err := providers.NewRegistry(cfg)
 			if err != nil {
