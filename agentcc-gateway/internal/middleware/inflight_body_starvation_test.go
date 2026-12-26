@@ -15,23 +15,24 @@ func TestBodyBudgetPreventsLargeBodyStarvation(t *testing.T) {
 		bodyBudgetPriorityAfter = origPriority
 	})
 
-	// 100-byte total limit, no per-org reserve burst, 80-byte org max.
-	b := NewBodyBudget(100, 0, 80, 0).tracker
+	// 100 MiB total limit (places = 100), no per-org reserve burst, 80 MiB org max.
+	const unit = 1 << 20
+	b := NewBodyBudget(100*unit, 0, 80*unit, 0).tracker
 	orgA := bodyTenant{key: "org-a", hasKey: true}
 	orgB := bodyTenant{key: "org-b", hasKey: true}
 	orgC := bodyTenant{key: "org-c", hasKey: true}
 
-	// Fill 80 bytes with four 20-byte bodies across orgs.
+	// Fill 80 MiB with four 20 MiB bodies across orgs.
 	for i := 0; i < 4; i++ {
-		if _, ok := b.add(context.Background(), orgA, 20, 0); !ok {
+		if _, ok := b.add(context.Background(), orgA, 20*unit, 0); !ok {
 			t.Fatalf("seed body %d failed", i)
 		}
 	}
 
-	// Queue a 60-byte body from orgB; only 20 bytes are free so it waits.
+	// Queue a 60 MiB body from orgB; only 20 MiB are free so it waits.
 	largeDone := make(chan bool, 1)
 	go func() {
-		_, ok := b.add(context.Background(), orgB, 60, 0)
+		_, ok := b.add(context.Background(), orgB, 60*unit, 0)
 		largeDone <- ok
 	}()
 
@@ -51,13 +52,13 @@ func TestBodyBudgetPreventsLargeBodyStarvation(t *testing.T) {
 	}
 	time.Sleep(bodyBudgetPriorityAfter + 5*time.Millisecond)
 
-	// A new 20-byte body from orgC must NOT bypass the aging large body even
-	// though 20 bytes are currently free.
+	// A new 20 MiB body from orgC must wait behind the aging large body even
+	// though 20 MiB are currently free.
 	smallCtx, cancelSmall := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancelSmall()
 	smallDone := make(chan bool, 1)
 	go func() {
-		_, ok := b.add(smallCtx, orgC, 20, 0)
+		_, ok := b.add(smallCtx, orgC, 20*unit, 0)
 		smallDone <- ok
 	}()
 
@@ -76,27 +77,27 @@ func TestBodyBudgetPreventsLargeBodyStarvation(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 
-	// Free two 20-byte bodies (bringing free room to 60 bytes): the large body
+	// Free two 20 MiB bodies (bringing free room to 60 MiB): the large body
 	// should now be admitted instead of being starved by orgC's small body.
-	b.release(orgA, 20)
-	b.release(orgA, 20)
+	b.release(orgA, 20*unit)
+	b.release(orgA, 20*unit)
 
 	select {
 	case ok := <-largeDone:
 		if !ok {
-			t.Fatal("expected aging large body to be admitted once 60 bytes freed")
+			t.Fatal("expected aging large body to be admitted once 60 MiB freed")
 		}
 	case <-time.After(200 * time.Millisecond):
 		t.Fatal("timed out waiting for aging large body to be admitted")
 	}
 
 	// Free remaining room so orgC's small body also completes cleanly.
-	b.release(orgB, 60)
-	b.release(orgA, 40)
+	b.release(orgB, 60*unit)
+	b.release(orgA, 40*unit)
 	if ok := <-smallDone; !ok {
 		t.Fatal("expected queued small body to be admitted after large body released")
 	}
-	b.release(orgC, 20)
+	b.release(orgC, 20*unit)
 }
 
 func TestBodyBudgetAgingHeadDoesNotDeadlockPartiallyReadChunkedWaiter(t *testing.T) {
@@ -108,25 +109,26 @@ func TestBodyBudgetAgingHeadDoesNotDeadlockPartiallyReadChunkedWaiter(t *testing
 		bodyBudgetPriorityAfter = origPriority
 	})
 
-	// 100-byte total limit (mostOfOneRequest = 125).
-	b := NewBodyBudget(100, 0, 0, 0).tracker
+	// 100 MiB total limit (mostOfOneRequest = 125 MiB, places = 100).
+	const unit = 1 << 20
+	b := NewBodyBudget(100*unit, 0, 0, 0).tracker
 	orgA := bodyTenant{key: "org-a", hasKey: true}
 	orgB := bodyTenant{key: "org-b", hasKey: true}
 	orgC := bodyTenant{key: "org-c", hasKey: true}
 
-	// orgA holds 20 bytes (running request) and orgC holds 80 bytes (first chunk
-	// of a chunked request). Total held = 100.
-	if _, ok := b.add(context.Background(), orgA, 20, 0); !ok {
+	// orgA holds 20 MiB (running request) and orgC holds 80 MiB (first chunk
+	// of a chunked request). Total held = 100 MiB.
+	if _, ok := b.add(context.Background(), orgA, 20*unit, 0); !ok {
 		t.Fatal("orgA seed failed")
 	}
-	if _, ok := b.add(context.Background(), orgC, 80, 0); !ok {
+	if _, ok := b.add(context.Background(), orgC, 80*unit, 0); !ok {
 		t.Fatal("orgC first chunk failed")
 	}
 
-	// Queue orgB (60 bytes, own=0) at waiting[0] and age it past priority threshold.
+	// Queue orgB (60 MiB, own=0) at waiting[0] and age it past priority threshold.
 	largeDone := make(chan bool, 1)
 	go func() {
-		_, ok := b.add(context.Background(), orgB, 60, 0)
+		_, ok := b.add(context.Background(), orgB, 60*unit, 0)
 		largeDone <- ok
 	}()
 	waitForQueueLen := func(want int) {
@@ -148,19 +150,20 @@ func TestBodyBudgetAgingHeadDoesNotDeadlockPartiallyReadChunkedWaiter(t *testing
 	waitForQueueLen(1)
 	time.Sleep(bodyBudgetPriorityAfter + 5*time.Millisecond)
 
-	// Queue orgC's second chunk (n=40, own=80 -> own+n=120 <= 125) at waiting[1].
-	// While orgA still holds 20 bytes, running=20 > 0 so orgC waits behind orgB.
+	// Queue orgC's second chunk (n=40 MiB, own=80 MiB -> own+n=120 MiB <= 125 MiB)
+	// at waiting[1]. While orgA still holds 20 MiB, running=20 MiB > 0 so orgC
+	// waits behind orgB.
 	chunkDone := make(chan bool, 1)
 	go func() {
-		_, ok := b.add(context.Background(), orgC, 40, 80)
+		_, ok := b.add(context.Background(), orgC, 40*unit, 80*unit)
 		chunkDone <- ok
 	}()
 	waitForQueueLen(2)
 
-	// Releasing orgA leaves only orgC's own=80 in memory (running == 0).
+	// Releasing orgA leaves only orgC's own=80 MiB in memory (running == 0).
 	// wakeWaiters must still admit orgC via onlyWaitingBodies so orgC can finish
 	// and free room for aging head orgB instead of deadlocking both.
-	b.release(orgA, 20)
+	b.release(orgA, 20*unit)
 
 	select {
 	case ok := <-chunkDone:
@@ -171,8 +174,8 @@ func TestBodyBudgetAgingHeadDoesNotDeadlockPartiallyReadChunkedWaiter(t *testing
 		t.Fatal("deadlock: partially-read chunked waiter was blocked behind aging head")
 	}
 
-	// Once orgC finishes and releases all 120 bytes, aging head orgB is admitted.
-	b.release(orgC, 120)
+	// Once orgC finishes and releases all 120 MiB, aging head orgB is admitted.
+	b.release(orgC, 120*unit)
 	select {
 	case ok := <-largeDone:
 		if !ok {
@@ -181,7 +184,7 @@ func TestBodyBudgetAgingHeadDoesNotDeadlockPartiallyReadChunkedWaiter(t *testing
 	case <-time.After(200 * time.Millisecond):
 		t.Fatal("timed out waiting for aging head orgB after chunked waiter released")
 	}
-	b.release(orgB, 60)
+	b.release(orgB, 60*unit)
 }
 
 func TestBodyBudgetSmallBodyCanPassFreshLargeBodyBeforePriorityThreshold(t *testing.T) {
@@ -193,12 +196,13 @@ func TestBodyBudgetSmallBodyCanPassFreshLargeBodyBeforePriorityThreshold(t *test
 		bodyBudgetPriorityAfter = origPriority
 	})
 
-	b := NewBodyBudget(100, 0, 80, 0).tracker
+	const unit = 1 << 20
+	b := NewBodyBudget(100*unit, 0, 80*unit, 0).tracker
 	orgA := bodyTenant{key: "org-a", hasKey: true}
 	orgB := bodyTenant{key: "org-b", hasKey: true}
 	orgC := bodyTenant{key: "org-c", hasKey: true}
 
-	if _, ok := b.add(context.Background(), orgA, 80, 0); !ok {
+	if _, ok := b.add(context.Background(), orgA, 80*unit, 0); !ok {
 		t.Fatal("seed body failed")
 	}
 
@@ -206,7 +210,7 @@ func TestBodyBudgetSmallBodyCanPassFreshLargeBodyBeforePriorityThreshold(t *test
 	defer cancelLarge()
 	largeDone := make(chan bool, 1)
 	go func() {
-		_, ok := b.add(largeCtx, orgB, 60, 0)
+		_, ok := b.add(largeCtx, orgB, 60*unit, 0)
 		largeDone <- ok
 	}()
 
@@ -224,12 +228,12 @@ func TestBodyBudgetSmallBodyCanPassFreshLargeBodyBeforePriorityThreshold(t *test
 		time.Sleep(time.Millisecond)
 	}
 
-	// Before bodyBudgetPriorityAfter elapses, a 20-byte body still fits immediately.
-	if waited, ok := b.add(context.Background(), orgC, 20, 0); waited || !ok {
+	// Before bodyBudgetPriorityAfter elapses, a 20 MiB body still fits immediately.
+	if waited, ok := b.add(context.Background(), orgC, 20*unit, 0); waited || !ok {
 		t.Fatalf("small body before threshold: waited=%v ok=%v, want false true", waited, ok)
 	}
-	b.release(orgC, 20)
+	b.release(orgC, 20*unit)
 	cancelLarge()
 	<-largeDone
-	b.release(orgA, 80)
+	b.release(orgA, 80*unit)
 }
