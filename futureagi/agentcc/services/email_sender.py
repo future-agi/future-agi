@@ -585,7 +585,7 @@ def deliver_email(alert, recipients, subject, body, look_again=False):
 def _budget_rows(budgets, more):
     """A row for each budget: what the gateway said, when, and of which request."""
     listed = sorted(budgets.values(), key=lambda b: b.get("at") or "")
-    rows = {}
+    rows: dict[str, str | list[str]] = {}
     for number, budget in enumerate(listed, start=1):
         context = budget.get("context") or {}
         model = [context.get("model"), context.get("provider")]

@@ -171,6 +171,9 @@ def test_a_budget_whose_email_failed_is_named_later(auth_client, alert, meanwhil
 
     with patch.object(email_sender, "deliver_email", side_effect=refused):
         alert_dispatcher.dispatch_pending(org_id=str(alert.organization_id))
+    alert.refresh_from_db()
+    state = alert.dispatch_state
+    assert state["sending"] == {} and bool(state["pending"]) is not bool(meanwhile)
     saved = auth_client.patch(
         f"{ALERTS_URL}{alert.id}/",
         {"is_active": True, "events": ["budget.exceeded"]},
