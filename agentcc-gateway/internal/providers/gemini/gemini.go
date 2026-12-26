@@ -299,6 +299,15 @@ func (p *Provider) AddsToolSchemas(req *models.ChatCompletionRequest) bool {
 	})
 }
 
+// SentTools is req with the schemas of its functions as model is sent them here, for what
+// they cost.
+func (p *Provider) SentTools(model string, req *models.ChatCompletionRequest) *models.ChatCompletionRequest {
+	if !p.ServesNativeGenAI(model) {
+		return req
+	}
+	return models.WithGeminiToolSchemas(req)
+}
+
 func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
 	api, model := p.modelTarget(req.Model)
 	if api == vertexGemini {

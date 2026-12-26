@@ -1605,17 +1605,24 @@ Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInpu
 - Gemini refuses many keywords of JSON Schema in a function's parameters, and the
   gateway takes them out. An argument with `$ref`, as Pydantic and Zod write it for an
   enumeration, reached the model without its type and its values. Now the gateway says
-  the same in words that Gemini takes: a reference is replaced by what it leads to, a
-  `const` is an `enum` of one, `["string","null"]` stays, and a whole number over 0 is
-  one from 1.
+  the same in words that Gemini takes: a reference stays, with what it leads to once in
+  `$defs`, a `const` is an `enum` of one, `["string","null"]` stays, and a whole number
+  over 0 is one from 1.
 - What is still missing (`not`, `if`, `patternProperties`, other limits, several types
   at once) is named as `tool_schema` in `x-agentcc-translation-drops`.
 - When Gemini refuses a request with such a schema, it goes out once more with the
-  functions exactly as before, and for an hour at once.
+  functions exactly as before, and for an hour at once. That holds for one model at one
+  address, so Vertex AI and the Gemini API are asked apart. The refused call costs nothing.
+- Google's page for Vertex AI names `$ref` and `$defs` among what a function can have. The
+  Gemini API's page names no keywords. The gateway was tried with a stand-in, not with
+  Google itself.
 - The examples in a tool of a Messages client (`input_examples`) have a place in
   Anthropic's own API only. Elsewhere the answer names `input_examples_unsupported`.
-- **Who notices:** agents with tools on Gemini and Vertex. A description that is longer
-  now counts as input. **What to do:** nothing.
+- **Who notices:** agents with tools on Gemini and Vertex, also on the bill. The part that
+  was left out counts as input at each call now. A function is about as long as the client
+  wrote it: one of 4,100 characters, with a definition of 1,000 characters that is used at
+  100 places, went out with 1,100 and goes out with 4,100. **What to do:** nothing, or
+  shorten the description of a tool that a model does not need in full.
 
 ### The answers of agents and of text to speech have a size limit
 

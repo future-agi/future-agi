@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -11,6 +12,7 @@ import (
 func TestGeminiToolSchema(t *testing.T) {
 	object := func(properties string) string { return `{"type":"object","properties":{` + properties + `}}` }
 	const defs = `,"$defs":{"day":{"type":"string","enum":["mon","tue"],"description":"a day"},"tree":{"type":"object","properties":{"kids":{"type":"array","items":{"$ref":"#/$defs/tree"}}}}}}`
+	const day = `"$defs":{"day":{"description":"a day","enum":["mon","tue"],"type":"string"}},`
 	with := func(properties string) string { return strings.TrimSuffix(object(properties), "}") + defs }
 	for _, tc := range []struct {
 		name, schema, sent, before string
@@ -20,11 +22,21 @@ func TestGeminiToolSchema(t *testing.T) {
 		{"closed, with a draft and a default", `{"$schema":"s","type":"object","additionalProperties":false,"properties":{"a":{"type":"string","default":"x"}}}`,
 			`{"properties":{"a":{"type":"string"}},"type":"object"}`, `{"properties":{"a":{"type":"string"}},"type":"object"}`, false},
 		{"a reference", with(`"a":{"$ref":"#/$defs/day","description":"when"}`),
-			`{"properties":{"a":{"description":"when","enum":["mon","tue"],"type":"string"}},"type":"object"}`, `{"properties":{"a":{"description":"when"}},"type":"object"}`, false},
+			`{` + day + `"properties":{"a":{"anyOf":[{"$ref":"#/$defs/day"}],"description":"when"}},"type":"object"}`, `{"properties":{"a":{"description":"when"}},"type":"object"}`, false},
 		{"one that Pydantic writes", with(`"a":{"allOf":[{"$ref":"#/$defs/day"}],"default":"mon"}`),
-			`{"properties":{"a":{"description":"a day","enum":["mon","tue"],"type":"string"}},"type":"object"}`, `{"properties":{"a":{}},"type":"object"}`, false},
+			`{` + day + `"properties":{"a":{"$ref":"#/$defs/day"}},"type":"object"}`, `{"properties":{"a":{}},"type":"object"}`, false},
 		{"one that leads back", with(`"a":{"$ref":"#/$defs/tree"}`),
-			`{"properties":{"a":{"properties":{"kids":{"items":{},"type":"array"}},"type":"object"}},"type":"object"}`, `{"properties":{"a":{}},"type":"object"}`, true},
+			`{"$defs":{"tree":{"properties":{"kids":{"items":{"$ref":"#/$defs/tree"},"type":"array"}},"type":"object"}},"properties":{"a":{"$ref":"#/$defs/tree"}},"type":"object"}`, `{"properties":{"a":{}},"type":"object"}`, false},
+		{"the folder of older drafts", `{"type":"object","properties":{"a":{"$ref":"#/definitions/a~1b"}},"definitions":{"a/b":{"const":"x","description":"~","anyOf":[{"$ref":"#/definitions/c~0d"}]},"c~d":{"type":"string"},"unused":{"type":"string"}}}`,
+			`{"$defs":{"a/b":{"anyOf":[{"$ref":"#/$defs/c~0d"}],"description":"~","enum":["x"],"type":"string"},"c~d":{"type":"string"}},"properties":{"a":{"$ref":"#/$defs/a~1b"}},"type":"object"}`, `{"properties":{"a":{}},"type":"object"}`, false},
+		{"the whole schema is a reference", `{"$ref":"#/definitions/args","definitions":{"args":{"type":"object","properties":{"a":{"$ref":"#/definitions/id"}}},"id":{"type":"string"}}}`,
+			`{"$defs":{"id":{"type":"string"}},"properties":{"a":{"$ref":"#/$defs/id"}},"type":"object"}`, `{}`, false},
+		{"one name in both folders, and a place in the middle", `{"type":"object","properties":{"a":{"$ref":"#/$defs/x"},"b":{"$ref":"#/$defs/x/properties/y"}},"$defs":{"x":{"type":"string"}},"definitions":{"x":{"type":"number"}}}`,
+			`{"properties":{"a":{},"b":{}},"type":"object"}`, `{"properties":{"a":{},"b":{}},"type":"object"}`, true},
+		{"a name that only the other folder has, and an anyOf beside a reference", `{"type":"object","properties":{"a":{"$ref":"#/$defs/x"},"b":{"$ref":"#/definitions/x"},"c":{"$ref":"#/definitions/x","anyOf":[{"type":"string"}]}},"definitions":{"x":{"type":"number"}}}`,
+			`{"$defs":{"x":{"type":"number"}},"properties":{"a":{},"b":{"$ref":"#/$defs/x"},"c":{"anyOf":[{"type":"string"}]}},"type":"object"}`, `{"properties":{"a":{},"b":{},"c":{"anyOf":[{"type":"string"}]}},"type":"object"}`, true},
+		{"a definition that says more than Gemini takes", `{"type":"object","properties":{"a":{"$ref":"#/$defs/x"}},"$defs":{"x":{"type":"string","not":{"const":"y"}}}}`,
+			`{"$defs":{"x":{"type":"string"}},"properties":{"a":{"$ref":"#/$defs/x"}},"type":"object"}`, `{"properties":{"a":{}},"type":"object"}`, true},
 		{"one that leads nowhere", with(`"a":{"$ref":"#/$defs/night"},"b":{"$ref":"https://example.invalid/a.json"}`),
 			`{"properties":{"a":{},"b":{}},"type":"object"}`, `{"properties":{"a":{},"b":{}},"type":"object"}`, true},
 		{"const", object(`"a":{"const":"x"},"b":{"const":7}`), `{"properties":{"a":{"enum":["x"],"type":"string"},"b":{}},"type":"object"}`, `{"properties":{"a":{},"b":{}},"type":"object"}`, true},
@@ -34,7 +46,7 @@ func TestGeminiToolSchema(t *testing.T) {
 		{"limits that are excluded", object(`"a":{"type":"integer","exclusiveMinimum":0,"exclusiveMaximum":10},"b":{"type":"number","exclusiveMinimum":0}`),
 			`{"properties":{"a":{"maximum":9,"minimum":1,"type":"integer"},"b":{"type":"number"}},"type":"object"}`, `{"properties":{"a":{"type":"integer"},"b":{"type":"number"}},"type":"object"}`, true},
 		{"argument names that are keywords", with(`"const":{"$ref":"#/$defs/day"},"default":{"type":"string"}`),
-			`{"properties":{"const":{"description":"a day","enum":["mon","tue"],"type":"string"},"default":{"type":"string"}},"type":"object"}`, `{"properties":{"const":{},"default":{"type":"string"}},"type":"object"}`, false},
+			`{` + day + `"properties":{"const":{"$ref":"#/$defs/day"},"default":{"type":"string"}},"type":"object"}`, `{"properties":{"const":{},"default":{"type":"string"}},"type":"object"}`, false},
 		{"other keywords", object(`"a":{"type":"object","patternProperties":{"^x":{"type":"string"}}}`), `{"properties":{"a":{"type":"object"}},"type":"object"}`, `{"properties":{"a":{"type":"object"}},"type":"object"}`, true},
 		{"no schema", ``, ``, ``, false},
 	} {
@@ -55,54 +67,39 @@ func TestGeminiToolSchema(t *testing.T) {
 	}
 }
 
-// Definitions that use each other many times would fill the memory when each is
-// written out. Such a schema goes out as before.
-func TestAGeminiToolSchemaDoesNotGrowWithoutEnd(t *testing.T) {
-	var b strings.Builder
-	b.WriteString(`{"type":"object","properties":{"a":{"$ref":"#/$defs/d0"}},"$defs":{`)
-	for i := range 40 {
-		next := `"#/$defs/d` + string(rune('0'+(i+1)/10)) + string(rune('0'+(i+1)%10)) + `"`
-		name := `"d` + string(rune('0'+i/10)) + string(rune('0'+i%10)) + `"`
-		if i == 0 {
-			name = `"d0"`
-		}
-		b.WriteString(name + `:{"type":"object","properties":{"l":{"$ref":` + next + `},"r":{"$ref":` + next + `}}},`)
+// What is used at many places goes out once, also when its parts use each other.
+func TestAGeminiToolSchemaKeepsItsLength(t *testing.T) {
+	var places, chain strings.Builder
+	for i := range 100 {
+		fmt.Fprintf(&places, `,"p%d":{"$ref":"#/$defs/address"}`, i)
 	}
-	b.WriteString(`"d40":{"type":"string"}}}`)
-	sent, missing := GeminiToolSchema(json.RawMessage(b.String()), false)
-	if want := `{"properties":{"a":{}},"type":"object"}`; string(sent) != want || !missing {
-		t.Errorf("sent %d bytes, missing %t, want %s", len(sent), missing, want)
+	for i := range 40 {
+		fmt.Fprintf(&chain, `"d%d":{"type":"object","properties":{"l":{"$ref":"#/$defs/d%d"},"r":{"$ref":"#/$defs/d%d"}}},`, i, i+1, i+1)
+	}
+	for name, schema := range map[string]string{
+		"1,000 characters at 100 places":     `{"type":"object","properties":{` + places.String()[1:] + `},"$defs":{"address":{"type":"string","description":"` + strings.Repeat("a", 1_000) + `"}}}`,
+		"40 definitions, each with the next": `{"type":"object","properties":{"a":{"$ref":"#/$defs/d0"}},"$defs":{` + chain.String() + `"d40":{"type":"string"}}}`,
+	} {
+		sent, missing := GeminiToolSchema(json.RawMessage(schema), false)
+		if len(sent) != len(schema) || missing {
+			t.Errorf("%s: %d characters are sent for %d, missing %t", name, len(sent), len(schema), missing)
+		}
 	}
 }
 
-// A definition that is used many times is longer on its way to Gemini than what the client
-// wrote, and a hold counts what is sent.
-func TestALongerToolSchemaIsHeld(t *testing.T) {
-	day := `{"$ref":"#/$defs/day"}`
-	raw := json.RawMessage(`{"type":"object","properties":{"a":` + day + `,"b":` + day + `,"c":` + day + `,"d":` + day + `},"$defs":{"day":{"type":"string","enum":["monday","tuesday","wednesday","thursday","friday"]}}}`)
-	sent, _ := GeminiToolSchema(raw, false)
-	if len(sent) <= len(raw) {
-		t.Fatalf("%d bytes are sent for %d", len(sent), len(raw))
+// Where the words for Gemini are longer than the client's, a hold counts what is sent.
+func TestALongerToolSchemaIsCounted(t *testing.T) {
+	short, grows := json.RawMessage(`{"type":"object","properties":{"a":{"type":"string"}}}`), json.RawMessage(`{"type":"object","properties":{"a":{"const":"x"}}}`)
+	sent, _ := GeminiToolSchema(grows, false)
+	if len(sent) <= len(grows) {
+		t.Fatalf("%d characters are sent for %d", len(sent), len(grows))
 	}
-	short := json.RawMessage(`{"type":"object","properties":{"a":{"type":"string"}}}`)
-	for _, tc := range []struct {
-		provider, model string
-		asBefore        bool
-		want            json.RawMessage
-	}{
-		{"own", "gemini-3.5-flash", false, sent},
-		{"own", "gemini-3.5-flash", true, raw},
-		{"own", "gpt-4o", false, raw},
-		{"openrouter", "google/gemini-3.5-flash", false, raw},
-	} {
-		rc := &RequestContext{Request: &ChatCompletionRequest{Model: tc.model, SchemaAsBefore: tc.asBefore, Tools: []Tool{
-			{Type: "function", Function: ToolFunction{Name: "f", Parameters: short}}, {Type: "function", Function: ToolFunction{Name: "g", Parameters: raw}}}}}
-		tools := rc.FirstForm(tc.provider, tc.model).Tools
-		if string(tools[1].Function.Parameters) != string(tc.want) || string(tools[0].Function.Parameters) != string(short) {
-			t.Errorf("%s at %s: held with %s, want %s", tc.model, tc.provider, tools[1].Function.Parameters, tc.want)
-		}
-		if string(rc.Request.Tools[1].Function.Parameters) != string(raw) {
-			t.Errorf("%s: the request itself has changed", tc.model)
+	for _, asBefore := range []bool{false, true} {
+		req := &ChatCompletionRequest{SchemaAsBefore: asBefore, Tools: []Tool{{Type: "function", Function: ToolFunction{Name: "f", Parameters: short}}, {Type: "function", Function: ToolFunction{Name: "g", Parameters: grows}}}}
+		want := map[bool]json.RawMessage{false: sent, true: grows}[asBefore]
+		tools := WithGeminiToolSchemas(req).Tools
+		if string(tools[0].Function.Parameters) != string(short) || string(tools[1].Function.Parameters) != string(want) || string(req.Tools[1].Function.Parameters) != string(grows) {
+			t.Errorf("as before %t: counted %s and %s, the request has %s", asBefore, tools[0].Function.Parameters, tools[1].Function.Parameters, req.Tools[1].Function.Parameters)
 		}
 	}
 }

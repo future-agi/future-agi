@@ -121,6 +121,7 @@ func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at ho
 // tellsFirstForm lets the holds and estimates of a translated request ask how it goes out
 // (RequestContext.FirstForm).
 func (h *Handlers) tellsFirstForm(ctx context.Context, rc *models.RequestContext) {
+	h.tellsTools(rc)
 	rc.FormAt = func(providerID, model string) *models.ChatCompletionRequest {
 		if h.registry == nil {
 			return rc.Request
@@ -140,6 +141,25 @@ func (h *Handlers) tellsFirstForm(ctx context.Context, rc *models.RequestContext
 			return &asked
 		}
 		return form
+	}
+}
+
+// tellsTools lets the holds and estimates ask how long the tools of a request are on their
+// way: the adapter knows, and not the name of a model.
+func (h *Handlers) tellsTools(rc *models.RequestContext) {
+	rc.ToolsAt = func(providerID, model string, req *models.ChatCompletionRequest) *models.ChatCompletionRequest {
+		if h.registry == nil {
+			return req
+		}
+		provider, _ := h.registry.GetProvider(providerID)
+		orgID, orgCfg := h.resolveOrgConfig(rc)
+		adapter, ok := h.applyOrgProviderOverride(orgID, orgCfg, providerID, provider, true).(interface {
+			SentTools(model string, req *models.ChatCompletionRequest) *models.ChatCompletionRequest
+		})
+		if !ok {
+			return req
+		}
+		return adapter.SentTools(model, req)
 	}
 }
 

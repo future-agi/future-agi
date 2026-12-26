@@ -126,8 +126,8 @@ func (rc *RequestContext) FirstForm(providerID, model string) *ChatCompletionReq
 	if rc.FormAt != nil {
 		form = rc.FormAt(providerID, model)
 	}
-	if providerID != "openrouter" { // which gets the schemas as they are, and pays for most managed calls
-		form = withLongerToolSchemas(model, form)
+	if rc.ToolsAt != nil && len(form.Tools) > 0 {
+		form = rc.ToolsAt(providerID, model, form)
 	}
 	return form
 }

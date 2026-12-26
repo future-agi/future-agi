@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -497,7 +499,7 @@ func TestAFunctionsSchemaForGeminiHasTwoForms(t *testing.T) {
 		return `{"model":"gemini-3.5-flash","messages":[{"role":"user","content":"` + question + `"}],"tools":[{"type":"function","function":{"name":"put","parameters":
 			{"type":"object","properties":{"day":{"$ref":"#/$defs/day"}},"$defs":{"day":{"type":"string","enum":["mon","tue"]}}}}}]}`
 	}
-	const fuller, before = `"parametersJsonSchema":{"properties":{"day":{"enum":["mon","tue"],"type":"string"}},"type":"object"}`, `"parametersJsonSchema":{"properties":{"day":{}},"type":"object"}`
+	const fuller, before = `"parametersJsonSchema":{"$defs":{"day":{"enum":["mon","tue"],"type":"string"}},"properties":{"day":{"$ref":"#/$defs/day"}},"type":"object"}`, `"parametersJsonSchema":{"properties":{"day":{}},"type":"object"}`
 	refuse := false
 	bodies := make(chan string, 10)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -534,6 +536,128 @@ func TestAFunctionsSchemaForGeminiHasTwoForms(t *testing.T) {
 		}
 		if len(bodies) != 0 {
 			t.Errorf("%d more calls", len(bodies))
+		}
+	}
+}
+
+// A hold asks the adapter how long the tools are, and not the name of the model: a tuned
+// model of Gemini has any name, and OpenRouter gets a Gemini model's tools as they are.
+func TestToolsAreHeldAsTheAdapterSendsThem(t *testing.T) {
+	g, err := gemini.New("tuned", config.ProviderConfig{BaseURL: "http://127.0.0.1:1", APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFormsFor(t)
+	f.registry.RegisterProvider("tuned", g, nil)
+	f.registry.RegisterProvider("own", mustOpenAI(t), nil)
+	const written = `{"type":"object","properties":{"a":{"const":"x"}}}`
+	for _, tc := range []struct {
+		provider, model string
+		longer          bool
+	}{{"tuned", "our-shop-model", true}, {"tuned", "gemini-3.5-flash", true}, {"own", "google/gemini-3.5-flash", false}, {"nobody", "gemini-3.5-flash", false}} {
+		for _, client := range []string{"", "anthropic"} {
+			f.rc.Model, f.rc.FormAt = tc.model, nil
+			f.rc.Request = &models.ChatCompletionRequest{Model: tc.model, TranslatedFrom: client, Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+				Tools: []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "f", Parameters: json.RawMessage(written)}}}}
+			if f.handlers.noteTarget(f.rc); client != "" {
+				f.handlers.tellsFirstForm(t.Context(), f.rc)
+			}
+			if held := f.rc.FirstForm(tc.provider, tc.model).Tools[0].Function.Parameters; (len(held) > len(written)) != tc.longer {
+				t.Errorf("%s at %s, client %q: held as %s", tc.model, tc.provider, client, held)
+			}
+		}
+	}
+}
+
+// Whole, streamed and out of the cache: a refused call costs nothing, the answer says what
+// was left out, and what one address of Google refused is asked anew at another one. A
+// function without a reference goes out as the client wrote it.
+func TestAReferenceThatGeminiRefusesCostsNothing(t *testing.T) {
+	const plain, answer = `{"type":"object","properties":{"day":{"type":"string"}}}`, `{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1000,"candidatesTokenCount":100,"totalTokenCount":1100}}`
+	const reference = `{"type":"object","properties":{"day":{"$ref":"#/$defs/day"}},"$defs":{"day":{"type":"string","enum":["mon"]}}}`
+	for _, stream := range []bool{false, true} {
+		calls, refuse := []string(nil), true
+		up := answering(t, func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			calls = append(calls, string(raw))
+			switch {
+			case refuse && strings.Contains(string(raw), `"$ref"`):
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":{"code":400,"message":"no references","status":"INVALID_ARGUMENT"}}`)
+			case stream:
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: "+answer+"\n\n")
+			default:
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, answer)
+			}
+		})
+		srv, run := maxRunGateway(t, up, maxOptions{cost: true})
+		srv.handlers.schemas.documented = func(providers.Provider) bool { return true } // as Google's own address
+		for _, id := range []string{"gemini", "vertex"} {
+			p, err := gemini.New(id, config.ProviderConfig{BaseURL: up.URL + "/" + id, APIKey: "dummy"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv.handlers.registry.RegisterProvider(id, p, []string{map[string]string{"gemini": "gemini-3.5-flash", "vertex": "gemini-3.1-pro-preview"}[id]})
+		}
+		ask := func(run, model, schema string) string {
+			t.Helper()
+			w := maxCall(srv, "/v1/chat/completions", maxBody(model, "where?", `,"max_tokens":200,"tools":[{"type":"function","function":{"name":"put","parameters":`+schema+`}}]`, stream), "x-agentcc-run-id", run)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "ok") {
+				t.Fatalf("stream %t: status %d: %s", stream, w.Code, w.Body)
+			}
+			return w.Header().Get("x-agentcc-translation-drops")
+		}
+		if named := ask("plain", "gemini-3.5-flash", plain); named != "" || len(calls) != 1 || !strings.Contains(calls[0], `"parametersJsonSchema":`+plain) {
+			t.Fatalf("stream %t: without a reference named %q, sent %s", stream, named, calls)
+		}
+		calls = nil
+		if named := ask("refused", "gemini-3.5-flash", reference); named != "tool_schema_unsupported" || len(calls) != 2 {
+			t.Fatalf("stream %t: named %q after %d calls", stream, named, len(calls))
+		}
+		if one, two := run("plain").SpentMicros, run("refused").SpentMicros; one == 0 || one != two || run("refused").HeldMicros != 0 {
+			t.Errorf("stream %t: %d micros for one call, %d for one beside a refused one, %d still held", stream, one, two, run("refused").HeldMicros)
+		}
+		calls = nil
+		if ask("again", "gemini-3.5-flash", reference); len(calls) != 1 || strings.Contains(calls[0], `"$ref"`) {
+			t.Errorf("stream %t: the refused form was sent again: %s", stream, calls)
+		}
+		calls, refuse = nil, false
+		if named := ask("elsewhere", "gemini-3.1-pro-preview", reference); named != "" || len(calls) != 1 || !strings.Contains(calls[0], `"$ref"`) {
+			t.Errorf("stream %t: another address of Google: named %q, sent %s", stream, named, calls)
+		}
+	}
+}
+
+// The answer out of the cache, which has whole ones only, names what is missing as the
+// first one did.
+func TestTheCacheKnowsWhatAFunctionLacks(t *testing.T) {
+	calls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, geminiAnswer)
+	}))
+	t.Cleanup(upstream.Close)
+	p, err := gemini.New("gemini", config.ProviderConfig{BaseURL: upstream.URL, APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, _ := newCachedResponsesBridgeServer(t)
+	srv.handlers.schemas.documented = func(providers.Provider) bool { return true }
+	srv.registry.RegisterProvider(p.ID(), p, []string{"gemini-3.5-flash"})
+	for _, tc := range []struct{ said, named string }{{`"$ref":"#/$defs/day"`, ""}, {`"$ref":"#/$defs/night"`, "tool_schema_unsupported"}} {
+		calls = 0
+		for range 2 {
+			w := postCachedBridge(t, srv, "/v1/chat/completions", fmt.Sprintf(`{"model":"gemini-3.5-flash","messages":[{"role":"user","content":"where?"}],"tools":[{"type":"function","function":{"name":"put","parameters":{"type":"object","properties":{"day":{%s}},"$defs":{"day":{"type":"string"}}}}}]}`, tc.said))
+			if got := w.Header().Get("x-agentcc-translation-drops"); w.Code != http.StatusOK || got != tc.named || !strings.Contains(w.Body.String(), "ok") {
+				t.Errorf("%s: status %d, named %q, want %q: %s", tc.said, w.Code, got, tc.named, w.Body)
+			}
+		}
+		if calls != 1 {
+			t.Errorf("%s: %d calls for one question asked twice", tc.said, calls)
 		}
 	}
 }

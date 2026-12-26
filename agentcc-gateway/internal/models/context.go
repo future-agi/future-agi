@@ -211,6 +211,9 @@ type RequestContext struct {
 	// The attempts of a request run one after the other, so neither needs a lock.
 	FormAt      func(providerID, model string) *ChatCompletionRequest `json:"-"`
 	HeldWithout map[any]bool                                          `json:"-"`
+	// ToolsAt is a request with its tools as the adapter of providerID sends them, where
+	// that is longer than what the client wrote. nil for a request without an adapter.
+	ToolsAt func(providerID, model string, req *ChatCompletionRequest) *ChatCompletionRequest `json:"-"`
 
 	// GuardrailRequest and GuardrailResponse carry the text of a request and
 	// its response, chat-shaped, on the routes that forward the client's own
@@ -678,7 +681,7 @@ func (rc *RequestContext) Release() {
 	rc.removedSecretFingerprints = rc.removedSecretFingerprints[:0]
 	rc.TranslationDrops = nil
 	rc.Sent, rc.FailedForms, rc.FormTimedOut = nil, nil, false
-	rc.FormAt, rc.HeldWithout = nil, nil
+	rc.FormAt, rc.HeldWithout, rc.ToolsAt = nil, nil, nil
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
 	rc.SelectedGuardrailRequest = nil
