@@ -444,7 +444,7 @@ func (f *namedFiles) mediaBlocks(content json.RawMessage) (blocks []bedrockConte
 			if p.ImageURL == nil {
 				continue
 			}
-			block := f.convertImageToBedrock(p.ImageURL.URL)
+			block := f.image(p.ImageURL.URL)
 			if block != nil {
 				blocks = append(blocks, *block)
 			} else {
@@ -487,27 +487,10 @@ func (f *namedFiles) mediaBlocks(content json.RawMessage) (blocks []bedrockConte
 	return blocks, leftOut
 }
 
-func (f *namedFiles) convertImageToBedrock(imageURL string) *bedrockContentBlock {
+func convertImageToBedrock(imageURL string) *bedrockContentBlock {
 	if strings.HasPrefix(imageURL, "data:") {
 		mediaType, data := parseDataURI(imageURL)
 		if data == "" {
-			return nil
-		}
-		return &bedrockContentBlock{
-			Type: "image",
-			Source: &imageSource{
-				Type:      "base64",
-				MediaType: mediaType,
-				Data:      data,
-			},
-		}
-	}
-
-	// Bedrock Claude only supports base64-encoded images, not URL references.
-	// Download the image and convert to base64.
-	if strings.HasPrefix(imageURL, "http://") || strings.HasPrefix(imageURL, "https://") {
-		mediaType, data, err := f.load(imageURL)
-		if err != nil {
 			return nil
 		}
 		return &bedrockContentBlock{

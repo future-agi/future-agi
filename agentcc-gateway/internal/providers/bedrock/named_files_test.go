@@ -35,10 +35,6 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 	return blocks
 }
 
-func convertImageToBedrock(imageURL string) *bedrockContentBlock {
-	return newNamedFiles(context.Background()).convertImageToBedrock(imageURL)
-}
-
 // serveFiles answers each download with body.
 func serveFiles(t *testing.T, body func(*http.Request) io.ReadCloser) {
 	t.Helper()

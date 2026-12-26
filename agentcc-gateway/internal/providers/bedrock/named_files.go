@@ -50,6 +50,19 @@ func (f *namedFiles) sent() { f.share.Keep(f.size) }
 
 func (f *namedFiles) close() { f.share.Close() }
 
+// image is the block of an image part, nil when the image cannot be sent. Claude on
+// Bedrock takes images as base64 only, so one with an address is loaded.
+func (f *namedFiles) image(address string) *bedrockContentBlock {
+	if !strings.HasPrefix(address, "http://") && !strings.HasPrefix(address, "https://") {
+		return convertImageToBedrock(address)
+	}
+	mediaType, data, err := f.load(address)
+	if err != nil {
+		return nil
+	}
+	return &bedrockContentBlock{Type: "image", Source: &imageSource{Type: "base64", MediaType: mediaType, Data: data}}
+}
+
 // load returns the media type and the base64 text of the file at address. An error is
 // about this file alone unless f.err is set.
 func (f *namedFiles) load(address string) (mediaType, data string, err error) {

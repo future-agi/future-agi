@@ -905,7 +905,7 @@ func TestConvertImageToBedrock_DataURI_JPEG(t *testing.T) {
 func TestConvertImageToBedrock_HTTPURL(t *testing.T) {
 	mockImageDownloadClient(t, "image/jpeg", "photo-bytes")
 
-	block := convertImageToBedrock("https://example.com/photo.jpg")
+	block := newNamedFiles(t.Context()).image("https://example.com/photo.jpg")
 	if block == nil {
 		t.Fatal("expected non-nil block")
 	}
