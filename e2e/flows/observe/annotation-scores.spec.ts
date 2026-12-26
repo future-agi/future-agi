@@ -40,9 +40,10 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     steps: [
       'open Annotation scores in a project nobody has scored and read what scores are and how to begin',
       'two people of one organisation give thumbs to the same six traces and differ on one',
-      'open Annotation scores and read one row for the score, and the name of the score nobody gave',
+      'open Annotation scores and read a row for each score, and the name of the score nobody gave',
       'open the score and read the answer, the bars, who scored and whether the two agree',
       'press the thumbs down bar and see exactly the traces that were thumbed down in the Trace list',
+      'open the score given to sessions, press its thumbs down bar and see exactly those sessions in the Sessions list',
       'go back and open the trace on which the two people differ',
       'ask for the scores of end users, of which there are none, and return to everyone',
       'open a range without scores and take the offered range that has them',
@@ -51,12 +52,13 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     backendChecks: [
       'one GET /tracer/score-analytics/overview/ serves the list of scores and no request is made per score',
       'POST /tracer/trace/list_traces_of_session/ carries one ANNOTATION filter of type score and returns the four traces the thumbs down bar counts',
-      'model_hub_score holds the twelve scores in Postgres and in ClickHouse',
+      'the sessions list of the same project returns the two sessions the thumbs down bar of the session score counts',
+      'model_hub_score holds the fifteen scores in Postgres and in ClickHouse',
       'a viewer of the workspace reads both endpoints; another organisation gets 403 or 404 from both',
     ],
     browserChecks: [
       'the row reads 42% thumbs up of 12 scores and the page reads 42% thumbs up, from 12 answers',
-      'the Trace list shows a chip for the score and exactly the four traces',
+      'the Trace list shows a chip for the score and exactly the four traces, the Sessions list exactly the two sessions',
       'the one listed difference shows both answers and opens its trace',
       'a range without scores names the day of the last score and its button brings the row back',
     ],
@@ -78,7 +80,8 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
       const trace = await sendTrace(req, {
         collectorUrl: E2E.collectorUrl, apiKey: keys.apiKey, secretKey: keys.secretKey,
         projectName, rootName: `answer-${i + 1}`,
-        rootAttributes: { 'input.value': `Question ${i + 1}?` },
+        rootAttributes: { 'input.value': `Question ${i + 1}?`, 'session.id': `${suffix}-${i + 1}` },
+        childAttributes: { 'fi.span.kind': 'llm', 'session.id': `${suffix}-${i + 1}` },
         resourceAttributes: { project_type: 'observe' },
       });
       sent.push(trace.traceId);
@@ -92,6 +95,16 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     [projectName, owner.organizationId])), POLL.SPAN_VISIBLE).toHaveLength(1);
   const pid = projects[0].id;
   const scoresPage = `/dashboard/observe/${pid}/score-analytics`;
+  // Each trace is the one of its session, in the order they were sent.
+  let sessions: string[] = [];
+  await expect.poll(async () => {
+    const rows = await probe.ch<{ trace: string; session: string }>(
+      `SELECT DISTINCT toString(trace_id) AS trace, toString(trace_session_id) AS session
+       FROM spans FINAL WHERE project_id = {p:UUID} AND isNotNull(trace_session_id)`, { p: pid });
+    const of = new Map(rows.map((found) => [found.trace, found.session]));
+    sessions = traces.map((id) => of.get(id) ?? '').filter(Boolean);
+    return sessions.length;
+  }, POLL.SPAN_VISIBLE).toBe(SAID.length);
 
   await test.step('nobody has scored: what scores are and how to begin', async () => {
     await page.goto(scoresPage, { waitUntil: 'domcontentloaded' });
@@ -102,34 +115,41 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     await expect(page.getByText(/\/model-hub\/scores\//)).toBeVisible();
   });
 
-  const [helpful, quality] = await test.step('two people give thumbs to the same traces', async () => {
+  const [helpful, solved, quality] = await test.step('two people give thumbs to the same traces, one to three sessions', async () => {
     const create = async (name: string, type: string, settings: object) =>
       (await owner.api.post<{ result: { id: string } }>(LABELS, {
         name, type, project: pid, settings, allow_notes: false,
       })).result.id;
     const ids = [
       await create(`Helpful ${suffix}`, 'thumbs_up_down', {}),
+      await create(`Solved ${suffix}`, 'thumbs_up_down', {}),
       await create(`Quality ${suffix}`, 'star', { no_of_stars: 5 }),
     ];
+    const give = async (who: typeof owner, label: string, sourceType: string, id: string, value: string) => {
+      const response = await scopes.send(who, 'POST', SCORES, {
+        source_type: sourceType, source_id: id, label_id: label, value: { value },
+      });
+      expect(response.status).toBeLessThan(300);
+    };
     for (const [index, answers] of SAID.entries()) {
-      for (const [who, value] of [[owner, answers[0]], [scopes.member, answers[1]]] as const) {
-        const response = await scopes.send(who, 'POST', SCORES, {
-          source_type: 'trace', source_id: traces[index], label_id: ids[0], value: { value },
-        });
-        expect(response.status).toBeLessThan(300);
-      }
+      await give(owner, ids[0], 'trace', traces[index], answers[0]);
+      await give(scopes.member, ids[0], 'trace', traces[index], answers[1]);
+    }
+    for (const [index, value] of ['up', 'down', 'down'].entries()) {
+      await give(owner, ids[1], 'trace_session', sessions[index], value);
     }
     const [{ n }] = await probe.pg<{ n: string }>(
-      'SELECT count(*) AS n FROM model_hub_score WHERE label_id = $1 AND deleted = false', [ids[0]]);
-    expect(Number(n)).toBe(12);
+      'SELECT count(*) AS n FROM model_hub_score WHERE tracer_project_id = $1 AND deleted = false', [pid]);
+    expect(Number(n)).toBe(15);
     // The lists read the mirrored scores.
     await expect.poll(async () => Number((await probe.ch<{ n: string }>(
-      'SELECT count() AS n FROM model_hub_score FINAL WHERE label_id = {l:UUID} AND deleted = false',
-      { l: ids[0] }))[0].n), POLL.CDC_VISIBLE).toBe(12);
+      'SELECT count() AS n FROM model_hub_score FINAL WHERE tracer_project_id = {p:UUID} AND deleted = false',
+      { p: pid }))[0].n), POLL.CDC_VISIBLE).toBe(15);
     return ids;
   });
 
-  const row = page.getByTestId('score-row');
+  const rows = page.getByTestId('score-row');
+  const row = rows.filter({ hasText: `Helpful ${suffix}` });
   await test.step('all scores: one row each, one request for all', async () => {
     const asked: string[] = [];
     page.on('request', (request) => {
@@ -137,11 +157,11 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
       if (request.method() === 'GET' && pathname.startsWith(ONE)) asked.push(pathname);
     });
     await page.goto(scoresPage, { waitUntil: 'domcontentloaded' });
-    await expect(row).toHaveCount(1);
-    await expect(row).toContainText(`Helpful ${suffix}`);
+    await expect(rows).toHaveCount(2);
     await expect(row).toContainText('42% thumbs up');
     await expect(row).toContainText('2 people');
-    await expect(page.getByText(/12 scores on 6 traces, given by 2 people/)).toBeVisible();
+    await expect(rows.filter({ hasText: `Solved ${suffix}` })).toContainText('33% thumbs up');
+    await expect(page.getByText(/15 scores on 6 traces and 3 sessions, given by 2 people/)).toBeVisible();
     await expect(page.getByRole('link', { name: `Quality ${suffix}` })).toBeVisible();
     expect(new Set(asked)).toEqual(new Set([OVERVIEW]));
   });
@@ -184,6 +204,14 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     await expect.poll(() => rowIds(page), { timeout: UI_READY }).toEqual(traces.slice(2).sort());
     // The list says what narrows it.
     await expect(page.getByText(`Helpful ${suffix}`).first()).toBeVisible();
+  });
+
+  await test.step('the thumbs down bar of the session score opens exactly its sessions', async () => {
+    await page.goto(`${scoresPage}?score=${solved}`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('link', { name: 'Thumbs down: 2 answers. Opens 2 sessions' }).click();
+    await expect(page).toHaveURL(new RegExp(`/dashboard/observe/${pid}/sessions`));
+    await expect.poll(() => rowIds(page), { timeout: UI_READY }).toEqual(sessions.slice(1, 3).sort());
+    await expect(page.getByText(`Solved ${suffix}`).first()).toBeVisible();
   });
 
   await test.step('the trace on which the two differ', async () => {
