@@ -172,7 +172,7 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     await expect(page.getByText(/2 scores, 16 answers on 6 traces and 3 sessions, given by 2 people/)).toBeVisible();
     for (const name of ['Helpful', 'Solved']) {
       await expect(page.getByRole('link', {
-        name: `${name} ${suffix}: reviewers differ on 1, 1 of them tied. Show them`,
+        name: `${name} ${suffix}: reviewers differ on 1, 1 of them open. Show them`,
       })).toHaveAttribute('href', /#agreement$/);
     }
     await expect(page.getByRole('link', { name: `Quality ${suffix}` })).toBeVisible();
@@ -307,8 +307,8 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
 
   await test.step('the owner answers again and the two agree on every trace', async () => {
     await page.goto(oneScore, { waitUntil: 'domcontentloaded' });
-    // Tied, and the owner is one of the two: nothing waits for them.
-    await expect(page.getByTestId('score-differ')).toHaveText('It is tied. You have answered every tied one.');
+    // Open, and the owner is one of the two: nothing waits for them.
+    await expect(page.getByTestId('score-differ')).toHaveText('It is open: no answer has more than half. You have answered it.');
     await page.getByRole('button', { name: 'Look at it' }).click();
     const said = page.getByTestId('score-said');
     const saved = page.waitForResponse((response) =>

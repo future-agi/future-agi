@@ -735,15 +735,17 @@ describe("how the differences stand", () => {
     differText({ differ, tied }, { answered: 0, type: "star", ...rest });
   const thumbs = { type: "thumbs_up_down" };
 
-  it("tells the tied ones from those with a majority", () => {
+  it("tells the open ones from those with a majority", () => {
     expect(say(23, 16, thumbs)).toBe(
-      "16 of the 23 are tied; on 7 more than half gave the same answer.",
+      "16 of the 23 are open: no answer has more than half.",
     );
     expect(say(2, 1, thumbs)).toBe(
-      "1 of the 2 is tied; on 1 more than half gave the same answer.",
+      "1 of the 2 is open: no answer has more than half.",
     );
-    expect(say(5, 5, thumbs)).toBe("All are tied.");
-    expect(say(1, 1, thumbs)).toBe("It is tied.");
+    expect(say(5, 5, thumbs)).toBe(
+      "All are open: no answer has more than half.",
+    );
+    expect(say(1, 1, thumbs)).toBe("It is open: no answer has more than half.");
     expect(say(3, 0, thumbs)).toBe(
       "On each of them more than half gave the same answer.",
     );
@@ -752,15 +754,15 @@ describe("how the differences stand", () => {
 
   it("says how far the reader has come, and the order of numbers", () => {
     expect(say(23, 16, { ...thumbs, answered: 4 })).toMatch(
-      / You have answered 4 of the tied\.$/,
+      / You have answered 4 of them\.$/,
     );
-    expect(say(5, 5, { ...thumbs, answered: 5 })).toBe(
-      "All are tied. You have answered every tied one.",
+    expect(say(5, 5, { ...thumbs, answered: 5 })).toMatch(
+      / You have answered all of them\.$/,
     );
     expect(say(38, 29)).toMatch(
-      /The tied ones come first, the furthest apart at the top\.$/,
+      / The open ones come first, the furthest apart at the top\.$/,
     );
-    expect(say(4, 4)).toBe("All are tied. The furthest apart come first.");
+    expect(say(4, 4)).toMatch(/ The furthest apart come first\.$/);
   });
 });
 

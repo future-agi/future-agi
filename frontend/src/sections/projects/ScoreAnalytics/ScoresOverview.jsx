@@ -327,18 +327,16 @@ ScoreRow.propTypes = {
 /** On how many the reviewers of a score differ, leading to them. A link of its
  * own beside that of the row, in the column of the table. */
 function DifferLink({ row, href }) {
-  const tied = row.tied
-    ? `, ${row.tied.toLocaleString()} of them tied`
-    : ", none of them tied";
+  const open = `, ${row.tied ? row.tied.toLocaleString() : "none"} of them open`;
   return (
     <CustomTooltip
       show
-      title={`Reviewers gave different answers on ${row.differ.toLocaleString()}${tied}`}
+      title={`Reviewers gave different answers on ${row.differ.toLocaleString()}${open}: no answer has more than half`}
     >
       <Link
         component={RouterLink}
         to={`${href}#${AGREEMENT_ID}`}
-        aria-label={`${row.label.name}: reviewers differ on ${row.differ.toLocaleString()}${tied}. Show them`}
+        aria-label={`${row.label.name}: reviewers differ on ${row.differ.toLocaleString()}${open}. Show them`}
         data-testid="score-differs"
         sx={{
           ...TEXT_LINK_SX,

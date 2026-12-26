@@ -175,11 +175,11 @@ describe("all scores", () => {
         ]),
     ).toEqual([
       [
-        "Helpful: reviewers differ on 23, 16 of them tied. Show them",
+        "Helpful: reviewers differ on 23, 16 of them open. Show them",
         "/scores?score=t#agreement",
       ],
       [
-        "Verdict: reviewers differ on 2, none of them tied. Show them",
+        "Verdict: reviewers differ on 2, none of them open. Show them",
         "/scores?score=c#agreement",
       ],
     ]);
@@ -519,7 +519,7 @@ describe("one score", () => {
       { onSaved },
     );
     expect(screen.getByTestId("score-differ")).toHaveTextContent(
-      "2 of the 3 are tied; on 1 more than half gave the same answer.",
+      "2 of the 3 are open: no answer has more than half.",
     );
     fireEvent.click(
       screen.getByRole("button", { name: "Go through the 2 open" }),
@@ -566,6 +566,33 @@ describe("one score", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
+  it("names on the button those that wait for the reader", () => {
+    const mine = said("human", "me", "Priya Nair", "up");
+    const button = (found) => {
+      const { unmount } = one(
+        thumbsReport({ details: { reviewers: reviewers(found) } }),
+      );
+      const { textContent } = screen.getByRole("button", { name: /through/ });
+      unmount();
+      return textContent;
+    };
+    const waiting = [difference(1), difference(2)];
+    const answered = difference(3, [mine, ben]);
+    expect(
+      button({ differ: 3, tied: 2, differences: [...waiting, settled(3)] }),
+    ).toBe("Go through the 2 open");
+    expect(
+      button({ differ: 3, tied: 3, differences: [...waiting, answered] }),
+    ).toBe("Go through the other 2");
+    expect(button({ differ: 2, tied: 2, differences: waiting })).toBe(
+      "Go through the 2",
+    );
+    // Only the first of very many are listed.
+    expect(button({ differ: 450, tied: 400, differences: waiting })).toBe(
+      "Go through the first 2",
+    );
+  });
+
   it("keeps what the reader said before, and brings it back", async () => {
     scores["trace-1"] = [
       {
@@ -592,9 +619,9 @@ describe("one score", () => {
         },
       }),
     );
-    // Tied, and the reader is one of the two: nothing here waits for them.
+    // Open, and the reader is one of the two: nothing here waits for them.
     expect(screen.getByTestId("score-differ")).toHaveTextContent(
-      "It is tied. You have answered every tied one.",
+      "It is open: no answer has more than half. You have answered it.",
     );
     fireEvent.click(screen.getByRole("button", { name: "Look at it" }));
     await screen.findByTestId("score-said");

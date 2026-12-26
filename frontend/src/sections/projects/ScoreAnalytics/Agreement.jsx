@@ -22,8 +22,8 @@ import { agreementText, differText, endUsersText } from "./scoreText";
 // Whether those who scored the same things say the same: the reviewers among
 // each other, and the reviewers and the end users. Each with what is counted,
 // what it means, and the things on which they differ, to go through one by one.
-// Where the answers are tied another one gives them a majority: those that wait
-// for the reader's come first, and with each answer there are fewer.
+// Those are open on which no answer has more than half: another one can give it
+// to them. The ones that wait for the reader come first.
 
 const SHOWN_DIFFERENCES = 5;
 /** Where the list of scores leads from a number of differences. */
@@ -157,20 +157,20 @@ Differences.propTypes = {
   itemsFrom: PropTypes.string,
 };
 
-/** "Go through the 14 open", or all of them where none waits for the reader.
- * The list of very many differences ends before they do. */
-const goThrough = (waiting, { differ, differences }) => {
+/** "Go through the 14 open", "the other 9" once the reader has answered some,
+ * or all of them where none waits for the reader. The list of very many
+ * differences ends before they do. */
+const goThrough = (waiting, answered, { differ, differences }) => {
+  const isCut = differ > differences.length;
+  if (waiting && isCut) return `Go through the first ${waiting}`;
+  if (waiting === differ)
+    return differ === 1 ? "Open it" : `Go through the ${differ}`;
   if (waiting)
-    return waiting === differ
-      ? differ === 1
-        ? "Open it"
-        : `Go through the ${differ}`
+    return answered
+      ? `Go through the other ${waiting}`
       : `Go through the ${waiting} open`;
-  return differ > differences.length
-    ? `Look through the first ${differences.length}`
-    : differ === 1
-      ? "Look at it"
-      : `Look through the ${differ}`;
+  if (isCut) return `Look through the first ${differences.length}`;
+  return differ === 1 ? "Look at it" : `Look through the ${differ}`;
 };
 
 function Group({ title, fact, detail, hint, found, children, ...list }) {
@@ -182,13 +182,11 @@ function Group({ title, fact, detail, hint, found, children, ...list }) {
   );
   const tied = differences.filter((entry) => !entry.majority);
   const waiting = tied.filter((entry) => isOpenFor(entry, user?.id)).length;
+  const answered = tied.length - waiting;
   const ordered = {
     ...found,
     differences,
-    order: differText(found, {
-      answered: tied.length - waiting,
-      type: list.label.type,
-    }),
+    order: differText(found, { answered, type: list.label.type }),
   };
   return (
     <Box role="group" aria-label={title || undefined} sx={{ minWidth: 0 }}>
@@ -234,7 +232,7 @@ function Group({ title, fact, detail, hint, found, children, ...list }) {
               open(differences, 0, { opener: event.currentTarget })
             }
           >
-            {goThrough(waiting, ordered)}
+            {goThrough(waiting, answered, ordered)}
           </Button>
         )}
       </Box>

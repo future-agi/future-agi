@@ -607,36 +607,35 @@ export function agreementText(reviewers, { label, kind }, scale) {
   };
 }
 
-/** How the differences stand and how they are listed: "16 of the 23 are tied;
- * on 7 more than half gave the same answer." `answered` are the tied ones that
- * have the reader's own answer. */
-export function differText({ differ, tied }, { answered, type }) {
-  const most = differ - tied;
+/** How the differences stand and how they are listed: "16 of the 23 are open: no
+ * answer has more than half." `tied` is the server's word for the open ones;
+ * `answered` are those of them that have the reader's own answer. */
+export function differText({ differ, tied: open }, { answered, type }) {
   const first = type === "star" || type === "numeric";
   const parts = [];
-  if (!tied)
+  if (!open)
     parts.push(
       differ === 1
         ? "More than half gave the same answer."
         : "On each of them more than half gave the same answer.",
     );
-  else if (!most) parts.push(differ === 1 ? "It is tied." : "All are tied.");
-  else
+  else {
+    let which = `${open.toLocaleString()} of the ${differ.toLocaleString()} ${
+      open === 1 ? "is" : "are"
+    }`;
+    if (open === differ) which = differ === 1 ? "It is" : "All are";
+    parts.push(`${which} open: no answer has more than half.`);
+  }
+  if (open && answered > 0)
     parts.push(
-      `${tied.toLocaleString()} of the ${differ.toLocaleString()} ${
-        tied === 1 ? "is" : "are"
-      } tied; on ${most.toLocaleString()} more than half gave the same answer.`,
-    );
-  if (tied && answered > 0)
-    parts.push(
-      answered === tied
-        ? "You have answered every tied one."
-        : `You have answered ${answered.toLocaleString()} of the tied.`,
+      answered === open
+        ? `You have answered ${open === 1 ? "it" : "all of them"}.`
+        : `You have answered ${answered.toLocaleString()} of them.`,
     );
   if (first && differ > 1)
     parts.push(
-      tied && most
-        ? "The tied ones come first, the furthest apart at the top."
+      open && open < differ
+        ? "The open ones come first, the furthest apart at the top."
         : "The furthest apart come first.",
     );
   return parts.join(" ");
