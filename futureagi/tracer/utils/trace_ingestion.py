@@ -1,4 +1,5 @@
 import base64
+import dataclasses
 import json
 import math
 import re
@@ -29,6 +30,8 @@ from tracer.models.project import Project
 from tracer.services.clickhouse.v2.curated_writer import (
     CuratedEndUser,
     CuratedSession,
+    end_user_carries_hash,
+    end_user_carries_metadata,
 )
 from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_end_user_id,
@@ -755,6 +758,7 @@ def _resolve_end_user_ids(
     """
     end_user_id_map: dict[tuple, uuid.UUID] = {}
     curated: list[CuratedEndUser] = []
+    curated_index: dict[tuple, int] = {}
 
     for d in parsed_data_list:
         end_user = d.get("end_user")
@@ -768,7 +772,19 @@ def _resolve_end_user_ids(
             str(project.id),
             user_id_type,
         )
+        user_id_hash = _sanitize_nonfinite_floats(end_user.get("user_id_hash"))
+        metadata = _sanitize_nonfinite_floats(end_user.get("metadata", {}))
         if key in end_user_id_map:
+            # One row per user: a later span's hash / metadata replace the
+            # earlier ones only when it carries them.
+            index = curated_index[key]
+            changes: dict[str, Any] = {}
+            if end_user_carries_hash(user_id_hash):
+                changes["user_id_hash"] = user_id_hash
+            if end_user_carries_metadata(metadata):
+                changes["metadata"] = metadata
+            if changes:
+                curated[index] = dataclasses.replace(curated[index], **changes)
             continue
         eu_id = deterministic_end_user_id(
             project.id,
@@ -777,6 +793,7 @@ def _resolve_end_user_ids(
             user_id_type,
         )
         end_user_id_map[key] = eu_id
+        curated_index[key] = len(curated)
         curated.append(
             CuratedEndUser(
                 project_id=project.id,
@@ -784,8 +801,8 @@ def _resolve_end_user_ids(
                 organization_id=organization_id,
                 user_id=str(end_user["user_id"]),
                 user_id_type=user_id_type,
-                user_id_hash=_sanitize_nonfinite_floats(end_user.get("user_id_hash")),
-                metadata=_sanitize_nonfinite_floats(end_user.get("metadata", {})),
+                user_id_hash=user_id_hash,
+                metadata=metadata,
             )
         )
 

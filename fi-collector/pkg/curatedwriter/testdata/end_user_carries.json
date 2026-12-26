@@ -1,0 +1,61 @@
+{
+  "description": "Shared cases for the end_users 'carries a hash / metadata' rule. fi-collector/pkg/curatedwriter/curatedwriter_test.go and futureagi/tracer/tests/test_end_users_keep_hash_metadata.py both run every case, so the Go and Python live writers stay in lockstep. `user_id_hash` and `metadata` are the text each writer receives (an absent attribute, or an empty OTLP value, arrives as \"\" / \"{}\"); `version` is the row version: `epoch` when the row carries neither, else `now`.",
+  "cases": [
+    {
+      "name": "neither (converter defaults)",
+      "user_id_hash": "",
+      "metadata": "{}",
+      "carries_hash": false,
+      "carries_metadata": false,
+      "version": "epoch"
+    },
+    {
+      "name": "neither (empty metadata text)",
+      "user_id_hash": "",
+      "metadata": "",
+      "carries_hash": false,
+      "carries_metadata": false,
+      "version": "epoch"
+    },
+    {
+      "name": "hash only",
+      "user_id_hash": "H1",
+      "metadata": "{}",
+      "carries_hash": true,
+      "carries_metadata": false,
+      "version": "now"
+    },
+    {
+      "name": "metadata only",
+      "user_id_hash": "",
+      "metadata": "{\"plan\":\"pro\"}",
+      "carries_hash": false,
+      "carries_metadata": true,
+      "version": "now"
+    },
+    {
+      "name": "both",
+      "user_id_hash": "H1",
+      "metadata": "{\"plan\":\"pro\"}",
+      "carries_hash": true,
+      "carries_metadata": true,
+      "version": "now"
+    },
+    {
+      "name": "string attribute \"null\" is sent text, so it is carried",
+      "user_id_hash": "",
+      "metadata": "null",
+      "carries_hash": false,
+      "carries_metadata": true,
+      "version": "now"
+    },
+    {
+      "name": "empty list is carried",
+      "user_id_hash": "",
+      "metadata": "[]",
+      "carries_hash": false,
+      "carries_metadata": true,
+      "version": "now"
+    }
+  ]
+}

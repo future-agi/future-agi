@@ -1445,6 +1445,23 @@ func TestConvertWithIdentities_NonStringMetadata_JSONEncoded(t *testing.T) {
 	}
 }
 
+func TestConvertWithIdentities_EmptyValueHashAndMetadataAsAbsent(t *testing.T) {
+	// An empty OTLP value is dropped by the Python ingest, so it must coerce to
+	// ""/"{}" here too, not the "null" text that would count as carried metadata.
+	traces := buildObserveSpanWith("u1", true, "", false, "", false)
+	a := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
+	a.PutEmpty("user.id.hash")
+	a.PutEmpty("user.metadata")
+	_, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eu := ids.EndUsers()[0]
+	if eu.UserIDHash != "" || eu.Metadata != "{}" {
+		t.Errorf("empty values: got hash=%q metadata=%q want \"\" and \"{}\"", eu.UserIDHash, eu.Metadata)
+	}
+}
+
 func TestConvertWithIdentities_MetadataHTMLNotEscaped(t *testing.T) {
 	// A map metadata value containing <, >, & must stay LITERAL (byte-parity
 	// with Python json.dumps(ensure_ascii=False) in curated_writer), NOT become
