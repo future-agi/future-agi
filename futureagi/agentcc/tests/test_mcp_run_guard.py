@@ -220,7 +220,9 @@ def _slow(*_args):
 def _call_guard(view, org, user, run_id, scope):
     client = MagicMock()
     client.get_run_guard.return_value = _state(org, scope)
-    client.stop_run.return_value = _state(org, scope, stopped=True)
+    client.stop_run.side_effect = lambda _org, asked, **_: _state(
+        org, asked, stopped=True
+    )
     client.resume_run.return_value = _state(org, scope)
     factory = APIRequestFactory()
     path = f"/agentcc/mcp/runs/{run_id}/"
@@ -275,14 +277,10 @@ def test_a_model_call_makes_a_run_only_for_its_organization_and_period():
         org, "req-old", agent_run_id="run-old", started_at=now - timedelta(days=8)
     )
     _log_model_call(org, "req-erased", agent_run_id="run-erased", deleted=True)
-    _log_model_call(org, "req-one", agent_run_id="run-two-scopes", budget_scope="one")
-    _log_model_call(org, "req-two", agent_run_id="run-two-scopes", budget_scope="two")
-
     for run_id, status in (
         ("run-other", 404),
         ("run-old", 404),
         ("run-erased", 404),
-        ("run-two-scopes", 409),
     ):
         for view in (MCPRunGuardView, MCPRunStopView, MCPRunResumeView):
             response, client = _call_guard(view, org, admin, run_id, run_id)
@@ -290,11 +288,11 @@ def test_a_model_call_makes_a_run_only_for_its_organization_and_period():
             assert client.mock_calls == []
 
 
-def test_the_scopes_of_tool_calls_and_of_model_calls_are_all_offered():
+def test_a_stop_reaches_the_scopes_of_the_tool_calls_and_of_the_model_calls():
     org, admin = _make_org_and_user("rg-models-tools")
     _seed_run(org, "evt-mixed", run_id="run-models", budget_scope="")
     _log_model_call(org, "req-mixed", budget_scope="models-scope")
-    for view in (MCPRunGuardView, MCPRunStopView, MCPRunResumeView):
+    for view in (MCPRunGuardView, MCPRunResumeView):
         response, client = _call_guard(view, org, admin, "run-models", "run-models")
         assert response.status_code == 409
         assert response.data["details"]["budget_scopes"] == [
@@ -302,10 +300,66 @@ def test_the_scopes_of_tool_calls_and_of_model_calls_are_all_offered():
             "run-models",
         ]
         assert client.mock_calls == []
-    for scope in ("models-scope", "run-models"):
-        response, client = _call_guard(MCPRunStopView, org, admin, f"~{scope}", scope)
-        assert response.status_code == 200, response.data
-        assert client.stop_run.call_args.args == (str(org.pk), scope)
+    response, client = _call_guard(
+        MCPRunStopView, org, admin, "run-models", "run-models"
+    )
+    assert response.status_code == 200, response.data
+    assert response.data["stopped"] is True
+    assert response.data["stopped_scopes"] == ["models-scope", "run-models"]
+    assert response.data["scopes_left"] == []
+    assert response.data["run_id"] == "run-models"
+    assert [call.args for call in client.stop_run.call_args_list] == [
+        (str(org.pk), "models-scope"),
+        (str(org.pk), "run-models"),
+    ]
+    assert sorted(
+        audit["run_scope"]
+        for audit in AuditLog.objects.filter(
+            organization=org, action="mcp_run_stop"
+        ).values_list("metadata", flat=True)
+    ) == ["models-scope", "run-models"]
+
+
+@pytest.mark.parametrize(
+    "failing, stopped, asked",
+    [
+        ({"b"}, ["a", "c", "d", "e"], 5),
+        ({"a", "b"}, ["c", "d", "e"], 5),
+        ({"a", "b", "c", "d"}, [], 3),
+        ({"b", "c", "d"}, ["a"], 4),
+    ],
+)
+def test_a_stop_names_the_scopes_that_it_could_not_reach(failing, stopped, asked):
+    org, admin = _make_org_and_user("rg-left")
+    for scope in ("a", "b", "c", "d", "e"):
+        _log_model_call(org, f"req-{scope}", budget_scope=scope)
+    client = MagicMock()
+
+    def stop(_org, scope, **_):
+        if scope in failing:
+            raise GatewayClientError("no answer", status_code=502)
+        return _state(org, scope, stopped=True)
+
+    client.stop_run.side_effect = stop
+    request = APIRequestFactory().post("/", {}, format="json")
+    request.organization = org
+    force_authenticate(request, user=admin)
+    with patch("agentcc.views.mcp_run_guard.get_gateway_client", return_value=client):
+        response = MCPRunStopView.as_view()(request, run_id="run-models")
+    assert client.stop_run.call_count == asked
+    assert (
+        AuditLog.objects.filter(organization=org, action="mcp_run_stop").count()
+    ) == len(stopped)
+    if not stopped:
+        assert (response.status_code, response.data["code"]) == (
+            502,
+            "gateway_unreachable",
+        )
+        return
+    assert response.status_code == 200, response.data
+    assert response.data["stopped"] is False
+    assert response.data["stopped_scopes"] == stopped
+    assert response.data["scopes_left"] == sorted({*"abcde"} - {*stopped})
 
 
 @pytest.mark.parametrize(
@@ -333,16 +387,13 @@ def test_a_gateway_without_a_store_for_stops_says_so(error, status, code):
     assert not AuditLog.objects.filter(organization=org).exists()
 
 
-VIEWS = (MCPRunGuardView, MCPRunStopView, MCPRunResumeView)
-
-
 def test_each_budget_scope_of_a_run_is_stopped_by_itself(django_assert_num_queries):
     org, admin = _make_org_and_user("rg-scopes")
     for index, scope in enumerate((None, "one", "two")):
         _log_model_call(org, f"req-{index}", budget_scope=scope)
     _log_model_call(org, "req-3", agent_run_id="run-beside", budget_scope="two")
 
-    for view in VIEWS:
+    for view in (MCPRunGuardView, MCPRunResumeView):
         response, client = _call_guard(view, org, admin, "run-models", "run-models")
         assert response.status_code == 409
         assert response.data["code"] == "run_scope_ambiguous"

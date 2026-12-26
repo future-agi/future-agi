@@ -432,13 +432,16 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
   request logs can stop only a run that has called a tool. The answer says which it is.
 - The look-up is held to the same time limit as the Logs page. After it, the answer is
   400 `query_timeout`: "The run was not stopped: the look-up took too long."
-- A run whose calls have several budget scopes answers 409 `run_scope_ambiguous`, as
-  before. The answer names them in `details.budget_scopes`, and the page offers each by
-  itself and says which calls it stopped. In the API, a `~` before a budget scope asks for
-  that very one.
-- The scopes of a run's tool calls and of its model calls count together. Before, only
-  those of the tool calls did: a run whose tool calls had no scope was said to be stopped
-  while its model calls went on in theirs. The API answers such a run with that 409 now.
+- A stop reaches every budget scope that the stored calls of the run have, those of its
+  tool calls and those of its model calls. Before, a run with several was refused with 409,
+  and a run whose tool calls had no scope was said to be stopped while its model calls went
+  on in theirs. The answer has two new fields: `stopped_scopes`, and `scopes_left` for
+  those whose stop the gateway did not confirm. `stopped` is `true` when none is left. A
+  budget scope can belong to other runs: they are stopped too, as before.
+- Its state and Resume are for each scope by itself. For the run ID alone they answer 409
+  `run_scope_ambiguous`, as before, and name the scopes in `details.budget_scopes`. The page
+  offers each of them. In the API, a `~` before a budget scope asks for that very one, also
+  to stop it alone.
 - The run's own page (AI Gateway > Runs) has Stop run and Resume run, for an Owner or
   Admin, up to seven days after its last request.
 - A gateway without Redis, or whose Redis is away, cannot stop a run. The page and the
@@ -447,7 +450,9 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
 - The refusal names the page first where every run can be resumed: AI Gateway > Runs.
 
 Proof: `test_a_run_that_has_called_only_models_is_stopped_and_resumed`,
-`test_the_scopes_of_tool_calls_and_of_model_calls_are_all_offered`,
+`test_a_stop_reaches_the_scopes_of_the_tool_calls_and_of_the_model_calls`,
+`test_a_stop_names_the_scopes_that_it_could_not_reach`,
+`TestAStopOfEachScopeOfARunHoldsOnEveryGateway`,
 `test_a_model_call_makes_a_run_only_for_its_organization_and_period`,
 `test_a_gateway_without_a_store_for_stops_says_so`,
 `test_each_budget_scope_of_a_run_is_stopped_by_itself`,
@@ -458,7 +463,7 @@ Proof: `test_a_run_that_has_called_only_models_is_stopped_and_resumed`,
 
 **Who notices:** Owners and Admins who stop a run, and agents that send
 `x-agentcc-run-id` on calls other than chat. **What to do:** a program that stops runs over
-the API handles the 409: it stops each scope in `details.budget_scopes`.
+the API reads `scopes_left`, and stops the run again when it is not empty.
 
 ### The Webhooks page says when nothing is sent
 

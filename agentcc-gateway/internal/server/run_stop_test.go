@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
@@ -195,6 +197,63 @@ func TestACallUnderWayAtTheStopIsNotTriedAgain(t *testing.T) {
 			})
 		}
 	}
+}
+
+// The tool calls of a run and its model calls can be in different budget scopes. Once the
+// control plane has stopped each of them at one gateway, no call of the run goes through at
+// any gateway on the same store, and another run goes on.
+func TestAStopOfEachScopeOfARunHoldsOnEveryGateway(t *testing.T) {
+	prefix := fmt.Sprintf("run-stop-scopes:%d:", time.Now().UnixNano())
+	client := r7AgentRedis(t, prefix)
+	store := redisstate.NewAgentBudgetStore(client, prefix)
+	type gateway struct {
+		*okGateway
+		tools *mcp.EnvelopeRunGuard
+	}
+	var gateways []gateway
+	for range 2 {
+		budget := agentbudget.New(agentbudget.Deps{Store: store})
+		g := newOKGatewayWith(t, []pipeline.Plugin{budget})
+		g.srv.handlers.SetRunBudget(budget)
+		gateways = append(gateways, gateway{g, mcp.NewRunGuard(mcp.RunGuardConfig{
+			States: agentbudget.NewScopes(store, time.Minute), Calls: redisstate.NewToolCallBudgetStore(client), KeyPrefix: prefix})})
+	}
+	var routes []cgRoute
+	for _, name := range []string{"openai chat", "anthropic messages", "openai responses", "openai embeddings"} {
+		c := okCaseNamed(t, name)
+		routes = append(routes, cgRoute{name: name, route: c.route, model: c.model, body: c.body, json: true})
+	}
+	// The run's tool calls send no scope, and its model calls one, in a header or in the body.
+	check := func(when, run, scope string, refused bool) {
+		t.Helper()
+		for i, g := range gateways {
+			denial := g.tools.Check(&mcp.CallContext{ToolCallID: fmt.Sprintf("%s-%s-%d", when, run, i), Agent: models.AgentContext{RunID: run}, Principal: mcp.Principal{OrgID: okOrg}})
+			if (denial != nil) != refused || refused && denial.Code != agentbudget.CodeRunStopped {
+				t.Errorf("%s: a tool call of %s at gateway %d: %+v", when, run, i+1, denial)
+			}
+			for _, rt := range routes {
+				for _, inBody := range []bool{false, true} {
+					before, meta, headers := cgCalls(g.okGateway), "", []string{"x-agentcc-run-id", run, "x-agentcc-budget-scope", scope}
+					if inBody {
+						meta, headers = `"metadata":{"agent":{"run_id":"`+run+`","budget_scope":"`+scope+`"}}`, nil
+					}
+					w := cgSend(t, g.okGateway, rt, meta, headers...)
+					if calls := cgCalls(g.okGateway) - before; (w.Code == http.StatusPaymentRequired) != refused || (calls == 0) != refused {
+						t.Errorf("%s: %s of %s at gateway %d, in the body %v: HTTP %d after %d calls: %s", when, rt.name, run, i+1, inBody, w.Code, calls, w.Body)
+					}
+				}
+			}
+		}
+	}
+	check("before", "run-1", "models", false)
+	admin := adminGuardServer(t, prefix, client)
+	for _, scope := range []string{"models", "run-1"} {
+		if w := serve(admin, "POST", "/-/orgs/"+okOrg+"/runs/"+scope+"/stop", "", adminGuardBearer); w.Code != http.StatusOK {
+			t.Fatalf("stop of %s: %d %s", scope, w.Code, w.Body)
+		}
+	}
+	check("stopped", "run-1", "models", true)
+	check("beside it", "run-2", "others", false)
 }
 
 // The log names the run of a call on every API, so that the run can be found and stopped.

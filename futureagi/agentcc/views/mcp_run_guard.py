@@ -42,6 +42,10 @@ RUN_GUARD_UNAVAILABLE_MESSAGE = (
     "the stops in is not available."
 )
 
+# A stop asks the gateway once for each budget scope. One that does not answer is not
+# asked hundreds of times.
+_MAX_FAILED_STOPS = 3
+
 # What did not happen when the look-up of a run was cut off.
 _NOT_DONE = {
     "get_run_guard": "The state of the run is not known",
@@ -76,6 +80,14 @@ class MCPRunGuardStateSerializer(serializers.Serializer):
     max_calls = serializers.IntegerField(allow_null=True)
     on_breach = serializers.CharField(allow_blank=True)
     paused = serializers.BooleanField()
+
+
+class MCPRunStopResultSerializer(MCPRunGuardStateSerializer):
+    """The state after a stop, and which budget scopes of the run it reached."""
+
+    stopped_scopes = serializers.ListField(child=serializers.CharField())
+    # Those that go on: the gateway did not confirm their stop.
+    scopes_left = serializers.ListField(child=serializers.CharField())
 
 
 class MCPRunStopRequestSerializer(serializers.Serializer):
@@ -251,20 +263,19 @@ class _RunGuardView(APIView):
         if not scopes:
             stored = resolve_org_log_storage_mode(org_id) != "off"
             return self._gm.not_found(_NOT_FOUND if stored else _NOT_FOUND_WITHOUT_LOGS)
-        if len(scopes) > 1:
+        if len(scopes) > 1 and command != "stop_run":
             response = self._gm.custom_error_response(
                 409,
                 "The calls of this run have more than one budget scope: "
-                f"{', '.join(sorted(scopes))}. Each is stopped and resumed by itself.",
+                f"{', '.join(sorted(scopes))}. Each has its own state and is resumed "
+                "by itself.",
                 code="run_scope_ambiguous",
             )
             response.data["details"] = {"budget_scopes": sorted(scopes)}
             return response
-        [run_scope] = scopes
-        if (
-            _RUN_ID_RE.fullmatch(run_id) is None
-            or _RUN_ID_RE.fullmatch(run_scope) is None
-        ):
+        # A stop is for the whole run: it reaches every scope that the gateway can name.
+        targets = sorted(scope for scope in scopes if _RUN_ID_RE.fullmatch(scope))
+        if _RUN_ID_RE.fullmatch(run_id) is None or not targets:
             return self._gm.custom_error_response(
                 400, "The run ID is invalid.", code="invalid_run_id"
             )
@@ -280,19 +291,26 @@ class _RunGuardView(APIView):
                     400, _INVALID_STOP, code="invalid_stop_reason"
                 )
 
-        try:
-            call = getattr(get_gateway_client(), command)
-            state = _guard_state(
-                call(str(org_id), run_scope, **kwargs), str(org_id), run_scope
-            )
-        except Exception as exc:  # noqa: BLE001 - boundary exception handling
-            # The gateway's response body or transport error can carry private
-            # diagnostics. Keep the same typed refusal as other MCP reads.
-            logger.warning(
-                "mcp_run_guard_gateway_error",
-                command=command,
-                exception_type=type(exc).__name__,
-            )
+        states, failures = {}, []
+        for run_scope in targets:
+            try:
+                call = getattr(get_gateway_client(), command)
+                states[run_scope] = _guard_state(
+                    call(str(org_id), run_scope, **kwargs), str(org_id), run_scope
+                )
+            except Exception as exc:  # noqa: BLE001 - boundary exception handling
+                # The gateway's response body or transport error can carry private
+                # diagnostics. Keep the same typed refusal as other MCP reads.
+                logger.warning(
+                    "mcp_run_guard_gateway_error",
+                    command=command,
+                    exception_type=type(exc).__name__,
+                )
+                failures.append(exc)
+                if len(failures) == _MAX_FAILED_STOPS:
+                    break
+        if not states:
+            exc = failures[-1]
             if (
                 isinstance(exc, GatewayClientError)
                 and exc.error_code == RUN_GUARD_UNAVAILABLE
@@ -307,14 +325,15 @@ class _RunGuardView(APIView):
         if audit_action is not None:
             try:
                 with transaction.atomic():
-                    AuditLog.no_workspace_objects.create(
-                        organization_id=org_id,
-                        actor=request.user,
-                        action=audit_action,
-                        scope=AuditScope.ORGANIZATION,
-                        target_id=_run_target(org_id, run_scope),
-                        metadata={"run_id": run_id, "run_scope": run_scope},
-                    )
+                    for run_scope in states:
+                        AuditLog.no_workspace_objects.create(
+                            organization_id=org_id,
+                            actor=request.user,
+                            action=audit_action,
+                            scope=AuditScope.ORGANIZATION,
+                            target_id=_run_target(org_id, run_scope),
+                            metadata={"run_id": run_id, "run_scope": run_scope},
+                        )
             except DatabaseError:
                 logger.warning("mcp_run_guard_audit_failed", action=audit_action)
                 # A confirmed gateway effect cannot be rolled back locally.
@@ -325,7 +344,16 @@ class _RunGuardView(APIView):
                     code="audit_unavailable",
                 )
         # Answer with the ID the caller used so the Console keeps its row.
-        return Response({**state, "run_id": run_id})
+        state = {**next(iter(states.values())), "run_id": run_id}
+        if command == "stop_run":
+            left = sorted(scopes - states.keys())
+            state.update(
+                stopped=not left,
+                calls=sum(of_scope["calls"] for of_scope in states.values()),
+                stopped_scopes=list(states),
+                scopes_left=left,
+            )
+        return Response(state)
 
 
 class MCPRunGuardView(_RunGuardView):
@@ -339,7 +367,11 @@ class MCPRunStopView(_RunGuardView):
 
     @swagger_auto_schema(
         request_body=MCPRunStopRequestSerializer,
-        responses={**_RESPONSES, 503: AgentccErrorResponseSerializer},
+        responses={
+            **_RESPONSES,
+            200: MCPRunStopResultSerializer,
+            503: AgentccErrorResponseSerializer,
+        },
         runtime_request_validation=True,
         runtime_response_validation=True,
     )

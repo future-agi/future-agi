@@ -144,7 +144,8 @@ describe("RunGuardControl state", () => {
     expect(await within(scoped).findByText("Running")).toBeInTheDocument();
     expect(await within(own).findByText("Running")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getAllByRole("button", { name: "Stop run" })).toHaveLength(2);
+    // One for the whole run, and one for each budget scope.
+    expect(screen.getAllByRole("button", { name: "Stop run" })).toHaveLength(3);
 
     fireEvent.click(within(scoped).getByRole("button", { name: "Stop run" }));
     const dialog = await screen.findByRole("dialog");
@@ -179,6 +180,77 @@ describe("RunGuardControl state", () => {
         "Stopped. Calls with this run ID and no budget scope are refused until it is resumed. Calls with a budget scope go on: stop that scope by itself.",
       ),
     ).toBeInTheDocument();
+  });
+
+  const wholeRun = async (scopes, reach) => {
+    const stopped = new Set();
+    const name = (url) => /runs\/~(.+)\/[a-z]+\/$/.exec(url)?.[1];
+    state.get.mockImplementation(async (url) => {
+      if (url === GUARD_URL)
+        throw httpError(409, {
+          code: "run_scope_ambiguous",
+          result: "The calls of this run have more than one budget scope.",
+          details: { budget_scopes: scopes },
+        });
+      return {
+        data: {
+          status: true,
+          result: guard({ stopped: stopped.has(name(url)) }),
+        },
+      };
+    });
+    state.post.mockImplementation(async () => {
+      reach.stopped_scopes.forEach((scope) => stopped.add(scope));
+      const result = guard({ stopped: !reach.scopes_left.length, ...reach });
+      return { data: { status: true, result } };
+    });
+    renderMcp(<RunGuardControl runId={RUN} />);
+    const run = await screen.findByRole("region", { name: "Run guard" });
+    await screen.findAllByText("Running");
+    fireEvent.click(
+      within(run).getAllByRole("button", { name: "Stop run" })[0],
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Stop run",
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(state.post.mock.calls.map(([url]) => url)).toEqual([STOP_URL]);
+  };
+
+  it("stops every budget scope of a run at once", async () => {
+    await wholeRun(["scope-a", RUN], {
+      stopped_scopes: ["scope-a", RUN],
+      scopes_left: [],
+    });
+    expect(await screen.findAllByText("Stopped")).toHaveLength(2);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      `Run stopped. Its model calls and tool calls are refused in each of its budget scopes until that scope is resumed: scope-a, ${RUN}.`,
+    );
+  });
+
+  it("names the budget scopes that a stop did not reach", async () => {
+    await wholeRun(["scope-a", RUN], {
+      stopped_scopes: [RUN],
+      scopes_left: ["scope-a"],
+    });
+    expect(await screen.findAllByText("Stopped")).toHaveLength(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      `The run is not stopped as a whole. Stopped: ${RUN}. Not stopped: scope-a. These calls go on: stop the run again.`,
+    );
+  });
+
+  it("shows twenty budget scopes until more are asked for", async () => {
+    const scopes = Array.from({ length: 23 }, (_, i) => `scope-${i}`);
+    await wholeRun(scopes, { stopped_scopes: scopes, scopes_left: [] });
+    const shown = () =>
+      screen.getAllByRole("region", { name: /^Run guard: Budget scope/ });
+    expect(shown()).toHaveLength(20);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show 3 more budget scopes" }),
+    );
+    expect(shown()).toHaveLength(23);
   });
 
   it("keeps a failed read out of the general error message", async () => {

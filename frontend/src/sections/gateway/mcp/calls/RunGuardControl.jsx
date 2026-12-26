@@ -100,6 +100,30 @@ function runGuardError(error, runId, outcome) {
   return apiErrorMessage(error, fallback);
 }
 
+// What a stop reached: the budget scopes of the run, and those that go on.
+const reachOf = (state) => ({
+  stopped: state?.stopped_scopes || [],
+  left: state?.scopes_left || [],
+});
+
+function stopFeedback(state, target) {
+  const { stopped, left } = reachOf(state);
+  if (left.length)
+    return {
+      tone: "warning",
+      text: `The run is not stopped as a whole. Stopped: ${stopped.join(", ")}. Not stopped: ${left.join(", ")}. These calls go on: stop the run again.`,
+    };
+  if (stopped.length > 1)
+    return {
+      tone: "success",
+      text: `Run stopped. Its model calls and tool calls are refused in each of its budget scopes until that scope is resumed: ${stopped.join(", ")}.`,
+    };
+  return { tone: "success", text: target.stopped };
+}
+
+// A run can have a scope for each call, and each control reads its own state.
+const SHOWN_SCOPES = 20;
+
 const isGuard = (value) =>
   Boolean(value) && typeof value === "object" && "stopped" in value;
 
@@ -152,6 +176,7 @@ export default function RunGuardControl({ runId, scope }) {
   const [reason, setReason] = useState("");
   const [reasonError, setReasonError] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [showAll, setShowAll] = useState(false);
 
   // Counts the Stop and Resume answers. A read that was in flight when one
   // arrived may carry the state from before the change, so it never replaces
@@ -202,11 +227,15 @@ export default function RunGuardControl({ runId, scope }) {
     });
   };
 
-  const settle = (next, text) => {
+  const settle = (next, said) => {
     writes.current += 1;
-    if (isGuard(next)) queryClient.setQueryData(queryKey, next);
+    const { stopped, left } = reachOf(next);
+    if (stopped.length + left.length > 1)
+      // Each scope has a control of its own, with its own state.
+      queryClient.invalidateQueries({ queryKey: [RUN_GUARD_QUERY_KEY] });
+    else if (isGuard(next)) queryClient.setQueryData(queryKey, next);
     else queryClient.invalidateQueries({ queryKey });
-    setFeedback({ tone: "success", text });
+    setFeedback(said);
   };
 
   // A read already in flight when Stop or Resume is sent is cancelled, so
@@ -216,7 +245,7 @@ export default function RunGuardControl({ runId, scope }) {
   const stop = useMutation({
     onMutate: cancelReads,
     mutationFn: (stopReason) => stopRun(target.id, stopReason),
-    onSuccess: (next) => settle(next, target.stopped),
+    onSuccess: (next) => settle(next, stopFeedback(next, target)),
     onError: (error) => failed(error, "stopped"),
   });
 
@@ -224,12 +253,12 @@ export default function RunGuardControl({ runId, scope }) {
     onMutate: cancelReads,
     mutationFn: () => resumeRun(target.id),
     onSuccess: (next) =>
-      settle(
-        next,
-        hasLimit(next)
+      settle(next, {
+        tone: "success",
+        text: hasLimit(next)
           ? `Run resumed. It has a fresh allowance of ${next.max_calls} tool calls.`
           : "Run resumed.",
-      ),
+      }),
     onError: (error) => failed(error, "resumed"),
   });
 
@@ -306,22 +335,24 @@ export default function RunGuardControl({ runId, scope }) {
           </Typography>
           {state && <GatewayStatusChip tone={state.tone} label={state.label} />}
         </Box>
-        {!notFound && !unavailable && !scopes.length && (
+        {!notFound && !unavailable && (
           <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-            <GatewayAdminOnly allowed={canEdit}>
-              <DisabledReason reason={resumeReason}>
-                <Button
-                  variant="outlined"
-                  disabled={!canEdit || pending || !canResume}
-                  onClick={() => {
-                    setFeedback(null);
-                    resume.mutate();
-                  }}
-                >
-                  {resume.isPending ? "Resuming" : "Resume run"}
-                </Button>
-              </DisabledReason>
-            </GatewayAdminOnly>
+            {!scopes.length && (
+              <GatewayAdminOnly allowed={canEdit}>
+                <DisabledReason reason={resumeReason}>
+                  <Button
+                    variant="outlined"
+                    disabled={!canEdit || pending || !canResume}
+                    onClick={() => {
+                      setFeedback(null);
+                      resume.mutate();
+                    }}
+                  >
+                    {resume.isPending ? "Resuming" : "Resume run"}
+                  </Button>
+                </DisabledReason>
+              </GatewayAdminOnly>
+            )}
             <GatewayAdminOnly allowed={canEdit}>
               <DisabledReason reason={stopReason}>
                 <Button
@@ -364,12 +395,19 @@ export default function RunGuardControl({ runId, scope }) {
       {scopes.length > 0 && (
         <>
           <Typography typography="s2" color="text.secondary">
-            The calls of this run have more than one budget scope. Each is
-            stopped and resumed by itself.
+            The calls of this run have more than one budget scope. Stop run
+            stops them all. Below, each is stopped and resumed by itself.
           </Typography>
-          {scopes.map((name) => (
+          {(showAll ? scopes : scopes.slice(0, SHOWN_SCOPES)).map((name) => (
             <RunGuardControl key={name} runId={runId} scope={name} />
           ))}
+          {!showAll && scopes.length > SHOWN_SCOPES && (
+            <Box>
+              <Button size="small" onClick={() => setShowAll(true)}>
+                {`Show ${scopes.length - SHOWN_SCOPES} more budget scopes`}
+              </Button>
+            </Box>
+          )}
         </>
       )}
       {read.isError && !unavailable && !scopes.length && (
@@ -390,7 +428,7 @@ export default function RunGuardControl({ runId, scope }) {
           {runGuardError(read.error, runId)}
         </Alert>
       )}
-      {!canEdit && !notFound && !unavailable && !scopes.length && (
+      {!canEdit && !notFound && !unavailable && !scope && (
         <Typography typography="s2" color="text.secondary">
           {RUN_GUARD_ADMIN_ONLY}
         </Typography>
