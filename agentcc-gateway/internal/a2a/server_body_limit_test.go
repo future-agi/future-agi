@@ -1,6 +1,7 @@
 package a2a
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 func TestHandleMessageRejectsOversizedBody(t *testing.T) {
@@ -62,10 +64,14 @@ func TestHandleMessageRejectsTooManyPartsEntries(t *testing.T) {
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d, want %d; body = %s", w.Code, http.StatusRequestEntityTooLarge, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "too_many_entries") {
-		t.Errorf("body = %q, want too_many_entries", w.Body.String())
+	var refusal models.ErrorResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &refusal); err != nil {
+		t.Fatalf("unmarshal refusal %q: %v", w.Body.String(), err)
 	}
-	if !strings.Contains(w.Body.String(), `"parts"`) {
-		t.Errorf("body = %q, want parts list name", w.Body.String())
+	if refusal.Error.Code != "too_many_entries" {
+		t.Errorf("error.code = %q, want too_many_entries (body = %s)", refusal.Error.Code, w.Body.String())
+	}
+	if !strings.Contains(refusal.Error.Message, `"parts"`) {
+		t.Errorf("error.message = %q, want parts list name", refusal.Error.Message)
 	}
 }
