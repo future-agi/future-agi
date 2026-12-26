@@ -1116,6 +1116,52 @@ class TestProjectUpdateNameAPI:
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    def test_update_project_name_duplicate_live_name_rejected(
+        self, auth_client, project, organization, workspace
+    ):
+        """Renaming to another live project's name in the same scope returns 400."""
+        Project.objects.create(
+            name="Taken Project",
+            organization=organization,
+            workspace=workspace,
+            model_type=project.model_type,
+            trace_type=project.trace_type,
+        )
+
+        response = auth_client.post(
+            "/tracer/project/update_project_name/",
+            {"project_id": str(project.id), "name": "Taken Project"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "already exists" in (response.json().get("message") or "").lower()
+
+        project.refresh_from_db()
+        assert project.name != "Taken Project"
+
+    def test_update_project_name_allows_deleted_project_name(
+        self, auth_client, project, organization, workspace
+    ):
+        """Renaming to a soft-deleted project's name in the same scope succeeds."""
+        deleted_project = Project.objects.create(
+            name="Archived Project",
+            organization=organization,
+            workspace=workspace,
+            model_type=project.model_type,
+            trace_type=project.trace_type,
+        )
+        deleted_project.deleted = True
+        deleted_project.save(update_fields=["deleted"])
+
+        response = auth_client.post(
+            "/tracer/project/update_project_name/",
+            {"project_id": str(project.id), "name": "Archived Project"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        project.refresh_from_db()
+        assert project.name == "Archived Project"
+
 
 @pytest.mark.integration
 @pytest.mark.api
