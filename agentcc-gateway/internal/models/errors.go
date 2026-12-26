@@ -163,6 +163,8 @@ type APIError struct {
 
 	// Set only by MarkLimitRefusal, never from the wire.
 	limitRefusal bool
+	// Set only by InspectionRefusal, never from the wire.
+	inspectionRefusal bool
 }
 
 // IsLocalAdmission distinguishes a routing refusal from an identically coded upstream error.

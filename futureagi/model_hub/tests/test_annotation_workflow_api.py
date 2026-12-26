@@ -19,6 +19,7 @@ Tests cover:
 """
 
 import importlib.util
+import threading
 import uuid
 from contextlib import ExitStack
 from datetime import timedelta
@@ -27,6 +28,7 @@ from unittest.mock import patch
 
 import pytest
 from django.core import mail
+from django.db import connections
 from django.utils import timezone
 from rest_framework import status
 
@@ -4148,6 +4150,124 @@ class TestQueueItemDiscussion:
             format="json",
         )
         assert ascii_symbol_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    @pytest.mark.django_db(transaction=True)
+    def test_concurrent_discussion_comment_reactions_preserve_all_users(
+        self,
+        auth_client,
+        queue_with_items,
+        user,
+        organization,
+        workspace,
+    ):
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.user import User
+        from accounts.models.workspace import WorkspaceMembership
+        from conftest import WorkspaceAwareAPIClient
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        queue_id, item_ids, _ = queue_with_items
+        members = [user]
+        for idx in range(3):
+            member = User.objects.create_user(
+                email=f"react-member-{idx}-{uuid.uuid4().hex[:8]}@futureagi.com",
+                password="testpassword123",
+                name=f"React Member {idx}",
+                organization=organization,
+                organization_role=OrganizationRoles.MEMBER,
+            )
+            org_membership, _ = (
+                OrganizationMembership.no_workspace_objects.update_or_create(
+                    user=member,
+                    organization=organization,
+                    defaults={
+                        "role": OrganizationRoles.MEMBER,
+                        "level": Level.MEMBER,
+                        "is_active": True,
+                    },
+                )
+            )
+            WorkspaceMembership.no_workspace_objects.update_or_create(
+                user=member,
+                workspace=workspace,
+                defaults={
+                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                    "level": Level.WORKSPACE_MEMBER,
+                    "organization_membership": org_membership,
+                    "is_active": True,
+                },
+            )
+            AnnotationQueueAnnotator.objects.update_or_create(
+                queue_id=queue_id,
+                user=member,
+                defaults={
+                    "role": AnnotatorRole.ANNOTATOR.value,
+                    "roles": [AnnotatorRole.ANNOTATOR.value],
+                },
+            )
+            members.append(member)
+
+        root_resp = auth_client.post(
+            discussion_url(queue_id, item_ids[0]),
+            {"comment": "Concurrent reaction test."},
+            format="json",
+        )
+        assert root_resp.status_code == status.HTTP_200_OK
+        comment_id = _result(root_resp)["comment"]["id"]
+
+        barrier = threading.Barrier(parties=len(members), timeout=10)
+        errors = []
+        clients = []
+        for member in members:
+            client = WorkspaceAwareAPIClient()
+            client.force_authenticate(user=member)
+            client.set_workspace(workspace)
+            clients.append((member, client))
+
+        def post_reaction(member, client):
+            try:
+                barrier.wait()
+                resp = client.post(
+                    discussion_reaction_url(queue_id, item_ids[0], comment_id),
+                    {"emoji": "👍"},
+                    format="json",
+                )
+                if resp.status_code != status.HTTP_200_OK:
+                    errors.append(
+                        f"user={member.id} status={resp.status_code} data={resp.data}"
+                    )
+            except Exception as exc:
+                errors.append(f"user={member.id} exc={exc!r}")
+            finally:
+                connections.close_all()
+
+        threads = [
+            threading.Thread(target=post_reaction, args=(member, client))
+            for member, client in clients
+        ]
+        try:
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=15)
+        finally:
+            for _, client in clients:
+                client.stop_workspace_injection()
+
+        assert not errors, f"Concurrent reaction POST errors: {errors}"
+
+        expected_user_ids = sorted(str(member.id) for member in members)
+        comment = QueueItemReviewComment.objects.get(id=comment_id)
+        assert comment.reactions.get("👍") == expected_user_ids
+
+        discussion_resp = auth_client.get(discussion_url(queue_id, item_ids[0]))
+        assert discussion_resp.status_code == status.HTTP_200_OK
+        comments = _result(discussion_resp)["review_comments"]
+        target = next(c for c in comments if c["id"] == comment_id)
+        thumbs_up = next(r for r in target["reactions"] if r["emoji"] == "👍")
+        assert thumbs_up["count"] == len(members)
+        assert thumbs_up["user_ids"] == expected_user_ids
 
 
 @pytest.mark.django_db

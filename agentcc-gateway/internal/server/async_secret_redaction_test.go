@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
@@ -37,6 +38,21 @@ func (b *lockedAsyncLogBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+func waitAsyncLogContains(t *testing.T, buf *lockedAsyncLogBuffer, substr string) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		logs := buf.String()
+		if strings.Contains(logs, substr) {
+			return logs
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("async worker log missing %q within timeout: %q", substr, logs)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func captureServerDebugLog(t *testing.T) *lockedAsyncLogBuffer {
@@ -128,10 +144,7 @@ func runAsyncOrgSecretRedactionFlow(t *testing.T, redisClient *redisstate.Client
 		t.Errorf("stored job error lost diagnosis %q: %q", wantDiag, payload.Error.Message)
 	}
 
-	logs := buf.String()
-	if !strings.Contains(logs, "async job failed") {
-		t.Fatalf("async worker log missing failure line: %q", logs)
-	}
+	logs := waitAsyncLogContains(t, buf, "async job failed")
 	if strings.Contains(logs, orgSecret) {
 		t.Fatalf("async worker log leaked request-scoped org secret: %q", logs)
 	}
