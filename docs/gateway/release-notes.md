@@ -38,13 +38,25 @@ Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps
   its output limit from the gateway: from "Max output tokens" of the model or
   from a maximum cost. Such calls are answered now. The policy still checks each
   request once, and a text that it blocks is still refused before the call.
-- On chat, and on `/v1/messages` for a request that the gateway translates, a failover
-  to a provider that is sent another model name is checked again before that provider
-  is called. Before, it was called first, and then the answer was refused, also when
-  the policy does not allow the model.
-- A policy that is only watched runs its checks for the second model too, also for a
-  request with routing fields for OpenRouter. Before, such a request was reported as
-  if the policy had been triggered.
+- On chat, and on `/v1/messages` when the request is translated, a failover to a
+  provider that is sent another model name is checked again before that provider is
+  called. Before, it was called first, and then the answer was refused, also when the
+  policy does not allow the model.
+- On `/v1/messages`, when the request is passed on as written, the checks of an enforced
+  policy run before a fallback to another model too. The name of the provider in front of
+  a model does not make it another one, unless the provider lists it so: then the policy
+  reads the listed name. A second provider of the model that an alias stands for is not
+  checked again.
+- On `/v1/responses` a policy reads the name that the caller asked for, also when it is an
+  alias of another model. A second provider of that model is not checked again.
+- A fallback model that the policy refuses ends the request with 403. It is not tried
+  again at another provider, and no other fallback model is tried after it.
+- A policy that is only watched runs its checks for the second model on chat and on
+  translated `/v1/messages`, also for a request with routing fields for OpenRouter.
+  Before, such a request was reported as if the policy had been triggered. On the other
+  two it runs for the first model only.
+- For a second model, a check with an expression on `request.max_tokens` or
+  `request.user` reads what the caller sent, as for the first one.
 - Any other change after the check is checked again before the call. A change that
   comes while the call is under way still holds the answer back. Such a call is not
   charged now.
@@ -55,6 +67,8 @@ Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps
 
 Proof: `TestKeyPolicy_KeepsItsDecisionForWhatTheGatewayWrites`,
 `TestKeyPolicy_ChecksTheModelOfAFailoverBeforeItIsCalled`,
+`TestKeyPolicy_ChecksASecondModelOnEveryAPI`,
+`TestKeyPolicy_ASecondCheckReadsWhatTheCallerSent`,
 `TestKeyPolicy_AnotherChangeAfterTheCheckIsNotLetThrough`,
 `TestKeyPolicy_RefusesRoutingFieldsThatItCannotCheckBeforeTheCall`.
 
