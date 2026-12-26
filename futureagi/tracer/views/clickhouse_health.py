@@ -41,7 +41,7 @@ def _public_health_probe() -> tuple[str | None, bool]:
                 health = ConsistencyChecker().get_health_status()
                 _public_result["status"] = health.status
                 _public_result["ok"] = True
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - health probe boundary
                 logger.error("clickhouse_health_check_failed", error=str(e))
                 _public_result["status"] = None
                 _public_result["ok"] = False
