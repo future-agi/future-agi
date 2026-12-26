@@ -967,11 +967,11 @@ class TopicReadingVerdict(models.Model):
     right or that it is wrong and then, where they say so, that nothing broke
     or the turn where it really broke (the reading's own [Turn N] count).
 
-    ``read_at`` is the reading's: a verdict counts only as long as the unit
-    was not read again since. A person's next word replaces their row and
+    ``read_at`` is the reading's. A person's next word replaces their row and
     taking it back deletes it (``tracer.services.topics.verdicts``). It goes
-    with the reading: it is deleted when its fact is tombstoned or erased. No
-    count, chart or report reads it, and writing one never touches the fact."""
+    with the reading: it is deleted when the unit is read again and when its
+    fact is tombstoned or erased. No count, chart or report reads it, and
+    writing one never touches the fact."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     # No constraint in the database: the fact's own holds it to a project that

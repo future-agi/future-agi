@@ -378,6 +378,7 @@ class TopicSessionsView(TopicsLicenseRequired, APIView):
         if kind == "ids":
             ordered = rows.order_by("-started_at", "-id")
             ids = list(ordered.values_list("unit_id", flat=True)[: data["limit"]])
+            unfiltered = self._rows(project, topic, (start, end), None, data)
             return self._gm.success_response(
                 {
                     "total": rows.count(),
@@ -385,7 +386,9 @@ class TopicSessionsView(TopicsLicenseRequired, APIView):
                     "next_cursor": None,
                     "daily": None,
                     "ids": ids,
-                    "checked": verdicts.checked(project, topic.lens, rows),
+                    "checked": verdicts.checked(
+                        project, topic.lens, unfiltered, matched
+                    ),
                 }
             )
 

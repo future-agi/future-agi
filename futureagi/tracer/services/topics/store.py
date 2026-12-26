@@ -441,7 +441,7 @@ def upsert_fact(
                     return None
                 now = timezone.now()
                 if fact is not None:
-                    began = fact.started_at
+                    began, read_at = fact.started_at, fact.read_at
                     for name, value in values.items():
                         setattr(fact, name, value)
                     changed = set(values)
@@ -459,6 +459,9 @@ def upsert_fact(
                         TopicAssignment._base_manager.filter(
                             project_id=pid, fact_id=fact.pk, deleted=False
                         ).update(started_at=fact.started_at, updated_at=now)
+                    if fact.read_at != read_at:
+                        # What people said was of the reading this one replaces.
+                        TopicReadingVerdict.objects.filter(fact_id=fact.pk).delete()
                     return fact
                 create = dict(values)
                 create.setdefault("reads", 1)

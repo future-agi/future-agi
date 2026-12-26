@@ -10,6 +10,7 @@ a topic's own numbers.
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import timedelta
 
@@ -30,15 +31,15 @@ from tracer.models.topics import (
     TopicSessionFact,
 )
 from tracer.services.project_deletion import soft_delete_projects
-from tracer.services.topics import store, transcript, verdicts
+from tracer.services.topics import scope, store, transcript, verdicts
 from tracer.tests import test_topics_topic_page_2_transcript as shown
 from tracer.tests._topics import elsewhere, live, switch_on, topic, viewer
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
 )
 from tracer.tests.test_instant_eval_insights_roles import _signed_in
+from tracer.tests.test_topics_topic_page_2_sessions import FILTERS, reading, sid
 from tracer.tests.test_topics_topic_page_2_sessions import read as read_sessions
-from tracer.tests.test_topics_topic_page_2_sessions import reading, sid
 
 pytestmark = pytest.mark.django_db
 
@@ -299,17 +300,21 @@ def test_the_word_of_somebody_who_is_gone_stays_without_a_name(
 
 
 # ─── The reading it belongs to ───────────────────────────────────────────────
-def test_a_word_goes_out_of_sight_once_the_session_is_read_again(
-    auth_client, observe_project, refunds
+@pytest.mark.parametrize("read_at", ["now", "given"])
+def test_a_word_goes_once_the_session_is_read_again(
+    auth_client, observe_project, refunds, read_at
 ):
     fact = reading(observe_project, refunds, 1, outcome="unresolved")
     say(auth_client, fact, "wrong")
+    # The nightly reading says when it read, a page of one session does not.
+    given = {"read_at": timezone.now()} if read_at == "given" else {}
 
     again = store.upsert_fact(
-        observe_project, "sessions", fact.unit_id, summary="Read again"
+        observe_project, "sessions", fact.unit_id, summary="Read again", **given
     )
 
     assert again.pk == fact.pk and again.read_at > fact.read_at
+    assert not TopicReadingVerdict.objects.exists()
     assert words(said(auth_client, fact)) == []
     # The page still shows the reading of before: nothing is kept of it.
     late = say(auth_client, fact, "right")
@@ -459,6 +464,19 @@ def test_a_list_says_the_newest_word_and_how_many_are_checked(
     ids = read_sessions(auth_client, observe_project, refunds.id, kind="ids")
     assert ids.json()["result"]["total"] == 5
     assert ids.json()["result"]["checked"] == {"total": 3, "right": 2}
+    # Of all of them too where not every id is sent, and never of another
+    # topic's.
+    first = read_sessions(
+        auth_client, observe_project, refunds.id, kind="ids", limit=1
+    ).json()["result"]
+    assert (len(first["ids"]), first["checked"]) == (1, {"total": 3, "right": 2})
+    other = topic(observe_project, "Delivery")
+    say(auth_client, reading(observe_project, other, 9), "right")
+    for limit in (1, 100):
+        again = read_sessions(
+            auth_client, observe_project, refunds.id, kind="ids", limit=limit
+        )
+        assert again.json()["result"]["checked"] == {"total": 3, "right": 2}
     # Counted among the rows the list holds.
     few = read_sessions(
         auth_client,
@@ -472,6 +490,28 @@ def test_a_list_says_the_newest_word_and_how_many_are_checked(
     cards = read_sessions(auth_client, observe_project, refunds.id, kind="examples")
     found = [row["diagnosis"]["verdict"] for row in cards.json()["result"]["rows"]]
     assert [one and one["verdict"] for one in found] == ["wrong", "right", "right"]
+
+
+def test_a_filter_counts_only_the_checked_ones_it_keeps(
+    auth_client, observe_project, refunds, monkeypatch
+):
+    for n in (1, 2, 3):
+        fact = reading(observe_project, refunds, n)
+        say(auth_client, fact, "wrong" if n == 2 else "right")
+    monkeypatch.setattr(
+        scope, "matching_unit_ids", lambda *args, **kwargs: {sid(2), sid(3), sid(7)}
+    )
+    monkeypatch.setattr(scope, "bound_filters", lambda request, filters: filters)
+
+    kept_by = read_sessions(
+        auth_client,
+        observe_project,
+        refunds.id,
+        kind="ids",
+        filters=json.dumps(FILTERS),
+    ).json()["result"]
+
+    assert (kept_by["total"], kept_by["checked"]) == (2, {"total": 2, "right": 1})
 
 
 def test_a_page_asks_once_for_all_its_words(

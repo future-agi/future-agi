@@ -1,13 +1,13 @@
 """What people say of the readings: that one is right, or that it is wrong and
 then, where they say so, that nothing broke or the turn where it really broke.
 
-A verdict belongs to one reading of one unit in one lens (``read_at``): once
-the unit is read again it no longer counts, until somebody says it of the new
-reading. Of several people's words the newest one stands for the reading.
-Everybody who can read the project sees them. No count, chart or report reads
-them, and a reading itself never changes by one.
+A verdict belongs to one reading of one unit in one lens (``read_at``): it
+goes when the unit is read again (``store.upsert_fact``), until somebody says
+it of the new reading. Of several people's words the newest one stands for the
+reading. Everybody who can read the project sees them. No count, chart or
+report reads them, and a reading itself never changes by one.
 
-A row goes with its fact: ``store.tombstone_units`` deletes it, and every
+A row goes with its fact too: ``store.tombstone_units`` deletes it, and every
 erasure takes it with the fact it points at.
 
 Callers pass a project they already scoped to the request.
@@ -39,14 +39,9 @@ class ReadAgain(ValueError):
     """The unit was read again since the reading the person has before them."""
 
 
-def _current(project, lens: str):
-    """The verdicts on readings as they are now."""
-    return TopicReadingVerdict.objects.filter(
-        project_id=store._pid(project),
-        lens=lens,
-        read_at=F("fact__read_at"),
-        fact__deleted=False,
-    )
+def _said(project, lens: str):
+    """People's words in one of the project's groupings."""
+    return TopicReadingVerdict.objects.filter(project_id=store._pid(project), lens=lens)
 
 
 def _item(row: TopicReadingVerdict, viewer) -> dict:
@@ -64,7 +59,7 @@ def _item(row: TopicReadingVerdict, viewer) -> dict:
 def of_reading(project, lens: str, fact, viewer) -> list[dict]:
     """What people say of this reading, the newest word first."""
     said = (
-        _current(project, lens)
+        _said(project, lens)
         .filter(fact_id=fact.pk, read_at=fact.read_at)
         .select_related("actor")
         .order_by("-at", "-id")
@@ -84,8 +79,8 @@ def newest(project, lens: str, facts, viewer) -> dict:
     if not ids:
         return {}
     rows = (
-        _current(project, lens)
-        .filter(fact_id__in=ids)
+        _said(project, lens)
+        .filter(fact_id__in=ids, read_at=F("fact__read_at"))
         .select_related("actor")
         .order_by("fact_id", "-at", "-id")
         .distinct("fact_id")
@@ -93,17 +88,28 @@ def newest(project, lens: str, facts, viewer) -> dict:
     return {row.fact_id: _item(row, viewer) for row in rows}
 
 
-def checked(project, lens: str, assignments) -> dict:
+def checked(project, lens: str, assignments, unit_ids=None) -> dict:
     """How many of these assignments' units somebody has checked, and of how
-    many the newest word is that the reading is right."""
-    said = _current(project, lens)
-    if not said.exists():
-        return {"total": 0, "right": 0}
-    words = Counter(
-        said.filter(fact_id__in=assignments.order_by().values("fact_id"))
+    many the newest word is that the reading is right. ``unit_ids``: only of
+    these units (a hub filter's).
+
+    It starts from what was said, each word a press of a person, and looks the
+    units up by it: a topic may hold hundreds of thousands of them, and a
+    filter keep as many, which are compared here and not sent again."""
+    said = dict(
+        _said(project, lens)
         .order_by("fact_id", "-at", "-id")
         .distinct("fact_id")
-        .values_list("verdict", flat=True)
+        .values_list("fact_id", "verdict")
+    )
+    if not said:
+        return {"total": 0, "right": 0}
+    found = store.of_facts(assignments.order_by(), "\n".join(map(str, said)))
+    among = None if unit_ids is None else set(store._canonical_ids(unit_ids))
+    words = Counter(
+        said[fact_id]
+        for fact_id, unit_id in found.values_list("fact_id", "unit_id")
+        if among is None or unit_id in among
     )
     return {"total": sum(words.values()), "right": words[ReadingVerdict.RIGHT]}
 
