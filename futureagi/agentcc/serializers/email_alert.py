@@ -368,11 +368,9 @@ def _merge_smtp_provider_config(current_config: dict, incoming_config: dict) -> 
 
     # Whatever the caller sent. The page sends the mail settings with every save, so
     # only a changed connection starts the check of an alert from before there was one.
-    merged[VERIFY_CERTIFICATE] = (
-        not current_config
-        or current_config.get(VERIFY_CERTIFICATE) is True
-        or _smtp_connection(merged) != _smtp_connection(current_config)
-    )
+    merged[VERIFY_CERTIFICATE] = current_config.get(
+        VERIFY_CERTIFICATE
+    ) is True or _smtp_connection(merged) != _smtp_connection(current_config)
     return merged
 
 

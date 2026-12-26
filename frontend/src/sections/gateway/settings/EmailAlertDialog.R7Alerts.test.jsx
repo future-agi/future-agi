@@ -321,7 +321,7 @@ describe("EmailAlertsCard (R7 alerts)", () => {
     mockOrganization.orgLevel = 8;
     const { unmount } = render(<EmailAlertsCard />);
     expect(
-      screen.getByText(/certificate could not be verified.*save this alert/),
+      screen.getByText(/certificate could not be verified.*use Send test/),
     ).toBeInTheDocument();
     unmount();
     mockAlerts.data = [{ ...alert, certificate_unverified: false }];

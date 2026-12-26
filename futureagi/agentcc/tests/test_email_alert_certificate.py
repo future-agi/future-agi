@@ -325,6 +325,16 @@ def test_a_changed_connection_needs_a_verified_certificate(
     assert _test(auth_client, alert.id).status_code == 400 and server.mails == 0
 
 
+def test_a_later_edit_does_not_end_the_check(auth_client, mail_server):
+    server, _ = mail_server()
+    alert = _create(auth_client)
+    page = _payload(from_email="new@example.com")
+    del page["provider_config"]["password"]
+    saved = auth_client.patch(f"{ALERTS_URL}{alert['id']}/", page, format="json")
+    assert saved.status_code == 200, saved.content
+    assert _test(auth_client, alert["id"]).status_code == 400 and server.mails == 0
+
+
 def test_starting_with_tls_needs_a_verified_certificate(
     auth_client, organization, mail_server
 ):
