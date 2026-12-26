@@ -185,14 +185,28 @@ def _bounded_completion_content(llm, messages, *, deadline) -> str:
         raise _ai_filter_unavailable() from exc
 
 
-def _grounding_too_broad() -> SmartFilterGroundingError:
+def _grounding_too_broad(
+    *, public_message: str | None = None
+) -> SmartFilterGroundingError:
+    message = public_message or (
+        "AI value grounding needs a more specific value. Refine the query and retry."
+    )
     return SmartFilterGroundingError(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         code="ai_filter_grounding_too_broad",
+        public_message=message,
+    )
+
+
+def _grounding_too_many_values(field_name: str | None) -> SmartFilterGroundingError:
+    normalized_field = (field_name or "").strip()
+    if not normalized_field:
+        return _grounding_too_broad()
+    return _grounding_too_broad(
         public_message=(
-            "AI value grounding needs a more specific value. Refine the query "
-            "and retry."
-        ),
+            f"More than {SMART_FILTER_VALUE_LIMIT} values match for "
+            f"'{normalized_field}'. Use a more specific name and retry."
+        )
     )
 
 
@@ -423,7 +437,7 @@ def _fetch_trace_field_values(
                     error_code=read.query_error_code,
                 )
                 if read.query_error_code == "sample_limit":
-                    raise _grounding_too_broad()
+                    raise _grounding_too_many_values(metric_name)
                 raise _grounding_unavailable()
             return list(read.values)
         elif metric_type == "custom_attribute":
@@ -456,6 +470,8 @@ def _fetch_trace_field_values(
                     error_code=read.metadata.query_error_code,
                 )
                 if read.metadata.query_error_code == "sample_limit":
+                    # AttributeReadSelector also sets sample_limit for incomplete
+                    # samples (skipped JSON lane, page/query/deadline caps).
                     raise _grounding_too_broad()
                 raise _grounding_unavailable()
 
@@ -475,7 +491,7 @@ def _fetch_trace_field_values(
                         seen.add(value)
                         values.append(value)
             if len(values) > SMART_FILTER_VALUE_LIMIT:
-                raise _grounding_too_broad()
+                raise _grounding_too_many_values(metric_name)
             return values
         else:
             raise _grounding_too_broad()

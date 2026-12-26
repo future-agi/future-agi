@@ -256,6 +256,59 @@ def test_custom_attribute_sample_is_typed_too_broad_refusal(monkeypatch):
         )
     assert error.value.status_code == 422
     assert error.value.code == "ai_filter_grounding_too_broad"
+    assert error.value.public_message == (
+        "AI value grounding needs a more specific value. Refine the query and retry."
+    )
+
+
+def test_custom_attribute_100_matches_succeeds_and_101_matches_gives_field_message(
+    monkeypatch,
+):
+    rows_to_return = []
+
+    class _Selector:
+        def __init__(self, **kwargs):
+            pass
+
+        def read_values(self, *args, **kwargs):
+            return AttributeValueRead(
+                rows=tuple(rows_to_return),
+                metadata=_attribute_metadata(complete=True),
+            )
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.attribute_reads.AttributeReadSelector",
+        _Selector,
+    )
+
+    expected_100 = [f"value-{index}" for index in range(100)]
+    rows_to_return[:] = [AttributeValueRow(tuple(expected_100), "array", 1)]
+    assert (
+        _fetch_trace_field_values(
+            [PROJECT_ID],
+            "structured_result",
+            "custom_attribute",
+            search_query="value",
+        )
+        == expected_100
+    )
+
+    rows_to_return[:] = [
+        AttributeValueRow(tuple(f"value-{index}" for index in range(101)), "array", 1)
+    ]
+    with pytest.raises(SmartFilterGroundingError) as error:
+        _fetch_trace_field_values(
+            [PROJECT_ID],
+            "structured_result",
+            "custom_attribute",
+            search_query="value",
+        )
+    assert error.value.status_code == 422
+    assert error.value.code == "ai_filter_grounding_too_broad"
+    assert error.value.public_message == (
+        "More than 100 values match for 'structured_result'. "
+        "Use a more specific name and retry."
+    )
 
 
 def test_custom_attribute_degraded_read_fails_closed(monkeypatch):
@@ -348,6 +401,46 @@ def test_system_metric_sample_is_typed_too_broad_refusal(monkeypatch):
             [PROJECT_ID], "model", "system_metric", search_query="gpt"
         )
     assert error.value.status_code == 422
+    assert error.value.code == "ai_filter_grounding_too_broad"
+    assert error.value.public_message == (
+        "More than 100 values match for 'model'. Use a more specific name and retry."
+    )
+
+
+def test_system_metric_100_matches_succeeds_and_101_matches_gives_field_message(
+    monkeypatch,
+):
+    rows_to_return = []
+
+    class _Analytics:
+        def execute_ch_query(self, query, params, **kwargs):
+            return SimpleNamespace(data=list(rows_to_return))
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        _Analytics,
+    )
+
+    expected_100 = [f"trace-{index}" for index in range(100)]
+    rows_to_return[:] = [{"val": value} for value in expected_100]
+    assert (
+        _fetch_trace_field_values(
+            [PROJECT_ID], "trace_name", "system_metric", search_query="trace"
+        )
+        == expected_100
+    )
+
+    rows_to_return[:] = [{"val": f"trace-{index}"} for index in range(101)]
+    with pytest.raises(SmartFilterGroundingError) as error:
+        _fetch_trace_field_values(
+            [PROJECT_ID], "trace_name", "system_metric", search_query="trace"
+        )
+    assert error.value.status_code == 422
+    assert error.value.code == "ai_filter_grounding_too_broad"
+    assert error.value.public_message == (
+        "More than 100 values match for 'trace_name'. "
+        "Use a more specific name and retry."
+    )
 
 
 def test_unknown_system_metric_does_not_construct_service(monkeypatch):
@@ -370,6 +463,10 @@ def test_unknown_system_metric_does_not_construct_service(monkeypatch):
             search_query="secret",
         )
     assert error.value.status_code == 422
+    assert error.value.code == "ai_filter_grounding_too_broad"
+    assert error.value.public_message == (
+        "AI value grounding needs a more specific value. Refine the query and retry."
+    )
     assert construct.called is False
 
 
