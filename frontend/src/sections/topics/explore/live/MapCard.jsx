@@ -257,7 +257,10 @@ export default function MapCard({
           size="small"
           color="inherit"
           endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
-          onClick={() => onOpenFull(grouping === initial ? null : grouping)}
+          // The page's own grouping is the full map's too, so only another is
+          // named: one picked here, or What users want on a page whose own
+          // grouping has no map.
+          onClick={() => onOpenFull(grouping === lens ? null : grouping)}
         >
           Open full view
         </Button>

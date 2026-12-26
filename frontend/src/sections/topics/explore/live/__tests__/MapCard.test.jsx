@@ -157,9 +157,9 @@ describe("the map's Explore card", () => {
       screen.getByRole("button", { name: "Add to dashboard" }),
     ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Open full view" }));
-    expect(onOpenFull).toHaveBeenCalled();
-    // A grouping the map can't draw reads What users want, as the full
-    // map's read does.
+    // A grouping the map can't draw reads What users want, and the full view
+    // opens on it.
+    expect(onOpenFull).toHaveBeenLastCalledWith("want");
     const asked = reads.asked.at(-1);
     expect(asked.kind).toBe("map");
     expect(asked.enabled).toBe(true);

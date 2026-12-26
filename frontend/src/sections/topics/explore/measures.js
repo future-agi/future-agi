@@ -144,9 +144,10 @@ export function measureFor(lensId, measureId, run) {
 /**
  * Whether the server tested a change against chance, as it does a rate's
  * only: a topic's reading says so by its `q`, null for money, time and a
- * score; one without the field (a metric of the topic's page, a card, a
- * saved report) by its unit. Only a tested change takes a colour: another is
- * grey, with its arrow, however large it is.
+ * score, and for every measure of a saved report, which tests none; one
+ * without the field (a metric of the topic's page, a card) by its unit. Only
+ * a tested change takes a colour: another is grey, with its arrow, however
+ * large it is.
  */
 export const isTested = (reading, unit) =>
   reading?.q === undefined ? unit === "pct" : reading.q !== null;
