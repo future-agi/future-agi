@@ -393,7 +393,7 @@ keep all logs, do nothing or clear the field.
 
 - A budget for the tag `season:winter` counts a request that sends it in the header
   `x-agentcc-tags: season:winter`, in its metadata (`x-agentcc-metadata:
-  {"season": "winter"}`, or `metadata` in the body), or with a gateway key that has
+{"season": "winter"}`, or `metadata` in the body), or with a gateway key that has
   the metadata `tag:season` = `winter`. Before, it counted only a metadata entry named
   `tag:season`, which no guide described, so such a budget stayed at zero and blocked
   nothing. A request that carries the tag in several ways counts once.
@@ -1764,6 +1764,22 @@ Proof: `TestLargeAnswersWaitForTheirTurnOnEveryRoute`,
 
 **Who notices:** nobody has to change anything.
 **What to do:** nothing.
+
+### An answer that waits to be read takes less memory
+
+- An answer that waits to be read takes less memory, for example a stream whose client
+  reads slowly. On a gateway with a small memory limit, a very large answer from a
+  distant provider can take longer to arrive.
+- With a high memory limit (`GOMEMLIMIT`) nothing changes.
+
+Proof: `TestAnUnreadAnswerHoldsWhatSuitsTheMemory`,
+`TestEveryClientThatCallsModelsUsesTransport`.
+
+**Who notices:** a gateway with a small memory limit that gets very large answers over
+a slow line.
+**What to do:** nothing in most cases. If a very large image or audio answer now ends at
+a time limit, raise the memory limit of the gateway, or both
+`server.default_request_timeout` and the `default_timeout` of that provider.
 
 ### Long lists count for the memory they use
 
