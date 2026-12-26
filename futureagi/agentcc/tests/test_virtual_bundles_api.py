@@ -485,7 +485,7 @@ class TestABundleThatIsSavedAgain:
         )
         self._save(auth_client, [member])
         desk = self._desk(user.organization)
-        allowed, denied = self.BUNDLE["access"]["rules"]
+        allowed = self.BUNDLE["access"]["rules"][0]
         wanted = {
             **self.BUNDLE,
             "members": [member],
@@ -497,8 +497,11 @@ class TestABundleThatIsSavedAgain:
                 **self.BUNDLE["access"],
                 "rules": [
                     allowed,
-                    {**denied, "deny": ["github/secrets", "github/invite"]},
-                    {"match": {"key_ids": ["key-3"]}, "deny": ["github/post"]},
+                    # Denied to one key there, to everybody in the bundle.
+                    {
+                        "match": {},
+                        "deny": ["github/secrets", "github/invite", "github/post"],
+                    },
                 ],
             },
         }
@@ -554,8 +557,7 @@ class TestABundleThatIsSavedAgain:
         }
         assert desk["access"]["rules"] == [
             {"match": {"key_ids": ["key-9"]}, "allow": ["slack/read", "github/*"]},
-            {"match": {}, "deny": ["slack/invite"]},
-            {"match": {"key_ids": ["key-9"]}, "deny": ["slack/post"]},
+            {"match": {}, "deny": ["slack/invite", "slack/post"]},
         ]
         assert desk["budgets"] == {"per_tool": limits}
         assert "overrides" not in desk

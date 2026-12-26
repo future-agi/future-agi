@@ -310,7 +310,9 @@ def _hide_and_deny(bundle: dict[str, Any], server: str, own: Any) -> None:
     """Add to ``bundle`` what the own virtual server ``own`` of a connector
     hides and denies now. At every save, for every member: a tool somebody hides
     there after the bundle was made is hidden here from the next save on. Only
-    added: what the bundle hides and denies by itself stays."""
+    added: what the bundle hides and denies by itself stays. What is denied to
+    some people there is denied to everybody here: no person whom the connector
+    refuses gets the tool through the bundle."""
     own = _mapping(own)
     exclude = _tool_names(server, _mapping(own.get("tools")).get("exclude"))
     for name, override in _mapping(own.get("overrides")).items():
@@ -321,25 +323,21 @@ def _hide_and_deny(bundle: dict[str, Any], server: str, own: Any) -> None:
         tools["exclude"] = _with(tools.get("exclude"), exclude)
         bundle["tools"] = tools
 
-    access = _mapping(bundle.get("access"))
-    rules = [_mapping(rule) for rule in access.get("rules") or []]
-    for rule in _mapping(own.get("access")).get("rules") or []:
-        deny = _tool_names(server, _mapping(rule).get("deny"))
-        if not deny:
-            continue
-        match = _mapping(_mapping(rule).get("match"))
-        # One list for each group of people, however often the other one grows.
-        same = (
-            r
-            for r in rules
-            if r.get("match") == match and r.get("deny") and "allow" not in r
-        )
-        kept = next(same, None)
-        if kept is None:
-            rules.append({"match": match, "deny": deny})
+    deny = [
+        name
+        for rule in _mapping(own.get("access")).get("rules") or []
+        for name in _tool_names(server, _mapping(rule).get("deny"))
+    ]
+    if deny:
+        access = _mapping(bundle.get("access"))
+        rules = [_mapping(rule) for rule in access.get("rules") or []]
+        # One list for all of it, however often it grows.
+        for rule in rules:
+            if not rule.get("match") and rule.get("deny") and "allow" not in rule:
+                rule["deny"] = _with(rule["deny"], deny)
+                break
         else:
-            kept["deny"] = _with(kept["deny"], deny)
-    if rules:
+            rules.append({"match": {}, "deny": _with([], deny)})
         bundle["access"] = {**access, "rules": rules}
 
 
