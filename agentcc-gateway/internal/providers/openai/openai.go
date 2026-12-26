@@ -595,6 +595,9 @@ func (p *Provider) openChatStream(ctx context.Context, req *models.ChatCompletio
 	return resp, nil
 }
 
+// maxGenerationIDBytes is far above the length of OpenRouter's ids.
+const maxGenerationIDBytes = 256
+
 // StreamChatCompletion sends a streaming chat completion request.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
 	if apiErr := p.UnsupportedChatRoute(req); apiErr != nil {
@@ -645,6 +648,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		defer resp.Body.Close()
 
+		if id := resp.Header.Get("X-Generation-Id"); id != "" && len(id) <= maxGenerationIDBytes && p.UsesOpenRouter() {
+			models.MarkStreamCostLookup(ctx, models.CostLookup{GenerationID: id, Credential: p.InclusiveCredentialIdentity(ctx)})
+		}
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), maxChatCompletionStreamTokenBytes)

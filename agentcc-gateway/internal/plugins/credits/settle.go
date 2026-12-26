@@ -86,7 +86,9 @@ func logOverrun(rc *models.RequestContext) {
 // what the request's other attempts billed, and reports whether it charged
 // any. Such an attempt is one the gateway flagged
 // (models.Attempt.DispatchedWithoutUsage), or the request's latest attempt
-// when the gateway marked the request (UsageDispatchedWithoutUsage). Owned
+// when the gateway marked the request (UsageDispatchedWithoutUsage). A stream that
+// its caller stopped and whose cost could be asked for is charged here too, for no
+// less than its text (stoppedCharge). Owned
 // and inclusive requests price their unknown outcomes themselves (cost
 // priceOwned, billing.RecoveryRecord). An attempt that is not managed, that
 // the provider rejected, or whose usage the upstream reported keeps its
@@ -126,6 +128,9 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 	for i := range attempts {
 		a := &attempts[i]
 		hold := attemptHold(a, i == latest, marked, models.NewAttemptPricing(b).WithoutUsage())
+		if hold <= 0 {
+			hold = stoppedCharge(rc, a)
+		}
 		if hold <= 0 {
 			mixed = mixed || (a.Billable && a.CostSource != models.CostSourceCatalogMax)
 			continue
@@ -185,6 +190,22 @@ func attemptHold(a *models.Attempt, latest, marked bool, latestHold int64) int64
 	}
 	if latest {
 		return latestHold
+	}
+	return 0
+}
+
+// stoppedCharge is what chargeAtHold charges a stream that its caller stopped and
+// whose cost could be asked for but did not come: its Pricing.StoppedMicros and its
+// fees, within its hold. The text misses what the provider generated and did not send.
+// 0 when the text is worth as much, and for any other attempt, which keeps its price.
+func stoppedCharge(rc *models.RequestContext, a *models.Attempt) int64 {
+	_, late := a.LateCost()
+	if !late || !a.CallerStopped || a.CredentialType != models.CredentialManaged || a.ProviderRejected || a.Pricing == nil || a.Pricing.StoppedMicros == nil {
+		return 0
+	}
+	charge := max(a.Pricing.StoppedMicros(rc), a.BilledCostMicros) + a.Pricing.FeeMicros
+	if charge = min(charge, a.Pricing.HoldMicros); charge != a.BilledCostMicros {
+		return charge
 	}
 	return 0
 }

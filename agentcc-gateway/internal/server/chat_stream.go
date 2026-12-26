@@ -183,7 +183,8 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// that is not its caller's stop, is charged at its hold instead
 	// (markDispatchedWithoutUsage): the visible text misses hidden reasoning
 	// and output not yet delivered. A stream its caller stopped keeps the
-	// estimate of what was received.
+	// estimate of what was received, unless its cost could be asked for
+	// (credits stoppedCharge).
 	finalizeStream := func(detach bool) (final *models.StreamChunk, usage *models.Usage) {
 		effectiveUsage := lastUsage
 		if effectiveUsage == nil && provisionalUsage != nil {
@@ -194,6 +195,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if callerStoppedStream(ctx, clientWriteFailed) {
 			rc.SetMetadata("stream_outcome", "cancelled")
 		}
+		markUnfinishedStream(ctx, rc, streamAttemptID, upstreamEnded, clientWriteFailed)
 		metered := h.meteredStreamUsage(ctx, rc, streamAttemptID, effectiveUsage, &streamed, upstreamEnded || streamFailure.StreamEnded(), clientWriteFailed)
 		rc.Response = &models.ChatCompletionResponse{
 			ID:               streamID,
@@ -880,9 +882,8 @@ func estimatedManagedStreamUsage(rc *models.RequestContext, o *streamedOutput) *
 // stopped it: the client went away, so the request's
 // context was cancelled (a timeout ends it with DeadlineExceeded instead), or
 // a write to the client failed while no deadline had passed. Such a stream
-// is charged on what was received, the visible-text estimate: the gateway
-// cancels the upstream, so the provider's bill is close to what was sent
-// back. It is never settled at its hold.
+// is charged on what was received, the visible-text estimate, unless its cost
+// could be asked for (credits stoppedCharge).
 func callerStoppedStream(ctx context.Context, clientWriteFailed bool) bool {
 	if isServerShutdown(ctx) {
 		return false
