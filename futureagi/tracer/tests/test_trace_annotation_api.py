@@ -1754,3 +1754,141 @@ class TestTraceAnnotationAPI:
         assert own_read.status_code == status.HTTP_200_OK, own_read.data
         assert len(own_read.data["result"]["notes"]) == 1
         assert own_read.data["result"]["notes"][0]["notes"] == "A private note"
+
+    def test_current_per_label_annotator_keeps_newest_and_preserves_anonymous(self):
+        from tracer.views.annotation import _current_per_label_annotator
+
+        rows = [
+            {
+                "id": "newest",
+                "annotation_label_id": "lbl-1",
+                "annotator_id": "user-1",
+                "annotation_value": 7,
+            },
+            {
+                "id": "older",
+                "annotation_label_id": "lbl-1",
+                "annotator_id": "user-1",
+                "annotation_value": 2,
+            },
+            {
+                "id": "anon-1",
+                "annotation_label_id": "lbl-1",
+                "annotator_id": None,
+                "annotation_value": 3,
+            },
+            {
+                "id": "anon-2",
+                "annotation_label_id": "lbl-1",
+                "annotator_id": None,
+                "annotation_value": 4,
+            },
+        ]
+        result = _current_per_label_annotator(rows)
+        assert [row["id"] for row in result] == ["newest", "anon-1", "anon-2"]
+
+    def test_get_annotation_values_deduplicates_by_updated_at_per_label_annotator(
+        self, auth_client, user, organization, workspace
+    ):
+        import json
+
+        from model_hub.models.choices import QueueItemStatus
+
+        span, label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        queue_a = AnnotationQueue.objects.create(
+            name=f"Queue A {uuid.uuid4().hex[:6]}",
+            status=AnnotationQueueStatusChoices.ACTIVE.value,
+            organization=organization,
+            workspace=workspace,
+            project=span.project,
+            created_by=user,
+        )
+        queue_b = AnnotationQueue.objects.create(
+            name=f"Queue B {uuid.uuid4().hex[:6]}",
+            status=AnnotationQueueStatusChoices.ACTIVE.value,
+            organization=organization,
+            workspace=workspace,
+            project=span.project,
+            created_by=user,
+        )
+        AnnotationQueueLabel.objects.create(
+            queue=queue_a, label=label, order=0, required=False
+        )
+        AnnotationQueueLabel.objects.create(
+            queue=queue_b, label=label, order=0, required=False
+        )
+        item_a = QueueItem.objects.create(
+            queue=queue_a,
+            source_type="observation_span",
+            observation_span=span,
+            organization=organization,
+            workspace=workspace,
+            project=span.project,
+            status=QueueItemStatus.PENDING.value,
+        )
+        item_b = QueueItem.objects.create(
+            queue=queue_b,
+            source_type="observation_span",
+            observation_span=span,
+            organization=organization,
+            workspace=workspace,
+            project=span.project,
+            status=QueueItemStatus.PENDING.value,
+        )
+        now = timezone.now()
+        score_a = Score.objects.create(
+            organization=organization,
+            workspace=workspace,
+            observation_span=span,
+            trace=span.trace,
+            tracer_project=span.project,
+            label=label,
+            annotator=user,
+            source_type="observation_span",
+            score_source="human",
+            queue_item=item_a,
+            value={"value": 7},
+        )
+        score_b = Score.objects.create(
+            organization=organization,
+            workspace=workspace,
+            observation_span=span,
+            trace=span.trace,
+            tracer_project=span.project,
+            label=label,
+            annotator=user,
+            source_type="observation_span",
+            score_source="human",
+            queue_item=item_b,
+            value={"value": 5},
+        )
+        # score_a was created earlier than score_b, but updated more recently.
+        Score.objects.filter(pk=score_a.pk).update(
+            created_at=now - timedelta(minutes=10),
+            updated_at=now,
+        )
+        Score.objects.filter(pk=score_b.pk).update(
+            created_at=now - timedelta(minutes=5),
+            updated_at=now - timedelta(minutes=2),
+        )
+
+        with mock.patch(
+            "tracer.views.annotation.TraceAnnotationView."
+            "_get_annotations_from_clickhouse",
+            return_value=[],
+        ):
+            response = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {
+                    "observation_span_id": span.id,
+                    "annotators": json.dumps([str(user.id)]),
+                    "exclude_annotators": "[]",
+                },
+            )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        anns = response.data["result"]["annotations"]
+        assert len(anns) == 1
+        assert anns[0]["id"] == str(score_a.id)
+        assert anns[0]["annotation_value"] == 7

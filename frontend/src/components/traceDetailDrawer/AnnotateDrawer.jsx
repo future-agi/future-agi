@@ -294,7 +294,7 @@ const AnnotateDrawer = ({
   const formDefaultValues = useMemo(() => {
     const newAnnotations = spanAnnotationData?.annotations.reduce(
       (acc, curr) => {
-        acc[curr.annotationLabelId] = curr.annotationValue;
+        acc[curr.annotation_label_id] = curr.annotation_value;
         return acc;
       },
       {},
