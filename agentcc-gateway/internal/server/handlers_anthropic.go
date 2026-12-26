@@ -148,10 +148,15 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	// A routed request goes through the translation, which can take it to any
 	// provider. One that the translation cannot carry stays as it is written: the
 	// retries, the failover and the fallbacks run around the pass-through
-	// (messagesChain), over the providers that speak the Messages API.
-	passedChain := native && !managed && routed && !rc.Routing.ComputerUse.Required && messagesNeedsPassThrough(body, anthropicHeaders)
+	// (messagesChain), over the providers that speak the Messages API. So does one
+	// whose only chain is that of the model without its provider: it is not
+	// translated for it (messagesRoutingChain). An organization's maximum for a call
+	// would refuse it then (below), so it goes out alone there.
+	plainChain := !routed && h.onlyPlainFallbackPlan(rc, rc.FallbackRoute()) && orgCfg.ManagedPolicy().MaxCallCostUSD == nil
+	passedChain := native && !managed && !rc.Routing.ComputerUse.Required &&
+		(plainChain || routed && messagesNeedsPassThrough(body, anthropicHeaders))
 	nativePassThrough := native && !managed && !routed || passedChain
-	if routed || !nativePassThrough {
+	if routed || passedChain || !nativePassThrough {
 		// As on chat, a short timeout of the first model ends its attempt only
 		// (withModelAttemptTimeout), and the request keeps time for the models
 		// after it. A single pass-through call keeps the short one.
@@ -568,7 +573,11 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	// block, and respBody is never served.
 	if err = pipelineErr(rc, err); err != nil {
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, err)
-		writeAnthropicErrorFromError(w, h.messagesFailure(w, rc, chain, err))
+		failure := h.messagesFailure(w, rc, chain, err)
+		if chain != nil {
+			h.nameRefusingProvider(w, rc, err, failure)
+		}
+		writeAnthropicErrorFromError(w, failure)
 		return
 	}
 

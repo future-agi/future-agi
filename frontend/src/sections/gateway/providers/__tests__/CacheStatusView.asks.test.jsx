@@ -1,7 +1,13 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
-import { render, renderHook, screen, waitFor } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "src/utils/test-utils";
 import CacheStatusView from "../CacheStatusView";
 import { useAnalyticsOverview } from "../../analytics/hooks/useAnalyticsOverview";
 
@@ -71,7 +77,7 @@ it("keeps the other figures when the savings take the server too long", async ()
   show();
   expect(
     await screen.findByText(
-      "What the cache saved this week could not be worked out.",
+      "What the cache saved in the last 7 days could not be worked out.",
       {},
       { timeout: 10000 },
     ),
@@ -81,6 +87,43 @@ it("keeps the other figures when the savings take the server too long", async ()
   expect(figure("Cache hits")).toBe("Cache hits20");
   expect(screen.queryByText(/could not be loaded/)).toBeNull();
 }, 15000);
+
+it.each([
+  ["only the savings fail", (params) => params.cache_savings],
+  ["both reads fail", () => true],
+  ["only the figures fail", (params) => !params.cache_savings],
+])(
+  "brings all four figures back on Try again when %s",
+  async (_, fails) => {
+    const healthy = get.getMockImplementation();
+    get.mockImplementation(async (url, asked) => {
+      if (fails(asked.params)) throw { statusCode: 503 };
+      return healthy(url, asked);
+    });
+    show();
+    const again = await screen.findByRole(
+      "button",
+      { name: "Try again" },
+      { timeout: 10000 },
+    );
+    const labels = [
+      "Cache hit rate",
+      "Total requests",
+      "Cache hits",
+      "Est. savings",
+    ];
+    // No figure stands beside a sentence that says there are none.
+    if (fails({}))
+      for (const label of labels) expect(figure(label)).toBe(`${label}\u2014`);
+
+    get.mockImplementation(healthy);
+    fireEvent.click(again);
+    await waitFor(() => expect(figure("Est. savings")).toMatch(/\$0\.0020$/));
+    for (const label of labels) expect(figure(label)).not.toMatch(/\u2014$/);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  },
+  15000,
+);
 
 it("is not asked for them by another page", async () => {
   const { result } = renderHook(
