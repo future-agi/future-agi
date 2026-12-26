@@ -22,9 +22,10 @@ func TestSettingsAreNoTexts(t *testing.T) {
 		noise[i] = byte(i * i >> 3)
 	}
 	sample := base64.StdEncoding.EncodeToString(noise)
+	padded := base64.StdEncoding.EncodeToString(noise[1:])
 	safe := strings.NewReplacer("+", "-", "/", "_").Replace(sample)
 	recording := "data:audio/webm;codecs=opus;base64," + sound
-	samples := []string{sample, sample[:1000], sample + "\n", sample[:1500] + "\r\n" + sample[1500:], safe, recording, "data:audio/wav;base64,QUJD\nQUJD", "data:application/octet-stream;x=1;base64,QUJD"}
+	samples := []string{sample, padded + "\n", sample[:1000], sample + "\n", sample[:1500] + "\r\n" + sample[1500:], safe, recording, "data:audio/wav;base64,QUJD\nQUJD", "data:application/octet-stream;x=1;base64,QUJD"}
 	together := strings.Repeat("sayitslowlynow", 100)
 	for option, want := range map[string][]string{
 		`"output_format":"webp"`: nil, `"size":"1024x1536"`: nil, `"seed":7`: nil, `"moderation":"low"`: nil, `"aspect":"16:9"`: nil, `"x":""`: nil,
@@ -43,6 +44,7 @@ func TestSettingsAreNoTexts(t *testing.T) {
 		`"voice_sample":"` + sample + `"`:                                 {sample},
 		`"voice_sample":["` + sample[:1000] + `"]`:                        {sample[:1000]},
 		`"voice_sample":"` + sample[:996] + `"`:                           {sample[:996]},
+		`"voice_sample":"` + padded + `\n"`:                               {padded + "\n"},
 		`"voice_sample":"` + sample + `\n"`:                               {sample + "\n"},
 		`"voice_sample":"` + sample + `."`:                                {sample + "."},
 		`"voice_sample":"` + sample[:1500] + `\r\n` + sample[1500:] + `"`: {sample[:1500] + "\r\n" + sample[1500:]},

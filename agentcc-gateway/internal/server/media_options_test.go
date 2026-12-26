@@ -310,6 +310,7 @@ func TestWhichOptionARefusalNames(t *testing.T) {
 		`{"error":"This parameter is not supported with this model."}`:                 "none",
 		`{"error":"Unknown parameter."}`:                                               "none",
 		`{"error":{"message":"moderation refused it","type":"invalid_request_error"}}`: "",
+		`{"error":"nobody draws \"background people\" here"}`:                          "",
 		`{"error":"the background is too dark"}`:                                       "",
 	} {
 		refused, named := refusedRequest(&models.APIError{ProviderStatus: http.StatusBadRequest, ProviderText: says}, names)
