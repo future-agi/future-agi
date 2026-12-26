@@ -1174,21 +1174,18 @@ const getDefaultOperatorForFilter = (filter, ops) => {
     : ops[0]?.value || "equals";
 };
 
-const getEquivalentPanelOperator = (operator) => {
-  if (operator === "in") return "equals";
-  if (operator === "not_in") return "not_equals";
-  return operator;
-};
+// The row with its operator mapped onto the field's own operators. Null when
+// the operator is negated (NEGATED_OPERATORS) and the field has no negation
+// for it: the row is left out, never inverted to the type's positive default.
+export const normalizeFilterRowOperator = (filter, property) => {
+  const ops = getOperatorsForFilter(filter, property);
+  const allowed = ops.map((op) => op.value);
+  if (allowed.includes(filter?.operator)) return filter;
 
-export const normalizeFilterRowOperator = (filter) => {
-  const ops = getOperatorsForFilter(filter);
-  if (ops.some((op) => op.value === filter?.operator)) return filter;
-
-  const equivalentOperator = getEquivalentPanelOperator(filter?.operator);
-  const operator = ops.some((op) => op.value === equivalentOperator)
-    ? equivalentOperator
-    : getDefaultOperatorForFilter(filter, ops);
-  return { ...filter, operator };
+  const operator = panelOperatorForAi(filter?.operator, allowed);
+  if (operator) return { ...filter, operator };
+  if (NEGATED_OPERATORS.has(filter?.operator)) return null;
+  return { ...filter, operator: getDefaultOperatorForFilter(filter, ops) };
 };
 
 const DEFAULT_OP_FOR_TYPE = {
@@ -1208,9 +1205,6 @@ const DEFAULT_OP_FOR_TYPE = {
 // the same canonical `in` / `not_in` API shape.
 const HYDRATE_STRING_OP = { equals: "in", not_equals: "not_in" };
 
-// Categorical / thumbs ops in saved views — reverse the save-side LEGACY_OP_ALIAS so the menu renders.
-const HYDRATE_CATEGORICAL_OP = { equals: "is", not_equals: "is_not" };
-
 const NO_VALUE_OPS = new Set(["is_null", "is_not_null"]);
 
 // Build the list of *valid, applyable* filter rows: a row needs a field and,
@@ -1219,7 +1213,8 @@ const NO_VALUE_OPS = new Set(["is_null", "is_not_null"]);
 // flush-on-close path so both compute the filter set identically.
 const computeValidFilters = (rows) => {
   const valid = rows
-    .map(normalizeFilterRowOperator)
+    .map((row) => normalizeFilterRowOperator(row))
+    .filter(Boolean)
     .map((row) => {
       if (
         normalizeFieldType(row.fieldType) === "map" &&
@@ -1253,7 +1248,7 @@ export const serializeFilterSet = (filters) =>
       field: f.field,
       registryId: f.registryId,
       apiColType: f.apiColType,
-      operator: normalizeFilterRowOperator(f).operator,
+      operator: normalizeFilterRowOperator(f)?.operator,
       value: f.value,
       valueTypes: f.valueTypes,
     })),
@@ -1659,6 +1654,8 @@ const AI_NOT_EQUALS_OPERATORS = new Set([
   "not_equal_to",
   "not_in",
 ]);
+// Operators that exclude. A row never turns one into an including operator.
+const NEGATED_OPERATORS = new Set([...AI_NOT_EQUALS_OPERATORS, "not_contains"]);
 
 // The operator among `allowed` that means what the answer's operator means.
 // The server says is / is_not (equal_to / not_equal_to for numbers); a row
@@ -1670,7 +1667,8 @@ const panelOperatorForAi = (operator, allowed) => {
   const same = AI_EQUALS_OPERATORS.has(operator)
     ? ["equals", "in"]
     : AI_NOT_EQUALS_OPERATORS.has(operator)
-      ? ["not_equals", "not_in"]
+      ? // An array field's only negation is not_contains.
+        ["not_equals", "not_in", "not_contains"]
       : [];
   return same.find((op) => allowed.includes(op)) || null;
 };
@@ -5785,7 +5783,7 @@ function FilterRow({
   const allOps = getOperatorsForFilter(filter, selectedProp);
   // Optional per-flow allowlist; currentOpDef resolves against the full set.
   const ops = operatorFilter ? allOps.filter(operatorFilter) : allOps;
-  const safeOperator = normalizeFilterRowOperator(filter).operator;
+  const safeOperator = normalizeFilterRowOperator(filter)?.operator;
   const currentOpDef = allOps.find((o) => o.value === safeOperator);
   const updateRow = useCallback(
     (changes, options) =>
@@ -7349,12 +7347,12 @@ const TraceFilterPanel = ({
             valueTypes: f.valueTypes,
           });
         });
-        setRows(enriched);
+        // A saved row the field cannot negate is left out (null).
+        const kept = enriched.filter(Boolean);
+        setRows(kept.length ? kept : [{ ...effectiveDefaultRow }]);
         // Seed last-applied with the already-applied set so the first
         // auto-apply pass after opening doesn't refire the same filters.
-        lastAppliedRef.current = serializeFilterSet(
-          computeValidFilters(enriched),
-        );
+        lastAppliedRef.current = serializeFilterSet(computeValidFilters(kept));
       } else {
         const initialRows = [{ ...effectiveDefaultRow }];
         setRows(initialRows);
@@ -7653,8 +7651,8 @@ const TraceFilterPanel = ({
       onClose();
       return;
     }
-    if (aiFilters.length > 0) {
-      const aiRows = aiFilters.map((f) => {
+    const aiRows = aiFilters
+      .map((f) => {
         // Attribute fields are intentionally excluded from aiFilterSchema;
         // keep same-id raw attributes from hijacking an AI-selected system id.
         const prop = f.property_id
@@ -7668,7 +7666,7 @@ const TraceFilterPanel = ({
                 property.id === f.field && property.category !== "attribute",
             );
         const fieldType = prop?.type || "string";
-        return {
+        const row = {
           field: prop?.id || f.field,
           registryId: f.property_id || prop?.registryId,
           fieldCategory: resolveFieldCategory(undefined, prop),
@@ -7677,7 +7675,12 @@ const TraceFilterPanel = ({
           operator: f.operator || DEFAULT_OP_FOR_TYPE[fieldType] || "equals",
           value: Array.isArray(f.value) ? f.value : [f.value],
         };
-      });
+        // A negated answer the property has no negation for is left out
+        // rather than read as its positive.
+        return normalizeFilterRowOperator(row, prop) ? row : null;
+      })
+      .filter(Boolean);
+    if (aiRows.length > 0) {
       // Additive: append AI rows to existing valid filters, no dedup.
       const merged = [...(computeValidFilters(rows) || []), ...aiRows];
       const validFilters = computeValidFilters(merged);
@@ -8115,8 +8118,9 @@ const TraceFilterPanel = ({
               initialTokens={rows
                 .filter((r) => {
                   if (!r.field) return false;
-                  if (NO_VALUE_OPS.has(normalizeFilterRowOperator(r).operator))
-                    return true;
+                  const normalized = normalizeFilterRowOperator(r);
+                  if (!normalized) return false;
+                  if (NO_VALUE_OPS.has(normalized.operator)) return true;
                   return Array.isArray(r.value)
                     ? r.value.length > 0
                     : r.value !== "" &&
