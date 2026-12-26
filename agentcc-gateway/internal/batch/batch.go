@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"math"
 	"strconv"
 	"sync"
@@ -114,11 +115,16 @@ type Batch struct {
 	finished     chan struct{}
 	publishMu    sync.Mutex
 	finalStored  bool
+	refused      map[int]time.Time // see write; only the goroutine of the owner uses it
+	losing       time.Time         // since when each final write finds lost results; likewise
 	storedStatus string
 	written      sync.Cond
 	// unstored (under mu) says that the DiskStore has no room for the batch:
 	// this copy of it is the only one.
 	unstored bool
+	// stored reads the results that Results does not have, for EachResult; nil
+	// when no store has the batch.
+	stored *resultSteps
 }
 
 // Result is the outcome of a single sub-request.
@@ -137,6 +143,9 @@ type Result struct {
 	Billable     bool `json:"billable"` // finalized attempt definition, not HTTP status
 	InputTokens  int  `json:"input_tokens,omitempty"`
 	OutputTokens int  `json:"output_tokens,omitempty"`
+
+	text    json.RawMessage // see keepJSON
+	inStore bool            // the shared store has the JSON, and this copy does not
 }
 
 // Summary holds aggregated batch metrics.
@@ -526,7 +535,6 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 					stopped = interruptedMessage
 				}
 				result.Error = models.RedactForContext(itemCtx, itemErrorMessage(ctx, err, result.CostKnown, stopped))
-				b.failed.Add(1)
 			} else {
 				result.Status = "success"
 				result.Response = resp
@@ -534,6 +542,11 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 					result.InputTokens = resp.Usage.PromptTokens
 					result.OutputTokens = resp.Usage.CompletionTokens
 				}
+			}
+			result.keepJSON()
+			if result.Status == "error" {
+				b.failed.Add(1)
+			} else {
 				b.completed.Add(1)
 			}
 
@@ -549,11 +562,7 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 
 	b.mu.Lock()
 	if b.Status == "processing" {
-		if b.Total > 0 && int(b.failed.Load()) == b.Total {
-			b.Status = "failed"
-		} else {
-			b.Status = "completed"
-		}
+		b.Status = endStatus("completed", int(b.failed.Load()), b.Total)
 	}
 	now := time.Now()
 	b.endsAt(now, p.retention)
@@ -570,34 +579,6 @@ func (b *Batch) endsAt(now time.Time, retention time.Duration) {
 	}
 	expires := now.Add(retention).UTC()
 	b.CompletedAt, b.ExpiresAt = &now, &expires
-}
-
-// Summary returns aggregated metrics for the batch.
-func (b *Batch) Summary() Summary {
-	s := Summary{
-		CostKnown: true,
-		Completed: int(b.completed.Load()),
-		Failed:    int(b.failed.Load()),
-		Cancelled: int(b.cancelled.Load()),
-	}
-	b.mu.Lock()
-	for _, r := range b.Results {
-		if r == nil || !r.CostKnown {
-			s.UnpricedRequests++
-			s.CostKnown = false
-		}
-		if r == nil {
-			continue
-		}
-		if r.Status == "error" && r.Billable {
-			s.BillableFailedRequests++
-		}
-		s.TotalCost += r.Cost
-		s.TotalInputTokens += r.InputTokens
-		s.TotalOutputTokens += r.OutputTokens
-	}
-	b.mu.Unlock()
-	return s
 }
 
 // CompletedCount returns the number of completed sub-requests.
@@ -624,13 +605,11 @@ func (b *Batch) GetCompletedAt() *time.Time {
 	return b.CompletedAt
 }
 
-// GetResults returns a copy of results under the lock.
-func (b *Batch) GetResults() []*Result {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	cp := make([]*Result, len(b.Results))
-	copy(cp, b.Results)
-	return cp
+// count sets how many items of b ended, and how.
+func (b *Batch) count(c Counts) {
+	b.completed.Store(int32(c.Completed))
+	b.failed.Store(int32(c.Failed))
+	b.cancelled.Store(int32(c.Cancelled))
 }
 
 func generateBatchID() string {
