@@ -31,6 +31,7 @@ import (
 func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -513,7 +514,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
 		unserved = cannotServeResponses(targetRP, err)
-		stampProvider(err, targetProviderID)
+		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
 			if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
 				var apiErr *models.APIError
@@ -580,6 +581,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
 			sent := false
 			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
+			asked, routed := checkedModel(callRC), callRC.RoutedModel
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
 				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
@@ -589,6 +591,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 				if !ok || lacksResponses(p, cmp.Or(modelOverride, callRC.Model)) {
 					withoutAPI[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
+				}
+				if err := h.uncheckedModelRefusal(foCtx, callRC, p, asked, routed, modelOverride); err != nil {
+					return err
 				}
 				// Each target after the first is a failover; the first is held
 				// again only where it is not the one the request was admitted for.
@@ -772,7 +777,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
 		unserved = cannotServeResponses(targetRP, err)
-		stampProvider(err, targetProviderID)
+		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
 			if s != nil {
 				s.Close()
@@ -800,6 +805,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
 			sent := false
 			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
+			asked, routed := checkedModel(callRC), callRC.RoutedModel
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
 				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
@@ -809,6 +815,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 				if !ok || lacksResponses(p, cmp.Or(modelOverride, callRC.Model)) {
 					withoutAPI[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
+				}
+				if err := h.uncheckedModelRefusal(foCtx, callRC, p, asked, routed, modelOverride); err != nil {
+					return err
 				}
 				// Each target after the first is a failover; the first is held
 				// again only where it is not the one the request was admitted for.
@@ -1105,7 +1114,7 @@ relay:
 		}
 	}
 	redactEvent := func(apiErr *models.APIError) []byte {
-		return responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(apiErr))
+		return responsesStreamErrorEvent(brokenStream(rc, rc.RedactAPIErrorForCaller(apiErr)))
 	}
 	switch {
 	case ended:

@@ -50,6 +50,21 @@ func (o *OrgLedger) Reserve(ctx context.Context, org, holdID string, micros int6
 	return o.l.Reserve(ctx, org, holdID, micros, ttl, mode)
 }
 
+// ReleaseAdd gives back up to micros from holdID's active hold when the
+// underlying ledger supports partial hold release.
+func (o *OrgLedger) ReleaseAdd(ctx context.Context, org, holdID string, micros int64) (billing.Account, error) {
+	if o.l == nil {
+		return billing.Account{}, billing.ErrUnavailable
+	}
+	releaser, ok := o.l.(interface {
+		ReleaseAdd(context.Context, string, string, int64) (billing.Account, error)
+	})
+	if !ok {
+		return billing.Account{}, billing.ErrUnavailable
+	}
+	return releaser.ReleaseAdd(ctx, org, holdID, micros)
+}
+
 // Settle is billing.Ledger.Settle.
 func (o *OrgLedger) Settle(ctx context.Context, org, holdID string, rec billing.Settlement) (billing.SettleResult, error) {
 	if o.l == nil {
