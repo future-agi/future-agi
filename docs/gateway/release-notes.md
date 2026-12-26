@@ -3086,6 +3086,10 @@ request itself.
   request's attempts hold both: the provider, with its error, and then the
   fallback. The log called the fallback the first and only attempt. This is what
   a provider that refuses the connection already left.
+- The same holds for a provider of a fallback model in the middle of a longer chain. When
+  the gateway cannot set it up, because its host does not resolve or its settings are
+  wrong, it stands between the attempt before it and the model that answered. The last
+  model of a chain is not named: no attempt comes after it.
 - The search in **Logs** also finds a request by the name of a provider that
   failed in it.
 - `GET /agentcc/request-logs/export/` adds `failed_attempts` after the other
@@ -3096,7 +3100,7 @@ Proof: `TestFallbackNamesTheProviderThatCouldNotBeSetUp`,
 `agentcc/tests/test_request_log_failed_attempts.py`.
 
 **Who notices:** an organization with a fallback: `attempt_count` of such a
-request is 2, not 1. A program that reads the CSV file by position and has
+request counts each provider that failed, so it is 2 or more, not 1. A program that reads the CSV file by position and has
 custom properties: `failed_attempts` and the three columns on refused tool calls
 stand before them, so they move by four. **What to do:** read those by name.
 

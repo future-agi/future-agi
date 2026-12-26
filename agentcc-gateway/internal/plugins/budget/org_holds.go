@@ -170,7 +170,7 @@ func servedOnCredits(rc *models.RequestContext) bool {
 	for _, a := range rc.AttemptsSnapshot() {
 		if a.Outcome == models.OutcomeSuccess {
 			paid, answered = a.CredentialType, true
-		} else if !answered && a.Outcome != models.OutcomeSkipped && a.Outcome != models.OutcomeCircuitOpen {
+		} else if !answered && !a.NeverSent() {
 			paid = a.CredentialType
 		}
 	}

@@ -133,7 +133,7 @@ func (h *Handlers) recordRefusedAttempt(rc *models.RequestContext, kind models.A
 	if reason == models.ReasonDeadline {
 		class = models.ErrClassTimeout
 	}
-	kind, _ = recordUnbuiltPrimary(rc, kind, reason)
+	kind, _ = recordUnbuilt(rc, kind, models.ReasonNone)
 	rc.AddAttempt(models.Attempt{
 		Kind:           kind,
 		Reason:         reason,

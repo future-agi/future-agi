@@ -93,3 +93,21 @@ func TestAttemptInFlightIsNeverRenumbered(t *testing.T) {
 		t.Fatalf("finishing the attempt in flight updated %+v", got)
 	}
 }
+
+// A provider that could not be set up was never called, so its entry takes no slot of a
+// full record from an attempt that was made.
+func TestAProviderThatWasNeverCalledTakesNoSlotOfAFullRecord(t *testing.T) {
+	rc := AcquireRequestContext()
+	defer rc.Release()
+	for i := range MaxAttempts {
+		rc.AddAttempt(failedAttempt(fmt.Sprintf("f-%d", i), false))
+	}
+	lost := failedAttempt("lost", false)
+	lost.NotSent = true
+	if got := rc.AddAttempt(lost); got.AttemptID != "" {
+		t.Errorf("recorded as %+v", got)
+	}
+	if snap := assertContiguous(t, rc); len(snap) != MaxAttempts || !hasModel(snap, "f-0") || hasModel(snap, "lost") {
+		t.Errorf("record %v; want the attempts that were made", attemptModels(snap))
+	}
+}

@@ -15,12 +15,14 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// goneThenServed adds to org-m a provider whose host does not resolve, and a
-// fallback from its model gone-mini to a model of the org's other provider.
+// goneThenServed adds to org-m two providers whose hosts do not resolve, and a
+// fallback from their models to a model of the org's other provider: from
+// gone-mini at once, and from gone-long over the second one.
 func goneThenServed(g *managedTestGateway) {
 	cfg := *g.tenants.Get("org-m")
 	cfg.Providers = map[string]*tenant.ProviderConfig{
-		"gone":     {Enabled: true, APIKey: "k", BaseURL: "https://no-such-host.invalid/v1", APIFormat: "openai", Models: []string{"gone-mini"}},
+		"gone":     {Enabled: true, APIKey: "k", BaseURL: "https://no-such-host.invalid/v1", APIFormat: "openai", Models: []string{"gone-mini", "gone-long"}},
+		"lost":     {Enabled: true, APIKey: "k", BaseURL: "https://another-host.invalid/v1", APIFormat: "openai", Models: []string{"lost-mini"}},
 		"operator": {Enabled: true, APIKey: "synthetic-org-key", APIFormat: "openai", Models: []string{"gpt-4o"}},
 	}
 	routing := tenant.RoutingConfig{}
@@ -28,7 +30,7 @@ func goneThenServed(g *managedTestGateway) {
 		routing = *cfg.Routing
 	}
 	routing.FallbackEnabled = true
-	routing.ModelFallbacks = map[string][]string{"gone-mini": {"gpt-4o"}}
+	routing.ModelFallbacks = map[string][]string{"gone-mini": {"gpt-4o"}, "gone-long": {"lost-mini", "gpt-4o"}}
 	cfg.Routing = &routing
 	g.tenants.Set("org-m", &cfg)
 }
@@ -70,6 +72,7 @@ func TestFallbackFromAProviderThatCouldNotBeSetUpChargesTheSame(t *testing.T) {
 	ask := `,"max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`
 	for _, tc := range []struct{ name, path, direct, saved string }{
 		{"the org's chain", chat, `{"model":"gpt-4o"` + ask, `{"model":"gone-mini"` + ask},
+		{"a chain with another such provider", chat, `{"model":"gpt-4o"` + ask, `{"model":"gone-long"` + ask},
 		{"the caller's models[]", chat, `{"model":"gpt-4o"` + ask, `{"model":"gone-mini","models":["gpt-4o"]` + ask},
 		{"messages", messages, `{"model":"gpt-4o"` + ask, `{"model":"gone-mini"` + ask},
 	} {
@@ -88,8 +91,9 @@ func TestFallbackFromAProviderThatCouldNotBeSetUpChargesTheSame(t *testing.T) {
 			}
 			want, got := charged(tc.direct), charged(tc.saved)
 			attempts, _, _, _ := capture.last()
-			if len(attempts) != 2 || attempts[0].Provider != "gone" || attempts[1].Outcome != models.OutcomeSuccess {
-				t.Fatalf("attempts %+v; want the failed provider and the fallback", attempts)
+			last := len(attempts) - 1
+			if want := map[bool]int{false: 2, true: 3}[strings.Contains(tc.saved, "gone-long")]; last != want-1 || attempts[0].Provider != "gone" || attempts[last].Outcome != models.OutcomeSuccess {
+				t.Fatalf("attempts %+v; want the failed providers and the fallback", attempts)
 			}
 			if want["x-agentcc-charge"] == "" || want["x-agentcc-charge-known"] != "true" {
 				t.Fatalf("a direct answer says %v; want a known charge", want)
@@ -151,7 +155,7 @@ func TestStrictCapsBookAFallbackFromAProviderThatCouldNotBeSetUp(t *testing.T) {
 		return n
 	}
 	spent, runLeft := int64(0), limit
-	for i, model := range []string{"gone-mini", "gone-mini", "gpt-4o"} {
+	for i, model := range []string{"gone-mini", "gone-long", "gpt-4o"} {
 		w := g.send("/v1/chat/completions", chatBody(model), map[string]string{"x-agentcc-run-id": "run-1"})
 		if w.Code != http.StatusOK {
 			t.Fatalf("request %d to %s: %d %s", i+1, model, w.Code, w.Body)
