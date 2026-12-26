@@ -220,8 +220,7 @@ check the numbers that your program sends: they count now for each new key.
   out as it came, and the answer of that server is the answer.
 - Left out and named as well are fields that make a call cost more than the gateway
   records: `svg`, `output_format` `svg` and `gif`, `frame_count`, `frame_duration_ms`,
-  `partial_images` and `known_speaker_references[]`. The recorded cost of speech is that of
-  its `input`; `instructions` are not in it.
+  `partial_images` and `known_speaker_references[]`.
 - When OpenAI or Azure refuses one of these fields by its name, with 400 or 422, the call is
   made once more without it, and the header names it. Any other refusal is the answer
   after one call.
@@ -250,7 +249,8 @@ Proof: `TestMediaOptionsReachTheProvider`, `TestAnEntryCanGetEveryField`,
 `TestAMediaCallIsNotRefusedForItsOptions`, `TestARefusalOfTheContentIsNotAskedAgain`,
 `TestAPictureThatCostsMoreIsNotAskedFor`, `TestAMediaCallThatAsksForAStreamGetsEvents`,
 `TestAnAnswerThatEventsCannotCarryStaysWhole`, `TestTheGatewaysOwnFieldsStayHere`,
-`TestChecksReadTheTextsOfMediaOptions`, `TestSettingsAreNoTexts`.
+`TestChecksReadTheTextsOfMediaOptions`, `TestSettingsAreNoTexts`,
+`TestSpeechRecordsTheInstructionsThatWereSent`.
 
 **Who notices:** programs that send such options to OpenAI or Azure: they work now, and an
 option can change what the provider charges on the organization's own key. Organizations

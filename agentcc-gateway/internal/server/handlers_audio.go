@@ -12,7 +12,6 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
@@ -159,7 +158,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	var audioData []byte
 	var contentType string
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		audioStream, ct, err := createSpeech(ctx, rc, provider, sp)
+		audioStream, ct, characters, err := createSpeech(ctx, rc, provider, sp)
 		if err != nil {
 			return err
 		}
@@ -188,7 +187,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 		// requested one, and this is the model the request is reported,
 		// logged and priced (implicitAttempt) on.
 		rc.ResolvedModel = rc.SpeechRequest.Model
-		rc.SetMetadata("input_characters", strconv.Itoa(utf8.RuneCountInString(rc.SpeechRequest.Input)))
+		rc.SetMetadata("input_characters", strconv.Itoa(characters))
 		rc.SetMetadata("response_content_type", ct)
 		rc.SetMetadata("response_size_bytes", strconv.Itoa(len(data)))
 		return nil
@@ -681,17 +680,18 @@ func wavDurationSeconds(data []byte) (float64, bool) {
 }
 
 // createSpeech makes the speech call of rc on provider, with its options (sendWithOptions).
-func createSpeech(ctx context.Context, rc *models.RequestContext, provider providers.Provider, sp providers.SpeechProvider) (io.ReadCloser, string, error) {
-	contentType, asked := "", rc.SpeechRequest
-	audio, _, err := sendWithOptions(rc, provider, models.SpeechCall, asked.Options.Names(), asked.LeftOut, func(names []string) (io.ReadCloser, error) {
+func createSpeech(ctx context.Context, rc *models.RequestContext, provider providers.Provider, sp providers.SpeechProvider) (sound io.ReadCloser, contentType string, characters int, err error) {
+	asked := rc.SpeechRequest
+	sound, _, err = sendWithOptions(rc, provider, models.SpeechCall, asked.Options.Names(), asked.LeftOut, func(names []string) (io.ReadCloser, error) {
 		sent := *asked
 		sent.Options = asked.Options.Only(names)
+		characters = sent.Characters() // the last call is the one that is answered
 		var audio io.ReadCloser
 		var err error
 		audio, contentType, err = sp.CreateSpeech(ctx, &sent)
 		return audio, err
 	})
-	return audio, contentType, err
+	return sound, contentType, characters, err
 }
 
 // StreamSpeech handles POST /v1/audio/speech/stream.
@@ -838,9 +838,10 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	rc.IsStream = true
 	var audioStream io.ReadCloser
 	var contentType string
+	var characters int
 	if err := h.processInputInspection(ctx, rc, "audio.speech.stream", func(ctx context.Context, rc *models.RequestContext) error {
 		var callErr error
-		audioStream, contentType, callErr = createSpeech(ctx, rc, provider, sp)
+		audioStream, contentType, characters, callErr = createSpeech(ctx, rc, provider, sp)
 		return callErr
 	}); err != nil {
 		models.WriteErrorFromError(w, err)
@@ -855,7 +856,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	models.StreamStarted(ctx)
 
 	rc.ResolvedModel = rc.SpeechRequest.Model
-	rc.SetMetadata("input_characters", strconv.Itoa(utf8.RuneCountInString(rc.SpeechRequest.Input)))
+	rc.SetMetadata("input_characters", strconv.Itoa(characters))
 	rc.SetMetadata("response_content_type", contentType)
 	h.setAgentccHeaders(w, rc)
 	sse.WriteHeaders()

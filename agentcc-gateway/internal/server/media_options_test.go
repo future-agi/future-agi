@@ -105,15 +105,19 @@ func (v *mediaVendor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // mediaAtOpenAI is a gateway whose provider is OpenAI's own host, with vendor behind it.
 func mediaAtOpenAI(t *testing.T, vendor *mediaVendor) *Server {
+	srv, _ := mediaServerAtOpenAI(t, vendor)
+	return srv
+}
+
+func mediaServerAtOpenAI(t *testing.T, vendor *mediaVendor) (*Server, *audioSecondsCapturePlugin) {
 	upstream := httptest.NewTLSServer(vendor)
 	t.Cleanup(upstream.Close)
-	srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP, func(entry *config.ProviderConfig) {
+	return newOpenAIAudioTestServer(t, vendor.ServeHTTP, func(entry *config.ProviderConfig) {
 		entry.BaseURL, entry.SkipTLS = "https://api.openai.com", true
 		entry.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return new(net.Dialer).DialContext(ctx, network, upstream.Listener.Addr().String())
 		}
 	})
-	return srv
 }
 
 // mediaAtOwnHost is one whose provider is a host of one's own that gets every field.
@@ -474,6 +478,41 @@ func TestSpeechInPiecesIsSound(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), base64.StdEncoding.EncodeToString([]byte("sound"))) || !strings.Contains(w.Body.String(), "audio/mpeg") {
 		t.Errorf("the pieces: %s", w.Body)
+	}
+}
+
+// The recorded length of a speech request is what the provider read: with the instructions
+// that it got, and without those that it did not take.
+func TestSpeechRecordsTheInstructionsThatWereSent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		refuses []string
+		own     bool // the key is one of the organization, else on credits
+		want    string
+	}{
+		"sent":       {nil, true, "15"},
+		"refused":    {[]string{"instructions"}, true, "8"},
+		"on credits": {nil, false, "8"},
+	} {
+		for _, path := range []string{"/v1/audio/speech", "/v1/audio/speech/stream"} {
+			vendor := &mediaVendor{refuses: tc.refuses, names: "param", status: http.StatusBadRequest}
+			srv, seen := mediaServerAtOpenAI(t, vendor)
+			fields := mediaFields(map[string]any{"input": "good day", "voice": "alloy", "instructions": "slöwly!"})
+			if !tc.own {
+				seen.billing = billingManaged
+			}
+			w := sendMedia(t, srv, path, fields)
+			if w.Code != http.StatusOK || seen.characters != tc.want {
+				t.Errorf("%s, %s: status %d, %q characters, want %s", name, path, w.Code, seen.characters, tc.want)
+			}
+		}
+	}
+	for option, want := range map[string]int{`"ab"`: 4, `{"a":1}`: 9, `null`: 2, `""`: 2} {
+		if got := (&models.SpeechRequest{Input: "hi", Options: models.MediaOptions{"instructions": json.RawMessage(option)}}).Characters(); got != want {
+			t.Errorf("instructions %s: %d characters, want %d", option, got, want)
+		}
+	}
+	if got := (&models.SpeechRequest{Input: "hi"}).Characters(); got != 2 {
+		t.Errorf("without instructions: %d characters", got)
 	}
 }
 

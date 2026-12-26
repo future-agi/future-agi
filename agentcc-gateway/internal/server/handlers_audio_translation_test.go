@@ -22,13 +22,18 @@ type audioSecondsCapturePlugin struct {
 	mu           sync.Mutex
 	audioSeconds string
 	costUSD      string
+	characters   string
+	billing      string // set before the call, when it is not empty
 }
 
 func (p *audioSecondsCapturePlugin) Name() string { return "audio-seconds-capture" }
 func (p *audioSecondsCapturePlugin) Priority() int {
 	return 1000
 }
-func (p *audioSecondsCapturePlugin) ProcessRequest(_ context.Context, _ *models.RequestContext) pipeline.PluginResult {
+func (p *audioSecondsCapturePlugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if p.billing != "" {
+		rc.Metadata["billing_mode"] = p.billing
+	}
 	return pipeline.PluginResult{}
 }
 func (p *audioSecondsCapturePlugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
@@ -36,6 +41,7 @@ func (p *audioSecondsCapturePlugin) ProcessResponse(_ context.Context, rc *model
 	defer p.mu.Unlock()
 	p.audioSeconds = rc.Metadata["audio_seconds"]
 	p.costUSD = rc.Metadata["cost_usd"]
+	p.characters = rc.Metadata["input_characters"]
 	return pipeline.PluginResult{}
 }
 

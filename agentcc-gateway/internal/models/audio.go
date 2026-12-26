@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"mime"
+	"unicode/utf8"
 )
 
 // SpeechRequest represents an OpenAI-compatible text-to-speech request.
@@ -16,6 +17,16 @@ type SpeechRequest struct {
 
 	Options MediaOptions `json:"-"` // the fields the gateway does not know
 	LeftOut []string     `json:"-"` // asked for and sent to no provider
+}
+
+// Characters is how many characters the request has a provider read: the text to say, and
+// the instructions for the voice when it has some.
+func (r *SpeechRequest) Characters() int {
+	instructions := ""
+	if raw := r.Options["instructions"]; json.Unmarshal(raw, &instructions) != nil {
+		instructions = string(raw)
+	}
+	return utf8.RuneCountInString(r.Input) + utf8.RuneCountInString(instructions)
 }
 
 // TranscriptionRequest represents an OpenAI-compatible audio transcription request.

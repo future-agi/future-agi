@@ -2,7 +2,6 @@ package cost
 
 import (
 	"strconv"
-	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -151,7 +150,7 @@ func (p *Plugin) admissionUnits(rc *models.RequestContext, a *models.Attempt) (p
 	switch endpoint := rc.EndpointType; {
 	case isSpeechEndpoint(endpoint):
 		if unknown = rc.SpeechRequest == nil; !unknown {
-			rc.Metadata["input_characters"] = strconv.Itoa(utf8.RuneCountInString(rc.SpeechRequest.Input))
+			rc.Metadata["input_characters"] = strconv.Itoa(rc.SpeechRequest.Characters())
 		}
 	case isAudioSecondsEndpoint(endpoint):
 		unknown = true
