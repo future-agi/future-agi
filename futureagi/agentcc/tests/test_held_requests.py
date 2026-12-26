@@ -86,14 +86,13 @@ def take_in(org):
 
 def _hold(org, *request_ids):
     emitter.get_redis().zadd(
-        held_requests.places_key(str(org.id)), dict.fromkeys(request_ids, IN_TWO_MINUTES)
+        held_requests.places_key(str(org.id)),
+        dict.fromkeys(request_ids, IN_TWO_MINUTES),
     )
 
 
 def _held(org):
-    return set(
-        emitter.get_redis().zrange(held_requests.places_key(str(org.id)), 0, -1)
-    )
+    return set(emitter.get_redis().zrange(held_requests.places_key(str(org.id)), 0, -1))
 
 
 @pytest.mark.django_db
@@ -117,9 +116,7 @@ def test_requests_that_do_not_count_give_their_places_back(org, take_in):
             org, "cached", cache_hit=True, metadata={"cache_status": "hit_semantic"}
         ),
         _entry(org, "platform", auth_key_id=PLATFORM_KEY_ID),
-        _entry(
-            org, "paid-by-platform", metadata={"key_billing": "platform_funded"}
-        ),
+        _entry(org, "paid-by-platform", metadata={"key_billing": "platform_funded"}),
         _refused(org, "refused"),
     )
 

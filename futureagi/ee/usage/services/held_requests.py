@@ -17,8 +17,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 import structlog
-from ee.usage.services import emitter
 from redis.exceptions import RedisError
+
+from ee.usage.services import emitter
 
 logger = structlog.get_logger(__name__)
 
