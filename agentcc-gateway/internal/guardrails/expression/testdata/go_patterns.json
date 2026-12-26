@@ -371,11 +371,11 @@
     },
     {
       "pattern": "[[:foo:]]x",
-      "says": "pattern names a [:class:] that Go does not have, it has alnum, alpha, ascii, blank, cntrl, digit, graph, lower, print, punct, space, upper, word, xdigit"
+      "says": "pattern has an unknown [:class:]. Go has alnum alpha ascii blank cntrl digit graph lower print punct space upper word xdigit"
     },
     {
       "pattern": "[[::]]",
-      "says": "pattern names a [:class:] that Go does not have, it has alnum, alpha, ascii, blank, cntrl, digit, graph, lower, print, punct, space, upper, word, xdigit"
+      "says": "pattern has an unknown [:class:]. Go has alnum alpha ascii blank cntrl digit graph lower print punct space upper word xdigit"
     },
     {
       "pattern": "(?:\\w{1,100}\\s){50}",
@@ -447,11 +447,11 @@
     },
     {
       "pattern": "\\p{Old_Persian}",
-      "says": "pattern names a script that the gateway cannot read by its name. Write its characters as a range, such as [\\x{103A0}-\\x{103D5}]"
+      "says": "pattern names the script Old_Persian, which the gateway cannot read by name. Write its characters as a range"
     },
     {
       "pattern": "[\\P{^tai le}x]",
-      "says": "pattern names a script that the gateway cannot read by its name. Write its characters as a range, such as [\\x{103A0}-\\x{103D5}]"
+      "says": "pattern names the script tai le, which the gateway cannot read by name. Write its characters as a range"
     }
   ]
 }

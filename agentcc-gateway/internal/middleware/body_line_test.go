@@ -30,7 +30,7 @@ type lineCaller struct {
 }
 
 func newLineCaller(t *testing.T, places, waiting int) *lineCaller {
-	return &lineCaller{t: t, line: NewBodyLine(places, waiting, 0), leave: map[string]func(){}}
+	return &lineCaller{t: t, line: NewBodyLine(places, places, waiting, 0), leave: map[string]func(){}}
 }
 
 // send returns once the body has its turn, waits or was refused. The tenant of a
@@ -383,13 +383,13 @@ func TestBodyLineBodyReadBefore(t *testing.T) {
 	})
 }
 
-// Without authentication there is one tenant: first come, first served.
+// Without authentication there is one tenant: of the same size, first come, first served.
 func TestBodyLineWithoutTenants(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newLineCaller(t, 2, 4)
 		nobody := context.WithValue(t.Context(), keyIdentityContextKey{}, "none")
 		for i := range 7 {
-			c.send(nobody, fmt.Sprint("x", i), largeBody*(7-i))
+			c.send(nobody, fmt.Sprint("x", i), largeBody)
 		}
 		c.check("x0 x1", "x6")
 		c.done("x1", "x0", "x2", "x3", "x4", "x5")
@@ -454,7 +454,7 @@ func TestBodyLineSlowBodyDoesNotBlock(t *testing.T) {
 
 // The pipeline lets the next one in, and the end of the request does not again.
 func TestBodyLinePipelineLetsTheNextIn(t *testing.T) {
-	line := NewBodyLine(1, 8, 0)
+	line := NewBodyLine(1, 1, 8, 0)
 	r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
 	ctx, leave, _ := line.Enter(nil, r, make([]byte, largeBody))
 	models.LeaveBodyLine(ctx)
@@ -473,7 +473,7 @@ func TestBodyLinePipelineLetsTheNextIn(t *testing.T) {
 
 func TestNewBodyLineLeavesHalfOfTheRequestsFree(t *testing.T) {
 	for _, tc := range []struct{ waiting, inFlight, want int }{{512, 0, 512}, {512, 1024, 512}, {512, 768, 384}, {8, 90, 8}, {512, 1, 1}} {
-		if got := NewBodyLine(1, tc.waiting, tc.inFlight).maxWaiting; got != tc.want {
+		if got := NewBodyLine(1, 1, tc.waiting, tc.inFlight).maxWaiting; got != tc.want {
 			t.Errorf("%d waiting of %d requests: %d wait, want %d", tc.waiting, tc.inFlight, got, tc.want)
 		}
 	}

@@ -89,18 +89,18 @@ func TestBatchCarriesGPT56ToolsOverResponses(t *testing.T) {
 	if status := b.GetStatus(); status != "completed" {
 		t.Fatalf("batch status = %q, want completed", status)
 	}
-	if len(b.Results) != 1 || b.Results[0] == nil {
-		t.Fatalf("batch results = %+v, want one", b.Results)
+	results := resultsOf(t, b)
+	if len(results) != 1 {
+		t.Fatalf("batch results = %s, want one", results)
 	}
-	result := b.Results[0]
-	if result.Status != "success" {
-		t.Fatalf("batch result = %s %q, want success", result.Status, result.Error)
+	var result struct {
+		Status   string
+		Response json.RawMessage
 	}
-	raw, err := json.Marshal(result.Response)
-	if err != nil {
-		t.Fatal(err)
+	if err := json.Unmarshal([]byte(results[0]), &result); err != nil || result.Status != "success" {
+		t.Fatalf("batch result = %s, %v, want success", results[0], err)
 	}
-	checkToolCompletion(t, raw)
+	checkToolCompletion(t, result.Response)
 	checkHits(t, upstream, 0, 1)
 }
 

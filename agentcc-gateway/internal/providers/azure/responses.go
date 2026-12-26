@@ -92,7 +92,7 @@ func (p *Provider) GetResponse(ctx context.Context, id string) ([]byte, int, err
 		return nil, 0, models.ErrUpstreamProvider(0, fmt.Sprintf("response retrieval failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
-	return p.readResponse(resp)
+	return p.readResponse(ctx, resp)
 }
 
 // ResponsesBinding names, one way, the resource and the credential that a response is
@@ -111,8 +111,8 @@ func (p *Provider) ResponsesBinding(context.Context) string {
 func (p *Provider) responsesURL() string { return p.baseURL + "/openai/v1/responses" }
 
 // readResponse reads an answer of the Responses API that is not streamed.
-func (p *Provider) readResponse(resp *http.Response) ([]byte, int, error) {
-	body, err := answer.Read(resp.Body, maxResponseBytes+1)
+func (p *Provider) readResponse(ctx context.Context, resp *http.Response) ([]byte, int, error) {
+	body, err := answer.Read(ctx, resp.Body, maxResponseBytes+1)
 	if err != nil {
 		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading responses body")
 	}

@@ -153,6 +153,8 @@ var cancelCensus = map[string]int{
 	// in-flight call at process shutdown must not be recorded as a provider failure.
 	"server/internal_listener.go Server.trackInFlight cancel": 1,
 	"server/server.go NewWithStartupContext cancel":           1,
+	// Reads the stored results of a batch that has ended, off every provider call.
+	"server/server.go writeBatch cancel": 1,
 	// The time limit of the close at the end of a shutdown: no request runs
 	// under it.
 	"server/internal_listener.go Server.shutdownListeners time limit": 1,

@@ -109,7 +109,7 @@ func startupSyncImpact(orgsSynced, keysSynced bool) string {
 	case !keysSynced:
 		return "the gateway serves only its config.yaml keys until keys load from the app"
 	default:
-		return "the gateway runs without org settings until they load from the app"
+		return "every call of an organization is answered 503 until the org settings load from the app"
 	}
 }
 

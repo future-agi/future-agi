@@ -90,7 +90,12 @@ func (l *lateCosts) askWith(store finalcost.Store, registry *providers.Registry,
 }
 
 func (l *lateCosts) settings(store finalcost.Store, registry *providers.Registry, bookers ...finalcost.Booker) creditsplugin.LateCosts {
+	var marks finalcost.Marks
+	if l.redis != nil {
+		marks = redisstate.NewCallMarkStore(l.redis, l.prefix)
+	}
 	return creditsplugin.LateCosts{
+		Marks: marks, Price: l.managedTestGateway.cost.FinalizeRequest,
 		Store: store, Limits: finalcost.Limits{Pending: 10, PendingPerOrg: 10}, Lookups: lateLookups, Bookers: bookers, Now: l.now,
 		Payer: l.srv.handlers.LateCostPayer, Log: l.srv.handlers.LogLateCost,
 		Cost: func(ctx context.Context, rec finalcost.Record) (int64, error) {
@@ -405,8 +410,8 @@ func (brokenBooker) Name() string { return "broken" }
 func (brokenBooker) Booking(*models.RequestContext) (json.RawMessage, error) {
 	return nil, errors.New("damaged")
 }
-func (brokenBooker) Keep(context.Context, json.RawMessage, time.Duration) error { return nil }
-func (brokenBooker) Book(context.Context, json.RawMessage, int64) error         { return nil }
+func (brokenBooker) Keep(context.Context, json.RawMessage, time.Duration) error       { return nil }
+func (brokenBooker) Book(context.Context, string, bool, json.RawMessage, int64) error { return nil }
 
 // stoppedOutcome is what a stopped stream cost, without what differs between two calls.
 type stoppedOutcome struct {

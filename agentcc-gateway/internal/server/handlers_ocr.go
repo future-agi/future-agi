@@ -93,6 +93,10 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
+	if refusal := h.stoppedRunRefusal(ctx, r, rc, body, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+		return
+	}
 	req.Model = rc.Model
 	h.resolveContentMode(rc, orgCfg)
 	req.KeepText = rc.Privacy.ContentMode == models.ContentModeFull && orgOptedIntoFullContent(orgCfg)
@@ -178,7 +182,7 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 		w.Write(raw)
 		return
 	}
-	json.NewEncoder(w).Encode(rc.OCRResponse)
+	writeAnswer(ctx, w, rc.OCRResponse)
 }
 
 // orgOptedIntoFullContent reports whether the org itself set
