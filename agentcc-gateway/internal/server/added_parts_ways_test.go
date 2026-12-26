@@ -355,7 +355,7 @@ func TestWhatIsRememberedOfATimeOut(t *testing.T) {
 	defer rc.Release()
 	rc.Metadata["org_id"] = "a"
 	of := func(address, model string) schemaSent {
-		return schemaSentOf(rc, adapter(address), &models.ChatCompletionRequest{Model: model})
+		return schemaSentOf(rc, adapter(address), &models.ChatCompletionRequest{Model: model}, false)
 	}
 	const here, elsewhere = "https://api.openai.com/v1", "https://llm.example.invalid/v1"
 	first := of(here, "gpt-4o")
@@ -369,15 +369,15 @@ func TestWhatIsRememberedOfATimeOut(t *testing.T) {
 	forms := func(within, took time.Duration) attemptForms {
 		return attemptForms{asked: first, schema: true, within: within, started: time.Now().Add(-took)}
 	}
-	h.tookTooLong(forms(30*time.Millisecond, 30*time.Millisecond))
+	h.tookTooLong(forms(30*time.Millisecond, 30*time.Millisecond), schemaKept)
 	if !h.schemas.refused(first, 29*time.Millisecond) || h.schemas.refused(first, time.Minute) {
 		t.Error("one caller's limit of 30 ms decides for the others, or not for itself")
 	}
-	h.tookTooLong(forms(time.Minute, time.Minute))
+	h.tookTooLong(forms(time.Minute, time.Minute), schemaKept)
 	if !h.schemas.refused(first, 61*time.Second) || h.schemas.refused(first, 10*time.Minute) {
 		t.Error("a minute without an answer")
 	}
-	h.tookTooLong(forms(10*time.Minute, 30*time.Second)) // the provider's own limit
+	h.tookTooLong(forms(10*time.Minute, 30*time.Second), schemaKept) // the provider's own limit
 	if !h.schemas.refused(first, unlimited) {
 		t.Error("a provider that gives up by itself after 30 seconds is asked again")
 	}
@@ -486,6 +486,54 @@ func TestAStreamInTwoFormsHandsOnTheProvidersOwnChannels(t *testing.T) {
 		}
 		if pendingStreamOutcome(gotErrs) == nil {
 			t.Error("the error behind the first output is not there yet")
+		}
+	}
+}
+
+// The schema of a function reaches Gemini with what a reference and a const say. When
+// that is refused, the function goes out as before, and the next time at once.
+func TestAFunctionsSchemaForGeminiHasTwoForms(t *testing.T) {
+	body := func(question string) string {
+		return `{"model":"gemini-3.5-flash","messages":[{"role":"user","content":"` + question + `"}],"tools":[{"type":"function","function":{"name":"put","parameters":
+			{"type":"object","properties":{"day":{"$ref":"#/$defs/day"}},"$defs":{"day":{"type":"string","enum":["mon","tue"]}}}}}]}`
+	}
+	const fuller, before = `"parametersJsonSchema":{"properties":{"day":{"enum":["mon","tue"],"type":"string"}},"type":"object"}`, `"parametersJsonSchema":{"properties":{"day":{}},"type":"object"}`
+	refuse := false
+	bodies := make(chan string, 10)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		bodies <- string(raw)
+		w.Header().Set("Content-Type", "application/json")
+		if refuse && strings.Contains(string(raw), `"enum"`) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"code":400,"message":"schema too complex","status":"INVALID_ARGUMENT"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, geminiAnswer)
+	}))
+	t.Cleanup(upstream.Close)
+	srv := gatewayTo(t, &schemaServer{Server: upstream}, "gemini-3.5-flash", nil)
+	for _, tc := range []struct {
+		refuse bool
+		want   []string
+		drops  string
+	}{
+		{false, []string{fuller}, ""},
+		{true, []string{fuller, before}, "tool_schema_unsupported"},
+		{true, []string{before}, "tool_schema_unsupported"},
+	} {
+		refuse = tc.refuse
+		w := askBridge(srv, "/v1/chat/completions", body("where "+strings.Repeat("?", len(bodies)+len(tc.want)+len(tc.drops)*map[bool]int{false: 1, true: 2}[len(tc.want) == 1])))
+		if w.Code != http.StatusOK || w.Header().Get("x-agentcc-translation-drops") != tc.drops {
+			t.Fatalf("status %d, named %q, want %q: %s", w.Code, w.Header().Get("x-agentcc-translation-drops"), tc.drops, w.Body)
+		}
+		for i, want := range tc.want {
+			if got := <-bodies; !strings.Contains(got, want) {
+				t.Errorf("call %d: %s\nwant %s", i+1, got, want)
+			}
+		}
+		if len(bodies) != 0 {
+			t.Errorf("%d more calls", len(bodies))
 		}
 	}
 }

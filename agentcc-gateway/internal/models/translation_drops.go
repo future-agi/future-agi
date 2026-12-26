@@ -187,7 +187,14 @@ func (t Tool) HasNonDirectCallerPolicy() bool {
 // settings that the translation leaves out, never caller values.
 func GeminiOmittedParams(req *ChatCompletionRequest) []string {
 	params, _ := GeminiToolPolicyWarning(req)
-	return append(params, OmittedParams(RouteGemini, req)...)
+	params = append(params, OmittedParams(RouteGemini, req)...)
+	if req != nil && slices.ContainsFunc(req.Tools, func(t Tool) bool {
+		_, missing := GeminiToolSchema(t.Function.Parameters, req.SchemaAsBefore)
+		return t.IsFunction() && missing
+	}) {
+		params = append(params, "tool_schema")
+	}
+	return params
 }
 
 // GeminiToolPolicyWarning returns only setting keys and affected function names,

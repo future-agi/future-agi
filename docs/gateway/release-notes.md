@@ -1456,6 +1456,23 @@ Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInpu
 **Who notices:** a gateway with many requests with long lists at the same time.
 **What to do:** nothing.
 
+### Gemini sees what the schema of a function says with a reference
+
+- Gemini refuses many keywords of JSON Schema in a function's parameters, and the
+  gateway takes them out. An argument with `$ref`, as Pydantic and Zod write it for an
+  enumeration, reached the model without its type and its values. Now the gateway says
+  the same in words that Gemini takes: a reference is replaced by what it leads to, a
+  `const` is an `enum` of one, `["string","null"]` stays, and a whole number over 0 is
+  one from 1.
+- What is still missing (`not`, `if`, `patternProperties`, other limits, several types
+  at once) is named as `tool_schema` in `x-agentcc-translation-drops`.
+- When Gemini refuses a request with such a schema, it goes out once more with the
+  functions exactly as before, and for an hour at once.
+- The examples in a tool of a Messages client (`input_examples`) have a place in
+  Anthropic's own API only. Elsewhere the answer names `input_examples_unsupported`.
+- **Who notices:** agents with tools on Gemini and Vertex. A description that is longer
+  now counts as input. **What to do:** nothing.
+
 ### The answers of agents and of text to speech have a size limit
 
 - The answer of an A2A agent can have up to 10 MiB, as the answer of a provider, and its
@@ -1506,9 +1523,13 @@ Proof: `TestEveryFamilyButClaudeUsesConverse`,
 - After a 429, 503 or 529 the next try goes out without them too: the organization's own
   retry, or one more call when no retry follows.
 - One case is left. When such a request finds no answer within its time limit, it ends
-  in the same 504 as before. For the next hour the requests of this organization to
-  that provider and model that have no more time go out without these pictures and marks,
-  and the answers name them.
+  in the same 504 as before, and its other tries go out as before at every provider. For
+  the next hour the requests of this organization to that provider and model that have no
+  more time go out without these pictures and marks, and the answers name them. A schema
+  beside them is still sent. So a client that raises its limit after each time-out can see
+  one 504 for each longer limit.
+- After a provider's own 408 or 504 that is so for an hour when the request was answered
+  without them, and else for 5 minutes.
 - To save refused calls, a picture that was lost before is left out and named at once
   (`image_unsupported` or `image`) where the provider's pages say that it is not
   taken: for a model that the model catalogue does not know to take pictures and
@@ -1523,7 +1544,7 @@ Proof: `TestEveryFamilyButClaudeUsesConverse`,
   estimate of the cost counts them, because the provider charges for them: a budget that
   is nearly used up can refuse a request for its pictures.
 - With `admission_estimate` on, a budget counts the pictures that are sent, not those that
-  are left out.
+  are left out. So do the credit hold and the limits for the cost of a call.
 - `is_error` of a tool result, and `error` in a `functionResponse`, now reach the
   providers that have a field for it: Claude, Claude and Nova on Bedrock, and
   Gemini. For the others the answer names `is_error` in
@@ -2386,8 +2407,10 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
   model for your organization.
 - **A request can fail that did not before:** when a provider needs more time to prepare
   a new schema than the request has, the answer is the usual 504, also for the others
-  that are under way then. After that the requests to this model that have no more time go
-  out as before for an hour, whatever their schema is.
+  that are under way then. Its other tries, and for an hour the requests to this model that
+  have no more time, go out as before, whatever their schema is. That makes one 504 for each
+  longer limit that a client tries. A schema that is left out at once is in no credit hold
+  and in no limit for the cost of a call.
 - The schema of a Messages client, and `responseJsonSchema` of a Gemini client, are left
   out and named at once where the provider's pages say that they are not taken: for a
   model that the model database does not know to take one, for one where the organization

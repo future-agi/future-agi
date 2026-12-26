@@ -85,12 +85,14 @@ func (h *Handlers) messagesCallCap(ctx context.Context, r *http.Request, rc *mod
 	// clamp of max_tokens is what the provider (and the credits hold) sees.
 	view.EndpointType = "chat"
 	view.Request = rc.Request
+	h.tellsFirstForm(ctx, view)
 	if apiErr := fitter.CallCap(view, orgCfg); apiErr != nil {
 		return apiErr
 	}
 	if res := fitter.ProcessRequest(ctx, view); res.Error != nil {
 		return res.Error
 	}
+	rc.HeldWithout = view.HeldWithout
 	rc.Billing.CallCapUSD = view.Billing.CallCapUSD
 	rc.Billing.Maximum, rc.Billing.OutputCeiling, rc.Billing.DearerField = view.Billing.Maximum, view.Billing.OutputCeiling, view.Billing.DearerField
 	for _, hdr := range view.ResponseHeaders() {

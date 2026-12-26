@@ -41,7 +41,7 @@ const (
 // A price that the gateway cannot read (UnknownPrice) is not covered.
 func CreditBound(rc *models.RequestContext, providerID string, row mediabound.ModelRow, prices models.PriceLookup, markupBps int) func(est Estimate, output int) Estimate {
 	prompt := sync.OnceValue(func() promptSize {
-		size, search := mostPrompt(rc.Request, row, CountPDFs(&rc.Billing)), mediabound.SearchOf(row.ID)
+		size, search := mostPrompt(rc.FirstForm(providerID, row.ID), row, CountPDFs(&rc.Billing)), mediabound.SearchOf(row.ID)
 		size.searches = search.Requests
 		if search.WholeContext {
 			size.text = max(size.text, row.ContextLength-size.audio)
