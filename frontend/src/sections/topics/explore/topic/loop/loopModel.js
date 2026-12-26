@@ -26,6 +26,15 @@ export const capital = (text) =>
 const sentence = (text) =>
   text ? capital(String(text).replace(/\.?$/, ".")) : "";
 
+/**
+ * "Sam Lee made it. ", before an Undo of what somebody else made (`madeBy`,
+ * as the server names them); "" for one's own, and where nobody is named.
+ */
+export const makerWords = (madeBy, user) =>
+  madeBy?.name && String(madeBy.id) !== String(user?.id)
+    ? `${madeBy.name} made it. `
+    : "";
+
 /** "1 session", "1,204 sessions": a count with its noun. */
 export const counted = (n, units) =>
   `${formatCount(n)} ${n === 1 ? units?.one || "session" : units?.many || "sessions"}`;

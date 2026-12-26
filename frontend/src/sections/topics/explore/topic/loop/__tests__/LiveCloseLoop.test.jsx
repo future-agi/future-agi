@@ -720,14 +720,17 @@ describe("Create eval", () => {
   });
 
   it("opens what it made from the done step, and Undo stops it", async () => {
-    h.made = { eval: EVAL };
+    h.made = { eval: { ...EVAL, made_by: { id: "u2", name: "Sam Lee" } } };
     mount();
     fireEvent.click(tile("Create eval"));
     const view = await drawer("Eval “Refund status”");
     expect(view).toHaveTextContent("Say pending.");
     click(view, "Undo");
-    // Undo asks first, and says what stays.
-    expect(view).toHaveTextContent("Its answers so far stay in Ask");
+    // Undo asks first, says whose it is and what stays.
+    expect(view).toHaveTextContent("Sam Lee made it.");
+    expect(view).toHaveTextContent(
+      "Its answers for this topic stay in Ask, and stop where they are; the run that gave them stays in Tasks too",
+    );
     expect(h.deleteTask).not.toHaveBeenCalled();
     click(view, "Remove");
     await waitFor(() =>

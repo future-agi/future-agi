@@ -7,11 +7,13 @@ import {
   Alert,
   Button,
   Chip,
+  Link,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import {
   creditCount,
@@ -45,6 +47,7 @@ import {
   defaultPassesWhen,
   evalName,
   evalQuestion,
+  makerWords,
   passesWhenOf,
   projectPerDay,
   seededPassesWhen,
@@ -60,6 +63,8 @@ import { SplitBar } from "./LoopVisuals";
 // page closes the step, as it closes Track.
 
 const taskPath = (id) => `/dashboard/tasks/${id}`;
+const answersPath = (projectId, runId, unit) =>
+  `${hubPath(projectId, HUB_TABS.ASK)}?${new URLSearchParams({ run: runId, unit })}`;
 const PASSES_CHARS = 160;
 
 function liveNotice(plan, units) {
@@ -467,6 +472,30 @@ export default function EvalStep({
                 : `Every new ${units.one}`,
             },
             { label: "Status", value: paused ? "Paused" : "Answering" },
+            ...(made.answers_id
+              ? [
+                  {
+                    label: "This topic",
+                    value: (
+                      <Link
+                        component="button"
+                        type="button"
+                        variant="s1"
+                        color="text.primary"
+                        underline="always"
+                        onClick={() =>
+                          navigate(
+                            answersPath(projectId, made.answers_id, unit),
+                          )
+                        }
+                        sx={{ textAlign: "left", verticalAlign: "baseline" }}
+                      >
+                        See its answers in Ask
+                      </Link>
+                    ),
+                  },
+                ]
+              : []),
           ]}
           openLabel="Open in Tasks"
           onOpen={() => navigate(taskPath(made.id))}
@@ -492,7 +521,9 @@ export default function EvalStep({
             )
           }
           onUndo={made.shared ? undefined : undo}
-          undoText={`This stops it for new ${units.many} and removes it from Tasks. Its answers so far stay in Ask, and its question in Evals.`}
+          undoText={`${makerWords(made.made_by, user)}This stops it for new ${units.many} and removes it from Tasks. Its answers for this topic stay in Ask${
+            made.run_id ? ", and stop where they are" : ""
+          }; the run that gave them stays in Tasks too, as “Instant eval”, and its question in Evals.`}
         >
           {suggested && !filtered && (
             <Alert

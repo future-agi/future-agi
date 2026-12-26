@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { Box, Button, Tooltip, Typography } from "@mui/material";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { createTopicDataset, deleteDataset, useRefreshLoop } from "./loopApi";
 import {
@@ -13,6 +14,7 @@ import {
   datasetColumns,
   datasetError,
   datasetName,
+  makerWords,
 } from "./loopModel";
 import { useUndo } from "./LoopParts";
 import { SplitBar } from "./LoopVisuals";
@@ -85,6 +87,7 @@ export function useDatasetChoice({
   onOpen,
 }) {
   const navigate = useNavigate();
+  const { user } = useSafeAuthContext();
   const refresh = useRefreshLoop(projectId, topic.id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -96,7 +99,7 @@ export function useDatasetChoice({
 
   const undo = useUndo({
     where: "Datasets",
-    text: "This removes it from Datasets, with anything added to it since.",
+    text: `${makerWords(made?.made_by, user)}This removes it from Datasets, with anything added to it since.`,
     onDone: onClose,
     onUndo:
       made &&
