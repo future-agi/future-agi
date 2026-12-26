@@ -435,6 +435,8 @@ class _Senders:
         # Each webhook's events, oldest first. The webhook that waited longest
         # is first; after a POST it goes to the end.
         self._waiting: dict[Any, deque] = {}
+        # The seconds that the POSTs of each webhook took in this call.
+        self._used: Counter = Counter()
         # The webhooks that had several events due when last looked at: there
         # may be more than were read.
         self._had_several: set[Any] = set()
@@ -510,9 +512,14 @@ class _Senders:
                 waiting.append(event)
 
     def start(self):
-        """Open a POST for every waiting webhook that may have one now."""
+        """Open a POST for every waiting webhook that may have one now.
+
+        The one whose POSTs took the least time so far goes first, and of several
+        the one that waited longest. In turn, a receiver that needs almost five
+        seconds would get fifty times the time of a quick one, and the events of
+        the quick one would pile up behind a dozen of them."""
         may_open = self._who_may_open()
-        for webhook_id in list(self._waiting):
+        for webhook_id in sorted(self._waiting, key=self._used.__getitem__):
             if len(self._open) >= MAX_OPEN_POSTS:
                 return
             if not may_open(webhook_id):
@@ -605,6 +612,7 @@ class _Senders:
     def _end(self, post):
         event, lease = self._open.pop(post)
         answer, seconds = post.result()
+        self._used[event.webhook_id] += seconds
         try:
             if isinstance(answer, Exception):
                 raise answer

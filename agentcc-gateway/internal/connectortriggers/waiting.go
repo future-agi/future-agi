@@ -171,7 +171,7 @@ func (s *Service) wait(ctx context.Context, job Job, due time.Time, reason strin
 	}
 	err := s.Update(ctx, job.Org, func(state *State) error {
 		j, ok := state.Jobs[job.ID]
-		gone = !ok
+		gone = !state.holds(job.ID)
 		if !ok || j.Lease != job.Lease || !s.now().Before(j.LeaseUntil) {
 			return &Error{409, "lease_lost"}
 		}
@@ -242,7 +242,10 @@ func (s *Service) putAside(ctx context.Context, org string, jobs []Job) {
 		for id, sealed := range moved {
 			job, ok := state.Jobs[id]
 			if !ok {
-				gone = append(gone, id)
+				// Another worker may have ended it meanwhile, and kept it.
+				if !state.holds(id) {
+					gone = append(gone, id)
+				}
 			} else if job.Sealed == sealed {
 				job.BodyBytes, job.Sealed, changed = len(sealed), "", true
 				state.Jobs[id] = job
@@ -500,6 +503,8 @@ type WaitingDelivery struct {
 	// GivenUpAt is when it is given up if no attempt succeeds. An event that finds
 	// no place to wait is given up after its quick attempts.
 	GivenUpAt time.Time `json:"givenUpAt"`
+	// SentAgain is there when somebody had the event sent once more.
+	SentAgain *SentAgain `json:"sentAgain,omitempty"`
 }
 
 // waiting lists the newest events of a subscription that wait, and counts all.
@@ -507,7 +512,7 @@ func (state *State) waiting(subscription string) ([]WaitingDelivery, int) {
 	rows := []WaitingDelivery{}
 	for _, job := range state.Jobs {
 		if job.SubscriptionID == subscription {
-			rows = append(rows, WaitingDelivery{ID: job.ID, ReceivedAt: job.StartedAt, Attempts: job.Attempts, Error: job.LastError, NextAttemptAt: job.DueAt, GivenUpAt: job.Deadline})
+			rows = append(rows, WaitingDelivery{ID: job.ID, ReceivedAt: job.StartedAt, Attempts: job.Attempts, Error: job.LastError, NextAttemptAt: job.DueAt, GivenUpAt: job.Deadline, SentAgain: job.SentAgain})
 		}
 	}
 	count := len(rows)

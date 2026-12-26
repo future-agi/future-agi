@@ -298,6 +298,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			errs <- parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
 			return
 		}
+		models.MarkStreamAccepted(ctx)
 
 		state := newBedrockStreamState(modelID, p.errorSecrets()...)
 

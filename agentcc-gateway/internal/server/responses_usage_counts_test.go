@@ -123,8 +123,11 @@ func budgetedKeyAt(t *testing.T, upstream *httptest.Server) (*Server, *ks.Spend)
 // recorded cost of each call.
 func ownKeyAt(t *testing.T, upstream *httptest.Server, budget map[string]string) (*Server, *ks.Spend, *budgetSpendProbe) {
 	t.Helper()
-	metadata := map[string]string{"org_id": budgetStreamOrg, "scopes": "mcp,models"}
-	maps.Copy(metadata, budget)
+	metadata := map[string]string{"org_id": budgetStreamOrg}
+	if budget != nil {
+		metadata["scopes"] = "mcp,models"
+		maps.Copy(metadata, budget)
+	}
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "one", Key: budgetStreamKey, KeyType: "internal", Metadata: metadata}}
@@ -262,8 +265,15 @@ func TestFailedStreamOnAnOwnKeyIsRecordedAtTheTokensItReports(t *testing.T) {
 		"no counts": {`{}`, estimated},
 		"no usage":  {`"none"`, estimated},
 	} {
-		for path, tool := range map[string]string{"/v1/chat/completions": `{"type":"function","function":{"name":"f"}}`, "/v1/messages": `{"name":"f","input_schema":{"type":"object"}}`} {
+		for path, body := range map[string]string{
+			"/v1/chat/completions": `{"model":"gpt-5.6-sol","stream":true,"messages":[{"role":"user","content":"hi"}],"max_tokens":4096,"tools":[{"type":"function","function":{"name":"f"}}]}`,
+			"/v1/messages":         `{"model":"gpt-5.6-sol","stream":true,"messages":[{"role":"user","content":"hi"}],"max_tokens":4096,"tools":[{"name":"f","input_schema":{"type":"object"}}]}`,
+			"/v1beta/models/gpt-5.6-sol:streamGenerateContent?alt=sse": `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"tools":[{"functionDeclarations":[{"name":"f"}]}]}`,
+		} {
 			for _, budget := range []map[string]string{nil, {"budget_limit_usd": "2", "budget_period": "monthly"}} {
+				if budget != nil && strings.HasPrefix(path, "/v1beta") {
+					continue // such a key cannot call the Gemini routes
+				}
 				t.Run(fmt.Sprintf("%s%s budget %t", name, path, budget != nil), func(t *testing.T) {
 					upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						_, _ = io.Copy(io.Discard, r.Body)
@@ -272,7 +282,7 @@ func TestFailedStreamOnAnOwnKeyIsRecordedAtTheTokensItReports(t *testing.T) {
 					}))
 					defer upstream.Close()
 					srv, spend, probe := ownKeyAt(t, upstream, budget)
-					w := postAs(srv, budgetStreamKey, path, `{"model":"gpt-5.6-sol","stream":true,"messages":[{"role":"user","content":"hi"}],"max_tokens":4096,"tools":[`+tool+`]}`)
+					w := postAs(srv, budgetStreamKey, path, body)
 					calls := probe.observations()
 					if len(calls) != 1 || !strings.Contains(w.Body.String(), "broken") {
 						t.Fatalf("%d calls recorded: %s", len(calls), w.Body.String())
@@ -286,6 +296,44 @@ func TestFailedStreamOnAnOwnKeyIsRecordedAtTheTokensItReports(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// Counts that a provider writes as 1200.0 or "400" are read on every route: they do not
+// cost the answer, and the call has its exact cost.
+func TestCountsInAnotherFormArePriced(t *testing.T) {
+	const chat = `{"prompt_tokens":1200.0,"completion_tokens":"400","prompt_tokens_details":{"cached_tokens":200.0}}`
+	const responses = `{"input_tokens":1200.0,"output_tokens":"400","input_tokens_details":{"cached_tokens":200.0}}`
+	for path, answers := range map[string]map[bool]string{
+		"/v1/chat/completions": {
+			false: `{"id":"c","object":"chat.completion","model":"gpt-5.5","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":` + chat + `}`,
+			true:  "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-5.5\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-5.5\",\"choices\":[],\"usage\":" + chat + "}\n\ndata: [DONE]\n\n",
+		},
+		"/v1/responses": {
+			false: `{"id":"r","object":"response","status":"completed","model":"gpt-5.5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}],"usage":` + responses + `}`,
+			true:  "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5.5\",\"output\":[],\"usage\":" + responses + "}}\n\n",
+		},
+	} {
+		for stream, answer := range answers {
+			t.Run(fmt.Sprintf("%s stream %t", path, stream), func(t *testing.T) {
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					w.Header().Set("Content-Type", map[bool]string{true: "text/event-stream", false: "application/json"}[stream])
+					_, _ = io.WriteString(w, answer)
+				}))
+				defer upstream.Close()
+				srv, _, probe := ownKeyAt(t, upstream, nil)
+				w := postAs(srv, budgetStreamKey, path, fmt.Sprintf(`{"model":"gpt-5.5","stream":%t,"messages":[{"role":"user","content":"hi"}],"input":"hi"}`, stream))
+				calls := probe.observations()
+				if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "hello") || len(calls) != 1 {
+					t.Fatalf("%d, %d calls recorded: %s", w.Code, len(calls), w.Body.String())
+				}
+				// 1,000 tokens at the full price, 200 at that of cached ones, 400 written.
+				if usd, _ := strconv.ParseFloat(calls[0].cost, 64); math.Round(usd*1e6) != 17_100 {
+					t.Errorf("recorded %s USD, want 0.0171", calls[0].cost)
+				}
+			})
 		}
 	}
 }

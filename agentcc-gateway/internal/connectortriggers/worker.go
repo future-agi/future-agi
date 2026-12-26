@@ -23,6 +23,8 @@ type Worker struct {
 	Keys           SigningKeys
 	Sender         DeliverySender
 	MaxConcurrency int
+
+	unbound everySoOften
 }
 
 // Claim reserves an attempt before network I/O. A crashed attempt consumes its
@@ -52,7 +54,7 @@ func (w *Worker) claim(ctx context.Context, org string) (Job, bool, error) {
 			}
 		}
 		if len(ids) == 0 {
-			if ended || len(gone) > 0 {
+			if ended || len(gone) > 0 || state.keptOver(now) {
 				return nil
 			}
 			return unchanged
@@ -115,8 +117,11 @@ func (w *Worker) current(ctx context.Context, job Job) (SubscriptionRecord, erro
 	})
 	return record, err
 }
-func sameDeliveryBinding(a, b Binding) bool {
-	return a.Endpoint == b.Endpoint && a.Agent == b.Agent && a.Personal == b.Personal && a.Owner == b.Owner && a.Destination == b.Destination && a.SecretRef == b.SecretRef && b.Active
+func sameDeliveryBinding(a, b Binding) bool { return sameConnection(a, b) && b.Active }
+
+// sameConnection reports whether b is the binding a, connected or not.
+func sameConnection(a, b Binding) bool {
+	return a.Endpoint == b.Endpoint && a.Agent == b.Agent && a.Personal == b.Personal && a.Owner == b.Owner && a.Destination == b.Destination && a.SecretRef == b.SecretRef
 }
 func (w *Worker) attempt(ctx context.Context, job Job) (AttemptResult, bool) {
 	r, err := w.current(ctx, job)
@@ -181,12 +186,17 @@ func (w *Worker) Step(ctx context.Context, org string) (bool, error) {
 	}
 	job, found, err := w.claim(ctx, org)
 	if err != nil || !found {
+		if err == nil && w.unbound.due(org, w.Service.now(), unboundEvery) {
+			boundCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			_ = w.Service.dropUnbound(boundCtx, org) // The next time does it again.
+			cancel()
+		}
 		return false, err
 	}
 	result := AttemptResult{Code: "delivery_expired"}
 	rejected := false
 	remaining := job.Deadline.Sub(w.Service.now())
-	if remaining > 0 && job.Attempts <= maxAttempts {
+	if remaining > 0 && job.Attempts <= maxAttempts+job.Again*attemptsOfOneSlot {
 		if remaining > 10*time.Second {
 			remaining = 10 * time.Second
 		}

@@ -36,6 +36,7 @@ import {
 } from "../utils/guardrailPipeline";
 import { useGuardrailsOff } from "./hooks/useGuardrailsOff";
 import PolicyDialog from "./PolicyDialog";
+import GuardrailNotes from "./GuardrailNotes";
 import { DORMANT_POLICY_LABEL, isDormantPolicy } from "./policyStatus";
 
 export default function PoliciesTab({ gatewayId }) {
@@ -119,6 +120,12 @@ export default function PoliciesTab({ gatewayId }) {
     }
   };
 
+  const notes = visible
+    .filter((policy) => policy.is_active)
+    .flatMap((policy) =>
+      (policy.guardrail_notes || []).map((note) => `${policy.name}: ${note}`),
+    );
+
   return (
     <Box>
       {visible.length > 0 && (
@@ -133,6 +140,11 @@ export default function PoliciesTab({ gatewayId }) {
             New policy
           </Button>
         </Stack>
+      )}
+      {notes.length > 0 && (
+        <Box sx={{ mb: 2 }}>
+          <GuardrailNotes notes={notes} />
+        </Box>
       )}
       {isError ? (
         <ErrorState title="Could not load policies" onRetry={refetch} />
@@ -199,31 +211,29 @@ export default function PoliciesTab({ gatewayId }) {
                       disabled={update.isPending}
                       onChange={() => toggle(policy)}
                     />
-                    {guardrailsOff ? (
-                      policy.is_active && (
-                        <Box
-                          component="span"
-                          title={GUARDRAILS_OFF_REASON}
-                          sx={{ display: "inline-flex" }}
-                        >
+                    {guardrailsOff
+                      ? policy.is_active && (
+                          <Box
+                            component="span"
+                            title={GUARDRAILS_OFF_REASON}
+                            sx={{ display: "inline-flex" }}
+                          >
+                            <StatusBadge
+                              status="not_enforced"
+                              label={NOT_ENFORCED_STATUS}
+                              role="neutral"
+                              data-testid={`guardrail-policy-not-enforced-${policy.id}`}
+                            />
+                          </Box>
+                        )
+                      : isDormantPolicy(policy) && (
                           <StatusBadge
-                            status="not_enforced"
-                            label={NOT_ENFORCED_STATUS}
+                            status="not_running"
+                            label={DORMANT_POLICY_LABEL}
                             role="neutral"
-                            data-testid={`guardrail-policy-not-enforced-${policy.id}`}
+                            data-testid={`guardrail-policy-dormant-${policy.id}`}
                           />
-                        </Box>
-                      )
-                    ) : (
-                      isDormantPolicy(policy) && (
-                        <StatusBadge
-                          status="not_running"
-                          label={DORMANT_POLICY_LABEL}
-                          role="neutral"
-                          data-testid={`guardrail-policy-dormant-${policy.id}`}
-                        />
-                      )
-                    )}
+                        )}
                   </Stack>
                 </TableCell>
                 <TableCell>

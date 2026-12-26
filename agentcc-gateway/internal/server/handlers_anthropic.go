@@ -335,7 +335,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
 	rc.EndpointType = "anthropic_count_tokens"
 	rc.RequestHeaders = cloneRequestHeaders(r)
-	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
+	body, err := takeBody(r, h.maxBodySize)
 	if err != nil {
 		slog.Warn("failed to read anthropic token-count request body", "request_id", rc.RequestID,
 			"content_length", r.ContentLength, "error", err)

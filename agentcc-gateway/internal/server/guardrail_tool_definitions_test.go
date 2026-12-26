@@ -112,7 +112,6 @@ var unwrittenPlaces = func() (places []definitionPlace) {
 	for _, p := range []struct{ name, item string }{
 		{"approval request, arguments", `{"type":"mcp_approval_request","id":"a","server_label":"m","name":"f","arguments":"{\"a\":\"SECRET\"}"}`},
 		{"approval request, arguments as an object", `{"type":"mcp_approval_request","id":"a","server_label":"m","name":"f","arguments":{"text":"SECRET"}}`},
-		{"approval response, reason", `{"type":"mcp_approval_response","approval_request_id":"a","approve":false,"reason":"SECRET"}`},
 		{"MCP output, error", `{"type":"mcp_call_output","id":"i","name":"f","output":"ok","error":"SECRET"}`},
 		{"listed tools, error", `{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"SECRET"}`},
 		{"listed tool, name", `{"type":"mcp_list_tools","server_label":"m","tools":[{"name":"SECRET"}]}`},
@@ -328,8 +327,8 @@ func TestSecretDetection_AKeyPolicyConfirmsTextsApartFromDescriptions(t *testing
 		if sent := written.send(t, definitionGateway(t, "key policy", "secret-detection", m.action, m.cfg, secrets.New(m.cfg)), definitionSecret); strings.Contains(sent, definitionSecret) || strings.Count(sent, m.mask) != 3 {
 			t.Errorf("%s: sent %s, want the three secrets as %s", m.name, sent, m.mask)
 		}
-		// The check reads an approval's reason and the body's rewrite cannot reach it.
-		body := strings.ReplaceAll(user+`,{"type":"mcp_approval_response","approval_request_id":"a","approve":false,"reason":"SECRET"}]`+tool, "SECRET", definitionSecret)
+		// The check reads a listed-tools error and the body's rewrite cannot reach it.
+		body := strings.ReplaceAll(user+`,{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"SECRET"}]`+tool, "SECRET", definitionSecret)
 		g := definitionGateway(t, "key policy", "secret-detection", m.action, m.cfg, secrets.New(m.cfg))
 		code, reply := g.send(t, postBlockKey, otherAPISurface{path: "/v1/responses", body: func(string) string { return body }}, "", nil)
 		if code != http.StatusForbidden || g.providerCalls() != 0 {
