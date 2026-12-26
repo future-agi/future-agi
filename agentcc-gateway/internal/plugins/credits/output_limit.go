@@ -224,7 +224,7 @@ func clearOutputLimit(rc *models.RequestContext) {
 func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model string) (limits []int, room, full int) {
 	req, b := rc.Request, &rc.Billing
 	if req == nil || req.MaxTokens != nil || req.MaxCompletionTokens != nil || p.settings.DefaultMaxOutputTokens <= 0 ||
-		b.OwnedRequired || b.OwnedRequest || (b.ReservePrice != nil && b.ReservePrice.Inclusive != nil) ||
+		(b.ReservePrice != nil && b.ReservePrice.Inclusive != nil) ||
 		p.listedFree(rc, providerID, model) {
 		return nil, math.MaxInt, 0
 	}
