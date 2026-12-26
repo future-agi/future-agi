@@ -311,6 +311,9 @@ const TracesDrawer = ({
             rowData={sessionMetadata}
             isNextLoading={isNextLoading}
             isPrevLoading={isPrevLoading}
+            initialLoading={isInitialLoading}
+            projectId={projectIdToUse}
+            sessionId={activeSessionId}
           />
           <Box display="flex" gap={1}>
             {isInitialLoading || isNextLoading || isPrevLoading ? (
