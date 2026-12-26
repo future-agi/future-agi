@@ -26,6 +26,10 @@ import {
 import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
+import {
+  getTraceDetailErrorMessage,
+  isSpanLimitTraceError,
+} from "src/api/project/trace-detail-error";
 import { endActionTimer, startActionTimer } from "src/utils/actionTimer";
 import { useSharedIssueTrace } from "src/api/shared-links";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1719,8 +1723,13 @@ const TraceDetailDrawerV2 = ({
             <Box sx={{ p: 3, width: "100%" }}>
               {(() => {
                 const statusCode = error?.statusCode;
+                const isSpanLimit = isSpanLimitTraceError(error);
+                const spanLimitMessage = isSpanLimit
+                  ? getTraceDetailErrorMessage(error)
+                  : "";
                 const isRetryableError =
                   !accessDenied &&
+                  !isSpanLimit &&
                   statusCode !== 400 &&
                   statusCode !== 401 &&
                   statusCode !== 403 &&
@@ -1742,15 +1751,18 @@ const TraceDetailDrawerV2 = ({
                     }
                   >
                     <AlertTitle>Unable to load trace</AlertTitle>
-                    {statusCode === 401
-                      ? "Sign in again to view this trace."
-                      : statusCode === 403
-                        ? "You do not have permission to view this trace. Ask your workspace administrator for access."
-                        : statusCode === 404
-                          ? "This trace is no longer available or cannot be accessed from this view. Return to the trace list and select another trace."
-                          : statusCode === 503
-                            ? "The trace service is unavailable. Try again. If this continues, ask your administrator to check service availability and trace size limits."
-                            : "The trace could not be loaded. Try again, or contact your administrator if the problem continues."}
+                    {isSpanLimit
+                      ? spanLimitMessage ||
+                        "This trace has more than 1,000 spans and cannot be opened in trace details. Filter the span list by this trace ID to view its spans."
+                      : statusCode === 401
+                        ? "Sign in again to view this trace."
+                        : statusCode === 403
+                          ? "You do not have permission to view this trace. Ask your workspace administrator for access."
+                          : statusCode === 404
+                            ? "This trace is no longer available or cannot be accessed from this view. Return to the trace list and select another trace."
+                            : statusCode === 503
+                              ? "The trace service is unavailable. Try again. If this continues, ask your administrator to check service availability and trace size limits."
+                              : "The trace could not be loaded. Try again, or contact your administrator if the problem continues."}
                   </Alert>
                 );
               })()}
