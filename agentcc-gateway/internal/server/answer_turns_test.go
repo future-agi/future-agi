@@ -40,10 +40,30 @@ func (r answerRoute) request(ctx context.Context) *http.Request {
 
 var largeAnswer = strings.Repeat("long answer ", 10_000)
 
+// otherAnswers are large answers of the routes for newHeldBodyServer, by path.
+var otherAnswers = map[string]http.HandlerFunc{
+	"/v1/completions": func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"id":"c","object":"text_completion","model":"gpt-3.5-turbo-instruct","choices":[{"index":0,"text":"`+largeAnswer+`","finish_reason":"stop"}]}`)
+	},
+	"/v1/embeddings": func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"object":"list","model":"text-embedding-3-small","data":[{"object":"embedding","index":0,"embedding":[`+strings.Repeat("0.123456789,", 12_000)+`0.1]}]}`)
+	},
+}
+
+func otherRequest(path string) *http.Request {
+	return heldBodyRequest(path, heldBodyKey, strings.NewReader(strings.Replace(lineRoutes[path], "TEXT", "hi", 1)))
+}
+
+// keepPlaces lets no place of srv come back before the work in it ends. Call it before
+// the first request.
+func keepPlaces(srv *Server) *Server {
+	srv.bodyLine.AnswerHold = time.Hour
+	return srv
+}
+
 // takeEveryPlace leaves no place for an answer until the function it returns is called.
 func takeEveryPlace(t *testing.T, srv *Server) (leave func()) {
 	t.Helper()
-	srv.bodyLine.AnswerHold = time.Hour
 	turn := srv.bodyLine.AnswerTurns(t.Context())
 	var taken []func()
 	done := make(chan struct{})
@@ -123,22 +143,18 @@ func TestLargeAnswersWaitForTheirTurnOnEveryRoute(t *testing.T) {
 			reply = largeAnswer
 		}
 		url, sent := answered(t, &dialectUpstream{reply: reply})
-		srv := streamingServer(t, url)
+		srv := keepPlaces(streamingServer(t, url))
 		for _, route := range answerRoutes {
 			t.Run(fmt.Sprintf("%s, large %v", route.name, large), func(t *testing.T) {
 				checkTurns(t, srv, route.request(t.Context()), sent, large)
 			})
 		}
 	}
-	// The routes whose answers are not text of a model, and a line that is off for bodies.
-	for path, answer := range map[string]string{
-		"/v1/completions": `{"id":"c","object":"text_completion","model":"gpt-3.5-turbo-instruct","choices":[{"index":0,"text":"` + largeAnswer + `","finish_reason":"stop"}]}`,
-		"/v1/embeddings":  `{"object":"list","model":"text-embedding-3-small","data":[{"object":"embedding","index":0,"embedding":[` + strings.Repeat("0.123456789,", 12_000) + `0.1]}]}`,
-	} {
+	for path, answer := range otherAnswers { // with a line that is off for bodies
 		t.Run(path, func(t *testing.T) {
-			url, sent := answered(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, answer) }))
-			srv := newHeldBodyServer(t, url, func(cfg *config.Config) { cfg.Server.MaxWaitingBodies = 0 })
-			checkTurns(t, srv, heldBodyRequest(path, heldBodyKey, strings.NewReader(strings.Replace(lineRoutes[path], "TEXT", "hi", 1))), sent, true)
+			url, sent := answered(t, answer)
+			srv := keepPlaces(newHeldBodyServer(t, url, func(cfg *config.Config) { cfg.Server.MaxWaitingBodies = 0 }))
+			checkTurns(t, srv, otherRequest(path), sent, true)
 		})
 	}
 }
@@ -180,7 +196,7 @@ func TestNoPlaceIsHeldWhileTheGatewayWaits(t *testing.T) {
 		}
 		upstream.ServeHTTP(w, r)
 	}))
-	srv := streamingServer(t, url, probe)
+	srv := keepPlaces(streamingServer(t, url, probe))
 	probe.probe = func() { takeEveryPlace(t, srv)() }
 	for _, route := range answerRoutes {
 		t.Run(route.name, func(t *testing.T) {
@@ -189,6 +205,17 @@ func TestNoPlaceIsHeldWhileTheGatewayWaits(t *testing.T) {
 			srv.httpServer.Handler.ServeHTTP(probe, route.request(t.Context()))
 			if probe.Code != http.StatusOK || probe.Body.Len() < len(largeAnswer) || probe.runs.Load() < 2 {
 				t.Errorf("answer = %d, %d bytes, %d checks", probe.Code, probe.Body.Len(), probe.runs.Load())
+			}
+		})
+	}
+	for path, answer := range otherAnswers {
+		t.Run(path, func(t *testing.T) {
+			url, _ := answered(t, answer)
+			srv := keepPlaces(newHeldBodyServer(t, url, nil))
+			client := &placeProbe{ResponseRecorder: httptest.NewRecorder(), probe: func() { takeEveryPlace(t, srv)() }}
+			srv.httpServer.Handler.ServeHTTP(client, otherRequest(path))
+			if client.Code != http.StatusOK || client.Body.Len() < len(largeAnswer) || client.runs.Load() == 0 {
+				t.Errorf("answer = %d, %d bytes, %d writes", client.Code, client.Body.Len(), client.runs.Load())
 			}
 		})
 	}
@@ -202,7 +229,7 @@ func TestAnAnswerIsCountedWhenItsCallerLeavesTheLine(t *testing.T) {
 		t.Run(route.name, func(t *testing.T) {
 			capture := &capturePlugin{}
 			url, sent := answered(t, &dialectUpstream{reply: largeAnswer})
-			srv := streamingServer(t, url, capture)
+			srv := keepPlaces(streamingServer(t, url, capture))
 			leave := takeEveryPlace(t, srv)
 			ctx, cancel := context.WithCancel(t.Context())
 			ended := make(chan struct{})
