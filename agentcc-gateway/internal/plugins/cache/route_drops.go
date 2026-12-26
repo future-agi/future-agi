@@ -21,6 +21,7 @@ type carriage struct {
 
 	// One part as before, and not all of them.
 	Schema   bool         `json:"schema_before,omitempty"`
+	Tools    bool         `json:"tools_before,omitempty"`
 	Messages bool         `json:"messages_before,omitempty"`
 	Settings models.Added `json:"settings_before,omitempty"`
 }
@@ -45,13 +46,13 @@ func withCarriage(resp *models.ChatCompletionResponse, route models.ChatRoute, s
 		mark.LeftOut = sent.LeftOut
 	}
 	if sent != nil && sent.Request != nil {
-		mark.Schema, mark.Messages, mark.Settings = sent.Request.SchemaAsBefore, sent.Request.AsBefore, sent.Request.SettingsAsBefore
-		if mark.Schema && mark.Messages && mark.Settings == models.AddsSettings {
-			mark.Before, mark.Schema, mark.Messages, mark.Settings = true, false, false, 0
+		mark.Schema, mark.Tools, mark.Messages, mark.Settings = sent.Request.SchemaAsBefore, sent.Request.ToolsAsBefore, sent.Request.AsBefore, sent.Request.SettingsAsBefore
+		if mark.Schema && mark.Tools && mark.Messages && mark.Settings == models.AddsSettings {
+			mark = carriage{Route: route, Before: true, LeftOut: sent.LeftOut}
 		}
 	}
 	switch {
-	case mark.Before || mark.Schema || mark.Messages || mark.Settings != 0 || len(mark.LeftOut) > 0:
+	case mark.Before || mark.Schema || mark.Tools || mark.Messages || mark.Settings != 0 || len(mark.LeftOut) > 0:
 		extra[carriageField], _ = json.Marshal(mark)
 	case route == models.RouteResponses:
 		extra[carriageField] = json.RawMessage(`true`)
@@ -119,6 +120,9 @@ func restoreCarriage(rc *models.RequestContext, resp *models.ChatCompletionRespo
 	} else {
 		if mark.Schema {
 			sent = models.WithEarlierSchema(sent)
+		}
+		if mark.Tools {
+			sent = models.WithEarlierTools(sent)
 		}
 		if mark.Messages {
 			sent = models.WithoutOtherParts(sent)

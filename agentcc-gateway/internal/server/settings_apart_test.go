@@ -138,6 +138,18 @@ func TestATimeOutTakesTheEffortAndNotTheMarks(t *testing.T) {
 		a.ask(t, "next", question(markedAndHard, "two"), http.StatusOK, noEffort, "marks")
 		a.ask(t, "less effort", strings.Replace(question(markedAndHard, "three"), `"max"`, `"low"`, 1), http.StatusOK, "", "marks effort")
 	})
+	t.Run("another try of the same request", func(t *testing.T) {
+		org := &tenant.OrgConfig{Routing: &tenant.RoutingConfig{ModelTimeouts: limited.Routing.ModelTimeouts,
+			Retry: &tenant.RetryConfig{Enabled: true, MaxRetries: 1, InitialDelay: "1ms", MaxDelay: "1ms", OnTimeout: true}}}
+		calls := 0
+		a := askClaude(t, true, model, org, func(_ bool, effort string) (int, string, time.Duration) {
+			if calls++; effort != "" || calls < 3 {
+				return http.StatusGatewayTimeout, "too slow", 0
+			}
+			return 0, "", 0
+		})
+		a.ask(t, "first", question(markedAndHard, "one"), http.StatusOK, noEffort, "marks effort", "marks", "marks")
+	})
 	t.Run("the marks are refused after that", func(t *testing.T) {
 		a := askClaude(t, true, model, nil, func(marks bool, effort string) (int, string, time.Duration) {
 			switch {

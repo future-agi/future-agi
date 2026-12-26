@@ -62,11 +62,15 @@ type ChatCompletionRequest struct {
 	// before the gateway carried the schema of its answer over (added_parts.go).
 	FormatBefore *ResponseFormat `json:"-"`
 	// These mark the earlier form of an attempt: every adapter sends the schema of its
-	// answer, its messages, and these of its settings as it did before the gateway added
-	// anything to a client's request (added_parts.go).
+	// answer, those of its functions, its messages, and these of its settings as it did
+	// before the gateway added anything to a client's request (added_parts.go).
 	SchemaAsBefore   bool  `json:"-"`
+	ToolsAsBefore    bool  `json:"-"`
 	AsBefore         bool  `json:"-"`
 	SettingsAsBefore Added `json:"-"`
+	// ToolWords keeps how the functions go to Gemini, so that a hold, a note and an
+	// attempt ask it once (gemini_tool_schema.go). nil works, too.
+	ToolWords *ToolWords `json:"-"`
 
 	Model               string          `json:"model"`
 	Messages            []Message       `json:"messages"`
