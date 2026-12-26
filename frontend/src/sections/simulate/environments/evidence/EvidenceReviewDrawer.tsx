@@ -40,6 +40,7 @@ import EpochStatus from "./EpochStatus";
 import RunEpochConfirm from "./RunEpochConfirm";
 import { EVIDENCE_COPY, errorText } from "./evidence.constants";
 import { REVIEW_COPY } from "./reviewCopy";
+import WaitingToDraft from "./WaitingToDraft";
 
 interface EvidenceReviewDrawerProps {
   envId: string;
@@ -356,6 +357,12 @@ export default function EvidenceReviewDrawer({
           <>
             <Provenance review={data} />
             <EpochStatus envId={envId} review={data} />
+            <WaitingToDraft
+              envId={envId}
+              importId={importId as string}
+              review={data}
+              refused={viewer}
+            />
             {data.reproducing ? (
               <Alert
                 severity="info"

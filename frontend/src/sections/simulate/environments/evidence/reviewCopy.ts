@@ -203,6 +203,9 @@ export const reasonText = (code?: string | null) =>
 
 export const REVIEW_COPY = {
   title: "Review imported evidence",
+  notDraftedYet: (n: number) =>
+    `${plural(n, "case")} ${n === 1 ? "is" : "are"} not drafted yet.`,
+  draftWaiting: "Draft them",
   subtitle: (
     n: number,
     kind: string,
