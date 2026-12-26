@@ -619,8 +619,8 @@ following process-wide series have no labels:
 | `fi_collector_auth_grpc_refused_invalid_key_total` | counter | always: gRPC calls refused with UNAUTHENTICATED, as for HTTP |
 | `fi_collector_auth_grpc_refused_expired_key_total` | counter | always: gRPC calls refused with UNAUTHENTICATED because the API key has expired |
 | `fi_collector_auth_grpc_refused_missing_credentials_total` | counter | always: gRPC calls refused with UNAUTHENTICATED because the API key or the secret is missing, whether the call was refused before it was accepted or by the auth interceptor |
-| `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, wait deadline passed, or shutting down) |
-| `fi_collector_usage_events_failed_total` | counter | usage events enabled: lost after a Redis write that failed (given up at shutdown, or a write that is not tried again) |
+| `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, 10,000 events already waiting, wait deadline passed, or shutting down) |
+| `fi_collector_usage_events_failed_total` | counter | usage events enabled: lost after a Redis write that failed: given up at shutdown, given up because Redis refused the event three times while it took others, no room among the 10,000 that wait, or a write that is not tried again |
 | `fi_collector_usage_events_kept` | gauge | usage events enabled: not taken by Redis, waiting in memory to be sent again. At most 10,000; beyond that new ones are dropped, and a collector that is killed loses them |
 | `fi_collector_usage_events_written_total` | counter | usage events enabled: written to Redis |
 | `fi_collector_usage_queue_depth` | gauge | usage events enabled: events waiting to be written |
@@ -663,10 +663,12 @@ While usage events are enabled, the collector also checks those counters every
 with the message `usage loss` and the fields `dropped_total`, `failed_total`,
 `dropped_delta`, `failed_delta` and `interval_seconds`.
 
-A claimed storage usage event (written with its billed claim) is never
-discarded before a write is attempted, but it is not retried or spooled: when
-Redis is unavailable or refuses the write it is lost, as ordinary usage is.
-Such a failure is in `failed_total` and is also logged as a `usage loss` line
+A claimed storage usage event (written with its billed claim) waits in memory
+and is sent again as ordinary usage is when the worker could not write it. It is
+lost when 10,000 events already wait, when Redis refused it three times while it
+took others, when the collector stops while Redis is away, or when its caller had
+to write it (the queue was full) and that write failed.
+Such a loss is in `failed_total` and is also logged as a `usage loss` line
 with a `reason` (`claimed_batch_write_failed`, `claimed_inline_write_failed` or
 `claimed_close_write_failed`, for the worker batch, the caller's synchronous
 write, or the write at the shutdown deadline) and the fields

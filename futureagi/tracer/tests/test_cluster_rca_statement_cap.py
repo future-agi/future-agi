@@ -124,6 +124,8 @@ def _fake_result_for_query(query: str, *, include_trajectory: bool) -> SimpleNam
         return _query_result(["b", "c"], [{"b": "2026-12-01 00:00:00", "c": 1}])
     if "SELECT DISTINCT toString(trace_id)" in query:
         return _query_result(["trace_id"], [{"trace_id": TRACE_ID}])
+    if "SELECT DISTINCT trace_id" in query:
+        return _query_result(["trace_id"], [{"trace_id": TRACE_ID}])
     if "SELECT DISTINCT toString(trace_session_id)" in query:
         return _query_result(["trace_session_id"], [{"trace_session_id": SESSION_ID}])
     if "root_io.1 AS input" in query and "AS trace_session_id" in query:
@@ -263,8 +265,8 @@ def _fake_result_for_query(query: str, *, include_trajectory: bool) -> SimpleNam
         ),
         (lambda: search_trace_ids(PROJECT_ID, [TRACE_ID], "preview"), False, 2),
         (lambda: distinct_sessions(PROJECT_ID, [TRACE_ID]), False, 1),
-        (lambda: traces_in_session(PROJECT_ID, SESSION_ID), False, 1),
-        (lambda: traces_in_session(PROJECT_ID, SESSION_ID), True, 2),
+        (lambda: traces_in_session(PROJECT_ID, SESSION_ID), False, 2),
+        (lambda: traces_in_session(PROJECT_ID, SESSION_ID), True, 3),
         (lambda: error_messages_in_traces(PROJECT_ID, [TRACE_ID]), False, 1),
     ],
     ids=[

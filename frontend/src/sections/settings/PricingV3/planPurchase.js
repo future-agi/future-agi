@@ -49,7 +49,7 @@ export function forgetPurchase() {
   }
 }
 
-const planOf = (plans) =>
+export const planOf = (plans) =>
   plans?.plan_unavailable ? "" : String(plans?.plan_v2 || "").toLowerCase();
 const isPaid = (plan) => !["", "free", "developer"].includes(plan);
 
