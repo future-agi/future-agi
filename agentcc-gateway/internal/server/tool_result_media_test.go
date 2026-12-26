@@ -337,9 +337,10 @@ func TestAddedPicturesAreNoReasonToRefuse(t *testing.T) {
 	defer rc.Release()
 	content, _ := json.Marshal([]map[string]any{{"type": "text", "text": "done"}, {"type": "image_url", "image_url": map[string]string{"url": "data:image/png;base64," + pixel}}})
 	rc.Request = &models.ChatCompletionRequest{TranslatedFrom: "google", Messages: []models.Message{{Role: "tool", Content: content}}}
+	bridge.handlers.tellsFirstForm(t.Context(), rc)
 	for model, counted := range map[string]bool{"llama-3.3-70b-versatile": false, "gpt-4o": true} {
 		rc.Provider, rc.Model, rc.Request.Model = "own", model, model
-		if first := bridge.handlers.FirstForm(t.Context(), rc, "own", model); models.HasMedia(first.Messages[0]) != counted {
+		if first := rc.FirstForm("own", model); models.HasMedia(first.Messages[0]) != counted {
 			t.Errorf("%s: the picture counts = %t", model, !counted)
 		}
 	}

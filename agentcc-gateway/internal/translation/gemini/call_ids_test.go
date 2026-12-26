@@ -42,10 +42,12 @@ func TestAResultAnswersTheCallWithItsID(t *testing.T) {
 		return `{"contents":[{"role":"user","parts":[{"text":"Weather?"}]},{"role":"model","parts":[` + parts[0] + `,` + parts[1] + `]},{"role":"user","parts":[` + parts[2] + `,` + parts[3] + `]}]}`
 	}
 	for name, body := range map[string]string{
-		"results turned":             history(call(`"id":"a",`, "Paris"), call(`"id":"b",`, "Rome"), result(`"id":"b",`, "Rome 30"), result(`"id":"a",`, "Paris 21")),
-		"no ids, in order":           history(call("", "Paris"), call("", "Rome"), result("", "Paris 21"), result("", "Rome 30")),
-		"one id, the other by order": history(call(`"id":"a",`, "Paris"), call(`"id":"b",`, "Rome"), result(`"id":"b",`, "Rome 30"), result("", "Paris 21")),
-		"an id nobody gave":          history(call("", "Paris"), call("", "Rome"), result(`"id":"x",`, "Paris 21"), result(`"id":"y",`, "Rome 30")),
+		"results turned":              history(call(`"id":"a",`, "Paris"), call(`"id":"b",`, "Rome"), result(`"id":"b",`, "Rome 30"), result(`"id":"a",`, "Paris 21")),
+		"no ids, in order":            history(call("", "Paris"), call("", "Rome"), result("", "Paris 21"), result("", "Rome 30")),
+		"one id, the other by order":  history(call(`"id":"a",`, "Paris"), call(`"id":"b",`, "Rome"), result(`"id":"b",`, "Rome 30"), result("", "Paris 21")),
+		"the one without an id first": history(call(`"id":"a",`, "Paris"), call(`"id":"b",`, "Rome"), result("", "Rome 30"), result(`"id":"a",`, "Paris 21")),
+		"an unknown id first":         history(call(`"id":"a",`, "Paris"), call(`"id":"b",`, "Rome"), result(`"id":"z",`, "Rome 30"), result(`"id":"a",`, "Paris 21")),
+		"an id nobody gave":           history(call("", "Paris"), call("", "Rome"), result(`"id":"x",`, "Paris 21"), result(`"id":"y",`, "Rome 30")),
 	} {
 		got := resultsOf(t, body)
 		if !strings.Contains(got[`{"city":"Paris"}`], "Paris 21") || !strings.Contains(got[`{"city":"Rome"}`], "Rome 30") {
@@ -113,6 +115,14 @@ func TestAnIDThatRepeatsKeepsTheFunctionAndTheTurn(t *testing.T) {
 		"three open calls, two results together": {turns(call("x", "search", "first"), `{"text":"Go on."}`, call("x", "search", "second")+","+call("x", "search", "third"), result("x", "search", "2")+","+result("x", "search", "3")),
 			map[string]string{"first": noResult, "second": "2", "third": "3"}},
 		"a call that was found by its id is not open for the next": {turns(call("a", "search", "first")+","+call("b", "search", "second"), result("a", "search", "1")+","+result("z", "search", "2")),
+			map[string]string{"first": "1", "second": "2"}},
+		"the result of a later call has no id": {turns(call("a", "search", "first"), result("", "search", "1"), call("a", "search", "third")+","+call("", "search", "fourth"), result("", "search", "4")+","+result("a", "search", "3")),
+			map[string]string{"first": "1", "third": "3", "fourth": "4"}},
+		"one result twice, first without an id": {turns(call("a", "search", "first"), result("", "search", "1"), call("", "search", "second"), result("", "search", "2")+","+result("a", "search", "again")),
+			map[string]string{"first": "1", "second": "2", "": "again"}},
+		"both calls get a result by their id later": {turns(call("a", "search", "first"), `{"text":"Again."}`, call("b", "search", "second"), result("", "search", "2")+","+result("a", "search", "1")+","+result("b", "search", "again")),
+			map[string]string{"first": "1", "second": "2", "": "again"}},
+		"a result that names no function comes later": {turns(call("a", "search", "first")+","+call("b", "search", "second"), result("z", "search", "2")+","+result("a", "", "1")),
 			map[string]string{"first": "1", "second": "2"}},
 		"a function that was never called": {turns(call("x", "search", "first"), result("x", "other", "0")+","+result("x", "search", "1")),
 			map[string]string{"first": "1", "": "0"}},

@@ -796,7 +796,7 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
 
     await userEvent.click(screen.getByTestId("cron-runs-btn-cron-1"));
     expect(
-      await screen.findByText(/manual · ok \(HTTP 200\) · 142ms/),
+      await screen.findByText(/manual · ok \(HTTP 200\) · 142 ms/),
     ).toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("cron-create-btn"));

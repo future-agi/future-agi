@@ -1332,6 +1332,7 @@ export default function ModelTryIt({
             {current.toolsEnabled
               ? `Tools attached: ${SAMPLE_WEATHER_TOOL.function.name} · Live Gateway SSE`
               : "Live streaming via Future AGI AI Gateway"}
+            {" \u00b7 Streamed answers are never cached"}
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             {(primaryRun || compareRun) && !isRunning && (
