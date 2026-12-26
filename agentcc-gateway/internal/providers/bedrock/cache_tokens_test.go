@@ -77,8 +77,9 @@ func TestBedrockAnthropicCacheWritesOfAnHour(t *testing.T) {
 		}
 		event(`{"type":"message_start","message":{"id":"m","usage":{` + usage + split + `}}}`)
 		for from, got := range map[string]*models.Usage{"answer": translateResponse(&resp).Usage, "stream": event(`{"type":"message_delta","delta":{},"usage":{"output_tokens":5}}`).Usage} {
-			if (got.CacheCreation == nil) != (want == nil) || want != nil && *got.CacheCreation != *want || got.PromptDetails.CacheWriteTokens != 30 {
-				t.Errorf("%s, %s: %+v, want %+v", from, split, got.CacheCreation, want)
+			split := got.CacheCreation
+			if (split == nil) != (want == nil) || want != nil && (split.FiveMinuteTokens != want.FiveMinuteTokens || split.OneHourTokens != want.OneHourTokens) || got.PromptDetails.CacheWriteTokens != 30 {
+				t.Errorf("%s: %+v, want %+v", from, split, want)
 			}
 		}
 	}
