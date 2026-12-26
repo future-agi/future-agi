@@ -667,6 +667,8 @@ def _mark_auto_created_version_failed(
     """When reading fails on an environment's auto-created AgentVersion, mark
     its runtime preflight_status FAILED and record the failure in
     preflight_report['reading'] so check_failure surfaces it."""
+    if code in ("version_not_readable", AGENT_VERSION_UNAVAILABLE):
+        return
     from simulate.models import HarnessAgentVersionRuntime
     from simulate.services.harness_agent_versions import _side_row
     from simulate.utils.websocket_notifications import schedule_agent_runtime_update
