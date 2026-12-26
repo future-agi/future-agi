@@ -91,6 +91,7 @@ func lateCosts(d *wiringDeps) creditsplugin.LateCosts {
 		Cost: func(ctx context.Context, rec finalcost.Record) (int64, error) {
 			return d.registry.GenerationCost(ctx, rec.Provider, models.CostLookup{GenerationID: rec.GenerationID, Credential: rec.Credential})
 		},
+		Payer: d.handlers.LateCostPayer, Log: d.handlers.LogLateCost,
 	}
 	for _, p := range d.plugins {
 		if b, ok := p.(finalcost.Booker); ok {

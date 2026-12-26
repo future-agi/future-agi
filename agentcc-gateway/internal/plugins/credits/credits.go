@@ -292,6 +292,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 	if p.orgLedger != nil && p.finishManaged(rc) {
+		if rc.Billing.WaitsForCost {
+			withoutCost(rc)
+		}
 		return pipeline.ResultContinue()
 	}
 	if ownProviderKeyOnly(rc) {

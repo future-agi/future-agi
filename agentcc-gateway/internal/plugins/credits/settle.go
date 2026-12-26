@@ -174,12 +174,20 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 		source = models.CostSourceCatalogMax
 		b.CostSource = source
 	}
+	publishCost(rc, source)
+	return true
+}
+
+// publishCost writes rc's billing on its cost metadata.
+func publishCost(rc *models.RequestContext, source models.CostSource) {
+	b := &rc.Billing
 	rc.Metadata["cost"] = microsUSD(b.BilledMicros)
 	rc.Metadata["cost_base"] = microsUSD(b.UpstreamMicros)
-	rc.Metadata["cost_markup_percent"] = strconv.FormatFloat(float64(markupBps)/100, 'f', -1, 64)
-	rc.Metadata["cost_source"] = string(source)
-	rc.Metadata["usage_estimated"] = "true"
-	return true
+	rc.Metadata["cost_markup_percent"] = strconv.FormatFloat(float64(b.MarkupBps)/100, 'f', -1, 64)
+	rc.Metadata["cost_source"] = string(models.PublicCostSource(source))
+	if b.UsageEstimated {
+		rc.Metadata["usage_estimated"] = "true"
+	}
 }
 
 // attemptHold is the hold chargeAtHold charges a at, 0 when a is not charged

@@ -450,6 +450,9 @@ type RequestFlags struct {
 	// usage of the request RequestID names, which became known only after that
 	// request was logged. The log entry says so, and the request count stays.
 	SettlesRequest bool
+	// SettlesPending is set with SettlesRequest when the entry of that request said
+	// that its cost was still to come (BillingState.WaitsForCost).
+	SettlesPending bool
 	// ClientIncludeUsage is whether the client itself set
 	// stream_options.include_usage on a streaming chat or completions
 	// request. The gateway asks the upstream for usage on every chat stream,

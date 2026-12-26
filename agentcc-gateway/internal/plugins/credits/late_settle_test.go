@@ -48,16 +48,20 @@ func (b *lateBooker) Book(_ context.Context, booking json.RawMessage, micros int
 	return b.fail
 }
 
-// brokenLedger is a ledger whose settle fails before it is done (fail) or whose
-// answer is lost (lose), and whose holds cannot be extended (keep).
+// brokenLedger is a ledger whose settle fails before it is done (fail, and again as
+// often as more) or whose answer is lost (lose), and whose holds cannot be extended
+// (keep).
 type brokenLedger struct {
 	billing.Ledger
 	fail, lose, keep error
+	more             int
 }
 
 func (l *brokenLedger) Settle(ctx context.Context, org, id string, s billing.Settlement) (billing.SettleResult, error) {
 	if err := l.fail; err != nil {
-		l.fail = nil
+		if l.more--; l.more < 0 {
+			l.fail = nil
+		}
 		return billing.SettleResult{}, err
 	}
 	res, err := l.Ledger.Settle(ctx, org, id, s)
@@ -81,6 +85,7 @@ type lateLab struct {
 	budget *lateBooker
 	clock  time.Time
 	cost   func() (int64, error)
+	logged []int64
 	rc     *models.RequestContext
 }
 
@@ -92,6 +97,13 @@ func newLateLab(t *testing.T) *lateLab {
 		Store: l.store, Limits: finalcost.Limits{Pending: 1, PendingPerOrg: 1}, Lookups: []time.Duration{2 * time.Second, time.Minute},
 		Cost:    func(context.Context, finalcost.Record) (int64, error) { return l.cost() },
 		Bookers: []finalcost.Booker{l.budget}, Now: func() time.Time { return l.clock },
+		Payer: func(rc *models.RequestContext) (json.RawMessage, error) { return json.Marshal(rc.RequestID) },
+		Log: func(_ context.Context, payer json.RawMessage, s billing.Settlement) error {
+			if string(payer) == `"req"` {
+				l.logged = append(l.logged, s.BilledMicros)
+			}
+			return errors.New("the log is down") // it changes nothing
+		},
 	})
 	l.rc = stoppedRequest(t, l.managedGateway, "req", 0, 1000, 700, lateFallback)
 	t.Cleanup(l.rc.Release)
@@ -131,7 +143,8 @@ func once(want string, err error) func(string) error {
 	}
 }
 
-// Whatever fails, a call is charged once and no budget counts it twice.
+// Whatever fails, a call is charged once and no budget counts it twice. Its cost is
+// logged at least once, and only when the request did not log it.
 func TestLateCallIsSettledOnce(t *testing.T) {
 	down := errors.New("down")
 	for name, tc := range map[string]struct {
@@ -176,7 +189,49 @@ func TestLateCallIsSettledOnce(t *testing.T) {
 			if !slices.Equal(l.budget.booked, tc.booked) {
 				t.Errorf("the budget counted %v, want %v", l.budget.booked, tc.booked)
 			}
+			logged := []int64{tc.spent}
+			if tc.atOnce {
+				logged = nil
+			} else if name == "the call is not removed" {
+				logged = []int64{tc.spent, tc.spent}
+			}
+			if !slices.Equal(l.logged, logged) {
+				t.Errorf("logged %v, want %v", l.logged, logged)
+			}
+			for _, k := range []string{"cost", "cost_base", "cost_markup_percent", "usage_estimated"} {
+				if v, ok := l.rc.Metadata[k]; ok != tc.atOnce {
+					t.Errorf("the request's %s is %q, want one only when it was charged at once", k, v)
+				}
+			}
+			if unpriced := l.rc.Metadata["cost_source"] == "unpriced" && l.rc.Billing.CostSource == models.CostSourceUnpriced; unpriced == tc.atOnce {
+				t.Errorf("the request's cost source is %q and %q", l.rc.Metadata["cost_source"], l.rc.Billing.CostSource)
+			}
 		})
+	}
+}
+
+// A call whose save seems to fail is saved, and its request cannot settle it either. The
+// worker charges it, and the request's own settlement, sent again later, changes nothing.
+func TestCallThatOnlyTheWorkerCanSettle(t *testing.T) {
+	down := errors.New("down")
+	l := newLateLab(t)
+	l.plugin.SetOrgLedger(NewOrgLedger(&brokenLedger{Ledger: l.plugin.OrgLedger().Ledger(), fail: down, more: 1}), true)
+	l.store.Lose = once("save", down)
+	l.end()
+	if acct := l.account(t); acct.SpentMicros != 0 || acct.HeldMicros == 0 || l.rc.Billing.WaitsForCost {
+		t.Fatalf("spent %d, held %d, waits %v; want an unsettled call of the request", acct.SpentMicros, acct.HeldMicros, l.rc.Billing.WaitsForCost)
+	}
+	l.work(t)
+	q := l.plugin.settlementQueue()
+	if q.PendingCount() != 1 {
+		t.Error("the request's settlement is not sent again")
+	}
+	q.Flush(context.Background())
+	if acct, recs := l.account(t), l.records(t); acct.SpentMicros != lateFinal || acct.HeldMicros != 0 || len(recs) != 1 {
+		t.Errorf("spent %d, held %d, %d records; want %d once", acct.SpentMicros, acct.HeldMicros, len(recs), int64(lateFinal))
+	}
+	if !slices.Equal(l.budget.booked, []int64{lateFinal}) {
+		t.Errorf("the worker counted %v", l.budget.booked)
 	}
 }
 
@@ -202,6 +257,9 @@ func TestWorkerSettlesBeforeTheRequest(t *testing.T) {
 			}
 			if !l.rc.Billing.WaitsForCost {
 				t.Error("the later plugins count the call again")
+			}
+			if cost, ok := l.rc.Metadata["cost"]; ok || !slices.Equal(l.logged, []int64{want}) {
+				t.Errorf("the worker logged %v and the request %q, want %d once", l.logged, cost, want)
 			}
 		})
 	}
@@ -307,6 +365,9 @@ func TestCallThatDoesNotWait(t *testing.T) {
 		"as many wait as may": func(l *lateLab) { l.plugin.late.Limits.Pending = 0 },
 		"no lookups":          func(l *lateLab) { l.plugin.late.Lookups = nil },
 		"no store":            func(l *lateLab) { l.plugin.late = nil },
+		"no payer for the log": func(l *lateLab) {
+			l.plugin.late.Payer = func(*models.RequestContext) (json.RawMessage, error) { return nil, errors.New("no payer") }
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := newLateLab(t)

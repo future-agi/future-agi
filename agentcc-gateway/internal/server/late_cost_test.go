@@ -85,6 +85,7 @@ func waitForCosts(t *testing.T, g *managedTestGateway, ledger string, bookers ..
 func (l *lateCosts) askWith(store finalcost.Store, registry *providers.Registry, bookers ...finalcost.Booker) {
 	l.credits.SetLateCosts(creditsplugin.LateCosts{
 		Store: store, Limits: finalcost.Limits{Pending: 10, PendingPerOrg: 10}, Lookups: lateLookups, Bookers: bookers, Now: l.now,
+		Payer: l.srv.handlers.LateCostPayer, Log: l.srv.handlers.LogLateCost,
 		Cost: func(ctx context.Context, rec finalcost.Record) (int64, error) {
 			return registry.GenerationCost(ctx, rec.Provider, models.CostLookup{GenerationID: rec.GenerationID, Credential: rec.Credential})
 		},

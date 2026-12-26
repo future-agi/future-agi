@@ -26,7 +26,11 @@ type LateCosts struct {
 	// Bookers count a call's cost after this plugin. A call that waits is counted there
 	// when it is settled.
 	Bookers []finalcost.Booker
-	Now     func() time.Time // nil is time.Now
+	// Payer describes rc's request for Log, without a key or a text of the call. Log
+	// logs what a call that waited is charged.
+	Payer func(rc *models.RequestContext) (json.RawMessage, error)
+	Log   func(ctx context.Context, payer json.RawMessage, s billing.Settlement) error
+	Now   func() time.Time // nil is time.Now
 }
 
 // SetLateCosts lets calls wait for their cost. Without it, a call is settled when it
@@ -130,8 +134,20 @@ func (p *Plugin) keepWaiting(ctx context.Context, rec finalcost.Record) {
 	}
 }
 
+// withoutCost takes back what rc's call would be charged when no cost comes. Nothing
+// reports it as the cost of the call.
+func withoutCost(rc *models.RequestContext) {
+	for _, k := range []string{"cost", "cost_base", "cost_markup_percent", "usage_estimated"} {
+		delete(rc.Metadata, k)
+	}
+	rc.Metadata["cost_source"] = string(models.CostSourceUnpriced)
+	rc.Billing.CostSource = models.CostSourceUnpriced
+}
+
 // settleLate settles rec at rec.Decided. Only the settlement that the ledger applied
-// is counted by the bookers, so that no budget counts a call twice.
+// is counted by the bookers, so that no budget counts a call twice. When a worker had
+// settled the call before and stopped, its cost is logged again: the request log keeps
+// one. A call that its request settled is in the log already.
 func (p *Plugin) settleLate(ctx context.Context, rec finalcost.Record) error {
 	s := *rec.Decided
 	s.Late = true
@@ -140,9 +156,23 @@ func (p *Plugin) settleLate(ctx context.Context, rec finalcost.Record) error {
 		settle = p.orgLedger.Void
 	}
 	res, err := settle(ctx, rec.OrgID, rec.HoldID, s)
-	if err != nil || !res.Applied {
+	if err != nil || !res.Applied && !res.Late {
 		return err
 	}
+	if res.Applied {
+		p.bookLate(ctx, rec, s)
+	}
+	if p.late.Log != nil {
+		if err := p.late.Log(ctx, rec.Payer, s); err != nil {
+			slog.Error("managed credits: the cost of a call that waited for it is not in the request log",
+				"request_id", rec.HoldID, "org_id", rec.OrgID, "micros", s.BilledMicros, "error", err)
+		}
+	}
+	return nil
+}
+
+// bookLate counts what the ledger charged for rec.
+func (p *Plugin) bookLate(ctx context.Context, rec finalcost.Record, s billing.Settlement) {
 	slog.Info("managed credits: settled a call that waited for its cost", "request_id", rec.HoldID, "org_id", rec.OrgID,
 		"charged_micros", s.BilledMicros, "without_cost_micros", rec.Fallback.BilledMicros, "cost_source", s.CostSource)
 	for _, b := range p.late.Bookers {
@@ -155,7 +185,6 @@ func (p *Plugin) settleLate(ctx context.Context, rec finalcost.Record) error {
 				"request_id", rec.HoldID, "org_id", rec.OrgID, "budget", b.Name(), "micros", s.BilledMicros, "error", err)
 		}
 	}
-	return nil
 }
 
 // lateCostAttempt is rc's attempt whose cost can still be asked for: its last one that
@@ -194,6 +223,12 @@ func (p *Plugin) waitingRecord(rc *models.RequestContext, org string, a models.A
 		}
 		if booking != nil {
 			rec.Bookings[b.Name()] = booking
+		}
+	}
+	if p.late.Payer != nil {
+		var err error
+		if rec.Payer, err = p.late.Payer(rc); err != nil {
+			return rec, fmt.Errorf("payer: %w", err)
 		}
 	}
 	return rec, nil

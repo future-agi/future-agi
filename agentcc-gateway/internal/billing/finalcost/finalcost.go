@@ -36,6 +36,8 @@ type Record struct {
 	ProcessingFeeBps    int    `json:"processing_fee_bps"`
 	// Bookings is what each Booker needs to count the call later, by its name.
 	Bookings map[string]json.RawMessage `json:"bookings,omitempty"`
+	// Payer is what the request log needs to know about the request, to log its cost.
+	Payer json.RawMessage `json:"payer,omitempty"`
 
 	Provider     string `json:"provider"`
 	GenerationID string `json:"generation_id"`
