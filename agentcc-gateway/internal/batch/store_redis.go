@@ -395,7 +395,7 @@ func (s *RedisStore) Meta(ctx context.Context, id string) (*Meta, error) {
 	if len(fields) == 0 {
 		return nil, ErrNotFound
 	}
-	m := &Meta{ID: id, Owner: fields["owner"], Status: fields["status"], CancelRequested: fields["cancel"] == "1", Accepted: fields["accepted"] == "1", RequestHash: fields["request_hash"], KeyID: fields["key_id"], CallerKind: fields["caller"], KeyPrint: fields["key_print"]}
+	m := &Meta{ID: id, Owner: fields["owner"], Status: fields["status"], CancelRequested: fields["cancel"] == "1", Accepted: fields["accepted"] == "1", RequestHash: fields["request_hash"], KeyID: fields["key_id"], CallerKind: fields["caller"], KeyPrint: fields["key_print"], Counts: listRowFromMetaFields(id, fields).Counts}
 	m.Total, _ = strconv.Atoi(fields["total"])
 	m.MaxConc, _ = strconv.Atoi(fields["max_conc"])
 	if ns, err := strconv.ParseInt(fields["created_ns"], 10, 64); err == nil {
@@ -408,29 +408,24 @@ func (s *RedisStore) Meta(ctx context.Context, id string) (*Meta, error) {
 	return m, nil
 }
 
-func (s *RedisStore) Results(ctx context.Context, id string) (map[int]*Result, error) {
-	var fields map[string]string
+func (s *RedisStore) Results(ctx context.Context, id string, from, total int) (map[int]*Result, int, error) {
+	var raw map[int][]byte
+	var next int
 	err := s.do("results", func(rdb redis.UniversalClient) error {
 		var err error
-		fields, err = rdb.HGetAll(ctx, s.key(id, "res")).Result()
+		raw, next, err = ReadResults(ctx, rdb, s.key(id, "meta"), s.key(id, "res"), from, total)
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	out := make(map[int]*Result, len(fields))
-	for k, v := range fields {
-		idx, err := strconv.Atoi(k)
-		if err != nil {
-			continue
+	out := make(map[int]*Result, len(raw))
+	for index, body := range raw {
+		if out[index], err = decodeResult(string(body)); err != nil {
+			return nil, 0, err
 		}
-		r, err := decodeResult(v)
-		if err != nil {
-			return nil, err
-		}
-		out[idx] = r
 	}
-	return out, nil
+	return out, next, nil
 }
 
 func (s *RedisStore) Started(ctx context.Context, id string) (map[int]bool, error) {

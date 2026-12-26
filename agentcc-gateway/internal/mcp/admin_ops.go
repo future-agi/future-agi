@@ -424,11 +424,7 @@ func (s *Server) AdminTestTool(r *http.Request, orgID, vs, name string, args jso
 		return TestToolResult{}, err
 	}
 	call := &Message{JSONRPC: "2.0", ID: json.RawMessage(`"admin-test"`), Method: MethodToolsCall, Params: params}
-	req := withoutCredentials(r)
-	if vs != "" {
-		req = WithVirtualServer(req, vs)
-	}
-	cc := s.newCallContext(req, call, nil)
+	cc := s.newCallContext(adminRequest(r, vs), call, nil)
 	defer cc.runFinalizers()
 	cc.Principal = Principal{Kind: PrincipalAdmin, OrgID: orgID}
 	cc.VirtualServer = vs
@@ -450,6 +446,15 @@ func withoutCredentials(r *http.Request) *http.Request {
 	c.Header.Del("Authorization")
 	c.Header.Del("X-Api-Key")
 	return c
+}
+
+// adminRequest is the admin's request addressed to the virtual server vs, or to
+// the org's default with none.
+func adminRequest(r *http.Request, vs string) *http.Request {
+	if r = withoutCredentials(r); vs != "" {
+		r = WithVirtualServer(r, vs)
+	}
+	return r
 }
 
 // resolvePoolTool finds the server of an exposed name among servers; ""
@@ -600,7 +605,8 @@ type AdminReadResourceResult struct {
 	ServerID   string            `json:"server_id,omitempty"`
 	Code       string            `json:"code,omitempty"`
 	DurationMs float64           `json:"duration_ms"`
-	// Rule is the access rule behind Code, as in TestToolResult.
+	// Rule is the access rule behind Code, as in TestToolResult, or a setting
+	// of the virtual server that leaves the item out (admin_items.go).
 	Rule string `json:"rule,omitempty"`
 }
 
@@ -612,7 +618,7 @@ type AdminGetPromptResult struct {
 	ServerID    string          `json:"server_id,omitempty"`
 	Code        string          `json:"code,omitempty"`
 	DurationMs  float64         `json:"duration_ms"`
-	// Rule is the access rule behind Code, as in TestToolResult.
+	// Rule is as in AdminReadResourceResult.
 	Rule string `json:"rule,omitempty"`
 }
 
@@ -623,55 +629,15 @@ func adminRule(d *Denial) string {
 	return rule
 }
 
-// resolvePoolResourceURI maps an unqualified resource URI returned by
-// AdminResources onto its virtual-server exposed name (mcp://<server_id>/<uri>)
-// when the org uses virtual-server naming; already-qualified URIs pass through.
-func resolvePoolResourceURI(v *poolView, uri string) string {
-	if !v.vsNames || strings.HasPrefix(uri, resourceScheme) {
-		return uri
-	}
-	for _, ps := range v.pool.Servers() {
-		for _, r := range ps.Resources {
-			if r.URI == uri {
-				return resourceName(ps.ID, uri)
-			}
-		}
-	}
-	return uri
-}
-
-// resolvePoolPromptName maps an unqualified prompt name returned by
-// AdminPrompts onto its virtual-server prefixed name when the org uses
-// virtual-server naming; already-prefixed names pass through.
-func resolvePoolPromptName(v *poolView, name string) string {
-	if !v.vsNames {
-		return name
-	}
-	for _, ps := range v.pool.Servers() {
-		for _, p := range ps.Prompts {
-			if vserver.EncodePrefixed(ps.ID, p.Name) == name {
-				return name
-			}
-		}
-	}
-	for _, ps := range v.pool.Servers() {
-		for _, p := range ps.Prompts {
-			if p.Name == name {
-				return vserver.EncodePrefixed(ps.ID, p.Name)
-			}
-		}
-	}
-	return name
-}
-
 // AdminReadResource reads one MCP resource for orgID through the standard
-// resources/read chain, answering with its contents or the chain's denial.
-func (s *Server) AdminReadResource(r *http.Request, orgID, uri string) (AdminReadResourceResult, error) {
-	v, err := s.orgPool(orgID)
+// resources/read chain, answering with its contents or the chain's denial. uri
+// is a listed resource's ref or its own URI. With vs set the read runs through
+// that virtual server, as AdminTestTool's call does.
+func (s *Server) AdminReadResource(r *http.Request, orgID, vs, uri string) (AdminReadResourceResult, error) {
+	item, resolvedURI, err := s.listedResource(orgID, vs, uri)
 	if err != nil {
 		return AdminReadResourceResult{}, err
 	}
-	resolvedURI := resolvePoolResourceURI(v, uri)
 	params, err := json.Marshal(ReadResourceParams{URI: resolvedURI})
 	if err != nil {
 		return AdminReadResourceResult{}, err
@@ -682,10 +648,11 @@ func (s *Server) AdminReadResource(r *http.Request, orgID, uri string) (AdminRea
 		Method:  MethodResourcesRead,
 		Params:  params,
 	}
-	req := withoutCredentials(r)
-	cc := s.newCallContext(req, call, nil)
+	cc := s.newCallContext(adminRequest(r, vs), call, nil)
 	defer cc.runFinalizers()
 	cc.Principal = Principal{Kind: PrincipalAdmin, OrgID: orgID}
+	cc.VirtualServer = vs
+	cc.legacy.listed = item
 	cc.legacy.resourceURI = resolvedURI
 	start := time.Now()
 	s.runChain(cc, resourcesReadChain)
@@ -707,13 +674,13 @@ func (s *Server) AdminReadResource(r *http.Request, orgID, uri string) (AdminRea
 }
 
 // AdminGetPrompt renders one MCP prompt for orgID through the standard
-// prompts/get chain, answering with its messages or the chain's denial.
-func (s *Server) AdminGetPrompt(r *http.Request, orgID, name string, args map[string]string) (AdminGetPromptResult, error) {
-	v, err := s.orgPool(orgID)
+// prompts/get chain, answering with its messages or the chain's denial. name is
+// a listed prompt's ref or its own name, and vs is as for AdminReadResource.
+func (s *Server) AdminGetPrompt(r *http.Request, orgID, vs, name string, args map[string]string) (AdminGetPromptResult, error) {
+	item, resolvedName, err := s.listedPrompt(orgID, vs, name)
 	if err != nil {
 		return AdminGetPromptResult{}, err
 	}
-	resolvedName := resolvePoolPromptName(v, name)
 	params, err := json.Marshal(GetPromptParams{Name: resolvedName, Arguments: args})
 	if err != nil {
 		return AdminGetPromptResult{}, err
@@ -724,10 +691,11 @@ func (s *Server) AdminGetPrompt(r *http.Request, orgID, name string, args map[st
 		Method:  MethodPromptsGet,
 		Params:  params,
 	}
-	req := withoutCredentials(r)
-	cc := s.newCallContext(req, call, nil)
+	cc := s.newCallContext(adminRequest(r, vs), call, nil)
 	defer cc.runFinalizers()
 	cc.Principal = Principal{Kind: PrincipalAdmin, OrgID: orgID}
+	cc.VirtualServer = vs
+	cc.legacy.listed = item
 	cc.legacy.promptName = resolvedName
 	cc.legacy.promptArgs = args
 	start := time.Now()

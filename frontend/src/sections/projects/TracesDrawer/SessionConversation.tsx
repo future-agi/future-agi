@@ -446,7 +446,57 @@ export default function SessionConversation({
   const streamRef = useForkRef(scrollRef, streamNodeRef);
   const sectionRefs = useRef(new Map<string, HTMLElement>());
 
-  const turns = useMemo(() => buildConversation(traces), [traces]);
+  const rowTurnCacheRef = useRef(
+    new WeakMap<
+      SessionTraceRow,
+      { traceIndex: number; turns: ConversationTurn[] }
+    >(),
+  );
+  const prevTurnBySlotRef = useRef<Map<string, ConversationTurn>>(new Map());
+
+  // Reuse cached turn objects across appended pages so memo(TurnRow) skips
+  // re-parsing markdown for already-loaded traces.
+  const turns = useMemo(() => {
+    const rowCache = rowTurnCacheRef.current;
+    const prevBySlot = prevTurnBySlotRef.current;
+    const nextBySlot = new Map<string, ConversationTurn>();
+    const result: ConversationTurn[] = [];
+
+    traces.forEach((row, traceIndex) => {
+      const cached = rowCache.get(row);
+      let rowTurns: ConversationTurn[];
+      if (cached && cached.traceIndex === traceIndex) {
+        rowTurns = cached.turns;
+      } else {
+        rowTurns = buildConversation([row]).map((turn) => {
+          const candidate: ConversationTurn =
+            traceIndex === 0 ? turn : { ...turn, traceIndex };
+          const slot = `${traceIndex}:${candidate.key}`;
+          const prev = prevBySlot.get(slot);
+          if (
+            prev &&
+            prev.key === candidate.key &&
+            prev.traceId === candidate.traceId &&
+            prev.traceIndex === candidate.traceIndex &&
+            prev.role === candidate.role &&
+            prev.text === candidate.text &&
+            prev.startedAt === candidate.startedAt
+          ) {
+            return prev;
+          }
+          return candidate;
+        });
+        rowCache.set(row, { traceIndex, turns: rowTurns });
+      }
+      for (const turn of rowTurns) {
+        nextBySlot.set(`${traceIndex}:${turn.key}`, turn);
+        result.push(turn);
+      }
+    });
+
+    prevTurnBySlotRef.current = nextBySlot;
+    return result;
+  }, [traces]);
   const timeline = useMemo(() => buildTimeline(traces), [traces]);
 
   // Turn positions per trace row, so each section lists its own turns.

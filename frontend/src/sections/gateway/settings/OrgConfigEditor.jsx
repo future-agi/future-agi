@@ -17,6 +17,7 @@ import {
   IconButton,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
+import { fDate } from "src/utils/format-time";
 import { CustomTabs, SegmentedTabs } from "src/components/tabs/tabs";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import AdmissionCapEditor from "../budgets/admission/AdmissionCapEditor";
@@ -27,6 +28,7 @@ import {
   GUARDRAILS_OFF_BANNER,
   guardrailsAreOff,
 } from "../utils/guardrailPipeline";
+import ConfirmDialog from "../components/ConfirmDialog";
 import useCardLayout from "../components/useCardLayout";
 import { GatewayIcon } from "../shell/gateway-icons";
 import { useGatewayContext } from "../context/useGatewayContext";
@@ -62,6 +64,11 @@ import ModelDatabaseConfigTab from "./ModelDatabaseConfigTab";
 import ModelMapConfigTab from "./ModelMapConfigTab";
 import ReadOnlyOrgConfigTab from "./ReadOnlyOrgConfigTab";
 import {
+  enteredLogDays,
+  logDeletionToConfirm,
+  withStartedLogDeletion,
+} from "./logRetention";
+import {
   gatewayCacheEnabled as gatewayCacheOn,
   notEnforcedReason,
   sectionEnforcement,
@@ -70,7 +77,7 @@ import SectionEnforcementNotes from "./ui/SectionEnforcementNotes";
 import { normalizeFallbackRouting } from "../fallbacks/normalizeFallbackRouting";
 import {
   NOTHING_TYPED,
-  hasUnfinishedPattern,
+  unfinishedEntry,
   withTypedEntries,
 } from "./typedEntries";
 
@@ -222,6 +229,7 @@ const ScopedOrgConfigEditor = ({
   const admissionBusy = draftOpen || admissionSaving;
   const draftNoticeId = useId();
   const alertErrorId = useId();
+  const unfinishedId = useId();
   const [applyBusy, setApplyBusy] = useState(false);
   const [receipt, setReceipt] = useState(savedReceipt);
   const queryClient = useQueryClient();
@@ -230,6 +238,12 @@ const ScopedOrgConfigEditor = ({
   // each with that version.
   const [olderBases, setOlderBases] = useState({});
   const [saveUnconfirmed, setSaveUnconfirmed] = useState(false);
+  // Somebody asked to delete by the days that were saved before the update.
+  const [startsLogDeletion, setStartsLogDeletion] = useState(false);
+  // The days and the oldest log of the question before such a save. They stay
+  // until the dialog has closed.
+  const [logDeletion, setLogDeletion] = useState(null);
+  const [asksLogDeletion, setAsksLogDeletion] = useState(false);
   const [changeNote, setChangeNote] = useState("");
   const savedSnapshot = useRef(null);
   const active = useRef(false);
@@ -294,6 +308,7 @@ const ScopedOrgConfigEditor = ({
       setDraft(sections);
       setAlertEntry(null);
       setCacheThresholdEntry(null);
+      setStartsLogDeletion(false);
       setTyped(NOTHING_TYPED);
       setSavedVersion(
         useRetained
@@ -436,14 +451,25 @@ const ScopedOrgConfigEditor = ({
 
   // An entry typed into a list and not added is saved with the rest.
   const entered = withTypedEntries(draft, typed);
-  const patternUnfinished = hasUnfinishedPattern(draft, typed);
+  const unfinished = unfinishedEntry(
+    { ...draft, budgets: budgetsForSave },
+    typed,
+  );
   const toSave = {
     ...entered,
     // A pending budgets on/off edit is ignored while admission caps are active.
     budgets: budgetsForSave,
     guardrails: guardrailsForSave(draft.guardrails, saved.guardrails),
   };
-  const patch = buildConfigPatch(saved, toSave, SECTION_KEYS);
+  const logRetention = gatewayConfigQuery.data?.log_retention;
+  const changes = buildConfigPatch(saved, toSave, SECTION_KEYS);
+  const savedLogDays = enteredLogDays(saved.privacy);
+  const patch =
+    startsLogDeletion &&
+    savedLogDays !== null &&
+    savedLogDays === enteredLogDays(draft.privacy)
+      ? withStartedLogDeletion(changes, saved.privacy)
+      : changes;
   const dirty = Object.keys(patch).length > 0;
   const receiptIsCurrent =
     receipt &&
@@ -466,12 +492,22 @@ const ScopedOrgConfigEditor = ({
   const guardrailCredentialsInvalid = missingGuardrailCredentials.length > 0;
 
   const handleSave = () => {
+    const asked = canEdit ? logDeletionToConfirm(patch, logRetention) : null;
+    if (asked) {
+      setLogDeletion(asked);
+      setAsksLogDeletion(true);
+    } else {
+      save();
+    }
+  };
+
+  const save = () => {
     if (
       !canEdit ||
       budgetAlert.blocksSave ||
       cacheThresholdInvalid ||
       guardrailCredentialsInvalid ||
-      patternUnfinished ||
+      unfinished ||
       admissionBusy ||
       applyBusy ||
       saveConfig.isPending
@@ -526,6 +562,7 @@ const ScopedOrgConfigEditor = ({
                   },
                 }
               : sections;
+          setStartsLogDeletion(false);
           const stored = withRevision(toSave);
           // Budgets and guardrails unchanged since Save are stored as saved,
           // including an ignored enabled edit; later edits are kept.
@@ -834,6 +871,8 @@ const ScopedOrgConfigEditor = ({
                   onCostTrackingChange={(cost_tracking) =>
                     setDraft((d) => ({ ...d, cost_tracking }))
                   }
+                  typed={typed}
+                  onTypedChange={setTyped}
                 />
               </Box>
               {/* The admission panel follows the budgets switch so the tab
@@ -875,6 +914,9 @@ const ScopedOrgConfigEditor = ({
               gatewayConfigQuery={gatewayConfigQuery}
               onFindGateway={onFindGateway}
               logStorageRef={logStorageRef}
+              savedPrivacy={saved.privacy}
+              startsLogDeletion={startsLogDeletion}
+              onStartsLogDeletionChange={setStartsLogDeletion}
               typed={typed}
               onTypedChange={setTyped}
             />
@@ -883,6 +925,8 @@ const ScopedOrgConfigEditor = ({
             <AlertingConfigTab
               alerting={draft.alerting}
               onChange={(alerting) => setDraft((d) => ({ ...d, alerting }))}
+              typed={typed}
+              onTypedChange={setTyped}
             />
           )}
           {shownTab === "model_database" && (
@@ -892,6 +936,8 @@ const ScopedOrgConfigEditor = ({
                 setDraft((d) => ({ ...d, model_database }))
               }
               managedOffered={managedOffered}
+              typed={typed}
+              onTypedChange={setTyped}
             />
           )}
           {shownTab === "model_map" && (
@@ -899,6 +945,8 @@ const ScopedOrgConfigEditor = ({
               gatewayId={gatewayId}
               modelMap={draft.model_map}
               onChange={(model_map) => setDraft((d) => ({ ...d, model_map }))}
+              typed={typed}
+              onTypedChange={setTyped}
             />
           )}
         </Box>
@@ -952,14 +1000,14 @@ const ScopedOrgConfigEditor = ({
             Fix the similarity threshold in Cache.
           </Typography>
         )}
-        {canEdit && patternUnfinished && (
+        {canEdit && unfinished && (
           <Typography
+            id={unfinishedId}
             variant="caption"
             color="error.main"
             sx={{ minWidth: 0, mr: "auto" }}
           >
-            Give the redaction pattern in Security a name and a regex, or clear
-            it.
+            {unfinished}
           </Typography>
         )}
         <Button
@@ -981,13 +1029,20 @@ const ScopedOrgConfigEditor = ({
             variant="contained"
             color="primary"
             onClick={handleSave}
-            aria-describedby={budgetAlert.blocksSave ? alertErrorId : undefined}
+            aria-describedby={
+              [
+                budgetAlert.blocksSave && alertErrorId,
+                unfinished && unfinishedId,
+              ]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
             sx={{ flexShrink: 0 }}
             disabled={
               budgetAlert.blocksSave ||
               cacheThresholdInvalid ||
               guardrailCredentialsInvalid ||
-              patternUnfinished ||
+              Boolean(unfinished) ||
               isSaving ||
               admissionBusy ||
               applyBusy ||
@@ -999,6 +1054,26 @@ const ScopedOrgConfigEditor = ({
           </Button>
         )}
       </DialogActions>
+      <ConfirmDialog
+        open={asksLogDeletion}
+        title={`Delete gateway logs older than ${logDeletion?.days} days?`}
+        message={[
+          logDeletion?.oldest &&
+            `The oldest log is from ${fDate(logDeletion.oldest)}.`,
+          `Everything older than ${logDeletion?.days} days is deleted in the next night, and every night after it.`,
+          "Deleted logs cannot be brought back. Spend totals are kept.",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        confirmLabel="Save and delete logs"
+        confirmColor="error"
+        onClose={() => setAsksLogDeletion(false)}
+        onExited={() => setLogDeletion(null)}
+        onConfirm={() => {
+          setAsksLogDeletion(false);
+          save();
+        }}
+      />
     </ClosableDialog>
   );
 };

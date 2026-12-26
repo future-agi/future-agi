@@ -7,6 +7,26 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The results of a large batch are read in small steps
+
+- The results of a finished batch came from Redis in one call. With large results that
+  call could take long or fail. Now the gateway reads the results in small steps, with
+  and without an `Idempotency-Key`.
+- A gateway that already reads many large batches can answer 503
+  `batch_state_unavailable` with `Retry-After`. The batch and its results stay as they
+  are.
+- A cancel of a batch that still runs does not wait for such reads.
+
+**Who notices:** callers that read finished batches with large results, on a gateway
+with Redis.
+
+**What to do:** after the `503`, wait for the time in `Retry-After` and ask again.
+
+Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps`,
+`TestABatchReadWithoutAPlaceTellsWhenToAskAgain`,
+`TestACancelNeedsNoPlaceAmongTheLargeReads`,
+`TestAnEndedKeyedBatchTellsItsStatusWithoutItsResults`.
+
 ### A policy that blocks on a key no longer refuses calls for what the gateway adds
 
 - A key can have a guardrail policy that is enforced and has a check that blocks.
@@ -18,13 +38,25 @@ no test is not listed here as a feature.
   its output limit from the gateway: from "Max output tokens" of the model or
   from a maximum cost. Such calls are answered now. The policy still checks each
   request once, and a text that it blocks is still refused before the call.
-- On chat, and on `/v1/messages` for a request that the gateway translates, a failover
-  to a provider that is sent another model name is checked again before that provider
-  is called. Before, it was called first, and then the answer was refused, also when
-  the policy does not allow the model.
-- A policy that is only watched runs its checks for the second model too, also for a
-  request with routing fields for OpenRouter. Before, such a request was reported as
-  if the policy had been triggered.
+- On chat, and on `/v1/messages` when the request is translated, a failover to a
+  provider that is sent another model name is checked again before that provider is
+  called. Before, it was called first, and then the answer was refused, also when the
+  policy does not allow the model.
+- On `/v1/messages`, when the request is passed on as written, the checks of an enforced
+  policy run before a fallback to another model too. The name of the provider in front of
+  a model does not make it another one, unless the provider lists it so: then the policy
+  reads the listed name. A second provider of the model that an alias stands for is not
+  checked again.
+- On `/v1/responses` a policy reads the name that the caller asked for, also when it is an
+  alias of another model. A second provider of that model is not checked again.
+- A fallback model that the policy refuses ends the request with 403. It is not tried
+  again at another provider, and no other fallback model is tried after it.
+- A policy that is only watched runs its checks for the second model on chat and on
+  translated `/v1/messages`, also for a request with routing fields for OpenRouter.
+  Before, such a request was reported as if the policy had been triggered. On the other
+  two it runs for the first model only.
+- For a second model, a check with an expression on `request.max_tokens` or
+  `request.user` reads what the caller sent, as for the first one.
 - Any other change after the check is checked again before the call. A change that
   comes while the call is under way still holds the answer back. Such a call is not
   charged now.
@@ -35,6 +67,8 @@ no test is not listed here as a feature.
 
 Proof: `TestKeyPolicy_KeepsItsDecisionForWhatTheGatewayWrites`,
 `TestKeyPolicy_ChecksTheModelOfAFailoverBeforeItIsCalled`,
+`TestKeyPolicy_ChecksASecondModelOnEveryAPI`,
+`TestKeyPolicy_ASecondCheckReadsWhatTheCallerSent`,
 `TestKeyPolicy_AnotherChangeAfterTheCheckIsNotLetThrough`,
 `TestKeyPolicy_RefusesRoutingFieldsThatItCannotCheckBeforeTheCall`.
 
@@ -74,8 +108,7 @@ Proof: `TestTheListDecidesOverAnOlderCopy`,
   before.
 - An Owner or Admin changes the limit through the key's `metadata`
   (`{"rate_limit_rpm": "10"}`), and `"0"` takes it off. An edit of the metadata that
-  does not name it keeps it. A member cannot change it. The number is a whole one up to
-  1000000000. More than that in a request that makes a key is taken as 1000000000.
+  does not name it keeps it. A member cannot change it. The number is a whole one up to 1000000000. More than that in a request that makes a key is taken as 1000000000.
 - A key made with one of the two limits can get the other one by an edit. A key made
   with none cannot: the number is saved as a note, as before. Replace the key and give
   the limit.
@@ -99,19 +132,40 @@ Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
 **Who notices:** companies that make keys through the API with a limit. **What to do:**
 check the numbers that your program sends: they count now for each new key.
 
-### The tool pages say what is wrong and what is missing
+### Gateway logs can be deleted by the days you enter
 
-- "Test connection" of an MCP server answered some failures with a code only, such as
-  "The server did not connect: egress_refused." Each of the gateway's codes has a
-  sentence now that says what to do, for example that the server wants a token.
-- With SIEM export switched off, the SIEM export drawer said that it could not be loaded.
-  It says now that export is off, and where the switch is.
-- With export switched on, the General page and the drawer say that deliveries leave when
-  the operator runs `agentcc_siem_deliver`. This has not changed; the pages did not say it.
+- "Request log retention (days)" in the gateway settings could be saved before, but up to
+  1.68.2 nothing was deleted by it. From this release on, a nightly job deletes gateway
+  logs that are older than these days. Deleted logs cannot be brought back. Spend totals
+  are kept.
+- A number that was entered before the update deletes nothing by itself. The settings
+  page says so beside it, with the date of the oldest log.
+- A number that is saved after the update counts from the next night on. The page asks
+  first when that deletes logs.
+- Saving something else on a page starts nothing. A whole version posted to `org-configs`
+  with the same number as the active one starts nothing either. Every request to
+  `update-config` that contains the number counts as saving it, so leave it out when you
+  change something else.
+- An older version that is put back deletes only by days that somebody saved since the
+  update. Putting back a version without days, or clearing the field, forgets the days
+  that were saved.
+- `GET /agentcc/gateways/default/config/` says in `log_retention` which days are entered,
+  whether logs are deleted by them, and when the oldest log is from.
+- On a self-hosted install only this number deletes gateway logs, not the log storage
+  mode.
 
-Proof: `catalog.test.js`, `SiemExportDrawer.test.jsx`, `GeneralTab.siem.test.jsx`.
+Proof: `test_an_old_value_deletes_nothing_until_it_is_saved_again`,
+`test_saving_something_else_does_not_count`,
+`test_a_whole_version_with_the_same_days_is_no_save_of_them`,
+`test_a_restored_version_without_days_forgets_them`,
+`test_a_value_that_is_entered_after_the_update_counts_at_once`,
+`test_an_older_version_that_is_restored_starts_no_deletion`.
 
-**Who notices:** Owners and Admins on the pages of tool servers. **What to do:** nothing.
+**Who notices:** owners who entered a number of days before the update. **What to do:**
+to start, tick "When I save, start deleting logs older than … days" beside the number and
+save, or send `privacy.retention.request_log_days` once more through `update-config`. To
+keep all logs, do nothing or clear the field.
+
 
 ### The key self-check says what the key's budget has spent
 
@@ -315,9 +369,19 @@ Proof: `TestTriggerRefusedEventCanBeSentAgain`,
 - When an access rule refuses a read in the console, the answer names the setting.
   Before, it said "Resource not found" or "Unknown prompt". An organization that
   never set its MCP access default can read them, as it can already try its tools.
+- An item of a server from the connector catalog is read through the connector's own
+  virtual server, as Try a tool does, so its access rules apply. For this the two calls
+  on the gateway, `POST /-/mcp/resources/read` and `POST /-/mcp/prompts/get`, take an
+  optional `vs`, as `POST /-/mcp/test` does.
+- An item opens also when the organization's default virtual server has flat names, or
+  has the server as an account, such as `docs@work`.
+- What the default virtual server leaves out is not served: an item of a server that it
+  does not have, and a prompt whose flat name is already in use. The page says which
+  setting it is.
 - What agents and other MCP clients list and read has not changed.
 
-Proof: `TestMCPAdminListsAndReadsEachItem`, `TestGatewayMCPResourcesAndPrompts`.
+Proof: `TestMCPAdminOpensEachListedItem`, `TestMCPAdminOpensNothingElse`,
+`TestGatewayMCPResourcesAndPrompts`.
 
 **Who notices:** people who open Gateway > MCP > Resources and prompts, or a
 server's details. **What to do:** nothing.
@@ -354,6 +418,20 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
 - Nothing has to be changed. An `api_path_prefix: ""` that was set for this can
   stay or go. A `base_url` of another host, or with a path of its own on this
   one, keeps its prefix.
+
+### The tool pages say what is wrong and what is missing
+
+- "Test connection" of an MCP server answered some failures with a code only, such as
+  "The server did not connect: egress_refused." Each of the gateway's codes has a
+  sentence now that says what to do, for example that the server wants a token.
+- With SIEM export switched off, the SIEM export drawer said that it could not be loaded.
+  It says now that export is off, and where the switch is.
+- With export switched on, the General page and the drawer say that deliveries leave when
+  the operator runs `agentcc_siem_deliver`. This has not changed; the pages did not say it.
+
+Proof: `catalog.test.js`, `SiemExportDrawer.test.jsx`, `GeneralTab.siem.test.jsx`.
+
+**Who notices:** Owners and Admins on the pages of tool servers. **What to do:** nothing.
 
 ### The Webhooks page says when nothing is sent
 
@@ -413,6 +491,46 @@ in the gateway's settings.
   such as `groq/compound-mini` and `openrouter/auto`, and names that the provider
   does not list, are sent as they are. Perplexity gets every name as it is, since its
   Agent API knows `perplexity/sonar` and not `sonar`.
+
+### A refused or broken call says whether it was charged
+
+- Every refusal by `/v1/chat/completions`, `/v1/messages` and `/v1/responses` to a valid
+  key, streamed or not, has the headers `x-agentcc-charge-known`,
+  `x-agentcc-charge-billable` and, when it is known, `x-agentcc-charge`. Before, chat had
+  them, `/v1/messages` only for a request that is not streamed, and `/v1/responses`
+  never. They also stay on a refusal of a call under a guardrail policy of the key. A
+  request that is refused before it reaches these routes does not have them: an
+  `x-agentcc-config` that cannot be read (400), or another method than `POST` (405).
+- A call on credits that was sent and got no answer is charged for its input and its output
+  limit, for at most 4,096 output tokens when the call set no limit, and never for more
+  than was held for it. The headers now give the amount that was charged. Before, chat and
+  `/v1/messages` said that it was not billable.
+- The error event that ends a broken stream says it too, in `error.metadata.charged`:
+  `true`, `false`, or `null` when that is not known. It means the organization's credits
+  and the balance of a prepaid key. The gateway settles the call before it writes this
+  event. So on chat the event waits for the checks on the answer and for the booking, up
+  to their time limits: seconds when a check or Redis is slow.
+- `error.metadata.own_key: true` stands beside it when the call ran on a key or a
+  connected account of the organization's own. Its provider may bill the call.
+- For a call on an own key, the amount in the headers is what its provider asks for it,
+  and not a charge of ours. With a prepaid key, this amount is taken from the key's
+  balance. On `/v1/messages` and `/v1/responses`, a call on an own key that got no answer
+  says `0.000000`, though the provider may have worked on it.
+- The answer to a repeated request with the same `Idempotency-Key` has the headers of the
+  first answer, as before. The repeat of a streamed call gets a 409 that says the charge is
+  not known.
+- These are additions. `x-agentcc-dispatched: false` still says that nothing was sent to
+  a provider.
+- An error event of the provider's own that is passed on as it came, such as
+  `response.failed`, does not have the field.
+
+Proof: `TestACallOnCreditsSaysWhetherItWasCharged`,
+`TestACallOnAnOwnKeySaysWhoseKeyItWas`, `TestARefusalBeforeACallSaysThatItIsFree`,
+`TestARefusalUnderAPolicySaysWhetherItWasCharged`,
+`TestACallOnAPrepaidKeySaysWhetherItsBalanceWasTaken`.
+
+**Who notices:** programs that ask again after an error. **What to do:** ask again
+without a second charge when `charged` is `false` and `own_key` is not there.
 
 ### Some refusals change their status and code
 
@@ -5235,6 +5353,25 @@ Proof: `TestFailedStreamOverTheResponsesAPICostsTheTokensItReports`,
 managed credits, and gateway keys with a budget on an own provider key: the budget is used
 up faster by such calls. Also budgets of keys with streamed calls to GPT-5.6 and GPT-6
 that write long prompts to the cache. They all show the true cost. **What to do:**
+nothing.
+
+### The rest of what a provider reports about a call
+
+- A streamed call of a Gemini client that goes over the Responses API, and one on a
+  connected subscription account, can end with an error after a part of the answer. Their
+  recorded cost is that of the tokens the provider reports now. It was estimated from the
+  visible text, so it rises. A call that fails before that costs nothing, as before.
+- A token count that is written as `1200.0` or `"1200"` is read in every chat, completion
+  and `/v1/responses` answer. A chat answer with such a count ended in a 502, and a
+  `/v1/responses` call on an organization's own provider key had no cost. A count that
+  cannot be read is estimated.
+
+Proof: `TestFailedStreamOnAnOwnKeyIsRecordedAtTheTokensItReports`,
+`TestAFailedAccountStreamTellsWhatItUsed`, `TestCountsInAnotherFormArePriced`.
+
+**Who notices:** organizations whose Gemini clients call OpenAI models with tools, or that
+use a connected subscription account, when a provider fails in the middle of an answer.
+Nothing is charged for either: the recorded cost shows the true use. **What to do:**
 nothing.
 
 ### A charge on a prepaid key counts once
