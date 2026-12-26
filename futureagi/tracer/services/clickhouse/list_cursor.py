@@ -233,6 +233,9 @@ def normalize_cursor_query(query: dict[str, Any]) -> dict[str, Any]:
             "allow_sampled",
             "cursor",
             "cursor_mode",
+            # Asks for a hint beside the rows and changes none of them. The
+            # trace list asks for it with the first read only.
+            "include_skill_links",
             "page",
             "page_number",
         }:

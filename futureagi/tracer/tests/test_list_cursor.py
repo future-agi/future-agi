@@ -315,6 +315,25 @@ def test_cursor_rejects_request_mismatch(change, expected_code):
     assert "cursor" in str(exc_info.value).lower()
 
 
+@pytest.mark.parametrize("asked_first", [True, False])
+def test_cursor_continues_without_the_hint_the_first_read_asked_for(asked_first):
+    """The trace list asks for ``include_skill_links`` with its first read and
+    leaves it out of the ones that continue it."""
+    _, values = _token()
+    plain = values["query"]
+    asked = {**plain, "include_skill_links": True}
+    first, second = (asked, plain) if asked_first else (plain, asked)
+    token, _ = _token(query=first)
+    decoded = decode_list_cursor(
+        token,
+        resource=values["resource"],
+        scope=values["scope"],
+        query=second,
+        page_size=values["page_size"],
+    )
+    assert decoded.seen_rows == values["seen_rows"]
+
+
 def test_cursor_rejects_tenant_auth_and_project_replay():
     token, values = _token()
     other_scope = cursor_scope_for_request(
