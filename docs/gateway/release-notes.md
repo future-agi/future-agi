@@ -190,6 +190,13 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   are all ones it cannot compile, is refused with the place of the mistake, such as
   "a value is missing at the end". Before, it was saved, shown as on, and never
   matched a request.
+- Patterns are read as the gateway's Go reads them. Named are also a class that Go does
+  not have (`\p{Script=Greek}` is written `\p{Greek}`), a group name with another sign
+  than letters, digits and `_`, a `\x` without two hex digits, and repetitions inside
+  one another that are more than 1000 together.
+- In a policy on a key one such pattern stops the whole check, and calls with the key are
+  refused while the policy is enforced and the check blocks, unless guardrails fail
+  open. The note says so, and a new pattern of this kind is refused there.
 - A check with a mistake that a request can match is saved as before. The answer names
   the mistake in `guardrail_notes`. When only a part of a check is sent, the check
   is judged as it stands after the save.
@@ -206,6 +213,7 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 - The gateway writes a warning with the name of a check whose rule it cannot read.
 
 Proof: `TestSavedRulesActAsTheAppSays`,
+`TestPatternsCompileAsTheAppSays`,
 `test_a_new_check_that_would_never_act_is_refused`,
 `test_a_part_is_judged_with_what_is_stored`,
 `test_a_stored_text_is_refused_on_no_way`.
