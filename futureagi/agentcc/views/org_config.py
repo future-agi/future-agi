@@ -116,6 +116,7 @@ from agentcc.services.outbound_settings import (
     guardrail_settings_error,
 )
 from agentcc.services.request_tag_budgets import mark_saved_tag_budgets
+from agentcc.services.retention import save_entered_retention, without_cleared_days
 from agentcc.services.settings_errors import (
     READ_FAILED,
     SAVE_FAILED,
@@ -628,7 +629,9 @@ class AgentccOrgConfigViewSet(
                     ),
                     ip_acl=data.get("ip_acl", {}),
                     alerting=data.get("alerting", {}),
-                    privacy=data.get("privacy", {}),
+                    privacy=without_cleared_days(
+                        data.get("privacy"), data.get("privacy", {})
+                    ),
                     tool_policy=data.get("tool_policy", {}),
                     mcp=mcp,
                     a2a=data.get("a2a", {}),
@@ -654,6 +657,16 @@ class AgentccOrgConfigViewSet(
                     self_hosted=[feature for feature, on in sent_on.items() if on],
                 )
                 require_cap_ledger_for_activation(active, config)
+                # A program, or a page that was open during the update, posts the
+                # whole version to change something else, so the same number as
+                # before is no save of the days.
+                save_entered_retention(
+                    org,
+                    data.get("privacy"),
+                    config.privacy,
+                    request.user,
+                    before=active.privacy if active else None,
+                )
 
             try:
                 synced, pushed = push_active_org_config(
@@ -812,6 +825,8 @@ class AgentccOrgConfigViewSet(
                     instance.save()
                 else:
                     instance.save(update_fields=["is_active", "updated_at"])
+                # Days that the restored version does not have are forgotten.
+                save_entered_retention(org, None, instance.privacy, request.user)
                 record_activation(org, request.user, before=active, after=instance)
 
             # Push to gateway

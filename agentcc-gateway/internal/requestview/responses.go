@@ -314,6 +314,16 @@ func responsesItem(b *builder, raw json.RawMessage, at path) error {
 			return err
 		}
 		b.add(tm)
+	case kind == "mcp_approval_response":
+		reason, err := stringField(o, at, "reason")
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			m := &message{role: "user"}
+			m.addText(text{at: at.to("reason"), value: reason})
+			b.add(m)
+		}
 	case kind == "reasoning" || kind == "item_reference":
 		// The model's own reasoning, and an item stored at the provider.
 	default:
@@ -326,8 +336,6 @@ func responsesItem(b *builder, raw json.RawMessage, at path) error {
 	switch kind {
 	case "mcp_approval_request":
 		leave(o["arguments"])
-	case "mcp_approval_response":
-		leave(o["reason"])
 	case "mcp_call_output", "mcp_list_tools":
 		if first(o["error"]) == '"' {
 			leave(o["error"])

@@ -2224,7 +2224,7 @@ func (s *Server) getBatchHandler(w http.ResponseWriter, r *http.Request) {
 	if orgID == "" && s.batchProcessor.HasReplicatedStore() {
 		orgID = r.Header.Get(batchOwnerHeader)
 	}
-	b, err := s.batchProcessor.GetFor(batchID, orgID)
+	b, err := s.batchProcessor.GetForContext(r.Context(), batchID, orgID)
 	if writeBatchLookupError(w, err) {
 		return
 	}
@@ -2346,6 +2346,10 @@ func writeBatchLookupError(w http.ResponseWriter, err error) bool {
 		return false
 	case errors.Is(err, batch.ErrNotFound):
 		writeBatchNotFound(w)
+	case errors.Is(err, batch.ErrReadsBusy):
+		apiErr := models.ErrServiceUnavailable("the gateway is reading other large batches; ask again shortly")
+		apiErr.Code, apiErr.RetryAfterSec = "batch_state_unavailable", 5
+		models.WriteError(w, apiErr)
 	default:
 		writeBatchStateUnavailable(w, batchStateUnreadable)
 	}
