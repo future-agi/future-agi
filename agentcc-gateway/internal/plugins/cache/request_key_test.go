@@ -249,6 +249,50 @@ func TestCutAnswerWithALoweredLimitIsNotStored(t *testing.T) {
 	}
 }
 
+func TestFallbackWithoutCallerOutputLimitDoesNotCacheCutAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		callerMax *int
+		finish    string
+		wantStore int
+	}{
+		{"fallback cut with no caller limit", nil, "length", 0},
+		{"fallback early eof with no caller limit", nil, "", 0},
+		{"fallback completed with no caller limit", nil, "stop", 1},
+		{"fallback cut with explicit caller limit", ptr(100), "length", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, store, sem := newTestSemanticPlugin()
+			rc := models.AcquireRequestContext()
+			t.Cleanup(rc.Release)
+			rc.Request = makeReq("gpt-4o", "hello")
+			rc.Request.MaxTokens = tc.callerMax
+			rc.Model = "gpt-4o"
+			p.ProcessRequest(t.Context(), rc)
+
+			rc.Flags.FallbackUsed = true
+			rc.Provider = "anthropic"
+			rc.Response = makeResp("r")
+			rc.Response.Choices[0].FinishReason = tc.finish
+			p.ProcessResponse(t.Context(), rc)
+
+			if store.Len() != tc.wantStore || sem.Len() != tc.wantStore {
+				t.Fatalf("stored %d exact and %d semantic entries, want %d", store.Len(), sem.Len(), tc.wantStore)
+			}
+
+			rc2 := models.AcquireRequestContext()
+			t.Cleanup(rc2.Release)
+			rc2.Request = makeReq("gpt-4o", "hello")
+			rc2.Request.MaxTokens = tc.callerMax
+			rc2.Model = "gpt-4o"
+			p.ProcessRequest(t.Context(), rc2)
+			if wantHit := tc.wantStore > 0; rc2.Flags.CacheHit != wantHit {
+				t.Fatalf("second request CacheHit = %v, want %v", rc2.Flags.CacheHit, wantHit)
+			}
+		})
+	}
+}
+
 // As TestCacheKeyDecidesEveryRequestField, for the routing options that the
 // gateway takes out of the request: a new one needs a decision here.
 func TestCacheKeyDecidesEveryRoutingOption(t *testing.T) {

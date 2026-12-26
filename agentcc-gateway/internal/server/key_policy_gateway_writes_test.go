@@ -359,6 +359,10 @@ func TestKeyPolicy_AnotherChangeAfterTheCheckIsNotLetThrough(t *testing.T) {
 					{name: "to a field that the policy cannot read", late: func(rc *models.RequestContext) {
 						rc.Request.Extra = map[string]json.RawMessage{"unknown": json.RawMessage(`"x"`)}
 					}, code: http.StatusForbidden, text: "input_guardrail_unsupported"},
+					{name: "to another request when the call is about to start", rewrite: func(rc *models.RequestContext) {
+						other := *rc.Request
+						rc.Request, other.Messages = &other, []models.Message{{Role: "user", Content: json.RawMessage(`"something else"`)}}
+					}, code: http.StatusForbidden, calls: 1, text: "the request changed after the key's guardrail policy had checked it"},
 					{name: "when the call is under way", rewrite: say("good day"), code: http.StatusForbidden, calls: 1,
 						text: "input_guardrail_unsupported: the request changed after the key's guardrail policy had checked it, so its answer is held back"},
 				} {
