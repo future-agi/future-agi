@@ -88,7 +88,7 @@ const rest = (ms = 400) =>
 const scrollBy = async (by) => {
   talk().scrollTop += by;
   fireEvent.scroll(talk());
-  await rest(170);
+  await rest(260);
 };
 const at = (y) => turns().find((el) => rectOf(el).bottom > y);
 const runsInSight = () =>
@@ -192,7 +192,7 @@ describe("every reply of five hundred turns", () => {
         expect(rectOf(middle).top).toBe(top - by);
         expect(middle.querySelector(".reply.open")).not.toBeNull();
         expect(runsInSight()).toBe(0);
-        expect(turns().length).toBeLessThan(70);
+        expect(turns().length).toBeLessThan(45);
       }
     };
     await go(750, 13);

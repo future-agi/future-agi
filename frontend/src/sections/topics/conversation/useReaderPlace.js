@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { noOf, turnName, turnsAt } from "./readerModel";
+import { noOf, turnName } from "./readerModel";
 import { tidy } from "./readerText";
 import { inWords } from "./readerWords";
 
@@ -30,11 +30,12 @@ const FAR = 4000;
 // turns at a time, while they are still this far out of sight, above not
 // before the scroll has come to rest or they are close. Turns far away leave
 // again, for what a page costs to draw grows with everything that is in it.
-const NEXT_TURNS = 6;
+const NEXT_TURNS = 4;
 const AHEAD = 1400;
 const CLOSE = 500;
-const REST = 120;
-const AWAY = 5000;
+const REST = 200;
+const AWAY = 3000;
+const MOST_FAR = 16;
 
 export const isLow = () =>
   typeof window !== "undefined" &&
@@ -609,44 +610,49 @@ export default function useReaderPlace({
     const edge = (wide ? sc : root.current).getBoundingClientRect();
     const within = (el, far) =>
       bottomOf(el) > edge.top - far && topOf(el) < edge.bottom + far;
-    const runs = [...root.current.querySelectorAll(".run")].filter((el) =>
-      within(el, AHEAD),
-    );
-    if (!runs.length) return;
-    const isAbove = (el) => Number(el.dataset.to) < now.current;
-    // What comes in above moves the scroll by as much: that would stop a
-    // scroll that is still on its way.
+    const all = (selector) => [...root.current.querySelectorAll(selector)];
+    const focused = document.activeElement;
+    const N = model.turns.length;
+    const runs = all(".run").filter((el) => within(el, AHEAD));
+    // The ends stay, for the keys that go there, and the turn that broke, for
+    // the button under it.
+    const far = all(".turn")
+      .filter((el) => !within(el, AWAY) && !el.contains(focused))
+      .map((el) => Number(el.dataset.x))
+      .filter((n) => n > 3 && n < N - 2 && n !== model.home);
+    if (!runs.length && !far.length) return;
+    // What changes above the words in sight moves the scroll by as much, and
+    // that would stop one that is still on its way: it waits for the rest.
     const rests = performance.now() - scrolledAt.current > REST;
+    const isAbove = (el) => Number(el.dataset.to) < now.current;
     const next =
       runs.find((el) => !isAbove(el)) ??
       runs.find((el) => rests || within(el, CLOSE));
-    if (!next) {
+    if (!next && !rests) {
       soon();
       return;
     }
-    const from = Number(next.dataset.from);
-    const to = Number(next.dataset.to);
-    const above = isAbove(next);
-    const first = above ? Math.max(from, to - NEXT_TURNS + 1) : from;
-    const last = above ? to : Math.min(to, from + NEXT_TURNS - 1);
-    // Whoever stands on the line of the run goes on to the turn beside it.
-    const focused = document.activeElement;
-    const held = next.contains(focused);
-    const stays = new Set(turnsAt(model, now.current));
-    const leave = [...root.current.querySelectorAll(".turn")]
-      .filter((el) => !within(el, AWAY) && !el.contains(focused))
-      .map((el) => Number(el.dataset.x))
-      .filter((n) => !stays.has(n));
+    let come = [];
+    if (next) {
+      const from = Number(next.dataset.from);
+      const to = Number(next.dataset.to);
+      come = Array.from({ length: NEXT_TURNS }, (_, k) =>
+        isAbove(next) ? to - k : from + k,
+      ).filter((n) => n >= from && n <= to);
+    }
+    const isBelow = (n) => n > now.current;
+    const many = far.length - far.filter(isBelow).length > MOST_FAR;
+    const leave = rests || many ? far : far.filter(isBelow);
     flushSync(() =>
       place.keep(
         `#turn-${now.current}`,
         (was) => {
-          const shown = new Set(was.shown);
-          for (let n = first; n <= last; n += 1) shown.add(n);
+          const shown = new Set([...was.shown, ...come]);
           leave.forEach((n) => shown.delete(n));
           return { ...was, shown };
         },
-        held ? { focus: `#turn-${above ? last : first}` } : {},
+        // Whoever stands on the line of the run goes on to the turn beside it.
+        next?.contains(focused) ? { focus: `#turn-${come[0]}` } : {},
       ),
     );
   };

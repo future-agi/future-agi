@@ -221,6 +221,12 @@ function findAround(text, quote) {
 export function find(text, quote) {
   const lettered = letters(quote).s;
   if (lettered.length < 2) return null;
+  // However it is written, its letters stand there one after the other: a
+  // text without them needs no closer look. A long conversation has a
+  // thousand texts to look at for every quote.
+  if (!once(letters, text).s.includes(lettered)) {
+    return REPLACED.test(quote) ? findAround(text, quote) : null;
+  }
   // One word is not found across the gap between two others ("no" in "on
   // occasion").
   const lone = !/\s/.test(quote.trim());
