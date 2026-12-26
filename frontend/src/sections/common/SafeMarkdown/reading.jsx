@@ -277,12 +277,15 @@ const READING_SX = {
     minWidth: "100%",
     typography: "reading_side",
   },
+  // The letters of a cell run the way its first one does, but the cell stands
+  // where its table puts it, under its head.
   "& th, & td": {
     p: "6px 10px",
-    textAlign: "start",
+    textAlign: "left",
     verticalAlign: "top",
     minWidth: 72,
   },
+  "& table[dir='rtl'] th, & table[dir='rtl'] td": { textAlign: "right" },
   "& th": {
     fontWeight: 500,
     color: "text.secondary",
