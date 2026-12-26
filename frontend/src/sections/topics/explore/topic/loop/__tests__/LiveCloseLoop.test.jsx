@@ -1323,8 +1323,13 @@ describe("Track", () => {
     const save = within(panel).getByRole("button", { name: "Save alert" });
     fireEvent.change(field, { target: { value: "140" } });
     expect(panel).toHaveTextContent("From 1 to 99.");
+    expect(panel).toHaveTextContent("Tell me about Refund status");
+    expect(panel).not.toHaveTextContent("140%");
     expect(save).toBeDisabled();
     fireEvent.change(field, { target: { value: "88" } });
+    expect(panel).toHaveTextContent(
+      "Tell me when Refund status is back above 88%",
+    );
     const email = within(panel).getByLabelText("Email recipient");
     fireEvent.change(email, { target: { value: "me@example" } });
     expect(panel).toHaveTextContent("Use a full address");

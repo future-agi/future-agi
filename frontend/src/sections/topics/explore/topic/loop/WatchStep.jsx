@@ -385,7 +385,9 @@ export default function WatchStep({
           visual={
             <Stack spacing={0.5}>
               <Typography variant="s1" fontWeight={500}>
-                Tell me when {condition}
+                {problem
+                  ? `Tell me about ${topic.name}`
+                  : `Tell me when ${condition}`}
               </Typography>
               {rateNow && !problem && (
                 <GoalBullet now={reads} behind={behind} {...lineAt(value)} />
