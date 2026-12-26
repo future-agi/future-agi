@@ -484,7 +484,8 @@ def test_topic_pages_of_one_window_read_the_project_figures_once(
 ):
     """Each topic page's chart is judged against the same project figures:
     the next topic of the window reads only its own rows, and the project's
-    own card still reads them afresh."""
+    own card still reads them afresh. A batch read between two topics' charts
+    is in the project's figures too, as it is in the second topic's own."""
     from django.core.cache import cache
 
     from tracer.models.topics import Topic, TopicConfig
@@ -540,3 +541,14 @@ def test_topic_pages_of_one_window_read_the_project_figures_once(
 
     chart(None)
     assert len(reads) == 2
+
+    for _ in range(20):
+        fact = _fact(
+            project, at + timedelta(hours=1), "unresolved", {pf: {"passed": False}}
+        )
+        _assign(project, fact, track)
+    third = chart(str(track.id))
+    assert third["items"][0]["outcome_rate"] == pytest.approx(36 / 60)
+    assert third["extra"]["project"]["outcome_rate"] == pytest.approx(56 / 100)
+    assert third["extra"]["project"]["eval_rate"] == pytest.approx(72 / 100)
+    assert len(reads) == 3

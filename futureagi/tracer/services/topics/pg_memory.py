@@ -32,11 +32,17 @@ inside itself adds nothing.
 from __future__ import annotations
 
 import contextvars
+import re
 from contextlib import ExitStack, contextmanager
 
 import structlog
 
 logger = structlog.get_logger(__name__)
+
+# ``roomy()``: a grouped read's own memory for its hashes and sorts.
+WORK_MEM_SQL = "SELECT set_config('work_mem', %s, true)"
+CURRENT_WORK_MEM_SQL = "SELECT current_setting('work_mem')"
+_WORK_MEM = re.compile(r"[1-9][0-9]{0,6}(kB|MB|GB)")
 
 SHORT_OF_SHARED_MEMORY = "53100"
 SERIAL_SQL = "SET LOCAL max_parallel_workers_per_gather = 0"
@@ -172,6 +178,52 @@ def _serial_retry(execute, sql, params, many, context):
         _retrying.reset(token)
 
 
+def read_work_mem() -> str:
+    """``settings.TOPICS_READ_WORK_MEM`` ("256MB"), or "" when unset, off
+    ("0") or not a Postgres memory size."""
+    from django.conf import settings
+
+    value = str(getattr(settings, "TOPICS_READ_WORK_MEM", "") or "").strip()
+    return value if _WORK_MEM.fullmatch(value) else ""
+
+
+@contextmanager
+def roomy(alias: str = "default"):
+    """The reads inside run with ``work_mem`` raised to
+    ``settings.TOPICS_READ_WORK_MEM`` for one transaction, so a grouped
+    read over a window's units hashes its join and its groups in memory
+    instead of spilling them to temporary files. The setting is ``SET
+    LOCAL`` (``set_config(..., true)``), which never outlives the
+    transaction, so it is safe behind a transaction-pooling PgBouncer:
+    outside the caller's transaction the reads run in one of their own;
+    inside one, the caller's value is put back after them. Nothing changes
+    when the setting is off or the database is not Postgres. Keep only
+    leaf reads inside: a read at once (``analytics.prefetch``) inside a
+    transaction reads its parts one after another."""
+    from django.db import connections, transaction
+
+    setting = read_work_mem()
+    connection = connections[alias]
+    if not setting or connection.vendor != "postgresql":
+        yield
+        return
+    connection.ensure_connection()
+    if connection.in_atomic_block:
+        (before,) = _own(connection, CURRENT_WORK_MEM_SQL)
+        _own(connection, WORK_MEM_SQL, (setting,))
+        try:
+            yield
+        finally:
+            try:
+                _own(connection, WORK_MEM_SQL, (before,))
+            except Exception:  # noqa: BLE001 - an aborted transaction ends it anyway
+                logger.warning("topics_work_mem_not_restored", alias=alias)
+        return
+    with transaction.atomic(using=alias):
+        _own(connection, WORK_MEM_SQL, (setting,))
+        yield
+
+
 @contextmanager
 def parallel_fallback():
     """Reads inside retry a query once with parallel workers off when the
@@ -186,3 +238,46 @@ def parallel_fallback():
             if _serial_retry not in connection.execute_wrappers:
                 stack.enter_context(connection.execute_wrapper(_serial_retry))
         yield
+
+
+# ``by_lookup()``: the joins that read a whole table to match a part of it.
+SCAN_JOINS = ("enable_hashjoin", "enable_mergejoin")
+SETTING_SQL = "SELECT current_setting(%s)"
+SET_LOCAL_SQL = "SELECT set_config(%s, %s, true)"
+
+
+@contextmanager
+def by_lookup(alias: str = "default"):
+    """The reads inside join by looking rows up (nested loops over indexes)
+    and not by reading the joined table whole (SCAN_JOINS off), for one
+    transaction: for a read whose rows are a known part of the table, which
+    the planner takes for a larger one. The settings are ``SET LOCAL``
+    (``set_config(..., true)``), which never outlive the transaction, so they
+    are safe behind a transaction-pooling PgBouncer: outside the caller's
+    transaction the reads run in one of their own; inside one, the caller's
+    values are put back after them. Nothing changes on another database.
+    Keep only leaf reads inside: a read at once (``analytics.prefetch``)
+    inside a transaction reads its parts one after another."""
+    from django.db import connections, transaction
+
+    connection = connections[alias]
+    if connection.vendor != "postgresql":
+        yield
+        return
+    if not connection.in_atomic_block:
+        with transaction.atomic(using=alias):
+            for name in SCAN_JOINS:
+                _own(connection, SET_LOCAL_SQL, (name, "off"))
+            yield
+        return
+    before = {name: _own(connection, SETTING_SQL, (name,))[0] for name in SCAN_JOINS}
+    for name in SCAN_JOINS:
+        _own(connection, SET_LOCAL_SQL, (name, "off"))
+    try:
+        yield
+    finally:
+        try:
+            for name, value in before.items():
+                _own(connection, SET_LOCAL_SQL, (name, value))
+        except Exception:  # noqa: BLE001 - an aborted transaction ends it anyway
+            logger.warning("topics_scan_joins_not_restored", alias=alias)

@@ -20,6 +20,7 @@ import inspect
 import json
 import math
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -28,7 +29,7 @@ import structlog
 from django.core.cache import cache
 from django.db.models import Count, Q
 
-from tracer.services.topics import pg_memory, scope
+from tracer.services.topics import freshness, pg_memory, scope
 
 logger = structlog.get_logger(__name__)
 
@@ -41,8 +42,9 @@ COUNTS_PREFIX = "counts:"
 PROJECT_WORKERS = 3
 CACHE_SECONDS = 300
 # The sweep's read ahead (``warm``): kept past the next warm, about every 5
-# minutes; the project sets read in the last SEEN_DAYS, at most SEEN_MAX; the
-# next hour read too this close to it.
+# minutes (for WARM_TTL_S, or what ``freshness.life`` leaves of it, and as
+# the page's last build after that); the project sets read in the last
+# SEEN_DAYS, at most SEEN_MAX; the next hour read too this close to it.
 WARM_TTL_S = 900
 SEEN_PREFIX = "topics-org-seen:v1"
 SEEN_DAYS = 7
@@ -280,6 +282,11 @@ def _resolution(outcomes: dict, total: int) -> float | None:
 
 
 def _cache_key(projects, window, compare, filters) -> str:
+    """Where the page's copy is kept, and its last build with it
+    (``_page``). No lens's data stamp is in it, so what the page shows of a
+    new batch or an edit follows once its copy goes; sessions a job moved
+    between topics do at once (``analytics.note_moved``)."""
+    moved_stamp = getattr(getattr(_modules(), "analytics", None), "moved_stamp", None)
     raw = json.dumps(
         [
             str(getattr(projects[0], "organization_id", "") or ""),
@@ -289,6 +296,7 @@ def _cache_key(projects, window, compare, filters) -> str:
             window[1].isoformat()[:16],
             compare,
             sorted(json.dumps(item, sort_keys=True, default=str) for item in filters),
+            moved_stamp(projects) if moved_stamp is not None else None,
         ]
     )
     return "topics-org:" + hashlib.sha1(raw.encode("utf-8")).hexdigest()
@@ -483,6 +491,45 @@ def _seen_projects(organization_id, entry: dict) -> list | None:
     return projects if len(projects) == len(ids) else None
 
 
+def _page(key: str, projects, *, window, compare, filters, keep_for: int) -> tuple:
+    """Where the page's last build is kept (None in a build without the
+    analytics), and the read that builds the page and keeps its copy under
+    ``key`` (``_cache_key``) for ``keep_for``, or less when some of it was
+    read a while ago or could not be read (``freshness.life``); not at all
+    when its last build holds what this one could not read
+    (``analytics.short_of_last``)."""
+    analytics = getattr(_modules(), "analytics", None)
+    last_key = getattr(analytics, "last_key", None)
+    last = last_key("org", "all", {"key": key}) if last_key is not None else None
+    short_of_last = getattr(analytics, "short_of_last", None)
+
+    def build() -> tuple[dict, bool]:
+        built = _compute(projects, window=window, compare=compare, filters=filters)
+        if short_of_last is None or not short_of_last(last):
+            _cache_set(key, built, freshness.life(keep_for))
+        return built, True
+
+    return last, build
+
+
+def _read_ahead(projects, *, window, compare, filters) -> None:
+    """Reads the page as it is now and keeps it, as the page's copy (past
+    the next warm) and as its last build, whatever is kept already."""
+    last, build = _page(
+        _cache_key(projects, window, compare, filters),
+        projects,
+        window=window,
+        compare=compare,
+        filters=filters,
+        keep_for=WARM_TTL_S,
+    )
+    if last is None:
+        with freshness.building():
+            build()
+        return
+    _modules().analytics.build_and_keep(last, build)
+
+
 @pg_memory.parallel_fallback()
 def warm(organization_id, now: datetime) -> int:
     """Reads All projects ahead for every project set it was read for
@@ -501,7 +548,7 @@ def warm(organization_id, now: datetime) -> int:
         compare = str(entry.get("compare") or "prev7")
         for window in hour_windows(now):
             try:
-                result = _compute(projects, window=window, compare=compare, filters=[])
+                _read_ahead(projects, window=window, compare=compare, filters=[])
             except Exception:  # noqa: BLE001 - that page reads on request
                 logger.warning(
                     "topics_org_warm_failed",
@@ -509,7 +556,6 @@ def warm(organization_id, now: datetime) -> int:
                     exc_info=True,
                 )
                 continue
-            _cache_set(_cache_key(projects, window, compare, []), result, WARM_TTL_S)
             kept += 1
     for entry in seen_filtered(organization_id):
         projects = _seen_projects(organization_id, entry)
@@ -521,9 +567,7 @@ def warm(organization_id, now: datetime) -> int:
             if time.monotonic() - started >= FILTERED_BUDGET_S:
                 return kept
             try:
-                result = _compute(
-                    projects, window=window, compare=compare, filters=filters
-                )
+                _read_ahead(projects, window=window, compare=compare, filters=filters)
             except scope.ScopeUnavailable:
                 # The server can't read them: the page answers on request.
                 _forget_filtered(organization_id, entry)
@@ -535,9 +579,6 @@ def warm(organization_id, now: datetime) -> int:
                     exc_info=True,
                 )
                 continue
-            _cache_set(
-                _cache_key(projects, window, compare, filters), result, WARM_TTL_S
-            )
             kept += 1
     return kept
 
@@ -575,8 +616,14 @@ def warm_filter_fields(organization_id, now: datetime) -> int:
             try:
                 if cache.get(key) is not None:
                     continue
-                fields = scope.org_filter_fields(project_ids, (start, end))
-                cache.set(key, fields, scope.ORG_FIELDS_CACHE_S)
+                # Read as the panel reads them (one read at a time, and kept
+                # for a later read that fails).
+                answer = scope.org_filter_fields_read(
+                    organization_id, project_ids, (start, end)
+                )
+                if answer.get("stale"):
+                    # Fields of an earlier window: this one was not read.
+                    continue
             except Exception:  # noqa: BLE001 - the panel reads on request
                 logger.warning(
                     "topics_org_filter_fields_warm_failed",
@@ -700,6 +747,13 @@ def _totals_of(mods, project, unit: str, window, matching, stamp) -> Callable | 
     )
 
 
+def _totals_counted(mods, project, window) -> bool:
+    """Whether the window's totals are sums of hour counts
+    (``analytics.totals_counted``) rather than a pass over its units."""
+    counted = getattr(getattr(mods, "analytics", None), "totals_counted", None)
+    return counted is not None and bool(counted(project, window))
+
+
 def _all_units_of(mods, project, unit: str, window, stamp, store) -> Callable[[], int]:
     """The window's units before any filter (a filtered row's
     ``sessions_all``), kept under the lens's stamp as its window totals are
@@ -725,7 +779,16 @@ _JOIN = object()
 
 
 def _scopes(
-    mods, project, unit: str, filters, window, previous, *, span_too: bool = True
+    mods,
+    project,
+    unit: str,
+    filters,
+    window,
+    previous,
+    *,
+    span_too: bool = True,
+    beside: list[Callable] | None = None,
+    into: dict | None = None,
 ) -> tuple:
     """The units ``filters`` keep in the window and in its compare window
     (``previous``; None for no compare), each None when nothing narrows.
@@ -741,7 +804,13 @@ def _scopes(
     reads start once the two weeks are in. A ScopeUnavailable from the
     window or its compare window answers the request, read once; the 14
     days' is left to the reads that need them, which leave their series
-    out as before."""
+    out as before.
+
+    ``beside``: reads of the row that no filter narrows, started with these
+    into their own copies where readers are left over (the database waits on
+    ClickHouse otherwise; ``analytics.beside``). They are waited for only once
+    the filters keep their units: refused filters answer at once.
+    ``into`` gets the 14 days' ids as ``"span"``, when they were read."""
     project_id = str(project.id)
     if not filters:
         return scope.matching_unit_ids(project_id, unit, filters, window), None
@@ -779,20 +848,35 @@ def _scopes(
         calls["before"] = keep("before", previous)
     if span_too:
         calls["span"] = read_span
-    prefetch = getattr(getattr(mods, "analytics", None), "prefetch", None)
-    if prefetch is not None:
-        prefetch(list(calls.values()))
-    for name, call in calls.items():
-        if name not in out:
-            call()
+    analytics = getattr(mods, "analytics", None)
     found: dict[str, Any] = {}
-    for name in ("now", "before"):
-        if name not in out:
-            continue
-        done, value = out[name]
-        if not done:
-            raise value
-        found[name] = value
+    with getattr(analytics, "beside", nullcontext)() as ahead:
+        reads = list(calls.values())
+        if beside and ahead is not None:
+
+            def now_and_beside() -> None:
+                # The filters' own reads have their readers by now.
+                ahead.start(*beside)
+                calls["now"]()
+
+            reads[0] = now_and_beside
+        prefetch = getattr(analytics, "prefetch", None)
+        if prefetch is not None:
+            prefetch(reads)
+        for name, call in calls.items():
+            if name not in out:
+                call()
+        for name in ("now", "before"):
+            if name not in out:
+                continue
+            done, value = out[name]
+            if not done:
+                raise value
+            found[name] = value
+        if ahead is not None:
+            # The row's own reads want the database's parallel workers these
+            # hold: they start once these are done.
+            ahead.wait()
     if not span_too:
         return found["now"], found.get("before")
     if out["span"][1] is _JOIN:
@@ -815,16 +899,22 @@ def _scopes(
             project_id=project_id,
             error=str(out["span"][1])[:200],
         )
+        freshness.note_unread(out["span"][1])
+    elif into is not None:
+        into["span"] = out["span"][1]
     return found["now"], found.get("before")
 
 
-def _series_ahead(mods, project, unit: str, filters, window, stamp) -> Callable | None:
+def _series_ahead(
+    mods, project, unit: str, filters, window, stamp, spans: dict | None = None
+) -> Callable | None:
     """Under filters, a call reading What users want's daily series over the
     SPARKLINE_DAYS, as the hero card reads it and kept as it keeps it
     (``analytics.daily`` under the lens's stamp): read beside the rows, the
     card finds it rather than reading it after them, and the movers'
-    sparklines are drawn from it (``_sparklines``). None without filters
-    (the card reads it ahead itself) or a stamp."""
+    sparklines are drawn from it (``_sparklines``). ``spans`` holds the ids
+    the filters keep over them where the row has them at hand (``_scopes``).
+    None without filters (the card reads it ahead itself) or a stamp."""
     analytics = getattr(mods, "analytics", None)
     if (
         not filters
@@ -847,7 +937,9 @@ def _series_ahead(mods, project, unit: str, filters, window, stamp) -> Callable 
             ]
             if not ids:
                 return
-            unit_ids = scope.matching_unit_ids(str(project.id), unit, filters, span)
+            unit_ids = (spans or {}).get("span")
+            if unit_ids is None:
+                unit_ids = scope.matching_unit_ids(str(project.id), unit, filters, span)
             analytics.daily(
                 project,
                 WANT,
@@ -872,13 +964,23 @@ def _no_card() -> None:
     return None
 
 
-def _guarded(project, fn: Callable) -> Callable:
+def _missed_as(kind: str, project, filters) -> str:
+    """What a part of the project's row is remembered as when it could not be
+    read (``freshness.mark_missed``): each filter's by itself, as one the
+    database has no time for says nothing of the page without it."""
+    name = f"{kind}:{project.id}"
+    return f"{name}:{_filters_digest([], '', filters)}" if filters else name
+
+
+def _guarded(project, fn: Callable, filters=None) -> Callable:
     """``fn``, answering _UNREAD (logged) when it fails: one project's topics
-    never blank the page. Scope errors still answer the request. A query
-    the database had no shared memory for was already read again with
-    parallel workers off where it failed (``pg_memory.parallel_fallback``,
-    which ``overview`` reads under), so a project that still fails is left
-    without numbers at once."""
+    never blank the page, which is then kept only briefly, so they are read
+    again soon (``freshness.mark_missed``, until the row's topics are read
+    whole, ``_live_row``). Scope errors still answer the request. A query the
+    database had no shared memory for was already read again with parallel
+    workers off where it failed (``pg_memory.parallel_fallback``, which
+    ``overview`` reads under), so a project that still fails is left without
+    numbers at once."""
 
     def run():
         try:
@@ -887,6 +989,7 @@ def _guarded(project, fn: Callable) -> Callable:
             raise
         except Exception:  # noqa: BLE001 - never blanks the page
             logger.exception("topics_org_project_unread", project_id=str(project.id))
+            freshness.mark_missed(_missed_as("project", project, filters))
             return _UNREAD
 
     return run
@@ -912,11 +1015,11 @@ def _topic_reads(
     card read for filters whose units Topics never read is dropped once the
     counts say so. ``want_context`` is What users want's (``_lens_context``)
     when read already; ``totals_of`` (``_totals_of``) gives both lists the
-    window's units. Under filters both lists, and the card's own list, are
-    read without the users and the daily series (``_context["lean"]``):
-    neither the row nor the card shows them, and they are a pass each over
-    the filtered units (the 14 days' series the card and the sparklines
-    draw is read by itself, ``_series_ahead``)."""
+    window's units. Both lists, and the card's own list, are read without
+    the users and the daily series (``_context["lean"]``): neither the row
+    nor the card shows them, and the users are a pass over every unit of
+    the window (the 14 days' series the card and the sparklines draw is
+    read by itself, under filters by ``_series_ahead``)."""
     if mods is None:
         return {}, lambda: None
     # The filters narrow the compared window too: hand over its units, read
@@ -940,8 +1043,7 @@ def _topic_reads(
                 )
                 if totals_of is not None:
                     context["matched_of"] = lambda: totals_of()["matched"]
-                if filters:
-                    context["lean"] = True
+                context["lean"] = True
                 kwargs["_context"] = context
             return list(
                 rows_of(
@@ -958,13 +1060,17 @@ def _topic_reads(
 
         return read
 
-    lean_card = (
-        {"_lean": True} if filters and _accepts(mods.changes.cards, "_lean") else {}
-    )
+    # The card is kept with the row it stands in, so it is of the row's own
+    # grouped reads (its stamp), and never the project's last cards from
+    # before them.
+    cards_of = mods.changes.cards
+    same: dict[str, Any] = {}
+    if want_context is not None and _accepts(cards_of, "_stamp"):
+        same["_stamp"] = want_context.get("stamp")
 
     def card():
-        return _hero(
-            mods.changes.cards(
+        with freshness.fresh():
+            found = cards_of(
                 project,
                 WANT,
                 window=window,
@@ -972,15 +1078,17 @@ def _topic_reads(
                 measure_id=MEASURE_ID,
                 unit_ids=matching,
                 filters=filters,
-                **lean_card,
+                **same,
             )
-        )
+        return _hero(found)
 
-    calls: dict[str, Callable] = {"want": _guarded(project, rows(WANT))}
+    calls: dict[str, Callable] = {"want": _guarded(project, rows(WANT), filters)}
     calls["short"] = (
-        _guarded(project, rows(SHORT)) if _lens_enabled(config, SHORT) else list
+        _guarded(project, rows(SHORT), filters)
+        if _lens_enabled(config, SHORT)
+        else list
     )
-    card_call = _guarded(project, card)
+    card_call = _guarded(project, card, filters)
     if not filters or matching is None or len(matching) > 0:
         calls["card"] = card_call
     return calls, card_call
@@ -999,8 +1107,35 @@ def _live_row(
     row = _blank_row(project, config)
     unit = _unit(config)
     compare, previous = _project_compare(mods, project, window, compare)
+    want_context = (
+        _lens_context(mods, project, config, WANT) if mods is not None else None
+    )
+    stamp = (want_context or {}).get("stamp")
+    all_units = _all_units_of(mods, project, unit, window, stamp, store)
+    # What a filtered row reads of every unit, whatever the filters keep: the
+    # window's units, and which units carry each release the card may name.
+    unnarrowed: list[Callable] = []
+    if (
+        filters
+        and stamp is not None
+        # Refused at once then: nothing of the row is read.
+        and not scope.is_refused(str(project.id), unit, filters, window)
+    ):
+        unnarrowed.append(all_units)
+        warm_releases = getattr(mods.changes, "warm_releases", None)
+        if warm_releases is not None and not counts_only:
+            unnarrowed.append(lambda: warm_releases(project, WANT, window))
+    spans: dict[str, Any] = {}
     matching, previous_ids = _scopes(
-        mods, project, unit, filters, window, previous, span_too=not counts_only
+        mods,
+        project,
+        unit,
+        filters,
+        window,
+        previous,
+        span_too=not counts_only,
+        beside=unnarrowed,
+        into=spans,
     )
     facts = store.facts(project, unit=unit, window=window, unit_ids=matching)
     previous_facts = (
@@ -1008,21 +1143,15 @@ def _live_row(
         if previous is not None
         else None
     )
-    want_context = (
-        _lens_context(mods, project, config, WANT) if mods is not None else None
-    )
-    stamp = (want_context or {}).get("stamp")
     totals_of = _totals_of(mods, project, unit, window, matching, stamp)
-    all_units = _all_units_of(mods, project, unit, window, stamp, store)
     # Under filters, the compare window's units, outcomes and rate: one read
     # of its totals (kept as the window's are), not three passes over the
-    # filtered units. Without filters the three counts read the window
-    # index alone, faster than the totals' one pass over every field.
-    before_of = (
-        _totals_of(mods, project, unit, previous, previous_ids, stamp)
-        if previous is not None and filters
-        else None
-    )
+    # filtered units. Without filters, its totals too when the hour counts
+    # hold them; else the three counts read the window index alone, faster
+    # than the totals' one pass over every field.
+    before_of = None
+    if previous is not None and (filters or _totals_counted(mods, project, previous)):
+        before_of = _totals_of(mods, project, unit, previous, previous_ids, stamp)
 
     def read_now() -> dict:
         # The units and their resolution rate: from the window totals the
@@ -1086,7 +1215,7 @@ def _live_row(
             want_context=want_context,
             totals_of=totals_of,
         )
-        series = _series_ahead(mods, project, unit, filters, window, stamp)
+        series = _series_ahead(mods, project, unit, filters, window, stamp, spans)
     # The longest first: a reader short of threads starts on the card.
     calls = {**topic_calls, "now": read_now, "before": read_before}
     if series is not None and "card" in topic_calls:
@@ -1094,7 +1223,15 @@ def _live_row(
         calls = {"series": series, **calls}
     if "card" in calls:
         calls = {"card": calls.pop("card"), **calls}
+    if filters and "want" in calls and "short" in calls:
+        # The falls-short list after the other, which the card waits for: at
+        # once, their grouped reads and the series asked for more parallel
+        # workers than the database has (8 by default), and the one left
+        # without, the series, took 7 s where it takes 3.
+        first, then = calls.pop("want"), calls.pop("short")
+        calls["lists"] = lambda: {"want": first(), "short": then()}
     read = _at_once(mods, calls)
+    read.update(read.pop("lists", {}))
     sessions = read["now"]["sessions"]
     sessions_all = read["now"]["sessions_all"]
     outcomes = read["now"]["outcomes"]
@@ -1174,6 +1311,8 @@ def _live_row(
         card = card_call()
     if card is _UNREAD:
         return row, extra
+    # All of them were read, not one beside another that always fails.
+    freshness.not_missed(_missed_as("project", project, filters))
     row["new_topics"] = sum(
         1 for topic in [*want, *short] if "new" in (topic.get("chips") or [])
     )
@@ -1468,9 +1607,19 @@ def _sparklines(movers: list[dict], *, window, filters, mods) -> None:
                     measure_id=MEASURE_ID,
                     unit_ids=unit_ids,
                 )
+        except scope.ScopeUnavailable as exc:
+            logger.warning(
+                "topics_org_sparkline_unread",
+                project_id=str(project.id),
+                error=str(exc)[:200],
+            )
+            freshness.note_unread(exc)
+            continue
         except Exception:  # noqa: BLE001 - a mover without its line still shows
             logger.exception("topics_org_sparkline_unread", project_id=str(project.id))
+            freshness.mark_missed(_missed_as("sparkline", project, filters))
             continue
+        freshness.not_missed(_missed_as("sparkline", project, filters))
         for mover in group:
             days = (series or {}).get(mover["topic_id"]) or []
             mover["sparkline"] = [day.get("measure") for day in days][-SPARKLINE_DAYS:]
@@ -1623,11 +1772,33 @@ def overview(
         hit = _cache_get(counts_key)
         if hit is not None:
             return hit
-        result = _compute(
-            projects, window=window, compare=compare, filters=filters, counts_only=True
-        )
-        _cache_set(counts_key, result)
+        with freshness.building():
+            result = _compute(
+                projects,
+                window=window,
+                compare=compare,
+                filters=filters,
+                counts_only=True,
+            )
+            _cache_set(counts_key, result, freshness.life(CACHE_SECONDS))
         return result
-    result = _compute(projects, window=window, compare=compare, filters=filters)
-    _cache_set(key, result)
-    return result
+
+    last, build = _page(
+        key,
+        projects,
+        window=window,
+        compare=compare,
+        filters=filters,
+        keep_for=CACHE_SECONDS,
+    )
+    if last is None:
+        with freshness.building():
+            built: dict = build()[0]
+        return built
+    # Once its copy has lived CACHE_SECONDS, the page's last build is served
+    # while one read in the background builds the next.
+    analytics = _modules().analytics
+    page: dict = analytics.serve_last(
+        last, lambda: _cache_get(key), build, analytics.refreshing
+    )
+    return page

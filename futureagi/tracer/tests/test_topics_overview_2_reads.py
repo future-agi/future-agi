@@ -31,6 +31,7 @@ from tracer.services.topics import (
     store,
     topic_detail,
 )
+from tracer.services.topics.explore import moved
 from tracer.tests._topics import live, topic
 
 pytestmark = pytest.mark.django_db
@@ -632,11 +633,73 @@ def test_the_first_read_is_the_same_after_a_prefetch(world):
     assert overview(world) == first
 
 
+def test_no_topic_asked_for_is_kept_apart_from_every_topic(world):
+    """The change cards, too, ask for the topics that qualify, which may be
+    none: that copy holds nothing, and is not the whole lens's."""
+    refunds = str(world["refunds"].id)
+
+    def read(**kwargs):
+        return analytics.topic_aggregates(
+            world["project"],
+            "want",
+            window=WINDOW,
+            unit_ids=None,
+            measure_id="resolution_rate",
+            _stamp="stamp",
+            **kwargs,
+        )
+
+    assert read(topic_ids=[]) == {}
+    every = read()
+    assert (every[refunds]["n"], every[refunds]["users"]) == (6, 3)
+    assert read(topic_ids=[]) == {}
+
+
+def test_only_topics_that_are_not_open_have_no_rows_and_no_reads(world, monkeypatch):
+    hidden = Topic.objects.get(project=world["project"], name="Hidden")
+    monkeypatch.setattr(analytics, "shared_read", None)
+    rows = analytics.topic_rows(
+        world["project"],
+        "want",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        topic_ids=[str(hidden.id)],
+        _context={"stamp": "stamp"},
+    )
+    assert rows == []
+
+
+def test_the_other_topics_users_are_the_whole_lenss_copy(world, monkeypatch):
+    """Its page's number strip counts them from the read its row made, which
+    takes the hidden and unsorted units too, so reads every topic."""
+    project = world["project"]
+    other = topic(project, "Other", first_seen_at=at(days=30))
+    fact(project, other, at(hours=6), user="u9")
+    counted = []
+    real = analytics._users_by_topic
+
+    def users(*args):
+        counted.append(1)
+        return real(*args)
+
+    monkeypatch.setattr(analytics, "_users_by_topic", users)
+    every = analytics.shared_users(
+        project, "want", window=WINDOW, unit_ids=None, stamp="stamp"
+    )
+    strip = analytics.topic_users(
+        project, "want", str(other.id), window=WINDOW, stamp="stamp"
+    )
+    assert strip == every and counted == [1]
+
+
 def test_which_rates_are_read_off_the_shared_counts():
     assert analytics.derived_parts("resolution_rate") == ("o_resolved",)
     assert analytics.derived_parts("ended_badly") == ("o_escalated", "o_unresolved")
     assert analytics.derived_parts("signal_reasked") == ("s_reasked",)
-    for measure in ("cost_per_session", "latency_p95", "error_share", None):
+    assert analytics.derived_parts("error_share") == ("hit_error",)
+    for measure in ("cost_per_session", "latency_p95", "confused_share", None):
         assert analytics.derived_parts(measure) is None
 
 
@@ -895,3 +958,147 @@ def test_a_topic_page_is_read_from_its_copy(world):
 
     assert fact_reads(warm) <= 1
     assert second == first
+
+
+# ── The thumbs-down rate where few sessions vote ────────────────────────────
+VOTES = {at(days=3): False, at(days=4): True, at(days=6): True, at(days=10): True}
+
+
+@pytest.fixture
+def looked(world, monkeypatch):
+    """Notes each time the thumbs-down attribute is looked for past the
+    newest sessions, which hold no vote here: a pass over up to
+    VOTES_MAX_UNITS facts."""
+    monkeypatch.setattr(measures, "SAMPLE_SIZE", 1)
+    noted: list = []
+    look = measures._voted_key
+
+    def noting(newest):
+        noted.append(1)
+        return look(newest)
+
+    monkeypatch.setattr(measures, "_voted_key", noting)
+    return noted
+
+
+def vote(world):
+    for row in store.facts(world["project"]).filter(started_at__in=list(VOTES)):
+        row.attrs = {"annotation.thumbs": VOTES[row.started_at]}
+        row.save(update_fields=["attrs"])
+
+
+def moved_view(world):
+    return moved.compute(
+        world["project"],
+        lens="want",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="thumbs_down_rate",
+        unit_ids=None,
+        topic_id=None,
+        params={},
+        source="live",
+    )
+
+
+def test_a_page_looks_for_a_rare_vote_once(world, looked):
+    """However many topics, subtopics and windows it reads the rate over,
+    with the numbers each would read on its own."""
+    vote(world)
+    result = overview(world, measure="thumbs_down_rate", daily_measure=True)
+    rows = {name: row["measure"] for name, row in by_name(result).items()}
+    assert (rows["Refunds"]["value"], rows["Refunds"]["previous"]) == (0.5, 1.0)
+    assert rows["Billing"]["value"] == 1.0
+    assert rows["New thing"]["value"] is None
+    assert result["totals"]["measure"]["value"] == pytest.approx(2 / 3)
+    assert looked == [1]
+
+    # Every other page of the window reads the one found.
+    page = detail(world, measure_id="thumbs_down_rate")
+    assert cell(page, "measure")["value"] == 0.5
+    assert cell(page, "measure")["previous"] == 1.0
+    assert [sub["measure"]["value"] for sub in page["subtopics"]] == [0.0]
+    # Refunds 6 at 50%, Billing 5 at 100%; the week before, Refunds at 100%.
+    steps = moved_view(world)["extra"]
+    assert (steps["start"]["value"], steps["end"]["value"]) == (1.0, 0.727)
+    assert looked == [1]
+
+
+@pytest.mark.parametrize("page", ["list", "cards", "topic", "moved"])
+def test_each_page_looks_for_a_rare_vote_once(world, looked, page, monkeypatch):
+    """Its why links too, which draw the rate over days of their own."""
+    linked: list = []
+
+    def why_refs(project, lens, rows, window, measure_id):
+        ids = [str(world["refunds"].id)]
+        days = (at(days=21), NOW)
+        linked.append(
+            analytics.daily(
+                project,
+                lens,
+                ids,
+                window=days,
+                measure_id="thumbs_down_rate",
+                unit_ids=None,
+            )
+        )
+        return {}
+
+    monkeypatch.setattr(analytics, "why_refs", why_refs)
+    vote(world)
+    if page == "list":
+        overview(world, measure="thumbs_down_rate", with_why=True)
+    elif page == "cards":
+        changes.cards(
+            world["project"],
+            "want",
+            window=WINDOW,
+            compare="prev7",
+            measure_id="thumbs_down_rate",
+            unit_ids=None,
+            filters=[],
+        )
+    elif page == "topic":
+        detail(world, measure_id="thumbs_down_rate")
+    else:
+        moved_view(world)
+    assert linked or page == "cards"
+    assert looked == [1]
+
+
+@pytest.mark.parametrize("page", ["list", "topic"])
+def test_a_week_with_no_vote_still_draws_the_votes_before_it(world, looked, page):
+    """The 14 days drawn reach back past the week: votes only there are
+    looked for on their own, the one time more a page ever looks."""
+    [row] = store.facts(world["project"]).filter(started_at=at(days=10))
+    row.attrs = {"annotation.thumbs": True}
+    row.save(update_fields=["attrs"])
+    if page == "list":
+        result = overview(world, measure="thumbs_down_rate", daily_measure=True)
+        refunds = by_name(result)["Refunds"]
+        value, days = refunds["measure"]["value"], refunds["measure_daily"]
+        drawn = {point["date"]: point["value"] for point in days}
+    else:
+        result = detail(world, measure_id="thumbs_down_rate")
+        value = cell(result, "measure")["value"]
+        drawn = {point["date"]: point["measure"] for point in result["series"]}
+    assert value is None
+    assert {day: n for day, n in drawn.items() if n is not None} == {"2026-12-06": 1.0}
+    assert looked == [1, 1]
+
+
+def test_no_vote_at_all_is_found_once_too(world, looked):
+    assert moved_view(world)["state"] == "weak"
+    assert overview(world, measure="thumbs_down_rate")["totals"]["measure"] == {
+        "value": None,
+        "previous": None,
+        "delta": None,
+    }
+    assert looked == [1]
+    # A session read since may hold the first vote.
+    row = fact(world["project"], world["new"], at(minutes=20))
+    row.attrs, row.read_at = {"annotation.thumbs": True}, at(minutes=-1)
+    row.save(update_fields=["attrs", "read_at"])
+    rows = by_name(overview(world, measure="thumbs_down_rate"))
+    assert rows["New thing"]["measure"]["value"] == 1.0
+    assert looked == [1]

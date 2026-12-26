@@ -5,7 +5,9 @@
 {{- $omegaEnvFromPins := include "futureagi.omega.envFromPins" . | fromYaml | default dict -}}
 {{- $omegaIssuerEnv := include "futureagi.omega.issuer.env" . | fromYaml | default dict -}}
 {{- $omegaHostEventsEnv := include "futureagi.omega.hostEvents.env" . | fromYaml | default dict -}}
-{{- $componentEnv := mergeOverwrite (dict) $omegaEnvFromPins (dict "SERVICE_TYPE" "backend" "STARTUP_SCHEMA_GUARD_ENABLED" "true") $omegaIssuerEnv $omegaHostEventsEnv -}}
+{{- /* GRANIAN_WORKERS: granian takes its processes from --workers below; the
+application divides what a pod may hold (Topics' reader connections) by it. */ -}}
+{{- $componentEnv := mergeOverwrite (dict) $omegaEnvFromPins (dict "SERVICE_TYPE" "backend" "STARTUP_SCHEMA_GUARD_ENABLED" "true" "GRANIAN_WORKERS" (toString $b.granian.workers)) $omegaIssuerEnv $omegaHostEventsEnv -}}
 {{- $env := include "futureagi.env.python" (dict "root" . "component" $componentEnv "overrides" $b.extraEnv) -}}
 {{- $containerSecurity := include "futureagi.containerSecurityContext" (dict "root" $ "overrides" $b.containerSecurityContext) -}}
 apiVersion: apps/v1

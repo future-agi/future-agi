@@ -3,6 +3,7 @@ import axios from "src/utils/axios";
 import { cohortCacheParams } from "../live/liveCohort";
 import { apiPath } from "src/api/contracts/api-surface";
 import { useTopicsRefetchInterval } from "../useTopicsRefetchInterval";
+import { readNewer, refreshPoll } from "./refreshing";
 import { topicsKeys } from "./topicsKeys";
 
 // M06 · A live topic's page: E10 (the page), E10b (one "Which groups" card
@@ -119,7 +120,9 @@ const DETAIL_SORTING_POLLS = 60;
  * or split into parts still sorting) the page reads again as the Topics
  * list does, so a split's "keeps its place" note, or the sorting card,
  * gives way to what the list shows once it finishes, without a reload.
- * Otherwise `fallback`, the project's auto refresh.
+ * While the server builds a newer page than the one it answered with
+ * (`refreshing`), it reads again until that one is in. Otherwise `fallback`,
+ * the project's auto refresh.
  */
 export function detailPoll(state, fallback) {
   const topic = state?.data?.topic;
@@ -127,7 +130,8 @@ export function detailPoll(state, fallback) {
     Boolean(topic?.sorting) || (topic?.chips ?? []).includes("sorting");
   const polls = state?.dataUpdateCount ?? 0;
   const due = sorting && !state?.error && polls < DETAIL_SORTING_POLLS;
-  return due ? DETAIL_SORTING_POLL_MS : fallback;
+  if (due) return DETAIL_SORTING_POLL_MS;
+  return refreshPoll(state) || fallback;
 }
 
 /**
@@ -157,7 +161,12 @@ export function useTopicDetail(projectId, topicId, opts = {}) {
     queryKey: key,
     ...forget,
     queryFn: ({ signal }) =>
-      fetchTopicDetail(projectId, topicId, params, signal),
+      readNewer(
+        () => fetchTopicDetail(projectId, topicId, params, signal),
+        client,
+        key,
+        signal,
+      ),
     enabled: on,
     retryOnMount: !gone,
     refetchInterval: (query) => detailPoll(query.state, refetchInterval),

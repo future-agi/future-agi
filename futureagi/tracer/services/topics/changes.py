@@ -31,7 +31,7 @@ from django.core.cache import cache
 from django.db.models import Count, F, Q, Sum
 from django.db.models.fields.json import KeyTextTransform
 
-from tracer.services.topics import analytics, measures, pg_memory, stats
+from tracer.services.topics import analytics, freshness, measures, pg_memory, stats
 
 logger = structlog.get_logger(__name__)
 
@@ -283,10 +283,11 @@ def _series_ids(project, unit, filters, span):
         return set()
     try:
         found = scope.matching_unit_ids(str(project.id), unit, filters, span)
-    except (ValueError, TimeoutError):
+    except (ValueError, TimeoutError) as exc:
         logger.warning(
             "topics_changes_series_scope_unreadable", project_id=str(project.id)
         )
+        freshness.note_unread(exc)
         return set()
     # A set as it came (scope.AllUnits stays one).
     return None if found is None else found if isinstance(found, set) else set(found)
@@ -571,6 +572,7 @@ def _effective_compare(compare: str, window) -> str:
 
 
 @pg_memory.parallel_fallback()
+@measures.one_votes_measure
 def cards(
     project,
     lens: str,
@@ -580,7 +582,7 @@ def cards(
     measure_id: str,
     unit_ids,
     filters: list[dict],
-    _lean: bool = False,
+    _stamp: str | None = None,
 ) -> dict:
     """E09: {"hero_id", "cards": [...]} (CONTRACT §2.7.2).
 
@@ -588,18 +590,23 @@ def cards(
     list's copy is (the newest read, the taxonomy version and
     ``analytics.topics_stamp``); the page reads both beside each other on
     one window. A drop's why link is looked up on every read, outside the
-    copy. ``_lean`` reads the cards' Topics list without the users and the
-    daily series (``analytics.topic_rows``'s ``_context["lean"]``), which no
-    card reads: for a caller that does not share the list's own copy (All
-    projects under a filter). The cards are the same."""
+    copy. The cards' Topics list is read without the users and the daily
+    series (``analytics.topic_rows``'s ``_context["lean"]``), which no card
+    reads: the users alone are a pass over every unit of the window.
+
+    ``_stamp`` is the lens's ``analytics.data_stamp`` when the caller has
+    read it for the rows it shows these cards beside (All projects): the
+    cards are then of the same grouped reads, though reads land meanwhile."""
     # The cards test their changes with scipy: imported beside these reads.
     stats.warm()
     measure_id = measures.parse_id(measure_id)
-    stamp = analytics.data_stamp(
-        analytics._latest_read(project),
-        analytics._taxonomy_version(project, lens),
-        analytics.topics_stamp(project, lens),
-    )
+    if _stamp is None:
+        version = analytics._taxonomy_version(project, lens)
+        topics = analytics.topics_stamp(project, lens)
+        stamp = analytics.data_stamp(analytics._latest_read(project), version, topics)
+    else:
+        stamp = _stamp
+        _, version, topics = json.loads(stamp)
     key = _cards_key(
         project,
         lens,
@@ -610,37 +617,70 @@ def cards(
         filters=filters,
         stamp=stamp,
     )
-    try:
-        cached = cache.get(key)
-    except Exception:  # noqa: BLE001 - a cache outage only costs a read
-        cached = None
-    if isinstance(cached, dict) and "result" in cached:
-        result: dict = cached["result"]
-        rows = cached.get("why_rows") or []
-        refs = (
-            analytics.why_refs(project, lens, rows, window, measure_id) if rows else {}
+
+    def current() -> dict | None:
+        try:
+            found = cache.get(key)
+        except Exception:  # noqa: BLE001 - a cache outage only costs a read
+            return None
+        if not isinstance(found, dict) or "result" not in found:
+            return None
+        # All projects keeps a card with its own page.
+        freshness.note_kept(found, CARDS_CACHE_S)
+        return found
+
+    built: list[dict] = []
+
+    def build() -> tuple[dict, bool]:
+        why_rows: list[dict] = []
+        result = _cards_body(
+            project,
+            lens,
+            window=window,
+            compare=compare,
+            measure_id=measure_id,
+            unit_ids=unit_ids,
+            filters=filters,
+            why_rows=why_rows,
+            stamp=stamp,
         )
-        for card in result["cards"]:
-            if card["kind"] == "regression":
-                card["why"] = refs.get(card["topic_id"])
-        return result
-    why_rows: list[dict] = []
-    result = _cards_body(
-        project,
-        lens,
-        window=window,
-        compare=compare,
-        measure_id=measure_id,
-        unit_ids=unit_ids,
-        filters=filters,
-        why_rows=why_rows,
-        stamp=stamp,
-        lean=_lean,
+        made = freshness.entry(result=result, why_rows=why_rows)
+        built.append(made)
+        if analytics.short_of_last(last):
+            return made, True
+        try:
+            cache.set(key, made, freshness.life(CARDS_CACHE_S))
+        except Exception:  # noqa: BLE001 - a cache outage only costs a read
+            logger.warning("topics_changes_cache_unwritable", exc_info=True)
+        return made, True
+
+    # A new batch of reads serves the cards built before it while the next
+    # are read (``analytics.serve_last``); a topic or taxonomy change reads
+    # again at once.
+    last = analytics.last_key(
+        "cards",
+        project.id,
+        {
+            "lens": lens,
+            "window": [analytics._iso(window[0]), analytics._iso(window[1])],
+            "compare": compare,
+            "measure": measure_id,
+            "ids": analytics.ids_digest(unit_ids),
+            "filters": filters or [],
+            "version": version,
+            "topics": topics,
+        },
     )
-    try:
-        cache.set(key, {"result": result, "why_rows": why_rows}, CARDS_CACHE_S)
-    except Exception:  # noqa: BLE001 - a cache outage only costs a read
-        logger.warning("topics_changes_cache_unwritable", exc_info=True)
+    cached = analytics.serve_last(last, current, build, analytics.refreshing_result)
+    result: dict = cached["result"]
+    if built and cached is built[0]:
+        # Built by this read: its drops' why links are looked up already.
+        return result
+    rows = cached.get("why_rows") or []
+    refs = analytics.why_refs(project, lens, rows, window, measure_id) if rows else {}
+    for card in result["cards"]:
+        if card["kind"] == "regression":
+            card["why"] = refs.get(card["topic_id"])
     return result
 
 
@@ -710,6 +750,7 @@ def _read_ahead(
                 "config": config,
                 "stamp": stamp,
                 "matched_of": lambda: totals()["matched"],
+                "lean": True,
             },
         ),
         lambda: analytics.daily(
@@ -733,6 +774,15 @@ def _read_ahead(
     analytics.prefetch(calls)
 
 
+def warm_releases(project, lens: str, window) -> None:
+    """Works out which units carry each release a drop of the lens may name
+    over the days its chart draws (or the whole window when it is longer),
+    kept for the cards' own read. No filter narrows it."""
+    end = window[1]
+    start = min(window[0], end - timedelta(days=analytics.DAILY_DAYS))
+    _warm_releases(project, lens, (start, end))
+
+
 def _warm_releases(project, lens: str, window) -> None:
     try:
         from tracer.services.topics.release_attribution import warm_bases
@@ -752,12 +802,10 @@ def _cards_body(
     filters: list[dict],
     why_rows: list[dict],
     stamp: str | None = None,
-    lean: bool = False,
 ) -> dict:
     """The cards (``cards``); ``why_rows`` gets the drops' rows the why
     lookup reads, so a copy can look their links up again. ``stamp`` shares
-    the grouped reads with the Topics list (``analytics.shared_read``);
-    ``lean`` reads that list without the users and the daily series."""
+    the grouped reads with the Topics list (``analytics.shared_read``)."""
     from tracer.models.topics import Topic, TopicConfig
 
     measure_id = measures.parse_id(measure_id)
@@ -804,9 +852,8 @@ def _cards_body(
         # Where AI falls short: silent failures against every unit of the
         # window, as the Topics list reads them.
         "base_rates": analytics.window_signal_rates(totals, lens),
+        "lean": True,
     }
-    if lean:
-        context["lean"] = True
     rows = analytics.topic_rows(
         project,
         lens,
@@ -862,14 +909,24 @@ def _cards_body(
     unfiltered_before: dict[str, dict] = {}
 
     def prev_all() -> dict:
-        """The compare window over every unit (no filters), read once."""
+        """The compare window over every unit (no filters), read once, for
+        the topics set against it: those the filters leave few units of
+        before, or, under a filter holding a version, every one. A topic new
+        this week, the usual one, had no unit then: reading it alone reads
+        its rows, not every unit of the week before."""
         if "groups" not in unfiltered_before:
+            wanted = [
+                tid
+                for tid in by_id
+                if n_of(tid) >= MIN_N and (pinned_versions or n_of(tid, prev) < MIN_N)
+            ]
             unfiltered_before["groups"] = analytics.topic_aggregates(
                 project,
                 lens,
                 window=(compared["start"], compared["end"]),
                 unit_ids=None,
                 measure_id=agg_measure,
+                topic_ids=None if len(wanted) == len(by_id) else wanted,
                 with_users=False,
                 _stamp=stamp,
             )

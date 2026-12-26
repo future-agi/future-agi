@@ -32,6 +32,7 @@ const state = vi.hoisted(() => ({
   promptVersionIds: [],
   releases: [],
   releaseCalls: [],
+  recent: { events: null, range: null },
   // A flag answer to use instead of the real one, e.g. still pending.
   flag: null,
   // Topics' reads: the project's settings, and a lens's measures and topics.
@@ -94,12 +95,12 @@ vi.mock("../releaseMarkers", async (importOriginal) => ({
   },
 }));
 // The project's two weeks of changes for "All changes (N)", which the
-// chart reads once an answer shows: none here, so no request leaves the
-// test and the chart lists the run's own changes (ChangeMarkers' tests
-// cover the two weeks).
+// chart reads once an answer shows: none unless a test gives some, so no
+// request leaves the test and the chart lists the run's own changes
+// (ChangeMarkers' tests cover the two weeks).
 vi.mock("../whatChanged", async (importOriginal) => ({
   ...(await importOriginal()),
-  useRecentChanges: () => ({ events: null, range: null }),
+  useRecentChanges: () => state.recent,
 }));
 vi.mock(
   "src/sections/topics/explore/api/configApi",
@@ -276,6 +277,7 @@ beforeEach(() => {
   state.promptVersionIds = [];
   state.releases = [];
   state.releaseCalls = [];
+  state.recent = { events: null, range: null };
   state.flag = null;
   state.topicsConfig = { data: undefined, isLoading: false };
   state.liveReads = [];
@@ -1145,6 +1147,46 @@ describe("The fork chart", () => {
     expect(markers).toHaveLength(1);
     expect(markers[0]).toHaveAttribute("data-fill", "filled");
     expect(within(row).getByText("Prompt v2.4")).toBeInTheDocument();
+  });
+
+  it("says under All changes (N) what the count leaves out", () => {
+    const events = [
+      {
+        id: "kb:9:20261120T0000",
+        kind: "kb",
+        at: "2026-11-20T00:00:00+00:00",
+        label: "Shipping FAQ",
+      },
+    ];
+    state.recent = { events, partial: ["Speech"], range: null };
+    const { unmount } = renderPage();
+    expect(
+      screen.getByRole("button", { name: /^All changes \(\d+\)$/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("why-hero-partial")).toHaveTextContent(
+      /^Speech changes not checked: too much data$/,
+    );
+    unmount();
+    // Nothing to say when the two weeks were read whole.
+    state.recent = { events, partial: [], range: null };
+    const whole = renderPage();
+    expect(screen.queryByTestId("why-hero-partial")).toBeNull();
+    whole.unmount();
+    // The two weeks could not all be read: no count, and why.
+    state.recent = {
+      events: null,
+      partial: [],
+      short: true,
+      unread: ["Prompt"],
+      range: null,
+    };
+    renderPage();
+    expect(
+      screen.getByRole("button", { name: "All changes" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("why-hero-partial")).toHaveTextContent(
+      /^Prompt changes of the last 14 days could not be read$/,
+    );
   });
 
   it("lines the markers up with the plot once the chart reports it", () => {

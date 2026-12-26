@@ -44,6 +44,7 @@ import {
   useCanStartRuns,
 } from "src/sections/projects/runPermission";
 import AllChangesPopover from "./AllChangesPopover";
+import PartialNote from "./PartialNote";
 import ReleaseMarkerDrawer from "./ReleaseMarkerDrawer";
 import WhyDelta from "./WhyDelta";
 import WhySaveDialog from "./WhySaveDialog";
@@ -1322,7 +1323,16 @@ export default function WhyListPage() {
     />
   );
 
-  const stale = query.isError ? <StaleNote onRetry={retry} /> : null;
+  const stale = (
+    <>
+      {query.isError ? <StaleNote onRetry={retry} /> : null}
+      <PartialNote
+        parts={recent.partial}
+        data-testid="why-list-partial"
+        sx={{ mb: 2 }}
+      />
+    </>
+  );
   const sizeOf = (group) => {
     if (group === GROUP.UNEXPLAINED) return unnamed.length;
     if (group === GROUP.NO_EFFECT) return noEffect.length;
@@ -1330,9 +1340,12 @@ export default function WhyListPage() {
   };
   const shown = GROUP_ORDER.filter((group) => sizeOf(group) > 0);
   if (shown.length === 0) {
-    // "No changes" only when the week's changes were read and there were
-    // none.
-    const quiet = recent.events !== null && weekChanges.length === 0;
+    // "No changes" only when the week's changes were all read and there were
+    // none: not when a part of a lane was left unchecked.
+    const quiet =
+      recent.events !== null &&
+      recent.partial.length === 0 &&
+      weekChanges.length === 0;
     return frame(
       <>
         {stale}

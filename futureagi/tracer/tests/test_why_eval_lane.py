@@ -983,39 +983,40 @@ def test_a_failed_column_lookup_is_logged_with_its_traceback():
 
 # ─── Bounded reads ───────────────────────────────────────────────────────────
 @pytest.mark.parametrize(
-    "table, live, version_column",
+    "table, live",
     [
-        ("tracer_eval_logger_v2", "(is_deleted = 0) AS row_live", "_version"),
+        ("tracer_eval_logger_v2", "(is_deleted = 0)"),
         (
             "tracer_eval_logger",
-            "_peerdb_is_deleted = 0 AND (deleted = 0 OR deleted IS NULL)",
-            "_peerdb_version",
+            "(_peerdb_is_deleted = 0 AND (deleted = 0 OR deleted IS NULL))",
         ),
     ],
 )
-def test_the_hash_read_is_bounded_by_configs_and_window(table, live, version_column):
+def test_the_hash_read_is_bounded_by_configs_and_window(table, live):
     start = datetime(2026, 11, 1, tzinfo=UTC)
     end = start + timedelta(days=7)
     query, params = sql.eval_hash_query(["c2", "c1"], start, end, table)
     for bound in (
-        f"FROM {table}",
+        f"FROM {table} FINAL",
         "PREWHERE custom_eval_config_id IN %(config_ids)s",
         "created_at >= %(start)s AND created_at < %(end)s",
-        live,
-        f"ORDER BY {version_column} DESC",
-        "LIMIT 1 BY id",
-        f"({EVAL_COMPLETED_PREDICATE}) AS row_scored",
-        "toTimeZone(min(greatest(updated_at, created_at)), 'UTC') AS first_at",
+        f"{live}, ({EVAL_COMPLETED_PREDICATE})) AS winner",
+        "min(greatest(tupleElement(latest, 2), tupleElement(latest, 1))), 'UTC'",
         "max_bytes_to_read = %(read_bytes)s",
         "max_result_rows = %(result_rows)s",
         "result_overflow_mode = 'throw'",
+        # The config's bloom index is all that prunes the legacy table.
+        "use_skip_indexes_if_final = 1",
     ):
         assert bound in query
     # The live and scored tests read the newest version of each row, after the
-    # collapse, so a pending, skipped or errored newest version does not count.
+    # collapse, so a pending, skipped or errored newest version does not count:
+    # only the config and the time made, the same in every version, reach it.
     assert "'pending', 'running', 'skipped', 'errored'" in EVAL_COMPLETED_PREDICATE
-    assert query.index("LIMIT 1 BY id") < query.index("WHERE row_live AND row_scored")
-    assert "FINAL" not in query
+    before, after = query.split("ARRAY JOIN [winner] AS latest")
+    assert "WHERE tupleElement(latest, 5) AND tupleElement(latest, 6)" in after
+    reaches = before.split("PREWHERE")[1]
+    assert "is_deleted" not in reaches and "status" not in reaches
     assert params["config_ids"] == ("c1", "c2")
     assert params["start"] == datetime(2026, 11, 1)
     assert params["end"] == datetime(2026, 11, 8)

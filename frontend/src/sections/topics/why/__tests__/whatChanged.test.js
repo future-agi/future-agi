@@ -19,9 +19,13 @@ import {
   countLine,
   eventRoles,
   fetchRecentChanges,
+  fetchRecentRead,
   movedCount,
   noEffectChanges,
   occurrenceOf,
+  partialNote,
+  partialParts,
+  unreadNote,
   readRange,
   roleOf,
   sparkModel,
@@ -202,6 +206,80 @@ describe("fetchRecentChanges", () => {
       /not in generated contract/,
     );
     expect(axios.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("fetchRecentRead", () => {
+  it("names the parts of a lane the read left unchecked", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: {
+        result: {
+          sources: [{ source: "model", state: "connected" }],
+          events: [event("a", "model", "2026-11-25T00:00:00Z")],
+          unchecked: ["speech"],
+        },
+      },
+    });
+    const read = await fetchRecentRead("p1", RANGE);
+    expect(read.events.map((e) => e.id)).toEqual(["a"]);
+    expect(read.partial).toEqual(["Speech"]);
+    // The events alone read the same changes.
+    await expect(fetchRecentChanges("p1", RANGE)).resolves.toHaveLength(1);
+  });
+
+  it("names none for an answer without the field or with unknown parts", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { events: [], unchecked: ["voice-mail"] } },
+    });
+    await expect(fetchRecentRead("p1", RANGE)).resolves.toEqual({
+      events: [],
+      partial: [],
+      unread: [],
+    });
+    expect(partialParts({ events: [] })).toEqual([]);
+    expect(partialParts(null)).toEqual([]);
+  });
+
+  it("names the lanes that could not be read, and lists no changes", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: {
+        result: {
+          sources: [
+            { source: "prompt", state: "unavailable" },
+            { source: "tool", state: "connected" },
+          ],
+          events: [event("a", "tool", "2026-11-25T00:00:00Z")],
+          unchecked: [],
+        },
+      },
+    });
+    await expect(fetchRecentRead("p1", RANGE)).resolves.toEqual({
+      events: null,
+      partial: [],
+      unread: ["Prompt"],
+    });
+  });
+});
+
+describe("unreadNote", () => {
+  it("names the lanes of the two weeks that could not be read", () => {
+    expect(unreadNote(["Prompt"])).toBe(
+      "Prompt changes of the last 14 days could not be read",
+    );
+    // The whole read failed.
+    expect(unreadNote([])).toBe(
+      "Changes of the last 14 days could not be read",
+    );
+  });
+});
+
+describe("partialNote", () => {
+  it("says which changes were not checked and why", () => {
+    expect(partialNote(["Speech"])).toBe(
+      "Speech changes not checked: too much data",
+    );
+    expect(partialNote([])).toBeNull();
+    expect(partialNote(undefined)).toBeNull();
   });
 });
 

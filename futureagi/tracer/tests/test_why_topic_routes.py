@@ -192,6 +192,129 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
     assert response.json()["result"]["moved"] == 4
 
 
+class Kept:
+    """Stands in for the app cache: keeps each entry and how long it was
+    asked to be kept."""
+
+    def __init__(self):
+        self.entries: dict = {}
+        self.seconds: dict = {}
+
+    def get(self, key):
+        return self.entries.get(key)
+
+    def set(self, key, value, seconds):
+        self.entries[key], self.seconds[key] = value, seconds
+
+    def kept_for(self, prefix):
+        """How long each entry under ``prefix`` was asked to be kept."""
+        return [s for key, s in self.seconds.items() if key.startswith(prefix)]
+
+    def forget(self, prefix):
+        """Every entry under ``prefix`` lapses."""
+        for key in [key for key in self.entries if key.startswith(prefix)]:
+            del self.entries[key], self.seconds[key]
+
+
+def summary_reads(monkeypatch, unchecked=()):
+    """The summary's cache and the reads it makes, over one tool change."""
+    from tracer.services.why import lookup
+
+    now = datetime(2026, 12, 22, tzinfo=UTC)
+    change = {"id": "tool:a", "kind": "tool", "label": "a slower", "origin": "spans"}
+    change["at"] = now - timedelta(days=2)
+    reads: list[str] = []
+
+    def collect(*_):
+        reads.append("events")
+        sources = lanes.source_states({"tool": "spans"})
+        found = {"events": [change], "sources": sources}
+        return {**found, "unchecked": list(unchecked)}
+
+    def moved(_project, _start, _end, ids, _now):
+        reads.append("moved")
+        return dict.fromkeys(ids)
+
+    kept = Kept()
+    monkeypatch.setattr(events, "collect", collect)
+    monkeypatch.setattr(lookup, "_moved", moved)
+    monkeypatch.setattr(lookup, "cache", kept)
+    return kept, reads, (now - timedelta(days=14), now)
+
+
+def test_changes_summary_reads_which_changes_moved_only_when_they_are_listed(
+    observe_project, monkeypatch
+):
+    from tracer.services.why import lookup
+
+    _, reads, window = summary_reads(monkeypatch)
+    # The pill asks for the counts alone.
+    counted = lookup.changes_summary(observe_project, *window)
+    assert (counted["changes"], reads) == (1, ["events"])
+    assert "events" not in counted
+    # The list takes the kept events and reads what they moved, once.
+    for _ in range(2):
+        listed = lookup.changes_summary(observe_project, *window, include_events=True)
+        assert [(e["id"], e["moved"]) for e in listed["events"]] == [("tool:a", True)]
+    assert reads == ["events", "moved"]
+
+
+@pytest.mark.parametrize("unchecked", [(), ("speech",)])
+def test_changes_summary_keeps_an_unchecked_read_only_briefly(
+    observe_project, monkeypatch, unchecked
+):
+    from tracer.services.why import lookup
+
+    kept, _, window = summary_reads(monkeypatch, unchecked)
+    assert lookup.changes_summary(observe_project, *window)["changes"] == 1
+    # A part of a lane left unchecked may hold more changes: it is tried
+    # again soon.
+    expected = lookup.UNCHECKED_CACHE_S if unchecked else lookup.SUMMARY_CACHE_S
+    assert kept.kept_for("why-changes:") == [expected]
+    assert lookup.UNCHECKED_CACHE_S < lookup.SUMMARY_CACHE_S
+
+
+def test_a_summary_never_whole_is_not_read_again_every_minute(
+    observe_project, monkeypatch
+):
+    """A project whose voice spans are past the read's size cap is left
+    unchecked every time: the first miss is tried again soon, a later one is
+    kept as long as a whole answer, and the summary says what it left out."""
+    from tracer.services.why import lookup
+
+    kept, reads, window = summary_reads(monkeypatch, ("speech",))
+    first = window[1]
+    ttls = []
+    for seconds in (0, 10, 61, 400):
+        now = first + timedelta(seconds=seconds)
+        kept.forget("why-changes:")
+        found = lookup.changes_summary(observe_project, *window, now=now)
+        ttls += kept.kept_for("why-changes:")
+        assert found["unchecked"] == ["speech"]
+        assert found["tooltip"].endswith(" · speech changes not checked")
+    # Two misses at once are one miss: only a later one says it is always so.
+    assert ttls == [
+        lookup.UNCHECKED_CACHE_S,
+        lookup.UNCHECKED_CACHE_S,
+        lookup.SUMMARY_CACHE_S,
+        lookup.SUMMARY_CACHE_S,
+    ]
+    assert reads == ["events"] * 4
+    # The miss is forgotten in time, so a project that shrank is found out.
+    assert kept.kept_for("why-unchecked:") == [lookup.UNCHECKED_SEEN_S]
+
+
+def test_a_whole_summary_says_nothing_of_unchecked_changes(
+    observe_project, monkeypatch
+):
+    from tracer.services.why import lookup
+
+    _, _, window = summary_reads(monkeypatch)
+    found = lookup.changes_summary(observe_project, *window)
+    assert found["unchecked"] == []
+    assert "not checked" not in found["tooltip"]
+
+
 def test_the_moved_count_follows_the_lists_rules(observe_project):
     """The same runs the list's test groups (whyList.test.js, "counts the
     moves as the server's changes summary does"): "M moved your numbers"

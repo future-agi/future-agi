@@ -222,6 +222,9 @@ class TopicMapMetaSerializer(serializers.Serializer):
     sorting_pct = serializers.FloatField(allow_null=True)
     # Additive: a layout was asked for because none exists yet.
     layout_queued = serializers.BooleanField()
+    # Additive: this is the last build, served while a newer one is being
+    # built: read again in a few seconds, the newer one answers.
+    refreshing = serializers.BooleanField(required=False)
 
 
 class TopicMapBoundsSerializer(serializers.Serializer):

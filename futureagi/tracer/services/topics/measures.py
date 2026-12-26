@@ -20,10 +20,14 @@ lookup path.
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 from collections import Counter
-from datetime import timedelta
+from collections.abc import Callable, Mapping
+from contextvars import ContextVar
+from datetime import datetime, timedelta
+from typing import Any, TypeVar, cast
 
 import structlog
 from django.core.cache import cache
@@ -47,9 +51,12 @@ from django.db.models.functions import Cast
 from django.db.models.lookups import Exact
 from django.utils import timezone
 
+from tracer.services.topics import freshness
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 logger = structlog.get_logger(__name__)
+
+_Read = TypeVar("_Read", bound=Callable[..., Any])
 
 # ── Groups and ids ──────────────────────────────────────────────────────────
 MEASURE_GROUPS: list[dict] = [
@@ -68,6 +75,9 @@ CACHE_SECONDS = 300
 CACHE_PREFIX = "topics-measures"
 SAMPLE_DAYS = 30
 SAMPLE_SIZE = 2000
+# The newest units looked through for thumbs-down votes when the sample holds
+# none: as many as a split reads (``split.SPLIT_MAX_UNITS``).
+VOTES_MAX_UNITS = 200_000
 MAX_EVALS = 30
 MAX_ATTRIBUTES = 40
 MAX_KEY_LENGTH = 200
@@ -598,6 +608,17 @@ def aggregates(measure_id: str, prefix: str = "") -> dict:
     raise ValueError("Choose a measure of this project.")
 
 
+def held_under(measure_id: str) -> tuple[str, str] | None:
+    """The fact's field, and the key in it, that a measure's reading of a
+    unit is stored under (an attribute's, an eval's): a unit without the key
+    has no reading of it, and counts for none of ``aggregates``. None for a
+    measure every unit may have a reading of."""
+    for prefix, field in ((ATTR_PREFIX, "attrs"), (EVAL_PREFIX, "evals")):
+        if measure_id.startswith(prefix):
+            return field, measure_id[len(prefix) :]
+    return None
+
+
 def _finite(value) -> float | None:
     if value is None or isinstance(value, bool):
         return None
@@ -632,6 +653,17 @@ def rate_counts(measure_id: str, row: dict) -> tuple[int, int] | None:
 
 
 # ── thumbs_down_rate ────────────────────────────────────────────────────────
+# The rate's ``attr:`` id for every read inside ``one_votes_measure``, found
+# when first asked for.
+_shared_votes: ContextVar[Callable[[], str | None] | None] = ContextVar(
+    "topics_shared_votes", default=None
+)
+# The days the reads of the page being read reach over (``page_days``).
+_page_days: ContextVar[tuple[datetime, datetime] | None] = ContextVar(
+    "topics_page_days", default=None
+)
+
+
 def thumbs_key(attrs_rows) -> str | None:
     """The attribute key that holds thumbs-down votes (yes/no values), from a
     sample of facts' ``attrs``; None when the project sends none. A key whose
@@ -641,15 +673,22 @@ def thumbs_key(attrs_rows) -> str | None:
         if not isinstance(attrs, dict):
             continue
         for key, value in attrs.items():
-            if not isinstance(value, bool) or not isinstance(key, str):
-                continue
-            if reserved_value_key(key):
-                continue
-            lowered = key.lower()
-            if _THUMBS_DOWN.search(key) or (
-                lowered.startswith("annotation.") and "thumb" in lowered
-            ):
+            if isinstance(value, bool) and isinstance(key, str) and _votes(key):
                 seen[key] += 1
+    return _most_held(seen)
+
+
+def _votes(key: str) -> bool:
+    """Whether an attribute key names thumbs-down votes, and may be read."""
+    if reserved_value_key(key):
+        return False
+    lowered = key.lower()
+    return bool(_THUMBS_DOWN.search(key)) or (
+        lowered.startswith("annotation.") and "thumb" in lowered
+    )
+
+
+def _most_held(seen: Mapping[str, int]) -> str | None:
     if not seen:
         return None
     return sorted(seen.items(), key=lambda pair: (-pair[1], pair[0]))[0][0]
@@ -657,12 +696,122 @@ def thumbs_key(attrs_rows) -> str | None:
 
 def resolve_thumbs(measure_id: str, facts_qs) -> str | None:
     """``thumbs_down_rate`` as the ``attr:`` id it reads (None when the
-    project has no thumbs-down attribute); any other id unchanged."""
+    project has no thumbs-down attribute); any other id unchanged. Inside
+    ``one_votes_measure`` it is the window's, else the one these facts hold
+    (``votes_measure``)."""
     if measure_id != "thumbs_down_rate":
         return measure_id
-    rows = facts_qs.order_by().values_list("attrs", flat=True)[:SAMPLE_SIZE]
-    key = thumbs_key(rows)
+    shared = _shared_votes.get()
+    return votes_measure(facts_qs) if shared is None else shared()
+
+
+def shared_votes() -> str | None:
+    """The id ``one_votes_measure`` found; None outside it, or for none."""
+    shared = _shared_votes.get()
+    return None if shared is None else shared()
+
+
+def one_votes_measure(read: _Read) -> _Read:
+    """A read of a window's topics whose thumbs-down rates all come from the
+    one attribute found for the whole window (``analytics.window_votes``),
+    whichever topic, subtopic, side of a release or window before it a rate
+    is over. Each would otherwise look for its own, and where few sessions
+    vote that is a pass over up to VOTES_MAX_UNITS facts. Every copy a rate
+    is kept in is as old as the attribute it reads (``freshness``), though
+    only the first of them looked for it. The read takes the project first,
+    and ``window`` and ``measure_id`` by name (and ``compare``, where it has
+    one). On any measure, its reads also know the days they reach over
+    together (``page_days``)."""
+
+    @functools.wraps(read)
+    def reading(project, *args, window, measure_id, **kwargs):
+        from tracer.services.topics import analytics
+
+        def body():
+            days = _page_days.get() or analytics.days_of(window, kwargs.get("compare"))
+            token = _page_days.set(days)
+            try:
+                return read(
+                    project, *args, window=window, measure_id=measure_id, **kwargs
+                )
+            finally:
+                _page_days.reset(token)
+
+        if measure_id != "thumbs_down_rate" or _shared_votes.get() is not None:
+            return body()
+
+        @functools.cache
+        def found() -> dict:
+            with freshness.building() as made_of:
+                votes = analytics.window_votes(project, window)
+            entry: dict = made_of.entry(value=votes)
+            return entry
+
+        def shared() -> str | None:
+            votes = found()
+            freshness.note_kept(votes, freshness.MAX_AGE_S)
+            return cast(str | None, votes["value"])
+
+        token = _shared_votes.set(shared)
+        try:
+            return body()
+        finally:
+            _shared_votes.reset(token)
+
+    return cast(_Read, reading)
+
+
+def page_days(window) -> tuple[datetime, datetime]:
+    """The days of the page being read when they hold ``window``, else the
+    window: what its reads can each narrow a look over them to."""
+    days = _page_days.get()
+    if days is None or window[0] < days[0] or window[1] > days[1]:
+        return window[0], window[1]
+    return days
+
+
+def votes_measure(facts_qs) -> str | None:
+    """The ``attr:`` id of the attribute the facts' thumbs-down votes are
+    under. It is found in the newest facts, as the catalog that offers the
+    measure finds it: rows taken in no order come in the table's, which puts
+    a session written again since it was read, as a voted one is, after
+    every other. When few sessions vote, and none of those does, it is
+    looked for in the newest VOTES_MAX_UNITS."""
+    newest = facts_qs.order_by("-started_at")
+    key = thumbs_key(newest.values_list("attrs", flat=True)[:SAMPLE_SIZE])
+    if key is None:
+        key = _voted_key(newest)
     return f"{ATTR_PREFIX}{key}" if key and _ATTR_KEY.match(key) else None
+
+
+def _voted_key(newest) -> str | None:
+    """``thumbs_key`` of the first VOTES_MAX_UNITS facts of ``newest`` (and
+    of any that began with the last of them), their keys counted in the
+    database. The facts are bounded by when they began, not by a LIMIT, so
+    Postgres shares them between its workers, and only those whose attributes
+    name a thumb anywhere are taken apart: 0.7 s for all of them, where the
+    LIMIT and every key of each took 2.8, measured."""
+    from django.db import connections
+
+    from tracer.services.topics import store
+
+    last = VOTES_MAX_UNITS - 1
+    edge = list(newest.values_list("started_at", flat=True)[last : last + 1])
+    looked = newest.filter(started_at__gte=edge[0]) if edge else newest
+    sql, params = store.sql_of(looked.order_by().values(v_attrs=F("attrs")))
+    thumb = "%thumb%"
+    with connections[newest.db].cursor() as cursor:
+        cursor.execute(
+            f"SELECT e.key, COUNT(*) FROM ({sql}) AS u CROSS JOIN LATERAL "
+            """jsonb_each(CASE WHEN jsonb_typeof(u."v_attrs") = 'object' """
+            """THEN u."v_attrs" ELSE '{}'::jsonb END) AS e """
+            """WHERE u."v_attrs"::text ILIKE %s """
+            "AND jsonb_typeof(e.value) = 'boolean' AND e.key ILIKE %s "
+            "GROUP BY 1",
+            (*params, thumb, thumb),
+        )
+        found = cursor.fetchall()
+    return _most_held({key: int(n) for key, n in found if _votes(key)})
 
 
 # ── One number ──────────────────────────────────────────────────────────────

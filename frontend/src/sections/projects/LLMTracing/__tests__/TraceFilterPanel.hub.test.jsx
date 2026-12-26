@@ -457,6 +457,31 @@ describe("each value's sessions", () => {
     ).toHaveTextContent("0");
   });
 
+  it("read as about that many where the read sampled", () => {
+    panel(
+      modelChoices([
+        {
+          value: "gpt-5.1",
+          label: "gpt-5.1",
+          count: 150000,
+          countApprox: true,
+        },
+        { value: "o3", label: "o3", count: 40 },
+      ]),
+    );
+    open();
+    const approx = document
+      .querySelector('[data-filter-value-option="gpt-5.1"]')
+      .querySelector("[data-filter-value-count]");
+    expect(approx).toHaveTextContent("~150,000");
+    expect(approx).toHaveAttribute("title", "About 150,000");
+    const exact = document
+      .querySelector('[data-filter-value-option="o3"]')
+      .querySelector("[data-filter-value-count]");
+    expect(exact).toHaveTextContent(/^40$/);
+    expect(exact).not.toHaveAttribute("title");
+  });
+
   it("are left out where the read gives none", () => {
     panel(modelChoices(["gpt-5.1", { value: "o3", label: "o3" }]));
     open();
@@ -672,6 +697,41 @@ describe("a field list that failed to read", () => {
     expect(screen.queryByText("No properties found")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(onCatalogRetry).toHaveBeenCalledTimes(1);
+  });
+
+  // Fields kept from an earlier read: the panel lists them and says so.
+  it("lists the properties it was given under the line about their read", () => {
+    const onCatalogRetry = vi.fn();
+    const line =
+      "The latest values could not load. These were read on Dec 21, 7:00 PM.";
+    panel({
+      designedPicker: true,
+      catalogError: true,
+      catalogErrorText: line,
+      onCatalogRetry,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    expect(screen.getByText(line)).toBeVisible();
+    PROPERTIES.forEach(({ name }) =>
+      expect(screen.getAllByText(name)[0]).toBeVisible(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onCatalogRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows no Retry over listed properties while they are read again", () => {
+    const line = "Reading the latest values…";
+    panel({
+      designedPicker: true,
+      catalogError: true,
+      catalogErrorText: line,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    expect(screen.getByText(line)).toBeVisible();
+    PROPERTIES.forEach(({ name }) =>
+      expect(screen.getAllByText(name)[0]).toBeVisible(),
+    );
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("draws Retry as a button, not a line of text", () => {

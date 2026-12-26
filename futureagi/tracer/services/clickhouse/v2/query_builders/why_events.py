@@ -128,6 +128,13 @@ def speech_ramp_query(project_id, start, end) -> tuple[str, dict]:
     PREWHERE by the map's keys alone, so the map's values are read only for
     those spans; every attribute name is a parameter. A project with no voice
     spans returns no row.
+
+    Each key test carries an ``indexHint`` in the form the
+    ``idx_attrs_str_keys`` bloom filter on ``mapKeys(attrs_string)`` (schema
+    002) answers, so granules with neither key are skipped, and the test
+    itself reads only the key array of the granules left. ``has`` on
+    ``attrs_string.keys`` alone does not use the index: over every span of a
+    large project's window it passed ``MAX_READ_BYTES``.
     """
     sql = f"""
     SELECT toStartOfHour(start_time) AS hour,
@@ -140,8 +147,10 @@ def speech_ramp_query(project_id, start, end) -> tuple[str, dict]:
     PREWHERE project_id = %(project_id)s
       AND toStartOfHour(start_time) >= %(start)s
       AND toStartOfHour(start_time) < %(end)s
-      AND (has(attrs_string.keys, %(stt_model)s)
-        OR has(attrs_string.keys, %(tts_model)s))
+      AND ((indexHint(has(mapKeys(attrs_string), %(stt_model)s))
+          AND has(attrs_string.keys, %(stt_model)s))
+        OR (indexHint(has(mapKeys(attrs_string), %(tts_model)s))
+          AND has(attrs_string.keys, %(tts_model)s)))
     WHERE is_deleted = 0
     GROUP BY hour, stt, stt_provider, tts, tts_provider
     ORDER BY hour{STATEMENT_BOUNDS}"""
@@ -200,33 +209,40 @@ def eval_hash_query(config_ids, start, end, table=None) -> tuple[str, dict]:
 
     The eval logger table has no project column, so the read is bounded by
     the eval configs, which the caller takes from the project's own, and the
-    window. Like the eval series read it keeps the newest version of each row
-    without ``FINAL`` and applies the live and completed predicates to that
-    newest one, so pending, skipped and errored rows do not count. The table
-    must have every column of ``EVAL_HASH_COLUMNS``.
+    window. ``FINAL`` keeps the newest version of each row, merging the parts
+    in key order rather than sorting every row of the window by version: each
+    table's sort key is the row's id, alone or after its trace, config or time
+    made, which all its versions share. Only the config and the time made
+    reach the merge, so the bloom index on the config, which ``FINAL`` leaves
+    unused unless told to, cannot skip a row's newest version and leave an
+    older one. The live and completed predicates see the winner through the
+    ARRAY JOIN, so a row whose newest version is deleted in the app, pending,
+    skipped or errored does not count. A row removed outright leaves a sync
+    tombstone that names its id alone: with no config it is outside the
+    bounds, and the version before it still counts. The table must have every
+    column of ``EVAL_HASH_COLUMNS``.
     """
     if not config_ids:
         raise ValueError("an eval hash read needs at least one eval config")
     table, live = eval_logger_source(include_cdc_tombstone_guard=True, table=table)
-    version = eval_logger_version_column(table)
     sql = f"""
-    SELECT toStartOfHour(created_at, 'UTC') AS hour,
-        toString(custom_eval_config_id) AS config_id,
-        ifNull(config_hash, '') AS definition_hash, count() AS n,
-        toTimeZone(min(greatest(updated_at, created_at)), 'UTC') AS first_at
+    SELECT toStartOfHour(tupleElement(latest, 1), 'UTC') AS hour,
+        toString(tupleElement(latest, 3)) AS config_id,
+        ifNull(tupleElement(latest, 4), '') AS definition_hash, count() AS n,
+        toTimeZone(
+            min(greatest(tupleElement(latest, 2), tupleElement(latest, 1))), 'UTC'
+        ) AS first_at
     FROM (
-        SELECT id, created_at, updated_at, custom_eval_config_id, config_hash,
-            ({live}) AS row_live,
-            ({EVAL_COMPLETED_PREDICATE}) AS row_scored
-        FROM {table}
+        SELECT tuple(created_at, updated_at, custom_eval_config_id, config_hash,
+            ({live}), ({EVAL_COMPLETED_PREDICATE})) AS winner
+        FROM {table} FINAL
         PREWHERE custom_eval_config_id IN %(config_ids)s
           AND created_at >= %(start)s AND created_at < %(end)s
-        ORDER BY {version} DESC
-        LIMIT 1 BY id
     )
-    WHERE row_live AND row_scored
+    ARRAY JOIN [winner] AS latest
+    WHERE tupleElement(latest, 5) AND tupleElement(latest, 6)
     GROUP BY hour, config_id, definition_hash
-    ORDER BY hour{STATEMENT_BOUNDS}
+    ORDER BY hour{STATEMENT_BOUNDS}, use_skip_indexes_if_final = 1
     """  # noqa: S608 - fragments built in code; values are bound
     params = bounded_params("", start, end)
     params.pop("project_id")

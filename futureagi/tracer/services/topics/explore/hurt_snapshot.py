@@ -41,7 +41,7 @@ import structlog
 from django.core.cache import cache
 from django.utils import timezone
 
-from tracer.services.topics import pg_memory
+from tracer.services.topics import freshness, pg_memory
 from tracer.services.topics.explore import MAP_ONLY_LENS, rows_lens
 
 logger = structlog.get_logger(__name__)
@@ -265,6 +265,11 @@ def lookup(project, *, row_lens: str, measure_id: str, window) -> dict | None:
     result = dict(snapshot["result"])
     extra = result.get("extra")
     computed = _parse(snapshot.get("computed_at"))
+    # Explore's own copy of the card is no newer than the snapshot in it.
+    if computed:
+        freshness.note(computed.timestamp())
+    else:
+        freshness.note_within(TTL_S)
     as_of = min(computed, end).isoformat() if computed else snapshot["end"]
     result["extra"] = {
         **(extra if isinstance(extra, dict) else {}),

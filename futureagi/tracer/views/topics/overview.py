@@ -40,13 +40,14 @@ from tracer.serializers.topics_overview import (
     TopicOverviewResponseSerializer,
     TopicsApiQuerySerializer,
 )
-from tracer.services.topics import analytics, changes, faults, measures
+from tracer.services.topics import analytics, changes, faults, freshness, measures
 from tracer.services.topics.explore import hurt_snapshot
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
     ERROR_RESPONSES,
     lens_ids,
+    read_beside,
     scoped_project,
     topics_off,
 )
@@ -90,9 +91,30 @@ def _lens_refused(gm, config, lens: str):
     return None
 
 
-def _unit_ids(gm, request, project, unit: str, filters: list, window):
-    """(unit ids the hub filters keep, None) or (None, the refusal). No
-    filters: (None, None), nothing narrows."""
+def _bound(gm, request, filters: list):
+    """(the hub filters bound to the requester, None) or (None, the refusal).
+    Bound once for the whole request: a "My annotations" filter left unbound
+    keeps nothing, so every read of the page (its window, the week before,
+    the 14 days, the cards) and its copies' keys take these."""
+    if not filters:
+        return [], None
+    try:
+        from tracer.services.topics import scope
+    except ImportError:
+        return None, gm.bad_request(FILTERS_UNAVAILABLE)
+    bind = getattr(scope, "bound_filters", None)
+    try:
+        return (list(bind(request, filters)) if bind else filters), None
+    except ValueError as exc:
+        respond = getattr(scope, "unavailable_response", None)
+        return None, (respond(gm, exc) if respond else gm.bad_request(str(exc)))
+
+
+def _unit_ids(gm, project, unit: str, filters: list, window, *, beside=None):
+    """(unit ids the hub filters, bound (``_bound``), keep, None) or (None,
+    the refusal). No filters: (None, None), nothing narrows. ``beside`` (the
+    ids the page reads next: its compare window's, its chart's) runs beside
+    the read of the window, when that is not kept already."""
     if not filters:
         return None, None
     try:
@@ -102,10 +124,16 @@ def _unit_ids(gm, request, project, unit: str, filters: list, window):
     refused: type[BaseException] | None = getattr(scope, "ScopeUnavailable", None)
     errors = (refused,) if isinstance(refused, type) else ()
     try:
-        bind = getattr(scope, "bound_filters", None)
-        bound = bind(request, filters) if bind else filters
-        # Any: a stand-in scope may hand back another iterable of ids.
-        found: Any = scope.matching_unit_ids(str(project.id), unit, bound, window)
+        project_id = str(project.id)
+        kept = getattr(scope, "is_kept", None)
+        if beside is not None and kept and not kept(project_id, unit, filters, window):
+            found: Any = read_beside(
+                lambda: scope.matching_unit_ids(project_id, unit, filters, window),
+                beside,
+            )
+        else:
+            # Any: a stand-in scope may hand back another iterable of ids.
+            found = scope.matching_unit_ids(project_id, unit, filters, window)
     except errors as exc:
         respond = getattr(scope, "unavailable_response", None)
         return None, (respond(gm, exc) if respond else gm.bad_request(str(exc)))
@@ -161,7 +189,9 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
         if refused is not None:
             return refused
         window = (data["start"], data["end"])
-        filters = data["filters"]
+        filters, refused = _bound(self._gm, request, data["filters"])
+        if refused is not None:
+            return refused
 
         if data["source"] == "insights_report":
             run = InsightRun.objects.filter(
@@ -171,7 +201,7 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
                 return self._gm.not_found("Report not found")
             window = _run_window(run) or window
             unit_ids, refused = _unit_ids(
-                self._gm, request, project, "sessions", filters, window
+                self._gm, project, "sessions", filters, window
             )
             if refused is not None:
                 return refused
@@ -193,7 +223,16 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
         if off is not None:
             return off
         unit = getattr(config, "unit", None) or "sessions"
-        unit_ids, refused = _unit_ids(self._gm, request, project, unit, filters, window)
+        unit_ids, refused = _unit_ids(
+            self._gm,
+            project,
+            unit,
+            filters,
+            window,
+            beside=lambda: analytics.prefetch_scopes(
+                project, config, window, data["compare"], filters
+            ),
+        )
         if refused is not None:
             return refused
         # The E2E fault switch (locked everywhere else) fails this read on
@@ -241,7 +280,10 @@ class TopicsApiView(TopicOverviewView):
             "project_id": project_id,
             "source": "live",
         }
-        return self._read(request, data)
+        # After a new batch the page is answered with its last build, and asks
+        # again; a script calls once, so it gets the list as it is now.
+        with freshness.fresh():
+            return self._read(request, data)
 
 
 class TopicMeasuresView(TopicsLicenseRequired, APIView):
@@ -294,9 +336,11 @@ class TopicChangesView(TopicsLicenseRequired, APIView):
         if off is not None:
             return off
         window = (data["start"], data["end"])
-        filters = data["filters"]
+        filters, refused = _bound(self._gm, request, data["filters"])
+        if refused is not None:
+            return refused
         unit = getattr(config, "unit", None) or "sessions"
-        unit_ids, refused = _unit_ids(self._gm, request, project, unit, filters, window)
+        unit_ids, refused = _unit_ids(self._gm, project, unit, filters, window)
         if refused is not None:
             return refused
         if faults.armed("changes", project.id):

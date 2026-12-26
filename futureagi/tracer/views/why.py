@@ -115,6 +115,7 @@ from tracer.services.why import (
     series,
     topic_series,
 )
+from tracer.services.why.collectors.model import SPEECH_PART
 from tracer.services.why.explain import MEASUREMENT, NOISE
 from tracer.services.why.lanes import LANES, STATES, utc
 from tracer.utils.attribute_suggestion_contract import ATTRIBUTE_KEY_MAX_UTF8_BYTES
@@ -392,6 +393,11 @@ class WhyEventSerializer(serializers.Serializer):
 class WhyEventsResultSerializer(serializers.Serializer):
     sources = WhySourceSerializer(many=True)
     events = WhyEventSerializer(many=True)
+    # Parts of a connected lane left unchecked because their read was over
+    # budget: "speech", the model lane's speech models.
+    unchecked = serializers.ListField(
+        child=serializers.ChoiceField(choices=[SPEECH_PART])
+    )
 
 
 class WhyEventsResponseSerializer(serializers.Serializer):

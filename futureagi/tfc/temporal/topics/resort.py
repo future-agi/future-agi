@@ -1093,7 +1093,7 @@ def run_resort(project_id, lens: str, *, topic_ids, edit_id=None, now=None) -> d
     to the end whatever lands). Returns {"moved": n}."""
     from tracer.models.project import Project
     from tracer.models.topics import TopicConfig
-    from tracer.services.topics import store
+    from tracer.services.topics import analytics, store
 
     project = Project.no_workspace_objects.filter(id=project_id).first()
     if project is None:
@@ -1126,6 +1126,10 @@ def run_resort(project_id, lens: str, *, topic_ids, edit_id=None, now=None) -> d
     moved += _return_stranded(
         project, lens, _current_version(project, lens), now or _now()
     )
+    if moved:
+        # The last of them may have moved after the topics' progress was
+        # written, which is what drops the reads' copies.
+        analytics.note_moved(project)
     logger.info(
         "topics_resorted",
         project_id=str(project_id),
