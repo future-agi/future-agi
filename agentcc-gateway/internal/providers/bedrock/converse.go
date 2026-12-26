@@ -13,9 +13,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
+
+func init() {
+	models.BedrockConverse = func(model string) bool { return usesConverse(askedModelID(model)) }
+}
 
 // usesConverse reports whether modelID is asked through Bedrock's Converse
 // API, whose body is the same for every family of models. InvokeModel takes the
@@ -51,6 +56,8 @@ type converseRequest struct {
 	InferenceConfig converseInference     `json:"inferenceConfig,omitempty"`
 	ToolConfig      *converseToolConfig   `json:"toolConfig,omitempty"`
 	OutputConfig    *converseOutputConfig `json:"outputConfig,omitempty"`
+
+	leftOut []string // of its messages
 }
 
 type converseOutputConfig struct {
@@ -86,6 +93,8 @@ type converseInference struct {
 type converseMessage struct {
 	Role    string                `json:"role"`
 	Content []converseContentPart `json:"content"`
+
+	leftOut []string // the kinds of parts that have no place or could not be read (models.LeaveOut)
 }
 
 // messageHasToolResult reports whether any content part in the message is a
@@ -126,6 +135,7 @@ type converseToolUse struct {
 type converseToolResult struct {
 	ToolUseID string                `json:"toolUseId"`
 	Content   []converseContentPart `json:"content"`
+	Status    string                `json:"status,omitempty"`
 }
 
 type converseToolConfig struct {
@@ -200,7 +210,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	}
 	cr.InferenceConfig = cfg
 
-	for _, msg := range models.NormalizeLegacyFunctionCalls(req.Messages) {
+	for _, msg := range models.MessagesFor(models.RouteBedrock, req) {
 		if msg.Role == "system" {
 			if text := extractTextContent(msg.Content); text != "" {
 				cr.System = append(cr.System, converseSystemMsg{Text: text})
@@ -208,6 +218,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 			continue
 		}
 		cm := buildConverseMessage(msg)
+		cr.leftOut = append(cr.leftOut, cm.leftOut...)
 
 		// Bedrock Converse API requires alternating user/assistant roles.
 		// We merge consecutive same-role messages ONLY when BOTH sides are
@@ -302,22 +313,27 @@ func buildConverseOutputFormat(rf *models.ResponseFormat) *converseTextFormat {
 }
 
 func buildConverseMessage(msg models.Message) converseMessage {
+	content, leftOut := buildConverseContentParts(msg.Content)
 	if msg.Role == "tool" {
 		toolResult := &converseToolResult{
 			ToolUseID: msg.ToolCallID,
-			Content:   buildConverseContentParts(msg.Content),
+			Content:   content,
 		}
 		if len(toolResult.Content) == 0 {
 			empty := ""
 			toolResult.Content = []converseContentPart{{Text: &empty}}
 		}
+		if msg.IsError {
+			toolResult.Status = "error"
+		}
 		return converseMessage{
 			Role:    "user",
 			Content: []converseContentPart{{ToolResult: toolResult}},
+			leftOut: leftOut,
 		}
 	}
 
-	cm := converseMessage{Role: msg.Role, Content: buildConverseContentParts(msg.Content)}
+	cm := converseMessage{Role: msg.Role, Content: content, leftOut: leftOut}
 
 	if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
 		for _, tc := range msg.ToolCalls {
@@ -340,9 +356,7 @@ func buildConverseMessage(msg models.Message) converseMessage {
 	return cm
 }
 
-func buildConverseContentParts(content json.RawMessage) []converseContentPart {
-	var blocks []converseContentPart
-
+func buildConverseContentParts(content json.RawMessage) (blocks []converseContentPart, leftOut []string) {
 	var parts []struct {
 		Type     string          `json:"type"`
 		Text     string          `json:"text"`
@@ -358,24 +372,27 @@ func buildConverseContentParts(content json.RawMessage) []converseContentPart {
 				var iu struct {
 					URL string `json:"url"`
 				}
-				if json.Unmarshal(p.ImageURL, &iu) == nil {
-					if img := dataURLToConverseImage(iu.URL); img != nil {
-						blocks = append(blocks, converseContentPart{Image: img})
-					}
+				_ = json.Unmarshal(p.ImageURL, &iu)
+				if img := dataURLToConverseImage(iu.URL); img != nil {
+					blocks = append(blocks, converseContentPart{Image: img})
+				} else {
+					leftOut = append(leftOut, "image")
 				}
+			case "file":
+				leftOut = append(leftOut, "file")
 			}
 		}
 		if len(blocks) > 0 {
-			return blocks
+			return blocks, leftOut
 		}
 	}
 
 	if text := extractTextContent(content); text != "" {
 		t := text
-		return []converseContentPart{{Text: &t}}
+		return []converseContentPart{{Text: &t}}, leftOut
 	}
 
-	return nil
+	return nil, leftOut
 }
 
 func dataURLToConverseImage(dataURL string) *converseImagePart {
@@ -471,6 +488,7 @@ func translateConverseResponse(resp *converseResponse, model string) *models.Cha
 
 func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	cr, modelID := buildConverseRequest(req)
+	models.LeaveOut(ctx, req, cr.leftOut...)
 
 	body, err := json.Marshal(cr)
 	if err != nil {
@@ -499,7 +517,7 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "bedrock converse: reading response")
 	}
@@ -529,6 +547,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 		defer close(errs)
 
 		cr, modelID := buildConverseRequest(req)
+		models.LeaveOut(ctx, req, cr.leftOut...)
 
 		body, err := json.Marshal(cr)
 		if err != nil {

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import Link from "@mui/material/Link";
 import Table from "@mui/material/Table";
@@ -99,7 +100,21 @@ export function DeploymentTracesPane({ deployment }) {
       <ObserveCard deployment={deployment} />
 
       {tracesQuery.isError && !tracesUnavailable && (
-        <Alert severity="error" data-testid="traces-error-alert">
+        <Alert
+          severity="error"
+          data-testid="traces-error-alert"
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              disabled={tracesQuery.isFetching}
+              onClick={() => tracesQuery.refetch()}
+              data-testid="traces-retry"
+            >
+              Try again
+            </Button>
+          }
+        >
           {tracesQuery.error?.message || "Could not load Observe traces for this deployment."}
         </Alert>
       )}
@@ -135,6 +150,13 @@ export function DeploymentTracesPane({ deployment }) {
               <TableRow data-testid="traces-loading-state">
                 <TableCell colSpan={5} sx={{ py: 3, textAlign: "center", color: "text.secondary" }}>
                   Loading Observe traces…
+                </TableCell>
+              </TableRow>
+            ) : tracesQuery.isError && traces.length === 0 ? (
+              // Not "none": nobody has answered how many there are.
+              <TableRow data-testid="traces-unknown-state">
+                <TableCell colSpan={5} sx={{ py: 3, textAlign: "center", color: "text.secondary" }}>
+                  The traces of this agent could not be read.
                 </TableCell>
               </TableRow>
             ) : traces.length === 0 ? (

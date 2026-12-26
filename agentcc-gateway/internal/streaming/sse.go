@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -123,7 +124,7 @@ type Event struct {
 func (e Event) Data() []byte {
 	var data []byte
 	hasData := false
-	for _, line := range bytes.SplitAfter(e.Raw, []byte("\n")) {
+	for line := range bytes.Lines(e.Raw) {
 		field := bytes.TrimRight(line, "\r\n")
 		if !bytes.HasPrefix(field, []byte("data:")) {
 			continue
@@ -181,7 +182,7 @@ func (er *EventReader) Next() (Event, error) {
 		case len(field) == 0:
 			// A blank line ends an event; blank lines before one stay in its Raw.
 			if hasField && err == nil {
-				return ev, nil
+				return ev, checkEntries(ev)
 			}
 		case bytes.HasPrefix(field, []byte("event:")):
 			ev.Name = string(fieldValue(field, "event:"))
@@ -190,9 +191,25 @@ func (er *EventReader) Next() (Event, error) {
 			hasField = true
 		}
 		if err != nil {
+			if tooMany := checkEntries(ev); tooMany != nil {
+				return ev, tooMany
+			}
 			return ev, err
 		}
 	}
+}
+
+// checkEntries is answer.ErrTooManyEntries for an event whose data would need
+// too much memory. Data copies, so an event that is small enough is not looked
+// into. One without data can be a whole answer, such as an error.
+func checkEntries(ev Event) error {
+	if answer.Small(len(ev.Raw)) {
+		return nil
+	}
+	if data := ev.Data(); len(data) > 0 {
+		return answer.Check(data)
+	}
+	return answer.Check(ev.Raw)
 }
 
 // fieldValue is a field's value with the one optional space after the colon removed.

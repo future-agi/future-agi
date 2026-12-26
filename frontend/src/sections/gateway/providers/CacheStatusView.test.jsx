@@ -177,7 +177,11 @@ describe("CacheStatusView", () => {
     expect(
       showSavings({ value: "0.001024", hits: 256, uncounted_hits: 0 }),
     ).toBe("Est. savings$0.001024");
-    expect(screen.queryByText(/Est. savings leaves out/)).toBeNull();
+    expect(
+      screen.getByText(
+        "Est. savings is what the cached answers cost when they were paid for.",
+      ),
+    ).toBeInTheDocument();
     // The exact number of hits, not one worked out from the rounded rate.
     expect(screen.getByText("Cache hits").parentElement.textContent).toBe(
       "Cache hits256",
@@ -190,8 +194,36 @@ describe("CacheStatusView", () => {
     ).toBe("Est. savings\u2265\u00a0$0.0009");
     expect(
       screen.getByText(
-        "Est. savings leaves out 1,006 of 1,256 cache hits: no request of this week shows what their answers cost.",
+        "Est. savings is what the cached answers cost when they were paid for. It leaves out 1,006 of 1,256 cache hits: no paid request in the logs of the last 7 days matches them.",
       ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    [1, 1, "Est. savings leaves out the only cache hit", "it"],
+    [1, 3, "It leaves out 1 of 3 cache hits", "it"],
+    [3, 3, "Est. savings leaves out 3 of 3 cache hits", "them"],
+  ])("speaks of %s hit left out of %s", (uncounted_hits, hits, says, which) => {
+    const value = uncounted_hits < hits ? "0.5" : null;
+    showSavings({ value, hits, uncounted_hits });
+    expect(
+      screen.getByText(new RegExp(`${says}: .* matches ${which}\\.$`)),
+    ).toBeInTheDocument();
+  });
+
+  // The average of two costs can be more than what the answers had cost, so it
+  // is no "at least", also when other hits are left out.
+  it.each([0, 5])("says about for an average (%s left out)", (left) => {
+    expect(
+      showSavings({
+        value: "0.480000",
+        hits: 4 + left,
+        uncounted_hits: left,
+        averaged_hits: 4,
+      }),
+    ).toBe("Est. savings\u2248\u00a0$0.48");
+    expect(
+      screen.getByText(/^Est. savings is about what .* their average counts\./),
     ).toBeInTheDocument();
   });
 

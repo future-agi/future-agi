@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -279,11 +280,24 @@ func (p *Provider) releaseSemaphore(ctx context.Context) {
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
-// AddsParts reports whether a schema goes out in another field than before
-// (server/added_parts.go).
-func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
+// AddsSchema reports whether a schema goes out in another field than before, and
+// AddsParts whether a tool result does with more than before (server/added_parts.go).
+func (p *Provider) AddsSchema(req *models.ChatCompletionRequest) bool {
 	schema := models.AnswerSchema(req.ResponseFormat)
 	return schema != nil && p.ServesNativeGenAI(req.Model) && !genaifmt.FitsResponseSchema(schema)
+}
+
+func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
+	api, model := p.modelTarget(req.Model)
+	if api == vertexGemini {
+		return models.AddsParts(models.RouteGemini, req)
+	}
+	partner, ok := p.partners[api].(interface {
+		AddsParts(*models.ChatCompletionRequest) bool
+	})
+	asked := *req
+	asked.Model = model
+	return ok && partner.AddsParts(&asked)
 }
 
 // ChatRouteDrops reports drops only for an otherwise valid Gemini attempt.
@@ -491,7 +505,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "gemini: reading response")
 	}
@@ -552,7 +566,8 @@ func nextStreamData(scanner *bufio.Scanner) (string, error) {
 	if data.Len() == 0 {
 		return "", io.EOF
 	}
-	return strings.TrimSuffix(data.String(), "\n"), nil
+	event := strings.TrimSuffix(data.String(), "\n")
+	return event, answer.Check(event)
 }
 
 // StreamChatCompletion sends a streaming request to Gemini.
@@ -830,7 +845,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "gemini native response")
 	}

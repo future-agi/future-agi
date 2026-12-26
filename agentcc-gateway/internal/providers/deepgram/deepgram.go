@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
@@ -189,7 +190,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxTranscriptBodyBytes))
+	respBody, err := answer.Read(resp.Body, maxTranscriptBodyBytes)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "deepgram: reading transcription response")
 	}
