@@ -119,6 +119,10 @@ const signed = (value, text) => `${value < 0 ? MINUS : "+"}${text}`;
 // for a rate, else the measure's own unit, or units hit for a count.
 const anchorScale = (unit) => (unit === "points" ? 100 : 1);
 
+/** Whether a step in this unit can be better or worse: nothing tests one of
+ * money, time or a score, so each of those is grey. */
+export const stepsTakeSides = (unit) => unit === "points" || unit === "count";
+
 /** One step of "What moved": "−2.1" points, "+$0.0031", "−120 ms", "+48". */
 export function stepText(value, unit) {
   if (!Number.isFinite(value)) return "–";
@@ -176,9 +180,8 @@ export function waterfall(items, extra = {}, { expand = false } = {}) {
   const mode = extra?.mode ?? "compare";
   const pull = mode === "pull";
   const direction = extra?.higher_is_better;
-  // Nothing tests a step of money, time or a score: none is better or worse.
-  const toned = unit === "points" || unit === "count";
-  const hib = toned && typeof direction === "boolean" ? direction : null;
+  const hib =
+    stepsTakeSides(unit) && typeof direction === "boolean" ? direction : null;
   const startItem = list.find((item) => item.kind === "start");
   const endItem = list.find((item) => item.kind === "end");
   const startValue = extra?.start?.value ?? startItem?.value;

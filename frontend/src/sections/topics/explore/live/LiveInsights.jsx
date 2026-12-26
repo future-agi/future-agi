@@ -59,8 +59,10 @@ import {
   shortDay,
   signedChange,
   stepText,
+  stepsTakeSides,
   waterfall,
 } from "../exploreModel";
+import { UNTESTED_CHANGE } from "../measures";
 import { topicsKeys } from "../api/topicsKeys";
 import { evalsSince } from "../topic/topicPageModel";
 import { useSimulateReady } from "../topic/loop/useLoopSteps";
@@ -98,10 +100,11 @@ const SIGNALS = [
   { id: "left_mid", label: "Left mid-conversation" },
   { id: "asked_human", label: "Asked for a human" },
 ];
+const MOVED_SHARE =
+  "Each bar is one topic's share of the change, from the number before to the number now.";
 // How to read each view: the title's tooltip, with its scope and week.
 const VIEW_HOW = {
-  moved:
-    "Each bar is one topic's share of the change, from the number before to the number now. Red was served worse, green better, grey is more or fewer asking.",
+  moved: `${MOVED_SHARE} Red was served worse, green better, grey is more or fewer asking.`,
   trends:
     "One small chart per topic: 14 days of volume, last week in grey and this week in colour. Growing or fading: more or fewer than last week, by 30% or more compared with the other sessions.",
   hurt: "Each row is one group of a topic against the rest of that topic: the bar is the group, the tick everyone else. Only clear gaps are listed.",
@@ -112,6 +115,15 @@ const VIEW_HOW = {
     "Errors logged on the left, what users did on the right. The dashed lines are the project's averages.",
   spend:
     "Each topic's share of spend against its share of sessions; the darker part was spent on sessions left unresolved.",
+};
+// What moved for money, time or a score, whose steps are all grey, with a
+// compare and with none.
+const MOVED_GREY = "Grey: not tested, so it may be chance.";
+const movedHow = ({ step_unit: unit, mode }) => {
+  if (!unit || stepsTakeSides(unit)) return VIEW_HOW.moved;
+  return mode === "pull"
+    ? `Each bar is how far one topic pulls the number from the average. ${MOVED_GREY}`
+    : `${MOVED_SHARE} ${MOVED_GREY}`;
 };
 // The topics folded into "+N more": steady, or with too few sessions last
 // week to say.
@@ -778,11 +790,18 @@ function MovedView({ data, open, compare, filtered = false, units = null }) {
                 ? "Happens less"
                 : "The topic was served better",
           },
-          tones.has("volume") && {
-            color: colors.volume,
-            label: "Volume",
-            tip: "More or fewer people asked about the topic",
-          },
+          // A step of more or fewer asking is grey too: one word for them all.
+          stepsTakeSides(model.unit)
+            ? tones.has("volume") && {
+                color: colors.volume,
+                label: "Volume",
+                tip: "More or fewer people asked about the topic",
+              }
+            : {
+                color: colors.neutral,
+                label: "Not tested",
+                tip: UNTESTED_CHANGE,
+              },
         ]}
       />
       <Typography variant="s1" color="text.secondary" display="block">
@@ -3749,7 +3768,11 @@ export default function LiveInsights({
         DIAGNOSTICS.find((d) => d.id === view)?.label;
   // The title's tooltip: how to read the card, its scope and its week.
   const week = `${shortDay(scope.start)} – ${shortDay(scope.end)}`;
-  const how = [VIEW_HOW[view], data?.scope_tag, week]
+  const how = [
+    view === "moved" ? movedHow(extra) : VIEW_HOW[view],
+    data?.scope_tag,
+    week,
+  ]
     .filter(Boolean)
     .join(" · ");
   // A report asking why a topic is worse for one group, from its row.

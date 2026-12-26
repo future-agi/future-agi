@@ -538,6 +538,54 @@ describe("What moved", () => {
     ).toBeVisible();
   });
 
+  // A dearer topic is as grey as a busier one, and was said to be "more or
+  // fewer asking".
+  it.each([
+    ["compare", "Each bar is one topic's share of the change"],
+    ["pull", "Each bar is how far one topic pulls the number from the average"],
+  ])(
+    "says that the grey steps of a cost are not tested (%s)",
+    async (mode, how) => {
+      reads.views.moved = envelope("moved", {
+        title: "What moved",
+        items: [
+          { kind: "start", topic_id: null, name: "Before", value: 0.02 },
+          { kind: "topic", topic_id: "a", name: "Refund status", value: 0.004 },
+        ],
+        extra: {
+          mode,
+          step_unit: "usd",
+          higher_is_better: false,
+          start: { label: "Before", value: 0.02 },
+        },
+      });
+      setup("moved");
+      expect(screen.getByText("Not tested").parentElement).toHaveAttribute(
+        "title",
+        "Not tested, so it may be chance",
+      );
+      for (const side of ["Worse", "Better", "Up", "Down", "Volume"])
+        expect(screen.queryByText(side)).toBeNull();
+      fireEvent.mouseOver(screen.getByRole("heading", { name: "What moved" }));
+      const tip = await screen.findByRole("tooltip");
+      expect(tip).toHaveTextContent(how);
+      expect(tip).toHaveTextContent("Grey: not tested, so it may be chance.");
+      expect(tip).not.toHaveTextContent(/Red was served worse|fewer asking/);
+    },
+  );
+
+  it("keeps the colours' meaning in the hint of a rate", async () => {
+    reads.views.moved = moved;
+    setup("moved");
+    expect(screen.queryByText("Not tested")).toBeNull();
+    fireEvent.mouseOver(
+      screen.getByRole("heading", { name: "What moved this week" }),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Red was served worse, green better, grey is more or fewer asking.",
+    );
+  });
+
   it("fades a topic where handing over is expected and says so", () => {
     reads.views.moved = envelope("moved", {
       ...moved,
