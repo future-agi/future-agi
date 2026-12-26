@@ -67,6 +67,7 @@ def test_gateway_view_read_mcp_resource_and_get_prompt_org_scoped():
     with (
         patch.object(view, "_current_org", return_value=org),
         patch.object(view, "_is_org_admin_or_owner", return_value=True),
+        patch("agentcc.views.gateway.mcp_admin.item_virtual_server", return_value=None),
     ):
         with patch(
             "agentcc.views.gateway.get_gateway_client", return_value=mock_client
@@ -75,7 +76,7 @@ def test_gateway_view_read_mcp_resource_and_get_prompt_org_scoped():
         assert resp.status_code == 200
         assert resp.data["result"]["contents"][0]["text"] == "hello"
         mock_client.mcp_read_resource.assert_called_once_with(
-            "org-42", "file:///readme.md"
+            "org-42", "file:///readme.md", None
         )
 
         with patch(
@@ -85,7 +86,7 @@ def test_gateway_view_read_mcp_resource_and_get_prompt_org_scoped():
         assert resp.status_code == 200
         assert resp.data["result"]["messages"][0]["content"]["text"] == "Hi Bob"
         mock_client.mcp_get_prompt.assert_called_once_with(
-            "org-42", "greet", {"who": "Bob"}
+            "org-42", "greet", {"who": "Bob"}, None
         )
 
         # As the lists answer: no internal address, and the status says what it is.

@@ -355,8 +355,13 @@ func authorizeResource(s *Server, cc *CallContext) *Denial {
 	if v := callViewOf(cc); v != nil {
 		m, res, ok := v.resource(uri)
 		rule := ""
+		if item := cc.legacy.listed; item != nil {
+			if m, res, ok = v.listedResource(cc, item); !ok {
+				rule = v.leftOut(item, nil)
+			}
+		}
 		if ok {
-			rule = v.itemRefusal(cc, m, res.URI, uri)
+			rule = v.itemRefusal(cc, m, res.URI, resourceName(m.Key(), res.URI))
 		}
 		if !ok || rule != "" {
 			if rest, scheme := strings.CutPrefix(uri, resourceScheme); !ok && scheme {
@@ -415,6 +420,11 @@ func authorizePrompt(s *Server, cc *CallContext) *Denial {
 	if v := callViewOf(cc); v != nil {
 		e, ok := v.prompts.Lookup(name)
 		rule := ""
+		if item := cc.legacy.listed; item != nil {
+			if e, ok = v.listedPrompt(cc, item); !ok {
+				rule = v.leftOut(item, v.prompts.Rejected)
+			}
+		}
 		if ok {
 			rule = v.itemRefusal(cc, e.Member, e.Name, e.Exposed)
 		}

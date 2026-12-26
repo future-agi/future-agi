@@ -301,9 +301,19 @@ Proof: `TestTriggerRefusedEventCanBeSentAgain`,
 - When an access rule refuses a read in the console, the answer names the setting.
   Before, it said "Resource not found" or "Unknown prompt". An organization that
   never set its MCP access default can read them, as it can already try its tools.
+- An item of a server from the connector catalog is read through the connector's own
+  virtual server, as Try a tool does, so its access rules apply. For this the two calls
+  on the gateway, `POST /-/mcp/resources/read` and `POST /-/mcp/prompts/get`, take an
+  optional `vs`, as `POST /-/mcp/test` does.
+- An item opens also when the organization's default virtual server has flat names, or
+  has the server as an account, such as `docs@work`.
+- What the default virtual server leaves out is not served: an item of a server that it
+  does not have, and a prompt whose flat name is already in use. The page says which
+  setting it is.
 - What agents and other MCP clients list and read has not changed.
 
-Proof: `TestMCPAdminListsAndReadsEachItem`, `TestGatewayMCPResourcesAndPrompts`.
+Proof: `TestMCPAdminOpensEachListedItem`, `TestMCPAdminOpensNothingElse`,
+`TestGatewayMCPResourcesAndPrompts`.
 
 **Who notices:** people who open Gateway > MCP > Resources and prompts, or a
 server's details. **What to do:** nothing.
