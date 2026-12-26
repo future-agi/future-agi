@@ -9,17 +9,20 @@ import {
 } from "src/utils/test-utils";
 import BulkExportButton from "../BulkExportButton";
 
-const { post, get, patch, del, enqueueSnackbar } = vi.hoisted(() => ({
-  post: vi.fn(),
-  get: vi.fn(),
-  patch: vi.fn(),
-  del: vi.fn(),
-  enqueueSnackbar: vi.fn(),
-}));
+const { post, get, patch, del, enqueueSnackbar, canManage } = vi.hoisted(
+  () => ({
+    post: vi.fn(),
+    get: vi.fn(),
+    patch: vi.fn(),
+    del: vi.fn(),
+    enqueueSnackbar: vi.fn(),
+    canManage: vi.fn(() => true),
+  }),
+);
 // Scheduled export controls follow the integrations role; act as an admin.
 vi.mock("src/sections/settings/integrations/access", async (original) => ({
   ...(await original()),
-  useCanManageIntegrations: () => true,
+  useCanManageIntegrations: canManage,
 }));
 vi.mock("src/utils/axios", async (original) => ({
   ...(await original()),
@@ -37,6 +40,7 @@ afterEach(() => {
   post.mockReset();
   patch.mockReset();
   del.mockReset();
+  canManage.mockReturnValue(true);
 });
 
 const columns = [
@@ -117,6 +121,29 @@ describe("export schedule management", () => {
       within(second).getByRole("switch", { name: /enabled/i }),
     ).not.toBeChecked();
     expect(dialog).not.toHaveTextContent(/secret|access key/i);
+  });
+
+  it("marks a schedule whose last run failed", async () => {
+    await openSchedules([
+      { ...daily, last_status: "failed" },
+      { ...hourly, last_status: "completed" },
+    ]);
+    await screen.findByText(/daily-bucket\/walk\//);
+    expect(rowFor("daily-bucket")).toHaveTextContent("Last run failed");
+    expect(rowFor("daily-bucket")).toHaveTextContent(
+      "Save the schedule to run it as you.",
+    );
+    expect(rowFor("hourly-bucket")).not.toHaveTextContent("Last run failed");
+  });
+
+  it("shows a failed run to a member without the re-save hint", async () => {
+    canManage.mockReturnValue(false);
+    await openSchedules([{ ...daily, last_status: "failed" }]);
+    await screen.findByText(/daily-bucket\/walk\//);
+    expect(rowFor("daily-bucket")).toHaveTextContent("Last run failed");
+    expect(rowFor("daily-bucket")).not.toHaveTextContent(
+      "Save the schedule to run it as you.",
+    );
   });
 
   it("shows the empty state", async () => {

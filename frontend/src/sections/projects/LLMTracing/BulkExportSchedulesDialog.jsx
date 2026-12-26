@@ -16,6 +16,7 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
+import Label from "src/components/label";
 import axios, { endpoints } from "src/utils/axios";
 import IntegrationAdminOnly from "src/sections/settings/integrations/IntegrationAdminOnly";
 import { useCanManageIntegrations } from "src/sections/settings/integrations/access";
@@ -557,6 +558,24 @@ export default function BulkExportSchedulesDialog({ projectId, onClose }) {
                           `Last run: ${formatLastRun(schedule.last_run_at)}`,
                         ].join(" · ")}
                       </Typography>
+                      {schedule.last_status === "failed" && (
+                        <Stack
+                          direction="row"
+                          spacing={1}
+                          alignItems="center"
+                          sx={{ mt: 0.5 }}
+                        >
+                          <Label color="error">Last run failed</Label>
+                          {canManage && (
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                            >
+                              Save the schedule to run it as you.
+                            </Typography>
+                          )}
+                        </Stack>
+                      )}
                     </Stack>
                     <IntegrationAdminOnly allowed={canManage}>
                       <FormControlLabel

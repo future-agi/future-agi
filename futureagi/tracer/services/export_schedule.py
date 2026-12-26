@@ -126,6 +126,27 @@ def window_start(*, watermark, now, interval, lookback):
     return max(watermark, now - max(lookback, 2 * INTERVALS[interval]))
 
 
+def last_run_status(schedule_id) -> str | None:
+    """The status of the schedule's newest run, or None before its first run."""
+    return (
+        BulkExportJob.objects.filter(schedule_id=schedule_id)
+        .order_by("-created_at")
+        .values_list("status", flat=True)
+        .first()
+    )
+
+
+def last_run_statuses(schedule_ids) -> dict:
+    """The newest run's status per schedule, in one query."""
+    rows = (
+        BulkExportJob.objects.filter(schedule_id__in=schedule_ids)
+        .order_by("schedule_id", "-created_at")
+        .distinct("schedule_id")
+        .values_list("schedule_id", "status")
+    )
+    return dict(rows)
+
+
 def _enqueue(job_id):
     from tracer.tasks.bulk_export import process_bulk_export
 

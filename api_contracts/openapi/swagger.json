@@ -373055,6 +373055,12 @@
                     "readOnly": true,
                     "x-nullable": true
                 },
+                "last_status": {
+                    "title": "Last status",
+                    "type": "string",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "enabled": {
                     "title": "Enabled",
                     "type": "boolean",

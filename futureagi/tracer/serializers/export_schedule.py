@@ -1,6 +1,7 @@
 import ipaddress
 import json
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from rest_framework import serializers
 
@@ -405,6 +406,16 @@ class ExportConnectionResultSerializer(serializers.Serializer):
 
 class ExportScheduleReadSerializer(serializers.ModelSerializer):
     destination = ExportDestinationReadSerializer(read_only=True)
+    last_status = serializers.SerializerMethodField()
+
+    def get_last_status(self, schedule) -> str | None:
+        """The newest run's status; never its error text."""
+        statuses: dict[UUID, str] | None = self.context.get("last_statuses")
+        if statuses is not None:
+            return statuses.get(schedule.id)
+        from tracer.services.export_schedule import last_run_status
+
+        return last_run_status(schedule.id)
 
     class Meta:
         model = ExportSchedule
@@ -419,6 +430,7 @@ class ExportScheduleReadSerializer(serializers.ModelSerializer):
             "destination",
             "interval",
             "last_run_at",
+            "last_status",
             "enabled",
             "created_at",
             "updated_at",
