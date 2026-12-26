@@ -3424,6 +3424,12 @@ container start (or when its image is built).
     text = "`on` (or `true`, `1`) turns on the API reads only the Insights hub makes, such as the recent Instant eval questions across projects. Off, they answer 404. Self-hosted installs that turn on `VITE_INSIGHTS_HUB` for the web app must set this to `on` as well. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
+    keys = ["ASK_VERSION_SPLIT"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "`on` (or `true`, `1`) lets an Instant eval question split its answers by prompt version: each run stores the prompt version of every row it reads. Runs made while it is off have no version to split by. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
     keys = ["WHY_EXPLAINER"]
     default = "`off`"
     setups = ["S", "D", "H"]
