@@ -20,6 +20,8 @@ const NOT_CONFIRMED =
   "The gateway stopped this batch because it could not confirm the access it was submitted with.";
 
 const ENDED_BY_GATEWAY = {
+  key_revoked:
+    "The gateway stopped this batch because the API key it was submitted with was revoked, has expired or was removed.",
   owner_lost:
     "The gateway stopped while this batch ran. A request without a result may still have run. Submit it again only if you need its answer.",
   delegation_expired:

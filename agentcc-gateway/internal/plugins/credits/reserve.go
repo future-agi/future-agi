@@ -103,11 +103,49 @@ func (p *Plugin) ReserveAdd(rc *models.RequestContext, providerID, model string)
 	if !est.Priced {
 		return false, nil
 	}
+	prevHold := rc.Billing.HoldMicros
+	prevExcess := rc.Billing.HoldExcessMicros
+	prevAttemptHold := rc.Billing.AttemptHoldMicros
+	prevUnanswered := rc.Billing.UnansweredMicros
 	refused, err := p.holdOutput(rc, providerID, model, est, billing.ReserveAdd)
 	if err != nil {
 		return false, err
 	}
+	if refused == nil && !rc.Billing.OwnedRequest {
+		rc.Billing.LastAddPending = true
+		rc.Billing.LastAddMicros = rc.Billing.HoldMicros - prevHold
+		rc.Billing.LastAddPrevExcessMicros = prevExcess
+		rc.Billing.LastAddPrevAttemptHold = prevAttemptHold
+		rc.Billing.LastAddPrevUnanswered = prevUnanswered
+	}
 	return refused == nil, nil
+}
+
+// ReleaseLastAdd gives back the hold taken by the most recent ReserveAdd when
+// startAttempt skips that fallback hop before dispatching it.
+func (p *Plugin) ReleaseLastAdd(rc *models.RequestContext) {
+	if rc == nil || rc.Flags.AdmissionDryRun != nil || !rc.Billing.LastAddPending {
+		return
+	}
+	rc.Billing.LastAddPending = false
+	give := rc.Billing.LastAddMicros
+	rc.Billing.LastAddMicros = 0
+	if rc.Billing.OwnedRequest || !rc.Billing.Reserved || p.orgLedger == nil {
+		return
+	}
+	if give > 0 {
+		acct, err := p.orgLedger.ReleaseAdd(context.Background(), orgIDOf(rc), rc.RequestID, give)
+		if err != nil {
+			slog.Warn("managed credits: could not release skipped fallback hold", "request_id", rc.RequestID, "org_id", orgIDOf(rc), "micros", give, "error", err)
+			return
+		}
+		rc.Billing.HoldMicros = max(rc.Billing.HoldMicros-give, 0)
+		available := acct.AvailableMicros()
+		rc.Billing.CreditsRemainingMicros = &available
+	}
+	rc.Billing.HoldExcessMicros = rc.Billing.LastAddPrevExcessMicros
+	rc.Billing.AttemptHoldMicros = rc.Billing.LastAddPrevAttemptHold
+	rc.Billing.UnansweredMicros = rc.Billing.LastAddPrevUnanswered
 }
 
 // Void releases the request's unsettled hold (BillingHooks).
@@ -278,6 +316,7 @@ func (p *Plugin) estimateAt(rc *models.RequestContext, providerID, model string,
 		}
 	}
 	est := admission.WorstCase(rc, providerID, model, prices, p.settings.markupBps(), p.defaultMaxOut(rc, providerID, model))
+	rc.Billing.StoppedMicros, rc.Billing.FeeMicros = p.stoppedMicros(rc, providerID, model, prices, est), 0
 	rc.Billing.InclusiveHoldMicros = 0
 	if est.Inclusive {
 		rc.Billing.InclusiveHoldMicros = est.Micros
@@ -289,6 +328,29 @@ func (p *Plugin) estimateAt(rc *models.RequestContext, providerID, model string,
 		rc.Metadata[metaBillingAlert] = "unpriced"
 	}
 	return est
+}
+
+// stoppedMicros is BillingState.StoppedMicros for a hop with estimate est: a call
+// without an answer, for at most managed.reserve_default_output_tokens of output. A
+// caller's own limit can be far above what a stopped stream produced.
+func (p *Plugin) stoppedMicros(rc *models.RequestContext, providerID, model string, prices models.PriceLookup, est admission.Estimate) func(*models.RequestContext) int64 {
+	if !rc.IsStream || rc.Request == nil || !est.Priced || est.Inclusive {
+		return nil
+	}
+	return func(rc *models.RequestContext) int64 {
+		most := p.settings.ReserveDefaultOutputTokens
+		if most > 0 && rc.Request != nil && billing.OutputCap(rc.Request, p.defaultMaxOut(rc, providerID, model)) > most {
+			req := *rc.Request
+			req.MaxTokens, req.MaxCompletionTokens = &most, nil
+			if lower := admission.WorstCaseOf(rc, &req, providerID, model, prices, p.settings.markupBps(), most); lower.Priced {
+				est = lower
+			}
+		}
+		if est.UnansweredMicros != nil {
+			return *est.UnansweredMicros
+		}
+		return est.Micros
+	}
 }
 
 // defaultMaxOut is the least output a request with no max_tokens is held for:

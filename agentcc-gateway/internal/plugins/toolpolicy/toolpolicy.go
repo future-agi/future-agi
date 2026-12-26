@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -248,6 +249,9 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	}
 
 	removedCount := len(rc.Request.Tools) - len(filtered)
+	if removedCount > 0 {
+		dropChoiceOfRemoved(rc.Request, filtered)
+	}
 	rc.Request.Tools = filtered
 
 	if hasLegacyFunctions {
@@ -315,6 +319,21 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	noteRemovedNames(rc, removedNames)
 
 	return pipeline.ResultContinue()
+}
+
+// dropChoiceOfRemoved takes out of req what a provider refuses once only kept is left of
+// its tools: any choice when no tool is left, and one that names a function that went. A
+// list of allowed tools stays: without it the model could call the others.
+func dropChoiceOfRemoved(req *models.ChatCompletionRequest, kept []models.Tool) {
+	if len(kept) == 0 {
+		req.ToolChoice, req.ParallelToolCalls = nil, nil
+		return
+	}
+	name, ok := models.NamedToolChoice(req.ToolChoice)
+	named := func(tool models.Tool) bool { return tool.IsFunction() && tool.Function.Name == name }
+	if ok && slices.ContainsFunc(req.Tools, named) && !slices.ContainsFunc(kept, named) {
+		req.ToolChoice = nil
+	}
 }
 
 // noteRemovedNames records how many names of tools on servers the policy took out of the

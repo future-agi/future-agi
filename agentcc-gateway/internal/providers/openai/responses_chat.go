@@ -441,7 +441,8 @@ func responsesRequestFor(req *models.ChatCompletionRequest, stream bool, model s
 		return nil, err
 	}
 	out.ToolChoice = choice
-	for _, m := range req.Messages {
+	messages := models.NormalizeLegacyFunctionCalls(req.Messages)
+	for _, m := range messages {
 		if m.Role == "assistant" {
 			for _, tc := range m.ToolCalls {
 				if tc.Type != "" && tc.Type != "function" {
@@ -450,7 +451,7 @@ func responsesRequestFor(req *models.ChatCompletionRequest, stream bool, model s
 			}
 		}
 	}
-	for _, m := range req.Messages {
+	for _, m := range messages {
 		items, err := responsesInput(m)
 		if err != nil {
 			return nil, err
@@ -1003,13 +1004,16 @@ func checkOutputItem(itemType string) *models.APIError {
 
 // finishReason is the chat finish reason for a response that ended.
 func (r *responsesResponse) finishReason(calledTools bool) string {
-	if r.Status == "incomplete" && r.IncompleteDetails != nil {
-		switch r.IncompleteDetails.Reason {
-		case "max_output_tokens":
-			return "length"
-		case "content_filter":
-			return "content_filter"
+	if r.Status == "incomplete" {
+		if r.IncompleteDetails != nil {
+			switch r.IncompleteDetails.Reason {
+			case "max_output_tokens":
+				return "length"
+			case "content_filter":
+				return "content_filter"
+			}
 		}
+		return "length"
 	}
 	if calledTools {
 		return "tool_calls"
