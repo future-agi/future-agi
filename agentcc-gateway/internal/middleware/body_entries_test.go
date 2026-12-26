@@ -296,6 +296,14 @@ func TestAnEntryCountsForWhatItsCheckNeeds(t *testing.T) {
 		{"/v1/rerank", `{"documents":[`, `"a@b.co"`, `]}`, RewritingChecks, 1167},
 		{"/v1/search", `{"query":[`, `"a"`, `]}`, ReadingChecks, 409},
 		{"/v1/search", `{"query":[`, `"a@b.co"`, `]}`, RewritingChecks, 1167},
+		{assistantsAPI, `{"query":[`, `"a@b.co"`, `]}`, ReadingChecks, 703},
+		{assistantsAPI, `{"query":[`, `"a@b.co"`, `]}`, RewritingChecks, 1302},
+		{assistantsAPI, `{"messages":[`, `{"role":"user","content":"a@b.co"}`, `]}`, ReadingChecks, 705},
+		{assistantsAPI, `{"additional_messages":[`, `{"role":"user","content":"a@b.co"}`, `]}`, RewritingChecks, 1387},
+		{assistantsAPI, `{"messages":[{"role":"user","content":[`, `{"type":"text","text":"a@b.co"}`, `]}]}`, RewritingChecks, 720},
+		{assistantsAPI, `{"tool_outputs":[`, `{"tool_call_id":"a","output":"a@b.co"}`, `]}`, ReadingChecks, 633},
+		{assistantsAPI, `{"tool_outputs":[`, `{"tool_call_id":"a","output":"a@b.co"}`, `]}`, RewritingChecks, 1299},
+		{assistantsAPI, `{"tools":[`, `{"type":"function","function":{"name":"a"}}`, `]}`, RewritingChecks, 398},
 		{genAIWithoutText, `{"content":{"parts":[`, `{"text":"a@b.co"}`, `]}}`, ReadingChecks, 511},
 		{genAIWithoutText, `{"content":{"parts":[`, `{"text":"a@b.co"}`, `]}}`, RewritingChecks, 776},
 	} {
@@ -351,6 +359,11 @@ func TestOnlyRoutesWithAKeyHaveEntryLists(t *testing.T) {
 		"/v1beta:countTokens":                      "",
 		genAIWithoutText:                           "",
 		"/v1/models":                               "",
+		"/v1/threads":                              assistantsAPI,
+		"/v1/threads/t/runs":                       assistantsAPI,
+		"/v1/vector_stores/v/search":               assistantsAPI,
+		"/v1/assistants":                           assistantsAPI,
+		"/v1/threadsy":                             "",
 	} {
 		if got := EntryLists(path); got != want {
 			t.Errorf("EntryLists(%q) = %q, want %q", path, got, want)

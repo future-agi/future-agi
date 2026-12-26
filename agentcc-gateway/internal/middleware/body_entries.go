@@ -97,8 +97,21 @@ var (
 		"/v1/search": {
 			{name: "query", str: embedded},
 		},
+		// They go to the provider as they came, and only the checks decode them.
+		assistantsAPI: {
+			{name: "messages", object: [3]int64{60, 650, 1320}},
+			{name: "additional_messages", object: [3]int64{60, 650, 1320}},
+			{name: "content", object: [3]int64{60, 270, 630}},
+			{name: "tool_outputs", object: [3]int64{60, 560, 1230}},
+			{name: "tools", object: [3]int64{60, 90, 260}},
+			{name: "query", str: [3]int64{60, 720, 1330}},
+		},
 	}
 )
+
+// assistantsAPI stands for the bodies of assistants, threads and vector stores, where a
+// field means the same in each body that has it.
+const assistantsAPI = "assistants"
 
 // genAIWithoutText stands for the calls of Google's API whose answer has no text:
 // countTokens and embedContent.
@@ -130,6 +143,11 @@ func EntryLists(path string) string {
 	}
 	if _, ok := entryLists[path]; ok && strings.HasPrefix(path, "/v1/") {
 		return path
+	}
+	for _, api := range []string{"/v1/assistants", "/v1/threads", "/v1/vector_stores"} {
+		if rest, ok := strings.CutPrefix(path, api); ok && (rest == "" || rest[0] == '/') {
+			return assistantsAPI
+		}
 	}
 	return ""
 }

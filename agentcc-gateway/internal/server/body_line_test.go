@@ -156,7 +156,8 @@ func TestBodyLineWhoWaits(t *testing.T) {
 	}
 	large := `{"messages":["` + lineText + `"]}`
 	paths := append(slices.Collect(maps.Keys(lineRoutes)), "/v1/batches", "/v1beta/models/gemini-held:generateContent", "/v1/models/gemini-held:streamGenerateContent",
-		"/v1/count_tokens", "/v1/messages/count_tokens", "/v1/rerank", "/v1/search", "/v1beta/models/gemini-held:countTokens", "/v1beta/models/gemini-held:embedContent")
+		"/v1/count_tokens", "/v1/messages/count_tokens", "/v1/rerank", "/v1/search", "/v1beta/models/gemini-held:countTokens", "/v1beta/models/gemini-held:embedContent",
+		"/v1/threads", "/v1/vector_stores/v/search")
 	for _, path := range paths {
 		for _, contentType := range []string{"application/json", "text/plain", ""} {
 			rr := send(path, heldBodyKey, contentType, large)
@@ -225,6 +226,9 @@ func TestEntriesNeedRoomOnEveryRoute(t *testing.T) {
 		"/v1/messages/count_tokens":                  `{"messages":[` + entries + `]}`,
 		"/v1/rerank":                                 `{"documents":[` + texts + `]}`,
 		"/v1/search":                                 `{"query":[` + texts + `]}`,
+		"/v1/threads":                                `{"messages":[` + entries + `,` + entries + `]}`,
+		"/v1/threads/t/runs":                         `{"additional_messages":[` + entries + `,` + entries + `]}`,
+		"/v1/vector_stores/v/search":                 `{"query":[` + texts + `]}`,
 	}
 	for name, tc := range map[string]struct {
 		limit   int64
