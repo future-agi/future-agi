@@ -276,7 +276,7 @@ def _try_session_navigation_ch(
         from tracer.services.clickhouse.read_budget import WallCappedAnalytics
 
         deadline = ReadDeadline.start(deadline.remaining_ms(NAVIGATION_SCAN_CAP_MS))
-        service = WallCappedAnalytics(service, deadline, floor_ms=25)
+        capped_service = WallCappedAnalytics(service, deadline, floor_ms=25)
 
         filters = query_data.get("filters", [])
         sort_params = query_data.get("sort_params", [])
@@ -321,7 +321,7 @@ def _try_session_navigation_ch(
                 message_refs=reads_messages
             )
 
-        nav_result = service.execute_ch_query(
+        nav_result = capped_service.execute_ch_query(
             nav_query,
             nav_params,
             timeout_ms=deadline.remaining_ms(),
@@ -333,7 +333,7 @@ def _try_session_navigation_ch(
         with lazy_read_state_snapshot(nav_read_state):
             hydrated = _hydrate_navigation_messages(
                 nav_result.data,
-                service,
+                capped_service,
                 filters=filters,
                 sort_params=sort_params,
                 deadline=deadline,
