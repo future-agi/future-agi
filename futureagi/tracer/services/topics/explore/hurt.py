@@ -879,15 +879,12 @@ def value_totals(
     bucketed = (res.get("property") or {}).get("kind") == "buckets"
     if bucketed:
         for val in values:
-            cut = val.get("cut") or {}
-            if val.get("is_other") or val.get("is_unset") or not cut:
-                continue
-            lo, hi = cut.get("lo"), cut.get("hi")
-            totals[vkey(val.get("v"))] = sum(
-                n
-                for number, n in entry["numbers"].items()
-                if (lo is None or number >= lo) and (hi is None or number < hi)
-            )
+            if val.get("cut") and not (val.get("is_other") or val.get("is_unset")):
+                totals[vkey(val.get("v"))] = 0
+        for number, n in entry["numbers"].items():
+            v = split.bucket_of(values, number)
+            if v is not None:
+                totals[vkey(v)] += n
     else:
         for val in values:
             if not (val.get("is_other") or val.get("is_unset")):
