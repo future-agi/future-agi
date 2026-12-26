@@ -143,28 +143,71 @@ Answers.propTypes = {
   linksOf: PropTypes.func.isRequired,
 };
 
-/** What was written more than once, most often first. */
+/** What was written more than once, most often first. The words are what there
+ * is to read: they get the row, and a thin line below it is their share. */
 function SaidMost({ report, linksOf }) {
   const { distribution, details } = report;
-  const bars = details.said_most.map((said) => ({
-    key: said.text,
-    name: said.text,
-    count: said.n,
-    share: said.n / distribution.n,
-    items: said.items,
-  }));
   return (
-    <Bars
-      bars={bars}
-      isStrong
-      linksOfBar={(bar) =>
-        bar.name.length > MAX_LINKED_TEXT
-          ? []
-          : linksOf(bar.items, {
-              answer: barAnswer("text", { value: bar.name }),
-            })
-      }
-    />
+    <Box component="ul" sx={LIST_SX}>
+      {details.said_most.map(({ text, n, items }) => (
+        <li key={text}>
+          <OpensItems
+            links={
+              text.length > MAX_LINKED_TEXT
+                ? []
+                : linksOf(items, {
+                    answer: barAnswer("text", { value: text }),
+                  })
+            }
+            label={`${text}: ${plural(n, "answer")}`}
+            data-testid="score-bar"
+            sx={{
+              ...ROW_SX,
+              py: 0.75,
+              rowGap: 0.5,
+              alignItems: "baseline",
+              gridTemplateColumns:
+                "minmax(0, 1fr) minmax(24px, auto) minmax(36px, auto)",
+            }}
+          >
+            <Typography
+              sx={{
+                ...text12,
+                overflowWrap: "anywhere",
+                display: "-webkit-box",
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: "vertical",
+                overflow: "hidden",
+              }}
+            >
+              {text}
+            </Typography>
+            <Typography sx={COUNT_SX}>{n.toLocaleString()}</Typography>
+            <Typography sx={{ ...COUNT_SX, color: "text.tertiary" }}>
+              {percent(n / distribution.n)}
+            </Typography>
+            <Box
+              aria-hidden
+              sx={{
+                gridColumn: "1 / -1",
+                height: 4,
+                borderRadius: `${dsRadius.xs}px`,
+                bgcolor: "border.subtle",
+              }}
+            >
+              <Box
+                sx={{
+                  height: 1,
+                  width: `${(n / distribution.n) * 100}%`,
+                  borderRadius: "inherit",
+                  bgcolor: markColor,
+                }}
+              />
+            </Box>
+          </OpensItems>
+        </li>
+      ))}
+    </Box>
   );
 }
 SaidMost.propTypes = Answers.propTypes;
