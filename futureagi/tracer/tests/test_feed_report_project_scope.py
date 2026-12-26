@@ -82,6 +82,7 @@ def no_clickhouse():
         patch.object(feed, "_resolve_member_traces", side_effect=_members_without_ch),
         patch.object(feed, "_get_root_spans_batch", return_value={}),
         patch.object(feed, "_get_trace_totals_batch", return_value={}),
+        patch.object(feed, "_get_trace_costs_batch", return_value={}),
         patch.object(feed, "_get_investigation_reports_batch", return_value={}),
         patch.object(feed, "_ch_trace_preview", return_value=None),
         patch.object(feed, "_user_and_session_counts", return_value=({}, {})),
