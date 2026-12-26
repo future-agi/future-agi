@@ -108,7 +108,7 @@ class TopicAlertsView(TopicsLicenseRequired, APIView):
     def post(self, request):
         """Add an alert on a topic (or on the whole project for a drop,
         growth or new-topic alert). A second one for the same topic,
-        grouping and condition updates the first."""
+        grouping, condition and measure updates the first."""
         data = request.validated_data
         project = scoped_project(request, data["project_id"])
         if project is None:

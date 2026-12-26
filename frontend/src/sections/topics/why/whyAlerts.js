@@ -469,8 +469,9 @@ export function topicAlertPlan(explanation, { now = Date.now() } = {}) {
 
 /**
  * The topic's alert already watching what the plan would, from Topics'
- * list of the topic's alerts: Topics keeps one alert per topic, grouping
- * and condition, and a second one changes it. Null when there is none.
+ * list of the topic's alerts: Topics keeps one alert per topic, grouping,
+ * condition and measure, and a second one changes it. Null when there is
+ * none.
  */
 export function sameTopicAlert(plan, alerts) {
   if (plan?.monitor?.type !== MONITOR_TYPE.TOPIC || !Array.isArray(alerts)) {
@@ -482,7 +483,8 @@ export function sameTopicAlert(plan, alerts) {
       (alert) =>
         String(alert?.topic_id ?? "").toLowerCase() === topicId &&
         alert?.kind === plan.condition &&
-        alert?.lens === plan.monitor.lens,
+        alert?.lens === plan.monitor.lens &&
+        alert?.measure === plan.monitor.measure,
     ) ?? null
   );
 }

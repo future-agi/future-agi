@@ -26,6 +26,7 @@ from datetime import timedelta
 import structlog
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -495,7 +496,8 @@ def save_alert(
     name=None,
 ) -> UserAlertMonitor:
     """Creates the alert, or updates the one already watching this topic (or
-    the project, for a project-wide alert) in this lens for this kind. A new
+    the project, for a project-wide alert) in this lens for this kind (and
+    this measure, for a topic's measure alert). A new
     alert with no webhook and no email sends to the project's saved Topics
     webhook; with none saved it raises NoDestination."""
     config = TopicConfig.objects.filter(project=project).first()
@@ -518,6 +520,17 @@ def save_alert(
         unit_many=many,
     )
     slack = (slack_webhook_url or "").strip() or None
+    same = Q(filters__kind=kind, filters__lens=lens)
+    if metric and kind in MEASURE_KINDS:
+        on_measure = Q(filters__measure=measure)
+        if measure == DEFAULT_MEASURE:
+            # Rows saved before the measure was stored read as the default.
+            on_measure |= (
+                Q(filters__measure__isnull=True)
+                | Q(filters__measure=None)
+                | Q(filters__measure="")
+            )
+        same &= on_measure
     with transaction.atomic():
         existing = (
             UserAlertMonitor.no_workspace_objects.select_for_update()
@@ -525,9 +538,8 @@ def save_alert(
                 project=project,
                 metric=metric,
                 metric_type__in=TOPIC_METRIC_TYPES,
-                filters__kind=kind,
-                filters__lens=lens,
             )
+            .filter(same)
             .order_by("created_at")
             .first()
         )

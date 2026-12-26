@@ -20,9 +20,66 @@ import {
   seededPassesWhen,
   stepNumbers,
   stepOrder,
+  WATCH_RATE_KINDS,
+  watchAlert,
   watchCondition,
   watchKind,
+  watchMeasure,
 } from "../loopModel";
+import sameCondition from "../../../../../../../../api_contracts/topics/alert-same-condition-cases.json";
+
+describe("the alert Watch after release changes", () => {
+  const below = { id: "b", kind: "measure_below", measure: "resolution_rate" };
+  const above = { id: "a", kind: "measure_above", measure: "resolution_rate" };
+  const other = { id: "o", kind: "measure_below", measure: "satisfied_share" };
+  const count = { id: "c", kind: "volume_below", measure: "topic_volume" };
+  const growth = { id: "g", kind: "volume_jump", measure: "topic_volume" };
+  const rate = { counts: false, measure: "resolution_rate" };
+
+  it("is the rate alert on the step's measure, the drop below first", () => {
+    expect(watchAlert([other, above, below, growth], rate)).toBe(below);
+    expect(watchAlert([other, above], rate)).toBe(above);
+  });
+
+  it("is the alert of the kind a save sends, when asked for one", () => {
+    const list = [other, below, above];
+    expect(watchAlert(list, { ...rate, kind: "measure_above" })).toBe(above);
+    const onlyBelow = [other, below];
+    expect(watchAlert(onlyBelow, { ...rate, kind: "measure_above" })).toBeNull();
+  });
+
+  it("watches the resolution rate, or the error share on a basic read", () => {
+    expect(watchMeasure({ basic: false })).toBe("resolution_rate");
+    expect(watchMeasure({ basic: true })).toBe("error_share");
+  });
+
+  it("is never another measure's alert, a growth or a count alert", () => {
+    expect(watchAlert([other, growth, count], rate)).toBeNull();
+    expect(watchAlert(undefined, rate)).toBeNull();
+  });
+
+  // The backend's save_alert test reads the same cases. The step reads one
+  // topic's list, so project-wide alerts never reach it, and it saves only
+  // the rate kinds.
+  it.each(
+    sameCondition.cases
+      .filter((c) => c.saved.topic && WATCH_RATE_KINDS.includes(c.save.kind))
+      .map((c) => [c.name, c]),
+  )(
+    "treats a saved alert as the one a save changes as the backend does: %s",
+    (_name, { saved, save, updates }) => {
+      const alert = { id: "saved", kind: saved.kind, measure: saved.measure };
+      expect(
+        watchAlert([alert], { counts: false, measure: save.measure }),
+      ).toBe(updates ? alert : null);
+    },
+  );
+
+  it("is the count alert on a count goal", () => {
+    expect(watchAlert([below, growth, count], { counts: true })).toBe(count);
+    expect(watchAlert([below, growth], { counts: true })).toBeNull();
+  });
+});
 
 describe("Close the loop's step count and Simulate's result", () => {
   it("numbers only the steps it counts, so N/M matches the tiles", () => {

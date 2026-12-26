@@ -24,8 +24,8 @@ import WatchStep from "./WatchStep";
 import { useLiveRead } from "../../live/liveApi";
 import { topicListName } from "../../topicSessionsLink";
 import { useTopicDataset, useTopicEvalTask } from "./loopApi";
+import { useTopicAlerts } from "../../api/alertsApi";
 import {
-  COUNT_KIND,
   STEP_ACTIONS,
   STEP_IDS,
   TRACKED_STEPS,
@@ -35,6 +35,8 @@ import {
   goalTip,
   planTip,
   stepNumbers,
+  watchAlert,
+  watchMeasure,
 } from "./loopModel";
 import { useLoopSteps } from "./useLoopSteps";
 
@@ -52,7 +54,6 @@ import { useLoopSteps } from "./useLoopSteps";
 const DRAWER_ACTIONS = new Set(["simulate", "watch", "eval"]);
 const OPENS = new Set(["simulate", "eval"]);
 const FLASH_MS = 1200;
-const WATCH_KINDS = new Set(["measure_below", "measure_above"]);
 
 /** The rate now, as the page reads it: resolved of all, or none. */
 function resolutionOf(topic) {
@@ -76,7 +77,6 @@ export default function LiveCloseLoop({
   errors = null,
   errorsLink = null,
   silent = false,
-  alert = null,
   basic = false,
   askDenied = false,
   onAsk,
@@ -136,15 +136,19 @@ export default function LiveCloseLoop({
         countGoal: lens === "short" ? countGoal : null,
         route,
       });
-  const target = basic ? "error_share" : "resolution_rate";
+  const target = watchMeasure({ basic });
   // On the falls-short lens the goal counts units a day, and so does the
   // alert Watch after release saves.
   const watchCount =
     !basic && lens === "short" && Number.isFinite(countGoal?.goal);
-  const ours = watchCount
-    ? alert?.kind === COUNT_KIND
-    : alert?.measure === target && WATCH_KINDS.has(alert?.kind);
-  const watching = !filtered && ours && alert?.status === "on";
+  // The topic's alerts, not the page's one alert: the page leads with the
+  // alert on its own measure, which may not be the one this step watches.
+  const topicAlerts = useTopicAlerts(projectId, topic.id);
+  const alert = watchAlert(topicAlerts.data?.alerts, {
+    counts: watchCount,
+    measure: target,
+  });
+  const watching = !filtered && alert?.status === "on";
   const done = {
     [STEP_IDS.eval]: Boolean(evalTask.data),
     [STEP_IDS.dataset]: Boolean(dataset.data),
@@ -520,7 +524,6 @@ LiveCloseLoop.propTypes = {
   // The topic's sessions that logged an error, in Sessions (or Trace).
   errorsLink: PropTypes.string,
   silent: PropTypes.bool,
-  alert: PropTypes.object,
   basic: PropTypes.bool,
   askDenied: PropTypes.bool,
   // Step 1 on a project that counts runs: the topic's question in Ask.

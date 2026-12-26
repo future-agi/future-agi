@@ -2044,6 +2044,22 @@ describe("live topic chart", () => {
     expect(h.chart.mock.calls.at(-1)[0].threshold).toBeNull();
   });
 
+  it("draws no alert line for another measure's alert", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        alert: {
+          id: "a1",
+          threshold: 0.85,
+          measure: "satisfied_share",
+          kind: "measure_below",
+          status: "on",
+        },
+      }),
+    });
+    mount();
+    expect(h.chart.mock.calls.at(-1)[0].threshold).toBeNull();
+  });
+
   it("draws any rate over time, not only the resolution rate", () => {
     h.detail.mockReturnValue({
       data: detail({

@@ -168184,7 +168184,7 @@ export const getTracerTopicsAlertsCreateUrl = () => {
 /**
  * Add an alert on a topic (or on the whole project for a drop,
 growth or new-topic alert). A second one for the same topic,
-grouping and condition updates the first.
+grouping, condition and measure updates the first.
  */
 export const tracerTopicsAlertsCreate = async (
   topicAlertCreateRequestApi: TopicAlertCreateRequestApi,
