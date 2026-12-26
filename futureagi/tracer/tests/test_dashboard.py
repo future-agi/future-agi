@@ -14566,6 +14566,8 @@ class TestDashboardQueryValidation:
                 "metrics": [{"id": "latency", "type": "system_metric"}],
             },
             workspace=workspace,
+            trace_metrics=[{"source": "traces"}],
+            dataset_metrics=[],
         )
         assert scoped["project_ids"] == [str(live.id)]
 
@@ -14602,6 +14604,8 @@ class TestDashboardQueryValidation:
                 "metrics": [{"id": "latency", "type": "system_metric"}],
             },
             workspace=workspace,
+            trace_metrics=[{"source": "traces"}],
+            dataset_metrics=[],
         )
         assert scoped["project_ids"] == []
 
@@ -14648,10 +14652,12 @@ class TestDashboardQueryValidation:
                     "metrics": [{"id": "latency", "type": "system_metric"}],
                 },
                 workspace=workspace,
+                trace_metrics=[{"source": "traces"}],
+                dataset_metrics=[],
             )
 
     @pytest.mark.django_db
-    @patch("tracer.views.dashboard.AnalyticsQueryService")
+    @patch("tracer.views.dashboard.V2AnalyticsQueryService")
     def test_query_with_soft_deleted_project_returns_200_for_live_projects(
         self, mock_analytics_cls, auth_client, organization, workspace
     ):
@@ -14676,9 +14682,11 @@ class TestDashboardQueryValidation:
         soft_delete_projects(
             Project.no_workspace_objects.filter(id=deleted.id), "observe"
         )
-        mock_analytics_cls.return_value.execute_ch_query.return_value = MagicMock(
-            data=[]
-        )
+        mock_service = MagicMock()
+        mock_result = MagicMock()
+        mock_result.data = []
+        mock_service.execute_ch_query.return_value = mock_result
+        mock_analytics_cls.return_value = mock_service
 
         response = auth_client.post(
             "/tracer/dashboard/query/",
@@ -14692,6 +14700,7 @@ class TestDashboardQueryValidation:
                         "name": "latency",
                         "type": "system_metric",
                         "aggregation": "avg",
+                        "source": "traces",
                     }
                 ],
             },
