@@ -197,7 +197,9 @@ func (l *MemoryLedger) finish(org, holdID string, rec Settlement, spend int64) (
 		}
 		return SettleResult{Account: o.acct, Late: late != ""}, nil
 	}
-	o.late[holdID] = rec.LateID
+	if rec.LateID != "" {
+		o.late[holdID] = rec.LateID
+	}
 	o.release(holdID)
 	if o.waiting == holdID {
 		o.passPlace()
