@@ -62,6 +62,7 @@ func waitForCosts(t *testing.T, g *managedTestGateway, ledger string, bookers ..
 		l.redis, l.prefix = client, prefix
 		g.ledger = creditsplugin.NewOrgLedger(redisstate.NewManagedCreditStore(client, prefix))
 		g.credits.SetOrgLedger(g.ledger, true)
+		g.srv.managed.Ledger, g.srv.handlers.orgLedger = g.ledger, g.ledger // a fallback asks there
 		store = redisstate.NewFinalCostStore(client, prefix)
 	}
 	var costs http.HandlerFunc = func(w http.ResponseWriter, r *http.Request) {
@@ -722,4 +723,25 @@ func TestBrokenStreamThatWaitsGivesNoAmount(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A budget refuses a dear fallback after its hold was taken. The hold is given back, and
+// the stream that is sent in its place costs what it does without that fallback.
+func TestStoppedStreamAfterASkippedFallback(t *testing.T) {
+	const dear, dearHold = "openai/gpt-6-sol", 840_000 // 32,000 tokens at $25, plus 5%
+	eachLateCase(t, func(t *testing.T, surface, ledger string) {
+		g := newLimitGateway(t, ownKeyConfig(map[string][]string{limitCheapModel: {dear, limitModel}}), &refuseBudgetPlugin{refuseModel: dear})
+		g.managed.failFor.Store(limitCheapModel, http.StatusServiceUnavailable)
+		l := waitForCosts(t, g, ledger)
+		g.ledger.SetMicros("org-m", auth.USDToMicros(5))
+		stopStream(g, surface, limitCheapModel, 32_000, "gen-1", "gen-1")
+		l.expect(t, "at the stop", 0, true)
+		if held := g.account(t, "org-m").HeldMicros; held >= dearHold {
+			t.Errorf("held %d while the call waits, with the hold of the fallback that was not sent", held)
+		}
+		for range 5 {
+			l.after(20 * time.Second)
+		}
+		l.expect(t, "without a cost", holdAt(4_096), false)
+	})
 }

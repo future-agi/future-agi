@@ -71,6 +71,13 @@ type BillingState struct {
 	StoppedMicros func(*RequestContext) int64 `json:"-"`
 	// FeeMicros is the part of that attempt's hold for searches and for reading files.
 	FeeMicros int64
+	// LastAddPending tracks the most recent ReserveAdd delta so startAttempt
+	// can give that hold back if the fallback hop is skipped before dispatch.
+	LastAddPending          bool
+	LastAddMicros           int64
+	LastAddPrevExcessMicros int64
+	LastAddPrevAttemptHold  int64
+	LastAddPrevUnanswered   *int64
 	// OutputLimit is the output limit the gateway chose for a request that
 	// sets none: the attempt's hold was taken for it, and the dispatch sends
 	// it. It is never written into rc.Request, whose limits are the caller's.

@@ -130,6 +130,36 @@ func (s *ManagedCreditStore) Reserve(ctx context.Context, org, holdID string, mi
 	return billing.ReserveResult{Status: billing.ReserveStatus(status), Account: acct}, nil
 }
 
+// ReleaseAdd gives back up to micros from holdID's active hold without ending
+// the hold. Used when a fallback hop took an extra hold via ReserveAdd and was
+// then skipped before dispatch.
+func (s *ManagedCreditStore) ReleaseAdd(ctx context.Context, org, holdID string, micros int64) (billing.Account, error) {
+	if err := validOrg(org); err != nil {
+		return billing.Account{}, err
+	}
+	if micros <= 0 {
+		return s.Account(ctx, org)
+	}
+	k := s.keys(org)
+	// One id per call so a go-redis retry never releases the same delta twice.
+	sent := k.holds + ":rel:" + rand.Text()
+	var reply []any
+	err := s.run(ctx, func(ctx context.Context, rdb redis.UniversalClient) error {
+		var err error
+		reply, err = releaseAddScript.Run(ctx, rdb, []string{k.acct, k.holds, s.ownedKeys(org, holdID)[5], k.settled(holdID), sent},
+			holdID, micros).Slice()
+		return err
+	})
+	if err != nil {
+		return billing.Account{}, err
+	}
+	_, acct, err := parseState(reply)
+	if err != nil {
+		return billing.Account{}, err
+	}
+	return acct, nil
+}
+
 // Settle implements billing.Ledger: SETTLE, writing rec as a spend record.
 func (s *ManagedCreditStore) Settle(ctx context.Context, org, holdID string, rec billing.Settlement) (billing.SettleResult, error) {
 	rec.Kind = billing.KindSpend
@@ -401,6 +431,29 @@ if left - held >= micros then
 end
 if left >= micros then return state('in_flight') end
 return state('insufficient')
+`)
+
+// releaseAddScript reduces hold ARGV[1] by at most ARGV[2] micros without
+// ending the hold, guarded by KEYS[5] so a retried script cannot double-release.
+//
+// KEYS: acct, holds, owned request, settled marker, this call's id.
+var releaseAddScript = redis.NewScript(luaState + `
+if redis.call('EXISTS', KEYS[3]) == 1 then return state('ok') end
+if redis.call('EXISTS', KEYS[4]) == 1 then return state('ok') end
+if redis.call('EXISTS', KEYS[5]) == 1 then return state('ok') end
+if redis.call('EXISTS', KEYS[1]) == 0 then return state('no_account') end
+local id, micros = ARGV[1], tonumber(ARGV[2])
+if micros <= 0 or redis.call('HEXISTS', KEYS[2], id) == 0 then return state('ok') end
+local cur = tonumber(redis.call('HGET', KEYS[2], id) or '0')
+local give = micros
+if give > cur then give = cur end
+if give > 0 then
+  redis.call('HINCRBY', KEYS[2], id, luaInt(-give))
+  local held = redis.call('HINCRBY', KEYS[1], 'held', luaInt(-give))
+  if held < 0 then redis.call('HSET', KEYS[1], 'held', 0) end
+end
+redis.call('SET', KEYS[5], '1', 'EX', 60)
+return state('ok')
 `)
 
 // keepWaitingScript is KEEPWAITING: the hold ARGV[1] lives until ARGV[2] (ms) at least.

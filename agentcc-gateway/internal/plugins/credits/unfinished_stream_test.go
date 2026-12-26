@@ -215,3 +215,47 @@ func stoppedRequest(t *testing.T, g *managedGateway, id string, text, hold, unan
 	}
 	return rc
 }
+
+// A fallback that is held and then not sent does not change what the stream before it is
+// charged when its cost does not come.
+func TestSkippedFallbackLeavesTheStoppedStream(t *testing.T) {
+	charge := func(skipped bool) int64 {
+		g := newManagedGateway(t, 1_000_000_000)
+		dear := sonnet
+		dear.Prompt, dear.Completion = 10*sonnet.Prompt, 10*sonnet.Completion
+		g.plugin.SetPrices(func(_, model, _ string) (models.PriceCard, bool) {
+			if model == "dear" {
+				return dear, true
+			}
+			return sonnet, true
+		})
+		rc := managedRequest("req-skipped", 32_000)
+		defer rc.Release()
+		rc.IsStream = true
+		if res := g.plugin.ProcessRequest(context.Background(), rc); res.Error != nil {
+			t.Fatal(res.Error)
+		}
+		rc.AddAttempt(models.Attempt{
+			Kind: models.AttemptPrimary, Provider: rc.Provider, Model: rc.Request.Model, CredentialType: models.CredentialManaged,
+			Outcome: models.OutcomeCancelled, ErrorClass: models.ErrClassCancelled, UnfinishedStream: true, CallerStopped: true,
+			StreamCostLookup: models.CostLookup{GenerationID: "gen-1", Credential: "key-1"}, Pricing: models.NewAttemptPricing(&rc.Billing),
+		})
+		if held := g.account(t).HeldMicros; skipped {
+			if ok, err := g.plugin.ReserveAdd(rc, rc.Provider, "dear"); !ok || err != nil || g.account(t).HeldMicros <= held {
+				t.Fatalf("the fallback is not held: %v, %v", ok, err)
+			}
+			g.plugin.ReleaseLastAdd(rc)
+			if got := g.account(t).HeldMicros; got != held || rc.Billing.HoldMicros != held {
+				t.Errorf("held %d, the request says %d; want %d as before the fallback", got, rc.Billing.HoldMicros, held)
+			}
+		}
+		waitInVain(g, rc)
+		if held := g.account(t).HeldMicros; held != 0 || !rc.Billing.WaitsForCost {
+			t.Errorf("held %d at the end, the call waited: %v", held, rc.Billing.WaitsForCost)
+		}
+		return g.account(t).SpentMicros
+	}
+	if alone, after := charge(false), charge(true); alone == 0 || after != alone {
+		t.Errorf("charged %d after a skipped fallback, want %d as without it", after, alone)
+	}
+}

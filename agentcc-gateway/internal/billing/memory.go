@@ -170,6 +170,30 @@ func (o *memOrg) release(holdID string) int64 {
 	return amt
 }
 
+// ReleaseAdd gives back up to micros from holdID's active hold without ending
+// the hold. Used when a fallback hop took an extra hold via ReserveAdd and was
+// then skipped before dispatch.
+func (l *MemoryLedger) ReleaseAdd(_ context.Context, org, holdID string, micros int64) (Account, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	o := l.org(org)
+	if !o.acct.Exists || o.owned[holdID] != nil {
+		return o.acct, nil
+	}
+	now := l.now()
+	if until, ok := o.settled[holdID]; ok && until.After(now) {
+		return o.acct, nil
+	}
+	cur, held := o.holds[holdID]
+	if !held || micros <= 0 {
+		return o.acct, nil
+	}
+	give := min(cur, micros)
+	o.holds[holdID] = cur - give
+	o.acct.HeldMicros = max(o.acct.HeldMicros-give, 0)
+	return o.acct, nil
+}
+
 // Settle implements Ledger.
 func (l *MemoryLedger) Settle(_ context.Context, org, holdID string, rec Settlement) (SettleResult, error) {
 	return l.finish(org, holdID, rec.asSpend(), rec.BilledMicros)

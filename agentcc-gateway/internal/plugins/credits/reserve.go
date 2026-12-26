@@ -103,11 +103,49 @@ func (p *Plugin) ReserveAdd(rc *models.RequestContext, providerID, model string)
 	if !est.Priced {
 		return false, nil
 	}
+	prevHold := rc.Billing.HoldMicros
+	prevExcess := rc.Billing.HoldExcessMicros
+	prevAttemptHold := rc.Billing.AttemptHoldMicros
+	prevUnanswered := rc.Billing.UnansweredMicros
 	refused, err := p.holdOutput(rc, providerID, model, est, billing.ReserveAdd)
 	if err != nil {
 		return false, err
 	}
+	if refused == nil && !rc.Billing.OwnedRequest {
+		rc.Billing.LastAddPending = true
+		rc.Billing.LastAddMicros = rc.Billing.HoldMicros - prevHold
+		rc.Billing.LastAddPrevExcessMicros = prevExcess
+		rc.Billing.LastAddPrevAttemptHold = prevAttemptHold
+		rc.Billing.LastAddPrevUnanswered = prevUnanswered
+	}
 	return refused == nil, nil
+}
+
+// ReleaseLastAdd gives back the hold taken by the most recent ReserveAdd when
+// startAttempt skips that fallback hop before dispatching it.
+func (p *Plugin) ReleaseLastAdd(rc *models.RequestContext) {
+	if rc == nil || rc.Flags.AdmissionDryRun != nil || !rc.Billing.LastAddPending {
+		return
+	}
+	rc.Billing.LastAddPending = false
+	give := rc.Billing.LastAddMicros
+	rc.Billing.LastAddMicros = 0
+	if rc.Billing.OwnedRequest || !rc.Billing.Reserved || p.orgLedger == nil {
+		return
+	}
+	if give > 0 {
+		acct, err := p.orgLedger.ReleaseAdd(context.Background(), orgIDOf(rc), rc.RequestID, give)
+		if err != nil {
+			slog.Warn("managed credits: could not release skipped fallback hold", "request_id", rc.RequestID, "org_id", orgIDOf(rc), "micros", give, "error", err)
+			return
+		}
+		rc.Billing.HoldMicros = max(rc.Billing.HoldMicros-give, 0)
+		available := acct.AvailableMicros()
+		rc.Billing.CreditsRemainingMicros = &available
+	}
+	rc.Billing.HoldExcessMicros = rc.Billing.LastAddPrevExcessMicros
+	rc.Billing.AttemptHoldMicros = rc.Billing.LastAddPrevAttemptHold
+	rc.Billing.UnansweredMicros = rc.Billing.LastAddPrevUnanswered
 }
 
 // Void releases the request's unsettled hold (BillingHooks).
