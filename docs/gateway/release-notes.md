@@ -7,6 +7,22 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A changed gateway key takes effect on every gateway
+
+- Where several gateways, or one with Redis, serve an install, a gateway leaves a copy
+  of a key that it creates or changes for the others. The copy counts for a new key only.
+  For every other key the control plane's list decides.
+- An edit of a key's expiry holds at once on the gateway that is told of it, and is in
+  the copy. The others have it from the next list, within about a minute, as before.
+- A change of the models, the providers, the addresses or the name was in the copy
+  already, and still is.
+
+Proof: `TestTheListDecidesOverAnOlderCopy`,
+`TestACopyBringsANewKeyToTheOtherGateways`, `TestAnUpdateBringsTheExpiry`,
+`TestAnEditedKeyReachesTheOtherGatewayWhole`, `TestTheSharedCopyFollowsTheExpiry`.
+
+**Who notices:** owners who change a key's expiry. **What to do:** nothing.
+
 ### The key self-check says what the key's budget has spent
 
 - `GET /v1/key` adds `spent_usd` and `remaining_usd` to `budget`, for a key with
