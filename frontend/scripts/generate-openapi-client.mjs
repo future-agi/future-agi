@@ -449,6 +449,21 @@ const NULLABLE_REFS = {
   RlUiSupport: ["lock"],
   RlUiCompareTraining: [],
   RlUiCompareHeadline: [],
+  // A topic's conversation: one in no topic, with no reading, or whose text is
+  // stored has null there; a message that is no tool call has no tool, one shown
+  // whole no cut, and a reading may name no turn. What was not measured is null.
+  TopicTranscript: ["topic", "reading", "diagnosis"],
+  TopicTranscriptTurn: ["tool"],
+  TopicTranscriptLinks: [],
+  TopicTranscriptExchange: [],
+  TopicDiagnosis: [],
+  TopicDiagnosisQuote: [],
+  TopicDiagnosisMetrics: [],
+  TopicDiagnosisEval: [],
+  // A card of a unit marked deleted has no diagnosis; only the list of those
+  // that ended badly counts days, and a last page has no next one.
+  TopicExampleCard: ["diagnosis"],
+  TopicSessions: ["daily"],
   // Dataset table columns and upload progress carry null for unset column
   // flags/scores and unreached lifecycle timestamps or error messages.
   DatasetTableColumn: [],

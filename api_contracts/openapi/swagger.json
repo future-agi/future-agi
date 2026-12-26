@@ -155386,6 +155386,28 @@
                         "default": 1000,
                         "maximum": 5000,
                         "minimum": 1
+                    },
+                    {
+                        "name": "ended_badly",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 5000,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "words",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -401676,6 +401698,30 @@
                         "ok",
                         "error"
                     ]
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "tool",
+                        "step"
+                    ]
+                },
+                "step_kind": {
+                    "title": "Step kind",
+                    "type": "string"
+                },
+                "input": {
+                    "title": "Input",
+                    "type": "string"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string"
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
                 }
             },
             "x-nullable": true
@@ -401725,6 +401771,20 @@
                 "steps_unlisted": {
                     "title": "Steps unlisted",
                     "type": "boolean"
+                },
+                "read": {
+                    "title": "Read",
+                    "type": "string",
+                    "enum": [
+                        "whole",
+                        "part",
+                        "none"
+                    ]
+                },
+                "cut": {
+                    "title": "Cut",
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },
@@ -401774,6 +401834,236 @@
                 }
             },
             "x-nullable": true
+        },
+        "TopicDiagnosisQuote": {
+            "required": [
+                "text",
+                "turn"
+            ],
+            "type": "object",
+            "properties": {
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "turn": {
+                    "title": "Turn",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "broke": {
+                    "title": "Broke",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
+        "TopicDiagnosisMetrics": {
+            "required": [
+                "turns",
+                "duration_ms",
+                "tokens",
+                "cost_usd",
+                "error_count"
+            ],
+            "type": "object",
+            "properties": {
+                "turns": {
+                    "title": "Turns",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "tokens": {
+                    "title": "Tokens",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "TopicDiagnosisEval": {
+            "required": [
+                "name",
+                "passed",
+                "score",
+                "label"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "score": {
+                    "title": "Score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                }
+            }
+        },
+        "TopicDiagnosis": {
+            "required": [
+                "by_model",
+                "failure_present",
+                "title",
+                "sentence",
+                "mode",
+                "wanted",
+                "wanted_label",
+                "did",
+                "feeling",
+                "feeling_words",
+                "signals",
+                "quotes",
+                "broke_turn",
+                "read_at",
+                "metrics",
+                "evals"
+            ],
+            "type": "object",
+            "properties": {
+                "by_model": {
+                    "title": "By model",
+                    "type": "boolean"
+                },
+                "failure_present": {
+                    "title": "Failure present",
+                    "type": "boolean"
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "sentence": {
+                    "title": "Sentence",
+                    "type": "string"
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string"
+                },
+                "wanted": {
+                    "title": "Wanted",
+                    "type": "string"
+                },
+                "wanted_label": {
+                    "title": "Wanted label",
+                    "type": "string"
+                },
+                "did": {
+                    "title": "Did",
+                    "type": "string"
+                },
+                "feeling": {
+                    "title": "Feeling",
+                    "type": "string"
+                },
+                "feeling_words": {
+                    "title": "Feeling words",
+                    "type": "string"
+                },
+                "signals": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "reasked",
+                            "corrected",
+                            "asked_human",
+                            "left_mid"
+                        ]
+                    }
+                },
+                "quotes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicDiagnosisQuote"
+                    }
+                },
+                "broke_turn": {
+                    "title": "Broke turn",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "read_at": {
+                    "title": "Read at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "metrics": {
+                    "$ref": "#/definitions/TopicDiagnosisMetrics"
+                },
+                "evals": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicDiagnosisEval"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
+        "TopicTranscriptExchange": {
+            "required": [
+                "turn",
+                "started_at",
+                "latency_ms",
+                "trace_id",
+                "trace_url"
+            ],
+            "type": "object",
+            "properties": {
+                "turn": {
+                    "title": "Turn",
+                    "type": "integer"
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string"
+                },
+                "trace_url": {
+                    "title": "Trace url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
         },
         "TopicTranscript": {
             "required": [
@@ -401862,6 +402152,15 @@
                 },
                 "reading": {
                     "$ref": "#/definitions/TopicTranscriptReading"
+                },
+                "diagnosis": {
+                    "$ref": "#/definitions/TopicDiagnosis"
+                },
+                "exchanges": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicTranscriptExchange"
+                    }
                 }
             }
         },
@@ -403228,6 +403527,9 @@
                 "tool_failed": {
                     "title": "Tool failed",
                     "type": "boolean"
+                },
+                "diagnosis": {
+                    "$ref": "#/definitions/TopicDiagnosis"
                 }
             }
         },
