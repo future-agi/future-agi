@@ -156,6 +156,9 @@ const controls = {
   "& [aria-expanded='true'] > .arrow": { transform: "rotate(90deg)" },
 };
 
+const under = (color, px) =>
+  `linear-gradient(to top, ${color} ${px}px, transparent ${px}px)`;
+
 // The mark: an underline and a letter. Red and filled only for what broke; an
 // outline for every other quote.
 const marks = {
@@ -185,21 +188,17 @@ const marks = {
     bgcolor: "status.danger.bg",
     textDecorationThickness: "2.5px",
   },
+  // A row of a table is marked in one piece, its line under all of it.
   "& tr.q": {
     textDecoration: "none",
-    background: "none",
-    "& td, & th": {
-      bgcolor: "action.selected",
-      boxShadow: `inset 0 -1px 0 ${icon}`,
+    backgroundImage: under(icon, 1),
+    "&.red": {
+      backgroundImage: (theme) =>
+        under(theme.palette.status.danger.solid, 1.5),
     },
-    "&.red td, &.red th": {
-      bgcolor: "status.danger.bg",
-      boxShadow: (theme) =>
-        `inset 0 -1.5px 0 ${theme.palette.status.danger.solid}`,
-    },
-    "&.red[data-lit] td, &.red[data-lit] th": {
-      boxShadow: (theme) =>
-        `inset 0 -2.5px 0 ${theme.palette.status.danger.solid}`,
+    "&.red[data-lit]": {
+      backgroundImage: (theme) =>
+        under(theme.palette.status.danger.solid, 2.5),
     },
   },
   "& .glue": { whiteSpace: "nowrap" },
@@ -1080,6 +1079,8 @@ const media = {
       textDecorationColor: "CanvasText",
     },
     "& .q.red": { textDecorationThickness: "3px" },
+    "& tr.q td, & tr.q th": { borderBottom: "1px solid" },
+    "& tr.q.red td, & tr.q.red th": { borderBottomWidth: "3px" },
     "& .sq": { border: "1px solid" },
     "& .sq.red": {
       background: "CanvasText",
