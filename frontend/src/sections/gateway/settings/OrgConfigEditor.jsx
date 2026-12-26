@@ -966,18 +966,35 @@ const ScopedOrgConfigEditor = ({
             sx={{ flex: 1, minWidth: 220, mr: "auto" }}
           />
         )}
-        {canEdit && budgetAlert.blocksSave && (
-          <Typography
-            id={alertErrorId}
-            variant="caption"
-            color="error.main"
-            sx={{ minWidth: 0, mr: "auto" }}
-          >
-            {budgetAlert.showLegacyAlert
-              ? "Fix the alert threshold in Budgets."
-              : "Turn budgets back on to fix the alert threshold."}
-          </Typography>
-        )}
+        {/* Why Save is off. It is in the page before a sentence comes, so that
+            a screen reader says the sentence: Save itself cannot be reached. */}
+        <Box
+          role="status"
+          sx={{
+            minWidth: 0,
+            mr: "auto",
+            "&:empty": { position: "absolute" },
+            "& > *": { display: "block" },
+          }}
+        >
+          {canEdit && budgetAlert.blocksSave && (
+            <Typography id={alertErrorId} variant="caption" color="error.main">
+              {budgetAlert.showLegacyAlert
+                ? "Fix the alert threshold in Budgets."
+                : "Turn budgets back on to fix the alert threshold."}
+            </Typography>
+          )}
+          {canEdit && !budgetAlert.blocksSave && cacheThresholdInvalid && (
+            <Typography variant="caption" color="error.main">
+              Fix the similarity threshold in Cache.
+            </Typography>
+          )}
+          {canEdit && unfinished && (
+            <Typography id={unfinishedId} variant="caption" color="error.main">
+              {unfinished}
+            </Typography>
+          )}
+        </Box>
         {canEdit && !budgetAlert.blocksSave && guardrailCredentialsInvalid && (
           <Alert
             severity="error"
@@ -990,25 +1007,6 @@ const ScopedOrgConfigEditor = ({
               .join("; ")}
             .
           </Alert>
-        )}
-        {canEdit && !budgetAlert.blocksSave && cacheThresholdInvalid && (
-          <Typography
-            variant="caption"
-            color="error.main"
-            sx={{ minWidth: 0, mr: "auto" }}
-          >
-            Fix the similarity threshold in Cache.
-          </Typography>
-        )}
-        {canEdit && unfinished && (
-          <Typography
-            id={unfinishedId}
-            variant="caption"
-            color="error.main"
-            sx={{ minWidth: 0, mr: "auto" }}
-          >
-            {unfinished}
-          </Typography>
         )}
         <Button
           variant={canEdit ? "text" : "outlined"}

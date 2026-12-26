@@ -164,6 +164,7 @@ def test_f6_pages_distinct_traces_before_offset_and_keeps_missing_ch(omega_issue
     with (
         patch.object(feed, "_get_root_spans_batch", return_value={}),
         patch.object(feed, "_get_trace_totals_batch", return_value={}),
+        patch.object(feed, "_get_trace_costs_batch", return_value={}),
         patch.object(feed, "_get_trace_scores_batch", return_value={}),
         patch.object(feed, "_get_investigation_reports_batch", return_value={}),
         patch.object(feed, "_session_judges_batch", return_value={}),
@@ -485,6 +486,7 @@ def eval_no_clickhouse():
         patch.object(feed, "_resolve_member_traces", side_effect=_members_without_ch),
         patch.object(feed, "_get_root_spans_batch", return_value={}),
         patch.object(feed, "_get_trace_totals_batch", return_value={}),
+        patch.object(feed, "_get_trace_costs_batch", return_value={}),
         patch.object(feed, "_get_trace_scores_batch", return_value={}),
         patch.object(feed, "_get_investigation_reports_batch", return_value={}),
         patch.object(feed, "_trace_judges_batch", return_value={}),

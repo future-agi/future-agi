@@ -12,6 +12,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/ipacl"
+	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/speech"
 )
 
@@ -232,8 +233,7 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 				return
 			}
 
-			ctx := context.WithValue(r.Context(), keyIdentityContextKey{}, identity)
-			next.ServeHTTP(w, r.WithContext(ctx))
+			next.ServeHTTP(w, r.WithContext(withKeyIdentity(r.Context(), identity)))
 		})
 	}
 }
@@ -307,6 +307,22 @@ func refuseScope(w http.ResponseWriter, r *http.Request, scopes KeyScopes, keyID
 
 type keyIdentityContextKey struct{}
 
+// withKeyIdentity returns ctx for a request of the key id: its calls to a provider
+// count for the key's organization.
+func withKeyIdentity(ctx context.Context, id auth.Identity) context.Context {
+	return withProviderCaller(context.WithValue(ctx, keyIdentityContextKey{}, id))
+}
+
+// withProviderCaller names whom ctx's calls to a provider count for. The platform's own
+// keys count together, with the calls that name no one: it can have a key for each run.
+func withProviderCaller(ctx context.Context) context.Context {
+	tenant, _, _ := inFlightTenantOf(ctx)
+	if id, _ := KeyIdentity(ctx); id.Internal && id.OrgID == "" {
+		tenant = ""
+	}
+	return admission.WithCaller(ctx, tenant)
+}
+
 // KeyIdentity is the identity of the API key KeyAuth authenticated for this
 // request, as it was at that moment. ok is false when KeyAuth authenticated
 // no key: auth is off, a license token authorized the request, or the path is
@@ -323,12 +339,12 @@ func KeyIdentity(ctx context.Context) (auth.Identity, bool) {
 // request's context.
 func WithAuthorizationOf(ctx, from context.Context) context.Context {
 	if id, ok := from.Value(keyIdentityContextKey{}).(auth.Identity); ok {
-		ctx = context.WithValue(ctx, keyIdentityContextKey{}, id)
+		ctx = withKeyIdentity(ctx, id)
 	}
 	if IsLicenseAuthorized(from) {
 		ctx = context.WithValue(ctx, licenseAuthContextKey{}, true)
 		if claims, ok := from.Value(licenseClaimsContextKey{}).(*licenseClaims); ok && claims != nil {
-			ctx = context.WithValue(ctx, licenseClaimsContextKey{}, claims)
+			ctx = withLicenseClaims(ctx, claims)
 		}
 	}
 	return ctx

@@ -207,9 +207,19 @@ type Attempt struct {
 	// Unanswered is the same on any credentials: the attempt was sent and ended
 	// without an answer.
 	Unanswered bool `json:"-"`
+	// StreamCostLookup is where the cost of the attempt's stream can be asked for later.
+	StreamCostLookup CostLookup `json:"-"`
+	// UnfinishedStream marks a managed attempt whose stream was sent and ended before
+	// the upstream reported its usage, for any reason but the gateway's own shutdown.
+	UnfinishedStream bool `json:"-"`
+	// CallerStopped is set with UnfinishedStream when the caller ended the stream.
+	CallerStopped bool `json:"-"`
 	// NotSent marks the attempt recorded for a provider the gateway could not
 	// set up (UnbuiltProvider): it failed before any call could be made.
 	NotSent bool `json:"-"`
+	// ChargeUnknown marks an attempt whose charge the prices could not tell
+	// (ChargeEvidence.Known).
+	ChargeUnknown bool `json:"-"`
 }
 
 // NeverSent reports whether the gateway made no call for a: it passed the
@@ -244,7 +254,9 @@ func (a *Attempt) MostMicros() int64 {
 // behind a pointer also keeps Attempt a comparable value for pool hygiene.
 type AttemptPricing struct {
 	HoldMicros          int64
-	UnansweredMicros    *int64 // BillingState.UnansweredMicros
+	UnansweredMicros    *int64                      // BillingState.UnansweredMicros
+	StoppedMicros       func(*RequestContext) int64 // BillingState.StoppedMicros
+	FeeMicros           int64                       // BillingState.FeeMicros
 	ReservePrice        *PriceCard
 	EndpointSet         []EndpointRef
 	InclusiveHoldMicros int64
@@ -281,7 +293,7 @@ func (p *AttemptPricing) withoutUsage(hold int64) int64 {
 // them, so no later change to b, in place or by a new hop, reaches an attempt
 // already made.
 func NewAttemptPricing(b *BillingState) *AttemptPricing {
-	p := &AttemptPricing{InclusiveHoldMicros: b.InclusiveHoldMicros, HoldMicros: b.AttemptHoldMicros, UnansweredMicros: cloneInt64(b.UnansweredMicros)}
+	p := &AttemptPricing{InclusiveHoldMicros: b.InclusiveHoldMicros, HoldMicros: b.AttemptHoldMicros, UnansweredMicros: cloneInt64(b.UnansweredMicros), StoppedMicros: b.StoppedMicros, FeeMicros: b.FeeMicros}
 	if b.Maximum != nil {
 		p.MostMicros, p.ListedFees, p.CostOf = b.Maximum.AttemptMicros-b.Maximum.ListedFees, b.Maximum.ListedFees, b.Maximum.CostOf
 	}
@@ -453,6 +465,18 @@ func (rc *RequestContext) AttemptCount() int {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
 	return len(rc.attempts)
+}
+
+// LateCost is where to ask for the cost that the attempt ended without. ok is false
+// when the attempt has its cost, or when nobody can be asked for certain: the
+// provider gave no generation id, or more than one.
+func (a *Attempt) LateCost() (lookup CostLookup, ok bool) {
+	l := a.StreamCostLookup
+	if !a.UnfinishedStream || l.GenerationID == "" || l.Credential == "" || a.Generation.Conflict ||
+		(a.Generation.ID != "" && a.Generation.ID != l.GenerationID) {
+		return CostLookup{}, false
+	}
+	return l, true
 }
 
 // UpdateAttempt applies fn to the attempt with id, under rc's lock, and

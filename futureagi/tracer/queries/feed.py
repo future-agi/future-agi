@@ -2511,6 +2511,19 @@ def _get_trace_totals_batch(
         )
 
 
+def _get_trace_costs_batch(
+    trace_ids: list[str], project_id: str | None = None
+) -> dict[str, float | None]:
+    """Return {trace_id_str: summed_cost_or_none} aggregated from spans."""
+    if not trace_ids:
+        return {}
+    with get_reader() as reader:
+        costs: dict[str, float | None] = reader.cost_by_trace_ids(
+            [str(t) for t in trace_ids], [project_id] if project_id else None
+        )
+        return costs
+
+
 _SPAN_EVAL_SCORE_Q = Q(target_type=EvalTargetType.SPAN)
 # Shown for a metric with nothing to measure, so an empty window is not read as 0.
 _NO_DATA = "—"
@@ -3633,10 +3646,6 @@ def _fetch_traces_aggregates(
     )
 
 
-# Very rough per-token cost (blended across providers). Callers can refine later.
-_COST_PER_TOKEN = 0.0000037
-
-
 def _fetch_trace_rows(
     cluster_id: str,
     project_id: str,
@@ -3710,6 +3719,7 @@ def _fetch_trace_rows(
 
     # Pre-batch CH/PG lookups: one round-trip each.
     totals_by_trace = _get_trace_totals_batch(page_trace_ids, project_id)
+    costs_by_trace = _get_trace_costs_batch(page_trace_ids, project_id)
     scores_by_trace = _get_trace_scores_batch(
         page_trace_ids, score_q, project_id=project_id
     )
@@ -3750,7 +3760,7 @@ def _fetch_trace_rows(
                 timestamp=trace.created_at,
                 latency_ms=latency,
                 tokens=tokens if tokens else None,
-                cost=round(tokens * _COST_PER_TOKEN, 6) if tokens else None,
+                cost=costs_by_trace.get(tid),
                 score=score,
                 turns=turns,
             )

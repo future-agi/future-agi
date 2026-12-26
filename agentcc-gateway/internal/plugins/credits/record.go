@@ -70,6 +70,17 @@ func settlementOf(rc *models.RequestContext, org string) billing.Settlement {
 	return rec
 }
 
+// ShowSettlement writes s on rc as the cost of its request, for the request log.
+func ShowSettlement(rc *models.RequestContext, s billing.Settlement) {
+	b := &rc.Billing
+	b.Mode, b.CredentialType = models.BillingModeManaged, models.CredentialManaged
+	b.BilledMicros, b.UpstreamMicros, b.MarkupMicros, b.MarkupBps = s.BilledMicros, s.UpstreamMicros, s.MarkupMicros, s.MarkupBps
+	b.LandedMicros, b.UpstreamFeeBps, b.ProcessingFeeBps = s.LandedMicros, s.UpstreamFeeBps, s.ProcessingFeeBps
+	b.ServedUpstreamProvider, b.UpstreamKeyID, b.EndpointID = s.ServedUpstreamProvider, s.UpstreamKeyID, s.EndpointID
+	b.CostSource, b.UsageEstimated = models.CostSource(s.CostSource), s.UsageEstimated
+	publishCost(rc, b.CostSource)
+}
+
 // attemptSummaries are the record's compact attempts.
 func attemptSummaries(attempts []models.Attempt) []billing.AttemptSummary {
 	if len(attempts) == 0 {

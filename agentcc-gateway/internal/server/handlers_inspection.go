@@ -202,11 +202,16 @@ func checkedRequest(rc *models.RequestContext, sent *models.ChatCompletionReques
 	return sent
 }
 
-// heldBackInput refuses an answer that the release boundary would hold back because
-// the request changed while the call was under way. Known here, the attempt ends
-// without usage and is not charged.
-func heldBackInput(rc *models.RequestContext) error {
-	if refusal := rc.Inspection.InputReleaseError(); refusal != nil {
+// heldBackInput refuses an answer to sent, the request that was handed to the provider,
+// when it is not the one that the key's guardrail policy checked. Known here, before
+// the release boundary holds the answer back, the attempt ends without usage and is not
+// charged.
+func heldBackInput(rc *models.RequestContext, sent *models.ChatCompletionRequest) error {
+	refusal := rc.Inspection.InputReleaseError()
+	if refusal == nil && rc.Inspection.Required(models.InspectionInput) && !rc.Inspection.IsComplete(models.InspectionInput, checkedRequest(rc, sent)) {
+		refusal = models.RequestChangedAfterCheck()
+	}
+	if refusal != nil {
 		return routing.RejectDispatch(refusal)
 	}
 	return nil
