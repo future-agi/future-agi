@@ -84,6 +84,9 @@ func (p policyNames) add(name string) {
 
 // has reports whether this list covers the tool.
 func (p policyNames) has(tool toolRef) bool {
+	if tool.group != "" && p.exact[tool.group] {
+		return true
+	}
 	if tool.builtin {
 		// Native protocol/version schemas also yield exact built-in identities
 		// outside the shared capability alias table. Match those as written;
@@ -101,6 +104,7 @@ func (p policyNames) empty() bool { return len(p.exact) == 0 }
 type toolRef struct {
 	name    string
 	builtin bool
+	group   string // the type of a custom or an MCP tool, which a list can name too
 }
 
 func (p *Plugin) Name() string  { return "toolpolicy" }

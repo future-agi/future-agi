@@ -32,7 +32,9 @@ function isCacheable(url, response) {
   if (url.pathname === "/omega" || url.pathname.startsWith("/omega/")) {
     return false;
   }
-  const cacheControl = (response.headers.get("Cache-Control") || "").toLowerCase();
+  const cacheControl = (
+    response.headers.get("Cache-Control") || ""
+  ).toLowerCase();
   if (/(^|[\s,])(no-store|private)([\s,=]|$)/.test(cacheControl)) return false;
   return true;
 }
@@ -46,7 +48,7 @@ const HANDOFF_PARAMS = [
 ];
 
 // Install — skip waiting to activate immediately
-self.addEventListener("install", (event) => {
+self.addEventListener("install", () => {
   self.skipWaiting();
 });
 
@@ -95,9 +97,64 @@ async function handleFetch(request, url) {
   return networkFirst(request, url);
 }
 
+// How long a failed request waits before it is sent once more. A computer that joins another
+// network or wakes up fails the requests of that moment; the next one goes through.
+const PAUSE_MS = 1000;
+
+async function fetchTwice(request) {
+  try {
+    return await fetch(request);
+  } catch (error) {
+    // Nobody waits for it any more, or there is no network at all: do not hold up the cache.
+    if (request.signal?.aborted || self.navigator?.onLine === false) {
+      throw error;
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, PAUSE_MS);
+    });
+    return fetch(request);
+  }
+}
+
+// What the person sees when the page itself could not be loaded and is not in the cache.
+const NO_CONNECTION_PAGE = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>No connection</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 26rem; padding: 1.5rem; }
+  h1 { margin: 0 0 .5rem; font-size: 1.25rem; }
+  p { margin: 0 0 1rem; }
+  button { font: inherit; padding: .5rem 1rem; }
+</style>
+<main>
+  <h1>This page did not load</h1>
+  <p>The server could not be reached. Check your network and try again.</p>
+  <button type="button" onclick="location.reload()">Try again</button>
+</main>
+<script>addEventListener("online", () => location.reload());</script>
+</html>
+`;
+
+function noConnection(request) {
+  if (request.mode !== "navigate") {
+    return new Response("Offline", { status: 503 });
+  }
+  return new Response(NO_CONNECTION_PAGE, {
+    status: 503,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
 async function networkFirst(request, url) {
   try {
-    const response = await fetch(request);
+    const response = await fetchTwice(request);
     // Cache successful responses for offline fallback
     if (isCacheable(url, response)) {
       const cache = await caches.open(CACHE_NAME);
@@ -107,7 +164,7 @@ async function networkFirst(request, url) {
   } catch {
     // Network failed — try cache (offline support)
     const cached = await caches.match(request);
-    return cached || new Response("Offline", { status: 503 });
+    return cached || noConnection(request);
   }
 }
 
@@ -116,13 +173,13 @@ async function cacheFirst(request, url) {
   if (cached) return cached;
 
   try {
-    const response = await fetch(request);
+    const response = await fetchTwice(request);
     if (isCacheable(url, response)) {
       const cache = await caches.open(CACHE_NAME);
       cache.put(request, response.clone());
     }
     return response;
   } catch {
-    return new Response("Offline", { status: 503 });
+    return noConnection(request);
   }
 }
