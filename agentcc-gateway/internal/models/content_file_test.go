@@ -52,7 +52,7 @@ func TestParsedContentSaysWhatAFileIs(t *testing.T) {
 		"a link to an Office file":        {file(`"file_data":"https://a.test/a.docx"`), "", NoPDF},
 		"a document of blocks":            {`{"type":"document","source":{"type":"content","content":[{"type":"text","text":"hi"},{"type":"image","source":{"type":"url","url":"https://a.test/a.png"}}]}}`, "", NoPDF},
 		"a document of one text":          {`{"type":"document","source":{"type":"content","content":"hi"}}`, "", NoPDF},
-		"a PDF beside the type content":  {file(`"type":"content","content":"hi","file_data":"` + pdf + `"`), pdf, CountablePDF},
+		"a PDF beside the type content":   {file(`"type":"content","content":"hi","file_data":"` + pdf + `"`), pdf, CountablePDF},
 		"a file in a block":               {`{"type":"document","source":{"content":[{"type":"text","text":"hi"},{"title":"a","type":"document"}],"type":"content"}}`, "", UnreadPDF},
 		"a document with all its fields":  {`{"type":"document","title":"a/b: c","context":"` + fill[:3_000] + `","citations":{"enabled":true},"source":{"type":"base64","media_type":"application/pdf","data":"` + pdf + `"}}`, pdf, CountablePDF},
 		"options of a provider":           {`{"type":"file","provider_options":{"a":1},"media_type":"application/pdf","file":{"file_data":"` + pdf + `"}}`, pdf, CountablePDF},
@@ -107,7 +107,7 @@ func TestThePlaceOfAPDFTakesLinearTime(t *testing.T) {
 	}
 	two, eight := took(2), took(8)
 	t.Logf("2 MB in %s, 8 MB in %s", two, eight)
-	if eight > 4*time.Second { // 0.2 s here, 16 s with a search
+	if eight > 12*time.Second { // 0.15 s alone, 6.2 s with -race on a full machine, 32 s with a search
 		t.Errorf("8 MB took %s, 2 MB %s", eight, two)
 	}
 }
