@@ -3,8 +3,8 @@ person, and an appeal with the name that our own mail quotes."""
 
 import pytest
 
-from omega_hub.models import AuditEvent, Entry, Submission
-from omega_hub.services import moderation
+from omega_hub.models import AuditEvent, Entry, Publisher, Submission, Version
+from omega_hub.services import community, moderation
 from omega_hub.tests.flows import publish
 from omega_hub.tests.helpers import entry_files, submit, token_client
 
@@ -200,5 +200,54 @@ def test_the_decision_that_still_stands_is_the_appealed_one(world):
         f"{base}/rename", {"toHandle": "c-new", "note": "n"}, format="json"
     )
     assert renamed.status_code == 200, renamed.content
-    assert appeal(world.b, "publisher", "c-test").status_code == 403
-    assert appeal(world.a, "publisher", "c-new").json()["state"] == "suspended"
+    event = community._decision("publisher", str(world.c_pub.pk))
+    assert (event.action, event.actor_id) == (
+        "publisher.suspended",
+        world.maint_b.user.pk,
+    )
+    # Each of them made a decision that can be appealed, and nobody says which one is meant.
+    for decider in (world.a, world.b):
+        assert appeal(decider, "publisher", "c-new").status_code == 403
+
+
+def test_a_block_by_hand_is_found_by_the_name_of_its_version(world):
+    publish(world, "first-agent")
+    version = Version.objects.get()
+    data = {"digest": version.digest, "category": "security issue", "note": "n"}
+    block = world.b.post("/omega-hub/v1/review/blocklist", data, format="json").json()
+    lift = f"/omega-hub/v1/review/blocklist/{block['id']}/lift"
+    assert world.b.post(lift, {}, format="json").status_code == 200
+    for name in ("future-agi/first-agent", "future-agi/first-agent@1.0.0"):
+        found = rows(world, about=name, targetType="blocked_digest")
+        assert [row["action"] for row in found] == [
+            "blocklist.lifted",
+            "blocklist.added",
+        ]
+        assert {row["about"] for row in found} == {"future-agi/first-agent@1.0.0"}
+    refused = appeal(world.b, "version", "future-agi/first-agent@1.0.0")
+    assert refused.status_code == 403
+
+
+def test_a_publishers_name_finds_the_appeals(world):
+    publish(world, "first-agent")
+    moderation.unrank(world.maint_b.user, Entry.objects.get(), "quality", "n")
+    assert appeal(world.a, "entry", "future-agi/first-agent").status_code == 201
+    assert "appeal.granted" in actions(world, about="future-agi")
+
+
+def test_a_handle_that_looks_like_an_id_is_a_handle_first(world):
+    other = str(world.official.pk).replace("-", "")
+    handle = f"a{other[1:]}"
+    Publisher.objects.filter(pk=world.c_pub.pk).update(handle=handle)
+    suspend = f"/omega-hub/v1/review/publishers/{handle}/suspend"
+    assert world.b.post(suspend, {"note": "n"}, format="json").status_code == 200
+    recorded = appeal(world.a, "publisher", handle)
+    assert recorded.status_code == 201, recorded.content
+    event = AuditEvent.objects.get(pk=recorded.json()["id"])
+    assert event.target_id == str(world.c_pub.pk)
+    assert "publisher.suspended" in actions(world, about=handle)
+
+
+def test_a_filter_with_a_zero_character_is_refused(world):
+    for field in ("about", "action", "targetId"):
+        assert world.a.get(AUDIT, {field: "a\x00b"}).status_code == 400

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from functools import partial
 
 from django.db import transaction
 from django.db.models import Q, QuerySet
@@ -404,31 +405,46 @@ def lift_block(user, block_id) -> BlockedDigest:
 
 
 def _bring_back_left_off(lifted: list[BlockedDigest], user) -> None:
-    """The versions that only these blocks kept off an entry of the Hub. An entry that somebody else
-    changes at this moment is passed over: that change looks at the blocks itself."""
+    """The versions that only these blocks kept off an entry of the Hub come back, once the lift is
+    saved and each entry in a step of its own. Somebody may hold the entry now, also a restore that
+    has looked at the blocks already. The step waits for them and then looks at the blocks itself;
+    to wait here could end in a deadlock with a restore, which holds an entry and wants the blocks."""
     files = Q(digest__in=[row.digest for row in lifted if row.digest]) | Q(
         bundle_sha256__in=[row.bundle_sha256 for row in lifted if row.bundle_sha256]
     )
     left_off = Version.objects.filter(files, status=Version.Status.REMOVED)
-    entries = Entry.objects.select_for_update(skip_locked=True).filter(
-        pk__in=left_off.values("entry_id")
+    for entry_id in sorted(set(left_off.values_list("entry_id", flat=True))):
+        transaction.on_commit(partial(_bring_back, entry_id, user), robust=True)
+
+
+@transaction.atomic
+def _bring_back(entry_id, user) -> None:
+    entry = (
+        Entry.objects.select_for_update(of=("self",))
+        .select_related("publisher")
+        .filter(pk=entry_id)
+        .exclude(status=Entry.Status.REMOVED)
+        .first()
     )
-    for entry in entries.exclude(status=Entry.Status.REMOVED).order_by("pk"):
-        still = blocklist.blocked_versions([entry])
-        for version in entry.versions.filter(status=Version.Status.REMOVED):
-            if version not in still:
-                version.status = _status_before(version)
-                version.save(update_fields=["status", "updated_at"])
-                ref = f"{entry.ref}@{version.version}"
-                audit.record(
-                    "version.unblocked",
-                    target_type="version",
-                    target_id=version.pk,
-                    actor=user,
-                    publisher=entry.publisher,
-                    data={"ref": ref},
-                )
-                notify.moderation("back on the Hub", publisher=entry.publisher, ref=ref)
+    if entry is None:
+        return
+    still = blocklist.blocked_versions([entry])
+    off = entry.versions.filter(status=Version.Status.REMOVED).order_by("semver_key")
+    back = [version for version in off if version not in still]
+    for version in back:
+        version.status = _status_before(version)
+        version.save(update_fields=["status", "updated_at"])
+        ref = f"{entry.ref}@{version.version}"
+        audit.record(
+            "version.unblocked",
+            target_type="version",
+            target_id=version.pk,
+            actor=user,
+            publisher=entry.publisher,
+            data={"ref": ref},
+        )
+        notify.moderation("back on the Hub", publisher=entry.publisher, ref=ref)
+    if back:
         refresh_entry(entry)
 
 
@@ -630,6 +646,7 @@ def unsuspend_publisher(
                 publisher=entry.publisher,
                 data={"ref": entry.ref, "suspended": str(publisher.pk)},
             )
+    off: list[Version] = []
     if back:
         back = [locked_entry(entry) for entry in back]
         off = blocklist.blocked_versions(back)
@@ -645,6 +662,12 @@ def unsuspend_publisher(
         restored=restored,
         removed=[] if gone else left,
         gone=left if gone else [],
+        off=[
+            f"{entry.ref}@{version.version}"
+            for entry in own
+            for version in off
+            if version.entry_id == entry.pk
+        ],
         days=REMOVED_DAYS,
     )
     return publisher

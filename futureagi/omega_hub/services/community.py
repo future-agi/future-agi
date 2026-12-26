@@ -68,8 +68,10 @@ DECISIONS = {
         "publisher.unverified",
         "publisher.verification_declined",
     ),
-    "version": ("version.yanked",),
+    "version": ("version.yanked", "version.blocked"),
 }
+# How long our mails say that a decision can be appealed.
+APPEAL_DAYS = 30
 # The most entries a next step names one by one.
 NAMED = 8
 
@@ -241,11 +243,14 @@ def _appealed_id(target_type, value: object) -> str:
             "targetType is submission, entry, version or publisher",
         )
     target = str(value or "").strip()
-    if names.is_id(target):
-        return target
     found: Submission | Entry | Version | Publisher | None = None
     if target_type == "publisher":
+        # A handle can look like an id.
         found = names.publisher(target)
+        if found is None and names.is_id(target):
+            return target
+    elif names.is_id(target):
+        return target
     else:
         match = refs.REF.match(target.removeprefix("hub:"))
         if match is None or (target_type != "entry" and match.group(3) is None):
@@ -287,13 +292,35 @@ def _decision(target_type: str, target_id: str) -> AuditEvent | None:
     return made.filter(action=standing).first() or made.first()
 
 
-def _original_actor(target_type: str, target_id: str):
-    """Who made the decision being appealed."""
+def _deciders(target_type: str, target_id: str) -> list:
+    """Who made a decision that can be appealed now, the appealed one first. An appeal does not say
+    which one it means, so none of them judges it."""
     if target_type == "submission":
         submission = Submission.objects.filter(pk=target_id).first()
-        return submission.decided_by_id if submission else None
+        return [submission.decided_by_id] if submission else []
     event = _decision(target_type, target_id)
-    return event.actor_id if event else None
+    if event is None:
+        return []
+    since = timezone.now() - timedelta(days=APPEAL_DAYS)
+    lately = AuditEvent.objects.filter(
+        target_type=target_type,
+        target_id=target_id,
+        action__in=DECISIONS[target_type],
+        at__gte=since,
+    )
+    return [event.actor_id, *lately.values_list("actor_id", flat=True)]
+
+
+def _publisher_of(target_type: str, target_id: str) -> Publisher | None:
+    if target_type == "publisher":
+        return Publisher.objects.filter(pk=target_id).first()
+    if target_type == "version":
+        rows = Version.objects.select_related("entry__publisher")
+        version = rows.filter(pk=target_id).first()
+        return version.entry.publisher if version else None
+    model = Submission if target_type == "submission" else Entry
+    row = model.objects.select_related("publisher").filter(pk=target_id).first()
+    return row.publisher if row else None
 
 
 def _state(target_type: str, target_id: str) -> str:
@@ -452,17 +479,18 @@ def record_appeal(user, *, target_type, target_id, outcome, note) -> AuditEvent:
         raise HubError("OMEGA_HUB_INVALID", 400, "outcome is upheld or granted")
     note = moderation.text(note, "note")
     target_id = _appealed_id(target_type, target_id)
-    original = _original_actor(target_type, target_id)
-    if original is None:
+    deciders = _deciders(target_type, target_id)
+    if not deciders or deciders[0] is None:
         raise HubError("OMEGA_HUB_NOT_FOUND", 404, "no decision to appeal")
-    if original == user.pk:
+    if user.pk in deciders:
         raise HubError("OMEGA_HUB_APPEAL_SELF", 403)
     return audit.record(
         f"appeal.{outcome}",
         target_type=target_type,
         target_id=target_id,
         actor=user,
-        data={"note": note, "originalActor": str(original)},
+        publisher=_publisher_of(target_type, target_id),
+        data={"note": note, "originalActor": str(deciders[0])},
     )
 
 

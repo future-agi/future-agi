@@ -24,7 +24,9 @@ from omega_hub.models import (
     Submission,
     Version,
 )
-from omega_hub.services import refs
+from omega_hub.services import blocklist, refs
+
+FILE = ("digest", "bundle_sha256")
 
 
 def is_id(value: str) -> bool:
@@ -79,6 +81,10 @@ def _about(entries: Iterable[Entry], uploads: QuerySet, version: str) -> Q:
         *uploads.values_list("pk", flat=True),
         *CheckJob.objects.filter(submission__in=uploads).values_list("pk", flat=True),
     ]
+    files = [value for row in versions.values_list(*FILE) for value in row if value]
+    ids += BlockedDigest.objects.filter(
+        Q(digest__in=files) | Q(bundle_sha256__in=files), version=None
+    ).values_list("pk", flat=True)
     if not version:
         ids += [found.pk for found in entries]
         for model in (Report, Pick, BlockedDigest):
@@ -88,10 +94,14 @@ def _about(entries: Iterable[Entry], uploads: QuerySet, version: str) -> Q:
 
 
 def audited(text: str) -> Q:
-    """The audit rows about an entry, a version, a publisher or a person, or with this id."""
+    """The audit rows about an entry, a version, a publisher or a person, or with this id. A handle
+    can look like an id, so an id is looked for beside the names."""
     text = text.strip().removeprefix("hub:")
-    if is_id(text):
-        return Q(target_id=str(uuid.UUID(text)))
+    named = _named(text)
+    return named | Q(target_id=str(uuid.UUID(text))) if is_id(text) else named
+
+
+def _named(text: str) -> Q:
     handle, slash, rest = text.partition("/")
     if slash:
         name, _, version = rest.partition("@")
@@ -145,13 +155,12 @@ def of_events(events: list[AuditEvent]) -> dict[uuid.UUID, str | None]:
         names["check_job", str(found.pk)] = upload(found.submission)
     for found in rows(Publisher, "publisher"):
         names["publisher", str(found.pk)] = found.handle
-    for model, kind in (
-        (Report, "report"),
-        (Pick, "pick"),
-        (BlockedDigest, "blocked_digest"),
-    ):
+    for model, kind in ((Report, "report"), (Pick, "pick")):
         for found in rows(model, kind, "entry__publisher"):
-            names[kind, str(found.pk)] = found.entry.ref if found.entry else None
+            names[kind, str(found.pk)] = found.entry.ref
+    blocks = list(rows(BlockedDigest, "blocked_digest", "version__entry__publisher"))
+    for key, version in blocklist.versions_of(blocks).items():
+        names["blocked_digest", str(key)] = f"{version.entry.ref}@{version.version}"
     return {
         event.pk: names.get((event.target_type, event.target_id)) for event in events
     }

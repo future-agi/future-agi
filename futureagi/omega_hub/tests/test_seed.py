@@ -201,6 +201,20 @@ def test_a_second_import_leaves_out_what_is_on_the_hub(world, tmp_path):
     }
 
 
+def test_the_same_commit_does_not_replace_what_waits(world, tmp_path):
+    root = omega_tree(tmp_path, legacy=False)
+    summary = {"maintainerA": world.maint_a.email}
+    import_official(root, summary, "--only", "first-agent", "--fill-missing")
+    waiting = Submission.objects.get()
+    said = import_official(root, summary, "--only", "first-agent", "--fill-missing")
+    assert "first-agent 1.0.0 left out: the upload of this commit waits already" in said
+    assert Submission.objects.get().pk == waiting.pk
+    # An upload of another commit takes its place.
+    Submission.objects.update(github_commit="0" * 40)
+    import_official(root, summary, "--only", "first-agent", "--fill-missing")
+    assert Submission.objects.count() == 2
+
+
 def test_an_unknown_name_is_refused_and_nothing_is_imported(world, tmp_path):
     root = omega_tree(tmp_path, legacy=False)
     with pytest.raises(CommandError, match="frist-agent: .* has no such entry"):

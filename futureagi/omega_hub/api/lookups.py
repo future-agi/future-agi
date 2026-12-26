@@ -52,9 +52,9 @@ def public_version(handle: str, name: str, version: str) -> Version:
     if found is None:
         raise HubError("OMEGA_HUB_NOT_FOUND", 404)
     if found.status == Version.Status.REMOVED:
-        # A restore left it off, because its files are blocked.
-        gone = tombstone(entry, blocklist.reason_against(found) or "breaks Hub rules")
-        raise HubError("OMEGA_HUB_GONE", 410, extra=gone)
+        why = blocklist.reason_against(found) or "breaks Hub rules"
+        said = f"This version is off the Hub: {why}."
+        raise HubError("OMEGA_HUB_GONE", 410, said, extra=tombstone(entry, why))
     return found
 
 
