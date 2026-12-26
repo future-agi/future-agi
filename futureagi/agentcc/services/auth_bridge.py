@@ -262,6 +262,7 @@ BULK_KEY_VALUE_FIELDS = (
     "created_at",
     "expires_at",
     "organization_id",
+    "workspace_id",
     "user_id",
     "previous_key_hash",
     "previous_key_expires_at",
@@ -331,6 +332,7 @@ def gateway_key_payload(key, *, server_metadata=None):
                 key.metadata or {},
                 key.organization_id,
                 user_id=key.user_id,
+                workspace_id=key.workspace_id,
                 speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
                 byok_relay=_is_platform_byok_key(key),
             ),
@@ -430,11 +432,20 @@ def provision_key(
         get_or_create_org_config(org)
     gw_metadata = platform_key_metadata(metadata, org.id if org else None)
 
-    # The gateway binds a key to the person it acts for when the key is
-    # created, from user_id in its metadata. That is the user this key is
-    # provisioned for, set here by the server; a user_id in the caller's
-    # metadata is dropped with the other reserved names. The row keeps the
-    # person in its user field, not in its metadata.
+    from tfc.middleware.workspace_context import get_current_workspace
+
+    current_workspace = get_current_workspace()
+    key_workspace_id = (
+        current_workspace.pk
+        if current_workspace is not None
+        and (org is None or current_workspace.organization_id == org.id)
+        else None
+    )
+
+    # The gateway binds a key to the person and workspace it acts for when the
+    # key is created, from user_id and workspace_id in its metadata. Those are
+    # set here by the server; caller-supplied values in metadata are dropped
+    # with the other reserved names. The row keeps them in its FK fields.
     client = get_gateway_client()
     create_kwargs = {
         "name": name,
@@ -447,6 +458,7 @@ def provision_key(
                 metadata,
                 org.id if org else None,
                 user_id=user.pk if user else None,
+                workspace_id=key_workspace_id,
                 byok_relay=byok_relay,
             ),
         },

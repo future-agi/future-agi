@@ -161,15 +161,15 @@ class TestCreateKeyReservedMetadata:
         assert response.status_code == status.HTTP_201_CREATED, response.json()
         gateway_client.create_key.assert_called_once()
         expected = {"env": "prod", "org_id": str(organization.id)}
-        # The gateway refuses a key without the person it acts for: the
-        # authenticated user who created it.
-        assert gateway_client.create_key.call_args.kwargs["metadata"] == {
-            **expected,
-            "user_id": str(user.pk),
-        }
         stored = AgentccAPIKey.no_workspace_objects.get(
             gateway_key_id="gw-key-metadata-ok"
         )
+        expected_sent = {**expected, "user_id": str(user.pk)}
+        if stored.workspace_id:
+            expected_sent["workspace_id"] = str(stored.workspace_id)
+        # The gateway refuses a key without the person it acts for: the
+        # authenticated user who created it.
+        assert gateway_client.create_key.call_args.kwargs["metadata"] == expected_sent
         assert stored.organization_id == organization.id
         assert stored.user_id == user.pk
         assert stored.metadata == expected
@@ -324,6 +324,7 @@ class TestPlatformOnlyMetadataIsRefused:
             "env": "prod",
             "org_id": str(organization.id),
             "user_id": str(user.pk),
+            "workspace_id": str(workspace.id),
         }
 
 
@@ -508,6 +509,7 @@ class TestGatewayKeyPayloadMetadata:
         assert payload["metadata"] == {
             "env": "prod",
             "org_id": str(key.organization_id),
+            "workspace_id": str(workspace.id),
         }
 
     def test_org_id_follows_the_row_not_the_stored_metadata(
@@ -553,6 +555,7 @@ class TestGatewayKeyPayloadMetadata:
             "env": "prod",
             "org_id": str(organization.id),
             "user_id": str(user.pk),
+            "workspace_id": str(workspace.id),
         }
 
     def test_a_stored_user_id_without_a_row_user_is_not_sent(
@@ -570,7 +573,11 @@ class TestGatewayKeyPayloadMetadata:
 
         payload = auth_bridge.gateway_key_payload(key)
 
-        assert payload["metadata"] == {"env": "prod", "org_id": str(organization.id)}
+        assert payload["metadata"] == {
+            "env": "prod",
+            "org_id": str(organization.id),
+            "workspace_id": str(workspace.id),
+        }
 
 
 @pytest.mark.unit
@@ -691,6 +698,21 @@ class TestPlatformKeyMetadata:
             "org_id": str(org_id),
         }
 
+    def test_workspace_id_comes_only_from_the_argument(self):
+        org_id = uuid.uuid4()
+        ws_id = uuid.uuid4()
+        metadata = {"workspace_id": str(uuid.uuid4()), "env": "prod"}
+
+        assert platform_key_metadata(metadata, org_id, workspace_id=ws_id) == {
+            "env": "prod",
+            "org_id": str(org_id),
+            "workspace_id": str(ws_id),
+        }
+        assert platform_key_metadata(metadata, org_id) == {
+            "env": "prod",
+            "org_id": str(org_id),
+        }
+
 
 @pytest.mark.unit
 class TestPlaygroundKeyMetadata:
@@ -757,6 +779,7 @@ class TestPlatformSpeechRelayMarker:
         assert payload["metadata"] == {
             "env": "prod",
             "org_id": str(organization.id),
+            "workspace_id": str(workspace.id),
             "auth_platform_speech": "true",
         }
 
