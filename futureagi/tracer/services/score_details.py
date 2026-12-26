@@ -21,9 +21,11 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
+from functools import partial
 from typing import Any
 
 import structlog
+from django.db import OperationalError, connections, transaction
 from django.db.models import (
     Count,
     F,
@@ -38,6 +40,7 @@ from model_hub.models.choices import AnnotationTypeChoices, ScoreSource
 from model_hub.models.score import Score
 from tracer.services import score_analytics as base
 from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.postgres_read_policy import application_postgres_reads
 from tracer.services.score_stats import (
     is_ahead,
     is_apart,
@@ -70,9 +73,8 @@ ITEMS_FROM_WITHIN_MS = 3_000
 # Which other scores share traces with this one is read only where the project
 # has no more scores than this in the window.
 MAX_SCORES_TO_PAIR = 100_000
-# The last score of one giver is looked for among so many of the project's
-# latest: the others in between are read to find it.
-MAX_SCORES_TO_LAST = 1_000_000
+# An empty page offers the range of the last score where it is found so soon.
+LAST_SCORED_WITHIN_MS = 2_000
 # The trend goes by the week over a longer range than this, and over one of
 # four weeks or more whose days would hold fewer answers than this each: a
 # line through days of one or two answers shows chance, not a trend.
@@ -1174,20 +1176,29 @@ def first_item_at(
 
 
 def last_scored_at(queryset: Any, label: Any = None) -> datetime | None:
-    """When the newest score of ``queryset`` was given. It walks back in time
-    to it: over the project's live rows, or for one score, per kind of source,
-    on (source_type, label, created_at). Where ``queryset`` leaves some of
-    those out, it has to begin somewhere (``MAX_SCORES_TO_LAST``)."""
+    """When the newest score of ``queryset`` was given, or None where it holds
+    none or none is found in time. One index probe for a project (created_at,
+    live rows); for one score one per kind of source, on (source_type, label,
+    created_at). With one giver picked the scores of the others in between are
+    passed over, and there can be very many (``LAST_SCORED_WITHIN_MS``)."""
     ordered = queryset.order_by("-created_at").values_list("created_at", flat=True)
-    last: datetime | None
-    if label is None:
-        last = ordered.first()
-        return last
-    probes = [
-        ordered.filter(label=label, source_type=source_type)[:1]
-        for source_type in base.OBSERVE_SOURCE_TYPES
-    ]
-    last = max(probes[0].union(*probes[1:], all=True), default=None)
+    found = ordered[:1]
+    if label is not None:
+        probes = [
+            ordered.filter(label=label, source_type=source_type)[:1]
+            for source_type in base.OBSERVE_SOURCE_TYPES
+        ]
+        found = probes[0].union(*probes[1:], all=True)
+    last: datetime | None = None
+    try:
+        with application_postgres_reads(
+            connection=connections[queryset.db],
+            atomic=partial(transaction.atomic, using=queryset.db),
+            statement_timeout_ms=lambda: LAST_SCORED_WITHIN_MS,
+        ):
+            last = max(found, default=None)
+    except OperationalError:
+        logger.info("score_last_scored_at_unavailable", exc_info=True)
     return last
 
 
@@ -1343,13 +1354,6 @@ def score_report(
     ]
     add_comments(differences)
     add_titles(project, [entry["item"] for entry in (*written, *differences)])
-    last_at = None
-    if not answers:
-        # Of everybody it is the first row there is; of one giver not.
-        since = (
-            base.latest_scores_begin(project, MAX_SCORES_TO_LAST) if narrowed else None
-        )
-        last_at = last_scored_at(scores(since, None), label)
     report["details"] = {
         "headline": top,
         "scale": label_scale(label),
@@ -1389,6 +1393,6 @@ def score_report(
             label, labels[0], rows, queryset, live(start, end, filters)
         ),
         "items_from": first_item_at(project, answers, ITEMS_FROM_WITHIN_MS),
-        "last_at": last_at,
+        "last_at": None if answers else last_scored_at(scores(None, None), label),
     }
     return report

@@ -523,21 +523,6 @@ def latest_rows_begin(live, label):
     return None if first_left_out is None else first_left_out + _NEXT_INSTANT
 
 
-def latest_scores_begin(project, rows, *, start=None, end=None):
-    """When the ``rows``-th latest score of the project (between ``start`` and
-    ``end``) was given; None when it has fewer. Read from
-    ``score_proj_created_live_idx`` alone."""
-    scores = Score.no_workspace_objects.filter(
-        tracer_project_id=project.id, deleted=False
-    )
-    if start is not None:
-        scores = scores.filter(created_at__gte=start)
-    if end is not None:
-        scores = scores.filter(created_at__lt=end)
-    times = scores.order_by("-created_at").values_list("created_at", flat=True)
-    return next(iter(times[rows - 1 : rows]), None)
-
-
 def label_summary(label):
     return {"id": str(label.id), "name": label.name, "type": label.type}
 

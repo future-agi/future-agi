@@ -236,7 +236,7 @@ export function NoScoresHere({
       variant="no-results"
       icon="solar:calendar-linear"
       title={`${what}${who} ${when}`}
-      // Without one nothing is said: the server looks back only so far.
+      // Without one nothing is said: the server looks for it only so long.
       description={
         lastAt
           ? `The last one was given on ${format(new Date(lastAt), "d MMMM yyyy")}.`

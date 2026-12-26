@@ -503,7 +503,7 @@ describe("Annotation scores", () => {
     expect(
       screen.getByText("No scores from the API in this range"),
     ).toBeInTheDocument();
-    // The server looks back only so far: that there are none is not said.
+    // The server looks for one only so long: that there is none is not said.
     expect(screen.queryByText(/outside it/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /everyone/i }));
     expect(address().has("source")).toBe(false);

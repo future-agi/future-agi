@@ -1346,13 +1346,11 @@ class TestOneScore:
             assert len(begins) == 2 + len(asked)
             assert not any("NOT EXISTS" in sql for sql in begins)
 
-    def test_the_last_score_of_one_giver_is_looked_for_so_far_back(
+    def test_the_last_score_of_one_giver_is_looked_for_only_so_long(
         self, auth_client, project, thumbs_label, monkeypatch
     ):
-        monkeypatch.setattr(score_details, "MAX_SCORES_TO_LAST", 3)
-        monkeypatch.setattr(score_overview, "MAX_SCORES_TO_LAST", 3)
         long_ago = DAY - timedelta(days=90)
-        for days, source in enumerate(("imported", "api", "end_user", "api")):
+        for days, source in enumerate(("imported", "api")):
             _score(
                 thumbs_label,
                 {"value": "up"},
@@ -1360,22 +1358,20 @@ class TestOneScore:
                 created_at=long_ago + timedelta(days=days),
                 score_source=source,
             )
-
-        def last(source):
-            """On the page of all scores, and on that of this one."""
-            asked = {"score_source": source} if source else {}
-            return [
-                _result(_overview(auth_client, project, **asked))["last_at"],
-                _one(auth_client, project, thumbs_label, **asked)["details"]["last_at"],
-            ]
-
-        def on(days):
-            return [long_ago + timedelta(days=days)] * 2
-
-        assert [datetime.fromisoformat(at) for at in last("end_user")] == on(2)
-        assert [datetime.fromisoformat(at) for at in last("")] == on(3)
-        # The fourth latest of the project is not looked at.
-        assert last("imported") == [None, None]
+        asked = {"score_source": "imported"}
+        found = [
+            _result(_overview(auth_client, project, **asked))["last_at"],
+            _one(auth_client, project, thumbs_label, **asked)["details"]["last_at"],
+        ]
+        assert [datetime.fromisoformat(at) for at in found] == [long_ago] * 2
+        # A search that would take longer is given up, and the page goes on.
+        monkeypatch.setattr(score_details, "LAST_SCORED_WITHIN_MS", 50)
+        slow = Score.no_workspace_objects.extra(
+            where=["(SELECT true FROM pg_sleep(0.5))"]
+        )
+        for label in (None, thumbs_label):
+            assert score_details.last_scored_at(slow, label) is None
+        assert Score.no_workspace_objects.filter(label=thumbs_label).count() == 2
 
     def test_no_score_named_no_details(self, auth_client, project, thumbs_label):
         assert _result(_get(auth_client, project))["details"] is None

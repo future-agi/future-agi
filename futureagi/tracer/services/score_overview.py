@@ -18,10 +18,10 @@ from typing import Any
 from django.db import connections
 
 from model_hub.models.choices import ScoreSource
+from model_hub.models.score import Score
 from tracer.services import score_analytics as base
 from tracer.services.score_details import (
     ITEM_KINDS,
-    MAX_SCORES_TO_LAST,
     categories_given,
     compare_periods,
     counts_by_giver,
@@ -111,6 +111,24 @@ UNION ALL
        FROM worded WHERE in_range GROUP BY label_id, lower(words)) AS repeated
  ORDER BY label_id, n DESC, at DESC)
 """
+
+
+def _cut_at(
+    project: Any, *, start: datetime, end: datetime, rows: int
+) -> datetime | None:
+    """When the ``rows``-th latest score of the range was given; None when it
+    holds fewer. Read from ``score_proj_created_live_idx`` alone."""
+    times = (
+        Score.no_workspace_objects.filter(
+            tracer_project_id=project.id,
+            deleted=False,
+            created_at__gte=start,
+            created_at__lt=end,
+        )
+        .order_by("-created_at")
+        .values_list("created_at", flat=True)
+    )
+    return next(iter(times[rows - 1 : rows]), None)
 
 
 def _read(queryset: Any, text_label_ids: list[str], start: datetime) -> list[tuple]:
@@ -264,9 +282,7 @@ def _everyone(
     """The scores the page counts when nobody is picked: the choices of whose
     scores to look at stay while one is chosen, and one giver's categories are
     set against those of all."""
-    cut = base.latest_scores_begin(
-        project, OVERVIEW_MAX_ROWS, start=before_start, end=end
-    )
+    cut = _cut_at(project, start=before_start, end=end, rows=OVERVIEW_MAX_ROWS)
     return base.project_scores(
         project,
         organization,
@@ -313,11 +329,11 @@ def score_overview(
     text_ids = [
         key for key, label in by_id.items() if base.kind_of(label.type) == "text"
     ]
-    cut = base.latest_scores_begin(
+    cut = _cut_at(
         project,
-        OVERVIEW_MAX_FILTERED_ROWS if filters else OVERVIEW_MAX_ROWS,
         start=before_start,
         end=end,
+        rows=OVERVIEW_MAX_FILTERED_ROWS if filters else OVERVIEW_MAX_ROWS,
     )
     rows = _read(
         base.project_scores(
@@ -423,11 +439,7 @@ def score_overview(
         # A deleted label keeps its scores, and no range shows those.
         report["last_at"] = last_scored_at(
             base.project_scores(
-                project,
-                organization,
-                start=base.latest_scores_begin(project, MAX_SCORES_TO_LAST),
-                end=None,
-                filters=filters,
+                project, organization, start=None, end=None, filters=filters
             ).filter(label_id__in=list(by_id))
         )
     return report
