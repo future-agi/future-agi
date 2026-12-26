@@ -1156,6 +1156,22 @@ that you do not want.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
 
+### Answers with reasoning from Mistral arrive whole
+
+- **Text was lost.** Mistral writes the content of an answer with reasoning as a list of
+  parts. In a stream every piece in that form was thrown away, also the one with the
+  first words of the answer, and a finish reason or token counts in it. In an answer that
+  is not streamed a Gemini client got no text at all, and `/v1/completions` the list as
+  JSON.
+- All of the text now arrives. A stream of chat completions also has the reasoning, in
+  `reasoning_content`. An answer of chat completions that is not streamed stays as Mistral
+  wrote it.
+- `reasoning_content` in the history goes back to Mistral in its own form when the request
+  asks for reasoning, and is left out otherwise. Mistral has no field of that name.
+
+**Who notices:** clients of Mistral models that use `reasoning_effort`, and of `zai-glm`
+models there, which always answer in this form. **What to do:** nothing.
+
 ### Tokens from a provider's prompt cache are counted and told
 
 - **Some calls cost more than before.** Amazon Bedrock's Converse API counts the
