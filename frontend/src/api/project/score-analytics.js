@@ -27,6 +27,8 @@ export function useScoreAnalytics(projectId, params, options = {}) {
       }),
     select: (res) => res?.data?.result ?? null,
     placeholderData: keepPreviousData,
+    // The page says what went wrong in its own place.
+    meta: { errorHandled: true },
     ...options,
     enabled: Boolean(projectId) && options.enabled !== false,
   });
@@ -42,6 +44,7 @@ export function useScoreOverview(projectId, params, options = {}) {
       }),
     select: (res) => res?.data?.result ?? null,
     placeholderData: keepPreviousData,
+    meta: { errorHandled: true },
     ...options,
     enabled: Boolean(projectId) && options.enabled !== false,
   });
