@@ -26,7 +26,7 @@ const show = (
   buildStatus?: string,
   environmentId = "env-1",
   status?: string,
-  linked?: boolean,
+  linkedProjectId?: string | null,
 ) =>
   render(
     <ThemeProvider theme={appTheme}>
@@ -35,7 +35,7 @@ const show = (
           environmentId={environmentId}
           buildStatus={buildStatus}
           status={status}
-          linked={linked}
+          linkedProjectId={linkedProjectId}
         />
         <LocationEcho />
       </MemoryRouter>
@@ -117,13 +117,15 @@ describe("ReturnToTopicBanner", () => {
 
   it.each([
     [undefined, "Once your agent is connected, go back to “Refund status”"],
-    [false, "Link this agent to the project of “Refund status”, then go back"],
-    [true, "Your agent is connected. Go back to “Refund status” to build"],
+    [null, "Link this agent to the project of “Refund status”, then go back"],
+    // Linked to another project, the topic's step doesn't know it either.
+    ["p2", "Link this agent to the project of “Refund status”, then go back"],
+    ["p1", "Your agent is connected. Go back to “Refund status” to build"],
   ])(
-    "says how far the agent is that the topic waits for (%s)",
-    (linked, words) => {
+    "says how far the agent is that the topic waits for (linked to %s)",
+    (project, words) => {
       save(true, { environmentId: CONNECTING_AGENT });
-      show(undefined, CONNECTING_AGENT, undefined, linked);
+      show(undefined, CONNECTING_AGENT, undefined, project);
       expect(banner()).toHaveTextContent(words);
       fireEvent.click(screen.getByRole("button", { name: "Back to topic" }));
       expect(screen.getByTestId("loc")).toHaveTextContent(

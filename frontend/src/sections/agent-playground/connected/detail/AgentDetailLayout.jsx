@@ -107,7 +107,7 @@ export default function AgentDetailLayout() {
       >
         <ReturnToTopicBanner
           environmentId={CONNECTING_AGENT}
-          linked={agent ? Boolean(agent.observeProject) : undefined}
+          linkedProjectId={agent ? agent.observeProject?.id ?? null : undefined}
         />
         {agent ? (
           <AgentDetailHeader

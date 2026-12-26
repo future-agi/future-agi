@@ -19,9 +19,9 @@ export interface ReturnToTopicBannerProps {
   // How the environment's build stands (`BUILD_STATUS`), and its status.
   buildStatus?: string | null;
   status?: string | null;
-  // On an agent's own page, whether a tracing project is linked to it, which
-  // is how the topic's step knows it. Left out where there is no agent yet.
-  linked?: boolean | null;
+  // On an agent's own page, the tracing project linked to it, null for none:
+  // the topic's step knows it by that. Left out where there is no agent yet.
+  linkedProjectId?: string | null;
 }
 
 const STOPPED_STATUSES: ReadonlySet<string> = new Set([
@@ -38,16 +38,17 @@ function buildState({ buildStatus, status }: ReturnToTopicBannerProps) {
 }
 
 function wordsOf(
-  { name, units, waits, filtered, environmentId }: ReturnToTopicContext,
+  { href, name, units, waits, filtered, environmentId }: ReturnToTopicContext,
   state: string,
-  linked?: boolean | null,
+  linkedProjectId?: string | null,
 ) {
   if (environmentId === CONNECTING_AGENT) {
-    if (linked)
-      return `Your agent is connected. Go back to “${name}” to build its environment.`;
-    return linked === false
-      ? `Link this agent to the project of “${name}”, then go back to build its environment.`
-      : `Once your agent is connected, go back to “${name}” to build its environment.`;
+    if (linkedProjectId === undefined)
+      return `Once your agent is connected, go back to “${name}” to build its environment.`;
+    // The topic's address names its project.
+    return linkedProjectId && href.split("/").includes(linkedProjectId)
+      ? `Your agent is connected. Go back to “${name}” to build its environment.`
+      : `Link this agent to the project of “${name}”, then go back to build its environment.`;
   }
   if (!waits)
     return filtered
@@ -68,7 +69,7 @@ export default function ReturnToTopicBanner({
   environmentId,
   buildStatus,
   status,
-  linked,
+  linkedProjectId,
 }: ReturnToTopicBannerProps) {
   const navigate = useNavigate();
   const [context, setContext] = useState(() => readReturnToTopic());
@@ -110,7 +111,7 @@ export default function ReturnToTopicBanner({
           minWidth: 0,
         }}
       >
-        {wordsOf(context, state, linked)}
+        {wordsOf(context, state, linkedProjectId)}
       </Typography>
       <Button
         size="small"
