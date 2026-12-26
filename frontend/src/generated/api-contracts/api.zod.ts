@@ -1135,8 +1135,11 @@ export const AccountsOrganizationInviteCancelDeleteResponse = zod.object({
 
 /**
  * POST /accounts/organization/invite/resend/
-Resets expiration and resends the invite email.
+Resets expiration and resends the invite email. With ``send_email`` false
+no email goes out, and an invite link the members list shows is replaced.
  */
+export const accountsOrganizationInviteResendCreateBodySendEmailDefault = true;
+
 export const AccountsOrganizationInviteResendCreateBody = zod.object({
   invite_id: zod.guid(),
   org_level: zod
@@ -1148,12 +1151,44 @@ export const AccountsOrganizationInviteResendCreateBody = zod.object({
       zod.literal(1),
     ])
     .optional(),
+  workspace_access: zod
+    .array(
+      zod
+        .object({
+          workspace_id: zod.guid(),
+          level: zod
+            .union([
+              zod.literal(8),
+              zod.literal(3),
+              zod.literal(2),
+              zod.literal(1),
+            ])
+            .optional(),
+        })
+        .describe('List of {"workspace_id": "<uuid>", "level": <int>}.'),
+    )
+    .optional()
+    .describe(
+      'The workspaces and roles the invite offers from now on, in place of the earlier ones: a list of {"workspace_id": "<uuid>", "level": <int>}. Without it they stay as they are.',
+    ),
+  send_email: zod
+    .boolean()
+    .default(accountsOrganizationInviteResendCreateBodySendEmailDefault)
+    .describe(
+      "False sends no email. Where the members list shows invite links, it then shows a new one and the earlier link stops working.",
+    ),
 });
 
 export const AccountsOrganizationInviteResendCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
     message: zod.string().min(1),
+    can_send_email: zod
+      .boolean()
+      .optional()
+      .describe(
+        "Present and true when the invite was renewed without an email, no link can be shown for this person, and an email would reach them.",
+      ),
   }),
 });
 
@@ -8010,8 +8045,18 @@ export const AgentccConnectorsVirtualBundlesCreateBody = zod.object({
   mode: zod
     .enum(["search", "direct", "router"])
     .default(agentccConnectorsVirtualBundlesCreateBodyModeDefault),
-  require_approval_for_write: zod.boolean().optional(),
-  approval_policy: zod.record(zod.string(), zod.string()).optional(),
+  require_approval_for_write: zod
+    .boolean()
+    .optional()
+    .describe(
+      'Whether write and destructive tools need approval. Left out: a bundle that is saved already keeps its rule, a new one asks for approval. False keeps a weaker rule, and is refused for a bundle that has this one, unless approval_policy is {"mode": "none"}.',
+    ),
+  approval_policy: zod
+    .record(zod.string(), zod.string())
+    .optional()
+    .describe(
+      '{"mode": "none"} next to require_approval_for_write false takes away the approval rule the bundle has: its tools then run without approval, except those that the own server of a connector lists.',
+    ),
   allowed_groups: zod
     .array(
       zod
@@ -8036,6 +8081,16 @@ export const AgentccConnectorsVirtualBundlesCreateResponse = zod.object({
     require_approval_for_write: zod.boolean(),
     approval: zod.record(zod.string(), zod.string()).optional(),
     allowed_groups: zod.array(zod.string().min(1)).optional(),
+    closed_tools: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Tools that the bundle refuses since this save, to everybody or to somebody. Written as connector/tool, some with a star.",
+      ),
+    waiting_tools: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Tools that this save put on the bundle's approval list, because the own server of their connector lists them. Written like closed_tools.",
+      ),
     version: zod.number(),
     gateway_synced: zod.boolean(),
     gateway_warning: zod.string().min(1).optional(),
@@ -9319,6 +9374,13 @@ export const AgentccGatewaysGetBatchResponse = zod.object({
     total: zod.number(),
     max_concurrency: zod.number(),
     created_at: zod.iso.datetime({ offset: true }),
+    counts: zod
+      .object({
+        completed: zod.number(),
+        failed: zod.number(),
+        cancelled: zod.number(),
+      })
+      .optional(),
     completed_at: zod.iso.datetime({ offset: true }).optional(),
     expires_at: zod.iso.datetime({ offset: true }).optional(),
     error_code: zod.string().min(1).optional(),
@@ -9549,6 +9611,12 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
     features: zod
       .object({
         approvals: zod.boolean().optional(),
+        approval_store: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether the gateway has a store for tool approvals. False: every call that needs approval is refused, and an approval rule cannot be switched on. Left out when the gateway does not say.",
+          ),
         virtual_servers: zod
           .boolean()
           .describe(

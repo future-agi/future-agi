@@ -1097,6 +1097,11 @@ def _provider_entry(provider_name, raw):
     A number that is not finite (a weight saved as "NaN" or 1e999 before such
     values were refused) cannot be rendered as JSON, and would fail the
     gateway's bulk sync. It is left out, so the gateway's default applies.
+
+    A setting without a value is left out too. That matters for one that is new in the
+    contract: a gateway of the release before refuses the push of an organization that
+    names a setting it does not know, and keeps what it had until it next fetches the
+    settings itself. So a new setting may be sent for those who use it, never for all.
     """
     try:
         entry = GatewayProviderConfig.model_validate(raw).model_dump(

@@ -45,7 +45,7 @@ type entry struct {
 	resources         []mcp.Resource
 	prompts           []mcp.Prompt
 	lastErr           string
-	lastRefused       bool // lastErr is the server's 401
+	lastFailure       string // what lastErr says of a stored credential (mcp.StoredFailure)
 	refreshedAt       time.Time
 	// pending is the replacement being built after an upstream change; this
 	// entry serves until pending has listed its tools (Pool.ready).
@@ -194,7 +194,7 @@ func (e *entry) connect(adopted mcp.UpstreamClient) error {
 	e.client, e.follows = c, follows
 	close(e.connectionChanged)
 	e.connectionChanged = make(chan struct{})
-	e.lastErr, e.lastRefused = "", false
+	e.lastErr, e.lastFailure = "", ""
 	return nil
 }
 
@@ -297,7 +297,7 @@ func (e *entry) refreshLoop() bool {
 func (e *entry) setErr(err error) string {
 	msg := e.errText(err)
 	e.mu.Lock()
-	e.lastErr, e.lastRefused = msg, mcp.CredentialRefused(err)
+	e.lastErr, e.lastFailure = msg, mcp.StoredFailure(err)
 	e.mu.Unlock()
 	return msg
 }

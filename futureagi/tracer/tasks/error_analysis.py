@@ -20,6 +20,11 @@ from django.utils import timezone
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
     PRICING_SOURCE_NOT_COLLECTED,
 )
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from tfc.temporal import temporal_activity
 from tracer.models.trace_error_analysis import TraceErrorAnalysis
 from tracer.services.falcon_background_analysis import (
@@ -247,6 +252,14 @@ def analyze_single_trace(
                             "pricing_source": PRICING_SOURCE_NOT_COLLECTED,
                             **llm_usage_properties(agent),
                         },
+                        **usage_event_id_kwargs(
+                            activity_event_id(
+                                scheduled_activity(),
+                                "trace_error_analysis",
+                                project_id,
+                                trace_id,
+                            )
+                        ),
                     )
                 )
         except Exception:

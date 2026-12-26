@@ -138,6 +138,8 @@ type ProviderConfig struct {
 	Enabled       bool     `json:"enabled"`
 	MaxConcurrent int      `json:"max_concurrent,omitempty"`
 	ConnPoolSize  int      `json:"conn_pool_size,omitempty"`
+	// PassUnknownOptions is config.ProviderConfig's; nil leaves the node's.
+	PassUnknownOptions *bool `json:"pass_unknown_options,omitempty"`
 
 	// AWS Bedrock credentials (per-org, pushed from Django).
 	AWSAccessKeyID     string `json:"aws_access_key_id,omitempty"`
