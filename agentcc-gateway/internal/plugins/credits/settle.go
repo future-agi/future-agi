@@ -114,7 +114,8 @@ func logOverrun(rc *models.RequestContext) {
 // markup the hold was reserved with (admittedEstimate's
 // p.settings.markupBps(); the attempt's pricing snapshot does not carry it),
 // the relation billing.RecoveryRecord applies at 5% (missing*100/105).
-// rc.Billing and the request's cost metadata are rewritten before the one
+// rc.Billing (with Charge, which the caller is told) and the request's cost
+// metadata are rewritten before the one
 // SETTLE, so the settlement record, the spend guard's window (it reads
 // BilledMicros after this plugin) and the request log carry the same amount.
 // The cost source is catalog_max, as for every other charge at a hold, when
@@ -142,21 +143,24 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 func (p *Plugin) chargeInstead(rc *models.RequestContext, charge func(i int, a *models.Attempt) int64) bool {
 	b, attempts := &rc.Billing, rc.AttemptsSnapshot()
 	markupBps := p.settings.markupBps()
-	charged, mixed := false, false
+	charged, mixed, unknown := false, false, false
 	for i := range attempts {
 		a := &attempts[i]
 		hold := charge(i, a)
 		if hold <= 0 {
 			mixed = mixed || (a.Billable && a.CostSource != models.CostSourceCatalogMax)
+			unknown = unknown || a.ChargeUnknown
 			continue
 		}
 		upstream := hold * 10000 / int64(10000+markupBps)
 		b.BilledMicros += hold - a.BilledCostMicros
 		b.UpstreamMicros += upstream - a.UpstreamCostMicros
 		b.LandedMicros += upstream - a.LandedCostMicros
+		b.Charge.Micros += hold - a.BilledCostMicros
 		rc.UpdateAttempt(a.AttemptID, func(x *models.Attempt) {
 			x.Billable, x.UsageEstimated, x.CostSource = true, true, models.CostSourceCatalogMax
 			x.BilledCostMicros, x.UpstreamCostMicros, x.LandedCostMicros = hold, upstream, upstream
+			x.ChargeUnknown = false
 		})
 		charged = true
 		held := b.AttemptHoldMicros
@@ -172,6 +176,8 @@ func (p *Plugin) chargeInstead(rc *models.RequestContext, charge func(i int, a *
 	}
 	b.MarkupMicros, b.MarkupBps = b.BilledMicros-b.UpstreamMicros, markupBps
 	b.UsageEstimated = true
+	// What the caller is told follows: such a call was charged, at an amount that is known.
+	b.Charge.Billable, b.Charge.Known = true, !unknown
 	source := models.CostSourceMixed
 	if !mixed {
 		source = models.CostSourceCatalogMax

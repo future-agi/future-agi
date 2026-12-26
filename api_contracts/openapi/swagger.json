@@ -190257,6 +190257,34 @@
                 }
             }
         },
+        "GatewayLogRetention": {
+            "required": [
+                "days",
+                "deletes",
+                "oldest_log_at"
+            ],
+            "type": "object",
+            "properties": {
+                "days": {
+                    "title": "Days",
+                    "description": "privacy.retention.request_log_days of the settings, or null.",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "deletes": {
+                    "title": "Deletes",
+                    "description": "Whether gateway logs older than these days are deleted every night. False for a number that was entered before logs were deleted by it, until somebody saves it again.",
+                    "type": "boolean"
+                },
+                "oldest_log_at": {
+                    "title": "Oldest log at",
+                    "description": "When the oldest gateway log is from.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
         "GatewayStatus": {
             "required": [
                 "status"
@@ -190408,6 +190436,9 @@
                 },
                 "guardrail_pipeline": {
                     "$ref": "#/definitions/GatewayGuardrailPipeline"
+                },
+                "log_retention": {
+                    "$ref": "#/definitions/GatewayLogRetention"
                 },
                 "gateway": {
                     "$ref": "#/definitions/GatewayStatus"

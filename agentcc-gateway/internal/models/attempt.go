@@ -217,6 +217,9 @@ type Attempt struct {
 	// NotSent marks the attempt recorded for a provider the gateway could not
 	// set up (UnbuiltProvider): it failed before any call could be made.
 	NotSent bool `json:"-"`
+	// ChargeUnknown marks an attempt whose charge the prices could not tell
+	// (ChargeEvidence.Known).
+	ChargeUnknown bool `json:"-"`
 }
 
 // NeverSent reports whether the gateway made no call for a: it passed the

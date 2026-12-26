@@ -269,6 +269,10 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 					}
 					fbHold.Rollback()
 					lastErr = err
+					if refusal := policyRefusal(rc, err); refusal != nil {
+						rc.Request.Model = originalModel
+						return refusal
+					}
 					if isGatewayToolRequestError(err) {
 						rc.Request.Model = originalModel
 						return err
