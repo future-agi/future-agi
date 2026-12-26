@@ -67,14 +67,17 @@ func TestGPT6ToolsOnEveryWayIn(t *testing.T) {
 				for deadline := time.Now().Add(10 * time.Second); b.GetStatus() == "processing" && time.Now().Before(deadline); {
 					time.Sleep(10 * time.Millisecond)
 				}
-				if len(b.Results) != 1 || b.Results[0] == nil || b.Results[0].Status != "success" {
-					t.Fatalf("batch %q: %+v", b.GetStatus(), b.Results)
+				results := resultsOf(t, b)
+				if len(results) != 1 || !strings.Contains(results[0], `"status":"success"`) {
+					t.Fatalf("batch %q: %s", b.GetStatus(), results)
 				}
-				raw, err := json.Marshal(b.Results[0].Response)
-				if err != nil {
+				var result struct {
+					Response json.RawMessage `json:"response"`
+				}
+				if err := json.Unmarshal([]byte(results[0]), &result); err != nil {
 					t.Fatal(err)
 				}
-				return string(raw)
+				return string(result.Response)
 			}
 		},
 	}
