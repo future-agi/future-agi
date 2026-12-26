@@ -1049,8 +1049,8 @@ class TestAnnotationsViewSetActions:
             user=other_user,
             organization=organization,
             defaults={
-                "role": OrganizationRoles.MEMBER,
-                "level": Level.MEMBER,
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
                 "is_active": True,
             },
         )
