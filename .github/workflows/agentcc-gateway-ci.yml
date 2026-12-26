@@ -213,8 +213,8 @@ jobs:
       # kills the process. Only the race detector catches it, so these packages
       # are gated on it, as is internal/audit, whose guard against an Emit
       # racing Close only -race checks. internal/auth, internal/config,
-      # internal/redisstate and cmd/agentcc are gated too, so any test there
-      # that exercises concurrent key sync runs under it. Scoped rather than
+      # internal/redisstate, internal/tenant and cmd/agentcc are gated too, so any
+      # test there that exercises concurrent key or settings sync runs under it. Scoped rather than
       # `make test-race`: the full suite under -race took 68-84 min on a
       # hosted runner and ran internal/server, connectorcatalog/manifest and
       # connectorcatalog/restmcp past their 30 min -timeout (catalogue tests
@@ -222,7 +222,7 @@ jobs:
       # Widen this once the race build of those packages fits.
       - name: Run gateway tests under the race detector
         working-directory: agentcc-gateway
-        run: go test -race -count=1 -timeout 35m ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./internal/connectorcatalog/liveness/... ./cmd/agentcc/...
+        run: go test -race -count=1 -timeout 35m ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./internal/tenant/... ./internal/connectorcatalog/liveness/... ./cmd/agentcc/...
 
   gateway-pass:
     name: Gateway Tests Pass
