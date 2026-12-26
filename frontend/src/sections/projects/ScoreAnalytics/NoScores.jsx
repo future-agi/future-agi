@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { Button } from "@mui/material";
 import { format, subDays } from "date-fns";
 import { Link as RouterLink } from "react-router-dom";
+import { useNewestTraceId } from "src/api/project/score-analytics";
 import EmptyState from "src/components/empty-state";
 import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { paths } from "src/routes/paths";
@@ -29,15 +30,16 @@ const ANSWERS_TO_ONE = {
   categorical: '{"selected": ["<one of its options>"]}',
 };
 
-/** The request that scores a trace, for this install; with `label` for that
- * score, else with what the other kinds take. */
-const scoreSnippet = (apiUrl, label) =>
+/** The request that scores a trace, for this install: the project's newest one
+ * where it has any. With `label` for that score, else with what the other
+ * kinds take. */
+const scoreSnippet = (apiUrl, label, traceId) =>
   `curl -X POST ${apiUrl || CLOUD_API}/model-hub/scores/ \\
   -H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
     "source_type": "trace",
-    "source_id": "<trace id>",
+    "source_id": "${traceId || "<trace id>"}",
     "label_id": "${label ? label.id : "<id of the label, from Annotations>"}",
     "value": ${ANSWERS_TO_ONE[label?.type] ?? ANSWERS.thumbs_up_down},
     "score_source": "api"
@@ -49,9 +51,16 @@ const scoreSnippet = (apiUrl, label) =>
 # A category: ${ANSWERS.categorical}. Text: ${ANSWERS.text}.`
   }`;
 
-/** Ways to give a first score. `label`: of this one, else of any. */
-function FirstScore({ title, description, label, onAnnotate }) {
+/** So many scores of the project are offered to fill the example with. */
+const MAX_EXAMPLES = 5;
+
+/** Ways to give a first score, of one of `labels`: by hand, by reviewers, and
+ * from code with a request that works as it is written. */
+function FirstScore({ projectId, title, description, labels, onAnnotate }) {
   const sdkUrls = useSdkUrls();
+  const traceId = useNewestTraceId(projectId);
+  const code = (label) => scoreSnippet(sdkUrls?.apiUrl, label, traceId);
+  const isNamed = labels.length > 0;
   return (
     <EmptyState
       icon="solar:star-linear"
@@ -74,53 +83,50 @@ function FirstScore({ title, description, label, onAnnotate }) {
           size="small"
           variant="outlined"
           component={RouterLink}
-          to={paths.dashboard.annotations.queues}
+          to={
+            isNamed
+              ? paths.dashboard.annotations.queues
+              : paths.dashboard.annotations.labels
+          }
         >
-          Set up an annotation queue
+          {isNamed ? "Set up an annotation queue" : "Make a label first"}
         </Button>
       }
-      steps={[
-        {
-          title: "Open a trace and choose Actions, Annotate",
-          description: "The score shows here as soon as it is saved.",
-        },
-        {
-          title: "Or hand traces to reviewers in an annotation queue",
-          description: "Two people on the same trace show whether they agree.",
-        },
-        {
-          title: "Or send scores from your code",
-          description: "Your own checks, or the thumbs of your users.",
-        },
-      ]}
       quickstart={{
-        title: label
-          ? `Give ${label.name} from code`
-          : "Score a trace from code",
-        snippets: [
-          { label: "curl", code: scoreSnippet(sdkUrls?.apiUrl, label) },
-        ],
+        title: "Or from code: your own checks, the thumbs of your users",
+        snippets: isNamed
+          ? labels
+              .slice(0, MAX_EXAMPLES)
+              .map((label) => ({ label: label.name, code: code(label) }))
+          : [{ label: "curl", code: code() }],
       }}
     />
   );
 }
 FirstScore.propTypes = {
+  projectId: PropTypes.string,
   title: PropTypes.string.isRequired,
   description: PropTypes.string.isRequired,
-  label: PropTypes.object,
+  labels: PropTypes.array.isRequired,
   onAnnotate: PropTypes.func,
 };
 
-export function NoScoresYet({ onAnnotate }) {
+export function NoScoresYet({ projectId, labels, onAnnotate }) {
   return (
     <FirstScore
+      projectId={projectId}
       title="No scores in this project yet"
-      description="A score is what a person, an end user or your own code says about a trace, a span or a session: thumbs, stars, a number, a category or a comment."
+      description="A score is what a person, an end user or your own code says about a trace, a span or a session: thumbs, stars, a number, a category or a comment. It shows here as soon as it is saved."
+      labels={labels}
       onAnnotate={onAnnotate}
     />
   );
 }
-NoScoresYet.propTypes = { onAnnotate: PropTypes.func };
+NoScoresYet.propTypes = {
+  projectId: PropTypes.string,
+  labels: PropTypes.array.isRequired,
+  onAnnotate: PropTypes.func,
+};
 
 /** The range as long as the one asked for (a month at least), ending on the
  * day of the last score. */
@@ -198,6 +204,7 @@ RangeTooLong.propTypes = { onYear: PropTypes.func.isRequired };
 /** Scores exist, only not here; or this one was never given. In a range of
  * very many scores only the latest are looked through, from `countedFrom` on. */
 export function NoScoresHere({
+  projectId,
   label,
   givenBy,
   lastAt,
@@ -218,7 +225,8 @@ export function NoScoresHere({
       <FirstScore
         title={`Nobody has given ${label.name} yet`}
         description="It shows here with its first answer, from a person, an end user or your own code."
-        label={label}
+        projectId={projectId}
+        labels={[label]}
         onAnnotate={onAnnotate}
       />
     );
@@ -260,6 +268,7 @@ export function NoScoresHere({
   );
 }
 NoScoresHere.propTypes = {
+  projectId: PropTypes.string,
   label: PropTypes.object,
   givenBy: PropTypes.shape({
     source: PropTypes.string,

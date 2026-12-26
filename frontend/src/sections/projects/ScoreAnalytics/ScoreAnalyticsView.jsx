@@ -351,6 +351,7 @@ function ScoresPage({ observeId }) {
       </>
     ) : (
       <NoScoresHere
+        projectId={observeId}
         label={report.distribution.label}
         givenBy={givenBy}
         lastAt={report.details?.last_at}
@@ -369,7 +370,13 @@ function ScoresPage({ observeId }) {
         </>
       );
     } else if (isNew) {
-      body = <NoScoresYet onAnnotate={onAnnotate} />;
+      body = (
+        <NoScoresYet
+          projectId={observeId}
+          labels={overview.unscored}
+          onAnnotate={onAnnotate}
+        />
+      );
     } else {
       body = (
         <NoScoresHere

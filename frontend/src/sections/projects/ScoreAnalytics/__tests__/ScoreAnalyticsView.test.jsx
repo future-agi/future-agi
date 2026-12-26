@@ -391,11 +391,23 @@ describe("Annotation scores", () => {
   });
 
   it("says what scores are, and how to begin, where there are none", async () => {
-    hook.list = ok(overview([], { n: 0, given_by: [] }));
+    hook.list = ok(
+      overview([], {
+        n: 0,
+        given_by: [],
+        unscored: [label("t"), label("s")],
+      }),
+    );
     renderView();
     expect(
       screen.getByText("No scores in this project yet"),
     ).toBeInTheDocument();
+    // The example works as it is written: a trace and a score there are.
+    expect(screen.getByText(/"source_id": "newest-1"/)).toHaveTextContent(
+      /"label_id": "t",\s*"value": \{"value": "up"\}/,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Quality" }));
+    expect(screen.getByText(/"label_id": "s"/)).toBeInTheDocument();
     expect(screen.getByText(/A score is what a person/)).toBeInTheDocument();
     // The newest trace opens here, with the form at hand.
     fireEvent.click(
@@ -440,6 +452,10 @@ describe("Annotation scores", () => {
     hook.list = ok(overview([], { n: 0, given_by: [] }));
     renderView();
     expect(screen.queryByRole("button", { name: /Annotate/ })).toBeNull();
+    // This project has no label to score with either.
+    expect(
+      screen.getByRole("link", { name: "Make a label first" }),
+    ).toHaveAttribute("href", "/dashboard/annotations/labels");
   });
 
   it("offers ways to give a score nobody has given, with its own id", async () => {
