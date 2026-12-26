@@ -30,6 +30,7 @@ from django.utils import timezone
 from tracer.models.topics import (
     OUTCOME_BUCKET,
     FactOutcome,
+    ReadingMode,
     Topic,
     TopicAssignment,
     TopicCentroid,
@@ -57,6 +58,9 @@ SESSIONS = "sessions"
 # A merge chain is followed this far at most.
 MERGE_HOPS = 10
 COVERAGE_DAYS = 7
+# The days whose readings say how a project reads (``mostly_read_by_model``):
+# what its pages open on.
+MODE_DAYS = 7
 COVERAGE_TTL_S = 600
 COVERAGE_KEPT_S = 3600
 OPEN_STATUSES = (TopicStatus.ACTIVE, TopicStatus.CANDIDATE)
@@ -781,6 +785,23 @@ def facts(
     if unit_ids is not None and _narrows(unit_ids, window):
         qs = of_units(qs, unit_ids)
     return qs
+
+
+def mostly_read_by_model(project) -> bool:
+    """Whether most of what the project's pages show was read with the model:
+    of the readings of its last MODE_DAYS days, or of all where those hold
+    none. How the project reads (``TopicConfig.reading_mode``) follows it: the
+    pages of a project read in basic mode show errors in place of outcomes, so
+    a few units a failing model left to basic mode must not turn them all."""
+    recent = timezone.now() - timedelta(days=MODE_DAYS)
+    for rows in (facts(project).filter(started_at__gte=recent), facts(project)):
+        counted = rows.order_by().aggregate(
+            every=Count("id"),
+            basic=Count("id", filter=Q(reading_mode=ReadingMode.BASIC)),
+        )
+        if counted["every"]:
+            return 2 * counted["basic"] < counted["every"]
+    return False
 
 
 def read_since(project, unit_ids, since: datetime) -> set[str]:
