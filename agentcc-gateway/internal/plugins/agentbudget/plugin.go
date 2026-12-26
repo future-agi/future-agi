@@ -135,7 +135,7 @@ type runState struct {
 	skipStore bool // nothing to hold: no store and no budget sent, or fail-open
 	reserved  bool
 	moreHolds []string // of further attempts (holdMore)
-	estMicros int64    // the call's worst case, as held
+	estMicros int64    // the call's worst case, as held, without ListedFees
 	estPriced bool
 	// The provider and model that fit checked on an own key, for HoldAttempt.
 	fitProvider, fitModel string
@@ -332,6 +332,9 @@ func (p *Plugin) hold(ctx context.Context, rc *models.RequestContext, st *runSta
 		return est.explain(refusal, res.RemainingMicros())
 	}
 	st.reserved, st.estMicros, st.estPriced = true, held, est.priced
+	if m := rc.Billing.Maximum; m != nil && m.InRun {
+		st.estMicros = max(est.micros, est.held-m.ListedFees)
+	}
 	if st.strict != nil {
 		st.strict.MarkRunReady()
 	}

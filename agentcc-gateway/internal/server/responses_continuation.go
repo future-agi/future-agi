@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 const (
@@ -34,6 +36,86 @@ type responseContinuation struct {
 	providerSecrets []string
 	recordID        *sync.Once // a stream's ID is written to Redis once
 	payer           []byte     // who pays for a background answer (backgroundPayer)
+}
+
+// extractPreviousResponseID reads the exact "previous_response_id" JSON field
+// from a Responses request body (never matching case-variant keys).
+func extractPreviousResponseID(body []byte) (string, *models.APIError) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return "", nil
+	}
+	raw, ok := fields["previous_response_id"]
+	if !ok {
+		return "", nil
+	}
+	var previous string
+	if json.Unmarshal(raw, &previous) != nil {
+		return "", models.ErrBadRequest("invalid_previous_response_id", "previous_response_id must be a string")
+	}
+	return previous, nil
+}
+
+// resolveContinuationTarget pins a /v1/responses request carrying
+// previous_response_id to the provider that created that response, so
+// multi-target load balancing does not pick a different target and fail with
+// 404. Unknown, expired, deleted, or foreign IDs still return 404; if the
+// creating provider is no longer available, a clear 503 error is returned.
+func (h *Handlers) resolveContinuationTarget(
+	ctx context.Context,
+	rc *models.RequestContext,
+	orgID string,
+	orgCfg *tenant.OrgConfig,
+	ownerOrgID string,
+	previousID string,
+) (providers.Provider, *models.APIError) {
+	if h.responsesStore == nil {
+		return nil, models.ErrNotFound("response_not_found", "Response not found")
+	}
+	providerID, continuationBinding, found, err := h.responsesStore.ContinuationMetaErr(previousID, ownerOrgID)
+	if err != nil {
+		return nil, storeUnavailableAPIError("responses", err)
+	}
+	if !found {
+		return nil, models.ErrNotFound("response_not_found", "Response not found")
+	}
+	if providerID == "" {
+		return nil, nil
+	}
+
+	var candidate providers.Provider
+	matchesBinding := func(p providers.Provider) bool {
+		if continuationBinding == "" {
+			return true
+		}
+		bound, ok := p.(providers.ResponsesBindingProvider)
+		return ok && bound.ResponsesBinding(ctx) == continuationBinding
+	}
+	if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
+		if own, err := h.orgProviderOverride(orgID, orgCfg, providerID); err == nil && own != nil {
+			if _, ok := own.(providers.ResponsesProvider); ok {
+				candidate = own
+			}
+		}
+	}
+	if h.registry != nil {
+		if global, ok := h.registry.GetProvider(providerID); ok {
+			if _, ok := global.(providers.ResponsesProvider); ok {
+				if candidate == nil || (!matchesBinding(candidate) && matchesBinding(global)) {
+					candidate = global
+				}
+			}
+		}
+	}
+	if candidate == nil {
+		return nil, models.ErrServiceUnavailable(fmt.Sprintf(
+			"The provider %q that created previous_response_id is no longer available",
+			providerID,
+		))
+	}
+	rc.Provider = providerID
+	rc.ProviderLocked = true
+	return candidate, nil
 }
 
 // prepareResponseContinuation runs after pre-plugins and native admission, on

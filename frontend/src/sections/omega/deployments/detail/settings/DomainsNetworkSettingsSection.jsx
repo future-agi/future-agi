@@ -375,6 +375,10 @@ AllowedOriginsCard.propTypes = {
   canManage: PropTypes.bool.isRequired,
 };
 
+const FROM_NEXT_START = "Holds from the next restart or new version.";
+const NOBODY_CHECKS_CALLERS =
+  "This server has no public domain, so nothing checks who calls: a list has no effect here.";
+
 function PrivateNetworkAndRestrictionsCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
   // Null until read; false where the server has none of it.
@@ -382,6 +386,7 @@ function PrivateNetworkAndRestrictionsCard({ deployment, canManage }) {
   const [restrictions, setRestrictions] = useState(null);
   const [tries, readAgain] = useReducer((n) => n + 1, 0);
   const [outboundCidrs, setOutboundCidrs] = useState([]);
+  const [callersChecked, setCallersChecked] = useState(true);
   const [inboundText, setInboundText] = useState("");
   const [outboundMode, setOutboundMode] = useState("unrestricted");
   const [outboundHostsText, setOutboundHostsText] = useState("");
@@ -414,9 +419,8 @@ function PrivateNetworkAndRestrictionsCard({ deployment, canManage }) {
           setOutboundMode(nr?.outboundMode || "unrestricted");
           setOutboundHostsText((nr?.outboundHosts || []).join("\n"));
           setPrivateEnabled(nr?.privateNetworkEnabled !== false);
-          if (Array.isArray(res?.outboundAddresses?.cidrs)) {
-            setOutboundCidrs(res.outboundAddresses.cidrs);
-          }
+          setCallersChecked(!res?.notApplied?.includes("inboundAllowlist"));
+          setOutboundCidrs(res?.outboundAddresses?.addresses ?? []);
         })
         .catch((err) => {
           if (cancelled) return;
@@ -457,8 +461,18 @@ function PrivateNetworkAndRestrictionsCard({ deployment, canManage }) {
         },
         { idempotencyKey: newIdempotencyKey("net-restrict") },
       );
-      setRestrictions(res?.networkRestrictions || res);
-      setNotice("Network restrictions saved.");
+      const saved = res?.networkRestrictions || res;
+      const forTheStart = ["outboundMode", "outboundHosts", "privateNetworkEnabled"];
+      const waits = forTheStart.some(
+        (name) =>
+          JSON.stringify(saved?.[name]) !== JSON.stringify(restrictions?.[name]),
+      );
+      setRestrictions(saved);
+      setNotice(
+        waits
+          ? "Network restrictions saved. The outbound rules and the private address hold from the next restart or new version."
+          : "Network restrictions saved.",
+      );
     } catch (err) {
       setError(errorText(err, "Failed to save network restrictions."));
     } finally {
@@ -504,6 +518,9 @@ function PrivateNetworkAndRestrictionsCard({ deployment, canManage }) {
             }
             label="Enable workspace private network address"
           />
+          <Typography typography="s3" color="text.secondary">
+            {FROM_NEXT_START}
+          </Typography>
           <TextField
             size="small"
             multiline
@@ -512,7 +529,10 @@ function PrivateNetworkAndRestrictionsCard({ deployment, canManage }) {
             placeholder="203.0.113.0/24"
             value={inboundText}
             onChange={(e) => setInboundText(e.target.value)}
-            disabled={!canManage || saving}
+            disabled={
+              !canManage || saving || (!callersChecked && inboundText === "")
+            }
+            helperText={callersChecked ? "Holds at once." : NOBODY_CHECKS_CALLERS}
             inputProps={{
               "data-testid": "network-inbound-cidrs",
               style: { fontFamily: MONO_FONT },
@@ -525,6 +545,7 @@ function PrivateNetworkAndRestrictionsCard({ deployment, canManage }) {
             value={outboundMode}
             onChange={(e) => setOutboundMode(e.target.value)}
             disabled={!canManage || saving}
+            helperText={FROM_NEXT_START}
             inputProps={{ "data-testid": "network-outbound-mode" }}
           >
             <MenuItem value="unrestricted">Unrestricted</MenuItem>

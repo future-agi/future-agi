@@ -23,7 +23,7 @@ import {
   VIEWER_SWITCHER_DETAIL,
 } from "./omega-access";
 import { PRODUCT, PRODUCTS, pathForProduct, productForPath } from "./products";
-import { OMEGA_PRODUCT } from "./rollout";
+import { OMEGA_PRODUCT, PRODUCT_STATUS } from "./rollout";
 import { useOmegaProducts } from "./useOmegaProducts";
 
 // The Future AGI top-left mark, turned into a product switcher:
@@ -170,7 +170,14 @@ export default function ProductSwitcher({
   const [openedBy, setOpenedBy] = useState("mouse");
   const menuId = useId();
   const omegaProducts = useOmegaProducts();
-  const current = productForPath(pathname);
+  const productHere = productForPath(pathname);
+  // Not admitted, the Console does not run at its address: a page of Future
+  // AGI stands there and says why (ProductGate).
+  const current =
+    productHere === PRODUCT.OMEGA_CONSOLE &&
+    omegaProducts.statusOf(OMEGA_PRODUCT.CONSOLE) !== PRODUCT_STATUS.ADMITTED
+      ? PRODUCT.FUTURE_AGI
+      : productHere;
   const currentLabel = PRODUCTS.find((p) => p.id === current)?.label;
   // Fail closed: list Omega Console only when /api/capabilities/ admits it
   // (admitted or paused), matching ProductGate on /dashboard/console/*.

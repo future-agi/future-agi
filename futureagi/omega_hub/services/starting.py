@@ -59,6 +59,54 @@ STEERS = (
 )
 
 
+# What an entry's scripts may be called, as in the checker.
+SCRIPTS = frozenset({"build", "dev", "format", "lint", "start", "test", "typecheck"})
+
+
+# The settings and lock files of package managers that an upload may not have, as in the checker.
+SETTINGS = frozenset(
+    {
+        ".npmrc",
+        ".yarnrc",
+        ".yarnrc.yml",
+        "pnpm-workspace.yaml",
+        ".pnpmfile.cjs",
+        ".pnpmfile.mjs",
+        "bunfig.toml",
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "bun.lock",
+        "bun.lockb",
+    }
+)
+
+
+def _name(path: str) -> str:
+    return path.rsplit("/", 1)[-1].lower()
+
+
+def settings_files(files: dict[str, bytes]) -> list[str]:
+    return sorted(path for path in files if _name(path) in SETTINGS)
+
+
+def other_scripts(files: dict[str, bytes]) -> list[str]:
+    """What stands under `scripts` in the package.json files of an entry and is not on the list. A
+    package.json that is no object, such as a list, has none."""
+    found = set()
+    for path, data in files.items():
+        if _name(path) != "package.json":
+            continue
+        package = json.loads(data)
+        scripts = package.get("scripts", {}) if isinstance(package, dict) else {}
+        if isinstance(scripts, dict):
+            found |= {f"{path}: {name}" for name in scripts if name not in SCRIPTS}
+        else:
+            found.add(f"{path}: no list of names")
+    return sorted(found)
+
+
 def _imported(code: bytes) -> set[str]:
     """The Omega packages that this code imports."""
     names, before, at = set(), b"", 0
@@ -78,7 +126,7 @@ def _imported(code: bytes) -> set[str]:
 def _asked(files: dict[str, bytes]) -> set[str] | None:
     """The Omega packages in package.json. None when npm would do something else with that file."""
     package = json.loads(files.get("package.json", b"{}"))
-    if any(package.get(field) for field in STEERS):
+    if any(package.get(field) for field in STEERS) or other_scripts(files):
         return None
     asked = [package.get(field, {}) for field in ASKED]
     # npm takes the places of any other value as names of packages.

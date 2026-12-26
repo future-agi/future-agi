@@ -1,6 +1,7 @@
 package agentbudget
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"math"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing/admission"
+	"github.com/futureagi/agentcc-gateway/internal/billing/mediabound"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -110,6 +112,7 @@ func TestAnEarlierAttemptCountsAtItsCharge(t *testing.T) {
 		{"reported usage of 2,000 micros", models.Attempt{Billable: true, Usage: &models.Usage{PromptTokens: 1000, CompletionTokens: 100},
 			Pricing: &models.AttemptPricing{MostMicros: 10_590}}, 941},
 		{"no answer", models.Attempt{Unanswered: true, Pricing: &models.AttemptPricing{MostMicros: 10_590}}, 0},
+		{"no answer, and a fee from a list", models.Attempt{Unanswered: true, Pricing: &models.AttemptPricing{MostMicros: 2_410, ListedFees: 2_000}}, 700},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, rc, usd := testPlugin(nil, cardTokens, nil), call(t, 1000), maximum
@@ -235,6 +238,74 @@ func TestStraightLine(t *testing.T) {
 		if got := straightLine(tc.low, tc.high, tc.top)(tc.output); got != tc.want {
 			t.Errorf("from %d to %d at %d, at %d: %d, want %d", tc.low, tc.high, tc.top, tc.output, got, tc.want)
 		}
+	}
+}
+
+// The listed fee is of one hop: a hop on credits after an own key has none, because
+// its charge has the real fee.
+func TestTheListedFeeIsOfOneHop(t *testing.T) {
+	card := cardTokens
+	card.WebSearch = 0.005
+	p := testPlugin(nil, card, nil)
+	p.UseModelFacts(func(*models.RequestContext, string, string) ModelFacts {
+		return ModelFacts{ID: "perplexity/sonar", Context: 100_000, MaxOutput: 1_000, Search: mediabound.SearchOf("perplexity/sonar")}
+	})
+	rc, usd := call(t, 1000), 1.0
+	rc.Agent.MaxCostUSD = &usd
+	if err := admit(p, rc, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := rc.Billing.Maximum.ListedFees; got != 12_000 {
+		t.Fatalf("a fee of %d on an own key, want 12000", got)
+	}
+	rc.Metadata["billing_mode"] = models.BillingModeManaged
+	if err := p.CapAttempt(rc, models.AttemptModelFallback, "p", "m"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rc.Billing.Maximum.ListedFees; got != 0 {
+		t.Errorf("a fee of %d on credits, want 0", got)
+	}
+}
+
+// An attempt with usage and without a reported cost counts with the fee for reading
+// its PDF, so two attempts stay under the maximum together.
+func TestAnAnsweredAttemptCountsItsReadingFee(t *testing.T) {
+	const pages, attempt = 40, 128_590 + 10_000 + 88_000 // micros: the context, the output and the fee
+	pdf := "%PDF-1.7\n" + strings.Repeat("1 0 obj<</Type/Page>>endobj\n", pages) + "startxref\n9\n%%EOF"
+	inside := "data:application/pdf;base64," + base64.StdEncoding.EncodeToString([]byte(pdf))
+	reported := 0.1
+	for _, tc := range []struct {
+		name, file string
+		cost       *float64 // that the provider reports
+		noFiles    bool
+		spent      int64
+	}{
+		{"40 pages", inside, nil, true, 2_000 + 88_000},
+		{"a link", "https://files.test/a.pdf", nil, true, 2_000 + 2_200_000},
+		{"a higher reported cost", inside, &reported, true, 100_000},
+		{"a model that takes files", inside, nil, false, 2_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := testPlugin(nil, cardTokens, nil)
+			p.UseModelFacts(func(*models.RequestContext, string, string) ModelFacts {
+				return ModelFacts{ID: "deepseek/deepseek-chat", Context: 128_000, NoFiles: tc.noFiles, KeepsLimit: true, RefusesLongPrompts: true}
+			})
+			rc, usd := call(t, 1000), 3.0
+			rc.Request.Messages[0].Content = json.RawMessage(`[{"type":"file","file":{"file_data":"` + tc.file + `"}}]`)
+			rc.Agent.MaxCostUSD = &usd
+			if err := admit(p, rc, nil); err != nil {
+				t.Fatal(err)
+			}
+			rc.AddAttempt(models.Attempt{CredentialType: models.CredentialBYOK, Provider: "p", Model: "m", Billable: true,
+				Usage: &models.Usage{PromptTokens: 1000, CompletionTokens: 100, Cost: tc.cost}, Pricing: models.NewAttemptPricing(&rc.Billing)})
+			if got := spent(rc); got != tc.spent {
+				t.Errorf("the first attempt counts %d, want %d", got, tc.spent)
+			}
+			// Room for one attempt and the tokens of two, but not for two fees.
+			if rc.Billing.Maximum.Micros = attempt + 5_000; tc.name == "40 pages" {
+				wantRefusal(t, p.CapAttempt(rc, models.AttemptModelFallback, "p", "m"), 402, CodeCallCapExceeded, "")
+			}
+		})
 	}
 }
 

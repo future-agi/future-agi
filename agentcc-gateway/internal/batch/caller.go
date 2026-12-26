@@ -25,7 +25,30 @@ type Caller struct {
 	forwarded  http.Header
 	kind       string
 	keyPrint   string // auth.Identity.KeyPrint
+	room       Room   // nil when nothing is counted
 }
+
+// Room is what the gateway counts for the memory of one open batch.
+type Room interface {
+	// GiveBack ends what the batch holds since its submit. A second call does nothing.
+	GiveBack()
+	// ForItems marks the context of the batch's items, which need no room of their own.
+	ForItems(ctx context.Context) context.Context
+}
+
+// WithRoom is c for a submit whose batch holds room. The submit passes it to the batch,
+// or gives it back when it starts none.
+func (c Caller) WithRoom(room Room) Caller {
+	c.room = room
+	return c
+}
+
+func (c Caller) giveRoomBack() {
+	if c.room != nil {
+		c.room.GiveBack()
+	}
+}
+
 type callerKey struct{}
 
 // submittedBy reports whether key submitted the batch whose record has keyID
@@ -73,6 +96,9 @@ func withCaller(ctx context.Context, c Caller) context.Context {
 	if c.principal != nil {
 		ctx = auth.WithDelegationFrom(ctx, c.principal)
 		ctx = auth.WithBatchKeyFrom(ctx, c.principal)
+	}
+	if c.room != nil {
+		ctx = c.room.ForItems(ctx)
 	}
 	return context.WithValue(ctx, callerKey{}, c)
 }

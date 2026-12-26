@@ -17,7 +17,8 @@ import {
 import { LOCAL_PROBLEM, LocalRegistryError } from "../api/localRegistry";
 import { studioConnectPath } from "../lib/links";
 
-export const HOSTING_SETUP_DOCS = "https://docs.futureagi.com/docs/self-hosting";
+export const HOSTING_SETUP_DOCS =
+  "https://docs.futureagi.com/docs/self-hosting";
 
 // The code sessionAssertion.js mintFailure gives an exchange answer other
 // than 401/403/429. Only its 503 (delegation off or not configured) reads as
@@ -32,6 +33,11 @@ export const ORIGIN_REFUSED_TEXT =
 const ORIGIN_REFUSED_SUFFIX = "(omega dev or omega serve).";
 export const NOT_READY_TEXT = "Studio is still connecting";
 export const UNAVAILABLE_TEXT = "Couldn't read local agents";
+// No released Omega shares its agents with this page yet, so it promises none.
+export const NOT_CONNECTED_TEXT =
+  "The agents of an Omega server on your computer are shown in Studio";
+export const NOT_SHARED_TEXT =
+  "This Omega version does not share its agents with this page yet. They are shown in Studio.";
 
 /** The origin-refused sentence with this page's origin, as one string. */
 export const originRefusedSentence = (origin = hostOrigin()) =>
@@ -95,9 +101,11 @@ export function localStatus(query) {
     if (error.kind === LOCAL_PROBLEM.notConnected)
       return {
         source: "local",
-        text: "Connect an Omega server to see local agents",
+        text: NOT_CONNECTED_TEXT,
         studio: true,
       };
+    if (error.kind === LOCAL_PROBLEM.notShared)
+      return { source: "local", text: NOT_SHARED_TEXT, studio: true };
     if (error.kind === LOCAL_PROBLEM.needsStudio)
       return {
         source: "local",

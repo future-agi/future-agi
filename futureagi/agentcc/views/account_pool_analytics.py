@@ -67,6 +67,32 @@ def _pct(num, den):
     return round((num / den) * 100.0, 2) if den else 0.0
 
 
+def _rollup():
+    """What every table sums up for one account, user or API key."""
+    return {
+        "requests": Count("id"),
+        "tokens": Coalesce(Sum("total_tokens"), Value(0)),
+        "cached_tokens": Coalesce(Sum("_cached_tokens"), Value(0)),
+        "cost_usd": Coalesce(Sum("cost"), Value(0.0), output_field=FloatField()),
+        "errors": Count("id", filter=_ERROR_Q),
+        "last_used": Max("_eff_ts"),
+    }
+
+
+def _rollup_fields(row):
+    requests = int(row["requests"] or 0)
+    errors = int(row["errors"] or 0)
+    return {
+        "requests": requests,
+        "tokens": int(row["tokens"] or 0),
+        "cached_tokens": int(row["cached_tokens"] or 0),
+        "cost_usd": round(float(row["cost_usd"] or 0.0), 6),
+        "error_count": errors,
+        "error_rate_pct": _pct(errors, requests),
+        "last_used_at": _iso_utc(row["last_used"]),
+    }
+
+
 def _fetch_pool_meta(org_id, user_id, role):
     try:
         gw_status, body = gateway_client.get_gateway_client().account_pools_request(
@@ -270,7 +296,12 @@ def _build_filtered_queryset(
         _eff_ts=Coalesce(F("started_at"), F("created_at")),
         _cached_tokens_raw=cached_tokens_raw,
     ).annotate(
+        # The gateway reports them in a field of their own, not in the metadata.
         _cached_tokens=Case(
+            When(
+                cached_tokens__isnull=False,
+                then=Cast("cached_tokens", output_field=BigIntegerField()),
+            ),
             When(
                 _cached_tokens_raw__regex=r"^[0-9]+$",
                 then=Cast("_cached_tokens_raw", output_field=BigIntegerField()),
@@ -336,12 +367,8 @@ def _build_filtered_queryset(
         if scope_key == "personal":
             qs = qs.filter(is_personal_q)
         else:
-            scope_q = Q(_meta_scope="workspace")
-            if personal_pool_ids:
-                scope_q |= Q(_meta_scope="") & ~Q(_acc_id__in=personal_pool_ids)
-            else:
-                scope_q |= Q(_meta_scope="")
-            qs = qs.filter(scope_q)
+            # Shared accounts: the gateway calls their scope "workspace_pool".
+            qs = qs.filter(~is_personal_q)
     if filter_user_id:
         qs = qs.filter(_eff_user=filter_user_id)
     return qs
@@ -414,6 +441,7 @@ class AccountPoolsAnalyticsView(APIView):
                 NullIf("_eff_api_key", empty_text, output_field=TextField()),
                 distinct=True,
             ),
+            active_accounts=Count("_acc_id", distinct=True),
         )
         total_req = int(summary_agg.get("total_requests") or 0)
         tot_tokens = int(summary_agg.get("total_tokens") or 0)
@@ -433,10 +461,7 @@ class AccountPoolsAnalyticsView(APIView):
         acc_rows = list(
             qs.values("_acc_id")
             .annotate(
-                requests=Count("id"),
-                tokens=Coalesce(Sum("total_tokens"), Value(0)),
-                cost_usd=Coalesce(Sum("cost"), Value(0.0), output_field=FloatField()),
-                errors=Count("id", filter=_ERROR_Q),
+                **_rollup(),
                 sample_provider=Max(NullIf("provider", Value(""))),
                 sample_label=Max(
                     NullIf("_meta_label", empty_text, output_field=TextField())
@@ -466,8 +491,6 @@ class AccountPoolsAnalyticsView(APIView):
         for row in acc_rows:
             aid = row["_acc_id"]
             acc_meta = pool_meta.get(aid, {})
-            req_count = int(row["requests"] or 0)
-            err_count = int(row["errors"] or 0)
             by_account.append(
                 {
                     "account_pool_id": aid,
@@ -480,10 +503,7 @@ class AccountPoolsAnalyticsView(APIView):
                     "scope": (
                         row.get("sample_scope") or acc_meta.get("scope") or "workspace"
                     ),
-                    "requests": req_count,
-                    "tokens": int(row["tokens"] or 0),
-                    "cost_usd": round(float(row["cost_usd"] or 0.0), 6),
-                    "error_rate_pct": _pct(err_count, req_count),
+                    **_rollup_fields(row),
                     "top_model": top_models.get(aid, ""),
                 }
             )
@@ -491,26 +511,14 @@ class AccountPoolsAnalyticsView(APIView):
         # 3. Per-user rollup in SQL (distinct account count per user).
         user_rows = list(
             qs.values("_user_bucket")
-            .annotate(
-                requests=Count("id"),
-                tokens=Coalesce(Sum("total_tokens"), Value(0)),
-                cost_usd=Coalesce(Sum("cost"), Value(0.0), output_field=FloatField()),
-                errors=Count("id", filter=_ERROR_Q),
-                account_count=Count("_acc_id", distinct=True),
-            )
+            .annotate(**_rollup(), account_count=Count("_acc_id", distinct=True))
             .order_by("-requests", "_user_bucket")[:MAX_GROUP_BUCKETS]
         )
 
         # 4. Per-API-key rollup in SQL (distinct account count per key).
         key_rows = list(
             qs.values("_key_bucket")
-            .annotate(
-                requests=Count("id"),
-                tokens=Coalesce(Sum("total_tokens"), Value(0)),
-                cost_usd=Coalesce(Sum("cost"), Value(0.0), output_field=FloatField()),
-                errors=Count("id", filter=_ERROR_Q),
-                account_count=Count("_acc_id", distinct=True),
-            )
+            .annotate(**_rollup(), account_count=Count("_acc_id", distinct=True))
             .order_by("-requests", "_key_bucket")[:MAX_GROUP_BUCKETS]
         )
 
@@ -558,10 +566,7 @@ class AccountPoolsAnalyticsView(APIView):
                         or "Workspace member"
                     )
                 ),
-                "requests": int(r["requests"] or 0),
-                "tokens": int(r["tokens"] or 0),
-                "cost_usd": round(float(r["cost_usd"] or 0.0), 6),
-                "error_rate_pct": _pct(int(r["errors"] or 0), int(r["requests"] or 0)),
+                **_rollup_fields(r),
                 "account_count": int(r["account_count"] or 0),
             }
             for r in user_rows
@@ -582,10 +587,7 @@ class AccountPoolsAnalyticsView(APIView):
                 "key_prefix": resolved_keys.get(r["_key_bucket"], {}).get(
                     "key_prefix", ""
                 ),
-                "requests": int(r["requests"] or 0),
-                "tokens": int(r["tokens"] or 0),
-                "cost_usd": round(float(r["cost_usd"] or 0.0), 6),
-                "error_rate_pct": _pct(int(r["errors"] or 0), int(r["requests"] or 0)),
+                **_rollup_fields(r),
                 "account_count": int(r["account_count"] or 0),
             }
             for r in key_rows
@@ -630,6 +632,7 @@ class AccountPoolsAnalyticsView(APIView):
                     "avg_latency_ms": avg_latency,
                     "unique_users": uniq_users,
                     "unique_api_keys": uniq_keys,
+                    "active_accounts": int(summary_agg.get("active_accounts") or 0),
                 },
                 "by_account": by_account,
                 "by_user": by_user,
