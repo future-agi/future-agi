@@ -19,6 +19,7 @@ import {
   useScope,
 } from "../api/queries";
 import Section, { Facts } from "../components/Section";
+import { isAgentComputer } from "../lib/agentComputer";
 import { ttlOptions } from "../lib/createForm";
 import {
   EMPTY,
@@ -223,17 +224,22 @@ export default function OverviewTab({ sandbox, caps }) {
       label: "Idle timeout",
       value: <IdleTimeout sandbox={sandbox} caps={caps} />,
     },
-    {
-      label: "Commands run",
-      value: String(sandbox.meter.execCount),
-      testId: "overview-exec-count",
-    },
-    {
-      label: "Last command",
-      value: sandbox.meter.lastExecAt
-        ? timeAgo(sandbox.meter.lastExecAt, now)
-        : EMPTY,
-    },
+    // The server doesn't count what an agent runs in its computer.
+    ...(isAgentComputer(sandbox)
+      ? []
+      : [
+          {
+            label: "Commands run",
+            value: String(sandbox.meter.execCount),
+            testId: "overview-exec-count",
+          },
+          {
+            label: "Last command",
+            value: sandbox.meter.lastExecAt
+              ? timeAgo(sandbox.meter.lastExecAt, now)
+              : EMPTY,
+          },
+        ]),
   ];
   if (sandbox.restoredFrom) {
     lifecycle.push({
@@ -278,9 +284,10 @@ export default function OverviewTab({ sandbox, caps }) {
         <IsolationBillingPanel sandbox={sandbox} provider={provider} caps={caps} />
         <AuthProxyPanel sandbox={sandbox} caps={caps} />
         <PortsPanel sandbox={sandbox} />
-        {/* Only agent-run sandboxes carry runs today, and those leave the list
-            when their run ends: an always-empty panel is hidden. */}
-        {sandbox.usedBy?.length > 0 && (
+        {/* Only an agent's sandboxes carry runs, and those leave the list when
+            their run ends: an always-empty panel is hidden. The chat of an
+            agent's computer stands beside its name. */}
+        {sandbox.usedBy?.length > 0 && !isAgentComputer(sandbox) && (
           <Section
             title="Used by"
             caption="Agent runs in this workspace that ran in this sandbox."

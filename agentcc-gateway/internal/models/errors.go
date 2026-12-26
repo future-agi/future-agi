@@ -91,6 +91,10 @@ type APIError struct {
 	// UpstreamStatus; retry and circuit breaker lists never read it. Never
 	// written to the client.
 	ProviderStatus int
+	// DetailCode is error.details.error_code of an Anthropic error, by which its SDKs
+	// know what to do next: send the whole conversation when a thread is not known.
+	// It is written to a Messages client only.
+	DetailCode string `json:"-"`
 	// ContentModerated is set when the provider's error says, outside its
 	// code and message, that its moderation flagged the input. Failover
 	// reads it. Never written to the client.
@@ -148,6 +152,8 @@ type APIError struct {
 
 	// Set only by ErrToolRefusal, never from the wire.
 	toolRefusal bool
+	// streamEnded marks the error of ErrStreamEnded.
+	streamEnded bool
 
 	// Set only by ErrJSONBodyRefusal, never from the wire.
 	jsonBodyRefusal bool
@@ -166,6 +172,9 @@ func (e *APIError) IsLocalAdmission() bool { return e.localAdmission }
 // call, because the request's tool settings cannot be carried faithfully. An
 // upstream error with the same code does not qualify.
 func (e *APIError) IsToolRefusal() bool { return e.toolRefusal }
+
+// StreamEnded reports whether e is the error of ErrStreamEnded.
+func (e *APIError) StreamEnded() bool { return e != nil && e.streamEnded }
 
 // IsJSONBodyRefusal reports a 400 the gateway raised itself, before reading the
 // request body for anything else, because the body is not one well-formed JSON
@@ -211,6 +220,15 @@ func newAPIError(status int, errType, code, message string) *APIError {
 
 func ErrBadRequest(code, message string) *APIError {
 	return newAPIError(http.StatusBadRequest, ErrTypeInvalidRequest, code, message)
+}
+
+// ErrStreamEnded is the error of a stream that its provider ended by itself, and not
+// with a complete answer. The caller is told so. What the call costs is worked out as for
+// a stream that ended, not as for one that was cut on its way.
+func ErrStreamEnded(message string) *APIError {
+	err := ErrUpstreamProvider(http.StatusBadGateway, message)
+	err.streamEnded = true
+	return err
 }
 
 // ErrToolRefusal is a 400 the gateway raises itself when it cannot carry the

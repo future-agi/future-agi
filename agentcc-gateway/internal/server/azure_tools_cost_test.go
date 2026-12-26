@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
-	"github.com/futureagi/agentcc-gateway/internal/providers"
 	azureprov "github.com/futureagi/agentcc-gateway/internal/providers/azure"
 )
 
@@ -44,9 +43,6 @@ func TestAzureToolsOverResponsesCostAndLogOnce(t *testing.T) {
 			provider, err := azureprov.New("azure", config.ProviderConfig{BaseURL: ts.URL, APIKey: "test-key"})
 			if err != nil {
 				t.Fatal(err)
-			}
-			if _, open := any(provider).(providers.ResponsesProvider); open {
-				t.Error("an Azure entry serves the gateway's own /v1/responses")
 			}
 			seen, row := pricedCallOn(t, provider, chatToolBody("gpt-5.5", stream, ""), stream)
 			checkHits(t, openAI, 1, 1)

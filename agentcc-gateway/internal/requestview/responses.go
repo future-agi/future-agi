@@ -99,19 +99,21 @@ func readResponses(d *doc) (*chat, error) {
 					return nil, err
 				}
 				description, _ := stringField(o, at, "description")
-				b.tool(name, description, o["parameters"])
+				b.tool(name, description, o["parameters"], at, "parameters")
 			case "mcp":
 				// An MCP server's tools, by the server: mcp:<its label>,
 				// as on /v1/messages.
 				label, _ := stringField(o, at, "server_label")
-				b.tool(mcpToolName(label), "", nil)
+				b.tool(mcpToolName(label), "", nil, nil, "")
 			default:
 				// A tool the provider runs (web search, file search, ...),
 				// by its type.
-				b.tool(kind, "", nil)
+				b.tool(kind, "", nil, nil, "")
 			}
 		}
 	}
+	output, _ := d.object(top["text"])
+	b.c.sent.ResponseSchemas = []json.RawMessage{output["format"]}
 	return &b.c, nil
 }
 
@@ -318,6 +320,27 @@ func responsesItem(b *builder, raw json.RawMessage, at path) error {
 		m := &message{role: "user"}
 		d.pickText(m, raw, at)
 		b.add(m)
+	}
+	// What a check that blocks reads of the item, and no message above holds.
+	leave := func(raw ...json.RawMessage) { b.c.sent.Others = append(b.c.sent.Others, raw...) }
+	switch kind {
+	case "mcp_approval_request":
+		leave(o["arguments"])
+	case "mcp_approval_response":
+		leave(o["reason"])
+	case "mcp_call_output", "mcp_list_tools":
+		if first(o["error"]) == '"' {
+			leave(o["error"])
+		}
+		tools, _ := d.array(o["tools"])
+		for _, raw := range tools {
+			tool, _ := d.object(raw)
+			leave(tool["name"], tool["description"], tool["input_schema"])
+		}
+	case "custom_tool_call", "local_shell_call", "shell_call", "apply_patch_call", "code_interpreter_call", "mcp_call",
+		"custom_tool_call_output", "local_shell_call_output", "shell_call_output", "apply_patch_call_output",
+		"reasoning", "item_reference":
+		models.EachText(o["content"], func(text string) { leave(marshalString(text)) })
 	}
 	return nil
 }

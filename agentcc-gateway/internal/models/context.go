@@ -519,6 +519,14 @@ type PassThroughRequest interface {
 	ApplyChecks() error
 }
 
+// SentFields is what only a check that rewrites requests reads of a request that
+// is passed through, beside its chat shape: it records what it finds there.
+type SentFields struct {
+	ResponseSchemas []json.RawMessage // each as chat's json_schema: name, description, schema
+	Stop            json.RawMessage   // the stop sequences
+	Others          []json.RawMessage // any JSON
+}
+
 // NoChatAnswer is a PassThroughRequest of an API whose answer is not model
 // text the checks on the answer read (embeddings, images, speech, rerank,
 // search, a transcription, OCR, embedContent, a decision, and the token count

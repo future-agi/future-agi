@@ -15,6 +15,10 @@ const maxStreamCaptureBytes = 2 << 20
 const maxStreamCaptureChoices = 128
 const maxStreamCaptureTools = 128
 
+// maxHeldStreamTools bounds the calls of a held stream, over all its choices: an answer
+// with many of them can still be read.
+const maxHeldStreamTools = 32 << 10
+
 // streamCapture reconstructs the response for post-plugins and full-body logs.
 // It is enabled only for an answer reader or a sink that records bodies.
 // The client still receives the original deltas, never this reconstruction.
@@ -27,6 +31,9 @@ type streamCapture struct {
 	beyondText bool
 	// holdAll uses the held stream's larger, still finite byte budget.
 	limit int
+	calls int // over all choices
+	// closesCalls gives the arguments of a call that was cut off as JSON (closedJSON).
+	closesCalls bool
 }
 
 type capturedChoice struct {
@@ -35,7 +42,8 @@ type capturedChoice struct {
 	finishReason       string
 	nativeFinishReason string
 	tools              []*capturedTool
-	function           *capturedTool // the legacy function_call: one, with no id or type
+	toolAt             map[int]*capturedTool // by their index
+	function           *capturedTool         // the legacy function_call: one, with no id or type
 	refusal            strings.Builder
 	hasRefusal         bool
 	audio              *models.MessageAudio
@@ -192,20 +200,19 @@ func (c *streamCapture) observeTool(cc *capturedChoice, d models.ToolCallDelta) 
 	if c.truncated {
 		return
 	}
-	var tool *capturedTool
-	for _, candidate := range cc.tools {
-		if candidate.index == d.Index {
-			tool = candidate
-			break
-		}
-	}
+	tool := cc.toolAt[d.Index]
 	if tool == nil {
-		if d.Index < 0 || len(cc.tools) >= maxStreamCaptureTools {
+		if d.Index < 0 || len(cc.tools) >= maxStreamCaptureTools && (c.limit == 0 || c.calls >= maxHeldStreamTools) {
 			c.truncated = true
 			return
 		}
+		c.calls++
 		tool = &capturedTool{index: d.Index}
 		cc.tools = append(cc.tools, tool)
+		if cc.toolAt == nil {
+			cc.toolAt = map[int]*capturedTool{}
+		}
+		cc.toolAt[d.Index] = tool
 	}
 	sameID := d.ID != "" && d.ID == tool.id
 	c.identity(&tool.id, d.ID)
@@ -343,7 +350,11 @@ func (c *streamCapture) applyTo(resp *models.ChatCompletionResponse) {
 		tools := slices.Clone(cc.tools)
 		slices.SortFunc(tools, func(a, b *capturedTool) int { return cmp.Compare(a.index, b.index) })
 		for _, tool := range tools {
-			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{ID: tool.id, Type: tool.kind, Function: models.FunctionCall{Name: tool.callName(), Arguments: tool.arguments.String()}})
+			arguments := tool.arguments.String()
+			if c.closesCalls {
+				arguments = closedJSON(arguments)
+			}
+			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{ID: tool.id, Type: tool.kind, Function: models.FunctionCall{Name: tool.callName(), Arguments: arguments}})
 		}
 		if f := cc.function; f != nil {
 			msg.FunctionCall = &models.FunctionCall{Name: f.callName(), Arguments: f.arguments.String()}

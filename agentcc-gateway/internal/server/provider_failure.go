@@ -172,6 +172,7 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 		Metadata:      meta,
 		RetryAfter:    sanitizeRetryAfter(e.RetryAfter),
 		RetryAfterSec: e.RetryAfterSec,
+		DetailCode:    e.DetailCode,
 	}
 	// A provider's answer never reaches the client with one of the gateway's
 	// own refusal codes, whichever adapter built it; its code is kept in

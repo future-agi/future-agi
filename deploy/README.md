@@ -1152,9 +1152,11 @@ stops; `.env` and a running install stay as they were. Then it makes the key
 files ([Required settings](#required-settings-env)), generates
 `OMEGA_OS_API_KEY` and `OMEGA_EE_INTERNAL_TOKEN`, and records the overlay and
 its profiles in `COMPOSE_FILE` and `COMPOSE_PROFILES`, so plain
-`docker compose` commands include Omega from then on. It ends once the gateway
-answers `{"ready":true}` on `/omega/api/readyz`, or names the service that does
-not run and exits with 1; Future AGI keeps running.
+`docker compose` commands include Omega from then on. Before anything starts,
+Compose reads the whole stack, your own Compose files included. If it cannot,
+the installer says why, puts `.env` back and stops. With `--no-up` nothing
+starts, so a value that you still have to fill in is only named. It ends once the gateway answers `{"ready":true}` on `/omega/api/readyz`, or
+names the service that does not run and exits with 1; Future AGI keeps running.
 
 - **Your own Omega EE on another machine:** first do steps 1 to 4 of
   [Connect Omega to Future AGI](CONNECT-OMEGA.md). With `OMEGA_REMOTE_BASE_URL`
@@ -1251,7 +1253,7 @@ Compose refuses to start the overlay until the first three are set:
 
 | Setting | What it is |
 | --- | --- |
-| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the secrets file Future AGI, `omega-gateway` and Omega EE share. `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key in it, by its whole name (default `selfhost-1`). Future AGI takes the same key unless `OMEGA_HOST_EVENTS_KEY_ID` names another one. |
+| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the secrets file Future AGI, `omega-gateway` and Omega EE share. `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key in it, by its whole name (default `selfhost-1`). Future AGI takes the same key unless `OMEGA_HOST_EVENTS_KEY_ID` names another one. When the file has no key of that name, Omega runs but is not told who was removed ([where that shows](#when-omega-is-not-told-who-was-removed)). |
 | `OMEGA_ASSERTION_JWKS_FILE` | Host path of the public keys (JWKS) people's Omega sessions are checked with. |
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file; `services/omega-gateway/config/selfhost-route-policy.json` is the default one. |
 | `OMEGA_ISSUER_PRIVATE_KEY_PATH` | Host path of the private key Future AGI signs those sessions with. It has to be the other half of a key in the file above, named `OMEGA_SQUAD_DELEGATION_KEY_ID` there (default `selfhost-1`). Without it nobody can open Omega. |
@@ -1281,6 +1283,17 @@ endpoint, without a `/` at the end (default `http://host.docker.internal:8787`).
 Future AGI tells the same address when a person is removed; those messages are
 signed, not encrypted, so give an Omega EE on another machine an `https://`
 address.
+
+#### When Omega is not told who was removed
+
+Omega also runs when Future AGI cannot send those messages, because
+`OMEGA_HOST_EVENTS_KEY_ID` names no key in the secrets file or the secret has a
+space at its start or end. They wait, and go out once that is put right. The
+installer says so at the end of its run. At any later time, and after you change
+these settings without the installer, look at two logs: the last line of
+`omega-keys-init` names what to put right, and `app` (Standalone) or
+`worker-tasks-s` (Distributed) repeats `omega_host_events_channel_misconfigured`
+until it is.
 
 No `omega-gateway` image is published yet. With `OMEGA_GATEWAY_IMAGE` unset,
 Compose builds the gateway from this checkout's `services/omega-gateway` and

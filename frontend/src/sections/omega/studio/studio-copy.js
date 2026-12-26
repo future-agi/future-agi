@@ -85,6 +85,16 @@ export const DIAGNOSIS_COPY = {
     title: "Studio didn't open inside Future AGI",
     body: `${server} answered, but Studio did not connect inside this page. It may not allow this site to frame it. Stop it and start it again with:`,
   }),
+  // This page's own rule refused the frame. At an address that is not the usual
+  // one the command helps; at the usual one only an administrator can.
+  blockedAddress: (server) => ({
+    title: `This page can't show Studio at ${server}`,
+    body: "Future AGI shows Studio only at http://127.0.0.1 or http://localhost. Stop omega dev and start it again without --host:",
+  }),
+  blockedByRule: (server) => ({
+    title: "This page isn't allowed to show Studio",
+    body: `The page rule of this Future AGI site (Content-Security-Policy, frame-src) blocks ${server}. Starting Studio again doesn't change that. Ask your administrator to allow http://127.0.0.1:* and http://localhost:* there, or open Studio on its own.`,
+  }),
   notRunning: (server) => ({
     title: `Can't reach Studio at ${server}`,
     body: "Start Studio from your Omega project with the command below. If it is running, check the address and port it printed.",

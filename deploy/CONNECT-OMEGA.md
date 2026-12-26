@@ -175,7 +175,7 @@ Compare it by hand.
 | `route_not_in_manifest` and `"ee":"fail"` | Omega EE answers but refuses the name it is called by: `OMEGA_OS_ALLOWED_HOSTS`. |
 | `route_not_in_manifest` and `"ee":"ok"` with `"manifest":"closed"` | Omega EE has another `host-events-secrets.json`. Copy it again (step 2) and restart Omega EE. |
 | `ee_refused_signature` under `last_errors` | The same. It shows a minute or more after a person was removed; the waiting events are sent once the files are the same. |
-| `misconfigured` from the third command, run exactly as above | Future AGI cannot use the shared secret, mostly because a space or a line break surrounds it in `host-events-secrets.json`. `docker compose logs omega-keys-init` says so. Repair the file, copy it to Omega EE too (step 2), and [start the services on both sides again](README.md#required-settings-env). |
+| `misconfigured` from the third command, run exactly as above | Future AGI cannot use the shared secret, mostly because a space or a line break surrounds it in `host-events-secrets.json`, or because `OMEGA_HOST_EVENTS_KEY_ID` names no key there. `docker compose logs omega-keys-init` says which. Put the name right in `.env`, or repair the file and copy it to Omega EE too (step 2), and [start the services on both sides again](README.md#required-settings-env). |
 | `no_bearer` or `invalid_api_key_headers` | `FI_API_KEY`, `FI_SECRET_KEY` or both are not set in this terminal. |
 | `exchange_refused` | The two values are not a key of this Future AGI: the example words are still there, or the two are swapped. Copy them again from **Keys**. |
 | `omega_key_not_admitted` | That key is not for Omega. Make a new one under **Keys**. |

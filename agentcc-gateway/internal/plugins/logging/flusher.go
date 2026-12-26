@@ -474,6 +474,24 @@ func LogStorageDisabled(rec TraceRecord, rc *models.RequestContext) bool {
 // needs from rc before it returns, reading only, so a post-plugin may call it
 // in the parallel window.
 func (f *LogFlusher) EnqueueRequest(rec TraceRecord, rc *models.RequestContext, opts LogEntryOptions) {
+	f.requestRow(rec, rc, opts).Send()
+}
+
+// requestRow is a row that EnqueueRequest would buffer (models.LogRow).
+type requestRow struct {
+	f   *LogFlusher
+	rec TraceRecord
+	st  *requestState
+}
+
+func (r *requestRow) Send() { r.f.enqueue(r.rec, r.st) }
+
+func (r *requestRow) DropBodies() {
+	r.rec.RequestBody, r.rec.ResponseBody = nil, nil
+	r.rec.RequestBodyJSON, r.rec.ResponseBodyJSON = nil, nil
+}
+
+func (f *LogFlusher) requestRow(rec TraceRecord, rc *models.RequestContext, opts LogEntryOptions) *requestRow {
 	if LogStorageDisabled(rec, rc) {
 		// Defense-in-depth inside the flusher: strip bodies, headers, error text,
 		// and guardrail quotes before buffering, while preserving minimal body-free
@@ -507,7 +525,7 @@ func (f *LogFlusher) EnqueueRequest(rec TraceRecord, rc *models.RequestContext, 
 		u := *usage
 		st.usage = &u
 	}
-	f.enqueue(rec, st)
+	return &requestRow{f: f, rec: rec, st: st}
 }
 
 // EnqueueEvent adds an event, {"kind": kind, ...payload}, to the next webhook
