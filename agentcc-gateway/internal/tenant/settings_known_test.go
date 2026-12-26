@@ -52,12 +52,25 @@ func (a *settingsApp) load(t *testing.T, s *Store) {
 
 func text(s string) *string { return &s }
 
+// keyRow is the key of org in a key list. The zero time leaves its creation out.
+func keyRow(org string, made time.Time) string {
+	row := `{"id": "key-` + org + `", "name": "k", "key_hash": "` + auth.HashKey("sk-"+org) + `", "metadata": {"org_id": "` + org + `", "user_id": "u"}`
+	if !made.IsZero() {
+		row += `, "created_at": "` + made.UTC().Format(time.RFC3339Nano) + `"`
+	}
+	return row + `}`
+}
+
+func keyList(rows ...string) *string {
+	return text(`{"status": true, "result": [` + strings.Join(rows, ",") + `], "complete": true}`)
+}
+
 func listOf(orgs ...string) *string {
 	var rows []string
 	for _, org := range orgs {
-		rows = append(rows, `{"id": "key-`+org+`", "name": "k", "key_hash": "`+auth.HashKey("sk-"+org)+`", "metadata": {"org_id": "`+org+`", "user_id": "u"}}`)
+		rows = append(rows, keyRow(org, time.Time{}))
 	}
-	return text(`{"status": true, "result": [` + strings.Join(rows, ",") + `], "complete": true}`)
+	return keyList(rows...)
 }
 
 func wantKnown(t *testing.T, s *Store, when string, want map[string]bool) {
@@ -123,10 +136,13 @@ func TestAnOrganizationNewToARunningGatewayWaitsForItsSettings(t *testing.T) {
 		}
 	}
 	app.orgs.Store(text(`{"status": true, "result": {}}`))
-	app.keys.Store(listOf("first"))
 	app.load(t, s)
+	// The keys can come much later than the settings. An organization that was made
+	// in between is not in that load.
+	app.keys.Store(keyList(keyRow("first", time.Now().Add(-time.Hour)), keyRow("silent", time.Time{}), keyRow("made", time.Now())))
 	pull()
-	wantKnown(t, s, "the first list, settings loaded before it", map[string]bool{"first": true})
+	wantKnown(t, s, "the first list, settings loaded before it", map[string]bool{"first": true, "silent": true, "made": false})
+	app.load(t, s)
 
 	app.keys.Store(listOf("first", "second"))
 	pull()
@@ -196,7 +212,7 @@ func TestAWaitingCallBringsTheNextLoadForward(t *testing.T) {
 	}()
 	defer func() { cancel(); <-done }()
 	time.Sleep(110 * time.Millisecond) // a twelfth of the interval after the load
-	s.MeetOrg("new")
+	s.MeetOrg("new", time.Now())
 	start := time.Now()
 	eventually(t, "the early load", func() bool { return s.SettingsKnown("new") })
 	if waited := time.Since(start); waited > 900*time.Millisecond {
@@ -206,7 +222,7 @@ func TestAWaitingCallBringsTheNextLoadForward(t *testing.T) {
 	app.orgs.Store(nil)
 	time.Sleep(110 * time.Millisecond)
 	before := app.orgLoads.Load()
-	s.MeetOrg("other")
+	s.MeetOrg("other", time.Now())
 	for range 50 {
 		s.SettingsKnown("other")
 		time.Sleep(time.Millisecond)

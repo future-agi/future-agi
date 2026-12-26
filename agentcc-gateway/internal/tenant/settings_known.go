@@ -22,7 +22,8 @@ type settingsState struct {
 	// unread are the organizations that load named without a config this
 	// gateway could read.
 	unread map[string]struct{}
-	// met are the organizations a key brought to a running gateway, and when.
+	// met are the organizations that a key brought here after the last load began,
+	// and since when they can have been there (MeetOrg).
 	met map[string]time.Time
 	// told are those the log has named since the last load. Before the first one it
 	// says it once for all of them, under "".
@@ -97,14 +98,14 @@ func (s *Store) SettingsKnown(orgID string) bool {
 	return false
 }
 
-// MeetOrg notes that a key brought orgID to this running gateway: what the
-// loads before it said does not cover the organization.
-func (s *Store) MeetOrg(orgID string) {
+// MeetOrg notes that a key brought orgID to this gateway, and since when the
+// organization can have been there: a load that began before says nothing of it.
+func (s *Store) MeetOrg(orgID string, since time.Time) {
 	st := &s.settings
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.awaited && st.repeated {
-		st.met[orgID] = time.Now()
+	if st.awaited && st.repeated && since.After(st.loadedFrom) {
+		st.met[orgID] = since
 	}
 }
 

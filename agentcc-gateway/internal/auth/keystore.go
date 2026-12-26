@@ -212,7 +212,7 @@ type KeyStore struct {
 	// control-plane list was, and onNewOrg what SetOnNewOrg set. Guarded by mu.
 	orgsMet  map[string]struct{}
 	listMet  bool
-	onNewOrg func(orgID string)
+	onNewOrg func(orgID string, since time.Time)
 	// gone holds, by hash, the keys that a key sync removed, with the time its list
 	// was fetched, for as long as another replica's copy of one can last: the list
 	// decides over the copy. Guarded by mu.
@@ -637,7 +637,7 @@ func (ks *KeyStore) lookupOrFetch(ctx context.Context, hash string) *APIKey {
 	}
 	fetched.takeLimitsFromMetadata()
 	ks.markAddedLocked(fetched)
-	ks.meetOrgLocked(fetched.Metadata["org_id"])
+	ks.meetOrgLocked(fetched.Metadata["org_id"], ks.now())
 	ks.byHash[hash] = fetched
 	ks.byID[fetched.ID] = fetched
 	return fetched
