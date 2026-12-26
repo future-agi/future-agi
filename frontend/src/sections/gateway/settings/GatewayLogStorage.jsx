@@ -16,6 +16,7 @@ import {
   normalizeLogStorageMode,
   offeredLogStorageOptions,
 } from "src/sections/settings/BillingV2/retentionConstants";
+import { wasRefused } from "src/sections/settings/BillingV2/useRetentionReadAgain";
 import { getErrorMessage } from "../../settings/integrations/utils";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
@@ -30,7 +31,10 @@ const labelOf = (mode) =>
 const SAVES_NOW =
   "Saves now, separately from Save and activate. Applies to new requests.";
 const READING = "Reading the mode that is applied.";
+const UPDATED = "Gateway request log storage updated";
 const NOT_UPDATED = "Failed to update gateway request log storage";
+const NOT_CERTAIN =
+  "No clear answer came, so it is not certain that gateway request log storage was updated";
 const GATEWAY_LOGS_NOTHING =
   "This gateway does not log requests, so nothing is stored in any mode.";
 
@@ -100,17 +104,27 @@ export default function GatewayLogStorage({
       const readAgain = !gatewayConfigRefreshFailed(queryClient);
       enqueueSnackbar(
         readAgain
-          ? "Gateway request log storage updated"
+          ? UPDATED
           : "Gateway request log storage saved, but the applied mode could not be read again",
         { variant: readAgain ? "success" : "warning" },
       );
     } catch (error) {
-      // The save can be stored although its answer was lost.
-      await refreshGatewayConfig(queryClient);
-      enqueueSnackbar(
-        error?.statusCode ? getErrorMessage(error, NOT_UPDATED) : NOT_UPDATED,
-        { variant: "error" },
-      );
+      const reason = error?.statusCode
+        ? getErrorMessage(error, NOT_UPDATED)
+        : NOT_UPDATED;
+      if (wasRefused(error)) {
+        enqueueSnackbar(reason, { variant: "error" });
+        return;
+      }
+      // The save can be stored although its answer was lost: the mode that is
+      // applied now says so. `refetch` waits for the read that has begun.
+      refreshGatewayConfig(queryClient);
+      const read = await refetch({ cancelRefetch: false });
+      const now = read.isError ? null : read.data?.gateway_log_storage_mode;
+      if (!now) enqueueSnackbar(NOT_CERTAIN, { variant: "warning" });
+      else if (normalizeLogStorageMode(now) === nextMode)
+        enqueueSnackbar(UPDATED, { variant: "success" });
+      else enqueueSnackbar(reason, { variant: "error" });
     } finally {
       saving.current = false;
       setSavingMode(null);
