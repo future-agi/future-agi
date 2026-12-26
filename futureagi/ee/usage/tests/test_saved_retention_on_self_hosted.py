@@ -16,7 +16,11 @@ import pytest
 from django.utils import timezone
 
 from accounts.models import Organization
-from agentcc.models import AgentccOrgConfig, AgentccRequestLog
+from agentcc.models import (
+    AgentccOrgConfig,
+    AgentccRequestLog,
+    AgentccSavedLogRetention,
+)
 from agentcc.services import retention as gw_retention
 from ee.usage.models.retention_policy import OrganizationRetentionPolicy
 from ee.usage.models.usage import PlanEntitlement
@@ -86,6 +90,7 @@ def _enter_days(org: Organization, days: int) -> None:
         is_active=True,
         privacy={"retention": {"request_log_days": days}},
     )
+    AgentccSavedLogRetention.objects.create(organization=org, request_log_days=days)
 
 
 def _migration_0044(org: Organization) -> None:

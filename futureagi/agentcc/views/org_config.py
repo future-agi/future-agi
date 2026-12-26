@@ -106,6 +106,7 @@ from agentcc.services.outbound_settings import (
     alerting_settings_error,
     guardrail_settings_error,
 )
+from agentcc.services.retention import save_entered_retention
 from agentcc.services.settings_errors import (
     READ_FAILED,
     SAVE_FAILED,
@@ -638,6 +639,9 @@ class AgentccOrgConfigViewSet(
                     active,
                     config,
                     self_hosted=[feature for feature, on in sent_on.items() if on],
+                )
+                save_entered_retention(
+                    org, config.privacy, config.privacy, request.user
                 )
 
             try:

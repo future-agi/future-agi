@@ -267,6 +267,7 @@ from agentcc.services.provider_key_hint import (
     with_key_hint,
 )
 from agentcc.services.provider_label import MANAGED
+from agentcc.services.retention import log_retention_state, save_entered_retention
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
     GATEWAY_SILENT,
@@ -1500,6 +1501,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             result["providers"] = providers_map
             result["gateway_log_storage_mode"] = storage_mode
             result["logging"] = logging_info
+            if org is not None:
+                result["log_retention"] = log_retention_state(
+                    org, org_config.privacy if org_config is not None else None
+                )
             if gateway_node_batch is not None:
                 result["batch"] = gateway_node_batch
             gateway_info: dict[str, Any] = {"status": gateway_status}
@@ -1820,6 +1825,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             submitted, organization=org, lookups=lookups
                         )
                     setattr(cfg, field, value)
+                if "privacy" in config_patch:
+                    save_entered_retention(
+                        org, config_patch["privacy"], cfg.privacy, request.user
+                    )
 
             updater = _validate_guardrail_edit(
                 _updater,

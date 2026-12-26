@@ -28,13 +28,13 @@
 - **integrations:** Creating an integration connection now takes its organization only from the request's validated organization and workspace, never from the user's profile organization, and refuses a workspace outside that organization. Under normal sign-in the request organization is already set, so connections are created as before.
 - **annotations:** Listing an organization's members, and choosing or acting as an annotation queue member or workspace admin, now require an active membership of that organization. A workspace membership on its own is no longer enough, so people whose organization membership is inactive, removed or missing can no longer list its members or be added to its queues, and the annotator picker no longer offers them.
 
-### Gateway logs: the days you entered now take effect
+### Gateway logs: a nightly job can delete old ones
 
 "Request log retention (days)" (AI Gateway, Gateway settings) could be saved before, but up to 1.68.2 nothing was deleted by it. From this release on, a nightly job deletes gateway logs that are older than these days. Deleted logs cannot be brought back. Spend totals are kept.
 
-**Before you update,** look at the value in every organization. The first night after the update deletes everything older. To keep all logs, leave the field empty.
+**A value that was entered before the update deletes nothing by itself.** The settings page says so beside it. To start, tick "When I save, start deleting logs older than … days" there and save, or send the value once more through the API (`privacy.retention.request_log_days`). A value that is entered after the update counts at once; the page asks first when that deletes logs.
 
-On a self-hosted install only this value deletes gateway logs. The log storage mode never does.
+Restoring an older version of the settings never starts a deletion. On a self-hosted install only this value deletes gateway logs, not the log storage mode.
 
 ### Epoch result labels during a rolling update
 

@@ -21,6 +21,7 @@ import { PageLink } from "../components/frame";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import GatewayLogStorage from "./GatewayLogStorage";
+import LogRetentionField from "./LogRetentionField";
 import { EnterpriseMark } from "src/components/capability-gate";
 import {
   CONTACT_URL,
@@ -45,6 +46,9 @@ const SecurityConfigTab = ({
   gatewayConfigQuery = undefined,
   onFindGateway = undefined,
   logStorageRef = undefined,
+  savedPrivacy = undefined,
+  startsLogDeletion = false,
+  onStartsLogDeletionChange = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const aclConfig = ipAcl || {};
@@ -467,41 +471,15 @@ const SecurityConfigTab = ({
           </Stack>
         )}
 
-        <Box sx={{ mt: 2 }}>
-          <TextField
-            size="small"
-            type="number"
-            label="Request log retention (days)"
-            value={
-              privacyConfig.retention?.request_log_days ??
-              privacyConfig.retention?.requestLogDays ??
-              ""
-            }
-            disabled={!canEdit}
-            inputProps={{ min: 1, max: 36500 }}
-            InputLabelProps={{ shrink: true }}
-            helperText="Keep forever by default; must cover your longest budget period."
-            onChange={(event) => {
-              if (!canEdit) return;
-              const raw = event.target.value;
-              const nextRetention = { ...(privacyConfig.retention || {}) };
-              delete nextRetention.requestLogDays;
-              if (raw === "") {
-                nextRetention.request_log_days = null;
-              } else {
-                const parsed = Number(raw);
-                if (!Number.isFinite(parsed)) return;
-                nextRetention.request_log_days = parsed;
-              }
-              onPrivacyChange({
-                ...privacyConfig,
-                retention: nextRetention,
-              });
-            }}
-            // Width on the box, so the helper runs its full length.
-            sx={{ "& .MuiInputBase-root": { width: 260 } }}
-          />
-        </Box>
+        <LogRetentionField
+          privacy={privacyConfig}
+          savedPrivacy={savedPrivacy}
+          state={gatewayConfigQuery?.data?.log_retention}
+          canEdit={canEdit}
+          starts={startsLogDeletion}
+          onChange={onPrivacyChange}
+          onStartsChange={onStartsLogDeletionChange}
+        />
       </Box>
 
       {/* ===== TOOL POLICY ===== */}

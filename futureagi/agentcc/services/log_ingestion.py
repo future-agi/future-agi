@@ -1876,6 +1876,7 @@ _SHORTENED_COLUMNS = frozenset(
 def _retention_cutoff(org, now=None):
     """Return the request-log retention cutoff for ``org``, or ``None``."""
     from agentcc.models.org_config import AgentccOrgConfig
+    from agentcc.services.retention import entered_log_days
 
     config = (
         AgentccOrgConfig.no_workspace_objects.filter(
@@ -1884,17 +1885,8 @@ def _retention_cutoff(org, now=None):
         .only("privacy")
         .first()
     )
-    if config is None or not isinstance(config.privacy, dict):
-        return None
-    retention = config.privacy.get("retention")
-    if not isinstance(retention, dict):
-        return None
-    days = retention.get("request_log_days")
-    if isinstance(days, float) and days.is_integer():
-        days = int(days)
-    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
-        return None
-    return (now or timezone.now()) - timedelta(days=days)
+    days = entered_log_days(org.pk, config.privacy) if config else None
+    return (now or timezone.now()) - timedelta(days=days) if days else None
 
 
 def _fit_to_columns(row, names=None):

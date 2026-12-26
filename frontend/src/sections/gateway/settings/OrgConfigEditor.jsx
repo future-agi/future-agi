@@ -17,6 +17,7 @@ import {
   IconButton,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
+import { fDate } from "src/utils/format-time";
 import { CustomTabs, SegmentedTabs } from "src/components/tabs/tabs";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import AdmissionCapEditor from "../budgets/admission/AdmissionCapEditor";
@@ -27,6 +28,7 @@ import {
   GUARDRAILS_OFF_BANNER,
   guardrailsAreOff,
 } from "../utils/guardrailPipeline";
+import ConfirmDialog from "../components/ConfirmDialog";
 import useCardLayout from "../components/useCardLayout";
 import { GatewayIcon } from "../shell/gateway-icons";
 import { useGatewayContext } from "../context/useGatewayContext";
@@ -61,6 +63,11 @@ import AlertingConfigTab from "./AlertingConfigTab";
 import ModelDatabaseConfigTab from "./ModelDatabaseConfigTab";
 import ModelMapConfigTab from "./ModelMapConfigTab";
 import ReadOnlyOrgConfigTab from "./ReadOnlyOrgConfigTab";
+import {
+  enteredLogDays,
+  logDeletionToConfirm,
+  withStartedLogDeletion,
+} from "./logRetention";
 import {
   gatewayCacheEnabled as gatewayCacheOn,
   notEnforcedReason,
@@ -225,6 +232,12 @@ const ScopedOrgConfigEditor = ({
   // each with that version.
   const [olderBases, setOlderBases] = useState({});
   const [saveUnconfirmed, setSaveUnconfirmed] = useState(false);
+  // Somebody asked to delete by the days that were saved before the update.
+  const [startsLogDeletion, setStartsLogDeletion] = useState(false);
+  // The days and the oldest log of the question before such a save. They stay
+  // until the dialog has closed.
+  const [logDeletion, setLogDeletion] = useState(null);
+  const [asksLogDeletion, setAsksLogDeletion] = useState(false);
   const [changeNote, setChangeNote] = useState("");
   const savedSnapshot = useRef(null);
   const active = useRef(false);
@@ -288,6 +301,7 @@ const ScopedOrgConfigEditor = ({
       setDraft(sections);
       setAlertEntry(null);
       setCacheThresholdEntry(null);
+      setStartsLogDeletion(false);
       setSavedVersion(
         useRetained
           ? retained.version
@@ -433,7 +447,15 @@ const ScopedOrgConfigEditor = ({
     budgets: budgetsForSave,
     guardrails: guardrailsForSave(draft.guardrails, saved.guardrails),
   };
-  const patch = buildConfigPatch(saved, toSave, SECTION_KEYS);
+  const logRetention = gatewayConfigQuery.data?.log_retention;
+  const changes = buildConfigPatch(saved, toSave, SECTION_KEYS);
+  const savedLogDays = enteredLogDays(saved.privacy);
+  const patch =
+    startsLogDeletion &&
+    savedLogDays !== null &&
+    savedLogDays === enteredLogDays(draft.privacy)
+      ? withStartedLogDeletion(changes, saved.privacy)
+      : changes;
   const dirty = Object.keys(patch).length > 0;
   const receiptIsCurrent =
     receipt &&
@@ -456,6 +478,16 @@ const ScopedOrgConfigEditor = ({
   const guardrailCredentialsInvalid = missingGuardrailCredentials.length > 0;
 
   const handleSave = () => {
+    const asked = canEdit ? logDeletionToConfirm(patch, logRetention) : null;
+    if (asked) {
+      setLogDeletion(asked);
+      setAsksLogDeletion(true);
+    } else {
+      save();
+    }
+  };
+
+  const save = () => {
     if (
       !canEdit ||
       budgetAlert.blocksSave ||
@@ -513,6 +545,7 @@ const ScopedOrgConfigEditor = ({
                   },
                 }
               : sections;
+          setStartsLogDeletion(false);
           const stored = withRevision(toSave);
           // Budgets and guardrails unchanged since Save are stored as saved,
           // including an ignored enabled edit; later edits are kept.
@@ -860,6 +893,9 @@ const ScopedOrgConfigEditor = ({
               gatewayConfigQuery={gatewayConfigQuery}
               onFindGateway={onFindGateway}
               logStorageRef={logStorageRef}
+              savedPrivacy={saved.privacy}
+              startsLogDeletion={startsLogDeletion}
+              onStartsLogDeletionChange={setStartsLogDeletion}
             />
           )}
           {shownTab === "alerting" && (
@@ -971,6 +1007,26 @@ const ScopedOrgConfigEditor = ({
           </Button>
         )}
       </DialogActions>
+      <ConfirmDialog
+        open={asksLogDeletion}
+        title={`Delete gateway logs older than ${logDeletion?.days} days?`}
+        message={[
+          logDeletion?.oldest &&
+            `The oldest log is from ${fDate(logDeletion.oldest)}.`,
+          `Everything older than ${logDeletion?.days} days is deleted in the next night, and every night after it.`,
+          "Deleted logs cannot be brought back. Spend totals are kept.",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        confirmLabel="Save and delete logs"
+        confirmColor="error"
+        onClose={() => setAsksLogDeletion(false)}
+        onExited={() => setLogDeletion(null)}
+        onConfirm={() => {
+          setAsksLogDeletion(false);
+          save();
+        }}
+      />
     </ClosableDialog>
   );
 };
