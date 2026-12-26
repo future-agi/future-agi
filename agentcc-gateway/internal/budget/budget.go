@@ -835,18 +835,69 @@ func formatUSD(v float64) string {
 	return strconv.FormatFloat(v, 'f', 2, 64)
 }
 
-// CanonicalModel strips a leading provider prefix ("openai/gpt-4o" -> "gpt-4o")
-// so provider-prefixed and bare model names share one per-model limit and counter.
+// knownModelProviders lists routing provider prefixes stripped by CanonicalModel.
+// Model-family namespaces (such as "meta-llama" or "qwen") are intentionally
+// absent so two-slash model names like "openrouter/meta-llama/llama-3" normalize
+// to "meta-llama/llama-3" and match per-model limits consistently.
+var knownModelProviders = map[string]struct{}{
+	"anthropic":        {},
+	"anyscale":         {},
+	"aws":              {},
+	"azure":            {},
+	"azure_openai":     {},
+	"bedrock":          {},
+	"bedrock_converse": {},
+	"cerebras":         {},
+	"cloudflare":       {},
+	"cohere":           {},
+	"dashscope":        {},
+	"deepinfra":        {},
+	"deepseek":         {},
+	"fireworks":        {},
+	"fireworks_ai":     {},
+	"gcp":              {},
+	"gemini":           {},
+	"google":           {},
+	"groq":             {},
+	"huggingface":      {},
+	"mistral":          {},
+	"moonshot":         {},
+	"nebius":           {},
+	"novita":           {},
+	"nvidia":           {},
+	"ollama":           {},
+	"openai":           {},
+	"openrouter":       {},
+	"perplexity":       {},
+	"replicate":        {},
+	"sambanova":        {},
+	"together":         {},
+	"together_ai":      {},
+	"vertex":           {},
+	"vertex_ai":        {},
+	"vllm":             {},
+	"xai":              {},
+}
+
+// CanonicalModel strips leading known provider prefixes ("openai/gpt-4o" ->
+// "gpt-4o", "openrouter/meta-llama/llama-3" -> "meta-llama/llama-3") so
+// provider-prefixed and canonical model names share one per-model limit.
 func CanonicalModel(model string) string {
 	// Preserve Bedrock ARNs ("bedrock/arn:..." / "arn:...") verbatim so
 	// multiple slashes in ARNs are never stripped across repeated calls.
 	if strings.Contains(model, "arn:") {
 		return model
 	}
-	if idx := strings.Index(model, "/"); idx > 0 {
-		return model[idx+1:]
+	for {
+		idx := strings.Index(model, "/")
+		if idx <= 0 {
+			return model
+		}
+		if _, ok := knownModelProviders[strings.ToLower(model[:idx])]; !ok {
+			return model
+		}
+		model = model[idx+1:]
 	}
-	return model
 }
 
 // NodeModel is the name the node's own budgets (budgets: in the config file)

@@ -1473,6 +1473,7 @@ import type {
   MCPRevisionListResponseApi,
   MCPRunGuardStateApi,
   MCPRunStopRequestApi,
+  MCPRunStopResultApi,
   MCPSessionListResponseApi,
   MCPSessionRevokeResponseApi,
   MCPToolCallRequestApi,
@@ -26680,7 +26681,7 @@ export const agentccMcpRunsResumeCreate = async (
 };
 
 export type agentccMcpRunsStopCreateResponse200 = {
-  data: MCPRunGuardStateApi;
+  data: MCPRunStopResultApi;
   status: 200;
 };
 

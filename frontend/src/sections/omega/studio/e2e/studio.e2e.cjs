@@ -1,9 +1,9 @@
 /* eslint-env node */
 /* eslint-disable no-console -- a test tool reports to the terminal */
 // The Studio tab end to end, in Chromium, Firefox and WebKit: the real
-// Future AGI build (serve-harness.cjs) and the real, built `omega dev` from
-// the accepted studio-embed head (omega-dev.cjs). The only fake is the model:
-// the fixture's `router` entry uses a deterministic function model.
+// Future AGI build (serve-harness.cjs) and the real, built `omega dev`
+// (omega-dev.cjs). The only fake is the model: the fixture's `router` entry
+// uses a deterministic function model.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
