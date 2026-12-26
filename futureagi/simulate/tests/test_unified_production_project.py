@@ -1163,9 +1163,7 @@ def test_relink_after_project_delete_keeps_provider_disabled(organization, works
         patch("tracer.services.project_deletion.publish_project_invalidation"),
         patch("tracer.utils.media_offload.delete_media_object"),
     ):
-        soft_delete_projects(
-            Project.no_workspace_objects.filter(pk=p1.pk), "observe"
-        )
+        soft_delete_projects(Project.no_workspace_objects.filter(pk=p1.pk), "observe")
 
     link_production_project(agent, p2)
 
