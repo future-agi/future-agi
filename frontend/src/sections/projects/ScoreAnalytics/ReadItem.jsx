@@ -183,10 +183,7 @@ export default function ReadItem({
       )}
       <Box sx={{ ...STACK, maxWidth: "76ch" }}>
         {isReadingOn && (
-          <Typography
-            role="status"
-            sx={{ ...text12, color: "text.secondary" }}
-          >
+          <Typography role="status" sx={{ ...text12, color: "text.secondary" }}>
             Reading what came before
           </Typography>
         )}

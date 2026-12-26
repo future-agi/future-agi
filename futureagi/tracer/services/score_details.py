@@ -340,9 +340,7 @@ def given_most(label: Any, given: Counter[str] | None) -> str | None:
     about the same one can they be set against all."""
     if not given:
         return None
-    most: str = max(
-        base.label_categories(label, given), key=lambda value: given[value]
-    )
+    most: str = max(base.label_categories(label, given), key=lambda value: given[value])
     return most
 
 

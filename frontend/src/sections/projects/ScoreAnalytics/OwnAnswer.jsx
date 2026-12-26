@@ -224,7 +224,7 @@ Fields.propTypes = {
   onEnter: PropTypes.func.isRequired,
 };
 
-const isFilled = (type,{ value, values, text }, scale) => {
+const isFilled = (type, { value, values, text }, scale) => {
   if (type === "numeric")
     return (
       value != null &&
