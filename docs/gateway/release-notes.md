@@ -879,12 +879,17 @@ wait, and some get this 503.
 - With more entries than the gateway has room for, the answer is
   `413 too_many_entries`. It names the list, its number of entries and how many are
   possible.
-- Batches and Google's `generateContent` with more than 16 KiB now also wait for
-  their turn to be decoded (`server.max_waiting_bodies`).
+- This also holds for token counts (`/v1/count_tokens`, `/v1/messages/count_tokens`
+  and Google's `countTokens`), `/v1/rerank`, `/v1/search`, Google's `embedContent`,
+  assistants, threads and vector stores.
+- These routes, batches and Google's `generateContent` now also wait for their turn
+  to be decoded when a body has more than 16 KiB (`server.max_waiting_bodies`).
 - `server.max_in_flight_body_bytes: 0` turns the count off.
   `server.max_waiting_bodies: 0` does not.
 
 Proof: `TestEntriesCountForWhatTheyKeep`,
+`TestAnEntryCountsForWhatItsCheckNeeds`,
+`TestAnEntryOfTheWrongTypeCounts`,
 `TestEntriesWaitForRoom`,
 `TestBodiesThatWaitForEntriesDoNotBlockEachOther`,
 `TestTooManyEntries`,
