@@ -1,6 +1,6 @@
 /* eslint-disable react/prop-types */
 import Section from "src/components/section";
-import React, { useState } from "react";
+import React from "react";
 import { Stack, MenuItem, Typography } from "@mui/material";
 import {
   AdminButton as Button,
@@ -16,6 +16,7 @@ import {
   MAX_MODEL_FALLBACKS,
   FALLBACK_LIMIT_MESSAGE,
 } from "../fallbacks/fallbackLimits";
+import { fallbackField, useTyped } from "./typedEntries";
 
 const FallbackChainEditor = ({
   primaryModel,
@@ -24,9 +25,14 @@ const FallbackChainEditor = ({
   onRemoveChain = undefined,
   models: modelsProp = undefined,
   usedPrimaries = [],
+  // What is chosen and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
-  const [newFallback, setNewFallback] = useState("");
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
+  const field = fallbackField(primaryModel);
+  const newFallback = typed[field] ?? "";
   const dynamicModels = useAvailableModels();
   const models = modelsProp || dynamicModels;
   const primaryChoices = Array.from(new Set([primaryModel, ...models]));
@@ -35,6 +41,7 @@ const FallbackChainEditor = ({
     if (!next.trim() || (next !== primaryModel && usedPrimaries.includes(next)))
       return;
     onChange(next, fallbacks);
+    type({ [field]: "", [fallbackField(next)]: newFallback });
   };
 
   const handleFallbackChange = (index, value) => {
@@ -48,7 +55,7 @@ const FallbackChainEditor = ({
   const handleAddFallback = () => {
     if (atLimit || !newFallback.trim() || !models.includes(newFallback)) return;
     onChange(primaryModel, [...fallbacks, newFallback]);
-    setNewFallback("");
+    type({ [field]: "" });
   };
 
   const handleRemoveFallback = (index) => {
@@ -130,13 +137,11 @@ const FallbackChainEditor = ({
           // to (a label id would name it "New fallback" only).
           SelectProps={{ labelId: undefined }}
           value={models.includes(newFallback) ? newFallback : ""}
-          onChange={(e) => setNewFallback(e.target.value)}
+          onChange={(e) => type({ [field]: e.target.value })}
           disabled={atLimit || models.length === 0}
           sx={{ minWidth: 160 }}
         >
-          <MenuItem value="" disabled>
-            Choose a model
-          </MenuItem>
+          <MenuItem value="">None</MenuItem>
           {models.map((model) => (
             <MenuItem key={model} value={model}>
               {model}

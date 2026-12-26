@@ -112,7 +112,6 @@ var unwrittenPlaces = func() (places []definitionPlace) {
 	for _, p := range []struct{ name, item string }{
 		{"approval request, arguments", `{"type":"mcp_approval_request","id":"a","server_label":"m","name":"f","arguments":"{\"a\":\"SECRET\"}"}`},
 		{"approval request, arguments as an object", `{"type":"mcp_approval_request","id":"a","server_label":"m","name":"f","arguments":{"text":"SECRET"}}`},
-		{"approval response, reason", `{"type":"mcp_approval_response","approval_request_id":"a","approve":false,"reason":"SECRET"}`},
 		{"MCP output, error", `{"type":"mcp_call_output","id":"i","name":"f","output":"ok","error":"SECRET"}`},
 		{"listed tools, error", `{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"SECRET"}`},
 		{"listed tool, name", `{"type":"mcp_list_tools","server_label":"m","tools":[{"name":"SECRET"}]}`},
@@ -219,7 +218,6 @@ func (p definitionPlace) send(t *testing.T, g *rf17Gateway, text string) (sent s
 // as it is, and the log says where the secret is, never what it is.
 func TestSecretDetection_RewritesDescriptionsAndRecordsTheRest(t *testing.T) {
 	for _, p := range slices.Concat(chatDefinitionPlaces, nativeDefinitionPlaces, geminiSchemaPlaces) {
-		native := !strings.HasPrefix(p.path, "/v1/chat")
 		for _, m := range definitionModes {
 			for _, where := range []string{"rule", "organization", "key policy"} {
 				if p.refused(where, m.action) {
@@ -237,11 +235,8 @@ func TestSecretDetection_RewritesDescriptionsAndRecordsTheRest(t *testing.T) {
 					entry := g.entry(t)
 					record := fmt.Sprint(entry["guardrail_results"])
 					outcome := map[bool]string{true: "redacted", false: "logged"}[p.sent == ""]
-					switch {
-					case p.sent != "" && m.action == "warn":
+					if p.sent != "" && m.action == "warn" {
 						outcome = "warned"
-					case native && where != "key policy":
-						outcome = "logged" // as of a message's rewrite on these routes
 					}
 					if fmt.Sprint(entry["guardrail_triggered"]) != "true" || !strings.Contains(record, "outcome:"+outcome) || p.sent != "" && !strings.Contains(record, "(1 found); sent unchanged: "+p.sent) {
 						t.Errorf("record %s, want outcome %s and the place %q", record, outcome, p.sent)
@@ -328,8 +323,8 @@ func TestSecretDetection_AKeyPolicyConfirmsTextsApartFromDescriptions(t *testing
 		if sent := written.send(t, definitionGateway(t, "key policy", "secret-detection", m.action, m.cfg, secrets.New(m.cfg)), definitionSecret); strings.Contains(sent, definitionSecret) || strings.Count(sent, m.mask) != 3 {
 			t.Errorf("%s: sent %s, want the three secrets as %s", m.name, sent, m.mask)
 		}
-		// The check reads an approval's reason and the body's rewrite cannot reach it.
-		body := strings.ReplaceAll(user+`,{"type":"mcp_approval_response","approval_request_id":"a","approve":false,"reason":"SECRET"}]`+tool, "SECRET", definitionSecret)
+		// The check reads a listed-tools error and the body's rewrite cannot reach it.
+		body := strings.ReplaceAll(user+`,{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"SECRET"}]`+tool, "SECRET", definitionSecret)
 		g := definitionGateway(t, "key policy", "secret-detection", m.action, m.cfg, secrets.New(m.cfg))
 		code, reply := g.send(t, postBlockKey, otherAPISurface{path: "/v1/responses", body: func(string) string { return body }}, "", nil)
 		if code != http.StatusForbidden || g.providerCalls() != 0 {
