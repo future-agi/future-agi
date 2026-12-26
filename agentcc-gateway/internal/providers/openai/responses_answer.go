@@ -22,9 +22,10 @@ type responsesItem struct {
 	Name      string
 	Arguments string // of a function, or the free text for a custom tool
 	// callersOwn says that the item is a call that the caller's program carries out
-	// (callersTools), providersShell that it is a shell call that the provider runs.
-	callersOwn, providersShell bool
-	Content                    []responsesAnswerPart
+	// (callersTools), local that the item says so itself, and providersShell that it is a
+	// shell call that the provider runs.
+	callersOwn, local, providersShell bool
+	Content                           []responsesAnswerPart
 }
 
 type responsesAnswerPart struct {
@@ -103,6 +104,7 @@ func (i *responsesItem) callersCall(name string, data []byte) error {
 	if i.providersShell || name == "tool_search" && item.Execution != "client" {
 		return nil // the provider runs it
 	}
+	i.local = environment.Type != ""
 	i.callersOwn, i.CallID, i.Name = true, cmp.Or(item.CallID, i.ID), name
 	if i.Type == "mcp_approval_request" {
 		i.Name = item.Name // of the tool that is to be approved
@@ -141,6 +143,9 @@ type ResponsesCall struct {
 	// that they belong to, "commands" or "diff", and empty for the other tools.
 	Asks    bool
 	PartsOf string
+	// Local says that the item of a shell call names the caller's machine. One that names
+	// none is the caller's too, as long as a later item does not say something else.
+	Local bool
 	models.ToolCall
 }
 
@@ -151,7 +156,7 @@ func (i responsesItem) call() (ResponsesCall, bool) {
 	if i.Type != "function_call" && i.Type != "custom_tool_call" && !i.callersOwn {
 		return ResponsesCall{}, false
 	}
-	return ResponsesCall{ItemID: i.ID, Asks: i.callersOwn, PartsOf: partsOf[i.Type], ToolCall: models.ToolCall{ID: i.CallID, Type: "function",
+	return ResponsesCall{ItemID: i.ID, Asks: i.callersOwn, PartsOf: partsOf[i.Type], Local: i.local, ToolCall: models.ToolCall{ID: i.CallID, Type: "function",
 		Function: models.FunctionCall{Name: i.Name, Arguments: i.Arguments}}}, true
 }
 

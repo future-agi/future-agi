@@ -22,6 +22,7 @@ from agentcc.models import (
     AgentccDelegatedGrant,
     AgentccOrgConfig,
     AgentccRequestLog,
+    AgentccSavedLogRetention,
 )
 from agentcc.services import (
     auth_bridge,
@@ -83,6 +84,9 @@ class TestRetentionOps:
             is_active=True,
             privacy={"retention": {"request_log_days": 7}},
         )
+        AgentccSavedLogRetention.objects.create(
+            organization=organization, request_log_days=7
+        )
         old_log = AgentccRequestLog.objects.create(
             organization=organization,
             request_id="req-ret-old",
@@ -99,7 +103,7 @@ class TestRetentionOps:
         )
 
         with patch(
-            "agentcc.services.retention._saved_gateway_retention_days",
+            "agentcc.services.retention.resolve_org_gateway_log_policy_days",
             return_value=None,
         ):
             result = retention.purge_expired_request_records(now=now)
@@ -115,6 +119,9 @@ class TestRetentionOps:
             is_active=True,
             privacy={"retention": {"request_log_days": 7}},
         )
+        AgentccSavedLogRetention.objects.create(
+            organization=other_org, request_log_days=7
+        )
         seen = []
 
         def flaky_purge(org, policy, *, now=None, batch_size=5000):
@@ -125,7 +132,7 @@ class TestRetentionOps:
 
         with (
             patch(
-                "agentcc.services.retention._saved_gateway_retention_days",
+                "agentcc.services.retention.resolve_org_gateway_log_policy_days",
                 return_value=None,
             ),
             patch(

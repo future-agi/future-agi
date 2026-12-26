@@ -3,6 +3,9 @@
 A background response is logged when it is created, without usage. The first read
 of its final answer sends a second entry with the same request ID and
 ``settles_request``: it is the cost of that request, not one more request.
+
+A stream that its caller stopped is logged with ``cost_pending``. Its cost comes the
+same way, with ``settles_pending``. Until then it is neither priced nor unpriced.
 """
 
 import itertools
@@ -15,6 +18,7 @@ from unittest.mock import patch
 
 import pytest
 from django.db import OperationalError, connections
+from django.db.models import JSONField, Value
 
 from accounts.models.organization import Organization
 from agentcc.models import (
@@ -22,10 +26,18 @@ from agentcc.models import (
     AgentccOrgConfig,
     AgentccRequestLog,
     AgentccRequestMetricBucket,
+    AgentccSavedLogRetention,
     AgentccSpendLedger,
 )
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
-from agentcc.services import analytics, log_ingestion, request_metrics, retention
+from agentcc.services import (
+    analytics,
+    cost_pricing,
+    export,
+    log_ingestion,
+    request_metrics,
+    retention,
+)
 from agentcc.services.log_ingestion import ingest_request_logs
 from ee.usage.models.usage import PlanEntitlement
 from ee.usage.schemas.event_types import BillingEventType
@@ -241,6 +253,9 @@ def _entries_in(state, organization):
             is_active=True,
             privacy={"retention": {"request_log_days": 1}},
         )
+        AgentccSavedLogRetention.objects.create(
+            organization=organization, request_log_days=1
+        )
     request, late_cost = _entries(organization, started)
     if state in ("request saved", "off"):
         ingest_request_logs([request])
@@ -381,6 +396,9 @@ def test_the_spend_ledger_takes_the_cost_once(
         is_active=True,
         privacy={"retention": {"request_log_days": 1}},
     )
+    AgentccSavedLogRetention.objects.create(
+        organization=organization, request_log_days=1
+    )
     started = datetime.now(UTC) - timedelta(days=2)
     request, late_cost = _entries(organization, started)
 
@@ -405,3 +423,233 @@ def test_the_spend_ledger_takes_the_cost_once(
     assert ledger.spend_date == started.date()
     assert (ledger.api_key_id, ledger.key_name) == (KEY_ID, "payer")
     assert metered() == 1
+
+
+UNKNOWN_MODEL = "a-model-nothing-prices"
+
+
+def _stopped(org):
+    """The two entries of a stream that its caller stopped."""
+    request, late_cost = _entries(org)
+    request.update(cost_pending=True, is_stream=True)
+    late_cost.update(settles_pending=True, is_stream=True)
+    return request, late_cost
+
+
+def _groups(organization):
+    """How many logs are unpriced and priced, and the cost that each log counts with."""
+    logs = AgentccRequestLog.no_workspace_objects.filter(organization=organization)
+    costs = logs.annotate(counted=cost_pricing.effective_cost_expression())
+    unpriced = logs.filter(cost_pricing.UNPRICED_LOG_Q)
+    assert {log.id for log in unpriced} == {
+        log.id for log in logs if cost_pricing.is_unpriced_log(log)
+    }
+    return (
+        unpriced.count(),
+        logs.filter(cost_pricing.PRICED_LOG_Q).count(),
+        list(costs.values_list("counted", flat=True)),
+    )
+
+
+def _bucket(organization):
+    bucket = AgentccRequestMetricBucket.objects.get(organization=organization)
+    return bucket.request_count, bucket.unpriced_request_count, bucket.cost
+
+
+@pytest.mark.parametrize("batches", ORDERS.values(), ids=ORDERS.keys())
+class TestAStoppedCallInAnyOrder:
+    def test_stored(self, organization, metered, batches):
+        entries = _stopped(organization)
+        for batch in batches:
+            ingest_request_logs([deepcopy(entries[i]) for i in batch])
+
+        _assert_one_request_with_its_cost(organization)
+        row = AgentccRequestLog.no_workspace_objects.get(organization=organization)
+        assert "cost_pending" not in row.metadata
+        assert _groups(organization) == (0, 1, [COST])
+        assert metered() == 1
+
+    def test_not_stored(self, organization, metered, batches):
+        _store_no_logs(organization)
+        entries = _stopped(organization)
+        for batch in batches:
+            ingest_request_logs([deepcopy(entries[i]) for i in batch])
+
+        assert _bucket(organization) == (1, 0, COST)
+        assert metered() == 1
+
+    @pytest.mark.parametrize("stored", [True, False])
+    def test_its_cost_stays_unknown(self, organization, batches, stored):
+        if not stored:
+            _store_no_logs(organization)
+        entries = _stopped(organization)
+        for entry in entries:
+            entry["model"] = entry["resolved_model"] = UNKNOWN_MODEL
+        entries[1].update(cost=0, cost_source="unpriced")
+        entries[1]["metadata"]["cost_source"] = "unpriced"
+        for batch in batches:
+            ingest_request_logs([deepcopy(entries[i]) for i in batch])
+
+        if stored:
+            assert _groups(organization) == (1, 0, [None])
+        else:
+            assert _bucket(organization) == (1, 1, 0)
+
+    @pytest.mark.parametrize("stored", [True, False])
+    def test_a_cost_of_nothing_is_not_replaced(self, organization, batches, stored):
+        """The late entry has estimated tokens. They are counted, and not priced."""
+        if not stored:
+            _store_no_logs(organization)
+        entries = _stopped(organization)
+        free = {"cost_source": "provider_reported"}
+        entries[1].update(cost=0, usage_estimated=True, **free)
+        entries[1]["metadata"].update(cost="0.000000", usage_estimated="true", **free)
+        for batch in batches:
+            ingest_request_logs([deepcopy(entries[i]) for i in batch])
+
+        if stored:
+            assert _groups(organization) == (0, 1, [0])
+            row = AgentccRequestLog.no_workspace_objects.get(organization=organization)
+            assert row.usage_estimated is True
+        else:
+            assert _bucket(organization) == (1, 0, 0)
+            row = AgentccRequestMetricBucket.objects.get(organization=organization)
+        tokens = (row.input_tokens, row.output_tokens, row.total_tokens)
+        assert tokens == (1000, 500, 1500)
+
+
+@pytest.mark.parametrize("stored", [True, False])
+@pytest.mark.parametrize("status,is_error", [(499, False), (502, True)])
+@pytest.mark.parametrize("cost_first", [False, True])
+def test_a_late_cost_keeps_the_status_of_its_request(
+    organization, metered, stored, status, is_error, cost_first
+):
+    if not stored:
+        _store_no_logs(organization)
+    request, late_cost = _stopped(organization)
+    request.update(status_code=status, is_error=is_error)
+    entries = [late_cost, request] if cost_first else [request, late_cost]
+    for entry in entries:
+        ingest_request_logs([entry])
+
+    assert _overview(organization) == (1, 1, 0, COST)
+    assert metered() == 1
+    if stored:
+        row = AgentccRequestLog.no_workspace_objects.get(organization=organization)
+        assert (row.status_code, row.is_error) == (status, is_error)
+        assert row.latency_ms == request["latency_ms"]
+    else:
+        bucket = AgentccRequestMetricBucket.objects.get(organization=organization)
+        assert bucket.error_count == int(is_error)
+
+
+@pytest.mark.parametrize("sent", [1, 2])
+def test_a_stopped_call_waits_for_its_cost(organization, metered, sent):
+    request, _ = _stopped(organization)
+    for _ in range(sent):
+        ingest_request_logs([deepcopy(request)])
+
+    row = AgentccRequestLog.no_workspace_objects.get(organization=organization)
+    assert row.metadata["cost_pending"] is True
+    assert (row.cost, row.cost_source) == (0, "unpriced")
+    assert _groups(organization) == (0, 0, [None])
+    assert _overview(organization)[:3] == (1, 0, 0)
+    assert export._csv_cell(row, "cost") == ""
+    assert export._json_field(row, "cost") is None
+    assert metered() == 1
+
+
+def test_the_mark_alone_makes_a_call_wait(organization):
+    request, _ = _stopped(organization)
+    del request["cost_source"], request["metadata"]["cost_source"]
+    ingest_request_logs([request])
+
+    assert _groups(organization) == (0, 0, [None])
+
+
+@pytest.mark.parametrize("sent", [1, 2])
+def test_a_stopped_call_that_is_not_stored_is_not_unpriced(organization, metered, sent):
+    _store_no_logs(organization)
+    request, _ = _stopped(organization)
+    for _ in range(sent):
+        ingest_request_logs([deepcopy(request)])
+
+    assert _bucket(organization) == (1, 0, 0)
+    assert metered() == 1
+
+
+@pytest.mark.parametrize("stored", [True, False])
+@pytest.mark.parametrize("model", ["gpt-4o", UNKNOWN_MODEL])
+def test_a_waiting_call_is_not_priced_from_the_catalogue(organization, stored, model):
+    if not stored:
+        _store_no_logs(organization)
+    request, _ = _stopped(organization)
+    request.update(model=model, resolved_model=model, prompt_tokens=1000)
+    with patch.object(log_ingestion.logger, "warning") as warning:
+        ingest_request_logs([request])
+
+    assert "gateway_unknown_model_pricing" not in [
+        c.args[0] for c in warning.mock_calls
+    ]
+    if stored:
+        row = AgentccRequestLog.no_workspace_objects.get(organization=organization)
+        assert row.cost == 0
+    else:
+        assert _bucket(organization) == (1, 0, 0)
+    assert log_ingestion._event_cost(request) is None
+
+
+@pytest.mark.parametrize("stored", [True, False])
+@pytest.mark.parametrize("value", ["true", 1, "", None, False])
+def test_only_a_true_mark_counts(organization, stored, value):
+    if not stored:
+        _store_no_logs(organization)
+    request, late_cost = _entries(organization)
+    request["cost_pending"] = late_cost["settles_pending"] = value
+    ingest_request_logs([request])
+    if stored:
+        assert _groups(organization) == (1, 0, [None])
+    else:
+        assert _bucket(organization) == (1, 1, 0)
+
+    ingest_request_logs([late_cost])
+    assert _overview(organization) == (1, 1, 0, COST)
+
+
+@pytest.mark.parametrize("name", ["cost_pending", " Cost_Pending "])
+def test_a_caller_cannot_make_its_request_wait(organization, name):
+    request, _ = _entries(organization)
+    request["metadata"][name] = True
+    ingest_request_logs([request])
+
+    row = AgentccRequestLog.no_workspace_objects.get(organization=organization)
+    assert name not in row.metadata
+    assert _groups(organization) == (1, 0, [None])
+
+
+@pytest.mark.parametrize("metadata", [Value(None, JSONField()), {}, {"team": "a"}])
+@pytest.mark.parametrize("cost", [Decimal("0"), COST])
+def test_a_log_without_a_cost_source_counts_as_priced(organization, metadata, cost):
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=organization,
+        request_id="old",
+        started_at=datetime.now(UTC),
+        cost=cost,
+        metadata=metadata,
+    )
+    assert _groups(organization) == (0, 1, [cost])
+
+
+def test_a_late_cost_brings_the_provider_cost_and_our_part(organization):
+    request, late_cost = _stopped(organization)
+    request["metadata"].update(cost_base="0.001", cost_markup_percent="1")
+    ingest_request_logs([request, deepcopy(late_cost)])
+    row = AgentccRequestLog.no_workspace_objects.get(organization=organization)
+    assert row.metadata["cost_base"] == "0.001"
+    assert row.metadata["cost_markup_percent"] == "1"
+
+    late_cost["metadata"].update(cost_base="0.007", cost_markup_percent="5")
+    ingest_request_logs([late_cost])
+    row.refresh_from_db()
+    assert row.metadata["cost_base"] == "0.007"
+    assert row.metadata["cost_markup_percent"] == "5"

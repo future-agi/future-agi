@@ -173,6 +173,7 @@ def test_representative_traces_check_grouping_once_on_a_filled_page(
         # No CH root: an Omega member still makes a card, so the page is not empty.
         patch.object(feed, "_get_root_spans_batch", return_value={}),
         patch.object(feed, "_get_trace_totals_batch", return_value={}),
+        patch.object(feed, "_get_trace_costs_batch", return_value={}),
         patch.object(feed, "_get_trace_scores_batch", return_value={}),
         patch.object(feed, "_get_investigation_reports_batch", return_value={}),
         patch.object(feed, "_finding_span_context", return_value={}),

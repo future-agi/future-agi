@@ -14,6 +14,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/billing/admission"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/expression"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
@@ -78,6 +79,9 @@ func newKeyPolicyGateway(t *testing.T, change func(*tenant.OrgConfig), late func
 	g := &keyPolicyGateway{}
 	engine := guardrails.NewEngine(config.GuardrailsConfig{Enabled: true, DefaultTimeout: 5 * time.Second}, nil)
 	guard := guardrails.NewPlugin(engine, nil, func(name string, c map[string]interface{}) guardrails.Guardrail {
+		if expression.IsExpressionConfig(c) {
+			return countedCheck{expression.New(name, c), &g.checks}
+		}
 		return countedCheck{piiFromOrgConfig(name, c), &g.checks}
 	}, nil, store)
 	limits := validation.New(true, testModelDBPtr().Load)
@@ -85,7 +89,7 @@ func newKeyPolicyGateway(t *testing.T, change func(*tenant.OrgConfig), late func
 	caps := agentbudget.New(agentbudget.Deps{
 		Settings: agentbudget.Settings{HoldTTL: time.Minute, ReserveDefaultOutputTokens: 4096, MarkupPercent: 5},
 		Prices: func(providerID, model, endpointID string) (models.PriceCard, bool) {
-			if model == "org-model" {
+			if strings.HasPrefix(model, "org-model") {
 				return models.PriceCard{Prompt: 2e-6, Completion: 10e-6, Source: "test"}, true
 			}
 			return g.srv.handlers.Deps().Prices(providerID, model, endpointID)
@@ -199,6 +203,48 @@ func TestKeyPolicy_ChecksASecondModelAgain(t *testing.T) {
 	}
 }
 
+// The second check reads the limit and the user that the caller sent, not what the
+// gateway wrote for the first model. What the gateway wrote still goes out.
+func TestKeyPolicy_ASecondCheckReadsWhatTheCallerSent(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second, extra, expression string
+		org                                    func(*tenant.OrgConfig)
+		code                                   int
+	}{
+		{"the gateway's limit", "org-model", "org-model-2", "", "request.max_tokens > 1000", maximumCostPerCall(0.9), http.StatusOK},
+		{"the caller's limit", "org-model", "org-model-2", `,"max_tokens":2000`, `request.model == "org-model-2" && request.max_tokens > 1000`, maximumCostPerCall(0.9), http.StatusForbidden},
+		{"the caller's user on credits", limitModel, "openai/gpt-6-sol", `,"user":"u1"`, `request.user != "u1"`, nil, http.StatusOK},
+		{"another user on credits", limitModel, "openai/gpt-6-sol", `,"user":"u2"`, `request.model == "openai/gpt-6-sol" && request.user != "u1"`, nil, http.StatusForbidden},
+	} {
+		bothShapes(t, func(t *testing.T, stream bool) {
+			t.Run(tc.name, func(t *testing.T) {
+				g := newKeyPolicyGateway(t, func(c *tenant.OrgConfig) {
+					c.Guardrails.KeyPolicies[0].Checks = map[string]*tenant.GuardrailCheck{"rule": {Enabled: true, Action: "block", ConfidenceThreshold: 0.5, Config: map[string]interface{}{"expression": tc.expression}}}
+					c.Providers["operator"].Models = []string{"org-model", "org-model-2"}
+					c.CostTracking.CustomPricing["org-model-2"] = c.CostTracking.CustomPricing["org-model"]
+					c.Routing.ModelFallbacks = map[string][]string{tc.first: {tc.second}}
+					if tc.org != nil {
+						tc.org(c)
+					}
+				}, nil)
+				g.managed.failFor.Store(tc.first, http.StatusServiceUnavailable)
+				g.operator.failFor.Store(tc.first, http.StatusServiceUnavailable)
+				w := g.chat(t, limitBody(tc.first, tc.extra, stream), nil)
+				want := map[int]int{http.StatusOK: 2, http.StatusForbidden: 1}[tc.code]
+				if w.Code != tc.code || g.calls() != want {
+					t.Fatalf("HTTP %d after %d calls, want %d after %d: %s", w.Code, g.calls(), tc.code, want, w.Body)
+				}
+				if tc.code == http.StatusOK && tc.org != nil {
+					wantLimits(t, g.operator, 4096, 4096)
+				}
+				if body := g.managed.lastBody(); tc.org == nil && strings.Contains(body, tc.extra[len(`,"user":`):]) {
+					t.Errorf("the caller's user went out on credits: %s", body)
+				}
+			})
+		})
+	}
+}
+
 // A failover to a provider that is sent another model name is a change that the
 // check reads. It is checked before that provider is called.
 func TestKeyPolicy_ChecksTheModelOfAFailoverBeforeItIsCalled(t *testing.T) {
@@ -228,11 +274,11 @@ func TestKeyPolicy_ChecksTheModelOfAFailoverBeforeItIsCalled(t *testing.T) {
 				t.Cleanup(s.Close)
 				return s
 			}
-			expression := "false"
+			rule := "false"
 			if refused {
-				expression = `request.model == "spare-model"`
+				rule = `request.model == "spare-model"`
 			}
-			policy := &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("custom-pre", "enforce", "block", true, map[string]interface{}{"expression": expression})}}
+			policy := &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("custom-pre", "enforce", "block", true, map[string]interface{}{"expression": rule})}}
 			initial, _ := runtimePolicyServer(t, upstream(&first, http.StatusServiceUnavailable).URL, policy, nil)
 			initial.asyncWorker.Stop()
 			cfg := initial.cfg
@@ -313,6 +359,10 @@ func TestKeyPolicy_AnotherChangeAfterTheCheckIsNotLetThrough(t *testing.T) {
 					{name: "to a field that the policy cannot read", late: func(rc *models.RequestContext) {
 						rc.Request.Extra = map[string]json.RawMessage{"unknown": json.RawMessage(`"x"`)}
 					}, code: http.StatusForbidden, text: "input_guardrail_unsupported"},
+					{name: "to another request when the call is about to start", rewrite: func(rc *models.RequestContext) {
+						other := *rc.Request
+						rc.Request, other.Messages = &other, []models.Message{{Role: "user", Content: json.RawMessage(`"something else"`)}}
+					}, code: http.StatusForbidden, calls: 1, text: "the request changed after the key's guardrail policy had checked it"},
 					{name: "when the call is under way", rewrite: say("good day"), code: http.StatusForbidden, calls: 1,
 						text: "input_guardrail_unsupported: the request changed after the key's guardrail policy had checked it, so its answer is held back"},
 				} {

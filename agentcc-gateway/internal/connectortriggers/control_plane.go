@@ -627,8 +627,11 @@ func (c *ControlPlane) Resolve(ctx context.Context, scope Scope, connector, even
 		return Binding{}, err
 	}
 	srv, ok := orgCfg.MCPServer(connector)
-	if !ok || !srv.Enabled {
+	if !ok {
 		return Binding{}, notFound
+	}
+	if !srv.Enabled {
+		return Binding{}, switchedOff
 	}
 
 	app, provider, ok := c.lookupManifest(srv.CatalogRef)
@@ -739,8 +742,11 @@ func (c *ControlPlane) settings(org string) (*tenant.OrgConfig, error) {
 	if cfg.Unbuilt() || (cfg == nil && !complete) {
 		return nil, unavailable
 	}
-	if cfg == nil || cfg.MCP == nil || !cfg.MCP.Enabled {
+	if cfg == nil || cfg.MCP == nil {
 		return nil, notFound
+	}
+	if !cfg.MCP.Enabled {
+		return nil, switchedOff
 	}
 	return cfg, nil
 }

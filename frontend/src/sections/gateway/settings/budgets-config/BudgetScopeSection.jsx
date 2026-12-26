@@ -26,26 +26,29 @@ import {
 } from "./BudgetGrid";
 import { BUDGET_COLUMNS, PERIODS, gridSx } from "./constants";
 import ModelAddRow from "./ModelAddRow";
+import { budgetField } from "../typedEntries";
 
 const COLUMN_LABELS = ["Name", "Limit (USD)", "Period", "Hard limit", ""];
 
 // ---------------------------------------------------------------------------
 // Per-model limits: an indented sub-list on the entry's own columns
 // ---------------------------------------------------------------------------
-const PerModelLimits = ({ perModel, onUpdate }) => {
+const PerModelLimits = ({ perModel, onUpdate, newModelName, onType }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
   const entries = perModel || {};
-  const [newModelName, setNewModelName] = useState("");
   // The model field stays hidden behind "Add model limit" until it is needed,
   // so a long list of entries reads as names and limits, not as empty fields.
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(Boolean(newModelName));
   const hasEntries = Object.keys(entries).length > 0;
 
   const handleAdd = () => {
-    if (!newModelName.trim()) return;
-    onUpdate({ ...entries, [newModelName.trim()]: 0 });
-    setNewModelName("");
+    const model = newModelName.trim();
+    if (!model) return;
+    // The limit of a model that is listed already stays.
+    if (!Object.prototype.hasOwnProperty.call(entries, model))
+      onUpdate({ ...entries, [model]: 0 });
+    onType("");
     setAdding(false);
   };
 
@@ -96,7 +99,7 @@ const PerModelLimits = ({ perModel, onUpdate }) => {
         <ModelAddRow
           options={availableModels}
           value={newModelName}
-          onChange={setNewModelName}
+          onChange={onType}
           onAdd={handleAdd}
           sx={{ pl: 2, mt: 0.5 }}
         />
@@ -117,6 +120,8 @@ const PerModelLimits = ({ perModel, onUpdate }) => {
 PerModelLimits.propTypes = {
   perModel: PropTypes.object,
   onUpdate: PropTypes.func.isRequired,
+  newModelName: PropTypes.string.isRequired,
+  onType: PropTypes.func.isRequired,
 };
 
 const KeyMatch = ({ name, apiKeys }) => {
@@ -159,12 +164,20 @@ const BudgetScopeSection = ({
   addLabel,
   placeholder,
   apiKeys,
+  typed,
+  onType,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
-  const [expanded, setExpanded] = useState(false);
+  const field = budgetField(levelKey);
+  const newName = typed[field] ?? "";
+  const [expanded, setExpanded] = useState(
+    Boolean(newName) ||
+      Object.keys(entries || {}).some(
+        (name) => typed[budgetField(levelKey, name)],
+      ),
+  );
   const bodyId = useId();
   const noteId = useId();
-  const [newName, setNewName] = useState("");
   const [duplicateError, setDuplicateError] = useState("");
   const items = entries || {};
   const count = Object.keys(items).length;
@@ -179,7 +192,7 @@ const BudgetScopeSection = ({
     }
     const updated = { ...items, [name]: { limit: 0 } };
     onUpdate(updated);
-    setNewName("");
+    onType({ [field]: "" });
     setDuplicateError("");
     setExpanded(true);
   };
@@ -190,6 +203,7 @@ const BudgetScopeSection = ({
       delete updated[name];
       if (newName.trim() === name) setDuplicateError("");
       onUpdate(updated);
+      onType({ [budgetField(levelKey, name)]: "" });
     });
   };
 
@@ -340,6 +354,10 @@ const BudgetScopeSection = ({
                       onUpdate={(pm) =>
                         handleEntryChange(name, "per_model", pm)
                       }
+                      newModelName={typed[budgetField(levelKey, name)] ?? ""}
+                      onType={(model) =>
+                        onType({ [budgetField(levelKey, name)]: model })
+                      }
                     />
                   </Box>
                 );
@@ -352,7 +370,7 @@ const BudgetScopeSection = ({
             placeholder={placeholder}
             value={newName}
             onChange={(val) => {
-              setNewName(val);
+              onType({ [field]: val });
               if (duplicateError) setDuplicateError("");
             }}
             onAdd={handleAdd}
@@ -374,6 +392,8 @@ BudgetScopeSection.propTypes = {
   addLabel: PropTypes.string.isRequired,
   placeholder: PropTypes.string,
   apiKeys: PropTypes.array,
+  typed: PropTypes.object.isRequired,
+  onType: PropTypes.func.isRequired,
 };
 
 export default BudgetScopeSection;

@@ -101,7 +101,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	applyCacheHeaders(rc, r)
 
 	// Read request body.
-	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
+	body, err := takeBody(r, h.maxBodySize)
 	if err != nil {
 		genaifmt.WriteAPIError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
@@ -202,6 +202,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
+	h.noteEndedModel(rc, orgCfg, rc.Provider, upstreamModel)
 	if apiErr := h.orgPolicyRefusal(rc, orgCfg, rc.Provider, upstreamModel, provider); apiErr != nil {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -832,6 +833,7 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 			"request was answered internally but the response could not be formatted")
 		return
 	}
+	rc.Response.JoinAnswerParts() // a cached one can be a chat client's
 	out, err := translator.ResponseFromCanonical(rc.Response)
 	if err != nil {
 		h.setAgentccErrorHeaders(w, rc)
@@ -999,6 +1001,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	}
 	if canonicalResp == nil {
 		canonicalResp = rc.Response
+		canonicalResp.JoinAnswerParts() // a cached one can be a chat client's
 	}
 	if canonicalResp == nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
@@ -1112,7 +1115,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				startErr = models.ErrUpstreamProvider(0, "provider stream could not start")
 			}
 		}
-		stampProvider(startErr, rc.Provider)
+		stampProvider(rc, startErr, rc.Provider)
 		if startErr != nil && first != nil && first.Usage != nil {
 			// Usage reported before the failure still belongs to this call.
 			if first.Model != "" {
@@ -1156,8 +1159,12 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	}
 	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh, capture, append(prefixes, *first)...)
 
+	var failure *models.APIError // the provider's, which can tell what the call used
 	finalize := func(detach bool) {
 		applyCanonicalStreamUsage(rc, usageCh)
+		if failure != nil {
+			applyStreamFailureEvidence(rc, "", failure.BillingEvidence)
+		}
 		// After the usage: the tee has finished writing the capture.
 		giveChecksTheStreamedAnswer(rc, capture)
 		held.beforeChecks(rc, capture.complete())
@@ -1222,10 +1229,38 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	var sentErr *models.APIError
 	var providerErr error
 	var sawFinish bool // the translator sent the answer's finishReason
+	// relay writes one event of the translator to the client.
+	relay := func(event []byte) error {
+		sawFinish = sawFinish || bytes.Contains(event, []byte(`"finishReason":"`))
+		if upstreamErr := genaiUpstreamStreamError(event, rc.ProviderSecrets()...); upstreamErr != nil {
+			// The translator's error chunk goes out as it was sent, after
+			// what the holder holds back.
+			rc.AddError(upstreamErr)
+			sentErr = upstreamErr
+			event = append(holder.flush(nil), event...)
+		} else if holder != nil {
+			ev, _ := streaming.NewEventReader(bytes.NewReader(event)).Next()
+			if event = holder.push(ev); len(event) == 0 {
+				return nil
+			}
+		}
+		if _, writeErr := w.Write(event); writeErr != nil {
+			return writeErr
+		}
+		flusher.Flush()
+		return nil
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			markClientCancelled(ctx, rc)
+			// The translator ends with ctx, after the text that it had left.
+			for eventCh != nil {
+				event, ok := <-eventCh
+				if !ok || relay(event) != nil {
+					break
+				}
+			}
 			fail(genaiStreamEndError(ctx, ctx, rc, ctx.Err()), true)
 			return
 
@@ -1236,26 +1271,12 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				eventCh = nil
 				break
 			}
-			sawFinish = sawFinish || bytes.Contains(event, []byte(`"finishReason":"`))
-			if upstreamErr := genaiUpstreamStreamError(event, rc.ProviderSecrets()...); upstreamErr != nil {
-				// The translator's error chunk goes out as it was sent, after
-				// what the holder holds back.
-				rc.AddError(upstreamErr)
-				sentErr = upstreamErr
-				event = append(holder.flush(nil), event...)
-			} else if holder != nil {
-				ev, _ := streaming.NewEventReader(bytes.NewReader(event)).Next()
-				if event = holder.push(ev); len(event) == 0 {
-					break
-				}
-			}
-			if _, writeErr := w.Write(event); writeErr != nil {
+			if writeErr := relay(event); writeErr != nil {
 				slog.Warn("error writing translated genai stream", "request_id", rc.RequestID, "error", writeErr)
 				markShutdownCut(ctx, rc, sawFinish)
 				finalize(true)
 				return
 			}
-			flusher.Flush()
 
 		case err, ok := <-translatorErrCh:
 			if !ok {
@@ -1293,6 +1314,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				// and its code is provider text too: the log records it
 				// through rc.LoggedError, redacting request credentials.
 				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(providerErr))
+				errors.As(providerErr, &failure)
 				fail(genaiStreamEndError(ctx, ctx, rc, providerErr), ctx.Err() != nil)
 				return
 			}

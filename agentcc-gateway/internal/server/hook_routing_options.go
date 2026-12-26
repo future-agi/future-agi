@@ -85,7 +85,7 @@ func (h *Handlers) rewriteManaged(rc *models.RequestContext, provider providers.
 			"request_id", rc.RequestID, "provider", rc.Provider, "fields", removed)
 	}
 	rc.Billing.UpstreamUser = reqopts.UpstreamUser(rc.Metadata["org_id"])
-	req.User = rc.Billing.UpstreamUser
+	rc.SetUpstreamUser(req, rc.Billing.UpstreamUser)
 	if !h.openRouterTarget(rc, provider) {
 		return
 	}

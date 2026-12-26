@@ -1031,21 +1031,55 @@ class TestProjectPartialUpdateCacheInvalidation:
             workspace_id=str(project.workspace_id) if project.workspace_id else None,
         )
 
-    @pytest.mark.parametrize(
-        "payload",
-        [{"name": "Renamed Project"}, {"trace_type": "experiment"}],
-        ids=["other-field", "same-trace-type"],
-    )
-    def test_update_without_trace_type_change_does_not_publish(
-        self, auth_client, project, django_capture_on_commit_callbacks, mocker, payload
+    def test_patch_project_name_publishes_cache_invalidation(
+        self,
+        auth_client,
+        observe_project,
+        django_capture_on_commit_callbacks,
+        mocker,
     ):
-        """Only a real trace_type change invalidates the collector cache."""
+        """Renaming a project via PATCH publishes a collector invalidation."""
         publish = mocker.patch(
             "tracer.services.project_deletion.publish_project_invalidation"
         )
         with django_capture_on_commit_callbacks(execute=True):
             response = auth_client.patch(
-                f"/tracer/project/{project.id}/", payload, format="json"
+                f"/tracer/project/{observe_project.id}/",
+                {"name": "Renamed Observe Project"},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        observe_project.refresh_from_db()
+        assert observe_project.name == "Renamed Observe Project"
+        publish.assert_called_once_with(
+            [str(observe_project.id)],
+            organization_id=str(observe_project.organization_id),
+            workspace_id=(
+                str(observe_project.workspace_id)
+                if observe_project.workspace_id
+                else None
+            ),
+        )
+
+    @pytest.mark.parametrize(
+        "case",
+        ["other-field", "same-trace-type", "same-name"],
+    )
+    def test_update_without_trace_type_or_name_change_does_not_publish(
+        self, auth_client, project, django_capture_on_commit_callbacks, mocker, case
+    ):
+        """Only a real trace_type or name change invalidates the collector cache."""
+        payloads = {
+            "other-field": {"metadata": {"note": "x"}},
+            "same-trace-type": {"trace_type": "experiment"},
+            "same-name": {"name": project.name},
+        }
+        publish = mocker.patch(
+            "tracer.services.project_deletion.publish_project_invalidation"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.patch(
+                f"/tracer/project/{project.id}/", payloads[case], format="json"
             )
         assert response.status_code == status.HTTP_200_OK
         publish.assert_not_called()
