@@ -70,9 +70,16 @@ Proof: `TestAMappedModelKeepsItsProviderWithARoutingSetting`,
 - What still runs shortly before that time is over is cut. Such an item is an `error` that
   begins with `interrupted`, and it costs nothing on credits.
 - The items that had not started are `cancelled` in the stored batch. Until now some could
-  stay `pending` for good. The batch is `failed` with the code `owner_lost`, as before, or
-  `completed` when each of its items had started and ended. They are stored at once, so
-  that a gateway that is killed while the others end has said which ones it never sent.
+  stay `pending` for good. The cancelled items are stored at once, while the others still
+  run. The batch is `failed` with the code `owner_lost`, as before, or `completed` when each
+  of its items had started and ended.
+- When a gateway is killed before it has stopped, the items that were running stay `pending`
+  in a batch that is `failed`. They were sent, and nobody knows how they ended: they may have
+  been answered, and charged by the provider.
+- `docker-compose.yml` and `docker-compose.distributed.yml` give the gateway 75 seconds to
+  stop now. It had 10, and then it was killed. A stop without open requests takes as long as
+  before. A Standalone install that keeps its older Compose file keeps the 10 seconds, also
+  with the new image.
 - With Redis, a batch that was submitted under an idempotency key ends some minutes after
   the stop. Its items that had not started are errors that begin with `not run`, as before:
   no other gateway runs them.
@@ -89,10 +96,21 @@ Proof: `TestItemsThatRunWhenTheGatewayStopsAreAnswered`,
 
 **Who notices:** clients whose batch runs while a gateway restarts or is updated. Whoever
 runs the gateway: with a batch running, a stop takes as long as the running items, at most
-`server.shutdown_timeout`. **What to do:** give the container or pod the time to stop that
-the entry on stopped requests names below. Docker and Docker Compose kill a container
-after 10 seconds unless you set more (`docker stop -t`, `stop_grace_period`). Submit the items that are `cancelled`,
-`interrupted` or `not run` again, under a new idempotency key.
+`server.shutdown_timeout`. **What to do:**
+
+- With our Compose files, take the new ones with the update: they hold the longer time. An
+  install with automatic updates keeps the files that it was set up with, and refuses to
+  update when they change (`configuration_changed`, `deployment_files_mismatch`): leave them
+  as they are there.
+- When you run the image of the gateway yourself, give its container or pod the time to stop
+  that the entry on stopped requests names below. Docker kills a container after 10 seconds
+  unless you set more (`docker stop -t 75`, or `stop_grace_period` in Compose).
+- When you raise `server.shutdown_timeout`, add as much to that time. In
+  `docker-compose.yml` add it to `STANDALONE_GATEWAY_STOP_SECONDS` and to the
+  `stop_grace_period` of `app`.
+- Submit the items that are `cancelled`, `interrupted` or `not run` again, under a new
+  idempotency key. Do so with those that are `pending` in a `failed` batch only when it is no
+  problem that they run twice.
 
 ### An organization's budget keeps to what Set budget was given
 
