@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   app,
   beside,
@@ -622,6 +622,76 @@ describe("Where it is open", () => {
     expect(screen.queryByTestId("trace-detail-drawer")).toBeNull();
     expect(turnsShown()).toEqual([1, 2, 3]);
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  describe("Back", () => {
+    const place = () => `${window.location.pathname}${window.location.search}`;
+    const back = () =>
+      act(
+        () =>
+          new Promise((resolve) => {
+            window.addEventListener("popstate", resolve, { once: true });
+            window.history.back();
+          }),
+      );
+    const Page = (props) => {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open it
+          </button>
+          {drawer({ open, onClose: () => setOpen(false), ...props })}
+        </>
+      );
+    };
+    const isClosed = () =>
+      waitFor(() => expect(screen.queryByTestId("session-screen")).toBeNull());
+    const openIt = async () => {
+      fireEvent.click(button("Open it"));
+      await showsTurns([1, 2, 3]);
+    };
+    beforeEach(() => {
+      serve(three());
+      window.history.pushState({}, "", "/before");
+      window.history.pushState({}, "", "/list?filter=1");
+    });
+    afterEach(() => window.history.pushState({}, "", "/"));
+
+    it("closes the session and nothing else, and of an open trace only the trace", async () => {
+      render(<Page />);
+      await openIt();
+      fireEvent.click(
+        screen.getAllByRole("button", { name: /^Open trace/ })[1],
+      );
+      await screen.findByTestId("trace-detail-drawer");
+      expect(place()).toBe("/list?filter=1");
+      await back();
+      expect(screen.queryByTestId("trace-detail-drawer")).toBeNull();
+      expect(turnsShown()).toEqual([1, 2, 3]);
+      await back();
+      await isClosed();
+      expect(place()).toBe("/list?filter=1");
+    });
+
+    it("leaves the page once the session was closed in another way", async () => {
+      render(<Page />);
+      await openIt();
+      fireEvent.click(button("Close (Esc)"));
+      await isClosed();
+      await waitFor(() =>
+        expect(window.history.state?.usr?.openSession).toBeUndefined(),
+      );
+      await back();
+      expect(place()).toBe("/before");
+    });
+
+    it("is the opener's own where its address names the session", async () => {
+      render(<Page addressed />);
+      await openIt();
+      await back();
+      expect(place()).toBe("/before");
+    });
   });
 
   it("keeps Tab in itself where it covers the page, and only there", async () => {

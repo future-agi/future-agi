@@ -7,6 +7,7 @@ import FalconAISidebar from "src/sections/falcon-ai/FalconAISidebar";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import SessionScreen from "./SessionScreen";
 import { useScreenChoices } from "./screenChoices";
+import useBackStep from "./useBackStep";
 
 // The session screen in a drawer beside the page it was opened from. That page
 // stays alive: a click on another row of it shows that one in the open screen.
@@ -97,9 +98,17 @@ Grip.propTypes = {
 
 /**
  * The session screen (SessionScreenProps in screenTypes) in its drawer.
- * `width="narrow"`: beside a panel, 480 px.
+ * `width="narrow"`: beside a panel, 480 px. `addressed`: the opener has the
+ * session in its own address, and closes it itself when somebody goes back.
  */
-const TracesDrawer = ({ open, onClose, rowData, width = "wide", ...props }) => {
+const TracesDrawer = ({
+  open,
+  onClose,
+  rowData,
+  width = "wide",
+  addressed = false,
+  ...props
+}) => {
   // The screen, once it is there: it comes a moment after the drawer.
   const [screen, setScreen] = useState(null);
   // The assistant's panel keeps its place at the right edge of the window.
@@ -126,9 +135,15 @@ const TracesDrawer = ({ open, onClose, rowData, width = "wide", ...props }) => {
   // An opener that hides the screen for a moment, as while its own data is
   // read again, finds it as it was; one that somebody closed begins anew.
   const memory = useRef({});
-  const close = () => {
+  const closed = () => {
     memory.current = {};
     onClose();
+  };
+  // Back closes the session and leaves the page it was opened from.
+  const leaveStep = useBackStep("openSession", open && !addressed, closed);
+  const close = () => {
+    leaveStep();
+    closed();
   };
 
   const canPull = width === "wide" && !whole;
@@ -205,6 +220,7 @@ TracesDrawer.propTypes = {
   onClose: PropTypes.func.isRequired,
   rowData: PropTypes.object,
   width: PropTypes.oneOf(["wide", "narrow"]),
+  addressed: PropTypes.bool,
 };
 
 export default TracesDrawer;
