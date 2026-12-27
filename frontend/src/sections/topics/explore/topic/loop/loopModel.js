@@ -489,17 +489,22 @@ const lowered = (ids) => new Set((ids ?? []).map((id) => id.toLowerCase()));
  * The next of the topic's failing cases for an environment, at most 50, after
  * those it was sent already (`one`, the environment's entry of the loop
  * read) and those that were sent there from elsewhere (`others`, its entry of
- * `shared`), which it takes no second time: `{ids, sent, there, again}`.
- * `sent` is how many of `failing` the topic sent and `there` how many others
- * did. Once every one is there, those that were left out (a draft rejected, a
- * test removed) can go again, and `again` says so.
+ * `shared`), which it takes no second time, archived tests among them: `{ids,
+ * sent, there, archived, again}`. `sent` is how many of `failing` the topic
+ * sent, `there` how many others did, and `archived` how many more of theirs
+ * were archived. Once every one is there, those that were left out (a draft
+ * rejected, a test removed) can go again, and `again` says so.
  */
 export function nextTests(failing, one = null, others = null) {
   const held = lowered(one?.held_ids);
   const left = lowered(one?.left_ids);
   const shared = lowered(others?.session_ids);
+  const shelved = lowered(others?.archived_ids);
   const all = (failing ?? []).filter((id) => UUID.test(id));
-  const ids = all.filter((id) => !shared.has(id.toLowerCase()));
+  const archived = all.filter((id) => shelved.has(id.toLowerCase())).length;
+  const ids = all.filter(
+    (id) => !shared.has(id.toLowerCase()) && !shelved.has(id.toLowerCase()),
+  );
   const wasSent = (id) =>
     held.has(id.toLowerCase()) || left.has(id.toLowerCase());
   const fresh = ids.filter((id) => !wasSent(id));
@@ -507,21 +512,24 @@ export function nextTests(failing, one = null, others = null) {
   return {
     ids: (fresh.length ? fresh : again).slice(0, TESTS_CAP),
     sent: ids.length - fresh.length,
-    there: all.length - ids.length,
+    there: all.length - ids.length - archived,
+    archived,
     again: !fresh.length && again.length > 0,
   };
 }
 
 /**
  * The most of the topic's sessions one environment has that were sent from
- * elsewhere (another topic, a report, Observe): `{sessions, tests}`, `tests`
- * those that are tests, where they are enough to stand for the topic's own
- * (`covers`, as the server says it): one test of a hundred is none.
+ * elsewhere (another topic, a report, Observe): `{sessions, archived, tests}`,
+ * `archived` those whose test was archived since, and `tests` those that are
+ * tests, where they are enough to stand for the topic's own (`covers`, as the
+ * server says it): one test of a hundred is none.
  */
 export function sharedMost(shared) {
   const most = (read) => Math.max(0, ...(shared ?? []).map(read));
   return {
     sessions: most((one) => one.session_ids.length),
+    archived: most((one) => one.archived_ids?.length ?? 0),
     tests: most((one) => (one.covers ? one.tests : 0)),
   };
 }
@@ -612,13 +620,21 @@ const DRAFT = Object.freeze({ one: "draft", many: "drafts" });
 
 /**
  * What the topic's sessions became, over every environment they were sent
- * to: `{sent, waiting, drafting, to_review, to_save, added, inside}`. All but
- * `sent` count tests and drafts, not the sessions behind them. `inside` is
- * what an environment holds of them now: a hand-over whose drafts were all
- * removed holds none.
+ * to: `{sent, waiting, drafting, to_review, to_save, added, archived,
+ * inside}`. All but `sent` count tests and drafts, not the sessions behind
+ * them. `inside` is what an environment holds of them now: a hand-over whose
+ * drafts were all removed, or whose tests were all archived, holds none.
  */
 export function testTotals(tests) {
-  const keys = ["sent", "waiting", "drafting", "to_review", "to_save", "added"];
+  const keys = [
+    "sent",
+    "waiting",
+    "drafting",
+    "to_review",
+    "to_save",
+    "added",
+    "archived",
+  ];
   const totals = Object.fromEntries(
     keys.map((key) => [
       key,
@@ -647,11 +663,12 @@ export function testsLine(one, units) {
     review > 0 && `${counted(review, DRAFT)} to review`,
     drafting > 0 && `${formatCount(drafting)} being drafted`,
     waiting > 0 && `${formatCount(waiting)} not drafted yet`,
+    one.archived > 0 && `${formatCount(one.archived)} archived`,
   ].filter(Boolean);
   if (!parts.length) return "None kept";
   const held = one.held_ids?.length ?? 0;
-  const from =
-    held > testTotals([one]).inside ? `, from ${counted(held, units)}` : "";
+  const { inside, archived } = testTotals([one]);
+  const from = held > inside + archived ? `, from ${counted(held, units)}` : "";
   return `${parts.join(" · ")}${from}`;
 }
 
@@ -744,7 +761,8 @@ const HOLLOW_NEWS = Object.freeze({
  * said beside it, or alone when nothing is done yet. Tests sent from elsewhere
  * (`shared`) count as its own do where they stand for them, whatever days the
  * page shows, and the tile says that they were there already; too few of them
- * are said, and leave the step to do. Null text: nothing was started.
+ * are said, and leave the step to do. Archived tests are said too, and count
+ * for none. Null text: nothing was started.
  */
 export function testsState({ dataset, tests, shared, situation }) {
   const totals = testTotals(tests);
@@ -766,9 +784,11 @@ export function testsState({ dataset, tests, shared, situation }) {
             : others > 0
               ? `${counted(others, TEST)} there already`
               : HOLLOW_NEWS[hollow(dataset)] ??
-                (totals.added + there.sessions > 0
-                  ? null
-                  : environmentNews(situation));
+                (totals.archived > 0
+                  ? `${counted(totals.archived, TEST)} archived`
+                  : totals.added + there.sessions > 0
+                    ? null
+                    : environmentNews(situation));
   if (made.length)
     return {
       done: true,

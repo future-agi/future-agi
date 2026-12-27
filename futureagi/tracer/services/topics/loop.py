@@ -28,7 +28,7 @@ from collections import Counter
 from datetime import timedelta
 from typing import Any, NamedTuple
 
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.utils import timezone
 
@@ -88,6 +88,10 @@ TESTS_OF_STATUS = {
 }
 TO_SAVE = "to_save"
 TEST_STATES = ("added", TO_SAVE, "to_review", "drafting", "waiting")
+# A test that was archived: no run takes it, though the suite holds it on. The
+# environment still takes its session no second time, so restoring it there is
+# how it comes back.
+ARCHIVED = "archived"
 # The hand-over the review opens on: where drafts wait for a person, else where
 # some are on their way.
 REVIEW_STATES = ("to_review", "drafting", "waiting")
@@ -368,12 +372,23 @@ def topic_dataset(project, ids: list[str], *, workspace=None) -> dict | None:
 
 # ─── The tests in Simulate ───────────────────────────────────────────────────
 class SentSession(NamedTuple):
-    """What a sent session is in an environment (one of TEST_STATES, None for
-    one left out), and the case that says so with the import that holds it."""
+    """What a sent session is in an environment (one of TEST_STATES or ARCHIVED,
+    None for one left out), and the case that says so with the import that holds
+    it."""
 
     state: str | None
     case_id: Any = None
     import_id: Any = None
+
+
+def _archived_tests(environment_id):
+    """The environment's tests somebody archived: the suite holds them on, and a
+    run leaves them out (``harness_run_plan``)."""
+    from simulate.models import HostedHarnessScenario
+
+    return HostedHarnessScenario.no_workspace_objects.filter(
+        job_id=environment_id, archived_at__isnull=False
+    )
 
 
 def _sent_sessions(environment, imports) -> dict[str, SentSession]:
@@ -447,17 +462,22 @@ def _sent_sessions(environment, imports) -> dict[str, SentSession]:
             suite_version_id=environment.suite_version_id
         ).values_list("scenario_key", flat=True)
     )
+    archived = set(
+        _archived_tests(environment.id).values_list("scenario_key", flat=True)
+    )
 
     def now(row) -> SentSession:
         case = held_by(row)
         state = TESTS_OF_STATUS.get(case["status"]) if case else None
         if case is None or state is None:
             return SentSession(None)
-        if state == "added" and case["scenario_key"] not in saved:
+        if state == "added" and case["scenario_key"] in archived:
+            state = ARCHIVED
+        elif state == "added" and case["scenario_key"] not in saved:
             state = TO_SAVE
         return SentSession(state, case["id"], case["evidence_import_id"])
 
-    rank = {state: n for n, state in enumerate((*TEST_STATES, None))}
+    rank = {state: n for n, state in enumerate((*TEST_STATES, ARCHIVED, None))}
     states: dict[str, SentSession] = {}
     for row in sent:
         named = own.get(row["evidence_import_id"])
@@ -523,9 +543,10 @@ def topic_epoch(import_ids) -> dict | None:
 def topic_tests(project, ids: list[str]) -> list[dict]:
     """For each environment the topic's sessions were sent to, newest first:
     how many were sent, and the tests and drafts they are there now by state
-    (TEST_STATES). Sessions of one conversation share a test, so there can be
-    fewer of those than sessions: ``held_ids`` are the sessions that are in
-    one, ``left_ids`` those that were left out. ``import_id`` is the hand-over
+    (TEST_STATES), beside those that were archived (ARCHIVED), which are tests no
+    more. Sessions of one conversation share a test, so there can be fewer of
+    those than sessions: ``held_ids`` are the sessions that are in one, archived
+    or not, ``left_ids`` those that were left out and can be sent again. ``import_id`` is the hand-over
     whose drafts wait for a person, else the newest; ``epoch`` the newest one
     run on them (``topic_epoch``)."""
     try:
@@ -569,7 +590,7 @@ def topic_tests(project, ids: list[str]) -> list[dict]:
                 "environment_name": environment_name(newest.environment),
                 "import_id": str(review),
                 "sent": len(sessions),
-                **{state: counts[state] for state in TEST_STATES},
+                **{state: counts[state] for state in (*TEST_STATES, ARCHIVED)},
                 "held_ids": [key for key, one in sessions.items() if one.state],
                 "left_ids": [key for key, one in sessions.items() if not one.state],
                 "epoch": topic_epoch(import_ids),
@@ -596,8 +617,9 @@ def topic_shared(project, ids: list[str], tests: list[dict]) -> list[dict]:
     went wrong and are there through another topic or a pick in Observe: their
     ``session_ids``, how many of them are ``tests`` a run takes, not drafts or
     tests nobody saved, and whether those stand for the topic's own
-    (``covers``). Simulate takes none of them a second time
-    (``imported_observe_sources``), so the topic can't send them. What it sent
+    (``covers``); beside them those whose test was archived (``archived_ids``).
+    Simulate takes none of them a second time (``imported_observe_sources``), so
+    the topic can't send them. What it sent
     itself is in ``tests`` (``topic_tests``) alone."""
     try:
         from simulate.models.evidence_import import EvidenceImport, EvidenceImportCase
@@ -657,22 +679,38 @@ def topic_shared(project, ids: list[str], tests: list[dict]) -> list[dict]:
         saved = HarnessSuiteMember.no_workspace_objects.filter(
             suite_version_id=one.environment.suite_version_id
         )
-        tests_there = EvidenceImportCase.no_workspace_objects.filter(
-            evidence_import__environment_id=one.environment_id,
-            evidence_import__deleted=False,
-            source_id__in=[key for key, state in states.items() if state == "added"],
-            status=EvidenceImportCase.Status.ADDED,
-            scenario_key__in=saved.values("scenario_key"),
-            variant=0,
+        tests_there = (
+            EvidenceImportCase.no_workspace_objects.filter(
+                evidence_import__environment_id=one.environment_id,
+                evidence_import__deleted=False,
+                source_id__in=[key for key, how in states.items() if how == "added"],
+                status=EvidenceImportCase.Status.ADDED,
+                scenario_key__in=saved.values("scenario_key"),
+                variant=0,
+            )
+            .annotate(
+                archived=Exists(
+                    _archived_tests(one.environment_id).filter(
+                        scenario_key=OuterRef("scenario_key")
+                    )
+                )
+            )
+            .order_by()
+            .values_list("source_id", "archived")
+            .distinct()
         )
-        n_tests = tests_there.values("source_id").distinct().count()
+        run, archived = set(), set()
+        for source_id, is_archived in tests_there:
+            (archived if is_archived else run).add(source_id)
+        archived -= run
         shared.append(
             {
                 "environment_id": str(one.environment_id),
                 "environment_name": environment_name(one.environment),
-                "session_ids": sorted(states),
-                "tests": n_tests,
-                "covers": _covers(project, lens, ids, n_tests),
+                "session_ids": sorted(set(states) - archived),
+                "archived_ids": sorted(archived),
+                "tests": len(run),
+                "covers": _covers(project, lens, ids, len(run)),
             }
         )
     return shared

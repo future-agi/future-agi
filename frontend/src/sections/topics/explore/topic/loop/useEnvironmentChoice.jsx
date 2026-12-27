@@ -121,7 +121,7 @@ function sentWords(next, topic, lens) {
   const words = lens === SHORT ? "that show it" : "that went wrong";
   const count = formatCount(next.ids.length);
   if (next.again) return `${count} left out there before. No other ${words}`;
-  const before = next.sent + next.there;
+  const before = next.sent + next.there + next.archived;
   const rest = caseCounts(topic, lens).wrong - before;
   return [
     count,
@@ -228,9 +228,14 @@ export function useEnvironmentChoice({
   const entryOf = (list, id) =>
     (list ?? []).find((one) => one.environment_id === id);
   const sharedLine = (one) =>
-    one
-      ? ` · ${counted(one.session_ids.length, units)} there already, not sent from here`
-      : "";
+    [
+      one?.session_ids.length > 0 &&
+        ` · ${counted(one.session_ids.length, units)} there already, not sent from here`,
+      one?.archived_ids?.length > 0 &&
+        ` · ${counted(one.archived_ids.length, units)} not sent from here, archived there`,
+    ]
+      .filter(Boolean)
+      .join("");
   const next = nextTests(
     cases.data?.failing,
     entryOf(tests, target?.id),
@@ -551,8 +556,12 @@ export function useEnvironmentChoice({
   const lost = (tests ?? []).filter(
     (one) => one.sent > 0 && testTotals([one]).inside === 0,
   );
-  // None is left to send where other topics sent them all.
-  const covered = !ids.length && next.there > 0;
+  // None is left to send where they are all there, whoever sent them.
+  const covered = !ids.length && next.sent + next.there + next.archived > 0;
+  const elsewhere = next.there + next.archived > 0;
+  // An archived test keeps its session, which is taken no second time.
+  const shelved =
+    testTotals([entryOf(tests, target.id)]).archived + next.archived > 0;
   let none = `No ${units.many} of this topic went wrong in this window.`;
   if (unclear > 0 && unclear === total)
     none = `Nobody can tell how these ${units.many} ended, so there is no case to test.`;
@@ -577,6 +586,14 @@ export function useEnvironmentChoice({
             },
           ]
         : []),
+      ...(next.archived > 0
+        ? [
+            {
+              label: "Archived there",
+              value: `${counted(next.archived, units)}, not sent from here`,
+            },
+          ]
+        : []),
       ...(ready.length === 1
         ? [{ label: "Goes to", value: nameOf(target) }]
         : []),
@@ -588,11 +605,18 @@ export function useEnvironmentChoice({
         key: `lost-${one.environment_id}`,
         value: (
           <>
-            {`${counted(one.sent, units)} to ${one.environment_name}, none a test now. `}
+            {`${counted(one.sent, units)} to ${one.environment_name}, ${one.archived > 0 ? `${formatCount(one.archived)} archived, none a test now` : "none a test now"}. `}
             <InlineLink
-              onClick={() => openIn(reviewPath(one), one.environment_id)}
+              onClick={() =>
+                openIn(
+                  one.archived > 0
+                    ? scenariosPath(one.environment_id)
+                    : reviewPath(one),
+                  one.environment_id,
+                )
+              }
             >
-              See why
+              {one.archived > 0 ? "Open them" : "See why"}
             </InlineLink>
           </>
         ),
@@ -627,7 +651,7 @@ export function useEnvironmentChoice({
       </>
     ),
     notice: covered
-      ? `Every ${units.one} of this topic that went wrong in this window is in “${nameOf(target)}” already, sent from another topic, a report or Observe. It takes none of them twice.${entryOf(shared, target.id)?.covers ? "" : " Choose more days to add others."}`
+      ? `Every ${units.one} of this topic that went wrong in this window is in “${nameOf(target)}” already${elsewhere ? ", sent from another topic, a report or Observe" : ""}. It takes none of them twice.${shelved ? " Archived tests are not run: restore them there to have them back." : ""}${entryOf(shared, target.id)?.covers ? "" : " Choose more days to add others."}`
       : cases.data && !ids.length
         ? none
         : null,

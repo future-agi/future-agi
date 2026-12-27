@@ -1517,6 +1517,42 @@ describe("Build tests", () => {
       expect(panel).toHaveTextContent("Support env · 2 tests, from 3 sessions");
     });
 
+    it("is open again once its tests are archived, and leads to them", async () => {
+      const held_ids = [uuid(1), uuid(2), uuid(3)];
+      h.made = {
+        tests: [{ ...SENT, sent: 3, added: 0, archived: 3, held_ids }],
+      };
+      const panel = await openTests();
+      expect(tile("Build tests")).toHaveAttribute("data-step-done", "false");
+      expect(tile("Build tests")).toHaveTextContent("3 tests archived");
+      expect(choice(panel, "Environment")).toBeChecked();
+      expect(panel).toHaveTextContent(
+        "3 sessions to Support env, 3 archived, none a test now.",
+      );
+      // An environment takes no session twice, one of an archived test neither.
+      expect(panel).toHaveTextContent(
+        "is in “Support env” already. It takes none of them twice. Archived tests are not run: restore them there to have them back.",
+      );
+      expect(
+        within(panel).queryByRole("button", { name: "Add to environment" }),
+      ).toBeNull();
+      click(panel, "Open environment");
+      expect(where()).toBe(
+        "/dashboard/simulate/environments/env-1?tab=scenarios",
+      );
+    });
+
+    it("says how many of its tests are archived beside those that run", async () => {
+      const held_ids = [uuid(1), uuid(2), uuid(3)];
+      h.made = {
+        tests: [{ ...SENT, sent: 3, added: 2, archived: 1, held_ids }],
+      };
+      const panel = await openTests();
+      expect(tile("Build tests")).toHaveAttribute("data-step-done", "true");
+      expect(panel).toHaveTextContent("Support env · 2 tests · 1 archived");
+      expect(panel).not.toHaveTextContent("from 3 sessions");
+    });
+
     it("says that a fix is made by hand for an agent an Epoch can't change", async () => {
       const words = "an Epoch can't change it, so a fix is made by hand";
       const first = mount({}, "/topic?action=simulate");
@@ -1556,6 +1592,18 @@ describe("Build tests", () => {
         expect(panel).toHaveTextContent("1 more of 45 that went wrong");
         // Who sent them is not known: another topic, a report or Observe.
         expect(panel).toHaveTextContent("2 sessions, not sent from here");
+        click(panel, "Add to environment");
+        expect(routerState().ids).toEqual([uuid(3)]);
+      });
+
+      it("names those archived there apart, and never offers them", async () => {
+        const [some] = others(uuid(1));
+        h.made = { shared: [{ ...some, archived_ids: [uuid(2)] }] };
+        const panel = await openTests();
+        expect(panel).toHaveTextContent("1 session, not sent from here");
+        expect(panel).toHaveTextContent(
+          "Archived there1 session, not sent from here",
+        );
         click(panel, "Add to environment");
         expect(routerState().ids).toEqual([uuid(3)]);
       });

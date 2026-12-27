@@ -317,7 +317,12 @@ describe("Build tests, as an environment", () => {
     const all = wrong.slice(1);
     expect(
       nextTests(wrong, { held_ids: all.slice(2), left_ids: all.slice(0, 2) }),
-    ).toEqual({ ids: [uuid(0), uuid(1)], sent: 60, there: 0, again: true });
+    ).toMatchObject({
+      ids: [uuid(0), uuid(1)],
+      sent: 60,
+      there: 0,
+      again: true,
+    });
     expect(nextTests(wrong, { held_ids: all, left_ids: [] }).ids).toEqual([]);
 
     // None that is there through another topic: it takes no session twice.
@@ -326,14 +331,23 @@ describe("Build tests, as an environment", () => {
         all,
         { held_ids: [uuid(0)], left_ids: [uuid(1), uuid(2)] },
         {
-          session_ids: all.slice(2, 59).map((id) => id.toUpperCase()),
+          session_ids: all.slice(2, 49).map((id) => id.toUpperCase()),
+          // Nor one whose test was archived there.
+          archived_ids: all.slice(49, 59).map((id) => id.toUpperCase()),
         },
       ),
-    ).toEqual({ ids: [uuid(59)], sent: 2, there: 57, again: false });
+    ).toEqual({
+      ids: [uuid(59)],
+      sent: 2,
+      there: 47,
+      archived: 10,
+      again: false,
+    });
     expect(nextTests(all, null, { session_ids: all })).toEqual({
       ids: [],
       sent: 0,
       there: 60,
+      archived: 0,
       again: false,
     });
     expect(simulateTip({ one: "run", many: "runs" })).toBe(
@@ -437,6 +451,17 @@ describe("the Build tests tile", () => {
     expect(testsState({ tests: tests({ added: 1 }), situation }).text).toBe(
       "Environment",
     );
+  });
+
+  it("counts no test that was archived, and says how many were", () => {
+    const situation = { kind: "ready" };
+    expect(
+      testsState({ tests: tests({ added: 0, archived: 50 }), situation }),
+    ).toEqual({ done: false, text: "50 tests archived" });
+    expect(testsState({ tests: tests({ added: 30, archived: 20 }) })).toEqual({
+      done: true,
+      text: "Environment · 20 tests archived",
+    });
   });
 
   it("counts tests that were made of its sessions elsewhere, and says so", () => {

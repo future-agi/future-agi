@@ -6,10 +6,13 @@ this app's own environment fixtures."""
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from model_hub.models.ai_model import AIModel
 from simulate.models import (
@@ -18,6 +21,7 @@ from simulate.models import (
     EvidenceImport,
     EvidenceImportCase,
     HarnessSuiteMember,
+    HostedHarnessScenario,
 )
 from simulate.selectors.error_feed_evidence import imported_observe_sources
 from simulate.serializers.evidence_import import EvidenceImportCreateSerializer
@@ -49,6 +53,7 @@ from tracer.models.topics import (
 from tracer.services.topics import loop, simulations
 
 Status = EvidenceImportCase.Status
+ARCHIVED_AT = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -99,6 +104,14 @@ def _sent(environment, project, topic, statuses, *, sources=None, repeats=()):
         for n, status in enumerate(statuses)
     )
     return made
+
+
+def _archive(environment, *keys, at=ARCHIVED_AT):
+    """The scenarios archived as Simulate does it: the suite holds them on."""
+    changed = HostedHarnessScenario.no_workspace_objects.filter(
+        job=environment, scenario_key__in=keys
+    ).update(archived_at=at)
+    assert changed == len(keys)
 
 
 def _unsaved(monkeypatch, made, position):
@@ -300,6 +313,81 @@ class TestTopicTests:
 
         [found] = loop.loop_of(project, refunds.id)["tests"]
         assert (found["sent"], found["added"]) == (2, 0)
+
+    def test_an_archived_test_is_none_until_it_is_restored(self, environment, project):
+        """The suite holds it on, but no run takes it, wherever it was sent from."""
+        refunds, billing = _topic(project), _topic(project, "Billing")
+        made = _sent(environment, project, refunds, [Status.ADDED] * 2)
+        made.cases.filter(position=1).update(scenario_key=KEYS[1])
+        for source_id in made.cases.values_list("source_id", flat=True):
+            _sorted_into(billing, source_id)
+        shelved = made.cases.get(position=0).source_id
+        kept = made.cases.get(position=1).source_id
+
+        def read():
+            [own] = loop.loop_of(project, refunds.id)["tests"]
+            [there] = loop.loop_of(project, billing.id)["shared"]
+            return (
+                (own["added"], own["archived"], len(own["held_ids"]), own["left_ids"]),
+                (there["tests"], there["session_ids"], there["archived_ids"]),
+            )
+
+        both = sorted([shelved, kept])
+        assert read() == ((2, 0, 2, []), (2, both, []))
+
+        _archive(environment, KEYS[0])
+        assert read() == ((1, 1, 2, []), (1, [kept], [shelved]))
+        _archive(environment, KEYS[1])
+        assert read() == ((0, 2, 2, []), (0, [], both))
+        [there] = loop.loop_of(project, billing.id)["shared"]
+        assert there["covers"] is False
+
+        _archive(environment, *KEYS, at=None)
+        assert read() == ((2, 0, 2, []), (2, both, []))
+
+    def test_the_session_of_an_archived_test_is_taken_no_second_time(
+        self, environment, project, user
+    ):
+        """So the step does not offer it: restoring the test is how it comes
+        back."""
+        refunds = _topic(project)
+        made = _sent(environment, project, refunds, [Status.ADDED])
+        original = made.cases.get()
+        _archive(environment, KEYS[0])
+
+        again, _ = create_evidence_import(
+            environment=environment,
+            project=project,
+            source_kind=EvidenceImport.SourceKind.SESSION,
+            source_ids=[original.source_id],
+            user=user,
+            evidence={},
+            selection={loop.TOPIC_KEY: loop.topic_reference(refunds)},
+        )
+
+        repeated = again.cases.get()
+        assert (repeated.status, repeated.duplicate_of_id) == (
+            Status.DUPLICATE,
+            original.id,
+        )
+        [found] = loop.loop_of(project, refunds.id)["tests"]
+        assert (found["sent"], found["added"], found["archived"]) == (1, 0, 1)
+        assert found["left_ids"] == []
+
+    def test_archived_tests_cost_no_read_for_each_session(self, environment, project):
+        refunds, billing = _topic(project), _topic(project, "Billing")
+
+        def reads(sessions):
+            made = _sent(environment, project, refunds, [Status.ADDED] * sessions)
+            for source_id in made.cases.values_list("source_id", flat=True):
+                _sorted_into(billing, source_id)
+            with CaptureQueriesContext(connection) as asked:
+                loop.topic_tests(project, [str(refunds.id)])
+                loop.topic_shared(project, [str(billing.id)], [])
+            return len(asked)
+
+        _archive(environment, KEYS[0])
+        assert reads(1) == reads(12)
 
     def test_a_draft_of_an_environment_that_changed_waits_for_no_review(
         self, environment, project

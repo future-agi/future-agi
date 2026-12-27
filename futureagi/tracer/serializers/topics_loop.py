@@ -96,6 +96,8 @@ class TopicLoopTestsSerializer(serializers.Serializer):
     to_review = serializers.IntegerField()
     to_save = serializers.IntegerField()
     added = serializers.IntegerField()
+    # Tests archived there since: no run takes them, until they are restored.
+    archived = serializers.IntegerField()
     # The sessions sent that are in one of these, and those left out.
     held_ids = serializers.ListField(child=serializers.CharField())
     left_ids = serializers.ListField(child=serializers.CharField())
@@ -110,6 +112,8 @@ class TopicLoopSharedSerializer(serializers.Serializer):
     # The topic's sessions that went wrong and are there through another topic
     # or a pick in Observe, and how many of them are tests rather than drafts.
     session_ids = serializers.ListField(child=serializers.CharField())
+    # More such sessions, whose test was archived there.
+    archived_ids = serializers.ListField(child=serializers.CharField())
     tests = serializers.IntegerField()
     # Whether those tests stand for the topic's own: as many as its step sends
     # at once, or half of all its sessions that went wrong.

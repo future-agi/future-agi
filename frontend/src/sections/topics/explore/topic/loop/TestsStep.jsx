@@ -48,10 +48,10 @@ function firstChoice({
   runnerReady,
 }) {
   if (asked) return asked;
-  const { inside, to_review, to_save, waiting } = testTotals(tests);
+  const { inside, archived, to_review, to_save, waiting } = testTotals(tests);
   if (to_review + to_save + waiting > 0) return CHOICES.environment;
   if (dataset) return CHOICES.dataset;
-  if (inside > 0) return CHOICES.environment;
+  if (inside + archived > 0) return CHOICES.environment;
   if (!runnerReady) return CHOICES.dataset;
   if (sharedMost(shared).sessions > 0) return CHOICES.environment;
   const list = environments ?? [];
@@ -76,6 +76,7 @@ function environmentNote({ tests, shared }, state) {
     waiting,
     to_review: review,
     to_save: unsaved,
+    archived,
   } = testTotals(tests);
   if (added > 0)
     return {
@@ -86,6 +87,7 @@ function environmentNote({ tests, shared }, state) {
   if (unsaved > 0) return { state: `${formatCount(unsaved)} to save` };
   if (drafting > 0) return { state: "Being drafted" };
   if (waiting > 0) return { state: "Not drafted yet" };
+  if (archived > 0) return { state: `${formatCount(archived)} archived` };
   const { sessions } = sharedMost(shared);
   if (sessions > 0) return { state: `${formatCount(sessions)} there already` };
   return { state: SITUATION_NOTES[state.situation?.kind] ?? "Uses credits" };
@@ -131,7 +133,8 @@ function TestsDrawer({
     // As many more as an environment has, to find those it has not.
     beyond:
       Math.max(0, ...tests.map((one) => one.sent)) +
-      sharedMost(shared).sessions,
+      sharedMost(shared).sessions +
+      sharedMost(shared).archived,
     enabled: true,
   });
   const common = {
