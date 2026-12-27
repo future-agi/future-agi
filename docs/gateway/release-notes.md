@@ -3645,8 +3645,8 @@ Proof: `TestDeepSeekGetsTheReasoningOfEveryTurn`,
 
 - A `/v1/responses` request with `background: true` to Groq is answered at once with the
   completed response, because Groq has no work in the background.
-  `X-AgentCC-Background-Fallback: synchronous` says so, on a stream too.
-  `GET /v1/responses/{id}` finds it completed, and it is charged once.
+  `X-AgentCC-Background-Fallback: synchronous` says so, on a stream too. `GET
+/v1/responses/{id}` finds it completed, and it is charged once.
 - The same header is there when another provider answers a background request at once and
   says nothing of `background`.
 - OpenRouter answers 400 `background_not_supported`, as before. Failover skips it for a
