@@ -6,9 +6,11 @@ import pickle
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from uuid import uuid4
+from types import SimpleNamespace
+from uuid import UUID, uuid4
 
 import pytest
+from django_redis.serializers.pickle import PickleSerializer
 
 from tfc.utils.redis_serializer import SignedSafeCacheSerializer
 
@@ -78,3 +80,94 @@ class TestSignedSafeCacheSerializer:
             '"SERIALIZER": "tfc.utils.redis_serializer.SignedSafeCacheSerializer"'
             in content
         )
+
+
+@pytest.mark.unit
+class TestSessionEntriesDuringARollingUpdate:
+    """Old pods run beside new ones and read the same cached sessions.
+
+    v1.67.0 and older use django-redis' default ``PickleSerializer``: plain
+    ``pickle.loads()`` on every value.
+    """
+
+    @staticmethod
+    def _session() -> dict:
+        # The cached user is a Django object, so the entry is never pure JSON.
+        return {"token": "encrypted-token", "user": SimpleNamespace(pk=uuid4())}
+
+    def test_session_entry_carries_the_prefix_and_roundtrips(self):
+        ser = SignedSafeCacheSerializer({})
+        session = self._session()
+
+        raw = ser.dumps(session)
+
+        assert raw.startswith(b"N.v2:hmac:")
+        assert ser.loads(raw) == session
+
+    def test_unsigned_reader_sees_a_session_as_a_cache_miss(self):
+        raw = SignedSafeCacheSerializer({}).dumps(self._session())
+
+        assert pickle.loads(raw) is None
+        assert PickleSerializer({}).loads(raw) is None
+
+    def test_session_entry_without_the_prefix_is_still_read(self):
+        # Written by a v1.68.0 pod.
+        ser = SignedSafeCacheSerializer({})
+        session = self._session()
+
+        raw = ser.dumps(session).removeprefix(b"N.")
+
+        assert raw.startswith(b"v2:hmac:")
+        assert ser.loads(raw) == session
+
+    def test_changed_signature_behind_the_prefix_is_refused(self):
+        ser = SignedSafeCacheSerializer({})
+        executed: list[str] = []
+
+        class _Exploit:
+            def __reduce__(self):
+                return (executed.append, ("pwned",))
+
+        forged = b"N.v2:hmac:" + (b"0" * 64) + b":" + pickle.dumps(_Exploit())
+        raw = ser.dumps(self._session())
+        changed = raw[:-1] + bytes([raw[-1] ^ 1])
+
+        assert ser.loads(forged) is None
+        assert ser.loads(changed) is None
+        assert executed == []
+
+    def test_unsigned_value_behind_the_prefix_is_refused(self):
+        ser = SignedSafeCacheSerializer({})
+        executed: list[str] = []
+
+        class _Exploit:
+            def __reduce__(self):
+                return (executed.append, ("pwned",))
+
+        assert ser.loads(b"N." + pickle.dumps(_Exploit())) is None
+        assert ser.loads(b"N.N." + pickle.dumps(_Exploit())) is None
+        assert ser.loads(b"N.") is None
+        assert executed == []
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            None,
+            True,
+            "text",
+            {"k": [1, 2.5, None]},
+            {"token": "mcp-token", "client_id": "c"},
+            {"token": "t", "user": "plain text"},
+            {"user": UUID(int=1)},
+            {"token": "t", "at": datetime(2026, 12, 26, tzinfo=UTC)},
+            [{"token": "t", "user": UUID(int=1)}],
+            (1, 2),
+        ],
+    )
+    def test_every_other_value_has_no_prefix(self, value):
+        ser = SignedSafeCacheSerializer({})
+
+        raw = ser.dumps(value)
+
+        assert raw.startswith((b"v2:json:", b"v2:hmac:"))
+        assert ser.loads(raw) == value
