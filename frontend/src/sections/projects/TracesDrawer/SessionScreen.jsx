@@ -1089,6 +1089,11 @@ const SessionScreen = React.forwardRef(function SessionScreen(
           traceId={trace.traceId}
           open={trace.open}
           takesFocus
+          focusBack={() =>
+            root.current?.querySelector(
+              `[data-trace-id="${trace.traceId}"] .open1`,
+            ) ?? root.current
+          }
           onClose={closeTrace}
           projectId={projectId || traceDetail?.trace?.project || undefined}
           hasPrev={false}

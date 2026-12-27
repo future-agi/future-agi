@@ -618,8 +618,10 @@ const TraceDetailDrawerV2 = ({
   // traces turns it on, so it can refresh that list after a delete.
   allowDelete = false,
   // Opened over a screen that had the focus: the drawer takes it, and closing
-  // gives it back to what it was opened from (SideDrawer).
+  // gives it back to what it was opened from (SideDrawer), or where that is
+  // gone to what `focusBack` answers.
   takesFocus = false,
+  focusBack,
 }) => {
   // The panel, once it is there: it comes a moment after the drawer.
   const [panel, setPanel] = useState(null);
@@ -1406,6 +1408,7 @@ const TraceDetailDrawerV2 = ({
         size="lg"
         open={open}
         onClose={onClose}
+        focusBack={focusBack}
         variant="persistent"
         PaperProps={{
           ...(takesFocus && {
@@ -2422,6 +2425,7 @@ const TraceDetailDrawerV2 = ({
 TraceDetailDrawerV2.propTypes = {
   allowDelete: PropTypes.bool,
   takesFocus: PropTypes.bool,
+  focusBack: PropTypes.func,
   traceId: PropTypes.string,
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
