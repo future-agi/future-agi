@@ -1,0 +1,194 @@
+import React from "react";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const http = vi.hoisted(() => ({ get: vi.fn() }));
+const gate = vi.hoisted(() => ({ asked: vi.fn(), answer: null }));
+vi.mock("src/utils/axios", () => ({ default: http }));
+vi.mock("src/api/contracts/api-surface", () => ({
+  apiPath: (template) => template,
+}));
+vi.mock("src/sections/topics/explore/observe/useTopicsReadable", () => ({
+  useTopicsReadable: (projectId, { enabled }) => {
+    gate.asked(projectId, enabled);
+    return enabled ? gate.answer : { readable: false, asking: false };
+  },
+}));
+
+import { tracesQuery } from "src/sections/topics/explore/api/topicSessionsApi";
+import { found, refund } from "../reading/__tests__/conversations";
+import useSessionReading from "../useSessionReading";
+
+const ID = refund().unit_id;
+const OPEN = { readable: true, asking: false, unit: "sessions" };
+const answers = (data) =>
+  http.get.mockResolvedValue({ data: { result: data } });
+
+let client;
+const wrapper = ({ children }) => (
+  <QueryClientProvider client={client}>{children}</QueryClientProvider>
+);
+const mount = (props) =>
+  renderHook((now) => useSessionReading({ projectId: "p1", id: ID, ...now }), {
+    wrapper,
+    initialProps: props,
+  });
+const row = (extra = {}) => ({
+  unit_id: ID,
+  outcome: "unresolved",
+  chips: [],
+  diagnosis: found(),
+  ...extra,
+});
+const TOPIC = { id: "t1", name: "Refund status", lens: "short" };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  gate.answer = OPEN;
+  client = new QueryClient();
+  answers(refund());
+});
+
+describe("in Observe", () => {
+  it("asks for nothing before the first words are there, then once", async () => {
+    const hook = mount({ after: false });
+    expect(gate.asked).toHaveBeenLastCalledWith("p1", false);
+    expect(http.get).not.toHaveBeenCalled();
+    expect(hook.result.current).toMatchObject({
+      reading: null,
+      waiting: false,
+    });
+    hook.rerender({ after: true });
+    expect(hook.result.current.waiting).toBe(true);
+    await waitFor(() => expect(hook.result.current.reading).not.toBeNull());
+    expect(hook.result.current.waiting).toBe(false);
+    expect(hook.result.current.reading).toMatchObject({
+      unitId: ID,
+      lens: "want",
+      outcome: "unresolved",
+      topic: { id: "t1" },
+      named: [
+        { turn: 1, traceId: "t-1" },
+        { turn: 2, traceId: "t-2" },
+      ],
+    });
+    expect(http.get).toHaveBeenCalledTimes(1);
+    expect(http.get.mock.calls[0][1].params).toMatchObject({ words: false });
+  });
+
+  it("asks nothing of somebody who switched it off", () => {
+    mount({ after: true, wanted: false, known: row(), topic: TOPIC });
+    expect(gate.asked).toHaveBeenLastCalledWith("p1", false);
+    expect(http.get).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["who may not see Topics", { readable: false, asking: false }],
+    [
+      "of a project read by traces",
+      { readable: true, asking: false, unit: "traces" },
+    ],
+  ])("asks nothing for one %s", (_, answer) => {
+    gate.answer = answer;
+    const hook = mount({ after: true });
+    expect(http.get).not.toHaveBeenCalled();
+    expect(hook.result.current).toMatchObject({
+      reading: null,
+      waiting: false,
+    });
+  });
+
+  it("is waiting while it is not known whether there may be one", () => {
+    gate.answer = { readable: false, asking: true, unit: "sessions" };
+    expect(mount({ after: true }).result.current.waiting).toBe(true);
+  });
+
+  it.each([
+    [402, "the plan has no Topics"],
+    [404, "the session was never read"],
+    [500, "the server failed"],
+  ])("has none, and says nothing, on %s: %s", async (statusCode) => {
+    client = new QueryClient({
+      defaultOptions: { queries: { retryDelay: 0 } },
+    });
+    http.get.mockRejectedValue({ statusCode });
+    const hook = mount({ after: true });
+    await waitFor(() => expect(hook.result.current.waiting).toBe(false));
+    expect(hook.result.current.reading).toBeNull();
+    expect(http.get.mock.calls[0][1]).toMatchObject({
+      upgradeRefusalHandled: true,
+    });
+  });
+
+  it("has none where no model read the session", async () => {
+    answers(refund({ diagnosis: found({ by_model: false }) }));
+    const hook = mount({ after: true });
+    await waitFor(() => expect(hook.result.current.waiting).toBe(false));
+    expect(hook.result.current.reading).toBeNull();
+  });
+});
+
+describe("from a topic", () => {
+  it("has what the topic's row knows at once, and the rest asked for with the words", async () => {
+    let send;
+    http.get.mockReturnValue(
+      new Promise((resolve) => {
+        send = () => resolve({ data: { result: refund() } });
+      }),
+    );
+    const hook = mount({ known: row(), topic: TOPIC });
+    expect(hook.result.current).toMatchObject({
+      waiting: true,
+      reading: { partial: true, named: [], lens: "short", topic: TOPIC },
+    });
+    expect(http.get.mock.calls[0][1].params.lens).toBe("short");
+    await act(async () => send());
+    await waitFor(() =>
+      expect(hook.result.current.reading.partial).toBeUndefined(),
+    );
+    expect(hook.result.current.reading.named).toHaveLength(2);
+  });
+
+  it("asks at once also where its row is not there yet, as from a link", () => {
+    mount({ topic: TOPIC });
+    expect(http.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes no row of another session", () => {
+    gate.answer = { readable: false, asking: false };
+    const hook = mount({ known: row({ unit_id: "other" }), topic: TOPIC });
+    expect(hook.result.current.reading).toBeNull();
+  });
+
+  it("drops the row's words once the session is gone", async () => {
+    http.get.mockRejectedValue({ statusCode: 404 });
+    const hook = mount({ known: row(), topic: TOPIC });
+    expect(hook.result.current.reading).not.toBeNull();
+    await waitFor(() => expect(hook.result.current.reading).toBeNull());
+  });
+
+  it("keeps the row's words where the request failed otherwise", async () => {
+    http.get.mockRejectedValue({ statusCode: 403 });
+    const hook = mount({ known: row(), topic: TOPIC });
+    await waitFor(() => expect(hook.result.current.waiting).toBe(false));
+    expect(hook.result.current.reading).toMatchObject({ partial: true });
+  });
+});
+
+it("knows every trace by its number once somebody asked for them", async () => {
+  const hook = mount({ after: true });
+  await waitFor(() => expect(hook.result.current.reading).not.toBeNull());
+  act(() =>
+    client.setQueryData(
+      tracesQuery("p1", ID).queryKey,
+      ["t-1", "t-2", "t-9"].map((id, k) => ({ turn: k + 1, trace_id: id })),
+    ),
+  );
+  await waitFor(() =>
+    expect(hook.result.current.reading.named.at(-1)).toMatchObject({
+      turn: 3,
+      traceId: "t-9",
+    }),
+  );
+});

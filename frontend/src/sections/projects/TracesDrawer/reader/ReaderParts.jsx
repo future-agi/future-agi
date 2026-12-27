@@ -9,15 +9,11 @@ import PropTypes from "prop-types";
 import { Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import useGoesOn from "src/sections/common/SafeMarkdown/useGoesOn";
-import { ASKED } from "../reading/readerCounts";
-import { useVerdict } from "../reading/verdictContext";
-import { aboutQuote, noOf } from "./conversationModel";
 import { hideUntilFound, useReader } from "./readerContext";
-import { lettered, markClass, stretches } from "./readerMarks";
+import { hitProps, lettered, markClass, stretches } from "./readerMarks";
 import { tidy } from "./readerText";
-import { WHO } from "./words";
 
-// The small parts every piece of the reader is made of.
+// The small parts every piece of the conversation is made of.
 
 /** A bare button: the sheet gives it its look. */
 export const Press = React.forwardRef(function Press(
@@ -37,6 +33,26 @@ export const Press = React.forwardRef(function Press(
 });
 Press.propTypes = { className: PropTypes.string, children: PropTypes.node };
 
+/** A small button with only an icon; its tooltip is its name. */
+export const IconPress = React.forwardRef(function IconPress(
+  { icon, name, tip = name, size = 14, ...props },
+  ref,
+) {
+  return (
+    <Tooltip title={tip} arrow>
+      <Press ref={ref} className="ib" aria-label={name} {...props}>
+        <Iconify icon={icon} width={size} />
+      </Press>
+    </Tooltip>
+  );
+});
+IconPress.propTypes = {
+  icon: PropTypes.string.isRequired,
+  name: PropTypes.string.isRequired,
+  tip: PropTypes.string,
+  size: PropTypes.number,
+};
+
 /** A letter in its square: filled and red only for what broke. */
 export const Square = ({ n, red = false }) => (
   <i className={`sq${red ? " red" : ""}`} aria-hidden="true">
@@ -45,77 +61,26 @@ export const Square = ({ n, red = false }) => (
 );
 Square.propTypes = { n: PropTypes.string, red: PropTypes.bool };
 
-/** The letter of a quote. In the claim it leads to the words (`to="words"`),
- * in the words back to the claim. */
-export function Letter({ v, to, red = v.red }) {
-  const { model, act } = useReader();
-  const verdict = useVerdict();
-  const words = tidy(v.q);
-  const button = (
+/** The letter behind the words of a quote: it leads back to where the letter
+ * is explained. */
+export function Letter({ n, red }) {
+  const { act } = useReader();
+  return (
     <Press
       className="fn"
-      data-v={v.n}
-      data-to={to}
-      aria-label={
-        to === "words"
-          ? `Quote ${v.n}, ${aboutQuote(model, v, verdict)}: ${words}`
-          : `Quote ${v.n}: back to the reading`
-      }
-      onClick={(event) => {
+      data-v={n}
+      data-to="claim"
+      aria-label={`Quote ${n}: back to where it is explained`}
+      onClick={(event) =>
         // Pressed with the mouse it gives the focus back to the words.
-        const mouse = event.detail > 0;
-        if (to === "words") act.toWords(v.n, { mouse });
-        else act.toClaim(v.n, event.currentTarget, { mouse });
-      }}
+        act.toClaim(n, event.currentTarget, { mouse: event.detail > 0 })
+      }
     >
-      <Square n={v.n} red={red} />
+      <Square n={n} red={red} />
     </Press>
   );
-  return to === "words" ? (
-    <Tooltip title={`“${words}”`} arrow>
-      {button}
-    </Tooltip>
-  ) : (
-    button
-  );
 }
-Letter.propTypes = {
-  v: PropTypes.object.isRequired,
-  to: PropTypes.oneOf(["words", "claim"]).isRequired,
-  red: PropTypes.bool,
-};
-
-/** A name or number of the sentence, `words`, as the way to its place in the
- * conversation; hover and focus light both ends, the tooltip says where it
- * is. */
-export function Door({ door, words }) {
-  const { model, act } = useReader();
-  const verdict = useVerdict();
-  const { n, v, id, msg } = door;
-  let where = `Turn ${noOf(model, n ?? msg.x)}`;
-  if (v && v.n !== ASKED) {
-    where = `Quote ${v.n}, ${aboutQuote(model, v, verdict)}`;
-  } else if (msg) where = `${WHO[msg.role]}, turn ${noOf(model, msg.x)}`;
-  return (
-    <Tooltip title={where} arrow describeChild>
-      <Press
-        className="door"
-        data-v={n ? undefined : id}
-        data-to="words"
-        onClick={(event) => {
-          if (n) act.go(n, "reply");
-          else act.toWords(id, { mouse: event.detail > 0 });
-        }}
-      >
-        {words}
-      </Press>
-    </Tooltip>
-  );
-}
-Door.propTypes = {
-  door: PropTypes.object.isRequired,
-  words: PropTypes.string.isRequired,
-};
+Letter.propTypes = { n: PropTypes.string.isRequired, red: PropTypes.bool };
 
 const ARROW = "solar:alt-arrow-right-linear";
 
@@ -147,11 +112,11 @@ Fold.propTypes = {
 /** A turn's number as a way there, with the full stop (`end`) that must not
  * stand alone on the next line. */
 export function ToTurn({ n, at = "reply", end = "" }) {
-  const { model, act } = useReader();
+  const { act } = useReader();
   return (
     <span className="glue">
-      <Press className="ref" onClick={() => act.go(n, at)}>
-        {`turn ${noOf(model, n)}`}
+      <Press className="ref" onClick={() => act.go(n - 1, at)}>
+        {`turn ${n}`}
       </Press>
       {end}
     </span>
@@ -163,17 +128,18 @@ ToTurn.propTypes = {
   end: PropTypes.string,
 };
 
-/** The way to the whole conversation in Observe, where there is one. */
-export function InObserve() {
-  const { act } = useReader();
-  return act.openObserve ? (
-    <Press className="ref" onClick={act.openObserve}>
-      Open in Observe
-    </Press>
-  ) : null;
-}
-
-const GLUED = 24;
+/** What stands between backquotes, set as code. */
+export const Ticks = ({ text }) =>
+  text.split(/`([^`]+)`/).map((part, k) =>
+    k % 2 ? (
+      <code className="tk" key={k}>
+        {part}
+      </code>
+    ) : (
+      part
+    ),
+  );
+Ticks.propTypes = { text: PropTypes.string.isRequired };
 
 // Empty lines are elements of their own, for a message that is cut leaves them
 // out.
@@ -192,6 +158,8 @@ const airy = (words) =>
       )
     : words;
 
+const GLUED = 24;
+
 // One marked stretch, with the letters of the quotes that end there. A
 // letter never stands alone at the start of a line: it stays with the last
 // word of its quote.
@@ -203,7 +171,7 @@ function Marked({ words, mark, last, letters }) {
   const ends = letters ? lettered(last) : [];
   if (!ends.length) return <mark {...props}>{airy(words)}</mark>;
   const shown = ends.map((one) => (
-    <Letter key={one.n} v={one.v} to="claim" red={one.red} />
+    <Letter key={one.n} n={one.n} red={one.red} />
   ));
   const k = words.search(/\S+\s*$/);
   if (k <= 0 || words.length - k > GLUED) {
@@ -231,14 +199,25 @@ Marked.propTypes = {
   letters: PropTypes.bool,
 };
 
-/** Code a user pasted: it does not wrap, for an arrow under a line points at
- * a place in it, and scrolls in itself. */
-function Pasted({ children }) {
+// An arrow under a line points at a place in it.
+const ARROWS = /^.*\n[^\S\n]*[\^~]+[^\S\n]*$/gm;
+/** Whether code may wrap without an arrow in it pointing elsewhere: no line
+ * with one under it is longer than there are letters on a line. */
+export const mayWrap = (code, letters) =>
+  [...code.matchAll(ARROWS)].every(([lines]) => lines.indexOf("\n") <= letters);
+// So many letters of code stand on a line of a user's message, at the least.
+const ON_A_LINE = { wide: 60, narrow: 40 };
+
+/** Code a user pasted. It wraps, but where that would turn an arrow away from
+ * its place it scrolls in itself. */
+function Pasted({ code, children }) {
+  const { wide } = useReader();
   const [ref, look] = useGoesOn();
+  const wraps = mayWrap(code, wide ? ON_A_LINE.wide : ON_A_LINE.narrow);
   return (
     <div
       ref={ref}
-      className="mono"
+      className={`mono${wraps ? " wraps" : ""}`}
       dir="ltr"
       onScroll={look}
       role="group"
@@ -250,67 +229,148 @@ function Pasted({ children }) {
     </div>
   );
 }
-Pasted.propTypes = { children: PropTypes.node };
+Pasted.propTypes = {
+  code: PropTypes.string.isRequired,
+  children: PropTypes.node,
+};
 
+/** Words that are folded away in the page, where the browser's own search
+ * still finds them. */
+function Tucked({ children, onFound }) {
+  const ref = useRef(null);
+  const found = useRef(onFound);
+  found.current = onFound;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    hideUntilFound(el);
+    const show = () => found.current?.();
+    el.addEventListener("beforematch", show);
+    return () => el.removeEventListener("beforematch", show);
+  }, []);
+  // Hidden from the start: what is measured before the effect above runs
+  // would lay out all of these words.
+  return (
+    <span ref={ref} hidden className="tucked">
+      {children}
+    </span>
+  );
+}
+Tucked.propTypes = { children: PropTypes.node, onFound: PropTypes.func };
+
+// The text in pieces, each of one kind: under a mark or not, code or prose, a
+// match, folded away in the middle of a long message.
+function piecesOf(text, { marks, code, hits, cuts }) {
+  const marked = stretches(text, marks);
+  const edges = new Set([0, text.length]);
+  const add = (from, to) => edges.add(from).add(to);
+  marked.forEach((one) => add(one.from, one.to));
+  if (code) add(...code);
+  hits.forEach((one) => add(one.start, Math.min(one.end, text.length)));
+  cuts.forEach((one) => add(one.from, one.to));
+  const sorted = [...edges].sort((p, q) => p - q);
+  return sorted.slice(0, -1).map((from, k) => {
+    const to = sorted[k + 1];
+    const over = marked.find((one) => one.from <= from && one.to >= to);
+    return {
+      words: text.slice(from, to),
+      mark: over?.mark ?? null,
+      last: over && over.to === to ? over.last : [],
+      mono: Boolean(code) && from >= code[0] && to <= code[1],
+      hit: hits.find((one) => one.start <= from && one.end >= to) ?? null,
+      cut: cuts.findIndex((one) => one.from <= from && one.to >= to),
+    };
+  });
+}
+
+// Neighbours for which `keyOf` gives the same: `[[key, [piece]]]`.
+function runsOf(pieces, keyOf) {
+  const runs = [];
+  pieces.forEach((piece) => {
+    const key = keyOf(piece);
+    if (runs.length && runs.at(-1)[0] === key) runs.at(-1)[1].push(piece);
+    else runs.push([key, [piece]]);
+  });
+  return runs;
+}
+
+const NONE = [];
 /**
- * Text as it was typed, with the quotes in it marked. `marks` as `marksOf`
- * gives them; `letters={false}` leaves the letters out. `code` sets the
- * stretch `[from, to]` of it as code.
+ * Text as it was typed, with the quotes in it marked. `marks` as TurnOver
+ * holds them; `letters={false}` leaves their letters out. `code` sets the
+ * stretch `[from, to]` of it as code. `hits` are the matches of a search in
+ * it, `current` the one one is on. `cuts` (`{from, to, label}`) are folded
+ * away behind a button that names them, which `onCut` opens.
  */
-export function MarkedText({ text, marks, letters = true, code = null }) {
-  const { model } = useReader();
-  const pieces = useMemo(() => {
-    const found = stretches(text, marks);
-    const cuts = new Set([0, text.length, ...(code ?? [])]);
-    found.forEach((one) => cuts.add(one.from).add(one.to));
-    const sorted = [...cuts].sort((p, q) => p - q);
-    return sorted.slice(0, -1).map((from, k) => {
-      const to = sorted[k + 1];
-      const over = found.find((one) => one.from <= from && one.to >= to);
-      return {
-        words: text.slice(from, to),
-        mark: over?.mark ?? null,
-        last: over && over.to === to ? over.last : [],
-        mono: Boolean(code) && from >= code[0] && to <= code[1],
-      };
-    });
-  }, [text, marks, code]);
-  const drawn = (list) =>
-    list.map((piece, k) =>
-      piece.mark ? (
-        <Marked
-          key={k}
-          words={piece.words}
-          mark={piece.mark}
-          last={piece.last.map((one) => ({
-            ...one,
-            v: model.ev.find((v) => v.n === one.n),
-          }))}
-          letters={letters}
-        />
+export function MarkedText({
+  text,
+  marks = NONE,
+  letters = true,
+  code = null,
+  hits = NONE,
+  current = null,
+  cuts = NONE,
+  onCut,
+}) {
+  const pieces = useMemo(
+    () => piecesOf(text, { marks, code, hits, cuts }),
+    [text, marks, code, hits, cuts],
+  );
+  const draw = (piece, k) => {
+    const { words, mark, last, hit, mono } = piece;
+    let drawn = mono ? words : airy(words);
+    if (mark) {
+      drawn = (
+        <Marked words={words} mark={mark} last={last} letters={letters} />
+      );
+    }
+    if (hit) {
+      drawn = (
+        <mark className="hit" {...hitProps(hit.index, current)}>
+          {drawn}
+        </mark>
+      );
+    }
+    return <React.Fragment key={k}>{drawn}</React.Fragment>;
+  };
+  const inCode = (list) =>
+    runsOf(list, (piece) => piece.mono).map(([mono, run], k) => {
+      const drawn = run.map(draw);
+      return mono ? (
+        <Pasted key={k} code={text.slice(...code)}>
+          {drawn}
+        </Pasted>
       ) : (
-        <React.Fragment key={k}>
-          {piece.mono ? piece.words : airy(piece.words)}
-        </React.Fragment>
-      ),
-    );
-  if (!code) return <>{drawn(pieces)}</>;
-  const mono = pieces.map((piece) => piece.mono);
-  const first = mono.indexOf(true);
-  const after = mono.lastIndexOf(true) + 1;
+        <React.Fragment key={k}>{drawn}</React.Fragment>
+      );
+    });
   return (
     <>
-      {drawn(pieces.slice(0, first))}
-      <Pasted>{drawn(pieces.slice(first, after))}</Pasted>
-      {drawn(pieces.slice(after))}
+      {runsOf(pieces, (piece) => piece.cut).map(([cut, run], k) =>
+        cut < 0 ? (
+          <React.Fragment key={`words-${String(k)}`}>
+            {inCode(run)}
+          </React.Fragment>
+        ) : (
+          <React.Fragment key={`cut-${String(k)}`}>
+            <Fold className="more mid" onClick={() => onCut?.()}>
+              {cuts[cut].label}
+            </Fold>
+            <Tucked onFound={onCut}>{inCode(run)}</Tucked>
+          </React.Fragment>
+        ),
+      )}
     </>
   );
 }
 MarkedText.propTypes = {
   text: PropTypes.string.isRequired,
-  marks: PropTypes.array.isRequired,
+  marks: PropTypes.array,
   letters: PropTypes.bool,
   code: PropTypes.array,
+  hits: PropTypes.array,
+  current: PropTypes.number,
+  cuts: PropTypes.array,
+  onCut: PropTypes.func,
 };
 
 /** Plain text that is folded away but that the browser's search finds. */
@@ -325,8 +385,6 @@ export function Findable({ text, onFound }) {
     el.addEventListener("beforematch", show);
     return () => el.removeEventListener("beforematch", show);
   }, []);
-  // Hidden from the start: what is measured before the effect above runs
-  // would lay out all of these words.
   return (
     <div ref={ref} hidden>
       {text}
@@ -373,3 +431,6 @@ export function CutTip({ children, ...props }) {
   );
 }
 CutTip.propTypes = { children: PropTypes.element.isRequired };
+
+/** The words of a quote on one line, for its tooltip or its name. */
+export const inShort = (text) => `“${tidy(text)}”`;

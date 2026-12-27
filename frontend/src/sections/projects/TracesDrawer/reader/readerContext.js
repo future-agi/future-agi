@@ -1,8 +1,18 @@
 import { createContext, useContext } from "react";
 
-/** What the parts of one open conversation share: its model, whether there
- * are two columns, and what can be done (`act`, the same object for as long
- * as the conversation is open). */
+/**
+ * What the turns and the list of one open conversation share:
+ * - `model`: readConversation's answer, for what a turn needs of the others;
+ * - `wide`: two columns or one; `lang`: the conversation's language, if known;
+ * - `rows`: how many lines a long message of the user keeps, by the turn's
+ *   place, where the room above the reply decides that (useReaderPlace);
+ * - `kept`: a Map in which a turn keeps what was unfolded in it, for as long
+ *   as the conversation can be come back to;
+ * - `act`: `go(index, "ask" | "reply")` goes to a turn, `toWords(id, {mouse})`
+ *   to the words that carry this letter, `toClaim(id, element, {mouse})` from
+ *   them back to where the letter is explained. The same object for as long
+ *   as the conversation is open.
+ */
 export const ReaderContext = createContext(null);
 export const useReader = () => useContext(ReaderContext);
 

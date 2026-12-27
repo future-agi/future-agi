@@ -22,6 +22,8 @@ export async function fetchVerdicts({ projectId, lens, id }, signal) {
   const response = await axios.get(apiPath("/tracer/topics/verdicts/"), {
     params: { project_id: projectId, unit_id: id, lens },
     signal,
+    // It is read again and again by itself, also in Observe.
+    upgradeRefusalHandled: true,
   });
   return result(response);
 }

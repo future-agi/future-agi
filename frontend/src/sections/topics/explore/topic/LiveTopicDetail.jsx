@@ -1077,7 +1077,9 @@ function ScopedTopic({
     data.metrics?.find((m) => m.id === measure);
   const unit = value?.unit ?? "pct";
   const example = params.get("example");
-  // A link to a conversation can name one of its turns.
+  // A link to a conversation can name one of its turns: by its trace, or by a
+  // number in links that were sent before.
+  const exampleTrace = params.get("trace");
   const exampleTurn = Number(params.get("turn")) || null;
   // `row`: what the card or list it is opened from knows of it. From a list
   // of those that ended badly, Next goes through that list.
@@ -1096,6 +1098,7 @@ function ScopedTopic({
     if (id) next.set("example", id);
     else next.delete("example");
     next.delete("turn");
+    next.delete("trace");
     const adds = Boolean(id) && !example;
     setParams(next, {
       replace: !adds,
@@ -2000,6 +2003,7 @@ function ScopedTopic({
               ))}
               <TopicConversations
                 projectId={projectId}
+                lens={lens}
                 topicId={topicId}
                 range={range}
                 units={units}
@@ -2071,6 +2075,7 @@ function ScopedTopic({
           range={range}
           known={readFrom.row?.unit_id === example ? readFrom.row : null}
           turn={exampleTurn}
+          trace={exampleTrace}
           endedBadlyOnly={readFrom.endedBadly}
           unitOne={data.unit_label?.one || "session"}
           labels={data.outcome_labels}

@@ -9,557 +9,404 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
+import { enqueueSnackbar } from "notistack";
 import { Tooltip } from "@mui/material";
-import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { MarkdownBody } from "src/sections/common/SafeMarkdown/SafeMarkdown";
-import { FOLD, LETTER, lineOf, passages, rehypeReader } from "./readerMarks";
+import { copyToClipboard } from "src/utils/utils";
 import {
-  brokeNotes,
-  checkedWords,
+  drawnOf,
+  failuresOf,
   isBrief,
+  isQuoted,
+  lettersOf,
   MANY,
-  marksOf,
   namedLines,
   pastedCode,
-  quoted,
-  reasonOf,
+  quotesIn,
   repeatOf,
+  repeatWords,
+  replyOf,
   turnName,
+  withQuotes,
 } from "./conversationModel";
+import useMiddleCut, { USUAL } from "./readerCut";
 import { hideFolded, useReader } from "./readerContext";
+import { FOLD, LETTER, lineOf, passages, rehypeReader } from "./readerMarks";
 import {
   Findable,
   Fold,
-  InObserve,
+  IconPress,
   Letter,
   MarkedText,
   Press,
   ToTurn,
 } from "./ReaderParts";
+import { asJson, count, grouped, lengthOf, plain, shapeOf } from "./readerText";
+import { CallsLine, OwnStep, ToolList } from "./ToolCalls";
 import {
-  asJson,
-  count,
-  grouped,
-  lengthOf,
-  plain,
-  shapeOf,
-  tidy,
-} from "./readerText";
-import {
-  clock,
   dayOf,
-  dot,
-  inWords,
+  exactMoney,
+  lasted,
   later,
   moment,
+  money,
   sameDay,
+  time,
   WHO,
 } from "./words";
-import {
-  BrokeBy,
-  BrokeWords,
-  ItBrokeHere,
-  NothingBroke,
-} from "../reading/ReadingVerdict";
-import { useVerdict } from "../reading/verdictContext";
 
-// One turn of the conversation: what the user said in a bubble at the right,
-// the agent's tool calls as one joined list, its reply as plain text at the
-// left, and "Broke here" above the reply that broke.
+// One turn of the conversation: a quiet line with its number, when it was, how
+// long it took and what it cost, and the way into its trace; what the user
+// said in a bubble at the right; the tool calls; the reply as plain text at
+// the left. What somebody says of a turn (`over`) is laid over that: marked
+// words with their letters, and a line above the reply it is about.
 
-const PAUSE = 5 * 60000;
 const GAP = 30 * 60000;
 const LONG = 1500;
-const NONE = new Set();
+const NONE = [];
+const EMPTY = new Set();
 
-// ---- What the user said ----
+const copy = (text, said) => {
+  copyToClipboard(text);
+  enqueueSnackbar(said, { variant: "success" });
+};
 
-// The number of a turn stands beside what the user said, so the eye does not
-// cross the column for it. Its time shows only after a pause of five minutes
-// or on another day; else on hover and focus, without taking room. One column
-// has no room for it beside the number: there the number's tooltip has it.
-function Numbered({ x }) {
-  const { model, wide } = useReader();
-  const before = model.turns[x.n - 2]?.at;
-  const other = x.at && before && !sameDay(before, x.at);
-  const stands = other || (x.at && before && x.at - before >= PAUSE);
-  const full = x.at ? moment(x.at) : "";
+// ---- The line a turn begins with ----
+
+function TurnHead({ turn, foldable, current, now, onFold, link, onOpenTrace }) {
+  const { exchange, at, before, lone, runs, n } = turn;
+  const { traceId, latencyMs, tokens, cost } = exchange;
+  const facts = [
+    at &&
+      `${before && !sameDay(before, at) ? `${dayOf(at)}, ` : ""}${time(at)}`,
+    latencyMs > 0 && lasted(latencyMs),
+    tokens > 0 && count(tokens, "token"),
+    money(cost),
+  ].filter(Boolean);
+  const exact = [at && moment(at), exactMoney(cost), `Trace ${traceId}`];
   return (
-    <p className="no" aria-hidden="true">
-      {x.at && (stands || wide) && (
-        <Tooltip title={full} arrow>
-          <time
-            dateTime={x.at.toISOString()}
-            className={stands ? undefined : "quiet"}
-          >
-            {`${other ? `${dayOf(x.at)}, ` : ""}${clock(x.at)}`}
-          </time>
+    <div className="th" data-now={now ? "" : undefined}>
+      {!lone && <b aria-hidden="true">{n}</b>}
+      {facts.length > 0 && (
+        <Tooltip
+          arrow
+          title={exact.filter(Boolean).map((line) => (
+            <div key={line}>{line}</div>
+          ))}
+        >
+          <span className="facts" dir="ltr">
+            {facts.map((fact, k) => (
+              <React.Fragment key={fact}>
+                {k > 0 && " "}
+                <span>{fact}</span>
+              </React.Fragment>
+            ))}
+          </span>
         </Tooltip>
       )}
-      <Tooltip title={stands || wide ? "" : full} arrow>
-        <b>{x.no}</b>
-      </Tooltip>
-    </p>
+      <span className="acts">
+        <span className="late">
+          {foldable && (
+            <IconPress
+              icon="solar:chevrons-down-up-linear"
+              name={`Fold the reply of turn ${n}`}
+              tip="Fold the reply"
+              onClick={onFold}
+            />
+          )}
+          {!lone && link && (
+            <IconPress
+              icon="solar:link-linear"
+              name={`Copy link to turn ${n}`}
+              tip="Copy link to this turn"
+              onClick={link}
+            />
+          )}
+          {runs && (
+            <IconPress
+              icon="solar:hashtag-linear"
+              name={`Copy the trace ID of turn ${n}`}
+              tip="Copy trace ID"
+              onClick={() => copy(traceId, "Trace ID copied")}
+            />
+          )}
+        </span>
+        {runs && (
+          <Tooltip title={current ? "Open trace (O)" : ""} arrow describeChild>
+            <Press className="text open1" onClick={onOpenTrace}>
+              Open trace
+              <Iconify icon="solar:arrow-right-up-linear" width={12} />
+            </Press>
+          </Tooltip>
+        )}
+      </span>
+    </div>
   );
 }
-Numbered.propTypes = { x: PropTypes.object.isRequired };
+TurnHead.propTypes = {
+  turn: PropTypes.object.isRequired,
+  foldable: PropTypes.bool,
+  // It is the one being read.
+  current: PropTypes.bool,
+  // The match one is on stands in the source of this turn alone.
+  now: PropTypes.bool,
+  onFold: PropTypes.func,
+  link: PropTypes.func,
+  onOpenTrace: PropTypes.func,
+};
 
-// The server sends the beginning of a very long message: what opens it says
-// so, and so does its end.
-const opensAll = (message, all) =>
-  message.cut ? `First ${grouped(message.cut)} characters` : all;
-function CutNote({ message }) {
-  return message.cut ? (
+// ---- What was said ----
+
+// The full words of one side as they were sent, whatever is folded.
+const CopyIt = ({ text, name }) => (
+  <IconPress
+    icon="solar:copy-linear"
+    className="ib cp"
+    name={`Copy the ${name}`}
+    onClick={() =>
+      copy(text, `${name[0].toUpperCase()}${name.slice(1)} copied`)
+    }
+  />
+);
+CopyIt.propTypes = {
+  text: PropTypes.string.isRequired,
+  name: PropTypes.string.isRequired,
+};
+
+// What stands under a message whose words are not all here.
+function Rest({ message, drawn, unavailable, onAll, onOpenTrace }) {
+  const { cut } = message;
+  if (unavailable) {
+    return (
+      <p className="note pv">
+        <Iconify icon="solar:danger-triangle-linear" width={14} />
+        <span>
+          The full message could not be loaded. This is a shortened preview.
+        </span>
+      </p>
+    );
+  }
+  if (drawn.of !== null) {
+    return (
+      <p className="note">
+        {`${drawn.from ? grouped(drawn.text.length) : `The first ${grouped(drawn.text.length)}`} of ${grouped(drawn.of)} characters are shown. `}
+        <Press className="ref" onClick={onAll}>
+          Show all
+        </Press>
+      </p>
+    );
+  }
+  return cut ? (
     <p className="note">
-      {`The first ${grouped(message.cut)} characters are shown. `}
-      <InObserve />
+      {`The first ${grouped(cut)} characters are shown. `}
+      <Press className="ref" onClick={onOpenTrace}>
+        Open trace
+      </Press>
     </p>
   ) : null;
 }
-CutNote.propTypes = { message: PropTypes.object.isRequired };
+Rest.propTypes = {
+  message: PropTypes.object.isRequired,
+  drawn: PropTypes.object.isRequired,
+  unavailable: PropTypes.bool,
+  onAll: PropTypes.func,
+  onOpenTrace: PropTypes.func,
+};
 
-// A long message is cut by the height it is drawn in, not by its letters:
-// another script is wider. How many lines it may have is decided where the
-// room is known (useReaderPlace), which writes `data-cut` on it and shows the
-// part that matters: the words the reading quotes, else its end, where one
-// asks. Its first line then stands above that part.
-function UserWords({ message, x, first, whole }) {
-  const { model, act } = useReader();
+const label = (role) => (
+  <span className="sr" data-testid="session-turn-label">
+    {WHO[role]}
+  </span>
+);
+const hookOf = (turn, role) => ({
+  "data-testid": "session-turn",
+  "data-turn-key": `${turn.exchange.traceId}:${role}`,
+  "data-role": role,
+});
+
+// The user's words are shown as they were typed, never read as Markdown. Code
+// they pasted is set as code; a long message is cut in its middle.
+function UserWords({ turn, k, marks, soft, find, raw, view, onOpenTrace }) {
+  const { model, lang, rows } = useReader();
+  const ref = useRef(null);
+  const message = turn.exchange.messages[k];
   const text = message.text.trim();
-  const marks = useMemo(() => marksOf(model, message), [model, message]);
-  const code = useMemo(() => pastedCode(model, text), [model, text]);
-  const rows = text.split("\n").length;
+  const shift = message.text.indexOf(text);
+  const hits = useMemo(
+    () =>
+      (find?.ranges.get(k) ?? NONE).map((one) => ({
+        ...one,
+        start: one.start - shift,
+        end: one.end - shift,
+      })),
+    [find, k, shift],
+  );
+  const whole = view.whole.has(k);
+  // Which part of a long message is shown goes by the quotes in it, but not
+  // by those that came while it was in sight.
+  const eyes = soft ? NONE : marks;
+  const drawn = useMemo(
+    () =>
+      whole || hits.length || raw
+        ? { text, from: 0, of: null }
+        : drawnOf(text, eyes),
+    [text, eyes, whole, hits, raw],
+  );
+  const code = useMemo(
+    () => (raw ? null : pastedCode(model.codes(), drawn.text)),
+    [model, raw, drawn],
+  );
+  const cuts = useMiddleCut(ref, {
+    whole: whole || hits.length > 0,
+    stamp: `${drawn.text.length}-${quotesIn(eyes).length}-${raw}`,
+    ...(rows?.get(turn.index) ?? USUAL),
+  });
+  const open = () => view.toggle("whole", k);
   return (
-    <div className="ask" data-m={message.index} data-whole={whole ? "" : null}>
-      <span className="sr">User: </span>
+    <div className="ask" data-m={k} {...hookOf(turn, "user")}>
+      {label("user")}
       <div className="say">
-        {first && <Numbered x={x} />}
+        {text && <CopyIt text={message.text} name="message" />}
         {text ? (
           <div
-            className="bub"
+            className={`bub${raw ? " typed" : ""}`}
             dir="auto"
-            lang={model.lang || undefined}
-            // Drawn by the sheet, so the words stand in the page once.
-            data-first={text.slice(0, 160).split("\n")[0]}
+            lang={lang}
+            ref={ref}
           >
-            <div className="win" dir="auto">
-              <MarkedText text={text} marks={marks} code={code} />
-            </div>
+            <MarkedText
+              text={drawn.text}
+              marks={marks}
+              code={code}
+              hits={hits}
+              current={find?.current ?? null}
+              cuts={cuts}
+              onCut={open}
+            />
           </div>
         ) : (
           <p className="empty">No words in this message</p>
         )}
       </div>
-      {text && (
-        <Fold open={whole} onClick={() => act.toggleWhole(message)}>
-          <span>
-            {whole
-              ? "Fold"
-              : opensAll(
-                  message,
-                  `All ${rows > 10 ? count(rows, "line") : lengthOf(text)}`,
-                )}
-            <span className="hides" />
-          </span>
+      {whole && (
+        <Fold open onClick={open}>
+          Fold
         </Fold>
       )}
-      {whole && <CutNote message={message} />}
+      <Rest
+        message={message}
+        drawn={drawn}
+        unavailable={turn.exchange.unavailable.includes("input")}
+        onAll={open}
+        onOpenTrace={onOpenTrace}
+      />
     </div>
   );
 }
 UserWords.propTypes = {
-  message: PropTypes.object.isRequired,
-  x: PropTypes.object.isRequired,
-  first: PropTypes.bool,
-  whole: PropTypes.bool,
+  turn: PropTypes.object.isRequired,
+  k: PropTypes.number.isRequired,
+  marks: PropTypes.array.isRequired,
+  soft: PropTypes.bool,
+  find: PropTypes.object,
+  raw: PropTypes.bool,
+  view: PropTypes.object.isRequired,
+  onOpenTrace: PropTypes.func,
 };
 
 // A third person on a recorded call is neither of the two: what they said
 // stands between the others under a name of its own.
-function OtherWords({ message }) {
+const OtherWords = ({ text, marks }) => (
+  <p className="own" dir="auto">
+    <MarkedText text={`${WHO.other}: ${text.trim()}`} marks={marks} />
+  </p>
+);
+OtherWords.propTypes = {
+  text: PropTypes.string.isRequired,
+  marks: PropTypes.array.isRequired,
+};
+
+// ---- What stands above a reply ----
+
+// A plain fact the page finds by comparing the words itself.
+function Repeated({ turn, k, closely }) {
   const { model } = useReader();
-  const marks = useMemo(() => marksOf(model, message), [model, message]);
+  const held = repeatOf(model, turn, k, closely);
+  if (!held) return null;
   return (
-    <p className="own" data-m={message.index} dir="auto">
-      <MarkedText text={`${WHO.other}: ${message.text.trim()}`} marks={marks} />
-    </p>
-  );
-}
-OtherWords.propTypes = { message: PropTypes.object.isRequired };
-
-// ---- Tool calls ----
-
-const flat = (value) => {
-  try {
-    const read = JSON.parse(value);
-    if (typeof read !== "object" || !read) return String(read);
-    return Object.entries(read)
-      .map(
-        ([key, one]) =>
-          `${key} ${typeof one === "object" ? JSON.stringify(one) : one}`,
-      )
-      .join(", ");
-  } catch {
-    return value;
-  }
-};
-const pretty = (value) => {
-  try {
-    return JSON.stringify(JSON.parse(value), null, 2);
-  } catch {
-    return value;
-  }
-};
-const failureOf = ({ tool }) =>
-  flat(tool?.error || tool?.result || "")
-    .trim()
-    .split("\n")[0];
-const resultOf = ({ tool }) =>
-  flat(tool?.result || "")
-    .trim()
-    .split("\n")[0] || "Nothing returned";
-
-function ToolRow({ message, proof, open, times = 1 }) {
-  const { model, act } = useReader();
-  const { tool, bad } = message;
-  const marks = useMemo(() => marksOf(model, message), [model, message]);
-  const result = [tool?.error, tool?.result].filter(Boolean).join("\n");
-  let got = resultOf(message);
-  if (bad) {
-    got = message.later
-      ? "Failed, worked later"
-      : `Failed${times > 1 ? ` ${times} times` : ""}: ${failureOf(message) || "no reason given"}`;
-  }
-  const kind = `tool${bad && !message.later ? " bad" : ""}${proof ? " proof" : ""}`;
-  return (
-    <div className={kind} data-m={message.index}>
-      <Press
-        className="head"
-        aria-expanded={open}
-        onClick={() => act.toggleTool(message)}
-      >
-        <Iconify
-          icon="solar:toolbox-linear"
-          width={14}
-          className="iconify kind"
-        />
-        <span className="sr">Tool: </span>
-        <code>{tool?.name || "tool"}</code>
-        <span className="args">{flat(tool?.input || "")}</span>
-        <span className="got">{got}</span>
-        <Iconify
-          icon="solar:alt-arrow-down-linear"
-          width={12}
-          className="iconify chevron"
-        />
-      </Press>
-      {open && (
-        <div className="io">
-          {tool?.input && (
-            <>
-              <p>Input</p>
-              {/* Its own scroll is reached with the keyboard. */}
-              <pre tabIndex={0}>
-                <MarkedText text={pretty(tool.input)} marks={marks} />
-              </pre>
-            </>
-          )}
-          <p>Result</p>
-          <pre tabIndex={0}>
-            <MarkedText text={pretty(result)} marks={marks} />
-          </pre>
-        </div>
-      )}
-    </div>
-  );
-}
-ToolRow.propTypes = {
-  message: PropTypes.object.isRequired,
-  proof: PropTypes.bool,
-  open: PropTypes.bool,
-  // How often this tool failed for this reason, said by one row for all.
-  times: PropTypes.number,
-};
-
-// A step of the agent itself is no tool: what became of it stands under the
-// list, in words.
-const RUN = /^(turn|agent|chain|conversation)$/;
-function OwnStep({ message }) {
-  const { model } = useReader();
-  const marks = useMemo(() => marksOf(model, message), [model, message]);
-  const { tool, own, bad } = message;
-  const who = RUN.test(own)
-    ? "The run itself"
-    : `The step ${tool.name} (${own})`;
-  const got = flat((bad ? tool.error : "") || tool.result || "").trim();
-  const said = dot(got || (bad ? "no reason given" : "nothing"));
-  return (
-    <p className="own" data-m={message.index} dir="auto">
-      <MarkedText
-        text={`${who} ${bad ? "failed" : "returned"}: ${said}`}
-        marks={marks}
-      />
-    </p>
-  );
-}
-OwnStep.propTypes = { message: PropTypes.object.isRequired };
-
-// Where a turn is folded, more than two calls are one line. Where it is open,
-// a long list keeps its last two, in a turn without a break its first three
-// as well, and every one that failed for good or is quoted. In the turn that
-// broke that makes at most so many rows.
-const MOST = { broke: 4, else: 9 };
-const failedForGood = (message) => message.bad && !message.later;
-
-// The same tool that failed again and again for the same reason says so in
-// one row, that of the last time: how often, by message.
-const kindOf = (message) => `${message.tool?.name}\n${failureOf(message)}`;
-function repeatedFailures(tools) {
-  const groups = new Map();
-  tools.filter(failedForGood).forEach((message) => {
-    const key = kindOf(message);
-    groups.set(key, [...(groups.get(key) ?? []), message]);
-  });
-  const times = new Map();
-  groups.forEach((group) => {
-    group.forEach((message) => times.set(message, 0));
-    times.set(group.at(-1), group.length);
-  });
-  return times;
-}
-
-function toolRows(model, tools, { broke, proof, times }) {
-  const N = tools.length;
-  if (N <= (broke ? MOST.broke : MOST.else)) return tools.map((m) => [m]);
-  const must = (k) =>
-    k === N - 1 || tools[k] === proof || quoted(model, tools[k]);
-  const stays = tools.map(
-    (message, k) =>
-      must(k) || k === N - 2 || (!broke && k < 3) || times.get(message) > 0,
-  );
-  const runs = () => {
-    const out = [];
-    for (let a = 0; a < N; a += 1) {
-      let b = a;
-      if (!stays[a]) while (b + 1 < N && !stays[b + 1]) b += 1;
-      out.push(tools.slice(a, b + 1));
-      a = b;
-    }
-    return out;
-  };
-  let out = runs();
-  // Before the break the question stays on the screen: of many failures the
-  // earliest are folded with the others, whose row says how many failed.
-  for (let k = 0; broke && k < N && out.length > MOST.broke; k += 1) {
-    if (stays[k] && !must(k)) {
-      stays[k] = false;
-      out = runs();
-    }
-  }
-  return out;
-}
-
-function ToolCalls({ messages, x, open, all, opened }) {
-  const { model, act } = useReader();
-  const tools = messages.filter((message) => !message.own);
-  const own = messages.filter((message) => message.own);
-  const failed = tools.filter((m) => m.bad && !m.later).length;
-  const name = `${count(tools.length, "tool call")}${failed ? `, ${failed} failed` : ""}`;
-  if (!open && !all && tools.length > 2) {
-    return (
-      <Fold className="folded calls" onClick={() => act.showSteps(x.n)}>
-        <span className="line">
-          {name}
-          {own.some((message) => message.bad) && ", the run failed"}
-        </span>
-      </Fold>
-    );
-  }
-  // The proof: the last call before the broken reply that gave a result, a
-  // failed one only where none did. Reply and result are read as a pair.
-  const before =
-    model.broken && messages.at(-1).index === model.broken.index - 1;
-  const proof = before
-    ? tools.filter((message) => !message.bad).at(-1) || tools.at(-1)
-    : null;
-  const times = repeatedFailures(tools);
-  const rows = all
-    ? tools.map((message) => [message])
-    : toolRows(model, tools, { broke: x.n === model.brokeAt, proof, times });
-  // Only where the others of its kind are folded away.
-  const folds = rows.some((run) => run.length > 1);
-  // The kinds of failure a row of its own counts: a fold leaves them to it.
-  const told = new Set(
-    rows
-      .filter(([message, next]) => !next && times.get(message) > 1)
-      .map(([message]) => kindOf(message)),
-  );
-  const isOpen = (message) =>
-    opened.has(message.index) !== quoted(model, message);
-  return (
-    <>
-      {tools.length > 0 && (
-        <div className="tools" role="group" aria-label={name}>
-          {rows.map((run) => {
-            if (run.length === 1) {
-              const [message] = run;
-              return (
-                <ToolRow
-                  key={message.index}
-                  message={message}
-                  proof={message === proof}
-                  open={isOpen(message)}
-                  times={folds ? times.get(message) : 1}
-                />
-              );
-            }
-            const again = run.filter((message) => message.later).length;
-            const failures = run.filter(failedForGood);
-            const bad = failures.filter((m) => !told.has(kindOf(m))).length;
-            const how = [
-              count(run.length, "more call"),
-              bad && `${bad} failed`,
-              again && `${again} failed and worked later`,
-              !again && !failures.length && "none failed",
-            ].filter(Boolean);
-            return (
-              <Fold key={run[0].index} onClick={() => act.showSteps(x.n)}>
-                {how.join(", ")}
-              </Fold>
-            );
-          })}
-        </div>
-      )}
-      {own.map((message) => (
-        <OwnStep key={message.index} message={message} />
-      ))}
-    </>
-  );
-}
-ToolCalls.propTypes = {
-  messages: PropTypes.array.isRequired,
-  x: PropTypes.object.isRequired,
-  open: PropTypes.bool,
-  all: PropTypes.bool,
-  opened: PropTypes.instanceOf(Set),
-};
-
-// ---- What the agent said ----
-
-// What the page found by comparing the words itself. It is the one thing
-// here somebody checked, and it says so.
-function Checked({ message }) {
-  const { model } = useReader();
-  const found = repeatOf(model, message);
-  if (!found) return null;
-  return (
-    <p className="cmp ok">
-      <Iconify icon="solar:check-linear" width={14} />
+    <p className="cmp">
       <span dir="ltr">
-        {checkedWords(found)}
-        <ToTurn n={found.of} end="." />
+        {repeatWords(held)}
+        <ToTurn n={held.of} end="." />
       </span>
     </p>
   );
 }
-Checked.propTypes = { message: PropTypes.object.isRequired };
+Repeated.propTypes = {
+  turn: PropTypes.object.isRequired,
+  k: PropTypes.number.isRequired,
+  closely: PropTypes.bool,
+};
 
-// What the page counted of the claim: the two numbers, what was asked for in
-// the user's own words, which lead there. Where they speak against the claim
-// that stands with what does not fit.
-function Counted() {
-  const { model, act } = useReader();
-  const { counted } = model;
-  if (!counted?.bears) return null;
-  const { text, rest, q, id } = counted;
-  const go = (event) => act.toWords(id, { mouse: event.detail > 0 });
+// A sentence of what is laid over the words, with its way to a turn or to
+// marked words.
+function NoteLine({ note: { text, to, rest } }) {
+  const { act } = useReader();
   return (
-    <p className="cmp ok">
-      <Iconify icon="solar:check-linear" width={14} />
+    <p className="cmp">
       <span dir="ltr">
-        {`Checked: ${text}`}
-        {rest ? " " : ", the user asked for "}
-        {rest ? (
-          <Press className="ref" data-v={id} onClick={go}>
-            the user asked for
+        {text}
+        {to && (
+          <Press
+            className="ref"
+            data-v={to.v}
+            onClick={(event) =>
+              to.v
+                ? act.toWords(to.v, { mouse: event.detail > 0 })
+                : act.go(to.index, to.at)
+            }
+          >
+            <bdi>{to.text}</bdi>
           </Press>
-        ) : (
-          <span className="glue">
-            <Press className="ref" data-v={id} onClick={go}>
-              <bdi>{`“${tidy(q)}”`}</bdi>
-            </Press>
-            .
-          </span>
         )}
         {rest}
       </span>
     </p>
   );
 }
+NoteLine.propTypes = { note: PropTypes.object.isRequired };
 
-// The reply holds none of the quoted words: the way to those there are comes
-// first, the agent's before the user's.
-function NoneQuoted({ back, first }) {
-  const { model } = useReader();
-  let words = "The reading quotes no words of this reply.";
-  let to = null;
-  if (back) {
-    words = `${words} Marked is what the user repeats in `;
-    to = <ToTurn n={back.x} at="ask" end="." />;
-  } else if (first?.msg.role === "agent") {
-    words = "The agent's words that the reading quotes are in ";
-    to = <ToTurn n={first.msg.x} end="." />;
-  } else if (first?.msg.x === model.brokeAt) {
-    words = "The reading quotes no words of this reply, but of what was asked.";
-  } else if (first) {
-    words = "The reading quotes no words of this reply, but of ";
-    to = <ToTurn n={first.msg.x} at="ask" end="." />;
-  }
+function Here({ here, children }) {
   return (
-    <p className="cmp">
-      {words}
-      {to}
-    </p>
-  );
-}
-NoneQuoted.propTypes = { back: PropTypes.object, first: PropTypes.object };
-
-function BrokeHere({ message = null }) {
-  const { model } = useReader();
-  const notes = brokeNotes(model, message, useVerdict());
-  const { lost, none, back, first, red } = notes;
-  const reason = model.mute ? "the agent did not answer" : reasonOf(model);
-  return (
-    <div className={`here${red ? "" : " off"}`}>
+    <div className={`here${here.red ? "" : " off"}`}>
       <h4 className="what">
         <Iconify icon="solar:danger-circle-linear" width={16} />
         <span dir="ltr">
-          <BrokeWords reason={reason} />
+          <strong>{here.text}</strong>
+          {here.reason && `: ${here.reason}`}
         </span>
       </h4>
-      <NothingBroke />
-      {message && <Checked message={message} />}
-      {message && <Counted />}
-      {lost.length > 0 && (
-        <p className="cmp ok">
-          {`The words the reading quotes of this reply, ${lost.length > 1 ? "quotes" : "quote"} ${inWords(lost)}, are not in it.`}
-        </p>
-      )}
-      {none && <NoneQuoted back={back} first={first} />}
+      {children}
+      {here.notes.map((note) => (
+        <NoteLine key={note.text} note={note} />
+      ))}
     </div>
   );
 }
-BrokeHere.propTypes = { message: PropTypes.object };
+Here.propTypes = {
+  here: PropTypes.object.isRequired,
+  children: PropTypes.node,
+};
+
+// ---- The reply ----
 
 const FoldsContext = createContext(null);
 
 // The two elements marking and folding put into a message.
-function MarkLetter({ "data-v": n, "data-red": red }) {
-  const { model } = useReader();
-  const v = model.ev.find((one) => one.n === n);
-  return v ? <Letter v={v} to="claim" red={red !== undefined} /> : null;
-}
+const MarkLetter = ({ "data-v": n, "data-red": red }) => (
+  <Letter n={n} red={red !== undefined} />
+);
 MarkLetter.propTypes = {
   "data-v": PropTypes.string,
   "data-red": PropTypes.string,
@@ -567,14 +414,15 @@ MarkLetter.propTypes = {
 
 function FoldedBlocks({
   "data-key": key,
-  "data-label": label,
+  "data-label": name,
   "data-in": place,
 }) {
   const openFold = useContext(FoldsContext);
   const kind = { code: "more lines", "": "more tuck" }[place] ?? "more";
   const fold = (
-    <Fold className={kind} onClick={() => openFold(key)}>
-      {label}
+    // Going to words that are folded away presses it (useReaderPlace).
+    <Fold className={kind} data-fold={key} onClick={() => openFold(key)}>
+      {name}
     </Fold>
   );
   if (place === "list") return <li className="gap">{fold}</li>;
@@ -587,57 +435,54 @@ FoldedBlocks.propTypes = {
 };
 const EXTRA = { [LETTER]: MarkLetter, [FOLD]: FoldedBlocks };
 
-function ReplyWords({ message, x, whole, raw, folds, onFolds }) {
-  const { model, act } = useReader();
+function ReplyWords({ turn, k, text, marks, soft, find, view, onDrawn }) {
+  const { model, lang } = useReader();
   const ref = useRef(null);
-  const marks = useMemo(() => marksOf(model, message), [model, message]);
-  const made = useRef(0);
-  const text = message.text.trim();
+  const made = useRef({ folds: 0, hits: 0 });
+  const whole = view.whole.has(k);
+  const folds = view.folds.get(k) ?? EMPTY;
+  const ranges = find?.ranges.get(k);
   // A reply that is one piece of JSON is data, not prose.
   const shown = useMemo(() => {
     const data = asJson(text);
     return data ? `\`\`\`json\n${data}\n\`\`\`` : text;
   }, [text]);
+  const query = ranges?.length ? find.query : null;
+  const current = ranges?.some((one) => one.index === find.current)
+    ? find.current
+    : null;
   const plugins = useMemo(
     () => [
       rehypeReader({
         marks,
         whole,
-        open: folds ?? NONE,
-        named: (lines) => namedLines(model, message, lines),
-        // The last reply of a conversation that was mended after all: its
-        // first part, as much as one glance needs.
-        glance: model.mended && x.n === model.turns.length && !message.broke,
-        onFolds: (n) => {
-          made.current = n;
+        // What was folded stays so when marks come in under the eye.
+        blind: soft,
+        open: folds,
+        named: (lines) => namedLines(model, turn, k, lines),
+        hits: query && {
+          query,
+          indexes: ranges.map((one) => one.index),
+          current,
+        },
+        onDrawn: (drawn) => {
+          made.current = drawn;
         },
       }),
     ],
-    [model, message, marks, whole, folds, x.n],
+    [model, turn, k, marks, soft, whole, folds, query, ranges, current],
   );
   useLayoutEffect(() => {
     hideFolded(ref.current);
-    onFolds(raw ? 0 : made.current);
+    onDrawn(made.current);
   });
-  if (raw) {
-    return (
-      <pre
-        className="raw"
-        dir="auto"
-        lang={model.lang || undefined}
-        aria-label="The reply as written"
-      >
-        <MarkedText text={message.text} marks={marks} />
-      </pre>
-    );
-  }
   return (
-    <FoldsContext.Provider value={(key) => act.openFold(message, key)}>
+    <FoldsContext.Provider value={(key) => view.openFold(k, key)}>
       <div ref={ref}>
         <MarkdownBody
           size="reading"
           text={shown}
-          lang={model.lang || undefined}
+          lang={lang}
           plugins={plugins}
           extra={EXTRA}
         />
@@ -646,36 +491,29 @@ function ReplyWords({ message, x, whole, raw, folds, onFolds }) {
   );
 }
 ReplyWords.propTypes = {
-  message: PropTypes.object.isRequired,
-  x: PropTypes.object.isRequired,
-  whole: PropTypes.bool,
-  raw: PropTypes.bool,
-  folds: PropTypes.instanceOf(Set),
-  onFolds: PropTypes.func.isRequired,
+  turn: PropTypes.object.isRequired,
+  k: PropTypes.number.isRequired,
+  text: PropTypes.string.isRequired,
+  marks: PropTypes.array.isRequired,
+  soft: PropTypes.bool,
+  find: PropTypes.object,
+  view: PropTypes.object.isRequired,
+  onDrawn: PropTypes.func.isRequired,
 };
 
-// A folded reply: the passages the reading quotes, the first lines of the
-// answer to the user's objection, or one line with its first words.
-function FoldedReply({ message, x }) {
-  const { model, act } = useReader();
-  const marks = useMemo(() => marksOf(model, message), [model, message]);
-  const text = message.text.trim();
+// A folded reply: the passages somebody quotes, the first lines of the answer
+// to an objection, or one line with its first words.
+function FoldedReply({ text, marks, answers, prior, onOpen }) {
+  const { lang } = useReader();
   const shape = useMemo(() => shapeOf(text), [text]);
-  const lang = model.lang || undefined;
-  const open = () => act.openReply(x.n);
-  const button = (
-    <Fold onClick={open}>{opensAll(message, `Whole reply, ${shape}`)}</Fold>
-  );
+  const button = <Fold onClick={onOpen}>{`Whole reply, ${shape}`}</Fold>;
   let body;
-  if (quoted(model, message)) {
+  if (quotesIn(marks).length) {
     body = (
       <>
-        <span className="sr">Agent, in part: </span>
+        <span className="sr">In part: </span>
         <div className="around" lang={lang}>
-          {passages(
-            text,
-            marks.filter((mark) => !mark.door),
-          ).map((passage) => (
+          {passages(text, quotesIn(marks)).map((passage) => (
             <p key={passage} dir="auto">
               <MarkedText text={passage} marks={marks} />
             </p>
@@ -684,10 +522,10 @@ function FoldedReply({ message, x }) {
         {button}
       </>
     );
-  } else if (x.n === model.answer) {
+  } else if (answers) {
     body = (
       <>
-        <span className="sr">Agent, in part: </span>
+        <span className="sr">In part: </span>
         <p className="some" dir="auto" lang={lang}>
           {plain(text).slice(0, 700)}
         </p>
@@ -696,11 +534,8 @@ function FoldedReply({ message, x }) {
     );
   } else {
     body = (
-      <Fold
-        className={`folded${x.n === model.home - 1 ? " prior" : ""}`}
-        onClick={open}
-      >
-        <span className="sr">Agent, folded: </span>
+      <Fold className={`folded${prior ? " prior" : ""}`} onClick={onOpen}>
+        <span className="sr">Folded: </span>
         <span className="line" dir="auto" lang={lang}>
           <MarkedText text={lineOf(text, marks) || "Code"} marks={marks} />
         </span>
@@ -711,336 +546,618 @@ function FoldedReply({ message, x }) {
   return (
     <>
       {body}
-      <Findable text={text} onFound={open} />
+      <Findable text={text} onFound={onOpen} />
     </>
   );
 }
 FoldedReply.propTypes = {
-  message: PropTypes.object.isRequired,
-  x: PropTypes.object.isRequired,
+  text: PropTypes.string.isRequired,
+  marks: PropTypes.array.isRequired,
+  answers: PropTypes.bool,
+  // It stands right above the turn the screen opened on.
+  prior: PropTypes.bool,
+  onOpen: PropTypes.func.isRequired,
 };
 
-function Reply({ message, x, open, onFolds, ...view }) {
-  const { model } = useReader();
+function Reply({
+  turn,
+  k,
+  over,
+  soft,
+  open,
+  raw,
+  find,
+  view,
+  prior,
+  onOpen,
+  onDrawn,
+  onOpenTrace,
+}) {
+  const { lang, act } = useReader();
+  const message = turn.exchange.messages[k];
   const text = message.text.trim();
+  const marks = over?.marks.get(k) ?? NONE;
+  const here = over?.here?.message === k ? over.here : null;
+  const whole = view.whole.has(k);
+  const hits = find?.ranges.get(k) ?? NONE;
+  const eyes = soft ? NONE : marks;
+  const drawn = useMemo(
+    () =>
+      whole || hits.length || raw
+        ? { text, from: 0, of: null }
+        : drawnOf(text, eyes),
+    [text, eyes, whole, hits, raw],
+  );
+  const repeated = (
+    <Repeated turn={turn} k={k} closely={Boolean(here) && !soft} />
+  );
   return (
     <div
-      className={`reply${open ? " open" : ""}${message.broke ? " broke" : ""}`}
-      data-m={message.index}
+      className={`reply${open ? " open" : ""}${here?.red ? " broke" : ""}`}
+      data-m={k}
+      {...hookOf(turn, "agent")}
     >
-      <BrokeBy message={message} x={x} />
-      {message === model.broken ? (
-        <BrokeHere message={message} />
-      ) : (
-        <Checked message={message} />
+      {here && soft && (
+        <IconPress
+          icon="solar:danger-circle-linear"
+          size={16}
+          className="sign"
+          name={here.text}
+          onClick={() => act.go(turn.index, "reply")}
+        />
       )}
-      {!text && (
-        <p className="empty">
-          <span className="sr">Agent: </span>
-          The agent sent no words
-        </p>
+      {here && !soft ? <Here here={here}>{repeated}</Here> : repeated}
+      {label("agent")}
+      {!text && <p className="empty">The agent sent no words</p>}
+      {text && open && <CopyIt text={message.text} name="reply" />}
+      {text && !open && (
+        <FoldedReply
+          text={text}
+          marks={eyes}
+          answers={!soft && over?.answers}
+          prior={prior}
+          onOpen={onOpen}
+        />
       )}
-      {text && !open && <FoldedReply message={message} x={x} />}
-      {text && open && (
-        <>
-          <span className="sr">Agent: </span>
-          <ReplyWords message={message} x={x} onFolds={onFolds} {...view} />
-          <CutNote message={message} />
-        </>
+      {text && open && raw && (
+        <pre
+          className="raw"
+          dir="auto"
+          lang={lang}
+          tabIndex={0}
+          aria-label="The reply as written"
+        >
+          <MarkedText
+            text={message.text}
+            marks={marks}
+            hits={hits}
+            current={find?.current ?? null}
+          />
+        </pre>
       )}
-    </div>
-  );
-}
-Reply.propTypes = {
-  message: PropTypes.object.isRequired,
-  x: PropTypes.object.isRequired,
-  open: PropTypes.bool,
-  onFolds: PropTypes.func.isRequired,
-};
-
-// Under a reply that is open: the way to the rest of it, how long the turn
-// took, and what one can do with it.
-function Foot({ x, said, long, whole, raw }) {
-  const { model, act } = useReader();
-  return (
-    <div className="foot">
-      {long && (
-        <Fold open={whole} onClick={() => act.toggleWhole(said)}>
-          {whole
-            ? "Fold the reply"
-            : opensAll(said, `Whole reply, ${lengthOf(said.text)}`)}
-        </Fold>
+      {text && open && !raw && (
+        <ReplyWords
+          turn={turn}
+          k={k}
+          text={drawn.text}
+          marks={marks}
+          soft={soft}
+          find={find}
+          view={view}
+          onDrawn={onDrawn}
+        />
       )}
-      {!long && x.n !== model.home && said?.text.length > 200 && (
-        <Fold open onClick={() => act.closeReply(x.n)}>
-          Fold the reply
-        </Fold>
-      )}
-      <ItBrokeHere x={x} />
-      {model.turns.length > 1 && x.latency > 0 && (
-        <span className="facts" dir="ltr">
-          <span>{`${(x.latency / 1000).toFixed(1)} s`}</span>
-        </span>
-      )}
-      <span className="acts">
-        {said && (
-          <Press
-            className="text"
-            aria-pressed={raw}
-            onClick={() => act.toggleRaw(said)}
-          >
-            Raw
-          </Press>
-        )}
-        {act.copyLink && (
-          <Press
-            className="text"
-            aria-label={`Copy link to turn ${x.no}`}
-            onClick={() => act.copyLink(x.no)}
-          >
-            Copy link
-          </Press>
-        )}
-        {x.traceUrl && (
-          <RouterLink className="text" to={x.traceUrl}>
-            Open trace
-          </RouterLink>
-        )}
-      </span>
-    </div>
-  );
-}
-Foot.propTypes = {
-  x: PropTypes.object.isRequired,
-  said: PropTypes.object,
-  long: PropTypes.bool,
-  whole: PropTypes.bool,
-  raw: PropTypes.bool,
-};
-
-export function LeftOut({ message }) {
-  return (
-    <p className="note">
-      {`${count(message.omitted_before, "turn")} not shown. `}
-      <InObserve />
-    </p>
-  );
-}
-LeftOut.propTypes = { message: PropTypes.object.isRequired };
-
-// Consecutive tool calls are one list.
-function partsOf(x) {
-  const parts = [];
-  x.msgs.forEach((message) => {
-    const last = parts.at(-1);
-    if (message.role !== "tool") parts.push(message);
-    else if (Array.isArray(last)) last.push(message);
-    else parts.push([message]);
-  });
-  return parts;
-}
-
-/**
- * One turn. `view` holds what is open in it: `open` (its reply is read in
- * full), `steps` (every tool call), and by message `whole`, `raw`, `tools`
- * and `folds`. `begins`: it is the first of the conversation, and says when
- * that was. `after`: the turn before it stands in the page too.
- */
-function Turn({ x, view, begins, after }) {
-  const { model } = useReader();
-  const verdict = useVerdict();
-  const [folded, setFolded] = useState({});
-  const parts = useMemo(() => partsOf(x), [x]);
-  const broke = x.n === model.brokeAt;
-  const before = model.turns[x.n - 2];
-  const started = begins && (x.at || model.startedAt);
-  const firstUser = x.msgs[0].role === "user" ? x.msgs[0] : null;
-  const said = x.msgs.filter((message) => message.role === "agent").at(-1);
-  const open = view.open.has(x.n);
-  const isOpen = (message) => open || isBrief(model, message);
-  // The turn is known, the reply is not: "Broke here" stands where that
-  // reply would, or before the first one there is.
-  const lone = broke && !model.broken;
-  const holder = lone
-    ? parts.find((part) => !Array.isArray(part) && part.role === "agent")
-    : null;
-  const foot = open || (said && x.n === model.home && isOpen(said));
-  const whole = Boolean(said) && view.whole.has(said.index);
-  const long =
-    Boolean(said) &&
-    (folded[said.index] > 0 || (whole && said.text.length > LONG));
-  return (
-    <div
-      className={`turn${broke ? " broke" : ""}`}
-      id={`turn-${x.n}`}
-      data-x={x.n}
-      tabIndex={-1}
-      role="group"
-      aria-labelledby={`turn-${x.n}-name`}
-    >
-      <h3 className="sr" id={`turn-${x.n}-name`}>
-        {turnName(model, x, verdict)}
-      </h3>
-      {started && !before && (
-        <p className="later">
-          <Tooltip title={moment(started)} arrow>
-            <time dateTime={started.toISOString()}>
-              {`${dayOf(started)}, ${clock(started)}`}
-            </time>
-          </Tooltip>
-        </p>
-      )}
-      {after && before?.at && x.at && x.at - before.at > GAP && (
-        <p className="later">{later(x.at - before.at)}</p>
-      )}
-      {x.unseen && x.unseen !== before?.unseen && !model.unread && (
-        <p className="later">
-          {x.unseen === "late"
-            ? "What follows came after the reading."
-            : "The AI was not given what follows."}
-        </p>
-      )}
-      {!firstUser && <Numbered x={x} />}
-      {parts.map((part, k) => {
-        if (Array.isArray(part)) {
-          return (
-            <React.Fragment key={part[0].index}>
-              {k > 0 && part[0].omitted_before > 0 && (
-                <LeftOut message={part[0]} />
-              )}
-              <ToolCalls
-                messages={part}
-                x={x}
-                open={open}
-                all={view.steps.has(x.n)}
-                opened={view.tools}
-              />
-            </React.Fragment>
-          );
-        }
-        const gap = k > 0 && part.omitted_before > 0 && (
-          <LeftOut message={part} />
-        );
-        if (part.role === "user") {
-          return (
-            <React.Fragment key={part.index}>
-              {gap}
-              <UserWords
-                message={part}
-                x={x}
-                first={part === firstUser}
-                whole={view.whole.has(part.index)}
-              />
-            </React.Fragment>
-          );
-        }
-        if (part.role === "other") {
-          return (
-            <React.Fragment key={part.index}>
-              {gap}
-              <OtherWords message={part} />
-            </React.Fragment>
-          );
-        }
-        return (
-          <React.Fragment key={part.index}>
-            {gap}
-            {part === holder && <BrokeHere />}
-            <Reply
-              message={part}
-              x={x}
-              open={isOpen(part)}
-              whole={view.whole.has(part.index)}
-              raw={view.raw.has(part.index)}
-              folds={view.folds.get(part.index)}
-              onFolds={(n) =>
-                setFolded((was) =>
-                  (was[part.index] ?? 0) === n
-                    ? was
-                    : { ...was, [part.index]: n },
-                )
-              }
-            />
-          </React.Fragment>
-        );
-      })}
-      {lone && !holder && <BrokeHere />}
-      {x.msgs.some((m) => m.steps_unlisted && m.read !== "none") && (
-        <p className="note">
-          {"Any tool calls of this turn are not all listed here. "}
-          <InObserve />
-        </p>
-      )}
-      {foot && (
-        <Foot
-          x={x}
-          said={said}
-          long={long}
-          whole={whole}
-          raw={Boolean(said) && view.raw.has(said.index)}
+      {open && (
+        <Rest
+          message={message}
+          drawn={drawn}
+          unavailable={turn.exchange.unavailable.includes("output")}
+          onAll={() => view.toggle("whole", k)}
+          onOpenTrace={onOpenTrace}
         />
       )}
     </div>
   );
 }
-Turn.propTypes = {
-  x: PropTypes.object.isRequired,
+Reply.propTypes = {
+  turn: PropTypes.object.isRequired,
+  k: PropTypes.number.isRequired,
+  over: PropTypes.object,
+  soft: PropTypes.bool,
+  open: PropTypes.bool,
+  raw: PropTypes.bool,
+  find: PropTypes.object,
   view: PropTypes.object.isRequired,
-  begins: PropTypes.bool,
-  after: PropTypes.bool,
+  prior: PropTypes.bool,
+  onOpen: PropTypes.func.isRequired,
+  onDrawn: PropTypes.func.isRequired,
+  onOpenTrace: PropTypes.func,
 };
 
-// What of the view is this turn's: a turn is drawn again only when that
-// changed, so a long conversation stays quick.
-const ownView = (x, view) =>
-  [
-    view.open.has(x.n),
-    view.steps.has(x.n),
-    ...x.msgs.map((message) =>
-      [
-        view.whole.has(message.index),
-        view.raw.has(message.index),
-        view.tools.has(message.index),
-        [...(view.folds.get(message.index) ?? [])].join(),
-      ].join(),
-    ),
-  ].join("|");
+// Under a reply stands only what is about it: the rest of it, and what evals
+// say of this turn.
+function Foot({ long, whole, words, evals, onWhole }) {
+  if (!long && !evals.length) return null;
+  return (
+    <div className="foot">
+      {long && (
+        <Fold open={whole} onClick={onWhole}>
+          {whole ? "Fold the reply" : `Whole reply, ${words}`}
+        </Fold>
+      )}
+      {evals.length > 0 && (
+        <span className="tev">
+          {evals.map((one, k) => (
+            <span className="chip" key={`${one.name}-${String(k)}`}>
+              {`${one.name} ${one.result}`}
+            </span>
+          ))}
+        </span>
+      )}
+    </div>
+  );
+}
+Foot.propTypes = {
+  long: PropTypes.bool,
+  whole: PropTypes.bool,
+  words: PropTypes.string,
+  evals: PropTypes.array.isRequired,
+  onWhole: PropTypes.func,
+};
 
-export default React.memo(
-  Turn,
-  (a, b) =>
-    a.x === b.x &&
-    a.begins === b.begins &&
-    a.after === b.after &&
-    (a.view === b.view || ownView(a.x, a.view) === ownView(b.x, b.view)),
-);
+// ---- What is unfolded in a turn ----
+
+const startView = () => ({
+  whole: EMPTY,
+  folds: new Map(),
+  tools: EMPTY,
+  steps: false,
+});
+const toggled = (set, one) => {
+  const next = new Set(set);
+  if (!next.delete(one)) next.add(one);
+  return next;
+};
+
+// Long messages read whole and folds opened inside a reply, by message, and
+// the calls whose input and result are read. The conversation keeps it, for a
+// turn that leaves the page and comes back is as it was left.
+function useView(id) {
+  const { kept } = useReader();
+  const [view, setView] = useState(() => kept?.get(id) ?? startView());
+  useEffect(() => {
+    kept?.set(id, view);
+  }, [kept, id, view]);
+  return useMemo(
+    () => ({
+      ...view,
+      toggle: (key, one) =>
+        setView((was) => ({ ...was, [key]: toggled(was[key], one) })),
+      openFold: (k, key) =>
+        setView((was) => {
+          const folds = new Map(was.folds);
+          folds.set(k, new Set(folds.get(k)).add(key));
+          return { ...was, folds };
+        }),
+      showSteps: () => setView((was) => ({ ...was, steps: true })),
+    }),
+    [view],
+  );
+}
+
+// ---- One turn ----
+
+// Consecutive tool calls are one list: `[{k}]` or `[{calls, from}]`.
+function partsOf(messages) {
+  const parts = [];
+  messages.forEach((message, k) => {
+    const last = parts.at(-1);
+    if (message.role !== "tool") parts.push({ k });
+    else if (last?.calls) last.calls.push(message.tool);
+    else parts.push({ from: k, calls: [message.tool] });
+  });
+  return parts;
+}
+
+const CALLS_STATE = {
+  loading: "Loading tool calls...",
+  failed: "Couldn't load the tool calls. ",
+  toomany: "This trace holds more spans than can be listed here. ",
+};
+
+// The calls of a turn whose words came without them: one line, and the list
+// once somebody asked for it.
+function LoadedCalls({ exchange, calls, state, over, view, rests, onCalls }) {
+  const { toolCount: n, failedToolCount: failed, failedTools } = exchange;
+  if (n === 0) return null;
+  const open = Boolean(calls || state);
+  return (
+    <div data-testid="session-tool-calls" className="called">
+      <CallsLine
+        n={n}
+        failed={failed}
+        names={failedTools}
+        open={open}
+        onClick={() => onCalls(!open)}
+      />
+      {!calls && state && (
+        <p className="note" role={state === "loading" ? "status" : undefined}>
+          {CALLS_STATE[state]}
+          {state === "failed" && (
+            <Press className="ref" onClick={() => onCalls(true)}>
+              Retry
+            </Press>
+          )}
+        </p>
+      )}
+      {calls?.length === 0 && (
+        <p className="note">No tool calls in this trace</p>
+      )}
+      {calls?.length > 0 && (
+        <ToolList
+          calls={calls}
+          marks={over?.callMarks}
+          tight={Boolean(over?.here)}
+          rests={rests}
+          all={view.steps}
+          opened={view.tools}
+          onAll={view.showSteps}
+          onToggle={(k) => view.toggle("tools", k)}
+        />
+      )}
+    </div>
+  );
+}
+LoadedCalls.propTypes = {
+  exchange: PropTypes.object.isRequired,
+  calls: PropTypes.array,
+  state: PropTypes.oneOf(["loading", "failed", "toomany"]),
+  over: PropTypes.object,
+  view: PropTypes.object.isRequired,
+  rests: PropTypes.bool,
+  onCalls: PropTypes.func.isRequired,
+};
+
+function Turn({
+  turn,
+  open,
+  raw,
+  find,
+  over,
+  soft,
+  home,
+  prior,
+  current,
+  calls,
+  callsState,
+  callsOpen,
+  on,
+}) {
+  const { model } = useReader();
+  const { exchange, n, at, before } = turn;
+  // What came while the turn was in sight tints its words and nothing else.
+  const laid = soft ? null : over;
+  const { messages, traceId, index } = exchange;
+  const view = useView(`${traceId}:${index}`);
+  const [drawn, setDrawn] = useState({});
+  const parts = useMemo(() => partsOf(messages), [messages]);
+  const last = replyOf(exchange);
+  const said = last < 0 ? null : messages[last];
+  const isOpen = (k) =>
+    open || raw || isBrief(messages[k].text, isQuoted(laid, k));
+  // The calls came with the words, or are asked for: then they stand between
+  // the question and the reply.
+  const listed = messages.some((one) => one.role === "tool");
+  const here = laid?.here ?? null;
+  const rests = Boolean(here) && here.message !== null;
+  // The turn is known, the reply is not: the line stands where that reply
+  // would, or before the first one there is.
+  const lone = here && here.message === null ? here : null;
+  const holder = lone
+    ? parts.find((part) => messages[part.k]?.role === "agent")
+    : null;
+  const loneLine = lone && <Here here={lone} />;
+  const asked = messages.some((one) => one.role === "user");
+  const whole = last >= 0 && view.whole.has(last);
+  const long =
+    Boolean(said) &&
+    !raw &&
+    isOpen(last) &&
+    (drawn[last]?.folds > 0 || (whole && said.text.length > LONG));
+  // The match one is on stands in the source of a reply, not in what is read.
+  const missed =
+    find?.current !== null &&
+    [...(find?.ranges ?? [])].some(
+      ([k, ranges]) =>
+        messages[k]?.role === "agent" &&
+        !raw &&
+        drawn[k] &&
+        ranges.findIndex((one) => one.index === find.current) >= drawn[k].hits,
+    );
+  // Unless a tool's row says the same.
+  const { failure } = exchange;
+  const failed =
+    failure !== null &&
+    !(
+      failure &&
+      calls?.some((one) => (one.error || one.result || "").includes(failure))
+    );
+  const steps = !listed && (
+    <>
+      <LoadedCalls
+        exchange={exchange}
+        calls={calls}
+        state={callsState}
+        over={laid}
+        view={view}
+        rests={rests}
+        onCalls={on.calls}
+      />
+      {failed && <OwnStep said={failure || null} />}
+    </>
+  );
+  // They stand after the last thing the user said.
+  const afterUser = messages.findLastIndex((one) => one.role === "user");
+  return (
+    <div
+      className={`turn${home ? " at" : ""}${soft ? " soft" : ""}`}
+      id={`turn-${n}`}
+      data-x={n}
+      data-testid="session-trace"
+      data-trace-id={traceId}
+      data-trace-index={index}
+      data-selected={current ? "true" : "false"}
+      tabIndex={-1}
+      role="group"
+      aria-labelledby={`turn-${n}-name`}
+    >
+      <h3 className="sr" id={`turn-${n}-name`}>
+        {turnName(turn, model.of, over)}
+      </h3>
+      {/* Hidden from the eye, for it stands in the tooltip and is copied with
+          one press; what reads the page finds it. */}
+      <span className="sr" data-testid="session-trace-id" aria-hidden="true">
+        {traceId}
+      </span>
+      {before && at && at - before > GAP && (
+        <p className="later">{later(at - before)}</p>
+      )}
+      {laid?.above && <p className="later">{laid.above}</p>}
+      <TurnHead
+        turn={turn}
+        current={current}
+        now={missed}
+        foldable={open && !raw && !home && said?.text.length > 200}
+        onFold={on.fold}
+        link={on.link}
+        onOpenTrace={on.trace}
+      />
+      {afterUser < 0 && steps}
+      {parts.map((part) => {
+        const { k, calls: own, from } = part;
+        if (own) {
+          const marks = new Map(
+            own.map((_, at1) => [at1, over?.marks.get(from + at1) ?? NONE]),
+          );
+          const tools = own.filter((one) => one.kind !== "step");
+          const names = [...failuresOf(tools).failed].map(
+            (at1) => tools[at1].name,
+          );
+          const quoted =
+            !soft && [...marks.values()].some((one) => quotesIn(one).length);
+          // Steps alone are said in words, with nothing to open.
+          const shown = callsOpen || quoted || rests || !tools.length;
+          return (
+            <React.Fragment key={`calls-${from}`}>
+              {!rests && !quoted && tools.length > 0 && (
+                <CallsLine
+                  n={tools.length}
+                  failed={names.length}
+                  names={names}
+                  open={shown}
+                  onClick={() => on.calls(!shown)}
+                />
+              )}
+              {shown && (
+                <ToolList
+                  calls={own}
+                  marks={marks}
+                  tight={rests}
+                  rests={rests && here.message === from + own.length}
+                  all={view.steps}
+                  opened={view.tools}
+                  onAll={view.showSteps}
+                  onToggle={(at1) => view.toggle("tools", at1)}
+                />
+              )}
+            </React.Fragment>
+          );
+        }
+        const { role, text } = messages[k];
+        const marks = over?.marks.get(k) ?? NONE;
+        if (role === "user") {
+          return (
+            <React.Fragment key={k}>
+              <UserWords
+                turn={turn}
+                k={k}
+                marks={marks}
+                soft={soft}
+                find={find}
+                raw={raw}
+                view={view}
+                onOpenTrace={on.trace}
+              />
+              {k === afterUser && steps}
+            </React.Fragment>
+          );
+        }
+        if (role === "other") {
+          return <OtherWords key={k} text={text} marks={marks} />;
+        }
+        return (
+          <React.Fragment key={k}>
+            {part === holder && loneLine}
+            <Reply
+              turn={turn}
+              k={k}
+              over={over}
+              soft={soft}
+              open={isOpen(k)}
+              raw={raw}
+              find={find}
+              view={view}
+              prior={prior}
+              onOpen={on.open}
+              onDrawn={(next) =>
+                setDrawn((was) =>
+                  was[k]?.folds === next.folds && was[k]?.hits === next.hits
+                    ? was
+                    : { ...was, [k]: next },
+                )
+              }
+              onOpenTrace={on.trace}
+            />
+          </React.Fragment>
+        );
+      })}
+      {lone && !holder && loneLine}
+      {!said && asked && !lone && (
+        <p className="empty">No reply was recorded.</p>
+      )}
+      {!messages.length && <p className="empty">No messages in this trace</p>}
+      <Foot
+        long={long}
+        whole={whole}
+        words={said ? lengthOf(said.text) : ""}
+        evals={exchange.evals}
+        onWhole={() => view.toggle("whole", last)}
+      />
+    </div>
+  );
+}
+Turn.propTypes = {
+  turn: PropTypes.object.isRequired,
+  open: PropTypes.bool,
+  raw: PropTypes.bool,
+  find: PropTypes.object,
+  over: PropTypes.object,
+  soft: PropTypes.bool,
+  home: PropTypes.bool,
+  prior: PropTypes.bool,
+  current: PropTypes.bool,
+  calls: PropTypes.array,
+  callsState: PropTypes.string,
+  callsOpen: PropTypes.bool,
+  // {open, fold, calls, trace, link}: the same functions for its whole life.
+  on: PropTypes.object.isRequired,
+};
+
+// A turn is drawn again only when something of it changed: what it needs of
+// the others is the same object for as long as that does not (readConversation).
+const DrawnTurn = React.memo(Turn);
+
+/** One turn (TurnProps in screenTypes). */
+export default function ReaderTurn({
+  exchange,
+  open,
+  raw = false,
+  find = null,
+  over = null,
+  soft = false,
+  home = false,
+  prior = false,
+  current = false,
+  calls = null,
+  callsState,
+  callsOpen = false,
+  onOpen,
+  onCalls,
+  onOpenTrace,
+  onCopyLink,
+}) {
+  const { model } = useReader();
+  const newest = useRef(null);
+  newest.current = { onOpen, onCalls, onOpenTrace, onCopyLink };
+  const canLink = Boolean(onCopyLink);
+  const on = useMemo(
+    () => ({
+      open: () => newest.current.onOpen(true),
+      fold: () => newest.current.onOpen(false),
+      calls: (next) => newest.current.onCalls?.(next),
+      trace: () => newest.current.onOpenTrace?.(),
+      link: canLink ? () => newest.current.onCopyLink() : undefined,
+    }),
+    [canLink],
+  );
+  const turn = model.at(exchange.index);
+  if (!turn) return null;
+  return (
+    <DrawnTurn
+      turn={turn}
+      open={open}
+      raw={raw}
+      find={find}
+      over={over}
+      soft={soft}
+      home={home}
+      prior={prior}
+      current={current}
+      calls={calls}
+      callsState={callsState}
+      callsOpen={callsOpen}
+      on={on}
+    />
+  );
+}
+ReaderTurn.propTypes = {
+  exchange: PropTypes.object.isRequired,
+  open: PropTypes.bool.isRequired,
+  raw: PropTypes.bool,
+  find: PropTypes.object,
+  over: PropTypes.object,
+  soft: PropTypes.bool,
+  home: PropTypes.bool,
+  prior: PropTypes.bool,
+  current: PropTypes.bool,
+  calls: PropTypes.array,
+  callsState: PropTypes.oneOf(["loading", "failed", "toomany"]),
+  callsOpen: PropTypes.bool,
+  onOpen: PropTypes.func.isRequired,
+  onCalls: PropTypes.func,
+  onOpenTrace: PropTypes.func,
+  onCopyLink: PropTypes.func,
+};
+
+// ---- Turns that are not in the page yet ----
 
 // The words of a turn that is not in the page yet, for the browser's search.
-const TurnToFind = React.memo(function TurnToFind({ x }) {
+const TurnToFind = React.memo(function TurnToFind({ turn }) {
   const { act } = useReader();
   return (
     <Findable
-      text={x.msgs.map((message) => message.text).join("\n")}
-      onFound={() => act.go(x.n)}
+      text={turn.exchange.messages.map((message) => message.text).join("\n")}
+      onFound={() => act.go(turn.index)}
     />
   );
 });
-TurnToFind.propTypes = { x: PropTypes.object.isRequired };
+TurnToFind.propTypes = { turn: PropTypes.object.isRequired };
 
 /** A run of turns that is not in the page yet: how many, and which quotes
  * wait in it. In one column, where the turns are not listed beside it, the
- * line also says how the conversation began. */
-export function Run({ from, to, place, first = "" }) {
-  const { model, act } = useReader();
-  const turns = model.turns.slice(from - 1, to);
+ * line also says how the conversation began (`first`). */
+export function Run({ from, to, place, first = "", over = null, onShow }) {
+  const { model } = useReader();
+  const turns = model.turns.filter((turn) => turn.n >= from && turn.n <= to);
   const n = turns.length;
   const all = n <= MANY;
   // The words of a great many turns come after the first paint, for the
   // search has time and the opening has not.
   const [toFind, setToFind] = useState(all);
   useEffect(() => startTransition(() => setToFind(true)), []);
-  const msgs = turns.flatMap((x) => x.msgs);
-  const held = model.ev.filter((v) => v.msg && msgs.includes(v.msg));
+  const held = [
+    ...new Set(turns.flatMap((turn) => lettersOf(over?.turns.get(turn.index)))),
+  ].sort();
   const name = {
     before: count(n, "earlier turn"),
     between: `${count(n, "turn")} between`,
@@ -1050,11 +1167,10 @@ export function Run({ from, to, place, first = "" }) {
   if (!all) range = place === "before" ? [to - 19, to] : [from, from + 19];
   return (
     <div className="run" data-from={from} data-to={to}>
-      <Fold className="folded" onClick={() => act.showTurns(...range)}>
+      <Fold className="folded" onClick={() => onShow(...range)}>
         <span className="line" dir="ltr">
           {name}
-          {held.length > 0 &&
-            `, with ${held.length > 1 ? "quotes" : "quote"} ${inWords(held.map((v) => v.n))}`}
+          {withQuotes(held)}
           {first && (
             <>
               {", from "}
@@ -1064,7 +1180,7 @@ export function Run({ from, to, place, first = "" }) {
         </span>
         {!all && <span className="size">Show 20</span>}
       </Fold>
-      {toFind && turns.map((x) => <TurnToFind key={x.n} x={x} />)}
+      {toFind && turns.map((turn) => <TurnToFind key={turn.n} turn={turn} />)}
     </div>
   );
 }
@@ -1073,4 +1189,6 @@ Run.propTypes = {
   to: PropTypes.number.isRequired,
   place: PropTypes.oneOf(["before", "between", "after"]).isRequired,
   first: PropTypes.string,
+  over: PropTypes.object,
+  onShow: PropTypes.func.isRequired,
 };

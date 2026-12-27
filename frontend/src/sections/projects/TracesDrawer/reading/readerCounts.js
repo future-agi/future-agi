@@ -13,9 +13,6 @@ import {
 // what the claim is about, and only gives the numbers: whether they make the
 // reply wrong is the reader's to say. No model, no query.
 
-/** The mark on what the user asked for, which has no letter of its own. */
-export const ASKED = "asked";
-
 const NUMBER = String.raw`\d{1,3}(?:[,.\u00a0\u202f ]\d{3})+(?!\d)|\d+`;
 const LEAST =
   "at least|no less than|not less than|not be less than|minimum(?: of)?|min\\.?|more than|over|above|不少于|至少|超过|не менее|не меньше|al menos|mínimo(?: de)?|au moins|mindestens";

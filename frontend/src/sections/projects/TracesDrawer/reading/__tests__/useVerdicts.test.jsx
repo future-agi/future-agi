@@ -12,6 +12,7 @@ vi.mock("src/api/contracts/api-surface", () => ({
 }));
 
 import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
+import { readingOf } from "../../useSessionReading";
 import useVerdicts from "../useVerdicts";
 import { RIGHT, WRONG } from "../verdictModel";
 import { found, refund } from "./conversations";
@@ -73,16 +74,16 @@ const wrapper = ({ children }) => (
 );
 const mount = (id, data = talk(id), props = {}) =>
   renderHook(
-    (now) =>
-      useVerdicts({
+    (now) => ({
+      verdict: useVerdicts({
         projectId: P,
         topicId: T,
-        lens: "want",
+        reading: readingOf(now.data),
         at: Date.now(),
-        can: true,
-        ...now,
+        ...props,
       }),
-    { wrapper, initialProps: { id, data, ...props } },
+    }),
+    { wrapper, initialProps: { id, data } },
   );
 const words = (hook) =>
   hook.result.current.verdict.list.map((one) => [one.verdict, one.mine]);
@@ -102,10 +103,7 @@ describe("a person's word on a reading", () => {
     server();
     const hook = mount("one", talk("one", [asha({ verdict: "wrong" })]));
     expect(words(hook)).toEqual([["wrong", false]]);
-    expect(hook.result.current.verdict).toMatchObject({
-      mine: null,
-      can: true,
-    });
+    expect(hook.result.current.verdict.mine).toBeNull();
     expect(http.get).not.toHaveBeenCalled();
   });
 
@@ -144,7 +142,7 @@ describe("a person's word on a reading", () => {
     act(() => hook.result.current.verdict.say(RIGHT));
     // J, before anything was sent or answered, and one says it there as well.
     hook.rerender({ id: "two", data: null });
-    expect(hook.result.current.verdict).toBeNull();
+    expect(words(hook)).toEqual([]);
     hook.rerender({ id: "two", data: talk("two") });
     act(() => hook.result.current.verdict.say(WRONG));
     await waitFor(() => expect(open).toHaveLength(2));
@@ -152,11 +150,6 @@ describe("a person's word on a reading", () => {
       ["one", "right"],
       ["two", "wrong"],
     ]);
-    // Its row in the list says so before the server does.
-    const of = (id) => ({ unit_id: id, diagnosis: found({ verdict: null }) });
-    expect(hook.result.current.over(of("one")).diagnosis.verdict).toMatchObject(
-      RIGHT,
-    );
     await act(async () => open.forEach((one) => one.ok()));
     hook.rerender({ id: "one", data: talk("one") });
     expect(words(hook)).toEqual([["right", true]]);
@@ -322,6 +315,11 @@ describe("the lists of the topic", () => {
     });
     const hook = mount("one");
     act(() => hook.result.current.verdict.say(WRONG));
+    // Before the server has answered.
+    expect(client.getQueryData(lists()).checked).toEqual({
+      total: 2,
+      right: 1,
+    });
     await waitFor(() => expect(open).toHaveLength(1));
     await act(async () => open[0].ok());
     expect(client.getQueryData(lists()).checked).toEqual({
@@ -347,14 +345,74 @@ describe("the lists of the topic", () => {
     expect(client.getQueryData(cards).rows[0].diagnosis.verdict).toBeNull();
     expect(http.get).not.toHaveBeenCalled();
   });
+
+  it("take a word back that could not be kept", async () => {
+    const open = server();
+    client.setQueryData(lists(), listed(["one"], { total: 0, right: 0 }));
+    const hook = mount("one");
+    act(() => hook.result.current.verdict.say(RIGHT));
+    expect(client.getQueryData(lists()).checked.total).toBe(1);
+    await waitFor(() => expect(open).toHaveLength(1));
+    await act(async () => open[0].fail({ statusCode: 403, message: "No." }));
+    expect(client.getQueryData(lists()).checked.total).toBe(0);
+  });
 });
 
 describe("a conversation nobody read", () => {
   it("has nothing to say of", () => {
     server();
     const data = { ...talk("one"), diagnosis: found({ by_model: false }) };
-    expect(mount("one", data).result.current.verdict).toBeNull();
-    expect(mount("one", null).result.current.verdict).toBeNull();
+    [mount("one", data), mount("one", null)].forEach((hook) => {
+      expect(words(hook)).toEqual([]);
+      act(() => hook.result.current.verdict.say(RIGHT));
+      expect(words(hook)).toEqual([]);
+    });
     expect(http.get).not.toHaveBeenCalled();
+    expect(http.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("the turn a person names", () => {
+  const traces = (all) =>
+    http.get.mockImplementation((_, { params }) =>
+      Promise.resolve({
+        data: {
+          result: {
+            ...talk(params.unit_id),
+            exchanges: all.map((trace, k) => ({
+              turn: k + 1,
+              trace_id: trace,
+            })),
+          },
+        },
+      }),
+    );
+
+  it("is kept by the number the reading gives it, not the screen's", async () => {
+    server();
+    const hook = mount("one");
+    const { turnOf } = hook.result.current.verdict;
+    // One it names itself is known.
+    expect(await turnOf("t-2")).toBe(2);
+    expect(http.get).not.toHaveBeenCalled();
+    // The reading left the first trace out: what is turn 4 to the eye is its
+    // third.
+    traces(["t-1", "t-2", "t-4"]);
+    expect(await turnOf("t-4")).toBe(3);
+    expect(http.get.mock.calls[0][1].params).toMatchObject({
+      words: false,
+      all_traces: true,
+    });
+    expect(await turnOf("t-9")).toBeNull();
+  });
+
+  it("is asked for where it stands once somebody else named another one", async () => {
+    server({ others: { one: asha({ verdict: "wrong", turn: 7 }) } });
+    const key = [...topicsKeys.transcript(P, "one", "want"), "reading"];
+    client.setQueryData(key, talk("one"));
+    mount("one", talk("one", [asha({ verdict: "wrong", turn: 7 })]));
+    await waitFor(() =>
+      expect(client.getQueryState(key).isInvalidated).toBe(true),
+    );
   });
 });

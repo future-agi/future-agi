@@ -118,6 +118,10 @@ export interface SessionScreenProps {
   topic?: { id?: string; name: string; href?: string; lens?: string } | null;
   /** Its row in the topic's list: the claim before anything is loaded. */
   known?: TopicRow | null;
+  /** The project's own words for the outcomes, by outcome. */
+  labels?: Record<string, string>;
+  /** What was stood on long enough to count as opened. */
+  onSeen?(id: string): void;
   /** The list it was opened from knows that it was read: the reading's place
    * is held from the first paint. */
   awaitsReading?: boolean;
@@ -198,6 +202,9 @@ export interface SessionWords {
   /** "waiting" and "failed" are of the first page; "missing": the server knows
    * no such session here. */
   status: "waiting" | "ready" | "failed" | "missing";
+  /** Why a conversation that is known has no words: they are not stored any
+   * more, or are and can't be shown (WordsGone). */
+  gone?: "deleted" | "unreadable" | null;
   /** Every turn that is loaded, in the conversation's order. An object stays
    * the same when a page arrives, so what is drawn of it is kept. */
   exchanges: Exchange[];
@@ -252,6 +259,9 @@ export interface Reading {
   verdicts: TopicVerdictApi[];
   /** Whether the text of the conversation is not stored any more. */
   textMissing: boolean;
+  /** It is from the row it was opened by: which traces it names is not known
+   * yet, and nothing is said to be missing. */
+  partial?: boolean;
 }
 
 /** What useSessionReading gives back. `reading` is null for every reason there
@@ -261,6 +271,8 @@ export interface SessionReading {
   reading: Reading | null;
   /** It was asked for and is on its way. */
   waiting: boolean;
+  /** When it came. */
+  at?: number;
 }
 
 /** Words of a message that are underlined: a quote with its letter, a name or
@@ -273,11 +285,22 @@ export interface Mark {
   bare?: boolean;
 }
 
-/** Where words stand: the turn's place and the message in it. */
+/** Where words stand: the turn's place and the message in it, or with `call`
+ * the tool call of it. */
 export interface Place {
   index: number;
   traceId: string;
   message: number;
+  role: Message["role"];
+  call?: number;
+}
+
+/** A sentence with a way to a turn in it: `text`, the words that lead there,
+ * `rest`. `v` leads to marked words instead of a turn. */
+export interface Note {
+  text: string;
+  to?: { index: number; at?: "ask" | "reply"; text: string; v?: string };
+  rest?: string;
 }
 
 export interface Quote {
@@ -294,6 +317,8 @@ export interface Quote {
   red: boolean;
   /** Nothing but a value that was replaced: it can't be searched for. */
   replaced: boolean;
+  /** Not found, and noted in this trace, which is not loaded. */
+  away: string | null;
 }
 
 /** What `readingOver(exchanges, reading)` finds: pure, and made again when a
@@ -311,21 +336,68 @@ export interface ReadingOver {
     message: number | null;
     borneOut: boolean;
   } | null;
+  /** Where it broke by the best knowledge there is: a person's place goes
+   * before the reading's. null: nowhere, or not loaded. */
+  brokeAt: number | null;
   /** How many turns were looked through. */
   lookedIn: number;
   /** The first turn that began after the reading was made. */
   lateFrom: number | null;
   /** What it means for each turn that it says something of, by its place. */
   turns: Map<number, TurnOver>;
+  /** For the claim: what went wrong in a few words and in a sentence, ... */
+  title: string;
+  why: string;
+  /** ... the names and numbers of that sentence that lead to the words, ... */
+  doors: Door[];
+  /** ... and what was counted in the reply against what the user asked for. */
+  counted: {
+    /** It bears the reading out: then the number is red, not the words. */
+    bears: boolean;
+    subject: string;
+    text: string;
+    asked: string;
+    index: number;
+  } | null;
+}
+
+/** A name or a number of the claim's sentence, from one character to another,
+ * and where it leads: a turn (`turn`), a quote's words, or words of its own
+ * (`id`). */
+export interface Door {
+  from: number;
+  to: number;
+  id: string;
+  index: number;
+  role: Message["role"] | null;
+  quote: string | null;
+  turn: boolean;
 }
 
 /** What a reading means for one turn. */
 export interface TurnOver {
   /** By message. */
   marks: Map<number, Mark[]>;
+  /** By tool call. */
+  callMarks: Map<number, Mark[]>;
   /** What stands above the reply that broke ("Broke here", "Broke here, by
-   * Asha"), or null. `message` is null where the reply would be. */
-  here: { message: number | null; text: string; red: boolean } | null;
+   * Asha"), what it is about, and what is said under it, or null. `message` is
+   * null where the reply would be. */
+  here: {
+    message: number | null;
+    text: string;
+    reason?: string;
+    red: boolean;
+    notes: Note[];
+  } | null;
+  /** At the end of its line in the list: "broke". */
+  tag: { text: string; red: boolean; tip?: string } | null;
+  /** Under its line in the list: the tool call its reply rests on. */
+  proof: string | null;
+  /** Folded, its reply shows its first lines and not its first words. */
+  answers: boolean;
+  /** Stands over the turn: what is true from here on. */
+  above: string | null;
 }
 
 // ---- What draws a turn, and the list of them ----
@@ -349,6 +421,18 @@ export interface TurnProps {
   over: TurnOver | null;
   /** The tool calls once somebody opened them, with what they hold. */
   calls: ToolCall[] | null;
+  /** Why they are not there although they are asked for. */
+  callsState?: "loading" | "failed" | "toomany";
+  /** Its marks came while it was in sight: nothing of it may move. */
+  soft?: boolean;
+  /** The screen opened on it: its reply is not folded away. */
+  home?: boolean;
+  /** It stands right above that one: folded it shows up to four lines. */
+  prior?: boolean;
+  /** It is the one being read. */
+  current?: boolean;
+  /** The calls that came with the words (a run's, a call's) are open. */
+  callsOpen?: boolean;
   onOpen(open: boolean): void;
   onCalls(open: boolean): void;
   onOpenTrace(): void;

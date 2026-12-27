@@ -1,17 +1,15 @@
-import React from "react";
+import React, { useEffect, useMemo } from "react";
 import PropTypes from "prop-types";
-import SideDrawer from "src/components/side-drawer";
-import { useCanStartRuns } from "src/sections/projects/runPermission";
-import useVerdicts from "src/sections/projects/TracesDrawer/reading/useVerdicts";
+import { useQuery } from "@tanstack/react-query";
+import { preloadReading } from "src/sections/projects/TracesDrawer/ReadingPlace";
 import ConversationReader from "../../conversation/ConversationReader";
-import { useTranscript } from "../api/topicSessionsApi";
+import { readingQuery } from "../api/topicSessionsApi";
+import { unitOf } from "../topic/TopicTranscript";
 
-// A dot read in full over the map, with its group's panel left open behind:
-// the same reader as on the topic page, in one column. The dots have no
-// order, so there is no next one here. A dot with a topic offers that
-// topic's page.
-
-const READER_WIDTH = 480;
+// A dot read in full beside the map, with its group's panel left open behind:
+// the session screen in one column. The dots have no order, so there is no
+// next one here, and the dot does not say where its conversation broke, so it
+// opens at its beginning. A dot with a topic offers that topic's page.
 
 export default function MapTranscript({
   projectId,
@@ -22,30 +20,18 @@ export default function MapTranscript({
   onClose,
   onOpenTopic,
 }) {
-  const query = useTranscript(projectId, point.id, lens);
-  const one = meta.unit_label?.one ?? "session";
-  // A conversation with no stored transcript is a 404: nothing to retry.
-  const gone =
-    query.isError &&
-    Number(query.error?.statusCode ?? query.error?.response?.status) === 404;
-  const data = query.isError ? null : query.data;
-  const topic = data?.topic ?? null;
-  const { verdict } = useVerdicts({
-    projectId,
-    topicId: topic?.id,
-    lens: lens || "want",
-    id: point.id,
-    data,
-    at: query.dataUpdatedAt,
-    can: useCanStartRuns(),
+  useEffect(preloadReading, []);
+  // The screen asks for it as well: here only its topic is looked at.
+  const { data } = useQuery({
+    ...readingQuery(projectId, point.id, lens),
+    enabled: false,
   });
-  let status = "loading";
-  if (gone) status = "gone";
-  else if (query.isError) status = "failed";
-  else if (data) status = "ready";
-  // An answer with nothing in it is one that is gone too.
-  else if (!query.isLoading) status = "gone";
-  const actions =
+  const topic = data?.topic ?? null;
+  const grouped = useMemo(
+    () => ({ name: topic?.name || group.topic.name, lens: lens || "want" }),
+    [topic?.name, group.topic.name, lens],
+  );
+  const more =
     topic?.id && onOpenTopic
       ? [
           {
@@ -56,31 +42,19 @@ export default function MapTranscript({
         ]
       : [];
   return (
-    <SideDrawer
+    <ConversationReader
       open
       onClose={onClose}
-      PaperProps={{
-        "aria-labelledby": "reader-title",
-        "aria-describedby": "reader-why reader-state",
-        sx: { p: 0 },
-      }}
-    >
-      <ConversationReader
-        id={String(point.id)}
-        status={status}
-        data={data}
-        verdict={verdict}
-        message={query.error?.message}
-        one={one}
-        labels={meta.outcome_labels}
-        topicName={topic?.name || group.topic.name}
-        size={READER_WIDTH}
-        actions={actions}
-        more={[]}
-        onRetry={() => query.refetch()}
-        onClose={onClose}
-      />
-    </SideDrawer>
+      projectId={projectId}
+      unit={unitOf(meta.unit_label?.one)}
+      rowData={{ session_id: String(point.id) }}
+      topic={grouped}
+      labels={meta.outcome_labels}
+      // Every dot of the map was read.
+      awaitsReading
+      more={more}
+      width="narrow"
+    />
   );
 }
 

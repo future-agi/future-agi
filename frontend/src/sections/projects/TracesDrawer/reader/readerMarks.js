@@ -1,7 +1,9 @@
 import {
   classesOf,
   element,
+  hasSimpleHtml,
   textOf,
+  withoutSimpleHtml,
 } from "src/sections/common/SafeMarkdown/markdownModel";
 import {
   count,
@@ -20,6 +22,8 @@ import { cap, inWords } from "./words";
 // after the last of them (`reader-letter`). A fold leaves the blocks in the
 // tree, named with `dataHide`, and puts a button (`reader-fold`) before them.
 
+/** The mark on what the user asked for, which has no letter of its own. */
+export const ASKED = "asked";
 export const LETTER = "reader-letter";
 export const FOLD = "reader-fold";
 
@@ -64,8 +68,14 @@ const text = (value) => ({ type: "text", value });
 export function stretches(source, marks) {
   const ranges = marks
     .map((mark) => {
-      const found = find(source, mark.q);
-      return found && { mark, ...widened(source, mark.q, found) };
+      let { q } = mark;
+      let found = find(source, q);
+      if (!found && hasSimpleHtml(q)) {
+        // Its line breaks and bold words were drawn, not written.
+        q = withoutSimpleHtml(q);
+        found = find(source, q);
+      }
+      return found && { mark, ...widened(source, q, found) };
     })
     .filter(Boolean);
   const cuts = [...new Set(ranges.flatMap((r) => [r.a, r.b]))].sort(
@@ -471,16 +481,76 @@ export function foldTree(tree, { open, named, glance = false }) {
   return made;
 }
 
+// ---- What is searched for ----
+
+/** What a match carries, in a tree or in plain text. */
+export const hitProps = (index, current) => ({
+  "data-testid": "session-search-match",
+  "data-match-index": index,
+  "data-active": index === current ? "true" : "false",
+});
+
 /**
- * The rehype plugin of one reply. `onFolds` is told how many folds it has;
- * `whole` leaves everything open.
+ * Marks where `query` stands in a tree as it reads, across code, bold and
+ * links. `indexes` are the numbers of this message's matches, in their order.
+ * Returns how many places it marked: words that stand only in the source, as
+ * a typed backquote does, are in none.
+ */
+export function hitTree(tree, { query, indexes, current }) {
+  const word = query.trim();
+  if (!word) return 0;
+  const { s, parts } = seen(tree);
+  const pattern = new RegExp(
+    word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"),
+    "giu",
+  );
+  const hits = [...s.matchAll(pattern)]
+    .slice(0, indexes.length)
+    .map((match, k) => ({
+      from: match.index,
+      to: match.index + match[0].length,
+      props: hitProps(indexes[k], current),
+    }));
+  if (!hits.length) return 0;
+  parts.forEach(({ at, node, parent }) => {
+    const mine = hits.filter(
+      (one) => one.from < at + node.value.length && one.to > at,
+    );
+    if (!mine.length) return;
+    const pieces = [];
+    let done = 0;
+    mine.forEach(({ from, to, props }) => {
+      const x = Math.max(from - at, 0);
+      const y = Math.min(to - at, node.value.length);
+      if (x > done) pieces.push(text(node.value.slice(done, x)));
+      pieces.push(
+        element("mark", { className: ["hit"], ...props }, [
+          text(node.value.slice(x, y)),
+        ]),
+      );
+      done = y;
+    });
+    if (done < node.value.length) pieces.push(text(node.value.slice(done)));
+    parent.children.splice(parent.children.indexOf(node), 1, ...pieces);
+  });
+  return hits.length;
+}
+
+/**
+ * The rehype plugin of one reply. `onDrawn` is told how many folds it has and
+ * how many of `hits` it shows; `whole` leaves everything open, and so does a
+ * reply in which what is searched for was found. `blind`: what is marked does
+ * not count for what folds.
  */
 export const rehypeReader =
-  ({ marks, whole = false, open, named, glance, onFolds }) =>
+  ({ marks, whole = false, blind = false, hits = null, onDrawn, ...folding }) =>
   () =>
   (tree) => {
-    markTree(tree, marks);
-    onFolds?.(whole ? 0 : foldTree(tree, { open, named, glance }));
+    if (!blind) markTree(tree, marks);
+    const drawn = hits ? hitTree(tree, hits) : 0;
+    const folds = whole || drawn ? 0 : foldTree(tree, folding);
+    if (blind) markTree(tree, marks);
+    onDrawn?.({ folds, hits: drawn });
   };
 
 // ---- The words of a folded reply ----

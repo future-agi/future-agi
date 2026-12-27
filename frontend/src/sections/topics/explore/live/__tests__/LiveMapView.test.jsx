@@ -11,16 +11,15 @@ import {
 } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { MapView } from "../../ConversationMap";
 import { semanticCloud } from "../../conversationLayout";
 import TopicMap from "../../topic/TopicMap";
-import {
-  found,
-  refund,
-} from "src/sections/projects/TracesDrawer/reading/__tests__/conversations";
+import { refund } from "src/sections/projects/TracesDrawer/reading/__tests__/conversations";
+import { readingQuery } from "../../api/topicSessionsApi";
 import MapTranscript from "../MapTranscript";
 import { MapLabel } from "../MapMarks";
 
@@ -38,18 +37,13 @@ vi.mock("../../api/reviewApi", () => ({
     },
   }),
 }));
-const transcript = vi.hoisted(() => ({
-  read: { data: null, isLoading: false },
-}));
-vi.mock("../../api/topicSessionsApi", () => ({
-  useTranscript: () => transcript.read,
-}));
-// What people say of a reading has its own tests.
-const verdicts = vi.hoisted(() => ({
-  asked: vi.fn(() => ({ verdict: null })),
-}));
-vi.mock("src/sections/projects/TracesDrawer/reading/useVerdicts", () => ({
-  default: verdicts.asked,
+// The screen a conversation is read in has its own tests.
+const shown = vi.hoisted(() => ({ screen: vi.fn() }));
+vi.mock("../../../conversation/ConversationReader", () => ({
+  default: (props) => {
+    shown.screen(props);
+    return <div role="dialog" aria-label="Conversation" />;
+  },
 }));
 vi.mock("notistack", () => ({
   enqueueSnackbar: vi.fn(),
@@ -1959,177 +1953,60 @@ describe("a map label", () => {
 
 describe("a dot read over the map", () => {
   const point = model.groups[0].points[0];
-  const reader = (extra = {}) =>
+  const reader = ({ known = null, ...extra } = {}) => {
+    const client = new QueryClient();
+    if (known) {
+      const { queryKey } = readingQuery("p1", point.id, "want");
+      client.setQueryData(queryKey, known);
+    }
     render(
-      <MemoryRouter>
+      <QueryClientProvider client={client}>
         <ThemeProvider theme={theme}>
           <MapTranscript
             projectId="p1"
             lens="want"
-            point={{ ...point, attrs: { prompt_version: "v2.4" } }}
+            point={point}
             group={model.groups[0]}
             meta={payload.meta}
             onClose={vi.fn()}
             {...extra}
           />
         </ThemeProvider>
-      </MemoryRouter>,
+      </QueryClientProvider>,
     );
+    return shown.screen.mock.calls.at(-1)[0];
+  };
 
-  // The same reader as on the topic page (topics/conversation, where what it
-  // says is tested), in one column.
-  it("shows what its reading found, the topic, how it ended and its values", () => {
-    transcript.read = {
-      isLoading: false,
-      data: refund({
-        topic: { id: "Refunds", name: "Refunds", lens: "want" },
-        links: { session_url: "/dashboard/session/1" },
-      }),
-    };
-    const onOpenTopic = vi.fn();
-    reader({ onOpenTopic });
-    const drawer = screen.getByRole("dialog", {
-      name: "Refund claimed too early",
+  it("opens in the session screen, in one column, with no next one", () => {
+    const props = reader();
+    expect(props).toMatchObject({
+      unit: "session",
+      rowData: { session_id: point.id },
+      width: "narrow",
+      labels: payload.meta.outcome_labels,
+      // Every dot of the map was read.
+      awaitsReading: true,
+      more: [],
     });
-    expect(drawer).toHaveTextContent("Refunds");
-    // The outcome in the project's own words.
-    expect(drawer).toHaveTextContent("Outcome Failed.");
-    expect(drawer).toHaveTextContent("Prompt v2.4, 1 more");
-    expect(drawer).toHaveTextContent("20 Dec");
-    expect(drawer).toHaveTextContent("I was charged twice");
-    expect(within(drawer).getByText("Broke here")).toBeInTheDocument();
-    // The dots have no order: there is no next one, and no list.
-    expect(within(drawer).queryByRole("button", { name: "Next" })).toBeNull();
-    fireEvent.click(within(drawer).getByRole("button", { name: "More" }));
-    expect(
-      screen.getByRole("menuitem", { name: "Open in Observe" }),
-    ).toHaveAttribute("href", "/dashboard/session/1");
-    fireEvent.click(screen.getByRole("menuitem", { name: "Open Refunds" }));
+    // The dots have no order, and do not say where their conversation broke:
+    // it opens at its beginning.
+    expect(props.walk).toBeUndefined();
+    expect(props.at).toBeUndefined();
+    expect(props.topic.id).toBeUndefined();
+  });
+
+  it("offers the page of its topic, once that is known", () => {
+    const topic = { id: "Refunds", name: "Refunds", lens: "want" };
+    const onOpenTopic = vi.fn();
+    const { more } = reader({ known: refund({ topic }), onOpenTopic });
+    expect(more.map((one) => one.text)).toEqual(["Open Refunds"]);
+    more[0].onClick();
     expect(onOpenTopic).toHaveBeenCalledWith(
       expect.objectContaining({ id: "Refunds" }),
       point.id,
     );
-  });
-
-  it("says what people found of its reading, and takes one's own answer", () => {
-    const data = refund({
-      topic: { id: "Refunds", name: "Refunds", lens: "want" },
-    });
-    transcript.read = { isLoading: false, data, dataUpdatedAt: 7 };
-    const said = {
-      verdict: "wrong",
-      nothing_broke: true,
-      turn: null,
-      by: { id: "a", name: "Asha" },
-      mine: false,
-      at: "2026-12-26T14:02:00Z",
-    };
-    const say = vi.fn();
-    verdicts.asked.mockReturnValue({
-      verdict: { list: [said], newest: said, mine: null, can: true, say },
-    });
-    reader();
-    expect(verdicts.asked).toHaveBeenLastCalledWith({
-      projectId: "p1",
-      topicId: "Refunds",
-      lens: "want",
-      id: point.id,
-      data,
-      at: 7,
-      can: true,
-    });
-    const drawer = screen.getByRole("dialog");
-    expect(drawer).toHaveTextContent("Asha: wrong, nothing broke.");
-    fireEvent.click(within(drawer).getByRole("button", { name: "Right" }));
-    expect(say).toHaveBeenCalledWith(
-      expect.objectContaining({ verdict: "right" }),
-    );
-    verdicts.asked.mockReturnValue({ verdict: null });
-  });
-
-  it("offers a retry when the conversation cannot be read", () => {
-    transcript.read = {
-      isLoading: false,
-      isError: true,
-      error: { statusCode: 500 },
-      refetch: vi.fn(),
-    };
-    reader();
-    expect(screen.getByText("Conversation unavailable")).toBeInTheDocument();
-    // With no topic page to open, there is no Open button.
-    expect(screen.queryByRole("button", { name: /^Open / })).toBeNull();
-    transcript.read = { data: null, isLoading: false };
-  });
-
-  it("reads what its reading recorded when the conversation is gone", () => {
-    transcript.read = {
-      isLoading: false,
-      data: {
-        topic: { id: "Refunds", name: "Refunds", lens: "want" },
-        turns: [],
-        text_missing: true,
-        diagnosis: found({
-          wanted: "The user wanted the agent to find a refund",
-          quotes: [{ text: "Where is my refund?", turn: 1 }],
-        }),
-        links: {},
-      },
-    };
-    reader();
-    expect(
-      screen.getByRole("heading", { name: "Refund claimed too early" }),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Find a refund.")).toBeInTheDocument();
-    expect(
-      screen.getByText("The words of this session are no longer stored."),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Where is my refund?")).toBeInTheDocument();
-    transcript.read = { data: null, isLoading: false };
-  });
-
-  it("says a conversation whose text can't be read can't be shown", () => {
-    transcript.read = {
-      isLoading: false,
-      data: {
-        topic: { id: "Refunds", name: "Refunds", lens: "want" },
-        turns: [],
-        text_missing: true,
-        content_unavailable: true,
-        diagnosis: found({
-          quotes: [{ text: "Where is my refund?", turn: 1 }],
-        }),
-        links: {},
-      },
-    };
-    reader();
-    expect(
-      screen.getByText("This session's text can't be shown."),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Where is my refund?")).toBeInTheDocument();
-    // Never the words for a conversation that is gone, nor a retry.
-    expect(screen.queryByText(/no longer stored/)).toBeNull();
-    expect(screen.queryByText("No retained transcript")).toBeNull();
-    expect(screen.queryByText("Conversation unavailable")).toBeNull();
-    transcript.read = { data: null, isLoading: false };
-  });
-
-  it("speaks of no quote when there is no reading of it", () => {
-    transcript.read = {
-      isLoading: false,
-      data: {
-        topic: null,
-        turns: [],
-        text_missing: true,
-        content_unavailable: true,
-        diagnosis: null,
-        links: {},
-      },
-    };
-    reader();
-    expect(
-      screen.getByText("This session's text can't be shown."),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/quote/)).toBeNull();
-    transcript.read = { data: null, isLoading: false };
+    // Not on that topic's own page.
+    cleanup();
+    expect(reader({ known: refund({ topic }) }).more).toEqual([]);
   });
 });

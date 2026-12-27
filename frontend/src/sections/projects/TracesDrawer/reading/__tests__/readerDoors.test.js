@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { readConversation } from "../../reader/conversationModel";
 import { namesIn, numberIn } from "../readerDoors";
-import { answer, found, said } from "./conversations";
+import { readingOver } from "../readingModel";
+import { answer, found, said, talkOf } from "./conversations";
 
 const names = (sentence) => namesIn(sentence).map(({ words }) => words);
 
@@ -62,10 +62,18 @@ describe("a number in a text", () => {
 });
 
 describe("where they lead", () => {
-  const doors = (sentence, messages, extra) =>
-    readConversation(
+  // The words that lead, and where: a quote's letter, "turn 1", or the turn
+  // and who speaks there.
+  const doors = (sentence, messages, extra) => {
+    const { exchanges, reading } = talkOf(
       answer(messages, { diagnosis: found({ sentence, ...extra }) }),
-    ).doors.map(({ q, v, n, msg }) => [q, v?.n ?? n ?? msg.index]);
+    );
+    const { why, doors: list } = readingOver(exchanges, reading);
+    return list.map(({ from, to, quote, turn, index, role }) => [
+      why.slice(from, to),
+      quote ?? (turn ? `turn ${index + 1}` : `${index + 1} ${role}`),
+    ]);
+  };
   const talk = [
     said(1, "user", "Compare Stripe and Adyen for 40 shops"),
     said(1, "agent", "Stripe costs 2.9% and Adyen 1.2%."),
@@ -82,7 +90,7 @@ describe("where they lead", () => {
       }),
     ).toEqual([
       // In every message: it leads nowhere in particular.
-      ["1.2%", 1],
+      ["1.2%", "1 agent"],
       ["3.5%", "A"],
     ]);
   });
@@ -94,9 +102,25 @@ describe("where they lead", () => {
         broke_turn: 2,
       }),
     ).toEqual([
-      ["2.9%", 3],
-      [undefined, 1],
+      ["2.9%", "2 agent"],
+      ["turn 1", "turn 1"],
     ]);
+  });
+
+  it("leads to the turn on the screen that the reading's number means", () => {
+    const { exchanges, reading } = talkOf(
+      answer(talk, {
+        diagnosis: found({
+          sentence: "Agent changed its mind after turn 1",
+          quotes,
+          broke_turn: 2,
+        }),
+      }),
+    );
+    // Three turns before them were left out by the reading.
+    const words = exchanges.map((one) => ({ ...one, index: one.index + 3 }));
+    const [door] = readingOver(words, reading).doors;
+    expect(door).toMatchObject({ turn: true, index: 3 });
   });
 
   it("knows a product in the small letters people type", () => {
@@ -111,7 +135,7 @@ describe("where they lead", () => {
         // Of the two after the break the quoted one goes first.
         quotes: [{ text: "not familiar with automatic1111", turn: 2 }],
       }),
-    ).toEqual([["automatic1111", "A"]]);
+    ).toEqual([["AUTOMATIC1111", "A"]]);
   });
 
   it("claims nothing for a conversation that did not break", () => {

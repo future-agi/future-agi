@@ -189,7 +189,7 @@ export function doorsOf(model) {
     if (kind === "turn") {
       const no = Number(words.slice(5));
       const turn = model.turns.find((x) => x.no === no);
-      return turn && model.turns.length > 1 ? [{ from, to, n: turn.n }] : [];
+      return turn ? [{ from, to, n: turn.n }] : [];
     }
     let places = placesOf(name);
     if (!places.length) places = placesOf(name, true);
