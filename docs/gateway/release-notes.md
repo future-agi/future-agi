@@ -254,6 +254,35 @@ has a rule that denies a model by its name, while an application asks for that m
 such calls may go on. An application that sends routing fields for OpenRouter with such a
 key leaves them out, or uses a key without the policy.
 
+### A rule on a model holds by whatever name the model is asked for, also on embeddings, speech, images and rerank
+
+- On embeddings, speech, images and rerank, the organization's own checks and the rules in the
+  gateway's config file read the model under the name that the caller asked for. A rule that
+  denies a model by its name now holds there also for the name that the provider gets: for
+  `provider/model`, and for an alias, of the routing or of an access group. On the other APIs
+  these rules read the name that is sent, as before.
+- A rule that warns or logs counts a match for such a call too, also on transcription and
+  translation. (One that blocks refuses these two for their audio, as before.)
+- What a rule refuses there by the asked name stays refused. A rule that allows the asked name
+  alone still answers the call, and so do most rules about the length or the form of a name. When
+  such a rule does not allow the model behind an alias, the timeline of the request in the
+  log says so. That is no match and raises no alert.
+- The policies of a key read the name that is sent on embeddings and speech, as before. One case
+  changes: an access group can have an alias that is spelled like the provider's own name of
+  the model, `first` for `one/first`. A policy that denies `one/first` refuses such a call
+  there too, as it does on `/v1/responses`, and as version 1.68 did.
+- A video job is asked for as `provider/model`, and its rules read that name alone, as before:
+  a rule with the bare name of the model does not hold there.
+
+Proof: `TestARuleOfTheOrganizationReadsTheRoutedModelToo`,
+`TestARuleOfTheOrganizationReadsTheNameThatAnOwnProviderGets`,
+`TestARuleReadsTheModelByEachOfItsNames`,
+`TestAnAliasSpelledLikeTheProvidersOwnNameOfTheModel`.
+
+**Who notices:** organizations with a check or a rule that denies a model by its name, while
+an application asks for that model on one of these APIs as `provider/model` or by an alias.
+**What to do:** nothing. Take the model out of the rule if such calls may go on.
+
 ### A changed gateway key takes effect on every gateway
 
 - Where several gateways, or one with Redis, serve an install, a gateway leaves a copy

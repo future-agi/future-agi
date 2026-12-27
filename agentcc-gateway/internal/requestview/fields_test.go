@@ -119,7 +119,8 @@ func TestFields_RefusesWhatItCannotWrite(t *testing.T) {
 		t.Error("a check that added a message: no error")
 	}
 	// A field with no setter cannot be rewritten.
-	f := NewFields("m", func() ([]Field, string) { return []Field{{At: "x", Text: "ssn 1"}}, "" })
+	model := "m"
+	f := NewFields(&model, func() ([]Field, string) { return []Field{{At: "x", Text: "ssn 1"}}, "" })
 	chat, _ = f.ChatRequest(context.Background())
 	rewriteMessage(t, chat, 0, "ssn ***")
 	if err := f.ApplyChecks(); err == nil || !strings.Contains(err.Error(), "cannot be written") {
@@ -145,10 +146,34 @@ func TestSearch_ReadsAndRewritesTheQuery(t *testing.T) {
 // A video job's prompt is read and rewritten in place.
 func TestVideoPrompt_RewritesThePrompt(t *testing.T) {
 	prompt := "ssn 123-45-6789"
-	v := VideoPrompt("v", &prompt)
+	video := "v"
+	v := VideoPrompt(&video, &prompt)
 	chat, _ := v.ChatRequest(context.Background())
 	rewriteMessage(t, chat, 0, "ssn ***")
 	if err := v.ApplyChecks(); err != nil || prompt != "ssn ***" {
 		t.Errorf("%v, prompt %q", err, prompt)
+	}
+}
+
+// Each request that is sent from a type of its own is read under the name that the caller
+// asked for, and knows the one that the handler puts there for the provider.
+func TestARequestOfItsOwnTypeKnowsBothNamesOfItsModel(t *testing.T) {
+	embedding, image, speech := models.EmbeddingRequest{Model: "asked", Input: json.RawMessage(`"x"`)}, models.ImageRequest{Model: "asked", Prompt: "x"}, models.SpeechRequest{Model: "asked", Input: "x"}
+	transcription, translation := models.TranscriptionRequest{Model: "asked", Prompt: "x"}, models.TranslationRequest{Model: "asked", Prompt: "x"}
+	rerank, ocr := models.RerankRequest{Model: "asked", Query: "x"}, models.OCRRequest{Model: "asked"}
+	video, prompt := "asked", "x"
+	for name, view := range map[string]struct {
+		*Fields
+		model *string
+	}{
+		"embedding": {Embedding(&embedding), &embedding.Model}, "image": {Image(&image), &image.Model}, "speech": {Speech(&speech), &speech.Model},
+		"transcription": {Transcription(&transcription), &transcription.Model}, "translation": {Translation(&translation), &translation.Model},
+		"rerank": {Rerank(&rerank), &rerank.Model}, "ocr": {OCR(&ocr), &ocr.Model}, "video": {VideoPrompt(&video, &prompt), &video},
+	} {
+		*view.model = "sent"
+		asked, sent := view.ModelNames()
+		if req, _ := view.ChatRequest(t.Context()); req != nil && req.Model != "asked" || asked != "asked" || sent != "sent" {
+			t.Errorf("%s: read as %+v, asked for as %q and sent as %q", name, req, asked, sent)
+		}
 	}
 }
