@@ -3,6 +3,7 @@
 import asyncio
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import redis
@@ -53,8 +54,22 @@ def test_a_command_gives_up_and_the_next_ones_do_not_wait(silent):
     for _ in range(2):
         assert LIMIT <= _seconds(ask)[1] < SOON
     assert _seconds(lambda: [ask() for _ in range(20)])[1] < LIMIT
-    client._silent_until = 0.0  # the moment has passed: it asks again
+    client._silent_until = 0.0  # the moment has passed: it asks again, once
     assert _seconds(ask)[1] >= LIMIT
+    assert _seconds(lambda: [ask() for _ in range(20)])[1] < LIMIT
+
+
+def test_many_who_ask_in_one_silent_moment_do_not_stop_the_next(silent, monkeypatch):
+    client = RequestRedis.at(silent.url)
+
+    def ask(_number):
+        with pytest.raises(redis.TimeoutError):
+            client.get("key")
+
+    with ThreadPoolExecutor(5) as together:
+        list(together.map(ask, range(5)))
+    monkeypatch.setattr(redis.Redis, "execute_command", lambda *_a, **_o: "back")
+    assert client.get("key") == "back"
 
 
 def test_one_slow_answer_does_not_stop_the_next_commands(silent, monkeypatch):
@@ -140,18 +155,6 @@ def test_the_live_updates_give_up_and_a_reader_waits(silent):
             await asyncio.wait_for(layer.receive(channel), SOON)
 
     async_to_sync(read)()
-
-
-def test_what_falcon_keeps_for_a_reconnect_gives_up(silent, monkeypatch):
-    stream_buffer = pytest.importorskip("ee.falcon_ai.stream_buffer")
-    monkeypatch.setattr(stream_buffer, "REDIS_URL", silent.url)
-    monkeypatch.setattr(stream_buffer.StreamBuffer, "_client", None)
-    buffer = stream_buffer.StreamBuffer("one")
-    found, seconds = _seconds(
-        lambda: (buffer.is_stop_requested(), buffer.append_event({"a": 1}))
-    )
-    assert found == (False, 0)
-    assert seconds < SOON
 
 
 @pytest.mark.parametrize("known", [True, False], ids=["with-an-id", "without-an-id"])

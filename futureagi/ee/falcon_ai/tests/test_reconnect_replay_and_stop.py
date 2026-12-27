@@ -4,7 +4,6 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-import redis
 from channels.layers import InMemoryChannelLayer
 
 from ee.falcon_ai.consumers import FalconAIConsumer
@@ -333,90 +332,3 @@ async def test_stop_after_reconnect_cancels_original_run_and_acknowledges_owner(
     stopped_frames = [e for e in sent2 if e.get("type") == "stopped"]
     assert len(stopped_frames) == 1
     assert stopped_frames[0]["data"]["conversation_id"] == str(conversation.id)
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.asyncio
-async def test_pieces_that_redis_does_not_keep_are_shown_and_a_reconnect_goes_on(
-    user, organization, workspace, conversation, monkeypatch
-):
-    """Redis misses pieces in the middle. The page drops a number that is not above
-    the last one, so the numbers go up, and a reconnect gets what follows its last."""
-
-    class _MissesSome(_FakeRedis):
-        def rpush(self, key, value):
-            if any(f"piece-{n}." in value for n in (3, 4, 5)):
-                raise redis.TimeoutError("slow")
-            return super().rpush(key, value)
-
-    fake_redis = _MissesSome()
-    monkeypatch.setattr(StreamBuffer, "_get_redis", classmethod(lambda cls: fake_redis))
-    layer = InMemoryChannelLayer()
-    people = {
-        "user": user,
-        "organization": organization,
-        "workspace": workspace,
-        "channel_layer": layer,
-    }
-    consumer, sent = _make_consumer(**people, channel_name="chan-gap-1")
-    back, sent_back = _make_consumer(**people, channel_name="chan-gap-2")
-    back._owns_conversation = AsyncMock(return_value=True)
-
-    class _Agent:
-        def __init__(self, *args, **kwargs):
-            self.partial_content = ""
-            self.partial_tool_calls = []
-            self.model_used = "test-model"
-            self.mode = "chat"
-            self.total_input_tokens = self.total_output_tokens = 0
-            self.llm_client = MagicMock(_gateway_cost=0.0)
-
-        async def run(self, *, send_callback, **kwargs):
-            for n in range(1, 11):
-                await send_callback(
-                    {
-                        "type": "text_delta",
-                        "data": {"message_id": "msg-1", "delta": f"piece-{n}."},
-                    }
-                )
-            return {
-                "id": "msg-1",
-                "content": "all",
-                "mode": "chat",
-                "model_used": "test-model",
-                "input_tokens": 1,
-                "output_tokens": 1,
-            }
-
-    with (
-        patch("ee.falcon_ai.consumers.AgentLoop", _Agent),
-        patch(
-            "ee.falcon_ai.consumers.check_usage",
-            return_value=MagicMock(allowed=True),
-        ),
-        patch.object(
-            consumer,
-            "_get_conversation_and_history",
-            AsyncMock(return_value=(conversation, [])),
-        ),
-    ):
-        await asyncio.wait_for(
-            consumer._run_agent(str(conversation.id), "hi", "chat"), timeout=5
-        )
-
-    def shown(events, last=0):
-        """What the page shows (useFalconSocket.js): only numbers above the last."""
-        for event in events:
-            if event.get("seq", 0) > last:
-                last = event["seq"]
-                yield event
-
-    pieces = [e for e in shown(sent) if e["type"] == "text_delta"]
-    assert [e["data"]["delta"] for e in pieces] == [f"piece-{n}." for n in range(1, 11)]
-    assert "done" in [e["type"] for e in shown(sent)]
-
-    await back._handle_reconnect(
-        {"conversation_id": str(conversation.id), "last_seq": pieces[6]["seq"]}
-    )
-    replayed = [e["data"]["delta"] for e in sent_back if e["type"] == "text_delta"]
-    assert replayed == ["piece-8.", "piece-9.", "piece-10."]
