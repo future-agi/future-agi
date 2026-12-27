@@ -12,6 +12,7 @@ from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.apps import apps
 from django.utils import timezone
 
 from accounts.models import Organization
@@ -322,6 +323,10 @@ class TestTheDeletionWorkerWithoutCloud:
             )
         assert days == expected
 
+    @pytest.mark.skipif(
+        apps.is_installed("ee.cloud.control_plane"),
+        reason="beside the private part of Cloud, that part answers this address",
+    )
     def test_what_an_owner_shortens_is_deleted_and_the_answer_says_the_same(
         self, auth_client, organization
     ):
