@@ -914,6 +914,22 @@ Proof: `catalog.test.js`, `SiemExportDrawer.test.jsx`, `GeneralTab.siem.test.jsx
 
 **Who notices:** Owners and Admins on the pages of tool servers. **What to do:** nothing.
 
+### A Gemini model gets a level of reasoning that it has
+
+- `reasoning_effort` goes to Gemini as its thinking level, and Google answered 400 to a level
+  that the model does not have. The model now gets the nearest one that it has: `minimal`
+  becomes `low` on Gemini 4 Carbon, and `xhigh` becomes `high`. `none` is the least level,
+  because thinking cannot be turned off from Gemini 3 on.
+- Gemini 2.5 has no levels. Gemini 2.5 Flash-Lite, and 2.5 Flash and Pro on Vertex AI, get
+  the budget that Google's page names for the level: 1,024 for `low`, 8,192 for `medium`,
+  24,576 for `high`. `none` turns thinking off where the model allows it.
+- A level that the model has, and a `thinking_budget`, go out as before.
+
+Proof: `TestGeminiGetsALevelThatItsModelHas`.
+
+**Who notices:** chat programs that send `reasoning_effort` to a Gemini model without that
+level. **What to do:** nothing.
+
 ### A stored MCP credential shows its last use
 
 - "Last used" under Connectors & MCP > Security & approvals > Credentials stayed empty for
