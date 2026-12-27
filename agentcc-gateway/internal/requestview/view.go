@@ -275,8 +275,9 @@ func (m *message) addImage(url string) {
 
 // builder assembles the chat request from d.
 type builder struct {
-	c chat
-	d *doc
+	c         chat
+	d         *doc
+	toolNames map[string]struct{}
 }
 
 func newBuilder(d *doc) *builder {
@@ -351,16 +352,21 @@ func (b *builder) tool(name, description string, parameters json.RawMessage, at 
 		Function: models.ToolFunction{Name: name, Description: description, Parameters: parameters}})
 	b.c.tools = append(b.c.tools, toolSite{at: at, schema: schema, description: description, parameters: parameters,
 		first: models.ToolFunction{Description: description, Parameters: parameters}})
+	if b.toolNames != nil {
+		b.toolNames[name] = struct{}{}
+	}
 }
 
 // hasTool says whether the request already offers a tool named name.
 func (b *builder) hasTool(name string) bool {
-	for _, t := range b.c.req.Tools {
-		if t.Function.Name == name {
-			return true
+	if b.toolNames == nil {
+		b.toolNames = make(map[string]struct{}, len(b.c.req.Tools))
+		for _, t := range b.c.req.Tools {
+			b.toolNames[t.Function.Name] = struct{}{}
 		}
 	}
-	return false
+	_, ok := b.toolNames[name]
+	return ok
 }
 
 // marshal is v as JSON, without HTML escaping, so the checks read text as

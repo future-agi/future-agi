@@ -235,6 +235,8 @@ import {
   traceListDeleteActions,
   useCanDeleteTraces,
 } from "src/components/traceDetail/traceDelete";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
+import { gateObserveWriteActions } from "./bulkActionPermissions";
 import {
   traceIdsFromGridRowIds,
   traceRefsFromGridRowIds,
@@ -327,6 +329,7 @@ import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulate
 import { dateFilterEqual, filtersContentEqual } from "../saved-view-utils";
 import { useCreateReplaySessions } from "src/api/project/replay-sessions";
 import { enqueueSnackbar } from "notistack";
+import { useAnnotationGridRefresh } from "./useAnnotationGridRefresh";
 import { useSpanAnnotationSave } from "./useSpanAnnotationSave";
 import {
   useUpdateSavedView,
@@ -892,6 +895,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   });
   const [openAnnotateDrawer, setOpenAnnotateDrawer] = useState(false);
   const canDeleteTraces = useCanDeleteTraces();
+  const { canEdit: canEditObserve } = useObserveProjectPermissions();
   // The trace ids the delete dialog confirms. They stay set while the dialog
   // closes, so its text does not change during the close.
   const [deleteTraceIds, setDeleteTraceIds] = useState([]);
@@ -1012,9 +1016,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       unreadable: false,
     });
   }
+  const refreshSpanGridAfterAnnotation = useAnnotationGridRefresh(() =>
+    refreshGridRef(
+      selectedGraph === "compare" ? compareSpanGridRef : primarySpanGridRef,
+    ),
+  );
   const { mutate: addAnnotationValues } = useSpanAnnotationSave({
     projectId: observeId,
     onSaved: () => setOpenAnnotateDrawer(false),
+    onWritten: refreshSpanGridAfterAnnotation,
   });
   // The environment test's hand-off, anchored on the bulk action.
   const [evidenceAnchor, setEvidenceAnchor] = useState(null);
@@ -5133,38 +5143,41 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               bulkActions={(() => {
                 if (projectSource === PROJECT_SOURCE.SIMULATOR) {
                   return withoutReplayForRestrictedOrgs(
-                    [
-                      // First, and shown to every organization,
-                      // environment-only ones included.
-                      evidenceAction,
-                      {
-                        id: REPLAY_ACTION_ID,
-                        label: "Replay Calls",
-                        icon: "solar:play-linear",
-                      },
-                      {
-                        id: "dataset",
-                        label: "Move to dataset",
-                        icon: "solar:move-to-folder-linear",
-                      },
-                      {
-                        id: "tags",
-                        label: "Add tags",
-                        icon: "solar:tag-linear",
-                      },
-                      {
-                        id: "annotation-queue",
-                        label: "Add to annotation queue",
-                        icon: "solar:clipboard-list-linear",
-                        disabled:
-                          !simCallFilterSelectionMode &&
-                          (selectedCallIds?.length || 0) > 0 &&
-                          (simCallMeta.unavailableSelectedCount || 0) >=
-                            (selectedCallIds?.length || 0),
-                        disabledReason:
-                          "Selected calls are still in progress. Wait for traces to finish before adding them to an annotation queue.",
-                      },
-                    ],
+                    gateObserveWriteActions(
+                      [
+                        // First, and shown to every organization,
+                        // environment-only ones included.
+                        evidenceAction,
+                        {
+                          id: REPLAY_ACTION_ID,
+                          label: "Replay Calls",
+                          icon: "solar:play-linear",
+                        },
+                        {
+                          id: "dataset",
+                          label: "Move to dataset",
+                          icon: "solar:move-to-folder-linear",
+                        },
+                        {
+                          id: "tags",
+                          label: "Add tags",
+                          icon: "solar:tag-linear",
+                        },
+                        {
+                          id: "annotation-queue",
+                          label: "Add to annotation queue",
+                          icon: "solar:clipboard-list-linear",
+                          disabled:
+                            !simCallFilterSelectionMode &&
+                            (selectedCallIds?.length || 0) > 0 &&
+                            (simCallMeta.unavailableSelectedCount || 0) >=
+                              (selectedCallIds?.length || 0),
+                          disabledReason:
+                            "Selected calls are still in progress. Wait for traces to finish before adding them to an annotation queue.",
+                        },
+                      ],
+                      canEditObserve,
+                    ),
                     restrictSimulateToEnvironments,
                   );
                 }
@@ -5211,21 +5224,24 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   selectAllCount: traceSelectionCount.count,
                   canDelete: canDeleteTraces,
                 });
-                return selectedTab === "trace"
-                  ? [
-                      evidenceAction,
-                      compareAction,
-                      ...all.filter((a) => a.id !== "annotate"),
-                      ...deleteAction,
-                    ]
-                  : [
-                      {
-                        ...evidenceAction,
-                        disabled: true,
-                        disabledReason: HANDOFF_COPY.notSpans,
-                      },
-                      ...all,
-                    ];
+                return gateObserveWriteActions(
+                  selectedTab === "trace"
+                    ? [
+                        evidenceAction,
+                        compareAction,
+                        ...all.filter((a) => a.id !== "annotate"),
+                        ...deleteAction,
+                      ]
+                    : [
+                        {
+                          ...evidenceAction,
+                          disabled: true,
+                          disabledReason: HANDOFF_COPY.notSpans,
+                        },
+                        ...all,
+                      ],
+                  canEditObserve,
+                );
               })()}
               selectedCount={
                 projectSource === PROJECT_SOURCE.SIMULATOR

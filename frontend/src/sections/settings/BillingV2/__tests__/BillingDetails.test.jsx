@@ -257,6 +257,40 @@ describe("Billing details", () => {
     expect(dialog.queryByRole("alert")).toBeNull();
   });
 
+  it("keeps the form open when the server asks to look at the tax ID again", async () => {
+    const asks = '"00123" has not the usual form of a tax number of Morocco.';
+    state.post.mockResolvedValueOnce({
+      data: { status: true, result: { message: "ok", tax_id_note: asks } },
+    });
+    show();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Edit details" }),
+    );
+    const form = within(screen.getByRole("dialog"));
+    expect(
+      form.getByText("The tax number of your company in Germany."),
+    ).toBeInTheDocument();
+    await userEvent.clear(form.getByLabelText("Tax ID"));
+    await userEvent.type(form.getByLabelText("Tax ID"), "00123");
+    await userEvent.click(form.getByRole("button", { name: "Save details" }));
+
+    expect(await form.findByText(asks)).toBeInTheDocument();
+    expect(form.getByRole("button", { name: "Save details" })).toBeDisabled();
+    await userEvent.click(form.getByRole("button", { name: "Done" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("opens the form for who comes from the window of a purchase", async () => {
+    window.location.hash = "#billing-details";
+    show();
+
+    const form = within(await screen.findByRole("dialog"));
+    expect(form.getByLabelText("Company")).toHaveValue("Example GmbH");
+    window.location.hash = "";
+  });
+
   it("asks for the country of a tax ID before it sends it", async () => {
     stored = { ...DETAILS, country: null, tax_id: null };
     const dialog = await openForm();

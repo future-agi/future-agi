@@ -695,7 +695,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 				if t.Function.Strict != nil && *t.Function.Strict {
 					strictDecls++
 				} else {
-					params = normalizeToolSchema(params)
+					params, _ = req.GeminiTool(params)
 				}
 				decls = append(decls, geminiFuncDecl{
 					Name:                 t.Function.Name,

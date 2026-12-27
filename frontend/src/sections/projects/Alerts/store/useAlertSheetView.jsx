@@ -56,6 +56,7 @@ export const useAlertSheetView = () => {
         // this monitor instead, and do not resolve anything until every page
         // has loaded. Keeping this inside the mutation also keeps it pending.
         const selectedIds = new Set();
+        let skippedResolved = false;
         let pageNumber = 0;
         let totalPages = 1;
         do {
@@ -84,17 +85,33 @@ export const useAlertSheetView = () => {
           }
           for (const log of logs.results) {
             if (!log?.id) throw new Error("Could not load the selected issues");
-            if (!monitor.excludingIds.has(log.id)) selectedIds.add(log.id);
+            if (monitor.excludingIds.has(log.id)) continue;
+            if (log.resolved) {
+              skippedResolved = true;
+              continue;
+            }
+            selectedIds.add(log.id);
           }
           pageNumber += 1;
         } while (pageNumber < totalPages);
         ids = Array.from(selectedIds);
+        if (!ids.length) {
+          return skippedResolved ? { alreadyResolved: true } : null;
+        }
       }
       if (!ids?.length) return null;
       return axios.post(endpoints.project.resolveAlerts, { log_ids: ids });
     },
     onSuccess: (data) => {
       if (!data) return;
+      if (data.alreadyResolved) {
+        enqueueSnackbar("Selected issues are already resolved.", {
+          variant: "info",
+        });
+        store.handleClearSelection();
+        handleCancelSelection();
+        return;
+      }
       enqueueSnackbar(data.data.result, { variant: "success" });
       store.handleClearSelection();
       refreshGrid();
@@ -173,7 +190,17 @@ export const useAlertSheetView = () => {
         [PropertyName.list]: [],
       });
     } else if (store?.selectedRows?.length > 0) {
-      const ids = store?.selectedRows?.map((row) => row?.id);
+      const ids = store.selectedRows
+        .filter((row) => row?.id && !row?.resolved)
+        .map((row) => row.id);
+      if (!ids.length) {
+        enqueueSnackbar("Selected issues are already resolved.", {
+          variant: "info",
+        });
+        store.handleClearSelection();
+        handleCancelSelection();
+        return;
+      }
       resolveAlerts({ log_ids: ids });
       trackEvent(Events.alertIssueResolvedClicked, {
         [PropertyName.id]: store?.alertRuleDetails?.id,

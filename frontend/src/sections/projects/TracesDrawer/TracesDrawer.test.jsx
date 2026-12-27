@@ -1054,4 +1054,23 @@ describe("Session conversation paging", () => {
     });
     expect(state.fetchNext).not.toHaveBeenCalled();
   });
+
+  it("passes projectId and active sessionId to Header so session Comments render", () => {
+    render(
+      <TracesDrawer
+        open
+        onClose={vi.fn()}
+        projectId="p1"
+        rowData={{ session_id: "session-1" }}
+      />,
+    );
+    expect(state.header.projectId).toBe("p1");
+    expect(state.header.sessionId).toBe("session-1");
+
+    act(() => {
+      state.header.handleNextTrace();
+    });
+    expect(state.header.projectId).toBe("p1");
+    expect(state.header.sessionId).toBe("session-2");
+  });
 });

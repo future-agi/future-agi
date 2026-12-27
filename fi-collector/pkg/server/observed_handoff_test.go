@@ -78,7 +78,7 @@ func TestObservedHandoffGapAfterSourceCommit(t *testing.T) {
 				return response, nil
 			})
 			deadLetter := t.TempDir() + "/spans.jsonl"
-			writer := newSpanTestWriter(t, "http://offline.invalid", deadLetter)
+			writer := newSpanTestWriter(t, "https://offline.invalid", deadLetter)
 			t.Cleanup(func() { _ = writer.Close() })
 			catalog := &propertyCatalogWriterStub{err: tc.catalogErr}
 			var notified []traceavailable.Root

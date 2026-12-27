@@ -372,8 +372,9 @@ func (h *Handlers) passesOverLackedTool(rc *models.RequestContext, p providers.P
 // (models.NextRequest). The marks are the last one's: those of a refused request
 // can still come when the next one is under way.
 type dispatchTrace struct {
-	last  atomic.Pointer[dispatchMarks]
-	wrote func() // called after each send, on the transport's goroutine; nil for none
+	last      atomic.Pointer[dispatchMarks]
+	wrote     func()      // called after each send, on the transport's goroutine; nil for none
+	preparing atomic.Bool // the adapter still prepares its request (models.Preparing)
 }
 
 type dispatchMarks struct {
@@ -395,7 +396,7 @@ func (m *dispatchMarks) atUpstream() bool {
 
 // trace returns ctx observed by d.
 func (d *dispatchTrace) trace(ctx context.Context) context.Context {
-	return d.next(models.WithNextRequest(ctx, d.next))
+	return d.next(models.WithPreparing(models.WithNextRequest(ctx, d.next), &d.preparing))
 }
 
 func (d *dispatchTrace) next(ctx context.Context) context.Context {

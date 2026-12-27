@@ -96,13 +96,13 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		poolSize = defaultConnPoolSize
 	}
 
-	transport := &http.Transport{
+	transport := answer.Transport(&http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     idleConnTimeout,
 		ForceAttemptHTTP2:   true,
 		DialContext:         cfg.DialContext,
-	}
+	})
 
 	return &Provider{
 		Provider: speechProvider,

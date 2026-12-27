@@ -83,14 +83,14 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 	}
 
 	// Use the configured transport dialer and proxy settings.
-	transport := &http.Transport{
+	transport := answer.Transport(&http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     90 * time.Second,
 		ForceAttemptHTTP2:   true,
 		DialContext:         cfg.DialContext,
 		Proxy:               cfg.Proxy,
-	}
+	})
 
 	return &Provider{
 		id:      id,

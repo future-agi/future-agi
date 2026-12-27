@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -1399,7 +1400,7 @@ func rehydrateAccountPoolOnce(
 		retryable := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
 		return payload, retryable, errors.New("control plane state returned status " + strconv.Itoa(resp.StatusCode))
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	if err := answer.Decode(resp.Body, 16<<20, &payload); err != nil {
 		return payload, false, err
 	}
 	return payload, false, nil

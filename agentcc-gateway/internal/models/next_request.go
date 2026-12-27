@@ -1,6 +1,9 @@
 package models
 
-import "context"
+import (
+	"context"
+	"sync/atomic"
+)
 
 type nextRequestKey struct{}
 
@@ -19,4 +22,24 @@ func NextRequest(ctx context.Context) context.Context {
 		return next(ctx)
 	}
 	return ctx
+}
+
+type preparingKey struct{}
+
+// WithPreparing returns ctx for an attempt whose server watches, with on, whether its
+// adapter still prepares the request (Preparing).
+func WithPreparing(ctx context.Context, on *atomic.Bool) context.Context {
+	return context.WithValue(ctx, preparingKey{}, on)
+}
+
+// Preparing is called by an adapter before work on its request that can take long, such
+// as the download of a file. An attempt that ends before ready is called ended without
+// the provider, also when the server sees that end before the adapter's error.
+func Preparing(ctx context.Context) (ready func()) {
+	on, ok := ctx.Value(preparingKey{}).(*atomic.Bool)
+	if !ok {
+		return func() {}
+	}
+	on.Store(true)
+	return func() { on.Store(false) }
 }

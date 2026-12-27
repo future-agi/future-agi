@@ -57,6 +57,11 @@ from agentcc.serializers.org_config import (
     validate_guardrail_credentials,
     validate_inline_key_policies,
 )
+from agentcc.services.approval_store import (
+    NO_STORE_CODE,
+    NO_STORE_MESSAGE,
+    refused_switch_on,
+)
 from agentcc.services.cap_ledger_status import (
     caps_enabled,
     require_cap_ledger_for_activation,
@@ -69,6 +74,7 @@ from agentcc.services.config_push import (
     validate_org_config,
 )
 from agentcc.services.config_sync_receipts import collect_sync_warnings
+from agentcc.services.config_values import reject_changed_bad_values
 from agentcc.services.guardrail_sync import (
     UI_GUARDRAILS_POLICY_NAME,
     ActiveVersionConflictError,
@@ -323,6 +329,10 @@ class AgentccOrgConfigViewSet(
                 return self._gm.bad_request(write_serializer.errors)
 
             data = write_serializer.validated_data
+            if refused_switch_on(org, data.get("mcp")):
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT, NO_STORE_MESSAGE, code=NO_STORE_CODE
+                )
 
             # All that a self-hosted install without a licence is refused.
             sent_on = {
@@ -661,6 +671,7 @@ class AgentccOrgConfigViewSet(
                 # Fail closed: a version the gateway contract rejects must not
                 # become active. Raising here rolls the whole save back.
                 validate_org_config(config)
+                reject_changed_bad_values(config, active)
                 require_licence_to_turn_on(
                     active,
                     config,

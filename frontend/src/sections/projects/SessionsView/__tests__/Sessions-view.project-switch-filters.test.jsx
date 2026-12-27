@@ -118,6 +118,10 @@ vi.mock("src/api/project/project-detail", () => ({
   useGetProjectDetails: () => ({ data: { source: "traces" } }),
 }));
 vi.mock("src/api/project/saved-views", () => ({
+  classifySavedViewError: () => ({ kind: "unknown" }),
+  useGetSavedViews: () => ({ data: { custom_views: [] } }),
+  useGetWorkspaceSavedViews: () => ({ data: { custom_views: [] } }),
+  useRefreshSavedViews: () => vi.fn(),
   useUpdateSavedView: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateWorkspaceSavedView: () => ({ mutate: vi.fn(), isPending: false }),
 }));

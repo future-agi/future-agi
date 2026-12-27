@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -93,7 +94,7 @@ func (p *PineconeBackend) Search(scope, text, model string) *models.ChatCompleti
 			Metadata map[string]interface{} `json:"metadata"`
 		} `json:"matches"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := answer.Decode(resp.Body, maxSemanticResponseBytes, &result); err != nil {
 		return nil
 	}
 
@@ -186,6 +187,6 @@ func (p *PineconeBackend) Len() int {
 	var result struct {
 		TotalVectorCount int `json:"totalVectorCount"`
 	}
-	json.NewDecoder(resp.Body).Decode(&result)
+	_ = answer.Decode(resp.Body, maxSemanticResponseBytes, &result)
 	return result.TotalVectorCount
 }

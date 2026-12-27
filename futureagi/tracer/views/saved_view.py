@@ -125,14 +125,18 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             instance.created_by_id is not None
             and instance.created_by_id == self.request.user.id
         )
+        role = self._workspace_roles[instance.workspace_id]
+        can_write = role in RolePermissions.WRITE_ACCESS_ROLES
         return {
             "is_owner": owner,
-            "can_edit": owner,
-            "can_delete": owner
-            or (
-                instance.visibility == "project"
-                and self._workspace_roles[instance.workspace_id]
-                in RolePermissions.ADMIN_ROLES
+            "can_edit": owner and can_write,
+            "can_delete": can_write
+            and (
+                owner
+                or (
+                    instance.visibility == "project"
+                    and role in RolePermissions.ADMIN_ROLES
+                )
             ),
         }
 

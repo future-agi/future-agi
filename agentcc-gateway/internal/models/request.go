@@ -64,8 +64,13 @@ type ChatCompletionRequest struct {
 	// SchemaAsBefore and AsBefore mark the earlier form of an attempt: every adapter
 	// sends the schema of its answer, and everything else, as it did before the gateway
 	// added anything to a client's request (added_parts.go).
+	// ToolsAsBefore is the same for the schemas of its functions alone.
 	SchemaAsBefore bool `json:"-"`
-	AsBefore       bool `json:"-"`
+	ToolsAsBefore  bool `json:"-"`
+	// ToolWords keeps how the functions go to Gemini, so that a hold, a note and an
+	// attempt ask it once (gemini_tool_schema.go). nil works, too.
+	ToolWords *ToolWords `json:"-"`
+	AsBefore  bool       `json:"-"`
 
 	Model               string          `json:"model"`
 	Messages            []Message       `json:"messages"`

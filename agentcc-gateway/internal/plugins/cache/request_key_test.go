@@ -60,7 +60,10 @@ func TestCacheKeyDecidesEveryRequestField(t *testing.T) {
 		"FormatBefore": leftOut(&models.ResponseFormat{Type: "json_object"}),
 		// Set on an attempt's own copy.
 		"SchemaAsBefore": leftOut(true),
-		"AsBefore":       leftOut(true),
+		"ToolsAsBefore":  leftOut(true),
+		// Made from the functions, which count.
+		"ToolWords": leftOut(&models.ToolWords{}),
+		"AsBefore":  leftOut(true),
 	}
 
 	base := BuildCacheKey(cache.NoOrgScope, "default", makeReq("gpt-4o", "hello"))

@@ -140,18 +140,20 @@ class TestAlertDispatcher:
         with patch.object(alert_dispatcher, "start_dispatch"):
             recorded = alert_dispatcher.record_request_events(
                 organization,
-                [
-                    {
-                        "event": "error.occurred",
-                        "at": now.isoformat(),
-                        "context": {"Model": "gpt-4o", "Status": 500},
-                    },
-                    {
-                        "event": "error.occurred",
-                        "at": now.isoformat(),
-                        "context": {"Model": "gpt-4o", "Status": 502},
-                    },
-                ],
+                {
+                    alert.pk: [
+                        {
+                            "event": "error.occurred",
+                            "at": now.isoformat(),
+                            "context": {"Model": "gpt-4o", "Status": 500},
+                        },
+                        {
+                            "event": "error.occurred",
+                            "at": now.isoformat(),
+                            "context": {"Model": "gpt-4o", "Status": 502},
+                        },
+                    ]
+                },
             )
         assert recorded == 1
         alert.refresh_from_db()
@@ -204,13 +206,15 @@ class TestAlertDispatcher:
         with patch.object(alert_dispatcher, "start_dispatch"):
             alert_dispatcher.record_request_events(
                 organization,
-                [
-                    {
-                        "event": "error.occurred",
-                        "at": (now + timedelta(minutes=2)).isoformat(),
-                        "context": {"Model": "gpt-4o", "Status": 503},
-                    }
-                ],
+                {
+                    alert.pk: [
+                        {
+                            "event": "error.occurred",
+                            "at": (now + timedelta(minutes=2)).isoformat(),
+                            "context": {"Model": "gpt-4o", "Status": 503},
+                        }
+                    ]
+                },
             )
         with patch.object(
             email_sender, "send_alert_digest", return_value={"success": True}
