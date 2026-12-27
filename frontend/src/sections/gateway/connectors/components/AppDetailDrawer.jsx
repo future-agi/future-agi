@@ -1753,8 +1753,8 @@ export default function AppDetailDrawer({
       </Typography>
       {server?.server_host && (
         <Typography typography="s2" color="text.secondary">
-          This sign-in is for the server at{" "}
-          <HostText>{server.server_host}</HostText>. {LEAVE_WARNING}
+          The server at <HostText>{server.server_host}</HostText> gets the
+          access. {LEAVE_WARNING}
         </Typography>
       )}
       <Typography typography="s2" color="text.secondary">

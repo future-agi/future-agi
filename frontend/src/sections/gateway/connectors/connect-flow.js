@@ -99,16 +99,19 @@ export function authorizeTarget(url, apiBase = HOST_API) {
   return null;
 }
 
-// The host that a sign-in is for, from the address authorizeTarget returned: the
-// MCP server's, which the API names there (RFC 8707 "resource"), else the sign-in
-// page's own. Said before the person leaves for that page.
-export function signInHost(target) {
+// Where a sign-in leads, from the address authorizeTarget returned: the host of
+// the `page` where the person signs in, and of the `server` that gets the access,
+// which the API names there (RFC 8707 "resource"); "" when it names none. Said
+// before the person leaves for that page.
+export function signInHosts(target) {
   const url = new URL(target);
+  let server = "";
   try {
-    return new URL(url.searchParams.get("resource")).hostname || url.hostname;
+    server = new URL(url.searchParams.get("resource")).hostname;
   } catch {
-    return url.hostname;
+    // A sign-in may name no server.
   }
+  return { page: url.hostname, server };
 }
 
 // What to do when the vendor's page is not about the server named before it.

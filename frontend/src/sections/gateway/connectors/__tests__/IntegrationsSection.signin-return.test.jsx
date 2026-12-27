@@ -342,10 +342,8 @@ it("names the server's host where the sign-in starts", async () => {
     }),
   );
   const { drawer } = await returnFrom();
-  expect(
-    within(drawer).getByText(/^This sign-in is for the server at/),
-  ).toHaveTextContent(
-    "This sign-in is for the server at mcp.slate-mail.example.com. If the page that opens asks for access to something else, close it.",
+  expect(within(drawer).getByText(/^The server at/)).toHaveTextContent(
+    "The server at mcp.slate-mail.example.com gets the access. If the page that opens asks for access to something else, close it.",
   );
 });
 
