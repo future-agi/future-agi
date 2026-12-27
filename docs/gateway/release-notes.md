@@ -235,6 +235,21 @@ Proof: `TestALongToolCallInOnePieceReachesAMessagesClient`,
 **Who notices:** applications on Anthropic's SDK that stream with a model of Google, or of a
 server that sends calls in one piece. **What to do:** nothing.
 
+### A streamed tool call begins as soon as it can, also with a long id or a repeated name
+
+- `/v1/messages`, streamed: a call of a Google model whose thoughts have a long signature ended
+  the answer with an error. The signature stands in the id of the call, and an id of more than
+  64 KiB was too long. One id or name can have 2 MiB now, and a call that has begun does not
+  count for the limit of what waits.
+- A provider that writes the name of the call on each piece of it, or its id, ended the answer
+  with `tool identity changed after start`, or gave the name twice in one. The same name again
+  is no change now. Another one still is.
+
+Proof: `TestALongCallThatCanBeginDoesNotCountAsWaiting`, `TestStreamToolStateBounds`.
+
+**Who notices:** applications on Anthropic's SDK that stream tool calls with a model of another
+provider. **What to do:** nothing.
+
 ### A request that a model server refuses keeps its status
 
 - A provider in OpenAI's format can refuse a request in a JSON form of its own:
