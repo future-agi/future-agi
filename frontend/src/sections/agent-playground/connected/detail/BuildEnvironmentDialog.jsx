@@ -454,6 +454,10 @@ export default function BuildEnvironmentDialog({
   const list = useAgentDefinitionVersions({
     selectedAgentId: agent.id,
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    // A version another page read as being checked may have passed since: the
+    // event that said so reached nobody here, and no other one comes.
+    refetchOnMount: (queryState) =>
+      pollWhileChecking(queryState) ? "always" : true,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
     refetchInterval: (queryState) => {

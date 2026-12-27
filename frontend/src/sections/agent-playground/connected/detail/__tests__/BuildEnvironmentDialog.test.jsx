@@ -32,6 +32,7 @@ const versionsPage = {
   isFetching: false,
   fetchNextPage: vi.fn(),
   refetch: vi.fn(),
+  asked: null,
 };
 
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -45,23 +46,26 @@ vi.mock("notistack", async (importOriginal) => ({
 }));
 
 vi.mock("src/api/agent-definition/agent-definition-version", () => ({
-  useAgentDefinitionVersions: () => ({
-    data: {
-      pages: [
-        {
-          results: versionsPage.results ?? [
-            ...defaultVersions,
-            ...pickedVersions.current,
-          ],
-        },
-      ],
-    },
-    hasNextPage: versionsPage.hasNextPage,
-    isFetching: versionsPage.isFetching,
-    isFetchingNextPage: false,
-    fetchNextPage: versionsPage.fetchNextPage,
-    refetch: versionsPage.refetch,
-  }),
+  useAgentDefinitionVersions: (options) => {
+    versionsPage.asked = options;
+    return {
+      data: {
+        pages: [
+          {
+            results: versionsPage.results ?? [
+              ...defaultVersions,
+              ...pickedVersions.current,
+            ],
+          },
+        ],
+      },
+      hasNextPage: versionsPage.hasNextPage,
+      isFetching: versionsPage.isFetching,
+      isFetchingNextPage: false,
+      fetchNextPage: versionsPage.fetchNextPage,
+      refetch: versionsPage.refetch,
+    };
+  },
 }));
 
 const auth = vi.hoisted(() => ({ role: "Owner" }));
@@ -1653,6 +1657,17 @@ describe("BuildEnvironmentDialog", () => {
       rerender();
       expect(refetch).not.toHaveBeenCalled();
     });
+  });
+
+  it("reads the versions anew where another page read one as being checked", () => {
+    // It may have passed on the way here, and the event that said so is gone.
+    renderDialog();
+    const cached = (status) => ({
+      state: { data: { pages: [{ results: [{ preflight_status: status }] }] } },
+    });
+    const { refetchOnMount } = versionsPage.asked;
+    expect(refetchOnMount(cached("pending"))).toBe("always");
+    expect(refetchOnMount(cached("passed"))).toBe(true);
   });
 
   it("disables Build environment with a reading explanation when the agent is still being read", async () => {
