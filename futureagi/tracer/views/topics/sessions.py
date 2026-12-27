@@ -511,6 +511,14 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
+    def _text(self, project, unit: str, stored_id: str, data) -> dict:
+        """The unit's words and what stands beside them or, without ``words``,
+        what is known by its ids alone; empty when nothing of it is left."""
+        if not data["words"]:
+            return transcript.load_exchanges(project.id, unit, stored_id)
+        loaded = transcript.load_turns(project.id, unit, [stored_id], whole=True)
+        return loaded.get(stored_id) or {}
+
     @topics_gated
     @validated_request(
         query_serializer=TopicTranscriptQuerySerializer,
@@ -523,7 +531,8 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
     )
     def get(self, request):
         """One unit's conversation: its messages, a timeline marking where it
-        broke, its topic in the lens, and where it opens in Observe."""
+        broke, its topic in the lens, and where it opens in Observe. Without
+        ``words`` only its reading, with the traces of the turns that names."""
         data = request.validated_query_data
         project = scoped_project(request, data["project_id"])
         if project is None:
@@ -539,16 +548,29 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
         fact = store.facts(project, unit=unit, unit_ids={unit_id}).first()
         # The fact is found by any spelling of its id; its spans have only one.
         stored_id = fact.unit_id if fact else unit_id
+        # Whether a run or a call is still there is not told by its id.
+        unseen = unit == "traces" and not data["words"]
         try:
-            loaded = transcript.load_turns(project.id, unit, [stored_id], whole=True)
-            text = loaded.get(stored_id)
-            if (
-                not text
-                and fact
+            text = self._text(project, unit, stored_id, data)
+            if fact is None and unseen:
+                text = {}
+            elif (
+                fact
+                and (unseen or not text)
                 and transcript.was_deleted(project.id, unit, stored_id)
             ):
                 # Its reading is on its way out too: nothing of it is shown.
-                fact = None
+                fact, text = None, {}
+        except transcript.TooManyExchanges:
+            if data["all_traces"]:
+                return self._gm.custom_error_response(
+                    status.HTTP_400_BAD_REQUEST,
+                    f"This {label['one']} has more than "
+                    f"{transcript.MOST_EXCHANGES:,} traces, too many to list.",
+                    code="too_many_traces",
+                )
+            # Its reading is told; which trace each of its turns is, is not.
+            text = {"exchanges": []}
         except Exception:  # noqa: BLE001 - any read failure is a retryable 503
             logger.warning("topic_transcript_unread", project_id=str(project.id))
             return self._gm.custom_error_response(
@@ -573,11 +595,13 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
         # the drawer reads what its reading recorded instead of nothing. A
         # text that is stored but whose full content can't be read is said
         # so (``content_unavailable``): it can't be shown, it isn't gone.
-        text = text or {}
-        missing = not text.get("content")
+        # Without ``words`` nobody looked: only a unit with no trace left has
+        # none.
+        words = data["words"]
+        missing = not (text.get("content") if words else text)
         unavailable = bool(text.get("content_unavailable"))
         turns: list[dict] = []
-        if not missing:
+        if words and not missing:
             broke_turn = transcript.broke_turn_of(fact) if fact else None
             turns = transcript.parse_turns(
                 text["content"],
@@ -602,6 +626,13 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
             else None
         )
         started_at = fact.started_at if fact else text.get("time")
+        said = verdicts.of_reading(project, lens, fact, request.user) if fact else []
+        listed = (
+            [] if missing else transcript.exchanges(project.id, text.get("exchanges"))
+        )
+        if not (words or data["all_traces"]):
+            named = transcript.named_turns(found, said)
+            listed = [one for one in listed if one["turn"] in named]
         return self._gm.success_response(
             {
                 "unit_id": unit_id,
@@ -615,18 +646,14 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
                 "timeline": transcript.timeline(turns),
                 "turns": turns,
                 "links": transcript.links(
-                    project.id, unit, unit_id, started_at, text.get("trace_ids")
+                    project.id, unit, unit_id, text.get("trace_ids")
                 ),
                 "text_missing": missing,
                 "content_unavailable": unavailable,
                 "reading": reading,
                 "diagnosis": found,
-                "verdicts": verdicts.of_reading(project, lens, fact, request.user)
-                if fact
-                else [],
-                "exchanges": []
-                if missing
-                else transcript.exchanges(project.id, text.get("exchanges")),
+                "verdicts": said,
+                "exchanges": listed,
             }
         )
 

@@ -249,6 +249,13 @@ class TopicTranscriptQuerySerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     unit_id = serializers.CharField(max_length=128)
     lens = serializers.CharField(max_length=64, default="want")
+    # False: only what its reading found. No text is read or sent (`turns` and
+    # `timeline` are empty), and `exchanges` holds the turns that the reading
+    # and what people say of it name. `text_missing` then says only that no
+    # trace of the conversation is left.
+    words = serializers.BooleanField(default=True)
+    # With words=false: every turn's trace, not only the named ones'.
+    all_traces = serializers.BooleanField(default=False)
 
 
 class TopicTranscriptToolSerializer(serializers.Serializer):
