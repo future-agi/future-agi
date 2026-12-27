@@ -129,7 +129,7 @@ func TestAnthropicMessages_Gemini4Thinking(t *testing.T) {
 		}
 	})
 
-	t.Run("forwards disabled thinking as minimal to gemini-4 target", func(t *testing.T) {
+	t.Run("forwards disabled thinking as the least level of a gemini-4 target", func(t *testing.T) {
 		srv, upstream := newGemini4ThinkingServer(t)
 		reqBody := `{"model":"gemini-4-hydrogen","max_tokens":64,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`
 		rec := httptest.NewRecorder()
@@ -140,8 +140,8 @@ func TestAnthropicMessages_Gemini4Thinking(t *testing.T) {
 			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 		}
 		got, ok := thinkingLevelFromGeminiBody(upstream.lastBody(t))
-		if !ok || got != "minimal" {
-			t.Fatalf("thinkingLevel=(%q, %v), want (\"minimal\", true)", got, ok)
+		if !ok || got != "low" { // Google answers 400 to minimal
+			t.Fatalf("thinkingLevel=(%q, %v), want (\"low\", true)", got, ok)
 		}
 		if strings.Contains(rec.Header().Get("x-agentcc-translation-drops"), "thinking_unsupported") {
 			t.Fatalf("unexpected thinking_unsupported drop: %q", rec.Header().Get("x-agentcc-translation-drops"))

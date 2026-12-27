@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/futureagi/agentcc-gateway/internal/logspool"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -209,12 +213,36 @@ func (h *history) recount(g int) {
 	h.did("recount%d/held %v", g, held)
 }
 
+// lostAnswers counts the commands that ended without an answer of Redis. A count that
+// Redis did not book or tell in time is not wrong.
+type lostAnswers struct{ atomic.Int64 }
+
+func (u *lostAnswers) see(err error) error {
+	var reply redis.Error
+	if err != nil && !errors.As(err, &reply) {
+		u.Add(1)
+	}
+	return err
+}
+
+func (u *lostAnswers) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (u *lostAnswers) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error { return u.see(next(ctx, cmd)) }
+}
+
+func (u *lostAnswers) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error { return u.see(next(ctx, cmds)) }
+}
+
 // The counter that gateways share in Redis has every call, whatever they do in whatever
 // order, and never more than it had without the corrections. One of the default period
 // that was there before the calls is exact.
 func TestASharedCounterHasEveryCall(t *testing.T) {
 	const parts, histories = 10, 300
 	c, prefix := seedRedis(t)
+	lost := &lostAnswers{}
+	c.Redis().AddHook(lost)
 	before := slog.Default()
 	slog.SetDefault(slog.New(slog.DiscardHandler))
 	t.Cleanup(func() { slog.SetDefault(before) })
@@ -223,18 +251,30 @@ func TestASharedCounterHasEveryCall(t *testing.T) {
 			t.Parallel()
 			for n := range histories {
 				id := part*histories + n
-				h := &history{t: t, r: rand.New(rand.NewPCG(uint64(id), 1)), store: redisstate.NewBudgetStore(c, fmt.Sprintf("%s%d:", prefix, id)),
-					tenants: tenant.NewStore(), period: []string{"monthly", "daily"}[id%2]}
-				h.run(id%4 < 2)
-				if t.Failed() {
-					return
+				// The same history again, with keys of its own, while Redis leaves commands
+				// without an answer. A wrong count is wrong each time.
+				for try, end := 0, time.Now().Add(time.Minute); ; try++ {
+					h := &history{t: t, r: rand.New(rand.NewPCG(uint64(id), 1)), store: redisstate.NewBudgetStore(c.WithOwnBreaker(), fmt.Sprintf("%s%d:%d:", prefix, id, try)),
+						tenants: tenant.NewStore(), period: []string{"monthly", "daily"}[id%2]}
+					lostBefore := lost.Load()
+					wrong := h.run(id%4 < 2)
+					if lost.Load() == lostBefore {
+						if wrong != "" {
+							t.Fatal(wrong)
+						}
+						break
+					}
+					if time.Now().After(end) {
+						t.Fatalf("Redis left commands without an answer for a minute. The last count: %q", wrong)
+					}
 				}
 			}
 		})
 	}
 }
 
-func (h *history) run(budgetFirst bool) {
+// run says what is wrong with the count, if anything.
+func (h *history) run(budgetFirst bool) (wrong string) {
 	setBudget := func() {
 		if err := h.tenants.Set(recountOrg, &tenant.OrgConfig{Budgets: blocking(1e6, h.period)}); err != nil {
 			h.t.Fatal(err)
@@ -279,8 +319,8 @@ func (h *history) run(budgetFirst bool) {
 		counted, _, ok := h.store.GetSpend(recountOrg, "org", "", h.period)
 		spent := float64(len(h.logs))
 		if exact := budgetFirst && h.period == "monthly"; !ok || counted < spent || counted > max(h.floor, spent) || exact && counted != spent {
-			h.t.Errorf("%s budget, first %v: Redis counts %v of %v calls, and %v without the corrections: %v", h.period, budgetFirst, counted, spent, h.floor, h.steps)
-			return
+			return fmt.Sprintf("%s budget, first %v: Redis counts %v (answered: %v) of %v calls, and %v without the corrections: %v", h.period, budgetFirst, counted, ok, spent, h.floor, h.steps)
 		}
 	}
+	return ""
 }

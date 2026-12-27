@@ -1,6 +1,21 @@
 package models
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
+
+type countingPayload struct {
+	Text  string
+	calls int
+}
+
+func (p *countingPayload) MarshalJSON() ([]byte, error) {
+	p.calls++
+	return json.Marshal(struct {
+		Text string `json:"text"`
+	}{Text: p.Text})
+}
 
 func TestInspectionFingerprintStreamingSemantics(t *testing.T) {
 	s := supportedInspection()
@@ -53,5 +68,42 @@ func TestInspectionFingerprintStreamingSemantics(t *testing.T) {
 	payload["text"] = "mutated"
 	if s.IsComplete(InspectionInput, payload) {
 		t.Fatal("mutated payload remained complete")
+	}
+}
+
+func TestInspectionRefreshCompleteSinglePass(t *testing.T) {
+	s := supportedInspection()
+	s.Require(InspectionInput)
+	p := &countingPayload{Text: "hello"}
+
+	s.Complete(InspectionInput, p)
+	s.Decide(InspectionInput, p)
+	if !s.IsDecided(InspectionInput, p) {
+		t.Fatal("expected payload to be decided")
+	}
+
+	// Unchanged payload: RefreshComplete fingerprints once and keeps the decision.
+	before := p.calls
+	s.RefreshComplete(InspectionInput, p)
+	if got := p.calls - before; got != 1 {
+		t.Fatalf("unchanged RefreshComplete marshaled %d times, want 1", got)
+	}
+	if !s.IsDecided(InspectionInput, p) {
+		t.Fatal("unchanged RefreshComplete cleared existing decision")
+	}
+
+	// Mutated payload: RefreshComplete fingerprints once, updates the receipt,
+	// and invalidates the stale decision.
+	p.Text = "rewritten"
+	before = p.calls
+	s.RefreshComplete(InspectionInput, p)
+	if got := p.calls - before; got != 1 {
+		t.Fatalf("mutated RefreshComplete marshaled %d times, want 1", got)
+	}
+	if s.IsDecided(InspectionInput, p) {
+		t.Fatal("mutated RefreshComplete retained stale decision")
+	}
+	if !s.IsComplete(InspectionInput, p) {
+		t.Fatal("mutated RefreshComplete did not update receipt")
 	}
 }

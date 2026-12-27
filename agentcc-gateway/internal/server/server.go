@@ -286,6 +286,18 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client, extra ...batc
 // instance when the org has one, else the config.yaml provider with that ID.
 // The cost plugin reads it (cost.Plugin.SetPriceTables).
 func (s *Server) PriceTableName(orgID, providerID string) string {
+	return providers.PriceTableName(s.providerOf(orgID, providerID))
+}
+
+// ProviderVendor is the vendor whose own address the provider of PriceTableName
+// calls (providers.Vendor), for the cost plugin (cost.Plugin.SetVendors).
+func (s *Server) ProviderVendor(orgID, providerID string) string {
+	return providers.Vendor(s.providerOf(orgID, providerID))
+}
+
+// providerOf is the org's own instance of providerID when it has one, else the
+// config.yaml provider with that ID, or nil.
+func (s *Server) providerOf(orgID, providerID string) providers.Provider {
 	var p providers.Provider
 	if orgID != "" && s.OrgProviderCache != nil {
 		p = s.OrgProviderCache.Get(orgID, providerID)
@@ -293,7 +305,7 @@ func (s *Server) PriceTableName(orgID, providerID string) string {
 	if p == nil && s.registry != nil {
 		p, _ = s.registry.GetProvider(providerID)
 	}
-	return providers.PriceTableName(p)
+	return p
 }
 
 // ReportedCostVendor is the vendor whose own statement of what rc cost the
@@ -1331,7 +1343,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if cfg.Server.MaxWaitingBodies <= 0 {
 		bodies = nil
 	}
-	handler = waitToDecode(bodies, cfg.Server.MaxRequestBodySize, checksOfCaller(engine), preDecodeRefusal(engine, authKeyStore, tenantStore))(handler)
+	handler = waitToDecode(bodies, cfg.Server.MaxRequestBodySize, checksOfCaller(engine))(handler)
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
 	handler = s.bodyBudget.Limit(cfg.Server.ReadTimeout, sessionStreams.match)(handler)
@@ -1534,7 +1546,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	// Stop starting batch items now. Let in-flight items write to Redis while
 	// the listeners and other workers stop, but not past the shutdown deadline.
 	if s.batchProcessor != nil {
-		s.batchProcessor.Stop()
+		s.batchProcessor.StopWithin(ctx)
 	}
 	if s.scheduler != nil {
 		s.scheduler.BeginStop()
@@ -1588,6 +1600,8 @@ func (s *Server) shutdown(ctx context.Context) error {
 	}
 
 	err := s.shutdownListeners(ctx)
+	// The items of batches that still run may use what is closed below.
+	err = errors.Join(err, drainBatches())
 	// Close the MCP server's upstream clients, so each stdio child runs its
 	// shutdown ladder instead of being orphaned in its own process group
 	// Clients close in parallel within ctx.
@@ -1605,7 +1619,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	s.keyScopes.stop(ctx)
 	// A listener or worker drain that ran out of time is reported, but never
 	// skips the closes below: they release what the process still holds.
-	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A(), drainScheduled(), s.stopCleaningResponses(ctx))
+	shutdownErr := errors.Join(err, drainAsync(), drainA2A(), drainScheduled(), s.stopCleaningResponses(ctx))
 	if shutdownErr != nil {
 		slog.Warn("shutdown: listeners or the batch drain did not finish in time; closing the remaining resources")
 	}

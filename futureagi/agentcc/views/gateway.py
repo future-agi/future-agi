@@ -42,10 +42,13 @@ from agentcc.guardrail_settings import (
     without_client_policy_refs,
 )
 from agentcc.mcp_features import (
+    K2_APPS,
+    UPSTREAM_OAUTH,
     client_oauth_enabled,
     tool_call_download_enabled,
     tool_call_explorer_enabled,
 )
+from agentcc.mcp_features import enabled as mcp_feature_enabled
 from agentcc.mcp_release_gates import route_unavailable
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
@@ -3713,6 +3716,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
                 ),
                 "client_oauth": client_oauth_enabled(),
+                # What the sign-in routes and the catalogue check, so the console
+                # offers a sign-in exactly when one can start.
+                "upstream_oauth": mcp_feature_enabled(UPSTREAM_OAUTH),
+                "k2_apps": mcp_feature_enabled(K2_APPS),
+                "connector_oauth_callback_v2": True,
                 # The switch the tool-call API checks, so the console opens the
                 # Call log exactly when the API answers it.
                 "tool_call_explorer": tool_call_explorer_enabled(),

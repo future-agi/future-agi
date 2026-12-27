@@ -326,7 +326,15 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 			return common.ReadError(err, 0, "stream read")
 		}
 
-		if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey); failure != nil {
+		var chunk, evidence models.StreamChunk
+		var failure *models.APIError
+		var err error
+		answer.EventInTurn(ctx, len(data), func() {
+			if failure, evidence = streamErrorEnvelope([]byte(data), p.apiKey); failure == nil {
+				err = json.Unmarshal([]byte(data), &chunk)
+			}
+		})
+		if failure != nil {
 			if evidence.Usage != nil || evidence.ID != "" || evidence.Model != "" {
 				select {
 				case chunks <- evidence:
@@ -336,8 +344,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 			}
 			return failure
 		}
-		var chunk models.StreamChunk
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+		if err != nil {
 			slog.Warn("failed to parse stream chunk",
 				models.ErrorTypeAttr(err), "provider", p.id)
 			continue
@@ -359,6 +366,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 		case <-ctx.Done():
 			return nil
 		}
+		answer.Taken(ctx, chunks, len(data))
 	}
 
 	if err := scanner.Err(); err != nil {

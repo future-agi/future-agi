@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import Any
 
+from django.db.models import Q
 from django.utils import timezone
 
 from tracer.models.bulk_export import BulkExportJob
@@ -300,12 +301,16 @@ def _write_file(spool, output, fields, file_format, compression="none"):
 
 
 def forget_warehouse_credentials(job_id):
-    """A terminal warehouse job has no download and never needs the key again;
-    rotating or deleting the schedule must not leave copies on old jobs."""
+    """Clear stored credentials once a job will never need them again.
+
+    Failed jobs of any destination type and completed warehouse jobs have no
+    download URL and never read ``encrypted_credentials`` again; clearing them
+    prevents stale credential copies from accumulating on old job rows.
+    """
     BulkExportJob.objects.filter(
+        Q(status="failed")
+        | Q(status="completed", destination__type__in=WAREHOUSE_TYPES),
         pk=job_id,
-        status__in=["completed", "failed"],
-        destination__type__in=WAREHOUSE_TYPES,
     ).update(encrypted_credentials=None)
 
 

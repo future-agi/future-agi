@@ -2207,17 +2207,26 @@ const (
 // BatchResultsBytes is what the results that batches keep in memory may use on top of
 // what they borrow from the request bodies: the memory that no other limit plans for, and
 // never less than least. most is the limit of both: a quarter of what requests and results
-// share beside the answers of models stays free for calls. All are 0 without a Go memory
-// limit: then nothing limits the results.
-func (c *Config) BatchResultsBytes() (room, least, most int64) {
-	free, ok := freeMemory(c.Cache.memoryBytes())
+// share beside the answers of models stays free for calls. whole is the limit of one batch
+// that is alone with its results: what fits beside its running calls, and never more than
+// nine tenths of the limit. All are 0 without a Go memory limit: then nothing limits the
+// results.
+func (c *Config) BatchResultsBytes() (room, least, most, whole int64) {
+	caches := c.Cache.memoryBytes()
+	free, ok := freeMemory(caches)
 	if !ok {
-		return 0, 0, 0
+		return 0, 0, 0, 0
 	}
+	limit := free + idleMemory
+	whole = min(limit-besideResults, limit/10*9)
 	least = max(debug.SetMemoryLimit(-1)/32, 24<<20)
 	free -= allAnswerBytes(free)
-	return roomForBatchResults(free-memoryPerBodyByte*c.Server.MaxInFlightBodyBytes, least), least, free - free/4
+	return roomForBatchResults(free-memoryPerBodyByte*c.Server.MaxInFlightBodyBytes, least), least, free - free/4, whole
 }
+
+// besideResults is what a gateway needs beside the results of one large batch, as
+// measured.
+const besideResults = 185 << 20
 
 // maxBatchResults: a gateway that keeps more than this for an hour needs Redis.
 const maxBatchResults = 2 << 30

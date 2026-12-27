@@ -15,6 +15,7 @@ from datetime import timedelta
 
 import numpy as np
 import pytest
+from django.db import connection
 from django.utils import timezone
 
 from ee.agenthub.insights.llm import InsightModelError
@@ -29,7 +30,8 @@ from tracer.models.topics import (
     TopicConfigStatus,
     TopicSessionFact,
 )
-from tracer.services.topics import store
+from tracer.services.topics import erasure, store
+from tracer.tests._topics import project_is_free
 
 E1 = [1.0, 0.0, 0.0]
 TEXT = (
@@ -38,6 +40,8 @@ TEXT = (
     "[Turn 2] User: Thanks, that helps."
 )
 WANT_ANSWER = "Know where their refund is"
+# As it is: ``World`` puts a fake in its place.
+UNIT_DATA = drain._unit_data
 
 
 def model_reading(lenses) -> dict:
@@ -81,9 +85,12 @@ class Billing:
     def cap_reached(self, organization, project, *, n_units=50):
         return self.cap
 
-    def charge_units(self, organization, project, n_units, spend, source_id):
-        self.charged.append((n_units, source_id))
-        return 0.25 * n_units
+    def owe_units(self, organization, project, n_units, spend, source_id):
+        def send():
+            self.charged.append((n_units, source_id))
+            return 0.25 * n_units
+
+        return send
 
     def pause_for_credits(self, config):
         self.paused.append(str(config.pk))
@@ -272,6 +279,33 @@ def test_units_are_read_stored_sorted_and_billed(project, config, refund, world)
     assert units == 2 and source_id.startswith(f"topics:{project.id}:live:")
 
 
+@pytest.mark.django_db(transaction=True)
+def test_a_batch_is_metered_once_the_project_is_free_again(
+    project, config, refund, world, monkeypatch
+):
+    """The usage meter is on the network, and may be slow or down: a delete, an
+    edit or a trace's arrival must not wait for it. What is owed is recorded
+    with the batch."""
+    recorded, free = [], []
+
+    class Meter(Billing):
+        def owe_units(self, *args):
+            recorded.append(connection.in_atomic_block)
+            send = super().owe_units(*args)
+
+            def sending():
+                free.append(project_is_free(project))
+                return send()
+
+            return sending
+
+    world.billing = Meter()
+    result = drain.drain_units(str(project.id), ["s1"], reason="live")
+
+    assert result["billed_credits"] == 0.25
+    assert (recorded, free) == ([True], [True])
+
+
 @pytest.mark.django_db
 def test_the_projects_embedding_model_is_kept(project, config, world):
     TopicConfig.objects.filter(pk=config.pk).update(embed_model="serving:minilm")
@@ -382,6 +416,32 @@ def test_a_batch_with_only_unreadable_units_reads_nothing(project, config, world
     assert result["skipped_reasons"] == {"content_unavailable": 2}
     assert world.read_calls == [] and world.embedded == []
     assert _stored(project) == []
+
+
+@pytest.mark.django_db
+def test_a_batch_waits_while_what_was_deleted_cannot_be_told(
+    project, config, world, monkeypatch
+):
+    """The units' numbers can't be read without knowing which of their traces
+    were deleted. The batch fails and is tried again: no unit is stored with
+    its numbers missing, and no model is asked before that."""
+    from tracer.services.analysis_retention import AnalysisSourceExpired
+    from tracer.services.topics import unit_data
+
+    def unknown(*args):
+        raise AnalysisSourceExpired("Please retry.")
+
+    world.billing = Billing()
+    monkeypatch.setattr(drain, "_unit_data", UNIT_DATA)
+    monkeypatch.setattr(unit_data, "metrics_for_units", unknown)
+    with pytest.raises(AnalysisSourceExpired):
+        drain.drain_units(str(project.id), ["s1"], reason="live")
+    assert _stored(project) == []
+    assert world.read_calls == [] and world.billing.charged == []
+
+    monkeypatch.setattr(drain, "_unit_data", world.unit_data)
+    drain.drain_units(str(project.id), ["s1"], reason="live")
+    assert _fact(project, "s1").metrics["tokens"] == 1200
 
 
 # ─── When a live unit is read ────────────────────────────────────────────────
@@ -524,6 +584,81 @@ def test_a_new_attribute_grouping_sorts_stored_units_with_no_reading(
     rows = TopicAssignment.objects.filter(project=project, lens="plan")
     placed = dict(rows.values_list("unit_id", "topic_id"))
     assert placed == {"s1": pro.pk, "s2": None}
+
+
+# ─── A unit removed while it is read ─────────────────────────────────────────
+def _removed_while_read(monkeypatch, world, remove):
+    """``remove`` lands after the batch was read with the model and before
+    anything of it is stored."""
+
+    def embed_texts(texts, **kwargs):
+        remove()
+        return world.embed_texts(texts, **kwargs)
+
+    monkeypatch.setattr(drain.embed, "embed_texts", embed_texts)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("lenses", [None, ["c1"]], ids=["whole", "new-grouping"])
+@pytest.mark.parametrize(
+    "remove",
+    [store.tombstone_units, erasure.erase_for_request],
+    ids=["expired", "erased"],
+)
+def test_a_unit_removed_while_it_is_read_is_not_written_back(
+    project, config, refund, world, monkeypatch, remove, lenses
+):
+    """Retention and an erasure remove a reading without stopping the reads
+    under way: the batch leaves that unit out, neither charged nor sorted,
+    and keeps the rest."""
+    world.billing = Billing()
+    earlier = world.now - timedelta(hours=3)
+    for unit_id in ("s1", "s2"):
+        store.upsert_fact(
+            project,
+            "sessions",
+            unit_id,
+            last_seen_at=earlier,
+            lens_readings={"want": {"answer": "Private words", "label": ""}},
+        )
+    _removed_while_read(monkeypatch, world, lambda: remove(str(project.id), ["s1"]))
+
+    result = drain.drain_units(
+        str(project.id), ["s1", "s2"], reason="live", lenses=lenses
+    )
+
+    assert world.read_calls == ["s1", "s2"]
+    assert result["read"] == result["summarised"] == 1
+    ((charged, _),) = world.billing.charged
+    assert charged == 1
+    assert _stored(project) == ["s2"]
+    placed = store.assignments(project, "want").values_list("unit_id", flat=True)
+    assert "s1" not in set(placed)
+
+
+@pytest.mark.django_db
+def test_an_attribute_grouping_leaves_out_a_unit_removed_since_it_was_loaded(
+    project, config, world, monkeypatch
+):
+    TopicConfig.objects.filter(pk=config.pk).update(lenses=["want", PLAN_LENS])
+    for unit_id in ("s1", "s2"):
+        store.upsert_fact(project, "sessions", unit_id, attrs={"plan": "Pro"})
+    only = drain.attribute_lens.only
+
+    def removed_meanwhile(lenses):
+        store.tombstone_units(str(project.id), ["s1"])
+        return only(lenses)
+
+    monkeypatch.setattr(drain.attribute_lens, "only", removed_meanwhile)
+
+    result = drain.drain_units(
+        str(project.id), ["s1", "s2"], reason="backfill", lenses=["plan"]
+    )
+
+    assert result["read"] == 1
+    assert _stored(project) == ["s2"]
+    placed = store.assignments(project, "plan").values_list("unit_id", flat=True)
+    assert list(placed) == ["s2"]
 
 
 @pytest.mark.django_db

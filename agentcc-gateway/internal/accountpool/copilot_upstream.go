@@ -507,7 +507,7 @@ func (p *CopilotUpstreamProvider) StreamChatCompletion(ctx context.Context, req 
 				return
 			}
 			var chunk models.StreamChunk
-			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			if err := answer.UnmarshalEvent(ctx, data, &chunk); err != nil {
 				continue
 			}
 			select {
@@ -515,10 +515,11 @@ func (p *CopilotUpstreamProvider) StreamChatCompletion(ctx context.Context, req 
 			case <-ctx.Done():
 				return
 			}
+			answer.Taken(ctx, chunks, len(data))
 		}
 		if err := scanner.Err(); err != nil && ctx.Err() == nil {
 			select {
-			case errCh <- err:
+			case errCh <- readError(err):
 			case <-ctx.Done():
 			}
 		}

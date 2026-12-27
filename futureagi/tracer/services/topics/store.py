@@ -37,6 +37,8 @@ from tracer.models.topics import (
     TopicMapPoint,
     TopicSessionFact,
     TopicStatus,
+    TopicTaxonomySource,
+    TopicTaxonomyVersion,
 )
 
 logger = structlog.get_logger(__name__)
@@ -63,6 +65,29 @@ _FACT_KEYS_FIXED = frozenset(
 # An update of only these is a merge (a new lens on a stored reading), not a
 # new reading, so it does not count as one more read.
 _MERGE_ONLY_KEYS = frozenset({"lens_readings", "embeddings", "embed_model"})
+# The fact window index (tracer 0171, topic_fact_window_cover_idx) includes
+# metrics and signals, and a B-tree index row holds at most 2,704 bytes: a
+# fact over it cannot be written. Its other columns take at most about
+# 1,130 bytes (a 255-character user id of 4-byte characters), so metrics and
+# signals keep within these jsonb bytes (``_within_index_row``); by the same
+# estimate a fact's real numbers take about 420, its signals about 180.
+FACT_JSON_BUDGET = {"metrics": 1200, "signals": 300}
+# A fact's numbers and signals, among them every one the Topics reads use:
+# over the budget, every other key goes before these.
+FACT_READ_KEYS = {
+    "metrics": frozenset(
+        {
+            "cost_usd",
+            "error_count",
+            "duration_ms",
+            "latency_ms",
+            "tokens",
+            "traces",
+            "turns",
+        }
+    ),
+    "signals": frozenset({"reasked", "corrected", "left_mid", "asked_human"}),
+}
 _OUTCOME_ALIASES = {"partial": FactOutcome.PARTIALLY_RESOLVED}
 # Above this many units, a read narrowed to them sends their ids as one
 # value (``unit_id = ANY(...)``, ``_AnyOf``), not one placeholder an id: hub
@@ -175,16 +200,111 @@ def _outcome(value) -> str:
     return text if text in FactOutcome.values else FactOutcome.UNCLEAR
 
 
-def _fact_values(fields: dict) -> dict:
-    """The fields a fact may take, unknown names left out."""
+def _jsonb_bytes(value) -> int:
+    """An upper bound of ``value``'s size stored as jsonb, uncompressed: the
+    container headers, one 4-byte entry per key and per value, the key and
+    string bytes, up to 3 bytes of alignment per value, and a number's
+    numeric digits."""
+    if isinstance(value, dict):
+        return 4 + sum(
+            8 + len(str(key).encode()) + 3 + _jsonb_bytes(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, list | tuple):
+        return 4 + sum(4 + 3 + _jsonb_bytes(item) for item in value)
+    if value is None or isinstance(value, bool):
+        return 0
+    if isinstance(value, int | float):
+        return max(24, 8 + 2 * (len(str(value)) // 4 + 2))
+    return len(str(value).encode())
+
+
+def _stored_jsonb_bytes(value) -> int:
+    """``_jsonb_bytes`` as a column value: its 4-byte length header, and a
+    lone scalar wrapped in a one-item array."""
+    if isinstance(value, dict | list | tuple):
+        return 4 + _jsonb_bytes(value)
+    return 4 + 4 + 4 + 3 + _jsonb_bytes(value)
+
+
+def _within_index_row(name: str, value, budget: int, **fact_ids):
+    """``value`` (a fact's metrics or signals) cut to ``budget`` jsonb bytes:
+    keys the reads don't use go first (their lists and objects, then the
+    largest), the reads' own keys (``FACT_READ_KEYS``) last, largest first.
+    A non-object over the budget is replaced by ``{}``. Logs the dropped
+    keys' names with ``fact_ids`` (the fact's project and unit)."""
+    size = _stored_jsonb_bytes(value)
+    if size <= budget:
+        return value
+    if not isinstance(value, dict):
+        logger.warning(
+            "topics_fact_json_capped", field=name, bytes=size, dropped="*", **fact_ids
+        )
+        return {}
+    kept = dict(value)
+    readers = FACT_READ_KEYS.get(name, frozenset())
+    order = sorted(
+        kept,
+        key=lambda key: (
+            key in readers,
+            not isinstance(kept[key], dict | list | tuple),
+            -_jsonb_bytes({key: kept[key]}),
+        ),
+    )
+    dropped = []
+    for key in order:
+        if _stored_jsonb_bytes(kept) <= budget:
+            break
+        kept.pop(key)
+        dropped.append(str(key)[:64])
+    logger.warning(
+        "topics_fact_json_capped", field=name, bytes=size, dropped=dropped, **fact_ids
+    )
+    return kept
+
+
+def _fact_values(fields: dict, **fact_ids) -> dict:
+    """The fields a fact may take, unknown names left out, and its metrics
+    and signals kept within the window index's row (``FACT_JSON_BUDGET``);
+    ``fact_ids`` names the fact in that cut's warning."""
     allowed = _fact_field_names()
     values = {name: value for name, value in fields.items() if name in allowed}
     if "outcome" in values:
         values["outcome"] = _outcome(values["outcome"])
+    for name, budget in FACT_JSON_BUDGET.items():
+        if values.get(name) is not None:
+            values[name] = _within_index_row(name, values[name], budget, **fact_ids)
     return values
 
 
 # ─── Writes ──────────────────────────────────────────────────────────────────
+def lock_project(project) -> None:
+    """Takes the project's row for the caller's transaction, as a source
+    delete takes it before anything it removes. A writer that locks topics or
+    review items and then places units, or drops what was read from them,
+    takes it first, so it and a removal never wait on each other."""
+    from tracer.models.project import Project
+
+    list(
+        Project._base_manager.using("default")
+        .select_for_update(no_key=True)
+        .filter(pk=_pid(project))
+        .values_list("pk", flat=True)
+    )
+
+
+def _live_facts(project_id: str, fact_ids) -> set:
+    """Of these facts, the ones still live, locked for the caller's
+    transaction. A removal locks the same rows before it deletes what hangs
+    off them, so nothing is placed for a unit removed since it was read."""
+    return set(
+        TopicSessionFact._base_manager.select_for_update(no_key=True)
+        .filter(project_id=project_id, id__in=list(fact_ids), deleted=False)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+
+
 def lock_for_write(project, config):
     """Fence source deletes and disable/reconfigure operations after model work.
 
@@ -234,14 +354,26 @@ def lock_for_write(project, config):
     return locked
 
 
-def upsert_fact(project, unit: str, unit_id: str, **fields) -> TopicSessionFact:
+def upsert_fact(
+    project,
+    unit: str,
+    unit_id: str,
+    *,
+    replaces: TopicSessionFact | uuid.UUID | None = None,
+    **fields,
+) -> TopicSessionFact | None:
     """Writes the unit's reading: updates the live fact (one more read, read
     now) or creates it. An update of only ``lens_readings``, ``embeddings``
     and ``embed_model`` merges a new lens into the reading and is not a
-    read. A concurrent first write is retried once as an update."""
+    read. A concurrent first write is retried once as an update.
+
+    ``replaces`` is the fact (or its id) the caller loaded before it read the
+    unit. When that fact is no longer the unit's live one, the unit was
+    removed meanwhile: nothing is written, and None is returned."""
+    replaced = getattr(replaces, "pk", replaces)
     pid = _pid(project)
     canonical = canonical_unit_id(unit_id)
-    values = _fact_values(fields)
+    values = _fact_values(fields, project_id=pid, unit=unit, unit_id=canonical)
     for attempt in range(2):
         try:
             with transaction.atomic():
@@ -250,6 +382,8 @@ def upsert_fact(project, unit: str, unit_id: str, **fields) -> TopicSessionFact:
                     .filter(project_id=pid, unit=unit, unit_id=canonical, deleted=False)
                     .first()
                 )
+                if replaced is not None and (fact is None or fact.pk != replaced):
+                    return None
                 now = timezone.now()
                 if fact is not None:
                     for name, value in values.items():
@@ -285,9 +419,10 @@ def assign(
     distance: float | None = None,
     assigned_by: str,
     taxonomy_version: int,
-) -> TopicAssignment:
+) -> TopicAssignment | None:
     """Places the fact in the lens's topic (None is Other). A person's row is
-    replaced only by another person's (``assigned_by="human"``)."""
+    replaced only by another person's (``assigned_by="human"``). A fact
+    removed since the caller loaded it is placed nowhere: None is returned."""
     pid = _pid(project)
     if str(fact.project_id) != pid or fact.deleted:
         raise ValueError("Assignments require a live fact in this project.")
@@ -303,6 +438,8 @@ def assign(
     for attempt in range(2):
         try:
             with transaction.atomic():
+                if not _live_facts(pid, [fact.pk]):
+                    return None
                 row = (
                     TopicAssignment._base_manager.select_for_update()
                     .filter(project_id=pid, lens=lens, fact_id=fact.pk, deleted=False)
@@ -336,8 +473,9 @@ def assign_many(
     """Places every fact in one topic of the lens (None is Other), as
     ``assign`` places one, in one update of their rows and one insert of the
     rows they lack, so a move of thousands of units is a few queries. A
-    person's row is replaced only by another person's. Returns how many
-    facts were placed."""
+    person's row is replaced only by another person's, and a fact removed
+    since the caller loaded it is left out. Returns how many facts were
+    placed."""
     pid = _pid(project)
     facts = list(facts)
     if any(str(fact.project_id) != pid or fact.deleted for fact in facts):
@@ -353,6 +491,8 @@ def assign_many(
         "taxonomy_version": int(taxonomy_version or 0),
     }
     with transaction.atomic():
+        live = _live_facts(pid, by_id)
+        by_id = {pk: fact for pk, fact in by_id.items() if pk in live}
         rows = TopicAssignment._base_manager.filter(
             project_id=pid, lens=lens, fact_id__in=list(by_id), deleted=False
         )
@@ -571,6 +711,22 @@ def facts(
     return qs
 
 
+def read_since(project, unit_ids, since: datetime) -> set[str]:
+    """Of these units, the ones whose live reading holds nothing read before
+    ``since``. A new reading replaces the whole of a unit's older one, but for
+    setting a grouping up, which keeps the unit's answers to the others: once
+    that was done since, only a reading whose row is new counts."""
+    rows = facts(project, unit_ids=set(unit_ids)).filter(read_at__gt=since)
+    set_up = TopicTaxonomyVersion._base_manager.filter(
+        project_id=_pid(project),
+        source=TopicTaxonomySource.SETUP,
+        created_at__gt=since,
+    )
+    if set_up.exists():
+        rows = rows.filter(created_at__gt=since)
+    return set(rows.values_list("unit_id", flat=True))
+
+
 def merge_map(project, lens: str | None = None) -> dict[str, str]:
     """``{merged topic id: live target id}`` for the project's merged topics
     (of one lens when given), following merge chains up to MERGE_HOPS."""
@@ -640,12 +796,16 @@ def catch_all_ids(project, lens: str) -> list[str]:
     return [str(pk) for pk, name in rows if name.strip().casefold() == "other"]
 
 
-def mark_suggestion(lens: str, fact_ids, review_id) -> int:
+def mark_suggestion(project, lens: str, fact_ids, review_id) -> int:
     """Notes on each fact's reading in ``lens`` that its unit is one of a
     suggestion's (``review_id``, the units the nightly run grouped into it),
     so a person adding or merging the suggestion takes exactly those units,
     with or without a vector. A fact with no reading in the lens is left as
-    it is. Returns how many were noted."""
+    it is. Returns how many were noted.
+
+    One update of many facts, in no order of ours: it takes the project
+    first, as every writer that locks more than one fact does, so it and a
+    batch placing the same units never wait on each other."""
     from django.db.models import JSONField
     from django.db.models.expressions import RawSQL
 
@@ -653,14 +813,16 @@ def mark_suggestion(lens: str, fact_ids, review_id) -> int:
     if not ids:
         return 0
     facts = TopicSessionFact.no_workspace_objects.filter(
-        id__in=ids, lens_readings__has_key=lens
+        project_id=_pid(project), id__in=ids, lens_readings__has_key=lens
     )
     marked = RawSQL(
         'jsonb_set("lens_readings", %s::text[], %s::jsonb, true)',
         (f"{{{lens},{SUGGESTION_KEY}}}", json.dumps(str(review_id))),
         output_field=JSONField(),
     )
-    return facts.update(lens_readings=marked)
+    with transaction.atomic():
+        lock_project(project)
+        return facts.update(lens_readings=marked)
 
 
 def suggestion_units(project, lens: str, review_id, *, window: Window | None = None):
@@ -943,10 +1105,14 @@ def tombstone_units(project_id: str, unit_ids: list[str]) -> int:
         return 0
     now = timezone.now()
     with transaction.atomic():
+        lock_project(project_id)
+        # The facts before what hangs off them: a unit being placed right now
+        # (``assign``) is waited for, so its new assignment is deleted too.
         fact_ids = list(
-            TopicSessionFact._base_manager.filter(
-                project_id=project_id, unit_id__in=ids, deleted=False
-            ).values_list("id", flat=True)
+            TopicSessionFact._base_manager.select_for_update(no_key=True)
+            .filter(project_id=project_id, unit_id__in=ids, deleted=False)
+            .order_by("pk")
+            .values_list("id", flat=True)
         )
         TopicAssignment._base_manager.filter(
             Q(fact_id__in=fact_ids) | Q(unit_id__in=ids),
@@ -985,9 +1151,13 @@ def erase_units(project_id: str, unit_ids: list[str]) -> int:
     if not ids:
         return 0
     with transaction.atomic():
-        _, per_model = TopicSessionFact._base_manager.filter(
+        lock_project(project_id)
+        rows = TopicSessionFact._base_manager.filter(
             project_id=project_id, unit_id__in=ids
-        ).delete()
+        )
+        # As in ``tombstone_units``: the facts before what hangs off them.
+        list(rows.select_for_update().order_by("pk").values_list("pk", flat=True))
+        _, per_model = rows.delete()
         TopicAssignment._base_manager.filter(
             project_id=project_id, unit_id__in=ids
         ).delete()

@@ -38,11 +38,14 @@ type Room interface {
 	// ends that: memory no longer has the batch.
 	Keep(n int64)
 	Forget()
-	// WaitToStart waits until the results in memory leave room for those of one more
-	// item, or ctx or stop ends.
-	WaitToStart(ctx context.Context, stop <-chan struct{})
-	// MayStart is WaitToStart without the wait.
-	MayStart() bool
+	// Start waits until the results in memory leave room for that of one more item, or ctx
+	// or stop ends. When ok, the item has that room until Ended, which counts the n bytes
+	// of its result instead. When full, there is no room and there will be none.
+	Start(ctx context.Context, stop <-chan struct{}) (ok, full bool)
+	Ended(n int64)
+	// StillFits is Start without the wait, for an item that has started and did not run
+	// yet. When false, the item has no room any more.
+	StillFits() bool
 	// WasRead says that the caller has got all results of the batch, or, when all is
 	// false, asks for them. When memory is short later, drop removes the batch.
 	WasRead(all bool, drop func())

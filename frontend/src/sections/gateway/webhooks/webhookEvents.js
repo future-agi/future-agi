@@ -49,6 +49,12 @@ export const WEBHOOK_EVENTS = [
     produced: true,
   },
   {
+    value: "budget.warning",
+    label: "Budget warning",
+    description: "A budget crossed a configured warning threshold.",
+    produced: true,
+  },
+  {
     value: "batch.completed",
     label: "Batch completed",
     description: "A batch job finished.",

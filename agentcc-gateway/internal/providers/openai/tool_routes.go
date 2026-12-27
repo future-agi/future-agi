@@ -7,7 +7,8 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// ToolRoute says on which of the two chat endpoints a model takes function tools.
+// ToolRoute says on which of the two chat endpoints a model takes the caller's tools,
+// functions and custom tools: OpenAI's guides say "tool calling" for both.
 // The Responses API takes them for every model. The rules are in the order of what
 // they refuse on chat completions, the strictest last.
 type ToolRoute int
@@ -29,15 +30,14 @@ const (
 )
 
 // Refuses reports whether chat completions refuse req under the rule r: it carries
-// function tools, and the reasoning effort it names or leaves out is not one that r
-// allows beside them. A request whose tools are all of another type (custom tools,
-// say) is left on chat completions for the upstream to answer. Under NotOnChat
-// they refuse every request.
+// tools of the caller, and the reasoning effort it names or leaves out is not one that
+// r allows beside them. A request whose tools are all of another type is left on chat
+// completions for the upstream to answer. Under NotOnChat they refuse every request.
 func (r ToolRoute) Refuses(req *models.ChatCompletionRequest) bool {
 	if r == NotOnChat {
 		return true
 	}
-	if !HasFunctionTool(req) {
+	if !HasOwnTool(req) {
 		return false
 	}
 	switch effort := reasoningEffort(req); r {

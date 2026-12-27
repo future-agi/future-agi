@@ -25,7 +25,7 @@ from tracer.models.topics import (
     TopicTaxonomySource,
     TopicTaxonomyVersion,
 )
-from tracer.services.topics import store
+from tracer.services.topics import erasure, store
 
 pytestmark = pytest.mark.django_db
 
@@ -240,6 +240,97 @@ def test_an_open_suggestion_is_updated_not_duplicated(project, namer):
     assert open_item.sessions == 40
     assert open_item.proposed_name == "Where is my refund"
     assert namer == []
+
+
+def _remove(project, facts):
+    """As deleting their sessions does, after the run loaded them."""
+    ids = [fact.unit_id for fact in facts]
+    assert store.tombstone_units(str(project.id), ids) == len(ids)
+    erasure.scrub_quotes(project.id, ids)
+
+
+def test_a_unit_removed_while_its_group_is_named_is_not_quoted(project, monkeypatch):
+    from ee.agenthub.topics import naming
+
+    facts = group(project, REFUND, 40)
+    run = []
+
+    def name_group(inside, outside, *, context, spend):
+        # The two a run of the same units quotes.
+        run.extend(emerging._quotes(_nearest(facts)))
+        quoted = {quote["session_id"] for quote in run}
+        _remove(project, [fact for fact in facts if fact.unit_id in quoted])
+        return "Refund status questions", "", "model"
+
+    monkeypatch.setattr(naming, "name_group", name_group)
+
+    (item,) = emerging.find_emerging(str(project.id), LENS)
+
+    item.refresh_from_db()
+    gone = {quote["session_id"] for quote in run}
+    assert len(gone) == len(item.quotes) == 2
+    assert not gone & {quote["session_id"] for quote in item.quotes}
+    marked = store.facts(project).filter(lens_readings__want__suggestion=str(item.id))
+    assert marked.count() == 38
+
+
+def _nearest(facts):
+    """The group's units as the run orders them: nearest its centre first."""
+    matrix = np.array([fact.embeddings[LENS] for fact in facts])
+    centre = emerging._unit(matrix.mean(axis=0))
+    order = np.argsort(-(matrix @ centre), kind="stable")
+    return [facts[i] for i in order]
+
+
+def test_a_group_removed_while_it_is_named_is_not_proposed(project, monkeypatch):
+    from ee.agenthub.topics import naming
+
+    facts = group(project, REFUND, 40)
+
+    def name_group(inside, outside, *, context, spend):
+        _remove(project, facts)
+        return "Refund status questions", "", "model"
+
+    monkeypatch.setattr(naming, "name_group", name_group)
+
+    assert emerging.find_emerging(str(project.id), LENS) == []
+    assert not TopicReviewItem.objects.exists()
+
+
+@pytest.mark.parametrize(
+    ("meanwhile", "refreshed"),
+    [({"state": TopicReviewState.IGNORED}, False), ({"description": "Mine"}, True)],
+    ids=["decided", "edited"],
+)
+def test_an_open_suggestion_changed_during_the_run_keeps_the_change(
+    project, namer, monkeypatch, meanwhile, refreshed
+):
+    """A person decides it, or something else changes it, after the run loaded
+    it: only what the run found is written, and nothing on a decided one."""
+    item = TopicReviewItem.objects.create(
+        project=project,
+        lens=LENS,
+        proposed_name="Where is my refund",
+        sessions=5,
+        centroid=direction(REFUND),
+        embed_model="hash-v1",
+        state=TopicReviewState.OPEN,
+    )
+    group(project, REFUND, 40)
+    nearest_topic = emerging._nearest_topic
+
+    def changed_meanwhile(*args):
+        TopicReviewItem.objects.filter(pk=item.pk).update(**meanwhile)
+        return nearest_topic(*args)
+
+    monkeypatch.setattr(emerging, "_nearest_topic", changed_meanwhile)
+
+    found = emerging.find_emerging(str(project.id), LENS)
+
+    item.refresh_from_db()
+    assert {name: getattr(item, name) for name in meanwhile} == meanwhile
+    assert [row.id for row in found] == ([item.id] if refreshed else [])
+    assert item.sessions == (40 if refreshed else 5)
 
 
 def test_without_the_model_names_come_from_the_words(project, namer):

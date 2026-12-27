@@ -16,6 +16,7 @@ events count toward the cap even while the billing system is unavailable.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import structlog
@@ -43,6 +44,12 @@ READING_MODELS = {
 DEFAULT_READING_MODEL = "fast"
 # The drain checks the caps before each batch of this many sessions.
 BATCH = 50
+# A recorded charge is sent within seconds of its batch. One not sent after
+# the first of these is sent by the sweep, at most so many a pass; one older
+# than the second is not looked for any more.
+UNSENT_AFTER = timedelta(minutes=15)
+UNSENT_FOR = timedelta(days=2)
+UNSENT_AT_ONCE = 50
 _EVENT_NS = uuid.UUID("b8f1c4a2-3d6e-4f0b-9a57-6c2e1d8f4a93")
 _COUNTED_STATUSES = ("live", "paused_credits", "backfilling")
 PAUSED = "paused_credits"
@@ -131,11 +138,26 @@ def charge_units(organization, project, n_units: int, spend, source_id: str) -> 
     sessions it read with the model. Returns the credits charged (0 off Cloud,
     for no model reads or no spend). The event id follows ``source_id``, so a
     retried batch is charged once. Never raises for a metering failure."""
+    return owe_units(organization, project, n_units, spend, source_id)()
+
+
+def _nothing_owed() -> float:
+    return 0.0
+
+
+def owe_units(
+    organization, project, n_units: int, spend, source_id: str
+) -> Callable[[], float]:
+    """``charge_units`` in two steps, for a batch stored in a transaction that
+    holds the project: what the batch owes is recorded with it, and the
+    returned call sends the charge to the usage meter, over the network, once
+    that transaction is over. What is recorded counts toward the project's cap
+    from then on, and ``send_unsent`` sends it when that call never comes."""
     if not applies(organization) or not n_units or n_units <= 0 or spend is None:
-        return 0.0
+        return _nothing_owed
     cost = float(getattr(spend, "cost_usd", 0) or 0)
     if cost <= 0:
-        return 0.0
+        return _nothing_owed
     event_id = str(uuid.uuid5(_EVENT_NS, f"topics:{project.id}:{source_id}"))
     from tracer.models.topics import TopicCreditEntry
 
@@ -155,26 +177,78 @@ def charge_units(organization, project, n_units: int, spend, source_id: str) -> 
             "occurred_at": _now(),
         },
     )
-    with transaction.atomic():
-        entry = TopicCreditEntry.objects.select_for_update().get(
-            pk=entry.pk, project=project
-        )
-        if entry.emitted:
-            return float(entry.credits)
-        amount = insights_billing.charge(
+    entry_id = entry.pk
+
+    def send() -> float:
+        return _settle(
+            entry_id,
             organization.id,
-            cost,
-            source=SOURCE,
+            cost_usd=cost,
             source_id=str(source_id),
             spend=spend,
-            event_id=event_id,
-            properties={"project_id": str(project.id), "units": int(n_units)},
+        )
+
+    return send
+
+
+def _settle(entry_id, organization_id, **charge) -> float:
+    """Sends what one ledger entry owes, unless it was sent already, and notes
+    it as sent. Returns the credits charged."""
+    from tracer.models.topics import TopicCreditEntry
+
+    with transaction.atomic():
+        owed = TopicCreditEntry.objects.select_for_update().get(pk=entry_id)
+        if owed.emitted:
+            return float(owed.credits)
+        amount = insights_billing.charge(
+            organization_id,
+            source=SOURCE,
+            event_id=str(entry_id),
+            properties={"project_id": str(owed.project_id), "units": owed.units},
+            **charge,
         )
         if amount > 0:
-            entry.credits = amount
-            entry.emitted = True
-            entry.save(update_fields=["credits", "emitted"])
+            owed.credits = amount
+            owed.emitted = True
+            owed.save(update_fields=["credits", "emitted"])
         return amount
+
+
+def send_unsent() -> int:
+    """Sends the charges recorded with a batch that nothing sent: the worker
+    was killed, or lost the database, between the two (``owe_units``). A
+    repeat of the batch owes nothing, as its units are read already. Each goes
+    under its own event id, which the meter counts once, and is dated when it
+    was spent. Returns how many were sent."""
+    if not insights_billing.applies():
+        return 0
+    from tracer.models.topics import TopicConfig, TopicCreditEntry
+
+    now = _now()
+    unsent = (
+        TopicCreditEntry.objects.filter(
+            # Every project with Topics, on or off: the index is by project.
+            project__in=TopicConfig._base_manager.values("project"),
+            occurred_at__gte=now - UNSENT_FOR,
+            occurred_at__lt=now - UNSENT_AFTER,
+            emitted=False,
+        )
+        .order_by("occurred_at")
+        .values_list("pk", "project__organization_id", "credits", "occurred_at")
+    )
+    sent = 0
+    for entry_id, organization_id, credits, occurred_at in unsent[:UNSENT_AT_ONCE]:
+        amount = _settle(
+            entry_id,
+            organization_id,
+            cost_usd=0.0,
+            source_id=str(entry_id),
+            recorded=(float(credits), occurred_at),
+        )
+        sent += amount > 0
+    if sent:
+        logger.warning("topics_unsent_charges_sent", sent=sent)
+    return sent
 
 
 def cap_reached(organization, project, *, n_units: int = BATCH) -> bool:

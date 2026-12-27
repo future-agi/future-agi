@@ -37,6 +37,7 @@ import {
   useLLMTracingStore,
 } from "./LLMTracing/states";
 import TagEditor from "src/sections/project/TagEditor";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import ConfigureProject from "../project-detail/ConfigureProject";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import ProjectChangesLink from "src/sections/topics/why/ProjectChangesLink";
@@ -103,6 +104,7 @@ const ObserveHeader = ({
     false,
   );
   const { observeId } = useParams();
+  const { canEdit: canEditProject } = useObserveProjectPermissions();
 
   const { data: projectDetail, isPlaceholderData: projectDetailIsPlaceholder } =
     useGetProjectDetails(observeId, false);
@@ -685,6 +687,7 @@ const ObserveHeader = ({
               key={observeId}
               projectId={observeId}
               projectName={currentProject?.label}
+              readOnly={!canEditProject}
             />
           )}
           {/* Linked agent in header */}

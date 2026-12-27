@@ -45,9 +45,11 @@ func TestBodyMetadataRecordedOnCompletionsEmbeddingsAndMessages(t *testing.T) {
 	var lastUpstreamBody string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		upstreamMu.Lock()
-		lastUpstreamBody = string(raw)
-		upstreamMu.Unlock()
+		if r.Method == http.MethodPost { // not the gateway's check at the start, a GET
+			upstreamMu.Lock()
+			lastUpstreamBody = string(raw)
+			upstreamMu.Unlock()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/embeddings"):

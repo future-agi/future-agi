@@ -3,6 +3,7 @@ package gemini
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -331,7 +332,19 @@ func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.Cha
 	if err != nil {
 		return models.RouteGemini, nil
 	}
-	return models.RouteGemini, models.GeminiOmittedParams(prepared)
+	drops := models.GeminiOmittedParams(prepared)
+	// The choice of a function leaves the custom tools out of prepared already.
+	if models.HasCustomTool(req.Tools) && !slices.Contains(drops, "custom_tools") {
+		drops = append(drops, "custom_tools")
+	}
+	if fitLevel(buildThinkingConfig(prepared.Extra), resolveModelName(prepared.Model), p.vertexAI) {
+		name := "reasoning_effort"
+		if prepared.TranslatedFrom == "anthropic" {
+			name = "thinking" // the field of a Messages client
+		}
+		drops = append(drops, name)
+	}
+	return models.RouteGemini, drops
 }
 
 func logToolPolicyDrops(req *models.ChatCompletionRequest) {
@@ -340,9 +353,25 @@ func logToolPolicyDrops(req *models.ChatCompletionRequest) {
 	}
 }
 
+// LackedTool is the refusal of a request for its custom tools, which Gemini does not have:
+// one with no other tool, a call of one in the history, or a choice that allows only them.
+func (p *Provider) LackedTool(req *models.ChatCompletionRequest) error {
+	if !p.ServesNativeGenAI(req.Model) {
+		return nil
+	}
+	if err := rejectUnsupportedTools(req.Tools, false); err != nil {
+		return common.LackedTool(err)
+	}
+	_, err := prepareToolRequest(req)
+	return common.LackedTool(err)
+}
+
 // prepareToolRequest selects the callable declarations before checking their
 // schemas. Translation receives that same set; retries keep the caller's tools.
 func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	if err := cmp.Or(common.RefuseCustomCalls("gemini", req), common.RefuseCustomChoice("gemini", req)); err != nil {
+		return nil, err
+	}
 	for _, tool := range req.Tools {
 		if !tool.IsFunction() && tool.HasNonDirectCallerPolicy() {
 			return nil, models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
@@ -368,6 +397,9 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 		prepared.Tools, err = allowed.Filter(req.Tools)
 		if err != nil {
 			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
+		}
+		if common.OnlyCustomTools(prepared.Tools) {
+			return nil, common.ErrNoCustomTools("gemini")
 		}
 	} else {
 		prepared.Tools = slices.Clone(req.Tools)
@@ -491,6 +523,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	defer p.releaseSemaphore(ctx)
 
 	gr, model := translateRequest(req)
+	fitThinking(gr, model, p.vertexAI)
 
 	body, err := json.Marshal(gr)
 	if err != nil {
@@ -623,6 +656,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		defer p.releaseSemaphore(ctx)
 
 		gr, model := translateRequest(req)
+		fitThinking(gr, model, p.vertexAI)
 
 		body, err := json.Marshal(gr)
 		if err != nil {
@@ -717,7 +751,8 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			chunk, err := state.parseStreamData(data)
+			var chunk *models.StreamChunk
+			answer.EventInTurn(ctx, len(data), func() { chunk, err = state.parseStreamData(data) })
 			if state.begun {
 				models.StreamStarted(ctx)
 			}
@@ -755,6 +790,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					cancelUpstream()
 					return
 				}
+				answer.Taken(ctx, chunks, len(data))
 			}
 		}
 	}()

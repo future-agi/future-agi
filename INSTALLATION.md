@@ -246,9 +246,11 @@ Team invites work without email too: the invite dialog returns a link for each
 invitee for you to share. To have them emailed, see [Email](#email).
 
 Public sign-up closes once the first account exists, so everyone else comes in
-by invite. `SIGNUP_MODE=open` in `.env`, followed by `docker compose up -d`, opens
-the sign-up API again to anyone who can reach it. The sign-up page still leads to
-the sign-in page, so invite people also then.
+by invite. `SIGNUP_MODE=open` in `.env`, followed by `docker compose up -d`
+(Helm: `config.extraEnv.SIGNUP_MODE`), opens sign-up again, the page and the API,
+to anyone who can reach it. "Create an account" on the sign-in page leads there.
+Everyone who signs up there gets an organization of their own; to work together
+in yours, invite them.
 
 ### Stop, start and remove
 
@@ -472,11 +474,11 @@ Eval code can import any module installed in the `code-executor` image; there is
 no separate import allowlist, and the jail described below is the boundary. To
 make sure the modules your evals depend on are present, set
 `CODE_EVAL_EXTRA_MODULES` (comma-separated module names, for example
-`yaml,bs4`) in the `code-executor` service's environment. It does not add or
+`numpy,nltk`) in the `code-executor` service's environment. It does not add or
 allow anything: at start the server checks each listed module, logs any that are
 missing, and `/health` returns `503` until they are installed in the image, which
-also marks the container unhealthy (and fails the Helm readiness and liveness
-probes).
+also marks the container unhealthy. Evals that do not need them run all the same;
+the Helm chart's pod gets ready and is not started again for it.
 
 `code-executor` runs **without** `privileged: true`: it starts as UID/GID
 `65534` with a read-only root filesystem, `cap_drop: [ALL]`, only init-time
@@ -491,6 +493,11 @@ namespaces, plus an empty network namespace (`network: "none"`) by default unles
 nftables egress policy allowing only `CODE_EXECUTOR_EGRESS_PORTS` (default
 `80,443`) and blocking loopback, RFC1918, link-local, cloud metadata and any
 `CODE_EXECUTOR_INTERNAL_CIDRS`.
+
+When the log of `code-executor` says at its start that it was started by the files of
+a release up to v1.68, the images are newer than the Compose files or the chart: run
+`git pull`, then `./bin/install`, or upgrade the chart. Until then code evals fail on
+a host that restricts user namespaces, such as Ubuntu 23.10 and later.
 
 Distributed (`docker-compose.distributed.yml`) places `code-executor` on the
 dedicated `executor` network alongside only the backend and worker services
@@ -1970,9 +1977,9 @@ deploy/standalone/migrate-object-store --to-image futureagi/standalone:vX.Y.Z
 ./bin/update apply        # or ./bin/install, as for any upgrade
 ```
 
-The script stops the `app` container, and the app stays stopped until the
-migration is done (or until you go back, below); Postgres and ClickHouse keep
-running. It runs the MinIO that wrote your files with the keys it was created
+The script stops the `app` container. After the migration the app stays stopped
+until you start the new release with the last command above; Postgres and
+ClickHouse keep running. It runs the MinIO that wrote your files with the keys it was created
 with, and lists every object, then runs this release's VersityGW next to it,
 copies every object with its content type and metadata, reads each copy back
 to check its size and sha256, lists the old store again to check that nothing
@@ -1998,20 +2005,22 @@ the app container. If you started the old release with other keys (a Compose
 override file, say), put them in `.env` as `MINIO_ROOT_USER` and
 `MINIO_ROOT_PASSWORD` for the migration.
 
-If a run stops before the rename (an error, a full disk, a reboot, Ctrl-C),
-keep the app stopped and run the same command again: it checks every object
-of the old store again, copies what is new or changed, drops what was deleted,
-and continues. A full disk stops the copy with a message, never with a swap:
-make room on the volume, then run the command again. To give up instead,
-start the release you came from again (`docker compose start app`):
-`/data/objects` is as MinIO left it, and a later run starts by checking every
-object again. Run after the migration, the script reports that the migration
+If a run stops before the rename (an error, a full disk, Ctrl-C), the script
+starts the app container again if it had stopped it, so the release you came
+from goes on. After a reboot, or after Ctrl-C while the app was still stopping,
+look a minute later with `docker compose ps`: if `app` is not running, start it
+with `docker compose start app`.
+`/data/objects` is as MinIO left it. To finish the migration, run the same
+command again: it checks every object of the old store again, copies what is new
+or changed, drops what was deleted, and continues. A full disk stops the copy
+with a message, never with a swap: make room on the volume, then run the command
+again. Run after the migration, the script reports that the migration
 is done and changes nothing.
 
 When it refuses (exit code 3), `/data/objects` is as MinIO left it and nothing
 is swapped in. Depending on how far the run got, the message says what did
-change: the app container is stopped (`docker compose start app` starts the
-release you came from again), and once the copy has started, `/data` belongs
+change: the app container was stopped (if it is not running again,
+`docker compose start app` starts the release you came from), and once the copy has started, `/data` belongs
 to the group of the new store's user (18061) with mode 0710, which the release
 you came from sets back to 0700 when it starts. The copy in `/data/objects-v2`
 and the records in `/data/objects-migration` stay for the next run.
@@ -2403,7 +2412,8 @@ the updater can measure: Docker Desktop and other VM-backed or remote contexts
 are refused. The checkout, its `.env` and Compose files, their parent
 directories and your home directory must be owned by you (or root) and must not
 be group- or world-writable: a clone made with umask `0002` is, so run
-`chmod -R go-w` on the checkout first. Setup installs nothing and
+`chmod -R go-w` on the checkout first, and `umask 022` before a later `git pull`,
+which writes files with your umask again. Setup installs nothing and
 changes no global Docker or host setting. When something is missing it prints
 `Setup incomplete` with the reason, then, where it can, a `Failing check:` line
 naming the prerequisite, and exits `3`; `./bin/install` still finishes and

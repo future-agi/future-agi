@@ -292,7 +292,8 @@ function SecretRefsEditorCard({ deployment, canManage, onUpdated }) {
         </Typography>
       ) : allNames.length === 0 ? (
         <Typography typography="s2" color="text.secondary">
-          No active credentials found in the workspace vault.
+          This workspace has no secrets yet. Owners and admins add them under
+          Secrets on the Deployments page.
         </Typography>
       ) : (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>

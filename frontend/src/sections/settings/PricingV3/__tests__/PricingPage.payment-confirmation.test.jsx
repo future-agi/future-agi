@@ -234,7 +234,8 @@ describe("a payment the bank wants confirmed", () => {
       await isGoneForGood("team");
     });
 
-    it("goes when the plan was left", async () => {
+    // Only the plan's last day is set. The payment stays open at the bank.
+    it("stays when the plan was left", async () => {
       await leaveBusinessAtTheBank();
       await renderPlans("team");
       expect(bankNotice()).toBeInTheDocument();
@@ -251,7 +252,11 @@ describe("a payment the bank wants confirmed", () => {
       await waitFor(() => expect(confirm).toBeEnabled());
       fireEvent.click(confirm);
 
-      await isGoneForGood("team");
+      await waitFor(() => expect(messages()).not.toEqual([]));
+      expect(bankNotice()).toBeInTheDocument();
+      cleanup();
+      await renderPlans("team");
+      expect(bankNotice()).toBeInTheDocument();
     });
 
     // Nothing in the plans tells: the change was refused, or made elsewhere.
@@ -297,6 +302,22 @@ describe("a payment the bank wants confirmed", () => {
       expect(bankNotice()).not.toBeInTheDocument();
       await isGoneForGood("team");
     });
+  });
+
+  it("stays for an add-on when a colleague changed the plan before it", async () => {
+    // This page was read on Team. The server answers with the plan of now.
+    const location = at("");
+    answerAdd(waiting({ hosted_invoice_url: INVOICE_URL }));
+    await renderPlans("team");
+    await addSecurityPack();
+    await waitFor(() => expect(location.href).toBe(INVOICE_URL));
+    // The browser shows this page again as it was left.
+    expect(bankNotice()).toBeInTheDocument();
+    cleanup();
+
+    await renderPlans("business");
+
+    expect(bankNotice()).toBeInTheDocument();
   });
 
   it("lets the person close the notice about an add-on", async () => {

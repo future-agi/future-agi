@@ -226,6 +226,9 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 	reqCopy.Model = resolveModelName(req.Model)
 	reqCopy.Stream = stream
 	p.normalizeMaxTokens(&reqCopy)
+	if asksForMore(req) && p.isAt("groq", groqHost) {
+		reqCopy.N = nil
+	}
 	if p.acceptsMessagePrefix() {
 		for i := range req.Messages {
 			if req.Messages[i].Prefix { // so the copy has a list of its own
@@ -699,7 +702,15 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure != nil {
+			var chunk, evidence models.StreamChunk
+			var failure *models.APIError
+			var err error
+			answer.EventInTurn(ctx, len(data), func() {
+				if failure, evidence = streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure == nil {
+					err = json.Unmarshal([]byte(data), &chunk)
+				}
+			})
+			if failure != nil {
 				if evidence.Usage != nil || evidence.UpstreamProvider != "" || evidence.ID != "" || evidence.Model != "" {
 					select {
 					case chunks <- evidence:
@@ -710,8 +721,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- failure
 				return
 			}
-			var chunk models.StreamChunk
-			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			if err != nil {
 				slog.Warn("failed to parse stream chunk",
 					models.ErrorTypeAttr(err),
 					"provider", p.id,
@@ -735,6 +745,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			case <-ctx.Done():
 				return
 			}
+			answer.Taken(ctx, chunks, len(data))
 		}
 
 		if err := scanner.Err(); err != nil {
@@ -1524,7 +1535,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 		var response models.ChatCompletionResponse
 		if result != nil && json.Unmarshal(body, &response) == nil {
 			result.BillingEvidence = &models.ProviderBillingEvidence{
-				Generation: models.GenerationFromResponse(&response), Usage: response.Usage,
+				Generation: models.GenerationFromResponse(&response), Usage: response.UsageAtTier(),
 			}
 		}
 	}()

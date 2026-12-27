@@ -63,7 +63,12 @@ import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionC
 import PendingCancelNotice from "src/sections/settings/BillingV2/PendingCancelNotice";
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
 import BankPaymentNotice from "./BankPaymentNotice";
-import { forgetBankPayment, goToTheBank, useBankPayment } from "./bankPayment";
+import {
+  endBankPayment,
+  forgetBankPayment,
+  goToTheBank,
+  useBankPayment,
+} from "./bankPayment";
 import CardProblemNotice from "./CardProblemNotice";
 import LatePaymentNotice from "./LatePaymentNotice";
 import SalesPlanCard from "./SalesPlanCard";
@@ -254,7 +259,7 @@ function v2AddonBullets(addon, pricingV2) {
 
 function freeTierCopy(signupCreditEligible, pricingV2) {
   if (signupCreditEligible === false) {
-    return "Get started with core observability, evaluations, and dashboards. Additional organization — one-time sign-up credits apply to your first organization only.";
+    return "Get started with core observability, evaluations, and dashboards. Usage capped at free tier limits. One-time sign-up credits are for a new customer's first organization only.";
   }
   const terms = resolveOneTimeCreditTerms(pricingV2);
   return `Get started with $${terms.signupUsd} sign-up + $${terms.cardVerifiedUsd} card-verification credits across ${terms.productScopeLabel} in one credit wallet. ${terms.expiryLabel} Usage capped at free tier limits.`;
@@ -1597,7 +1602,7 @@ export default function PricingPage() {
             return;
           }
           if (handlePaymentConfirmation(result, bought)) return;
-          forgetBankPayment();
+          endBankPayment(result);
           enqueueSnackbar("Plan upgraded successfully!", {
             variant: "success",
           });
@@ -1649,9 +1654,13 @@ export default function PricingPage() {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { data, isLoading, refetch, isRefetching } = usePlansAndAddons(true, {
-    errorHandled: true,
-  });
+  const {
+    data,
+    dataUpdatedAt: plansReadAt,
+    isLoading,
+    refetch,
+    isRefetching,
+  } = usePlansAndAddons(true, { errorHandled: true });
 
   // The Monthly / Annual switch only sets the interval of a plan change, so
   // it sits with the plans and states the catalog's real yearly saving. It starts
@@ -1766,7 +1775,7 @@ export default function PricingPage() {
       }
       // Chosen again, or another plan, while the page still waited.
       endPurchase();
-      forgetBankPayment();
+      endBankPayment(result);
       enqueueSnackbar("Plan updated successfully!", { variant: "success" });
       announceLimitOf(result);
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
@@ -1828,14 +1837,16 @@ export default function PricingPage() {
       const result = res.data?.result;
       const bought = {
         addon: plan,
-        before: data?.plan_v2,
+        // The plan under the add-on. A colleague can have changed it since this page
+        // was read.
+        before: result?.plan ?? data?.plan_v2,
         packs: data?.burst_packs,
       };
       if (handlePaymentConfirmation(result, bought)) {
         closeDialog();
         return;
       }
-      forgetBankPayment();
+      endBankPayment(result);
       // The reply's own `plan` is the plan the add-on sits on.
       const addonName = data?.addons?.find((a) => a.key === plan)?.display_name;
       enqueueSnackbar(`${addonName || "Add-on"} add-on activated!`, {
@@ -1866,7 +1877,7 @@ export default function PricingPage() {
       axios.post(endpoints.settings.v2.removeAddon, removeAddonRequest(plan)),
     meta: { errorHandled: true },
     onSuccess: (res, plan) => {
-      forgetBankPayment();
+      endBankPayment(res?.data?.result);
       const action = res?.data?.result?.action;
       const removedImmediately =
         plan === "security_pack" ||
@@ -1932,7 +1943,7 @@ export default function PricingPage() {
         : axios.post(endpoints.settings.v2.downgradeToFree, {}),
     meta: { errorHandled: true },
     onSuccess: (res) => {
-      forgetBankPayment();
+      endBankPayment(res?.data?.result);
       const { message, variant } = downgradeNotice(res?.data?.result);
       enqueueSnackbar(message, { variant });
     },
@@ -2069,8 +2080,8 @@ export default function PricingPage() {
   }, [purchase, isPlanThere]);
   // Bought by a colleague, or in another window, and not there yet.
   const setUpByOthers = purchase ? null : data?.plan_being_set_up;
-  const bankPayment = useBankPayment(data);
-  const isAnyPlanAwaited = Boolean(setUpByOthers || bankPayment);
+  const { payment: bankPayment, isPlanDue } = useBankPayment(data, plansReadAt);
+  const isAnyPlanAwaited = Boolean(setUpByOthers || bankPayment || isPlanDue);
   useEffect(() => {
     if (!isAnyPlanAwaited) return undefined;
     const timer = setInterval(

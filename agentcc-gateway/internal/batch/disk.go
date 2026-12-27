@@ -1,7 +1,6 @@
 package batch
 
 import (
-	"fmt"
 	"log/slog"
 	"time"
 )
@@ -13,7 +12,6 @@ func WithDiskStore(store *DiskStore) Option {
 	return func(p *Processor) {
 		p.shared, p.disk, p.owner = store, store, randomOwner()
 		p.lease = 365 * 24 * time.Hour // nobody else can take a batch
-		p.drained = make(chan struct{})
 	}
 }
 
@@ -26,9 +24,9 @@ func (p *Processor) OnDisk() bool { return p != nil && p.disk != nil }
 // runs all the same, in memory only, as on a gateway without a store.
 func (p *Processor) admitToDisk(b *Batch) error {
 	if !p.beginWork() {
-		return fmt.Errorf("%w: the gateway is stopping", ErrStateUnavailable)
+		return errStopping
 	}
-	b.finished = make(chan struct{})
+	b.finished, b.halts = make(chan struct{}), make(chan struct{})
 	b.publishMu.Lock()
 	defer b.publishMu.Unlock()
 	p.batches.Store(b.ID, b)

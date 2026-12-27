@@ -80,8 +80,14 @@ func InProportion(t *testing.T, starts []string, find func(text string)) {
 	for _, start := range starts {
 		const size = 8 << 10 // small, so that work that grows with the square still ends
 		short, long := strings.Repeat(start, size/len(start)), strings.Repeat(start, 8*size/len(start))
-		once := max(processorTime(func() { find(short) }), time.Millisecond)
-		if took := processorTime(func() { find(long) }); took > 24*once {
+		var once, took time.Duration
+		for range 5 { // the same work can take twice the time while other programs run
+			once = max(processorTime(func() { find(short) }), time.Millisecond)
+			if took = processorTime(func() { find(long) }); took <= 24*once {
+				break
+			}
+		}
+		if took > 24*once {
 			t.Errorf("%q: %v, and %v for a text that is 8 times as long", start, once, took)
 		}
 	}

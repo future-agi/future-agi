@@ -65,6 +65,15 @@ type ModelDB struct {
 	priceOverridden map[string]bool
 	// own is this database without the managed providers' models (WithoutManaged).
 	own *ModelDB
+	// fetched holds the ids that the fetched or refreshed list prices
+	// (PricedByFetchedList).
+	fetched map[string]bool
+	// listPrices lets a lookup for a provider answer another vendor's price
+	// (WithListPrices).
+	listPrices bool
+	// byVendor are the databases of ServedBy, nil when no price in the config is
+	// for one vendor only.
+	byVendor map[string]*ModelDB
 }
 
 var (
@@ -103,12 +112,16 @@ func NewWithExtra(bundled, extra map[string]*ModelInfo, overrides map[string]Mod
 // newManagedDB is newWithZero with the managed providers' models over bundled,
 // and keeps the database without them.
 func newManagedDB(bundled, managed map[string]*ModelInfo, overrides map[string]ModelOverride, zero priceDeclarations) *ModelDB {
-	own := newWithZero(bundled, overrides, zero)
+	named := vendorPrices(bundled, overrides, zero)
+	own := withVendorPrices(bundled, overrides, zero, named)
 	if len(managed) == 0 {
 		return own
 	}
-	db := newWithZero(withManaged(bundled, managed), overrides, zero)
+	db := withVendorPrices(withManaged(bundled, managed), overrides, zero, named)
 	db.own = own
+	for vendor, view := range db.byVendor {
+		view.own = own.byVendor[vendor]
+	}
 	return db
 }
 
@@ -119,6 +132,20 @@ func (db *ModelDB) WithoutManaged() *ModelDB {
 		return db
 	}
 	return db.own
+}
+
+// WithListPrices is db for a call on a customer's own key to a provider that db
+// has no price of its own for: the lookups by provider then answer the list
+// price of the model's vendor, which they refuse otherwise. Many models a known
+// vendor serves for another have no price here (OpenAI's newest on Azure).
+// Never price a managed call from it: that is billed on sourced prices only.
+func (db *ModelDB) WithListPrices() *ModelDB {
+	if db == nil {
+		return nil
+	}
+	lent := *db
+	lent.listPrices = true
+	return &lent
 }
 
 func sameTable(a, b map[string]*ModelInfo) bool {
@@ -436,7 +463,7 @@ func (db *ModelDB) ProviderPricing(model, provider, table string) (*PricingInfo,
 
 // ProviderPricingAt is ProviderPricing with the prices in force at at.
 func (db *ModelDB) ProviderPricingAt(model, provider, table string, at time.Time) (*PricingInfo, bool) {
-	if db == nil {
+	if db == nil || (db.listPrices && db.StatedFree(model, provider, table)) {
 		return nil, false
 	}
 	return db.pricingForProviderAt(model, provider, table, at)
@@ -592,9 +619,13 @@ func (db *ModelDB) CalculateProviderCost(model, provider, table string, inputTok
 
 // CalculateProviderCostAt is CalculateProviderCost at the prices in force at at.
 func (db *ModelDB) CalculateProviderCostAt(model, provider, table string, inputTokens, outputTokens int, opts CostOptions, at time.Time) (float64, bool) {
-	price, ok := db.pricingForProviderAt(model, provider, table, at)
+	price, ok := db.ProviderPricingAt(model, provider, table, at)
 	if !ok || price.InputPerToken == 0 {
 		return 0, false
+	}
+	if opts.ServiceTier != "" {
+		tier, _ := price.AtServiceTier(opts.ServiceTier)
+		price = &tier
 	}
 	return price.Calculate(inputTokens, outputTokens, opts), true
 }
@@ -793,7 +824,8 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 
 	if p := ov.Pricing; p != nil {
 		if p.InputPerToken != nil || p.OutputPerToken != nil || p.CachedInputPerToken != nil {
-			// Overrides apply at every context length, without modifying the shared catalogue.
+			// Overrides apply at every context length and service tier, without modifying the shared catalogue.
+			m.Pricing.serviceTiers = nil
 			m.Pricing.tiers = append([]promptTier(nil), m.Pricing.tiers...)
 			for i := range m.Pricing.tiers {
 				t := &m.Pricing.tiers[i]
