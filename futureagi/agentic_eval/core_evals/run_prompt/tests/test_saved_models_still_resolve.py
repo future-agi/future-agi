@@ -96,3 +96,172 @@ def gateway_retired_ids():
     from agentic_eval.core_evals.run_prompt.litellm_models import RETIRED_MODEL_IDS
 
     return {model_id.lower() for model_id in RETIRED_MODEL_IDS}
+
+
+def _stub_catalog_only_manager(monkeypatch):
+    from model_hub.services import gateway_provider_keys
+
+    monkeypatch.setattr(
+        gateway_provider_keys,
+        "get_discovered_models_snapshot",
+        lambda *_args, **_kwargs: ([], set()),
+    )
+    monkeypatch.setattr(LiteLLMModelManager, "_add_custom_models", lambda *a, **k: None)
+
+
+@pytest.mark.parametrize("model_name", ["groq/playai-tts", "groq/playai-tts-arabic"])
+def test_retired_tts_model_returns_voices(monkeypatch, model_name):
+    from types import SimpleNamespace
+
+    from model_hub.views import run_prompt as run_prompt_views
+
+    _stub_catalog_only_manager(monkeypatch)
+    monkeypatch.setattr(run_prompt_views, "get_custom_voices", lambda **_kwargs: [])
+
+    request = SimpleNamespace(
+        organization=SimpleNamespace(id="org-1"),
+        workspace=None,
+        query_params={"model": model_name},
+        user=SimpleNamespace(is_authenticated=True),
+    )
+    response = run_prompt_views.LiteLLMModelVoicesView().get(request)
+
+    assert response.status_code == 200
+    result = response.data["result"]
+    row = RETIRED[model_name]
+    assert result["model_name"] == model_name
+    assert result["provider"] == row["providers"]
+    assert [v["id"] for v in result["supported_voices"]] == row["supported_voices"]
+    assert result["supported_formats"] == row.get("supported_formats", [])
+    assert result["default_voice"] == row["supported_voices"][0]
+
+
+def test_unknown_tts_model_still_returns_404(monkeypatch):
+    from types import SimpleNamespace
+
+    from model_hub.views import run_prompt as run_prompt_views
+
+    _stub_catalog_only_manager(monkeypatch)
+    request = SimpleNamespace(
+        organization=SimpleNamespace(id="org-1"),
+        workspace=None,
+        query_params={"model": "groq/does-not-exist"},
+        user=SimpleNamespace(is_authenticated=True),
+    )
+    response = run_prompt_views.LiteLLMModelVoicesView().get(request)
+    assert response.status_code == 404
+
+
+_RETIRED_EXPERIMENT_CASES = [
+    ("groq/llama3-8b-8192", "groq"),
+    ("groq/playai-tts", "groq"),
+    ("fireworks_ai/accounts/fireworks/models/qwen2-72b-instruct", "fireworks_ai"),
+    (
+        "fireworks_ai/accounts/fireworks/models/llama-v3p2-11b-vision-instruct",
+        "fireworks_ai",
+    ),
+]
+
+
+@pytest.mark.parametrize("model_name,expected_provider", _RETIRED_EXPERIMENT_CASES)
+def test_experiment_prompt_config_serializer_resolves_retired_model(
+    monkeypatch, model_name, expected_provider
+):
+    from model_hub.models.choices import ProviderLogoUrls
+    from model_hub.models.experiments import ExperimentPromptConfig
+    from model_hub.serializers.experiments import (
+        ExperimentPromptConfigOutputSerializer,
+    )
+
+    _stub_catalog_only_manager(monkeypatch)
+    instance = ExperimentPromptConfig(
+        name="saved-config",
+        model=model_name,
+        model_params={"temperature": 0.5},
+    )
+    data = ExperimentPromptConfigOutputSerializer(
+        instance, context={"organization_id": "org-1"}
+    ).data
+
+    assert data.get("providers") == expected_provider
+    assert data.get("logo_url") == ProviderLogoUrls.get_url_by_provider(
+        expected_provider
+    )
+
+
+@pytest.mark.parametrize("model_name,expected_provider", _RETIRED_EXPERIMENT_CASES)
+def test_experiments_table_serializer_augments_retired_model(
+    monkeypatch, model_name, expected_provider
+):
+    from types import SimpleNamespace
+
+    from model_hub.models.choices import ProviderLogoUrls
+    from model_hub.serializers import experiments as experiments_serializers
+
+    _stub_catalog_only_manager(monkeypatch)
+    monkeypatch.setattr(
+        experiments_serializers, "get_current_organization", lambda: None
+    )
+    instance = SimpleNamespace(
+        name="saved-experiment",
+        dataset=SimpleNamespace(pk="dataset-1"),
+        column=None,
+        user_eval_template_ids=[],
+        prompt_config=[
+            {
+                "model_params": {
+                    model_name: {"temperature": 0.5},
+                }
+            }
+        ],
+        user=SimpleNamespace(organization=SimpleNamespace(id="org-1")),
+    )
+    data = experiments_serializers.ExperimentsTableSerializer(instance).data
+    model_params = data["prompt_config"][0]["model_params"]
+
+    assert model_params[model_name].get("providers") == expected_provider
+    assert model_params[model_name].get(
+        "logo_url"
+    ) == ProviderLogoUrls.get_url_by_provider(expected_provider)
+
+
+def test_prompt_config_known_model_matches_retired_by_exact_name_only():
+    from model_hub.serializers.run_prompt import PromptConfigSerializer
+
+    assert PromptConfigSerializer._is_known_model("groq/gemma2-9b-it") is True
+    assert PromptConfigSerializer._is_known_model("vllm-own/gemma2-9b-it") is False
+    assert PromptConfigSerializer._is_known_model("gemma2-9b-it") is False
+
+
+def test_experiments_table_serializer_skips_unknown_before_retired(monkeypatch):
+    from types import SimpleNamespace
+
+    from model_hub.models.choices import ProviderLogoUrls
+    from model_hub.serializers import experiments as experiments_serializers
+
+    _stub_catalog_only_manager(monkeypatch)
+    monkeypatch.setattr(
+        experiments_serializers, "get_current_organization", lambda: None
+    )
+    model_name = "groq/llama3-8b-8192"
+    instance = SimpleNamespace(
+        name="saved-experiment",
+        dataset=SimpleNamespace(pk="dataset-1"),
+        column=None,
+        user_eval_template_ids=[],
+        prompt_config={
+            "model_params": {
+                "unknown/nonexistent-model": {"temperature": 0.2},
+                model_name: {"temperature": 0.5},
+            }
+        },
+        user=SimpleNamespace(organization=SimpleNamespace(id="org-1")),
+    )
+    data = experiments_serializers.ExperimentsTableSerializer(instance).data
+    model_params = data["prompt_config"]["model_params"]
+
+    assert "providers" not in model_params["unknown/nonexistent-model"]
+    assert model_params[model_name].get("providers") == "groq"
+    assert model_params[model_name].get(
+        "logo_url"
+    ) == ProviderLogoUrls.get_url_by_provider("groq")

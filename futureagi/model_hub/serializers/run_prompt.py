@@ -491,7 +491,7 @@ class PromptConfigSerializer(serializers.Serializer):
         )
 
         bare_name = model_name.rsplit("/", 1)[-1]
-        for entry in (*AVAILABLE_MODELS, *RETIRED_MODELS):
+        for entry in AVAILABLE_MODELS:
             if not isinstance(entry, dict):
                 continue
             entry_name = entry.get("model_name")
@@ -499,6 +499,10 @@ class PromptConfigSerializer(serializers.Serializer):
                 isinstance(entry_name, str)
                 and entry_name.rsplit("/", 1)[-1] == bare_name
             ):
+                return True
+
+        for entry in RETIRED_MODELS:
+            if isinstance(entry, dict) and entry.get("model_name") == model_name:
                 return True
 
         model_cost = getattr(litellm, "model_cost", None)

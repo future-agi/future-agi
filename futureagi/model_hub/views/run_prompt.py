@@ -4486,6 +4486,8 @@ class LiteLLMModelVoicesView(APIView):
                 ),
                 None,
             )
+            if model_info is None:
+                model_info = model_manager.find_hidden_model(model_name)
 
             if not model_info:
                 return self._gm.not_found(f"Model '{model_name}' not found")
