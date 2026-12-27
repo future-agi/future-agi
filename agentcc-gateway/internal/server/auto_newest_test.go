@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -117,6 +118,7 @@ func TestWhichNamesAutoTakesOnlyWhenNamed(t *testing.T) {
 		"claude-opus-5-5": false, "claude-opus-5": false, "us.anthropic.claude-opus-5-5": false, "gpt-6.2-astra": false, "gpt-6.3-sol": false,
 		"claude-fable-5-2": false, "us.anthropic.claude-haiku-5-5": false, "ca.anthropic.claude-haiku-5-5": true,
 		"deepseek-v4.1-flash-1017": false, "deepseek-v4-1-flash-1017": true, "gemini-4-carbon": false, "": false, "auto/": false,
+		"us.openai.gpt-daybreak-blue-5.6-sol": true, "openai.gpt-daybreak-blue-5.6-sol": false, "MiniMax-M2.7": false,
 	} {
 		if got := h.autoOnlyWhenNamed(nil, "own", model); got != want {
 			t.Errorf("%q: %v, want %v", model, got, want)
@@ -125,5 +127,49 @@ func TestWhichNamesAutoTakesOnlyWhenNamed(t *testing.T) {
 	h.modelDB.Store(modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{"claude-opus-5-6": {Pricing: &modeldb.PricingOverride{InputPerToken: &in, OutputPerToken: &out}}}))
 	if h.autoOnlyWhenNamed(nil, "anthropic", "claude-opus-5-6") || !h.autoOnlyWhenNamed(nil, "anthropic", "claude-sonnet-5-6") {
 		t.Error("a price in the config makes that model a candidate, and no other")
+	}
+	h.modelDB.Store(modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{"anthropic/claude-opus-5-6": {Pricing: &modeldb.PricingOverride{InputPerToken: &in, OutputPerToken: &out}}}))
+	if h.autoOnlyWhenNamed(nil, "anthropic", "claude-opus-5-6") || !h.autoOnlyWhenNamed(nil, "bedrock", "us.anthropic.claude-opus-5-6") {
+		t.Error("a price in the config under the provider's name makes the model a candidate there")
+	}
+	for _, provider := range []string{"minimax", "sambanova"} {
+		for _, model := range []string{"MiniMax-M2.7", "MiniMax-M3.1-Flash"} {
+			if got := h.autoOnlyWhenNamed(nil, provider, model); got != (provider == "minimax") {
+				t.Errorf("%s at %s: %v", model, provider, got)
+			}
+		}
+	}
+}
+
+// A model that the fetched list prices was a candidate before on such a gateway, and
+// stays one. A price that only the bundled list states makes none.
+func TestAutoKeepsANewModelThatTheFetchedListPrices(t *testing.T) {
+	var held atomic.Pointer[modeldb.ModelDB]
+	h := &Handlers{modelDB: &held, registry: &providers.Registry{}}
+	c := modeldb.NewCatalogue(&held, nil)
+	row := func(provider string, usd float64) *modeldb.ModelInfo {
+		return &modeldb.ModelInfo{Provider: provider, Mode: modeldb.ModeChat, Pricing: modeldb.PricingInfo{InputPerToken: usd, OutputPerToken: usd}}
+	}
+	newest := map[string]string{"anthropic": "claude-opus-5-6", "bedrock": "us.anthropic.claude-opus-5-6", "openai": "gpt-6.3-astra", "google": "gemini-helium"}
+	for provider, model := range newest {
+		if !h.autoOnlyWhenNamed(nil, provider, model) {
+			t.Errorf("no list fetched: %s at %s is a candidate", model, provider)
+		}
+	}
+	c.Overlay(map[string]*modeldb.ModelInfo{
+		"claude-opus-5-6": row("anthropic", 4e-6), "us.anthropic.claude-opus-5-6": row("bedrock_converse", 4.4e-6),
+		"gemini/gemini-helium": row("gemini", 1.5e-6), "gpt-6.3-astra": row("openai", 0),
+	}, "https://prices.test")
+	for provider, model := range newest {
+		if got, want := h.autoOnlyWhenNamed(nil, provider, model), provider == "openai"; got != want { // that row states no price
+			t.Errorf("a list that prices it: %s at %s is left out: %v, want %v", model, provider, got, want)
+		}
+	}
+	if !h.autoOnlyWhenNamed(nil, "anthropic", "claude-sonnet-5-6") {
+		t.Error("the fetched list does not price Sonnet 5.6, and it is a candidate")
+	}
+	c.Overlay(map[string]*modeldb.ModelInfo{"claude-opus-5-5": row("anthropic", 4e-6)}, "https://prices.test")
+	if !h.autoOnlyWhenNamed(nil, "anthropic", "claude-opus-5-6") {
+		t.Error("the next list does not price it any more, and it is a candidate")
 	}
 }

@@ -8,16 +8,18 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// The models here got a price in the list in December 2026. Until then auto passed
-// over them, since it had nothing to compare them by. Most of them cost more than
-// what auto chose before, so an organization that has not named its candidates keeps
-// the choice it had: auto takes one of these only when routing.auto.candidates names
-// it, when the organization or the config sets a price for it, or when no other model
-// can take the request (routing.AutoCandidate.OnlyAlone). A call that asks for the
-// model by name, its cost and its budget are not touched.
+// The models here got a price in the bundled list in December 2026. A gateway whose
+// fetched list has none for them passed over them until then, since auto had nothing to
+// compare them by. Most of them cost more than what auto chose before, so an
+// organization that has not named its candidates keeps the choice it had: auto takes one
+// of these only when
+//   - routing.auto.candidates names it,
+//   - the organization or the config sets a price for it,
+//   - the fetched list prices it, as it did before for whoever reads such a list, or
+//   - no other model fits the request (routing.AutoCandidate.OnlyAlone).
 //
-// The names stand here and not in the price list, because a fetched list replaces its
-// rows. To let auto choose a model for everybody, take its name out.
+// A call that asks for the model by name, its cost and its budget are not touched. The
+// names stand here and not in the price list, because a fetched list replaces its rows.
 
 // newestModels are new under every provider. The names are as newestModelName
 // returns them.
@@ -27,15 +29,15 @@ var newestModels = nameSet(`
 	gpt-6-2-astra-healthcare gpt-6-2-astra-law gpt-6-2-cyber gpt-6-2-sol-healthcare
 	gpt-6-1-sol-healthcare gpt-6-1-terra-healthcare
 	gpt-6-astra-healthcare gpt-6-astra-law gpt-6-cyber gpt-6-luna-healthcare gpt-6-rosalind
-	gpt-daybreak-blue-5-6-sol gpt-daybreak-blue-6-luna gpt-daybreak-blue-6-sol
+	gpt-daybreak-blue-6-luna gpt-daybreak-blue-6-sol
 	gemini-helium gemini-4-helium gemini-helium-cyber-permissive
 	gemini-4-carbon-cyber-permissive gemini-4-neon-cyber-permissive
 	mistral-5-flash mistral-5-0-flash mistral-5-nano mistral-5-0-nano glm-5-latest-short zai-glm-5-4
 	deepseek-v4-1-flash-1017-maas ergo-1-0 hydra-1-flash muse-ember-1-0 muse-ember-1-1
 `)
 
-// newestNames are new under exactly this name; under others the model had a price, and
-// auto could choose it.
+// newestNames are new under exactly this name, or at exactly this provider; under others
+// the model had a price, and auto could choose it.
 var newestNames = nameSet(`
 	ca.amazon.nova-lite-v1:0
 	ca.anthropic.claude-haiku-5-5 in.anthropic.claude-haiku-5-5 in.anthropic.claude-haiku-4-5-20251001-v1:0
@@ -50,6 +52,8 @@ var newestNames = nameSet(`
 	global.openai.gpt-6.1-terra us.openai.gpt-6.1-terra
 	global.openai.gpt-6.2-astra us.openai.gpt-6.2-astra global.openai.gpt-6.2-sol us.openai.gpt-6.2-sol
 	deepseek-v4-1-flash-1017
+	us.openai.gpt-daybreak-blue-5.6-sol global.openai.gpt-daybreak-blue-5.6-sol
+	minimax/minimax-m2.7 minimax/minimax-m3.1-flash
 `)
 
 func nameSet(names string) map[string]bool {
@@ -79,10 +83,13 @@ func newestModelName(name string) string {
 // managed catalog has its price there and is a candidate like the others.
 func (h *Handlers) autoOnlyWhenNamed(orgCfg *tenant.OrgConfig, providerID, model string) bool {
 	name := strings.ToLower(model[strings.LastIndexByte(model, '/')+1:])
-	if !newestNames[name] && !newestModels[newestModelName(name)] {
+	if !newestNames[name] && !newestNames[providerID+"/"+name] && !newestModels[newestModelName(name)] {
 		return false
 	}
-	if _, listed := h.catalog.Load().Get(providerID, model); listed || h.ModelDB().PriceSetInConfig(providerID, model) {
+	if _, listed := h.catalog.Load().Get(providerID, model); listed {
+		return false
+	}
+	if db := h.ModelDB(); db.PriceSetInConfig(providerID, model) || db.PricedByFetchedList(providerID, model) {
 		return false
 	}
 	if orgCfg == nil {

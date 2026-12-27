@@ -249,6 +249,25 @@ func (db *ModelDB) isSourcedEntry(info *ModelInfo, key, model, provider, table s
 	return true
 }
 
+// PricedByFetchedList reports whether the price list that the gateway fetched prices
+// model, under a name by which provider's models are looked up. It is false for a price
+// that only the bundled list states.
+func (db *ModelDB) PricedByFetchedList(provider, model string) bool {
+	if db == nil {
+		return false
+	}
+	names := []string{provider + "/" + model, DBPrefix(provider) + "/" + model, model}
+	if i := strings.IndexByte(model, '/'); i >= 0 {
+		names = append(names, model[i+1:], model[strings.LastIndexByte(model, '/')+1:])
+	}
+	for _, name := range names {
+		if db.fetched[name] {
+			return true
+		}
+	}
+	return false
+}
+
 // PriceSetInConfig reports whether the operator's config sets a price for model, bare
 // or under the provider's name or its prefix in the price list.
 func (db *ModelDB) PriceSetInConfig(provider, model string) bool {

@@ -41,7 +41,7 @@ type AutoCandidate struct {
 	Ended               bool               // past a day of its vendor: may be gone, so the plan gets one more try for it
 	ComputerUseBindings []models.NativeRouteBinding
 	// OnlyAlone is a model that is left out of the choice as long as another
-	// candidate can take the request (AutoOnlyWhenNamedReason).
+	// candidate fits the request (AutoOnlyWhenNamedReason).
 	OnlyAlone bool
 }
 
@@ -179,7 +179,7 @@ const autoDefaultOutputTokens = 500
 const maxAutoFallbacks = 2
 
 // AutoOnlyWhenNamedReason is why an AutoCandidate with OnlyAlone was left out.
-const AutoOnlyWhenNamedReason = "a new model, which auto takes only when routing.auto.candidates names it or no other model can take the request"
+const AutoOnlyWhenNamedReason = "a new model, which auto takes only when routing.auto.candidates names it, when the organization has a price of its own for it, or when no other model fits the request"
 
 // ChooseAuto picks the model for req among candidates.
 func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, policy AutoPolicy) (*AutoDecision, error) {

@@ -1499,14 +1499,14 @@ in the gateway's settings.
   vendor, such as OpenAI's newest models on Azure or Claude on OpenRouter. The model is a
   candidate again, as in 1.68, and is compared at its vendor's list price.
 - What is chosen on credits does not change.
-- The newest models, such as `claude-opus-5-6` and `gpt-6.3-astra`, have a list price now.
-  On own keys `auto` chooses one of them only when the organization names it in
-  `routing.auto.candidates` or has a price of its own for it, or when no other connected
-  model can take the request. So nobody gets a dearer model unasked; the same holds on a
-  gateway that reads another price list. Calls that name the model are not affected.
+- The newest models, such as `claude-opus-5-6` and `gpt-6.3-astra`, have a price in the
+  gateway's own list now. Where only that list prices such a model, `auto` chooses it on own
+  keys only when the organization names it in `routing.auto.candidates` or has a price of its
+  own for it, or when no other connected model fits the request. A model that the fetched
+  price list prices is a candidate as before. Calls that name the model are not affected.
 
 Proof: `TestR7AutoOwnKeyModelWithoutAProviderPrice`, `TestR7AutoOrgPricingManagedUnchanged`,
-`TestAutoTakesANewModelOnlyWhenItIsNamed`.
+`TestAutoTakesANewModelOnlyWhenItIsNamed`, `TestAutoKeepsANewModelThatTheFetchedListPrices`.
 
 **Who notices:** organizations that send `model: "auto"` on their own keys. **What to do:**
 nothing. To let `auto` choose one of the newest models, name your candidates.
