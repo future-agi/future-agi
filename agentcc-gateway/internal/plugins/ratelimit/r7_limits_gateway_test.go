@@ -9,11 +9,13 @@ package ratelimit_test
 // (r7_limits_plugin_test.go).
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -65,6 +67,19 @@ func startR7Upstream(t *testing.T) *r7Upstream {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/audio/speech") {
 			w.Header().Set("Content-Type", "audio/mpeg")
 			_, _ = w.Write([]byte("ID3-r7-audio"))
+			return
+		}
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/messages") && strings.Contains(string(body), `"stream":true`) {
+			// Anthropic reports the prompt at the start, and here nothing after its first word.
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\""+r7AnthropicModel+"\",\"content\":[],\"usage\":{\"input_tokens\":600,\"output_tokens\":1}}}\n\n"+
+				"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"+
+				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n")
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+			}
 			return
 		}
 		for suffix, answer := range r7OtherAnswers {
@@ -292,6 +307,41 @@ func TestR7OrgTPMThroughGatewayStream(t *testing.T) {
 	r7Want(t, "org-a key2 after the stream", g.chat(g.keys[1], `,"max_tokens":500`, nil), http.StatusTooManyRequests, "global_tpm")
 }
 
+// leavingClient is a client that leaves a stream at its first word.
+type leavingClient struct {
+	*httptest.ResponseRecorder
+	leave func()
+}
+
+func (c leavingClient) Write(b []byte) (int, error) {
+	if strings.Contains(string(b), "hello") {
+		defer c.leave()
+	}
+	return c.ResponseRecorder.Write(b)
+}
+
+// Streams of /v1/completions with a Claude model that their client left count the prompt that
+// Anthropic reported, and what came, not the max_tokens that they held.
+func TestR7OrgTPMOfAClaudeCompletionStreamThatIsLeft(t *testing.T) {
+	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, GlobalTPM: 30000}, 1, r7WithAnthropic())
+	for i := range 3 {
+		ctx, leave := context.WithCancel(t.Context())
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/completions", strings.NewReader(`{"model":"`+r7AnthropicModel+`","stream":true,"max_tokens":32000,"prompt":"Say hello."}`))
+		req.Header.Set("Authorization", "Bearer "+g.keys[0])
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		g.h.TextCompletion(leavingClient{w, leave}, req)
+		if w.Code != http.StatusOK || ctx.Err() == nil {
+			t.Fatalf("stream %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+	w := g.chat(g.keys[0], "", nil)
+	r7Want(t, "a chat after them", w, http.StatusOK, "")
+	if left, _ := strconv.Atoi(w.Header().Get("x-ratelimit-remaining-tokens")); left < 26000 || left > 28000-3*600 {
+		t.Errorf("%d of 30000 tokens are left after three such streams and a chat of 2000", left)
+	}
+}
+
 // per_user_rpm=1: the user is x-agentcc-user-id, else the body's user; a
 // request that names no user is not limited by it.
 func TestR7PerUserRPMThroughGateway(t *testing.T) {
@@ -304,17 +354,31 @@ func TestR7PerUserRPMThroughGateway(t *testing.T) {
 	}
 }
 
-// per_model_rpm=1: the model named with its provider is the same model.
-func TestR7PerModelRPMThroughGatewayWithProviderInTheName(t *testing.T) {
+// per_model_rpm=1 counts each name that requests send.
+func TestR7PerModelRPMThroughGatewayOfEachName(t *testing.T) {
 	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, PerModelRPM: 1}, 2)
+	for _, model := range []string{"openai/" + r7Model, r7Model, r7Model + ":floor"} {
+		r7Want(t, model+" via key1", g.chatModel(model, g.keys[0], "", nil), http.StatusOK, "")
+		r7Want(t, model+" via key2", g.chatModel(model, g.keys[1], "", nil), http.StatusTooManyRequests, "per_model_rpm")
+	}
+}
+
+// r7EachModel is a limit for each model, by which its names count together.
+func r7EachModel(rpm int) *tenant.RateLimitConfig {
+	return &tenant.RateLimitConfig{Enabled: true, Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{RPM: rpm}}}
+}
+
+// One request a minute for each model: named with its provider it is the same model.
+func TestR7PerModelRPMThroughGatewayWithProviderInTheName(t *testing.T) {
+	g := newR7Gateway(t, r7EachModel(1), 2)
 	r7Want(t, "openai/"+r7Model+" via key1", g.chatModel("openai/"+r7Model, g.keys[0], "", nil), http.StatusOK, "")
 	r7Want(t, r7Model+" via key2", g.chat(g.keys[1], "", nil), http.StatusTooManyRequests, "per_model_rpm")
 }
 
-// per_model_rpm=2, two providers of one organization serve the model, and each key
+// Two requests for each model, two providers of one organization serve the model, and each key
 // names its own: neither uses up the count of the other.
 func TestR7PerModelRPMThroughGatewayOfTwoNamedProviders(t *testing.T) {
-	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, PerModelRPM: 2}, 2, r7WithSecondProvider())
+	g := newR7Gateway(t, r7EachModel(2), 2, r7WithSecondProvider())
 	for i, name := range []string{"openai/" + r7Model, "openai-eu/" + r7Model} {
 		for range 2 {
 			r7Want(t, name, g.chatModel(name, g.keys[i], "", nil), http.StatusOK, "")
@@ -328,7 +392,7 @@ func TestR7PerModelRPMThroughGatewayOfTwoNamedProviders(t *testing.T) {
 // second.
 func TestR7PerModelRPMThroughGatewayOfAModelAnotherProviderLists(t *testing.T) {
 	name := "openai/" + r7Model
-	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, PerModelRPM: 2}, 2, r7WithRouter())
+	g := newR7Gateway(t, r7EachModel(2), 2, r7WithRouter())
 	for i, model := range []string{name, r7Model} {
 		for range 2 {
 			r7Want(t, model, g.chatModel(model, g.keys[i], "", nil), http.StatusOK, "")
@@ -346,7 +410,7 @@ func TestR7PerModelRPMThroughGatewayOfAModelAnotherProviderLists(t *testing.T) {
 
 // Routing serves <model>:floor with the same model, so it counts as that model.
 func TestR7PerModelRPMThroughGatewayWithAnEnding(t *testing.T) {
-	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, PerModelRPM: 1}, 2)
+	g := newR7Gateway(t, r7EachModel(1), 2)
 	r7Want(t, r7Model+":floor via key1", g.chatModel(r7Model+":floor", g.keys[0], "", nil), http.StatusOK, "")
 	r7Want(t, r7Model+" via key2", g.chat(g.keys[1], "", nil), http.StatusTooManyRequests, "per_model_rpm")
 }

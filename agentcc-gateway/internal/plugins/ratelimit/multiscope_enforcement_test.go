@@ -38,6 +38,7 @@ func TestMultiScope_AllFourMetricsAcrossAllFiveRequestScopes(t *testing.T) {
 	tenants.Set("org-multi", &tenant.OrgConfig{
 		RateLimiting: &tenant.RateLimitConfig{
 			Enabled:             true,
+			DefaultOutputTokens: 50, // each call has to fit first
 			GlobalRPM:           20,
 			GlobalTPM:           50000,
 			GlobalRPS:           20,
@@ -678,6 +679,8 @@ func TestMultiScope_StreamingDisconnectReleasesConcurrencyLeaseImmediately(t *te
 	}
 }
 
+// With default_output_tokens the replicas count a key's own tokens together. (Without it
+// each counts for itself: TestAKeysOwnTokensAreCountedByEachReplica.)
 func TestRedis_ConfigKeyTPMSharedAcrossReplicasAndEmitsHeaders(t *testing.T) {
 	addr := os.Getenv("TEST_REDIS_ADDR")
 	if addr == "" {
@@ -701,6 +704,7 @@ func TestRedis_ConfigKeyTPMSharedAcrossReplicasAndEmitsHeaders(t *testing.T) {
 		key := ks.Authenticate("sk-shared-key-tpm")
 		p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, ks, redisstate.NewRateLimiter(c, local, prefix))
 		t.Cleanup(p.Stop)
+		p.SetTenantStore(byEstimateOrg(t, "org-shared"))
 		return p, key.ID, c
 	}
 
@@ -717,7 +721,7 @@ func TestRedis_ConfigKeyTPMSharedAcrossReplicasAndEmitsHeaders(t *testing.T) {
 	ctx := context.Background()
 	rc1 := models.AcquireRequestContext()
 	defer rc1.Release()
-	rc1.Metadata["auth_key_id"] = keyID
+	rc1.Metadata["auth_key_id"], rc1.Metadata["org_id"] = keyID, "org-shared"
 	mt := 400
 	rc1.Request = &models.ChatCompletionRequest{
 		Model:     "gpt-4o",
@@ -738,7 +742,7 @@ func TestRedis_ConfigKeyTPMSharedAcrossReplicasAndEmitsHeaders(t *testing.T) {
 	// Replica B sees the 1100 tokens spent by Replica A in Redis and refuses.
 	rc2 := models.AcquireRequestContext()
 	defer rc2.Release()
-	rc2.Metadata["auth_key_id"] = keyID
+	rc2.Metadata["auth_key_id"], rc2.Metadata["org_id"] = keyID, "org-shared"
 	rc2.Request = &models.ChatCompletionRequest{
 		Model:     "gpt-4o",
 		MaxTokens: &mt,
@@ -874,8 +878,19 @@ func (c *captureKeysLimiter) AllowN(checks []redisstate.LimitCheck) redisstate.L
 	return c.RateLimiter.AllowN(checks)
 }
 
-// Regression test for Item 8: standalone config-file keys (orgID == "") with
-// both RPM and TPM must share one Redis Cluster hash tag to avoid CROSSSLOT.
+// byEstimateOrg is a store with an organization that has no limits, and has chosen that a
+// call fits under a token limit before it goes out.
+func byEstimateOrg(t *testing.T, id string) *tenant.Store {
+	t.Helper()
+	tenants := tenant.NewStore()
+	if err := tenants.Set(id, &tenant.OrgConfig{RateLimiting: &tenant.RateLimitConfig{Enabled: true, DefaultOutputTokens: 500}}); err != nil {
+		t.Fatal(err)
+	}
+	return tenants
+}
+
+// Regression test for Item 8: config-file keys with both RPM and TPM, of an organization
+// without limits, must share one Redis Cluster hash tag to avoid CROSSSLOT.
 func TestMultiScope_StandaloneKeyTPMUsesSameRedisClusterHashTag(t *testing.T) {
 	base := ratelimitplugin.NewRateLimiter()
 	t.Cleanup(base.Stop)
@@ -890,10 +905,11 @@ func TestMultiScope_StandaloneKeyTPMUsesSameRedisClusterHashTag(t *testing.T) {
 	key := ks.Authenticate("sk-standalone-tag-test")
 	p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, ks, spy)
 	t.Cleanup(p.Stop)
+	p.SetTenantStore(byEstimateOrg(t, "org-tag"))
 
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
-	rc.Metadata["auth_key_id"] = key.ID
+	rc.Metadata["auth_key_id"], rc.Metadata["org_id"] = key.ID, "org-tag"
 	mt := 50
 	rc.Request = &models.ChatCompletionRequest{
 		Model:     "gpt-4o",
