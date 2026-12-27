@@ -134,6 +134,7 @@ describe("what the reading says", () => {
     // It is laid over the words at the same time.
     expect(h.over).toHaveBeenLastCalledWith(
       expect.objectContaining({ brokeAt: 0 }),
+      false,
     );
   });
 
@@ -205,6 +206,7 @@ describe("what the reading says", () => {
     expect(claim()).toBeNull();
     expect(h.over).toHaveBeenLastCalledWith(
       expect.objectContaining({ brokeAt: 0 }),
+      false,
     );
   });
 });
@@ -364,6 +366,17 @@ describe("the topic, and the way out of it", () => {
     expect(claim()).toHaveTextContent("Moved out of Refund status.");
     fireEvent.click(button("Undo"));
     expect(onUndo).toHaveBeenCalled();
+  });
+
+  it("is not left where the page is of another topic than the reading's", () => {
+    const removal = { run: vi.fn(), movedFrom: null, onUndo: null };
+    const { again } = mount(refund(), {
+      removal: { ...removal, topicId: "t9" },
+    });
+    expect(maybe("Remove")).toBeNull();
+    expect(screen.getByRole("link", { name: "Refund status" })).toBeVisible();
+    again({ removal: { ...removal, topicId: "t1" } });
+    expect(button("Remove")).toBeVisible();
   });
 
   it("is left from Observe by the reading's own topic", async () => {

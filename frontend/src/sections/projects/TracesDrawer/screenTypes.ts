@@ -57,6 +57,9 @@ export interface ScreenAction {
 /** Remove from topic, where the opener does it itself so that its page
  * follows. Without it the claim does it by the reading's own topic. */
 export interface Removal {
+  /** The topic it removes from. A session a link opened there may be in
+   * another one: then nothing is offered. */
+  topicId?: string;
   run(id: string): Promise<unknown>;
   /** The topic it was moved out of while it is open here. */
   movedFrom: string | null;

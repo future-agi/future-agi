@@ -271,6 +271,7 @@ export default function TopicTranscript({
         removal={
           canEdit && onRemove
             ? {
+                topicId,
                 run: (unitId) => onRemove({ unit_id: unitId }),
                 movedFrom: isMoved ? topicName : null,
                 onUndo: onUndoMove,
