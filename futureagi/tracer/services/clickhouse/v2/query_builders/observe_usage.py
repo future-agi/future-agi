@@ -25,8 +25,6 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
-# The trace-list usage sort depends on this value; changing it changes which
-# spans the sort reads.
 from tracer.services.clickhouse.v2.query_builders.why_compare import TRACE_LOOKBACK
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_EXCLUDE,
@@ -56,6 +54,8 @@ def content_filter(item):
 
 
 _PARAM_REF = re.compile(r"%\((\w+)\)s")
+# The trace-list usage sort depends on TRACE_LOOKBACK (from why_compare);
+# changing it changes which spans the outer FINAL read covers.
 # DateTime64 range the span bounds are clamped to (naive UTC, like the window).
 _SPAN_BOUND_MIN = datetime(1970, 1, 1)
 _SPAN_BOUND_MAX = datetime(2299, 12, 31)
