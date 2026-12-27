@@ -17,8 +17,9 @@ import (
 // size nobody knows before its end may begin in that room.
 func TestOnlyAnAnswerOfUnknownLengthBeginsAmongTheSmallOnes(t *testing.T) {
 	const (
-		small = 4 * answer.SmallText // the largest that is small
-		large = small + answer.SmallText
+		small   = 4 * answer.SmallText // the largest that is small
+		unknown = 2 * answer.SmallText // the same without a length
+		large   = small + answer.SmallText
 	)
 	object := func(size int) string {
 		head, tail := `{"jsonrpc":"2.0","id":1,"result":{"text":"`, `"}}`
@@ -30,13 +31,19 @@ func TestOnlyAnAnswerOfUnknownLengthBeginsAmongTheSmallOnes(t *testing.T) {
 		length   bool
 		unzipped bool
 		begins   bool // in the room for small answers
+		waits    bool // before its end, as every text above small does
 	}{
 		"large, with its length":          {size: large, kind: "application/json", length: true},
 		"large, no length":                {size: large, kind: "application/json", begins: true},
 		"large, length before unzipping":  {size: large, kind: "application/json", length: true, unzipped: true, begins: true},
 		"large, length of a whole stream": {size: large, kind: "text/event-stream", length: true, begins: true},
 		"small, with its length":          {size: small, kind: "application/json", length: true, begins: true},
+		"small, no length":                {size: unknown - 1, kind: "application/json", begins: true},
+		"small, on a stream":              {size: unknown - 100, kind: "text/event-stream", begins: true},
+		"larger, no length":               {size: unknown + 1<<10, kind: "application/json", begins: true, waits: true},
+		"larger, on a stream":             {size: unknown + 1<<10, kind: "text/event-stream", begins: true, waits: true},
 	} {
+		c.waits = c.waits || c.size > small
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				memory := answer.NewMemory(1)
@@ -74,16 +81,16 @@ func TestOnlyAnAnswerOfUnknownLengthBeginsAmongTheSmallOnes(t *testing.T) {
 				}()
 				synctest.Wait()
 
-				if begins := body.read > 2*answer.SmallText; begins != c.begins {
+				if begins := body.read > min(2*answer.SmallText, len(text)-1); begins != c.begins {
 					t.Errorf("read %d of %d bytes before the wait, begins in the room for small answers: %v, want %v", body.read, len(text), begins, c.begins)
 				}
 				select {
 				case err := <-ended:
-					if c.size > small || err != nil {
+					if c.waits || err != nil {
 						t.Errorf("the call ended while the others had the room: %v", err)
 					}
 				default:
-					if c.size <= small {
+					if !c.waits {
 						t.Error("the small answer waits behind the large one")
 					}
 					leave()

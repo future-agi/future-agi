@@ -79,7 +79,7 @@ func NewAnswerEvents(ctx context.Context, events bool, length int64, pause func(
 	if e != nil {
 		e.weight, e.late = e.holder.weight, true
 		if length <= smallAnswer {
-			e.start = e.holder.newStart()
+			e.start = e.holder.newStart(length, false) // tools answer over HTTP/1.1
 		}
 	}
 	return e
@@ -144,14 +144,14 @@ func (e *Events) take(ctx context.Context, size int64, whole bool) error {
 	}
 	work := min(e.weight.Work*size, h.memory.most)
 	if e.share != nil {
-		fits := !e.inSmall || size <= smallAnswer && work <= smallAnswerWork
+		fits := !e.inSmall || size <= e.start.most && work <= smallAnswerWork
 		if e.share.Held() >= work || fits && e.share.Grow(work) {
 			return nil
 		}
 		e.giveBack()
 	}
 	here := false // the event has its place as a small one
-	if size <= smallAnswer {
+	if size <= e.start.most {
 		here = e.start.held() >= size || e.start.grow(2*size) // the buffers of the readers double too
 		if here && !whole {
 			return nil

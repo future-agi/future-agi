@@ -6,6 +6,11 @@ const (
 	// smallAnswer is the largest text that takes its memory from the room for small answers.
 	smallAnswer = 256 << 10
 
+	// smallUnknown is the same for a text of unknown length over HTTP/1.1. The kernel lets
+	// such a connection hold more of a text that waits, once more has been read from it, and
+	// no room counts that.
+	smallUnknown = 128 << 10
+
 	// smallAnswerWork is the most that the work on one such answer gets there. A text with
 	// many small values needs more, and gets it from the room for all.
 	smallAnswerWork = 8 * smallAnswer
@@ -22,17 +27,27 @@ func (m *Memory) KeepSmall(small, begun int64) {
 	m.small, m.begun = room.New(small, small/4), room.New(begun, begun/4)
 }
 
+// mostSmall is the largest text of this length, or less than 0 when it is not known, that is
+// a small answer.
+func mostSmall(length int64, http2 bool) int64 {
+	if length < 0 && !http2 {
+		return smallUnknown
+	}
+	return smallAnswer
+}
+
 // start is what an answer holds before it is known to be large. The zero value holds
 // nothing and gets nothing.
 type start struct {
 	memory *Memory
 	caller string
+	most   int64       // the largest text that is small
 	small  bool        // it has not left the room for small answers; once it has, it stays out
 	share  *room.Share // in that room, or in the one for begun texts after it has left
 }
 
-func (h *holder) newStart() start {
-	return start{memory: h.memory, caller: h.caller, small: h.memory != nil && h.memory.small != nil}
+func (h *holder) newStart(length int64, http2 bool) start {
+	return start{memory: h.memory, caller: h.caller, most: mostSmall(length, http2), small: h.memory != nil && h.memory.small != nil}
 }
 
 func (s *start) held() int64 {

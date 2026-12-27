@@ -18,7 +18,7 @@ import (
 
 const (
 	smallRoom, begunRoom = 16 * mib, 40 * mib
-	small                = 200_000
+	small                = 100_000 // on every way that an answer can take
 )
 
 var toolWeight = Weight{Work: 7, Sent: 3}
@@ -56,9 +56,15 @@ func holds(t *testing.T, r *room.Room, caller string, n int64) (free func()) {
 	return share.Close
 }
 
+// http2 is resp over HTTP/2.
+func http2(resp *http.Response) *http.Response {
+	resp.ProtoMajor = 2
+	return resp
+}
+
 // stalls is an answer without a length that stops after size bytes until end is closed.
 func stalls(size int, end chan struct{}) *http.Response {
-	return response(io.MultiReader(bytes.NewReader(make([]byte, size)), readerFunc(func([]byte) (int, error) { <-end; return 0, io.EOF })))
+	return http2(response(io.MultiReader(bytes.NewReader(make([]byte, size)), readerFunc(func([]byte) (int, error) { <-end; return 0, io.EOF }))))
 }
 
 // tool reads an answer of a tool as the gateway does, in pieces, and gives the events that
@@ -84,6 +90,7 @@ func ways(size int) map[string]func(ctx context.Context) error {
 	return map[string]func(ctx context.Context) error{
 		"with a length":    read(func() *http.Response { return known(text) }),
 		"without a length": read(func() *http.Response { return response(strings.NewReader(text)) }),
+		"over HTTP/2":      read(func() *http.Response { return http2(response(strings.NewReader(text))) }),
 		"of a tool": func(ctx context.Context) error {
 			e, arrive := tool(ctx, false, -1)
 			defer e.Close()
@@ -202,6 +209,84 @@ func TestALargeTextLeavesTheRoomForSmallAnswers(t *testing.T) {
 	}
 }
 
+// An answer without a length waits earlier over HTTP/1.1 than over HTTP/2, and tools answer
+// over HTTP/1.1. One with a length that is too large waits at its begin.
+func TestTheLargestSmallAnswer(t *testing.T) {
+	model := func(resp http.Response) func(ctx context.Context, body io.Reader, size int64) error {
+		return func(ctx context.Context, body io.Reader, size int64) error {
+			if resp.Body = io.NopCloser(body); resp.ContentLength > 0 {
+				resp.ContentLength = size
+			}
+			_, err := Read(ctx, &resp, 10*mib)
+			return err
+		}
+	}
+	ofTool := func(events, length bool) func(ctx context.Context, body io.Reader, size int64) error {
+		return func(ctx context.Context, body io.Reader, size int64) error {
+			if !length {
+				size = -1
+			}
+			e, arrive := tool(ctx, events, size)
+			defer e.Close()
+			for {
+				piece := make([]byte, 32<<10)
+				if err := e.Next(ctx); err != nil {
+					return err
+				}
+				n, err := body.Read(piece)
+				if err == io.EOF {
+					return e.Whole(ctx)
+				}
+				if err := arrive(string(piece[:n])); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		most   int64
+		before int64 // it has read no more when it waits
+		read   func(ctx context.Context, body io.Reader, size int64) error
+	}{
+		"HTTP/1.1, with a length":       {smallAnswer, 0, model(http.Response{ProtoMajor: 1, ContentLength: 1})},
+		"HTTP/1.1, without a length":    {smallUnknown, smallUnknown + 1, model(http.Response{ProtoMajor: 1, ContentLength: -1})},
+		"HTTP/1.1, length of the zip":   {smallUnknown, smallUnknown + 1, model(http.Response{ProtoMajor: 1, ContentLength: 1, Uncompressed: true})},
+		"HTTP/2, with a length":         {smallAnswer, 0, model(http.Response{ProtoMajor: 2, ContentLength: 1})},
+		"HTTP/2, without a length":      {smallAnswer, smallAnswer + 1, model(http.Response{ProtoMajor: 2, ContentLength: -1})},
+		"HTTP/2, length of the zip":     {smallAnswer, smallAnswer + 1, model(http.Response{ProtoMajor: 2, ContentLength: 1, Uncompressed: true})},
+		"a tool, with a length":         {smallAnswer, 2 * SmallText, ofTool(false, true)},
+		"a tool, without a length":      {smallUnknown, smallUnknown + 1, ofTool(false, false)},
+		"a tool on a stream, no length": {smallUnknown, smallUnknown + 1, ofTool(true, false)},
+	} {
+		for _, size := range []int64{tc.most - 1, tc.most + 1} {
+			t.Run(name+map[bool]string{true: ", larger"}[size > tc.most], func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					m := withSmall()
+					texts := m.texts.Text("others", 4*usualText)
+					_, _ = texts.Take(t.Context(), 4*usualText)
+					text := strings.NewReader(sseEvent(int(size)))
+					ctx, done := WithMemory(t.Context(), m, "a", toolWeight)
+					ends := make(chan error, 1)
+					go func() { ends <- tc.read(ctx, text, size) }()
+					synctest.Wait()
+					if waits := len(ends) == 0; waits != (size > tc.most) {
+						t.Errorf("%d bytes wait for the large ones: %t", size, waits)
+					}
+					if read := size - int64(text.Len()); size > tc.most && read > tc.before {
+						t.Errorf("it waits after %d bytes", read)
+					}
+					texts.Close()
+					if err := <-ends; err != nil {
+						t.Error(err)
+					}
+					done()
+					allFreeWithSmall(t, m)
+				})
+			})
+		}
+	}
+}
+
 func TestAKnownLengthKeepsALargeTextOut(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := withSmall()
@@ -292,7 +377,7 @@ func TestATextHoldsWhatHasArrived(t *testing.T) {
 	var held []int64
 	for _, m := range []*Memory{NewMemory(1), withSmall()} {
 		ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
-		a := arrival{holder: holderOf(ctx), start: holderOf(ctx).newStart(), text: m.texts.Text("a", usualText)}
+		a := arrival{holder: holderOf(ctx), start: holderOf(ctx).newStart(-1, true), text: m.texts.Text("a", usualText)}
 		if err := a.read(ctx, response(bytes.NewReader(make([]byte, mib))), 10*mib); err != nil {
 			t.Fatal(err)
 		}
@@ -400,7 +485,7 @@ func TestWhatASmallAnswerHolds(t *testing.T) {
 		"the largest":  {strings.Repeat("x", smallAnswer-1), 5 * (smallAnswer - 1), 2 * (smallAnswer - 1)},
 	} {
 		ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
-		if _, err := Read(ctx, response(strings.NewReader(tc.text)), 10*mib); err != nil {
+		if _, err := Read(ctx, http2(response(strings.NewReader(tc.text))), 10*mib); err != nil {
 			t.Fatal(err)
 		}
 		share := holderOf(ctx).share
@@ -465,24 +550,26 @@ func TestASmallAnswerThatIsHereWaitsOnlyForItsWork(t *testing.T) {
 
 // A small event of a tool answer and then a large one: only the first is a small answer.
 func TestALargeEventAfterASmallOneOfATool(t *testing.T) {
-	m := withSmall()
-	ctx, done := WithMemory(t.Context(), m, "a", toolWeight)
-	e, arrive := tool(ctx, true, -1)
-	if err := arrive(sseEvent(small)); err != nil || !e.inSmall || e.share.Held() != 7*small {
-		t.Fatalf("the small event: %v, in the room for small answers %t", err, e.inSmall)
+	for _, large := range []int{smallUnknown + 1, 3 * mib / 2} {
+		m := withSmall()
+		ctx, done := WithMemory(t.Context(), m, "a", toolWeight)
+		e, arrive := tool(ctx, true, -1)
+		if err := arrive(sseEvent(small)); err != nil || !e.inSmall || e.share.Held() != 7*small {
+			t.Fatalf("the small event: %v, in the room for small answers %t", err, e.inSmall)
+		}
+		if err := arrive(sseEvent(large)); err != nil || e.inSmall || e.share.Held() != int64(7*large) {
+			t.Errorf("the event of %d bytes: %v, in the room for small answers %t", large, err, e.inSmall)
+		}
+		if !empty(m.small, smallRoom) || !empty(m.begun, begunRoom) {
+			t.Errorf("the event of %d bytes holds the place of small answers", large)
+		}
+		if err := arrive(sseEvent(100) + sseEvent(small)); err != nil || !empty(m.small, smallRoom) {
+			t.Errorf("an answer that was large is back: %v", err)
+		}
+		e.Close()
+		done()
+		allFreeWithSmall(t, m)
 	}
-	if err := arrive(sseEvent(3 * mib / 2)); err != nil || e.inSmall || e.share.Held() != 7*3*mib/2 {
-		t.Errorf("the large event: %v, in the room for small answers %t", err, e.inSmall)
-	}
-	if !empty(m.small, smallRoom) || !empty(m.begun, begunRoom) {
-		t.Error("the large event holds the place of small answers")
-	}
-	if err := arrive(sseEvent(100) + sseEvent(small)); err != nil || !empty(m.small, smallRoom) {
-		t.Errorf("an answer that was large is back: %v", err)
-	}
-	e.Close()
-	done()
-	allFreeWithSmall(t, m)
 }
 
 // The events of a stream to the client can stay for long, so they get no place of small
@@ -558,7 +645,7 @@ func TestSmallAndLargeAnswersAllEnd(t *testing.T) {
 				ctx, done := WithMemory(t.Context(), m, string(rune('a'+i%3)), toolWeight)
 				defer done()
 				time.Sleep(time.Duration(i%7) * time.Millisecond)
-				for _, read := range ways([]int{small, 9 * mib, smallAnswer, 300_000, mib}[i%5]) {
+				for _, read := range ways([]int{small, 9 * mib, smallAnswer, 200_000, mib}[i%5]) {
 					if err := read(ctx); err != nil {
 						t.Error(err)
 					}

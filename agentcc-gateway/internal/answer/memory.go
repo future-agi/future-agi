@@ -238,12 +238,16 @@ func (h *holder) read(ctx context.Context, resp *http.Response, max int64, decod
 	var sent int64
 	defer func() { h.end(share, sent) }()
 
-	a := arrival{holder: h, start: h.newStart()}
+	length := resp.ContentLength
+	if resp.Uncompressed {
+		length = -1
+	}
+	a := arrival{holder: h, start: h.newStart(length, resp.ProtoMajor == 2)}
 	defer a.start.close()
 	if h.memory != nil {
 		most := max
-		if resp.ContentLength >= 0 && !resp.Uncompressed {
-			most = min(resp.ContentLength, max)
+		if length >= 0 {
+			most = min(length, max)
 		}
 		a.text = h.memory.texts.Text(h.caller, most)
 		defer a.text.Close()
@@ -453,7 +457,7 @@ func (a *arrival) read(ctx context.Context, resp *http.Response, most int64) err
 
 // take gets the text n bytes more. It has at most size bytes then.
 func (a *arrival) take(ctx context.Context, n, size int64) error {
-	if a.text == nil || size <= smallAnswer && a.start.grow(a.start.held()+n) {
+	if a.text == nil || size <= a.start.most && a.start.grow(a.start.held()+n) {
 		return nil
 	}
 	a.start.leave()
