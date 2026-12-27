@@ -7,6 +7,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
+import { Helmet } from "react-helmet-async";
 import {
   useLocation,
   useNavigate,
@@ -513,5 +514,12 @@ ScoresPage.propTypes = { observeId: PropTypes.string };
 
 export default function ScoreAnalyticsView() {
   const { observeId } = useParams();
-  return <ScoresPage key={observeId} observeId={observeId} />;
+  return (
+    <>
+      <Helmet>
+        <title>Observe - Annotation scores</title>
+      </Helmet>
+      <ScoresPage key={observeId} observeId={observeId} />
+    </>
+  );
 }

@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { HelmetProvider } from "react-helmet-async";
 import {
   BrowserRouter,
   Route,
@@ -122,10 +123,10 @@ const renderView = (route = PAGE, extra = null) => {
             <Route
               path="/dashboard/observe/:observeId/score-analytics"
               element={
-                <>
+                <HelmetProvider>
                   <ScoreAnalyticsView />
                   <Address />
-                </>
+                </HelmetProvider>
               }
             />
             <Route
@@ -173,6 +174,13 @@ describe("Annotation scores", () => {
       screen.getByRole("heading", { level: 1, name: "Annotation scores" }),
     ).toBeInTheDocument();
     expect(screen.getByText(/Evals are not among them/)).toBeInTheDocument();
+  });
+
+  it("names the browser's tab as the project's", async () => {
+    renderView();
+    await waitFor(() =>
+      expect(document.title).toBe("Observe - Annotation scores"),
+    );
   });
 
   it("falls back to everyone and the last month for an address that says neither", () => {

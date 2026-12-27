@@ -2,6 +2,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { HelmetProvider } from "react-helmet-async";
 import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
@@ -66,10 +67,10 @@ const renderView = (route = "/dashboard/observe/p1/score-analytics") => {
             <Route
               path="/dashboard/observe/:observeId/score-analytics"
               element={
-                <>
+                <HelmetProvider>
                   <ScoreAnalyticsView />
                   <LocationProbe />
-                </>
+                </HelmetProvider>
               }
             />
           </Routes>
