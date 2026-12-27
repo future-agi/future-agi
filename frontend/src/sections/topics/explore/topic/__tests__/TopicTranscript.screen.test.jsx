@@ -190,6 +190,29 @@ describe("a conversation opened from its topic", () => {
     expect(button("Wrong")).toHaveAttribute("aria-pressed", "false");
   });
 
+  it("asks for another turn at the row of turns in one column, only while it asks", async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 700;
+    try {
+      mount();
+      const find = (name) => within(box()).findByRole("button", { name });
+      fireEvent.click(await find("Wrong"));
+      fireEvent.click(await find("Another turn"));
+      // Nothing lies over the row, which asks and can be left again.
+      expect(box().querySelector(".told")).toBeNull();
+      const rail = box().querySelector(".rail");
+      const pick = () =>
+        within(rail).queryByRole("button", { name: /^It broke in turn 2/ });
+      expect(rail).toHaveTextContent("Which one broke?");
+      expect(pick()).toBeVisible();
+      fireEvent.click(within(rail).getByRole("button", { name: "Cancel" }));
+      expect(rail).not.toHaveTextContent("Which one broke?");
+      expect(pick()).toBeNull();
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
   it("moves it out of the topic, with Undo in the same place", async () => {
     const page = mount();
     fireEvent.click(

@@ -358,40 +358,6 @@ describe("A session opened from its topic", () => {
     expect(here(4)).toBeNull();
   });
 
-  it("asks for the turn at the row of turns in one column, and only while asked", async () => {
-    const mine = {
-      verdict: "wrong",
-      nothing_broke: false,
-      turn: null,
-      by: null,
-      mine: true,
-      at: "2026-12-26T14:02:00Z",
-    };
-    serveRead(
-      { [A]: rows(6, 5) },
-      { [A]: read(A, 6, 5, { verdicts: [mine] }) },
-    );
-    window.innerWidth = 700;
-    render(drawer({ ...fromTopic(A, 6, 5), width: "narrow" }));
-    await waitFor(() => expect(here(5)).toHaveTextContent("Broke here"));
-    const [another] = await screen.findAllByRole("button", {
-      name: "Another turn",
-    });
-    fireEvent.click(another);
-    // Nothing lies over the row, which asks and can be left again.
-    expect(document.querySelector(".told")).toBeNull();
-    const rail = document.querySelector(".rail");
-    expect(rail).toHaveTextContent("Which one broke?");
-    expect(
-      within(rail).getByRole("button", { name: /^It broke in turn 3/ }),
-    ).toBeVisible();
-    fireEvent.click(within(rail).getByRole("button", { name: "Cancel" }));
-    expect(rail).not.toHaveTextContent("Which one broke?");
-    expect(
-      within(rail).queryByRole("button", { name: /^It broke in turn/ }),
-    ).toBeNull();
-  });
-
   it("does not wait for a reading that does not come", async () => {
     const server = serveRead({ [A]: rows(3, 2) }, { [A]: read(A, 3, 2) });
     let letGo;
