@@ -142,6 +142,7 @@ NSJAIL_LAUNCH_FAILURES = (
     "Launching child process failed",
     "Couldn't launch the child process",
 )
+NSJAIL_FAILED = 255  # its exit code when it could not start the run
 SANDBOX_UNAVAILABLE_MESSAGE = (
     "The code sandbox could not start a run on this host: nsjail could not "
     "create the run's isolated environment (its Linux namespaces). See "
@@ -240,12 +241,27 @@ class ExecutorResult(dict):
         self.fault_category = fault_category
 
 
+_no_start_logged_at = float("-inf")
+
+
+def _could_not_start() -> ExecutorResult:
+    """A run that nsjail could not start. /readyz goes on saying what it found at first,
+    so the log has to say it: once a minute at most in each server process."""
+    global _no_start_logged_at
+    cause = _sandbox_unavailable()
+    if time.monotonic() - _no_start_logged_at >= 60:
+        _no_start_logged_at = time.monotonic()
+        logging.getLogger("gunicorn.error").error(
+            "sandbox_unavailable: an evaluation could not be started: %s", cause
+        )
+    return ExecutorResult(
+        {"status": "error", "data": cause}, fault_category=FAULT_CATEGORY_SETUP
+    )
+
+
 def _no_output_error(label: str, returncode: int, stderr: str) -> ExecutorResult:
     if any(marker in stderr for marker in NSJAIL_LAUNCH_FAILURES):
-        return ExecutorResult(
-            {"status": "error", "data": _sandbox_unavailable()},
-            fault_category=FAULT_CATEGORY_SETUP,
-        )
+        return _could_not_start()
     return ExecutorResult(
         {"status": "error", "data": f"No output. {label}: {returncode}. {stderr}"},
         fault_category=FAULT_CATEGORY_MALFORMED,
@@ -254,7 +270,8 @@ def _no_output_error(label: str, returncode: int, stderr: str) -> ExecutorResult
 
 def _read_status_fd(fd: int) -> str:
     # The child has exited. Drain only what it already wrote, even if
-    # another writer still has an open descriptor.
+    # another writer still has an open descriptor. A run that began has written
+    # at least a newline.
     os.set_blocking(fd, False)
     chunks: list[bytes] = []
     remaining = MAX_STATUS_BYTES + 1
@@ -267,10 +284,11 @@ def _read_status_fd(fd: int) -> str:
             break
         chunks.append(data)
         remaining -= len(data)
-    return b"".join(chunks).decode(errors="replace").strip()
+    return b"".join(chunks).decode(errors="replace")
 
 
 def _parse_child_outcome(status_raw: str) -> tuple[str | None, bool]:
+    status_raw = status_raw.strip()
     if not status_raw:
         return None, False
     if len(status_raw) > MAX_STATUS_BYTES:
@@ -633,7 +651,8 @@ def _jail_mounts(script_path: str, jail_script: str) -> list:
             if os.path.isdir(folder):
                 covers += ["-m", f"none:{folder}:tmpfs:size=4096,mode=0555"]
     elif os.path.exists(TERMINATION_LOG):
-        # Kubernetes puts this file into the container, for its server.
+        # Kubernetes puts this file into the container, for the container's last words.
+        # Nothing here writes to it.
         covers = ["-R", f"/dev/null:{TERMINATION_LOG}"]
     return [
         "-R",
@@ -865,6 +884,9 @@ def _finalize_jail_output(
     ):
         return _no_output_error("Exit code", returncode, stripped_stderr)
     status_raw = _read_status_fd(status_r)
+    if returncode == NSJAIL_FAILED and not status_raw and not stripped_stdout:
+        # nsjail's own end: a run that ends with the same number had begun.
+        return _could_not_start()
     return _finalize_child_result(
         returncode,
         stripped_stdout,
@@ -1108,6 +1130,11 @@ import sys
 
 def _make_status_reporter(fd):
     sent = False
+    try:
+        if fd is not None:
+            os.write(fd, b"\\n")  # the run has begun
+    except OSError:
+        pass
     def report(outcome):
         nonlocal sent
         if sent or fd is None:
@@ -1259,6 +1286,9 @@ def _build_js_script(code: str, input_data: dict, status_fd: int | None = None) 
     const _write = process.stdout.write.bind(process.stdout);
     const _stringify = JSON.stringify;
     const _statusFd = {status_fd_js};
+    try {{
+        if (_statusFd !== null) _fs.writeSync(_statusFd, "\\n");  // the run has begun
+    }} catch (e) {{}}
     let _statusSent = false;
     const _reportStatus = (outcome) => {{
         if (_statusSent || _statusFd === null) return;
@@ -1523,19 +1553,23 @@ _MISSING_EXTRA_MODULES = _check_extra_modules_importable()
 if _MISSING_EXTRA_MODULES:
     logging.getLogger("gunicorn.error").error(
         "CODE_EVAL_EXTRA_MODULES lists modules that are not installed in the "
-        "code-executor image: %s; /health returns 503 until they are installed",
+        "code-executor image: %s; /health returns 503 until they are installed. "
+        "Evals that do not need them run",
         ", ".join(_MISSING_EXTRA_MODULES),
     )
 
 
 class HealthResource:
+    def __init__(self, modules=True):
+        self.modules = modules
+
     def on_get(self, req, resp):
         refusal = _prepare_network()
         if refusal is not None:
             resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
             resp.media = refusal
             return
-        if _MISSING_EXTRA_MODULES:
+        if self.modules and _MISSING_EXTRA_MODULES:
             resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
             resp.media = {
                 "status": "error",
@@ -1551,16 +1585,36 @@ class HealthResource:
         }
 
 
-# There once a run has worked in this container. In the server's own /tmp, which no run
-# sees; executor_init.py removes it at each start.
+# There once a run has worked in this container, for all its server processes. In the
+# server's own /tmp, which no run sees. It holds the mark that executor_init.py gave this
+# start: what an earlier start, or somebody else, has left at this place does not count.
 A_RUN_HAS_WORKED = "/tmp/fa-code-executor.a-run-has-worked"
+THIS_START = os.environ.pop("CODE_EXECUTOR_START", "")
+_a_run_has_worked_here = False
+
+
+def _noted_that_a_run_has_worked() -> bool:
+    try:
+        with open(A_RUN_HAS_WORKED, encoding="ascii") as note:
+            return note.read(64) == THIS_START
+    except (OSError, ValueError):
+        return False
+
+
+def _note_that_a_run_has_worked() -> None:
+    global _a_run_has_worked_here
+    _a_run_has_worked_here = True
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+    with contextlib.suppress(OSError):
+        with open(os.open(A_RUN_HAS_WORKED, flags, 0o600), "w") as note:
+            note.write(THIS_START)
 
 
 def _sandbox_works() -> bool:
     """Whether a run can start on this host, found out by one. Asked again until it has
     worked once, and then no more: a server process that takes the place of another one
     under full load must not make the container look unready."""
-    if os.path.exists(A_RUN_HAS_WORKED):
+    if _a_run_has_worked_here or _noted_that_a_run_has_worked():
         return True
     if not NSJAIL_AVAILABLE:
         return False
@@ -1571,15 +1625,15 @@ def _sandbox_works() -> bool:
             result.get("data"),
         )
         return False
-    with contextlib.suppress(OSError):
-        open(A_RUN_HAS_WORKED, "w").close()
+    _note_that_a_run_has_worked()
     return True
 
 
 class ReadyResource:
     """Ready to run code: a token is configured, the egress policy verifies, and a run
     has worked. Without the last a rolling update would replace an executor that works
-    with one on a host where no run can start."""
+    with one on a host where no run can start. A missing module on the operator's list
+    is no cause: all other evals run, and /health and the log name it."""
 
     def on_get(self, req, resp):
         if not API_TOKEN:
@@ -1594,13 +1648,6 @@ class ReadyResource:
             resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
             resp.media = refusal
             return
-        if _MISSING_EXTRA_MODULES:
-            resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
-            resp.media = {
-                "status": "error",
-                "missing_extra_modules": _MISSING_EXTRA_MODULES,
-            }
-            return
         if not _sandbox_works():
             resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
             resp.media = {"status": "sandbox_unavailable", "token_configured": True}
@@ -1611,7 +1658,8 @@ class ReadyResource:
 app = falcon.App()
 app.add_route("/execute", ExecuteResource())
 app.add_route("/health", HealthResource())
-app.add_route("/healthz", HealthResource())
+# For a check that starts the container again, which brings no missing module.
+app.add_route("/healthz", HealthResource(modules=False))
 app.add_route("/readyz", ReadyResource())
 
 if _api_token_unset():

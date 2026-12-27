@@ -266,6 +266,67 @@ class ImageInitTests(unittest.TestCase):
             self.assertEqual(rights.pop("NoNewPrivs"), "1")
             self.assertEqual(set(rights.values()), {"0" * 16}, rights)
 
+    def ready(self, name):
+        return (
+            subprocess.run(
+                ["docker", "exec", name, *self.HEALTH, "/readyz"], capture_output=True, timeout=30
+            ).returncode
+            == 0
+        )
+
+    def wait_until(self, name, what):
+        for _ in range(30):
+            if what(name):
+                return
+            time.sleep(1)
+        self.fail(f"not {what.__name__} again: " + self.logs(name))
+
+    def test_the_container_starts_again_in_the_same_network(self):
+        """As Kubernetes does it in a pod, where the policy of the start before is still
+        there: after a clean end, a hard one, and several times."""
+        for files, options in (("new", self.OPTIONS), ("old", self.OLD_FILES)):
+            with self.subTest(files=files):
+                network = f"executor-init-test-{os.getpid()}-network"
+                subprocess.run(["docker", "run", "-d", "--name", network, "--entrypoint", "sleep",
+                                os.environ["CODE_EXECUTOR_TEST_IMAGE"], "600"],
+                               capture_output=True, timeout=60, check=True)
+                self.addCleanup(subprocess.run, ["docker", "rm", "-f", network],
+                                capture_output=True, timeout=60)
+                name = self.start("server.py", "egress_guard.py", "egress_runtime.py",
+                                  options=(*options, "--network", f"container:{network}"))
+                for signal in ("TERM", "KILL", "KILL"):
+                    subprocess.run(["docker", "kill", "-s", signal, name],
+                                   capture_output=True, timeout=60, check=True)
+                    subprocess.run(["docker", "wait", name], capture_output=True, timeout=60)
+                    subprocess.run(["docker", "start", name],
+                                   capture_output=True, timeout=60, check=True)
+                    self.wait_until(name, self.healthy)
+                self.wait_until(name, self.ready)
+                self.doCleanups()
+
+    def test_a_start_finds_out_anew_whether_a_run_works(self):
+        """/tmp outlasts a restart under the old files, and with it the note of the start
+        before. What an administrator put in its place does not stop a start."""
+        name = self.start("server.py", options=self.OLD_FILES)
+        note = "/tmp/fa-code-executor.a-run-has-worked"
+
+        def look(*command):
+            return subprocess.run(["docker", "exec", "-u", "0", name, *command],
+                                  capture_output=True, text=True, timeout=30).stdout
+
+        self.wait_until(name, self.ready)
+        before = look("cat", note)
+        self.assertEqual(len(before), 32, before)
+        subprocess.run(["docker", "restart", name], capture_output=True, timeout=60, check=True)
+        self.wait_until(name, self.healthy)
+        self.assertEqual(look("cat", note), before)
+        self.wait_until(name, self.ready)
+        self.assertNotEqual(look("cat", note), before)
+        look("sh", "-c", f"rm {note} && mkdir {note}")
+        subprocess.run(["docker", "restart", name], capture_output=True, timeout=60, check=True)
+        self.wait_until(name, self.healthy)
+        self.wait_until(name, self.ready)
+
     def test_a_start_without_net_admin_is_refused(self):
         image = os.environ["CODE_EXECUTOR_TEST_IMAGE"]
         ran = subprocess.run(

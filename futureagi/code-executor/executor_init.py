@@ -4,6 +4,7 @@ import contextlib
 import json
 import logging
 import os
+import secrets
 import shutil
 import signal
 import subprocess
@@ -79,6 +80,22 @@ def install_policy(nft, script):
         )
     finally:
         os.unlink(path)
+
+
+def remove_policy(nft):
+    """Kubernetes starts a container that has ended again in the same pod, whose network
+    still holds the policy of the start before. The image's nft ends with a fault when it
+    is asked to install and echo a policy that is there already. No server and no run
+    exists at this moment. In a new network there is nothing to remove, which nft calls a
+    failure; if a policy stays for another cause, the install after this fails."""
+    subprocess.run(
+        [nft, "delete", "table", "inet", "fa_code_eval"],
+        stdin=subprocess.DEVNULL,
+        check=False,
+        capture_output=True,
+        timeout=5,
+        close_fds=True,
+    )
 
 
 GUNICORN = "/usr/local/bin/gunicorn"
@@ -177,14 +194,8 @@ OLD_FILES = (
 )
 
 
-# server.py writes it once a run has worked. A container that is started again finds out anew.
-A_RUN_HAS_WORKED = "/tmp/fa-code-executor.a-run-has-worked"
-
-
 def initialize():
     require_sandbox()
-    with contextlib.suppress(FileNotFoundError):
-        os.unlink(A_RUN_HAS_WORKED)
     status = process_status()
     if (
         os.getuid() != EVAL_UID
@@ -207,6 +218,7 @@ def initialize():
     nft = shutil.which("nft")
     if nft is None:
         raise RuntimeError("Missing nftables")
+    remove_policy(nft)
     monitor = open_monitor()
     try:
         result = install_policy(nft, script)
@@ -227,6 +239,8 @@ def initialize():
         verify_policy(script)
         if os.environ.get("CODE_EXECUTOR_OLD_FILES"):
             logging.warning(OLD_FILES)
+        # Of this start only: server.py knows its own notes of this start by it.
+        os.environ["CODE_EXECUTOR_START"] = secrets.token_hex(16)
         # The monitor must survive exec. Runtime readiness never consumes it.
         monitor_fd = monitor.detach()
         pid = start_server()

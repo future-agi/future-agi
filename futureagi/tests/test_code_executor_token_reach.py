@@ -351,22 +351,54 @@ class ReadyWithoutATokenTests(unittest.TestCase):
         self.ready(load_server(), {"status": "success"})
         self.assertEqual(self.ask(load_server()), ([("200", "ok")] * 3, 0))
 
-    def test_a_new_start_finds_out_anew(self):
-        init = (EXECUTOR / "executor_init.py").read_text(encoding="utf-8")
-        self.assertIn(f'A_RUN_HAS_WORKED = "{load_server().A_RUN_HAS_WORKED}"', init)
-        self.assertIn("os.unlink(A_RUN_HAS_WORKED)", init)
+    def start(self, mark):
+        """The server as init starts it: with a mark of this start only."""
+        with mock.patch.dict(os.environ, {"CODE_EXECUTOR_START": mark}):
+            return load_server()
 
-    def test_not_ready_while_a_listed_module_is_missing(self):
-        """As /health says it: the chart asks here."""
+    def test_a_new_start_finds_out_anew(self):
+        good = {"status": "success"}
+        ready = [("200", "ok")] * 3
+        self.assertEqual(self.ready(self.start("first"), good), (ready, 1))
+        self.assertEqual(self.ask(self.start("first")), (ready, 0))
+        self.assertEqual(self.ask(self.start("second"), good), (ready, 1))
+
+    def test_what_somebody_else_left_at_the_place_of_the_note_does_no_harm(self):
+        """Only an administrator inside the container could: it does not count, and the
+        server process that saw a run work remembers it by itself."""
+        elsewhere = self.mark + "-elsewhere"
+        Path(elsewhere).write_text("theirs")
+        for put in (
+            lambda: Path(self.mark).write_text("theirs"),
+            lambda: Path(self.mark).write_bytes(b"\xff"),
+            lambda: os.symlink(elsewhere, self.mark),
+            lambda: os.mkdir(self.mark),
+        ):
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(self.mark)
+            put()
+            self.assertEqual(
+                self.ask(self.start("mine"), {"status": "success"}),
+                ([("200", "ok")] * 3, 1),
+            )
+        self.assertEqual(Path(elsewhere).read_text(), "theirs")
+
+    def test_a_missing_module_is_no_cause_to_be_unready_or_to_start_again(self):
+        """The other evals run. /health and the log name the module."""
         server = load_server()
         with (
             mock.patch.object(server, "_prepare_network", return_value=None),
             mock.patch.object(server, "_sandbox_works", return_value=True),
             mock.patch.object(server, "_MISSING_EXTRA_MODULES", ["yaml"]),
         ):
-            resp = answer(server.ReadyResource(), "on_get", request())
-        self.assertEqual(resp.status[:3], "503")
-        self.assertEqual(resp.media["missing_extra_modules"], ["yaml"])
+            said = {
+                path: answer(server.app.routes[path], "on_get", request())
+                for path in ("/health", "/healthz", "/readyz")
+            }
+        self.assertEqual(said["/health"].status[:3], "503")
+        self.assertEqual(said["/health"].media["missing_extra_modules"], ["yaml"])
+        self.assertEqual(said["/healthz"].media["status"], "ok")
+        self.assertEqual(said["/readyz"].media["status"], "ok")
 
     def test_the_cause_is_in_the_log_and_not_in_the_answer(self):
         server = load_server()

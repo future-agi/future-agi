@@ -94,6 +94,16 @@ class PolicyInstallTests(unittest.TestCase):
         self.assertFalse(Path(seen["path"]).exists())
         self.assertEqual(os.listdir(self.directory.name), [])
 
+    def test_a_policy_of_an_earlier_start_is_removed_and_none_is_no_failure(self):
+        ran = SimpleNamespace(returncode=1, stderr="No such file or directory")
+        with mock.patch.object(self.init.subprocess, "run", return_value=ran) as run:
+            self.init.remove_policy("/usr/sbin/nft")
+        self.assertEqual(
+            run.call_args.args[0],
+            ["/usr/sbin/nft", "delete", "table", "inet", "fa_code_eval"],
+        )
+        self.assertFalse(run.call_args.kwargs["check"])
+
 
 class InitSupervisionTests(unittest.TestCase):
     """Init forks gunicorn and stays the container's first process. It passes
@@ -267,6 +277,11 @@ class OldFilesTests(unittest.TestCase):
             ("CapEff", "CapPrm", "CapInh", "CapAmb", "CapBnd"), "1000"
         )
         ran = SimpleNamespace(stdout='{"nftables": []}', returncode=0)
+        self.steps = []
+
+        def step(name, result):
+            return lambda *args: self.steps.append(name) or result
+
         with (
             mock.patch.dict(os.environ, {"CODE_EXECUTOR_OLD_FILES": value}),
             mock.patch.multiple(
@@ -281,8 +296,9 @@ class OldFilesTests(unittest.TestCase):
                 init,
                 require_sandbox=lambda: None,
                 process_status=lambda: rights,
-                open_monitor=lambda: monitor,
-                install_policy=lambda nft, script: ran,
+                remove_policy=step("remove", None),
+                open_monitor=step("monitor", monitor),
+                install_policy=step("install", ran),
                 verify_readback=lambda *args: None,
                 start_server=lambda: 7,
             ),
@@ -302,6 +318,11 @@ class OldFilesTests(unittest.TestCase):
     def test_nothing_is_said_under_the_files_of_this_release(self):
         self.assertEqual(self.said(""), [])
 
+    def test_an_earlier_policy_goes_before_the_monitor_listens(self):
+        """The monitor takes any change after the install for a fault."""
+        self.said("")
+        self.assertEqual(self.steps, ["remove", "monitor", "install"])
+
 
 class SandboxFailureMessageTests(unittest.TestCase):
     NSJAIL_STDERR = (
@@ -320,6 +341,67 @@ class SandboxFailureMessageTests(unittest.TestCase):
         server = load_server()
         result = server._no_output_error("Exit code", 1, "Traceback: boom")
         self.assertEqual(result["data"], "No output. Exit code: 1. Traceback: boom")
+
+
+class RunThatCouldNotStartTests(unittest.TestCase):
+    """nsjail ends with 255 and, for some causes, without a word. A run may end with 255
+    too, but it has said that it began."""
+
+    def ends_with_255(self, server, began, stderr=""):
+        def bounded(argv, timeout, *, cwd=None, max_output_bytes=None, pass_fds=()):
+            if began:
+                os.write(pass_fds[0], b"\n")
+            return "", stderr, 255, False
+
+        with (
+            mock.patch.object(server, "NSJAIL_AVAILABLE", True),
+            mock.patch.object(server, "NSJAIL_PATH", "/synthetic/nsjail"),
+            mock.patch.object(server, "NODE_PATH", "/synthetic/node"),
+            mock.patch.object(server, "_prepare_network", return_value=None),
+            mock.patch.object(server, "_write_run_script", return_value="/x/eval"),
+            mock.patch.object(server.os, "remove"),
+            mock.patch.object(server, "_run_nsjail_bounded", bounded),
+        ):
+            return [
+                execute("the code", {}, 5)
+                for execute in (
+                    server._execute_python_nsjail,
+                    server._execute_javascript,
+                )
+            ]
+
+    def test_it_says_so_and_the_log_says_it_once_a_minute(self):
+        server = load_server()
+        with self.assertLogs("gunicorn.error", "ERROR") as logged:
+            answers = self.ends_with_255(server, began=False)
+            answers += self.ends_with_255(
+                server, False, SandboxFailureMessageTests.NSJAIL_STDERR
+            )
+            self.assertEqual(len(logged.output), 1, logged.output)
+            server._no_start_logged_at -= 60
+            answers += self.ends_with_255(server, began=False)
+        self.assertEqual(len(logged.output), 2, logged.output)
+        self.assertIn("could not be started", logged.output[0])
+        for answer in answers:
+            self.assertIn("could not start a run on this host", answer["data"])
+            self.assertEqual(answer.fault_category, "setup")
+
+    def test_a_run_that_ends_with_the_same_number_is_the_runs_own(self):
+        server = load_server()
+        with self.assertNoLogs("gunicorn.error", "ERROR"):
+            answers = self.ends_with_255(server, began=True)
+        for answer in answers:
+            self.assertEqual(answer["data"], "No output. Exit: 255.")
+
+    def test_both_scripts_say_that_the_run_began(self):
+        server = load_server()
+        python = server._build_python_script("x = 1", {}, status_fd=7)
+        compile(python, "run.py", "exec")
+        self.assertIn('os.write(fd, b"\\n")', python)
+        self.assertIn(
+            '_fs.writeSync(_statusFd, "\\n")',
+            server._build_js_script("let x = 1", {}, status_fd=7),
+        )
 
 
 class SandboxFailureCauseTests(unittest.TestCase):
