@@ -1,126 +1,183 @@
-// Package startregexp finds a regular expression only where a match can start. Its
-// expressions have a few fixed starts, such as "sk-". To look for them takes much less
-// time than to run the expression over the whole text, and the matches are the same.
+// Package startregexp runs a regular expression only where a match can start. It makes a table
+// of how a match can begin from the expression, and to go through that takes much less time
+// than to run the expression over the whole text. The matches are the same.
+//
+// It runs the expression once from each such place. So a part of it without an upper limit
+// must not read past a place where the next match can start: with http[^@]+@, a text full
+// of "http" would take time that grows with the square of its length.
 package startregexp
 
 import (
+	"fmt"
 	"regexp"
 	"regexp/syntax"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
-// Before says what comes before a match. The match does not include it.
-type Before int
+// tableDepth is how many characters of a match the table knows. The rest is left to the
+// expression. maxStates is how many states a table has at most.
+const tableDepth, maxStates = 12, 256
 
+// The states of the table with a meaning of their own.
 const (
-	// Word is \b.
-	Word Before = iota
-	// Token is the start of the text, a character that no token has, or a JSON escape (a
-	// backslash and a letter, or a backslash, u and four hex digits), whose last character
-	// would otherwise read as part of the token.
-	Token
+	noMatch  = 0 // no match begins like this
+	mayMatch = 1 // the expression has to tell
+	begin    = 2 // before the first byte
 )
 
-// Regexp is an expression with fixed starts.
+// Regexp is a compiled expression.
 type Regexp struct {
-	before Before
-	starts []string
-	fold   bool      // upper and lower case are the same, as with (?i)
-	first  [256]bool // the first bytes of starts
-	expr   *regexp.Regexp
+	table [][256]uint8   // the state after a byte, for each state
+	word  bool           // a match starts with \b
+	token bool           // see MustCompileToken
+	fold  bool           // the expression begins with (?i)
+	first *regexp.Regexp // the expression at the start of a text
+	later *regexp.Regexp // the expression behind one byte, which \b looks at
 }
 
-// The two characters beside A-Z that (?i) takes for a letter.
-const (
-	longS  = "\u017f" // s
-	kelvin = "\u212a" // k
-)
-
-// MustCompile compiles expr, which may begin with (?i). It panics when a match of expr can
-// start with none of starts, when expr itself says what comes before a match (^ or \b), and
-// when a start is not in lower case although expr begins with (?i).
-func MustCompile(before Before, starts []string, expr string) *Regexp {
-	re := &Regexp{before: before, starts: starts, expr: regexp.MustCompile(`\A(?:` + expr + `)`)}
+// MustCompile is regexp.MustCompile. It panics when expr matches the empty text, and when its
+// table would have more than maxStates states.
+//
+// The table knows ASCII only. At a byte beyond that it leaves the place to the expression
+// when expr can have any character beyond ASCII there, such as U+017F, which (?i) takes for
+// an s. A match never starts inside such a character. A broken byte is a character of its
+// own, as for regexp.
+func MustCompile(expr string) *Regexp {
+	re := &Regexp{
+		fold:  strings.HasPrefix(expr, "(?i)"),
+		first: regexp.MustCompile(`\A(?:` + expr + `)`),
+		later: regexp.MustCompile(`\A(?s:.)(?:` + expr + `)`),
+	}
 	parsed, err := syntax.Parse(expr, syntax.Perl)
 	if err != nil {
 		panic(err)
-	}
-	expr, re.fold = strings.CutPrefix(expr, "(?i)")
-	for _, start := range starts {
-		if re.fold && start != strings.ToLower(start) {
-			panic("startregexp: not in lower case: " + start)
-		}
-		re.first[start[0]] = true
-		if re.fold {
-			re.first[start[0]&^0x20] = true
-			re.first[longS[0]] = re.first[longS[0]] || start[0] == 's'
-			re.first[kelvin[0]] = re.first[kelvin[0]] || start[0] == 'k'
-		}
 	}
 	prog, err := syntax.Compile(parsed.Simplify())
 	if err != nil {
 		panic(err)
 	}
-	if !startsWithOneOf(prog, prog.Start, starts, re.fold) {
-		panic("startregexp: a match can start with none of " + strings.Join(starts, ", ") + ": " + expr)
+	start := []uint32{uint32(prog.Start)}
+	re.word = len(steps(prog, start, false)) == 0
+	states := [][]uint32{noMatch: nil, mayMatch: nil, begin: steps(prog, start, true)}
+	if mayEnd(prog, states[begin]) {
+		panic("startregexp: matches the empty text: " + expr)
+	}
+	known := map[string]uint8{}
+	depth := []int{begin: 0}
+	re.table = make([][256]uint8, begin, len(states))
+	for state := begin; state < len(states); state++ {
+		var after [256]uint8
+		for b := range after {
+			after[b] = noMatch
+			var next []uint32
+			for _, pc := range states[state] {
+				inst := &prog.Inst[pc]
+				if b < utf8.RuneSelf && inst.MatchRune(rune(b)) {
+					next = append(next, inst.Out)
+				} else if b >= utf8.RuneSelf && readsBeyondASCII(inst) {
+					after[b] = mayMatch // the table does not know longer characters
+				}
+			}
+			if next == nil {
+				continue
+			}
+			reads := steps(prog, next, true)
+			key := fmt.Sprint(reads)
+			id, seen := known[key]
+			switch {
+			case len(reads) == 0:
+			case seen:
+				after[b] = id
+			case mayEnd(prog, reads) || depth[state]+1 == tableDepth:
+				after[b] = mayMatch
+			case len(states) == maxStates:
+				panic("startregexp: too many ways for a match to begin: " + expr)
+			default:
+				after[b] = uint8(len(states))
+				known[key] = after[b]
+				states, depth = append(states, reads), append(depth, depth[state]+1)
+			}
+		}
+		re.table = append(re.table, after)
 	}
 	return re
 }
 
-// startsWithOneOf reports whether all that prog matches from pc on starts with one of starts.
-func startsWithOneOf(prog *syntax.Prog, pc int, starts []string, fold bool) bool {
-	if slices.Contains(starts, "") {
-		return true
-	}
-	inst := &prog.Inst[pc]
-	switch inst.Op {
-	case syntax.InstAlt, syntax.InstAltMatch:
-		return startsWithOneOf(prog, int(inst.Out), starts, fold) && startsWithOneOf(prog, int(inst.Arg), starts, fold)
-	case syntax.InstCapture, syntax.InstNop:
-		return startsWithOneOf(prog, int(inst.Out), starts, fold)
-	case syntax.InstRune, syntax.InstRune1:
-		runes := inst.Rune
-		if len(runes) == 1 {
-			if syntax.Flags(inst.Arg)&syntax.FoldCase != 0 && !fold {
-				return false // a (?i) further inside
-			}
-			runes = []rune{runes[0], runes[0]}
-		}
-		for i := 0; i < len(runes); i += 2 {
-			for r := runes[i]; r <= runes[i+1]; r++ {
-				var rest []string
-				for _, start := range starts {
-					if want := rune(start[0]); r == want || fold && sameFold(r, want) {
-						rest = append(rest, start[1:])
-					}
-				}
-				if len(rest) == 0 || !startsWithOneOf(prog, int(inst.Out), rest, fold) {
-					return false
-				}
-			}
-		}
-		return true
-	}
-	return inst.Op == syntax.InstFail
+func mayEnd(prog *syntax.Prog, reads []uint32) bool {
+	return slices.ContainsFunc(reads, func(pc uint32) bool { return prog.Inst[pc].Op == syntax.InstMatch })
 }
 
-func sameFold(a, b rune) bool {
-	for r := unicode.SimpleFold(a); r != a; r = unicode.SimpleFold(r) {
-		if r == b {
-			return true
-		}
-	}
-	return a == b
+// MustCompileToken is MustCompile for a token: before a match is the start of the text, a
+// character that no token has, or a JSON escape (a backslash and a letter, or a backslash, u
+// and four hex digits), whose last character would otherwise read as part of the token. The
+// match does not include it, and it is not a part of the match before.
+func MustCompileToken(expr string) *Regexp {
+	re := MustCompile(expr)
+	re.token = true
+	return re
 }
 
-// MatchString reports whether s has a match.
+// steps is where prog reads its next character, or ends, from each of from. Without
+// boundary it does not pass a \b.
+func steps(prog *syntax.Prog, from []uint32, boundary bool) (reads []uint32) {
+	seen := make([]bool, len(prog.Inst))
+	for len(from) > 0 {
+		pc := from[len(from)-1]
+		from = from[:len(from)-1]
+		if seen[pc] {
+			continue
+		}
+		seen[pc] = true
+		switch inst := &prog.Inst[pc]; inst.Op {
+		case syntax.InstAlt, syntax.InstAltMatch:
+			from = append(from, inst.Out, inst.Arg)
+		case syntax.InstEmptyWidth:
+			if boundary || syntax.EmptyOp(inst.Arg) != syntax.EmptyWordBoundary {
+				from = append(from, inst.Out)
+			}
+		case syntax.InstCapture, syntax.InstNop:
+			from = append(from, inst.Out)
+		case syntax.InstFail:
+		default:
+			reads = append(reads, pc)
+		}
+	}
+	slices.Sort(reads)
+	return reads
+}
+
+func readsBeyondASCII(inst *syntax.Inst) bool {
+	if inst.Rune[len(inst.Rune)-1] >= utf8.RuneSelf {
+		return true
+	}
+	// A single letter with (?i) stands for all its cases.
+	if len(inst.Rune) == 1 && syntax.Flags(inst.Arg)&syntax.FoldCase != 0 {
+		for r := unicode.SimpleFold(inst.Rune[0]); r != inst.Rune[0]; r = unicode.SimpleFold(r) {
+			if r >= utf8.RuneSelf {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// MatchString is regexp.Regexp's.
 func (re *Regexp) MatchString(s string) bool { return re.next(s, 0) != nil }
+
+// FindAllStringIndex is regexp.Regexp's.
+func (re *Regexp) FindAllStringIndex(s string, n int) (all [][]int) {
+	for at := re.next(s, 0); at != nil && (n < 0 || len(all) < n); at = re.next(s, at[1]) {
+		all = append(all, at[:2:2])
+	}
+	return all
+}
 
 // ReplaceAllString is regexp.Regexp's.
 func (re *Regexp) ReplaceAllString(s, template string) string {
-	return re.replaceAll(s, func(dst []byte, at []int) []byte { return re.expr.ExpandString(dst, template, s, at) })
+	return re.replaceAll(s, func(dst []byte, at []int) []byte { return re.first.ExpandString(dst, template, s, at) })
 }
 
 // ReplaceAllStringFunc is regexp.Regexp's.
@@ -144,14 +201,29 @@ func (re *Regexp) replaceAll(s string, with func(dst []byte, at []int) []byte) s
 // next is the first match in s at from or later, as FindStringSubmatchIndex gives it. The
 // match before it, if any, ends at from.
 func (re *Regexp) next(s string, from int) []int {
-	for i := from; i < len(s); i++ {
-		if !re.first[s[i]] || !re.comesAfter(s, from, i) || !re.startsAt(s[i:]) {
+	first := &re.table[begin]
+	for i, size := from, 1; i < len(s); i += size {
+		size = 1
+		if first[s[i]] == noMatch {
 			continue
 		}
-		if at := re.expr.FindStringSubmatchIndex(s[i:]); at != nil {
+		if s[i] >= utf8.RuneSelf {
+			_, size = utf8.DecodeRuneInString(s[i:]) // no match starts inside a character
+		}
+		if !re.canStart(s, from, i) {
+			continue
+		}
+		var at []int
+		begin := i
+		if i == 0 || re.token {
+			at = re.first.FindStringSubmatchIndex(s[i:])
+		} else if at = re.later.FindStringSubmatchIndex(s[i-1:]); at != nil {
+			begin, at[0] = i-1, 1
+		}
+		if at != nil {
 			for k := range at {
 				if at[k] >= 0 {
-					at[k] += i
+					at[k] += begin
 				}
 			}
 			return at
@@ -160,41 +232,25 @@ func (re *Regexp) next(s string, from int) []int {
 	return nil
 }
 
-func (re *Regexp) startsAt(s string) bool {
-	for _, start := range re.starts {
-		if strings.HasPrefix(s, start) || re.fold && hasFoldedPrefix(s, start) {
-			return true
-		}
+// canStart reports whether what is at i and right before it can be a match and what comes
+// before one.
+func (re *Regexp) canStart(s string, from, i int) bool {
+	if re.word && i > 0 && isWordByte(s[i-1]) == isWordByte(s[i]) { // only saves the expression
+		return false
 	}
-	return false
-}
-
-// hasFoldedPrefix is strings.HasPrefix in which upper and lower case are the same. prefix is
-// in lower case.
-func hasFoldedPrefix(s, prefix string) bool {
-	for i := range len(prefix) {
-		switch want := prefix[i]; {
-		case s == "":
+	state := uint8(begin)
+	for k := i; state != mayMatch; k++ {
+		if k == len(s) {
 			return false
-		case s[0] == want || s[0] >= 'A' && s[0] <= 'Z' && s[0]|0x20 == want:
-			s = s[1:]
-		case want == 's' && strings.HasPrefix(s, longS):
-			s = s[len(longS):]
-		case want == 'k' && strings.HasPrefix(s, kelvin):
-			s = s[len(kelvin):]
-		default:
+		}
+		if state = re.table[state][s[k]]; state == noMatch {
 			return false
 		}
 	}
-	return true
+	return !re.token || re.tokenCanStart(s, from, i)
 }
 
-// comesAfter reports whether a match can start at i: whether before stands there, at from or
-// later for a Token.
-func (re *Regexp) comesAfter(s string, from, i int) bool {
-	if re.before == Word {
-		return (i > 0 && isWordByte(s[i-1])) != isWordByte(s[i])
-	}
+func (re *Regexp) tokenCanStart(s string, from, i int) bool {
 	if i == 0 {
 		return true
 	}
@@ -202,8 +258,8 @@ func (re *Regexp) comesAfter(s string, from, i int) bool {
 		return false // the character before it belongs to the match before
 	}
 	if !isWordByte(s[i-1]) {
-		// With (?i), a class without s and k is one without the two other characters too.
-		return !re.fold || !strings.HasSuffix(s[:i], longS) && !strings.HasSuffix(s[:i], kelvin)
+		// With (?i), a class without s and k is one without U+017F and U+212A too.
+		return !re.fold || !strings.HasSuffix(s[:i], "\u017f") && !strings.HasSuffix(s[:i], "\u212a")
 	}
 	letter := func(b byte) byte {
 		if re.fold {

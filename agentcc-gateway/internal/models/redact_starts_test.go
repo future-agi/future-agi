@@ -35,3 +35,11 @@ func TestCredentialShapesMatchLikePlainExpressions(t *testing.T) {
 		})
 	}
 }
+
+// A text full of the beginnings of a credential takes time in proportion to its length.
+func TestCredentialShapesTakeTimeInProportion(t *testing.T) {
+	texts := []string{"sk-", "sk-abc ", "AIza", "gsk_", "xai-a ", "pplx-", "hf_ ", "r8_", "nvapi-", "AKIA ", "bearer ", "bearer  a ", "basic ", "basic", `\u003d`}
+	for _, re := range []*startregexp.Regexp{keyShapes, bearerToken, basicCredential} {
+		startregexptest.InProportion(t, texts, func(text string) { re.ReplaceAllString(text, "") })
+	}
+}
