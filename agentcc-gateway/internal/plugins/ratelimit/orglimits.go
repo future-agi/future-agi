@@ -203,16 +203,13 @@ func (h *requestHold) finalize(rc *models.RequestContext, fromPostPlugin bool) {
 	})
 }
 
-// unmeasuredCompletion reports whether a stream of /v1/completions ended without the usage
-// of its provider, as when its client left: its count is an estimate of what came until
-// then. v1.68 had none there. What such a stream held stays counted, unless each call has
-// to fit first.
+// unmeasuredCompletion reports whether a stream of /v1/completions ended without any usage of
+// its provider, as one of OpenAI does when its client leaves: its count is an estimate of
+// what came until then. v1.68 had none there. What such a stream held stays counted, unless
+// each call has to fit first. One whose provider reported a part settles on its usage:
+// Anthropic reports the prompt at the start.
 func unmeasuredCompletion(rc *models.RequestContext) bool {
-	if rc == nil || rc.EndpointType != "completion" || !rc.IsStream {
-		return false
-	}
-	u := answerUsage(rc)
-	return u != nil && u.Estimated
+	return rc != nil && rc.EndpointType == "completion" && rc.IsStream && rc.Flags.NoUsageReported
 }
 
 // shouldRefundEstimate reports whether a pre-request TPM reservation with no

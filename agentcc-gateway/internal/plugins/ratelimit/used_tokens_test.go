@@ -310,28 +310,31 @@ func TestAKeysOwnRequestsHaveOneCount(t *testing.T) {
 	}
 }
 
-// A stream of /v1/completions that ended without the provider's usage, as when its client
-// left, keeps what it held, as in v1.68, and a key's own tokens do not count it.
+// A stream of /v1/completions that ended without any usage of the provider, as when its
+// client left, keeps what it held, as in v1.68, and a key's own tokens do not count it. When
+// the provider had reported the prompt, both count the usage.
 func TestACompletionStreamThatIsLeft(t *testing.T) {
 	estimated, measured := &models.Usage{TotalTokens: 20, Estimated: true}, &models.Usage{TotalTokens: 20}
 	for name, tc := range map[string]struct {
 		endpoint string
 		stream   bool
+		nothing  bool // is reported
 		usage    *models.Usage
 		limits   tenant.RateLimitConfig
 		left     string // of 3000 tokens; "" for what it held
 	}{
-		"left":          {"completion", true, estimated, tenant.RateLimitConfig{}, ""},
-		"ended":         {"completion", true, measured, tenant.RateLimitConfig{}, "2980"},
-		"whole":         {"completion", false, estimated, tenant.RateLimitConfig{}, "2980"},
-		"a chat":        {"chat", true, estimated, tenant.RateLimitConfig{}, "2980"},
-		"it had to fit": {"completion", true, estimated, tenant.RateLimitConfig{DefaultOutputTokens: 1}, "2980"},
+		"left":                    {"completion", true, true, estimated, tenant.RateLimitConfig{}, ""},
+		"its prompt was reported": {"completion", true, false, estimated, tenant.RateLimitConfig{}, "2980"},
+		"ended":                   {"completion", true, false, measured, tenant.RateLimitConfig{}, "2980"},
+		"whole":                   {"completion", false, true, estimated, tenant.RateLimitConfig{}, "2980"},
+		"a chat":                  {"chat", true, true, estimated, tenant.RateLimitConfig{}, "2980"},
+		"it had to fit":           {"completion", true, true, estimated, tenant.RateLimitConfig{DefaultOutputTokens: 1}, "2980"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.limits.GlobalTPM = 3000
 			l := newTokenLimits(t, tc.limits, 0)
 			rc := l.call("hello", 500)
-			rc.EndpointType, rc.IsStream = tc.endpoint, tc.stream
+			rc.EndpointType, rc.IsStream, rc.Flags.NoUsageReported = tc.endpoint, tc.stream, tc.nothing
 			if refused := l.begins(rc); refused != nil {
 				t.Fatal(refused)
 			}
@@ -346,16 +349,18 @@ func TestACompletionStreamThatIsLeft(t *testing.T) {
 			}
 		})
 	}
-	l := newTokenLimits(t, tenant.RateLimitConfig{}, 3000)
-	rc := l.call("hello", 500)
-	rc.EndpointType, rc.IsStream = "completion", true
-	if refused := l.begins(rc); refused != nil {
-		t.Fatal(refused)
-	}
-	rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{TotalTokens: 4000, Estimated: true}}
-	l.plugin.ProcessResponse(t.Context(), rc)
-	if refused := l.begins(l.call("hello", 500)); refused != nil {
-		t.Errorf("a key's own limit counts an estimate: %v", refused)
+	for _, nothing := range []bool{true, false} {
+		l := newTokenLimits(t, tenant.RateLimitConfig{}, 3000)
+		rc := l.call("hello", 500)
+		rc.EndpointType, rc.IsStream, rc.Flags.NoUsageReported = "completion", true, nothing
+		if refused := l.begins(rc); refused != nil {
+			t.Fatal(refused)
+		}
+		rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{TotalTokens: 4000, Estimated: true}}
+		l.plugin.ProcessResponse(t.Context(), rc)
+		if refused := l.begins(l.call("hello", 500)); (refused == nil) != nothing {
+			t.Errorf("nothing reported = %t: after 4000 of a key's own 3000 tokens: %v", nothing, refused)
+		}
 	}
 }
 

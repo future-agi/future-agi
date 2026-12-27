@@ -9,11 +9,13 @@ package ratelimit_test
 // (r7_limits_plugin_test.go).
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -65,6 +67,19 @@ func startR7Upstream(t *testing.T) *r7Upstream {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/audio/speech") {
 			w.Header().Set("Content-Type", "audio/mpeg")
 			_, _ = w.Write([]byte("ID3-r7-audio"))
+			return
+		}
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/messages") && strings.Contains(string(body), `"stream":true`) {
+			// Anthropic reports the prompt at the start, and here nothing after its first word.
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\""+r7AnthropicModel+"\",\"content\":[],\"usage\":{\"input_tokens\":600,\"output_tokens\":1}}}\n\n"+
+				"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"+
+				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n")
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+			}
 			return
 		}
 		for suffix, answer := range r7OtherAnswers {
@@ -290,6 +305,41 @@ func TestR7OrgTPMThroughGatewayStream(t *testing.T) {
 		t.Fatalf("stream body: %q", w.Body.String())
 	}
 	r7Want(t, "org-a key2 after the stream", g.chat(g.keys[1], `,"max_tokens":500`, nil), http.StatusTooManyRequests, "global_tpm")
+}
+
+// leavingClient is a client that leaves a stream at its first word.
+type leavingClient struct {
+	*httptest.ResponseRecorder
+	leave func()
+}
+
+func (c leavingClient) Write(b []byte) (int, error) {
+	if strings.Contains(string(b), "hello") {
+		defer c.leave()
+	}
+	return c.ResponseRecorder.Write(b)
+}
+
+// Streams of /v1/completions with a Claude model that their client left count the prompt that
+// Anthropic reported, and what came, not the max_tokens that they held.
+func TestR7OrgTPMOfAClaudeCompletionStreamThatIsLeft(t *testing.T) {
+	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, GlobalTPM: 30000}, 1, r7WithAnthropic())
+	for i := range 3 {
+		ctx, leave := context.WithCancel(t.Context())
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/completions", strings.NewReader(`{"model":"`+r7AnthropicModel+`","stream":true,"max_tokens":32000,"prompt":"Say hello."}`))
+		req.Header.Set("Authorization", "Bearer "+g.keys[0])
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		g.h.TextCompletion(leavingClient{w, leave}, req)
+		if w.Code != http.StatusOK || ctx.Err() == nil {
+			t.Fatalf("stream %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+	w := g.chat(g.keys[0], "", nil)
+	r7Want(t, "a chat after them", w, http.StatusOK, "")
+	if left, _ := strconv.Atoi(w.Header().Get("x-ratelimit-remaining-tokens")); left < 26000 || left > 28000-3*600 {
+		t.Errorf("%d of 30000 tokens are left after three such streams and a chat of 2000", left)
+	}
 }
 
 // per_user_rpm=1: the user is x-agentcc-user-id, else the body's user; a
