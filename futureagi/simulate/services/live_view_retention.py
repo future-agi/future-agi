@@ -8,13 +8,13 @@ from datetime import datetime, timedelta
 
 import structlog
 from django.conf import settings
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Count, Exists, Min, OuterRef, Q, QuerySet
 from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
 
 from simulate.constants.live_view import AlkV14EventType
 from simulate.models import HostedHarnessEvent, HostedHarnessJob, HostedHarnessReceipt
-from tfc.retention_switch import retention_deletes
+from tfc.retention_switch import Expired, retention_deletes, within_limit
 
 logger = structlog.get_logger(__name__)
 
@@ -28,6 +28,8 @@ PRUNABLE_LIVE_VIEW_EVENT_TYPES: tuple[str, ...] = (
     AlkV14EventType.HEARTBEAT.value,
     AlkV14EventType.SCENARIO_TURN.value,
 )
+_HEARTBEATS = Q(event_type=AlkV14EventType.HEARTBEAT.value)
+_TURNS = Q(event_type=AlkV14EventType.SCENARIO_TURN.value, _has_receipt=True)
 TERMINAL_HARNESS_JOB_STATES: tuple[str, ...] = (
     HostedHarnessJob.State.COMPLETED.value,
     HostedHarnessJob.State.FAILED.value,
@@ -46,6 +48,55 @@ def configured_live_view_event_retention_days() -> int:
     except (TypeError, ValueError):
         return DEFAULT_LIVE_VIEW_EVENT_RETENTION_DAYS
     return max(1, parsed_days)
+
+
+def _expired_events(cutoff: datetime) -> QuerySet[HostedHarnessEvent]:
+    """The heartbeats and turns of runs that ended before ``cutoff``, oldest first."""
+    receipt_exists = Exists(
+        HostedHarnessReceipt.no_workspace_objects.filter(
+            attempt_id=OuterRef("attempt_id"),
+        ).filter(
+            Q(
+                execution_id__isnull=False,
+                execution__execution_key=OuterRef("_payload_scenario_key"),
+            )
+            | Q(
+                execution_id__isnull=True,
+                scenario__scenario_key=OuterRef("_payload_scenario_key"),
+            )
+        )
+    )
+    return (
+        HostedHarnessEvent.no_workspace_objects.filter(
+            event_type__in=PRUNABLE_LIVE_VIEW_EVENT_TYPES,
+            created_at__lt=cutoff,
+            attempt__job__state__in=TERMINAL_HARNESS_JOB_STATES,
+        )
+        .filter(
+            Q(attempt__job__terminal_at__lt=cutoff)
+            | Q(
+                attempt__job__terminal_at__isnull=True,
+                attempt__job__updated_at__lt=cutoff,
+            )
+        )
+        .annotate(
+            _payload_scenario_key=KeyTextTransform("scenario_key", "payload"),
+            _has_receipt=receipt_exists,
+        )
+        .order_by("created_at", "event_id")
+    )
+
+
+def count_expired_live_view_turns(*, now: datetime | None = None) -> Expired:
+    """What the job would delete with ``retention_deletes``, of all organizations
+    together. The heartbeats go without it, and are not counted."""
+    days = configured_live_view_event_retention_days()
+    cutoff = (now or timezone.now()) - timedelta(days=days)
+    turns = _expired_events(cutoff).filter(_TURNS)
+    counted = within_limit(
+        lambda: turns.order_by().aggregate(rows=Count("pk"), oldest=Min("created_at"))
+    ) or {"rows": None, "oldest": None}
+    return Expired("all", "live_view_turns", days, **counted, hidden=0)
 
 
 def prune_old_live_view_events_rows(
@@ -74,46 +125,11 @@ def prune_old_live_view_events_rows(
     reference_time = now if now is not None else timezone.now()
     cutoff = reference_time - timedelta(days=resolved_days)
 
-    receipt_exists = Exists(
-        HostedHarnessReceipt.no_workspace_objects.filter(
-            attempt_id=OuterRef("attempt_id"),
-        ).filter(
-            Q(
-                execution_id__isnull=False,
-                execution__execution_key=OuterRef("_payload_scenario_key"),
-            )
-            | Q(
-                execution_id__isnull=True,
-                scenario__scenario_key=OuterRef("_payload_scenario_key"),
-            )
-        )
-    )
-
-    candidate_queryset = (
-        HostedHarnessEvent.no_workspace_objects.filter(
-            event_type__in=PRUNABLE_LIVE_VIEW_EVENT_TYPES,
-            created_at__lt=cutoff,
-            attempt__job__state__in=TERMINAL_HARNESS_JOB_STATES,
-        )
-        .filter(
-            Q(attempt__job__terminal_at__lt=cutoff)
-            | Q(
-                attempt__job__terminal_at__isnull=True,
-                attempt__job__updated_at__lt=cutoff,
-            )
-        )
-        .annotate(
-            _payload_scenario_key=KeyTextTransform("scenario_key", "payload"),
-            _has_receipt=receipt_exists,
-        )
-        .order_by("created_at", "event_id")
-    )
-    heartbeats = Q(event_type=AlkV14EventType.HEARTBEAT.value)
-    turns = Q(event_type=AlkV14EventType.SCENARIO_TURN.value, _has_receipt=True)
+    candidate_queryset = _expired_events(cutoff)
     if retention_deletes():
-        candidate_queryset = candidate_queryset.filter(heartbeats | turns)
+        candidate_queryset = candidate_queryset.filter(_HEARTBEATS | _TURNS)
     else:
-        waiting = candidate_queryset.filter(turns).order_by()
+        waiting = candidate_queryset.filter(_TURNS).order_by()
         rows = waiting[: _COUNT_UP_TO + 1].count()
         if rows:
             logger.info(
@@ -123,7 +139,7 @@ def prune_old_live_view_events_rows(
                 rows=min(rows, _COUNT_UP_TO),
                 there_are_more=rows > _COUNT_UP_TO,
             )
-        candidate_queryset = candidate_queryset.filter(heartbeats)
+        candidate_queryset = candidate_queryset.filter(_HEARTBEATS)
 
     started_at = monotonic()
     total_deleted = 0

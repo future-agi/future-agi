@@ -406,12 +406,14 @@ def _callback_origin() -> str:
     return urlunsplit((parts.scheme, parts.netloc, "", "", ""))
 
 
-def hosted_callback_url() -> str:
+def hosted_callback_url(part: str = "") -> str:
     """The redirect URI of an organization's own app's client (an end user's
     hosted sign-in): ``/connect/callback/`` on the host that serves the
     callback, a path that names no internal product. The same view answers it
-    as ``callback_url()``; every other client keeps that one."""
-    return _callback_origin() + HOSTED_CALLBACK_PATH
+    as ``callback_url()``; every other client keeps that one. ``part``: the
+    address below it for one authorization server (``issuer_part``)."""
+    url = _callback_origin() + HOSTED_CALLBACK_PATH
+    return _below(url, part) if part else url
 
 
 # --- An organization's own app's client (hosted connect) ------------------------
@@ -545,12 +547,12 @@ def app_logo(signed) -> bytes | None:
     return raw  # type: ignore[no-any-return]
 
 
-def app_client_metadata(org, scopes=()) -> dict:
+def app_client_metadata(org, scopes=(), part: str = "") -> dict:
     """The metadata an organization's own app's client is registered with
     (DCR) or published under (CIMD), without ``client_id``: a public client
     named for the app alone, with the software statement naming Future AGI
     as the publisher, the scopes the sign-in asks for and the hosted callback
-    as its one redirect URI, and from the app's profile
+    as its one redirect URI (that of ``part``), and from the app's profile
     (``hosted_connect.app_profile``):
 
     - ``logo_uri``: its logo (``app_logo_url``) when it has one, else its
@@ -566,7 +568,7 @@ def app_client_metadata(org, scopes=()) -> dict:
     profile = hosted_connect.app_profile(org)
     document = {
         "client_name": app_client_name(org),
-        "redirect_uris": [hosted_callback_url()],
+        "redirect_uris": [hosted_callback_url(part)],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
         "token_endpoint_auth_method": "none",
@@ -586,14 +588,16 @@ def app_client_metadata(org, scopes=()) -> dict:
     return document
 
 
-def app_client_metadata_url(org, scopes=()) -> str:
+def app_client_metadata_url(org, scopes=(), part: str = "") -> str:
     """An organization's own app's CIMD client id: its client metadata
     document on the host that serves the callback. Signed: it names the
-    organization and the scopes the document lists (none when they would make
-    the URL too long to open again: each authorize request names its own)."""
-    signed = _signed({"o": str(org.pk), "s": " ".join(scopes)}, _APP_CLIENT_SALT)
+    organization, the ``part`` of its redirect URI and the scopes the document
+    lists (none when they would make the URL too long to open again: each
+    authorize request names its own)."""
+    named = {"o": str(org.pk), **({"p": part} if part else {})}
+    signed = _signed({**named, "s": " ".join(scopes)}, _APP_CLIENT_SALT)
     if len(signed) > _MAX_SIGNED_CHARS:
-        signed = _signed({"o": str(org.pk), "s": ""}, _APP_CLIENT_SALT)
+        signed = _signed({**named, "s": ""}, _APP_CLIENT_SALT)
     return _callback_origin() + APP_CLIENT_PATH.format(signed)
 
 
@@ -604,15 +608,17 @@ def app_client_document(signed) -> dict | None:
     payload = _unsigned(signed, _APP_CLIENT_SALT)
     if not isinstance(payload, dict):
         return None
-    org_id, scope = payload.get("o"), payload.get("s")
+    org_id, scope, part = payload.get("o"), payload.get("s"), payload.get("p", "")
     if not isinstance(org_id, str) or not isinstance(scope, str):
+        return None
+    if not isinstance(part, str):
         return None
     org = _organization(org_id)
     if org is None:
         return None
     return {
         "client_id": _callback_origin() + APP_CLIENT_PATH.format(signed),
-        **app_client_metadata(org, tuple(scope.split())),
+        **app_client_metadata(org, tuple(scope.split()), part),
     }
 
 
@@ -1132,11 +1138,13 @@ def choose_client(
     if chosen is not None:
         return chosen
     registers_at = confirmed_host(org, server_id)
-    if registers_at and has_catalog_ref_key(server_entry(org.pk, server_id)):
+    if hosted or (
+        registers_at and has_catalog_ref_key(server_entry(org.pk, server_id))
+    ):
         require_app_registration()
     if uses_client_document(found, registers_at):
         return connect_clients.Client(
-            app_client_metadata_url(org, found.scopes)
+            app_client_metadata_url(org, found.scopes, issuer_part(found))
             if hosted
             else client_metadata_url(issuer_part(found)),
             AgentccMCPConnectState.ClientKind.CIMD,
@@ -1157,7 +1165,9 @@ def choose_client(
 
 def require_app_registration() -> None:
     """Refuse a catalogue app that was, or would be, set up for its vendor to get
-    to know us by itself, while that is switched off
+    to know us by itself, and an end user's sign-in with the client of the
+    organization's app, which vendors get to know the same way, while that is
+    switched off
     (``mcp_features.app_registration_enabled``)."""
     if not mcp_features.app_registration_enabled():
         raise ConnectRefused(
@@ -1217,8 +1227,9 @@ def _shared_spec(found: Discovery) -> _ClientSpec:
 
 
 def _app_spec(org, found: Discovery) -> _ClientSpec:
+    part = issuer_part(found)
     return _ClientSpec(
-        hosted_callback_url(), app_client_metadata(org, found.scopes), org
+        hosted_callback_url(part), app_client_metadata(org, found.scopes, part), org
     )
 
 
@@ -1879,7 +1890,8 @@ def _redirect_for(
         AgentccMCPConnectState.ClientKind.DCR,
     ):
         return callback_url()
-    return hosted_callback_url() if hosted else callback_url_with(issuer_part(found))
+    part = issuer_part(found)
+    return hosted_callback_url(part) if hosted else callback_url_with(part)
 
 
 def _sign_in_client(

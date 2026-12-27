@@ -236,10 +236,10 @@ export default function MyConnections({
     setRefusals((current) => ({ ...current, [connection.server_id]: null }));
     try {
       await start(connection, binding, {
-        mayLeave: (host) =>
+        mayLeave: (hosts) =>
           new Promise((resolve) => {
             answer.current = resolve;
-            setDeparture({ id: connection.server_id, host });
+            setDeparture({ id: connection.server_id, ...hosts });
           }),
       });
     } catch (err) {
@@ -608,7 +608,11 @@ export default function MyConnections({
         title={departure ? `Sign in to ${labelOf(departure.id)}?` : ""}
         message={
           departure
-            ? `This sign-in is for the server at ${departure.host}. ${LEAVE_WARNING}`
+            ? `You sign in at ${departure.page}. ${
+                departure.server
+                  ? `The server at ${departure.server} gets the access. `
+                  : ""
+              }${LEAVE_WARNING}`
             : ""
         }
         confirmLabel="Continue"

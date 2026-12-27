@@ -848,7 +848,7 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 		return
 	}
 	rc.Response.JoinAnswerParts() // a cached one can be a chat client's
-	out, err := translator.ResponseFromCanonical(rc.Response)
+	out, err := translator.ResponseFromCanonical(withOpenCut(rc, rc.Response))
 	if err != nil {
 		h.setAgentccErrorHeaders(w, rc)
 		genaifmt.WriteError(w, http.StatusInternalServerError, "INTERNAL",
@@ -1046,7 +1046,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 
 	var respBody []byte
 	var marshalErr error
-	answerInTurn(ctx, nil, func() { respBody, marshalErr = translator.ResponseFromCanonical(canonicalResp) })
+	answerInTurn(ctx, nil, func() { respBody, marshalErr = translator.ResponseFromCanonical(withOpenCut(rc, canonicalResp)) })
 	if marshalErr != nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
 			Status:  http.StatusInternalServerError,

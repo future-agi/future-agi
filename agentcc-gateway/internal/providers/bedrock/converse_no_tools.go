@@ -2,6 +2,7 @@ package bedrock
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -33,6 +34,10 @@ func takesClaudesNone(modelID string, req *models.ChatCompletionRequest) bool {
 		called = called || msg.Role == "tool" || len(msg.ToolCalls) > 0
 	}
 	return declared && called
+}
+
+func hasToolBlock(msg converseMessage) bool {
+	return slices.ContainsFunc(msg.Content, func(p converseContentPart) bool { return p.ToolUse != nil || p.ToolResult != nil })
 }
 
 // withoutToolBlocks is messages with every call and every result as text. The pictures

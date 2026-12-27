@@ -57,6 +57,10 @@ describe("a sign-in that could not start", () => {
 
   it.each([
     [
+      "another_vendors_sign_in",
+      "Slate Docs sends people to another vendor to sign in. Ask an admin to set up your organization's own OAuth app for it.",
+    ],
+    [
       "app_registration_off",
       "This deployment no longer lets vendors register Future AGI by themselves. Ask an admin to set up your organization's own OAuth app for Slate Docs.",
     ],

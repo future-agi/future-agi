@@ -50,8 +50,8 @@ func streamOf(t *testing.T, finish string, size int, apart bool, arguments ...st
 }
 
 // A stream with a call that was cut off is the one that it is when the provider says
-// length, byte for byte, whatever the provider said beside it, but for a refusal. Every
-// other stream has the provider's own reason.
+// length, byte for byte, whatever the provider said beside it, or when it said nothing, but
+// for a refusal. Every other stream has the provider's own reason, or none.
 func TestAStreamSaysWhenACallWasCut(t *testing.T) {
 	const cut, whole = `{"command":"build \"a\"","dry_run":tru`, `{"command":"build \"a\"","dry_run":true}`
 	for _, tc := range []struct {
@@ -73,6 +73,8 @@ func TestAStreamSaysWhenACallWasCut(t *testing.T) {
 		{"stop", []string{whole}, "end_turn"},
 		{"length", []string{whole}, "max_tokens"},
 		{"tool_calls", nil, "tool_use"},
+		{"", []string{cut}, "max_tokens"}, // the stream ends without a reason
+		{"", []string{whole, cut}, "max_tokens"},
 	} {
 		for _, size := range []int{1, 7, 1000} {
 			for _, apart := range []bool{false, true} {
@@ -85,6 +87,11 @@ func TestAStreamSaysWhenACallWasCut(t *testing.T) {
 					t.Errorf("%s with %q in pieces of %d is not the stream of %s:\n%s\n%s", tc.finish, tc.arguments, size, other, got, same)
 				}
 			}
+		}
+	}
+	for _, arguments := range [][]string{{whole}, {``}, nil} {
+		if got := streamOf(t, "", 7, false, arguments...); strings.Contains(string(got), "message_delta") || !strings.Contains(string(got), "message_stop") {
+			t.Errorf("without a reason and with %q the stream is %s", arguments, got)
 		}
 	}
 }

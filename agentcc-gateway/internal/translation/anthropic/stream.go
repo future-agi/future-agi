@@ -116,7 +116,11 @@ func streamEvents(
 						emitStreamError(ctx, redactForCaller, events, err)
 						return
 					}
-					// Stream closed — flush any pending stop reason.
+					// Stream closed — flush any pending stop reason. One that never got
+					// a reason says so when a call was cut: older tool runners run it.
+					if state.pendingStopReason == "" && state.cutInACall() {
+						state.pendingStopReason = "max_tokens"
+					}
 					if state.pendingStopReason != "" {
 						flushPendingStop(ctx, state, events)
 					} else if state.currentBlockType != "" {
