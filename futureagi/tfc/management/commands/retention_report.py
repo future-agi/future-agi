@@ -74,9 +74,9 @@ def _are_saved(expired: Expired) -> bool:
         saved = (
             log_days_entered_by(org_id)
             if stream == "gateway_logs"
-            else days_saved_in_the_product(org_id, stream)
+            else days_saved_in_the_product(org_id, stream, strict=True)
         )
-    return saved == expired.days
+    return saved is not None and saved == expired.days
 
 
 def _all_expired(failed: set[str]) -> Iterator[Expired]:
