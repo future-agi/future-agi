@@ -146,7 +146,7 @@ const KeyMatch = ({ name, apiKeys }) => {
       color="warning.main"
       data-testid={`budget-key-nomatch-${name}`}
     >
-      No key matches
+      No key matches, so it is not in force
     </Typography>
   );
 };

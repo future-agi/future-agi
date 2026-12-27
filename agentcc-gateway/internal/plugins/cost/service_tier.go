@@ -36,7 +36,7 @@ func (p *Plugin) cardAtTier(rc *models.RequestContext, a *models.Attempt, usage 
 	if usage == nil || usage.ServiceTier == "" || source == models.CostSourceOrgCustom {
 		return card
 	}
-	db, table := p.modelDB(), p.priceTableName(rc, a.Provider)
+	db, table := p.listFor(rc, a, p.modelDB()), p.priceTableName(rc, a.Provider)
 	if db != nil && source != models.CostSourceCatalog {
 		for _, model := range catalogueNames(rc, a) {
 			price, ok := p.pricer().ownKeyDB(db, a.Provider, model, endpointID(rc, a)).ProviderPricingAt(model, a.Provider, table, billingTime(rc))

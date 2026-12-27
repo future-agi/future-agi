@@ -1,12 +1,18 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,8 +23,8 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/contracts/schematest"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
-	quotaplugin "github.com/futureagi/agentcc-gateway/internal/plugins/quota"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/server"
@@ -140,12 +146,12 @@ func TestReachedSpendLimitStopsToolsOnOwnMCPServers(t *testing.T) {
 // tools unless this gateway knows that its limit was reached this month.
 func TestOwnToolsWhileThePauseCannotBeRead(t *testing.T) {
 	december := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
-	now := december
+	var days atomic.Int64 // read by questions that go on beside the calls
 	store := &pauseStore{paused: map[string]bool{"org-limit": true, "org-raised": true}}
 	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
 	client.AddHook(store)
 	t.Cleanup(func() { _ = client.Close() })
-	pause := mcpSpendPause(quotaplugin.New(client, true), func() time.Time { return now })
+	pause := mcpSpendPause(client, func() time.Time { return december.AddDate(0, 0, int(days.Load())) })
 	expect := func(when, org, code string) {
 		t.Helper()
 		got := ""
@@ -172,7 +178,7 @@ func TestOwnToolsWhileThePauseCannotBeRead(t *testing.T) {
 	expect("away", "org-free", "")
 	expect("away", "org-never-seen", "")
 
-	now = december.AddDate(0, 0, 3)
+	days.Store(3)
 	expect("away in the next month", "org-limit", "")
 }
 
@@ -184,22 +190,110 @@ type pauseStore struct {
 
 func (s *pauseStore) DialHook(next redis.DialHook) redis.DialHook { return next }
 
-func (s *pauseStore) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
-	return next
+func (s *pauseStore) ProcessHook(next redis.ProcessHook) redis.ProcessHook { return next }
+
+func (s *pauseStore) ProcessPipelineHook(redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(_ context.Context, cmds []redis.Cmder) (err error) {
+		for _, cmd := range cmds {
+			key, _ := cmd.Args()[1].(string)
+			org := strings.TrimSuffix(strings.TrimPrefix(key, "pause:"), ":total_spend")
+			switch get, isGet := cmd.(*redis.StringCmd); {
+			case s.away || !isGet:
+				cmd.SetErr(errors.New("no answer"))
+			case s.paused[org]:
+				get.SetVal("2026-12")
+			default:
+				cmd.SetErr(redis.Nil)
+			}
+			err = cmp.Or(err, cmd.Err())
+		}
+		return err
+	}
 }
 
-func (s *pauseStore) ProcessHook(redis.ProcessHook) redis.ProcessHook {
-	return func(_ context.Context, cmd redis.Cmder) error {
-		key, _ := cmd.Args()[1].(string)
-		org := strings.TrimSuffix(strings.TrimPrefix(key, "pause:"), ":total_spend")
-		switch get, isGet := cmd.(*redis.StringCmd); {
-		case s.away || !isGet:
-			cmd.SetErr(errors.New("no answer"))
-		case s.paused[org]:
-			get.SetVal("2026-12")
-		default:
-			cmd.SetErr(redis.Nil)
+// slowPauseRedis is a real connection to a Redis that is quick for the checks of requests
+// and answers a question for a tool call only after a second and a half. asked is how many
+// connections such a question came on.
+func slowPauseRedis(t *testing.T) (address string, asked *atomic.Int32) {
+	t.Helper()
+	backend := startTestRedis(t, nil)
+	asked = new(atomic.Int32)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	forward := func(client net.Conn) {
+		defer client.Close()
+		server, err := net.Dial("tcp", backend)
+		if err != nil {
+			return
 		}
-		return cmd.Err()
+		defer server.Close()
+		go func() { _, _ = io.Copy(client, server) }()
+		counted, buf := false, make([]byte, 64<<10)
+		for {
+			n, err := client.Read(buf)
+			if err != nil {
+				return
+			}
+			if sent := string(buf[:n]); strings.Contains(sent, ":total_spend") && !strings.Contains(sent, "quota:") {
+				if !counted {
+					counted = true
+					asked.Add(1)
+				}
+				time.Sleep(1500 * time.Millisecond)
+			}
+			if _, err := server.Write(buf[:n]); err != nil {
+				return
+			}
+		}
+	}
+	go func() {
+		for {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go forward(client)
+		}
+	}()
+	return listener.Addr().String(), asked
+}
+
+// The questions for calls to own tools do not use the connections of the check that each
+// model call waits for: while they are slow, no model call is refused or held up.
+func TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.MCP.Enabled = true
+	address, asked := slowPauseRedis(t)
+	cfg.Redis.QuotaURL = quotaURL(address, 0)
+	quota, err := newQuotaPlugin(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deps mcp.Deps
+	if err := initMCPBilling(&wiringDeps{cfg: cfg, quota: quota}, &deps); err != nil {
+		t.Fatal(err)
+	}
+	var tools sync.WaitGroup
+	for i := range 40 * runtime.GOMAXPROCS(0) { // go-redis opens 10 connections for each CPU
+		tools.Go(func() {
+			if refusal := deps.SpendPause(&mcp.CallContext{Principal: mcp.Principal{OrgID: fmt.Sprint("org-", i)}}); refusal != nil {
+				t.Errorf("a call to an own tool is refused: %+v", refusal)
+			}
+		})
+	}
+	defer tools.Wait()
+	time.Sleep(spendPauseWait) // the questions are under way, and go on
+	for i := range 5 {
+		began := time.Now()
+		result := quota.ProcessRequest(t.Context(), &models.RequestContext{Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-1"}})
+		if took := time.Since(began); result.Error != nil || took > time.Second/2 {
+			t.Errorf("model call %d: %v after %v", i, result.Error, took)
+		}
+	}
+	if n := asked.Load(); n != spendPauseAsks {
+		t.Errorf("the questions came on %d connections, want %d", n, spendPauseAsks)
 	}
 }

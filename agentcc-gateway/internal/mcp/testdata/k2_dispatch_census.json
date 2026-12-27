@@ -19,6 +19,10 @@
     "count": 1,
     "reason": "Redis client constructor, not an HTTP or MCP sender: newQuotaPlugin opens the Redis of redis.quota_url, whose address and password are the operator's, to read usage pauses and free request counts by organization id; it carries no caller, provider or platform credential. Exact function/count only."
   },
+  "cmd/agentcc/wiring_quota.go|newSpendPauseClient|NewClient": {
+    "count": 1,
+    "reason": "Redis client constructor, not an HTTP or MCP sender: newSpendPauseClient opens two more connections to the Redis of redis.quota_url, as newQuotaPlugin does, to read by organization id whether its spend is paused before a call to one of its own tools; it carries no caller, provider or platform credential. Exact function/count only."
+  },
   "cmd/credit-reconciler/main.go|run|NewClient": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."

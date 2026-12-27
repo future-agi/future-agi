@@ -7,16 +7,59 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A key budget whose key is gone does not stop other saves
+
+- A budget of a gateway key can outlive its key: the key was deleted or renamed, or v1.68
+  took the key's ID in Future AGI or its prefix, which the gateway never matched. Such a
+  budget is not in force. Every save of the budgets was refused with 400 because of it, also
+  one that changed another budget.
+- Now only the key budgets that a save adds or changes must match a key. An old one stays as
+  it is and refuses nothing.
+- The answer to `set-budget`, to `update-config` with `budgets` and to a new version in
+  `/agentcc/org-configs/` names such budgets in `budget_warning`. The Budgets page and
+  Org config say it beside the budget.
+
+**Who notices:** organizations with a budget for a key that they deleted or renamed, or that
+was saved in v1.68 under a prefix or an ID that the gateway does not know. **What to do:**
+remove that budget, or save it under the key's name or gateway key ID.
+
+Proof: `test_budget_key_without_a_key.py`.
+
 ### A reached spend limit also stops calls to an organization's own tools
 
 - When an organization has reached the monthly limit for everything it spends, its calls to
   models are refused. Its calls to tools on its own MCP servers are refused too now, with the
   code `managed_spend_paused` and the same words. v1.68 still served them.
 - While the gateway cannot read that state, these calls go on, unless this gateway has seen
-  the limit reached in the same month: then they get `503` and can be tried again.
+  the limit reached in the same month: then they are refused with the code
+  `managed_spend_paused` or `managed_billing_unavailable`, and can be tried again.
+- A call waits a tenth of a second at most for that state. When the Redis that has it is
+  slow or away, the next calls do not wait at all. A limit that was reached or raised just
+  now counts then as soon as that Redis has answered. Until it has, a gateway that has not
+  heard of the limit yet serves these calls.
+- For this the gateway opens at most two more connections to that Redis.
 
 **Who notices:** organizations at their limit whose agents use their own tools, on a gateway
 with `AGENTCC_QUOTA_REDIS_URL`. **What to do:** raise the limit.
+
+Proof: `TestReachedSpendLimitStopsToolsOnOwnMCPServers`,
+`TestOwnToolsWhileThePauseCannotBeRead`, `TestToolCallsDoNotWaitForASlowPause`,
+`TestASlowPauseIsHeardForEveryOrganization`, `TestAPauseEndsWithItsOwnMonth`,
+`TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections`.
+
+### A model that only a refused provider serves gets the rule's answer
+
+- When an organization's rules refuse the one provider that lists a model, and another
+  configured provider cannot serve it, a call with an internal key was answered 500. It gets
+  the rule's 403 now, or 503 while a provider that the rules allow is down. An internal key
+  gets that 403 also where a fallback chain names another model, as in v1.68.
+- A model that `model_map` gives to a refused provider runs on the provider that routing
+  chose.
+
+Proof: `TestAMappedModelKeepsItsProviderWithARoutingSetting`,
+`TestAnAllowedTargetThatCannotTakeTheCall`.
+
+**Who notices:** organizations whose rules refuse a provider. **What to do:** nothing.
 
 ### A stopping gateway lets the running items of a batch end
 
@@ -28,7 +71,8 @@ with `AGENTCC_QUOTA_REDIS_URL`. **What to do:** raise the limit.
   begins with `interrupted`, and it costs nothing on credits.
 - The items that had not started are `cancelled` in the stored batch. Until now some could
   stay `pending` for good. The batch is `failed` with the code `owner_lost`, as before, or
-  `completed` when each of its items had started and ended.
+  `completed` when each of its items had started and ended. They are stored at once, so
+  that a gateway that is killed while the others end has said which ones it never sent.
 - With Redis, a batch that was submitted under an idempotency key ends some minutes after
   the stop. Its items that had not started are errors that begin with `not run`, as before:
   no other gateway runs them.
@@ -39,13 +83,57 @@ with `AGENTCC_QUOTA_REDIS_URL`. **What to do:** raise the limit.
 Proof: `TestItemsThatRunWhenTheGatewayStopsAreAnswered`,
 `TestWhatRunsWhenTheGatewayEndsIsCut`, `TestAStopLeavesNoItemUndecided`,
 `TestAnItemThatDoesNotComeBackIsInterrupted`, `TestALostBatchIsCut`,
+`TestAKillDuringTheStopLeavesTheCancelledItems`,
+`TestASlowStoreAtTheStopDoesNotDelayTheCut`,
 `TestWhatABatchOnCreditsPaysWhenItIsStopped`.
 
 **Who notices:** clients whose batch runs while a gateway restarts or is updated. Whoever
 runs the gateway: with a batch running, a stop takes as long as the running items, at most
 `server.shutdown_timeout`. **What to do:** give the container or pod the time to stop that
-the entry on stopped requests names below. Submit the items that are `cancelled`,
+the entry on stopped requests names below. Docker and Docker Compose kill a container
+after 10 seconds unless you set more (`docker stop -t`, `stop_grace_period`). Submit the items that are `cancelled`,
 `interrupted` or `not run` again, under a new idempotency key.
+
+### An organization's budget keeps to what Set budget was given
+
+- **Throttle:** past the limit the gateway allows the requests a minute that were set.
+  It allowed 1, whatever the number was.
+- **Alert threshold:** the warning starts at the percentage that was set, not always at
+  80 %. Team, user, key and tag budgets keep the threshold they had.
+- **Organization and Hard limit:** the one saved last is enforced, as the page says.
+  Beside an Organization budget a Hard limit was stored and never enforced.
+- An Organization limit that is sent with `update-config`, or changed in Org config, counts
+  as saved last, too. A Hard limit takes over from an Organization budget only when Set budget
+  (the page or `set-budget`) saves it; once in force it stays so when `update-config` or Org
+  config changes it. An Organization limit that is set without an action takes the one that
+  counted beside it, and a budget without a period keeps the period. The answer of
+  `set-budget` names that period.
+- Which stored budget is enforced, its limit, its period and its action do not change with
+  the update. Its throttle rate and its alert threshold do, without a save: they become the
+  ones that were set. The page names a Hard limit that is not in force; saving it again
+  puts it in force.
+
+**Who notices:** organizations with a budget that throttles, with another alert
+threshold than 80 %, or with both budgets. **What to do:** look at Budgets once. Save the
+one that should be in force again when the page says that it is not.
+
+Proof: `TestR7BudgetThrottle`, `TestR7BudgetAlertThreshold`, `TestR7BudgetHardLimitLatest`,
+`futureagi/agentcc/tests/test_org_budget_in_force.py`.
+
+### Some servers added by their address need the organization's own OAuth app
+
+- An MCP server that sends people to sign in at an app of the connector catalogue, and
+  is not a server of that app's vendor, starts no new sign-in without the organization's
+  own OAuth app. The refusal names the app.
+- Servers of the vendors themselves sign in as before, from the catalogue or added by
+  their address. So do servers with a sign-in of their own, also one at an identity
+  provider that is in the catalogue.
+
+Proof: `test_connector_borrowed_sign_in.py`.
+
+**Who notices:** organizations with such a server, for example a proxy of their own in
+front of a vendor's tools. Accounts that are connected go on working. **What to do:** an
+Owner or Admin creates an OAuth app at the vendor and adds it for the server.
 
 ### A company's settings arrive when one of its apps has left the list
 
@@ -68,7 +156,7 @@ Proof: `TestAPushWithAnAppThatIsGoneCounts`,
 - `model_database.overrides.<model>` can name a `provider`. Its price now counts only for
   calls to that vendor: a price for `deepseek/deepseek-v4.1-flash` with
   `provider: openrouter` no longer prices the calls to DeepSeek itself, nor takes away the
-  higher price of a long prompt there. The vendor is known by the address that a connection
+  higher price of a long prompt there, nor the prices of a service tier. The vendor is known by the address that a connection
   calls, or by its name.
 - The price still counts everywhere when it names no provider, when the price list has no
   other price for the model, when the provider is not a vendor of the price list, and at a
@@ -76,7 +164,9 @@ Proof: `TestAPushWithAnAppThatIsGoneCounts`,
   are as before.
 
 **Who notices:** operators that set such prices. Calls on an own key to the model's own
-vendor show the price of the list, which can be higher or lower, and budgets count it.
+vendor show the price of the list, which can be higher or lower, and budgets count it. The
+service tier counts for these calls now: `flex` is recorded lower than before, `priority`
+and the faster tiers higher, so that a budget fills slower or faster.
 **What to do:** nothing. A price that shall hold at each connection must stand without
 `provider`.
 
