@@ -7,8 +7,13 @@ Voice, prototype, tasks and raw SPAN_ATTRIBUTE filters retain their contracts.
 """
 
 import re
+from datetime import UTC, datetime, timedelta
 
 from tracer.services.clickhouse.query_builders.base import _unix_microseconds
+from tracer.services.clickhouse.query_builders.filter_seed_witness import (
+    ceil_hour,
+    floor_hour,
+)
 from tracer.services.clickhouse.query_builders.trace_usage import (
     USAGE_COLUMNS,
     usage_aggregate_sql,
@@ -20,6 +25,9 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
+# The trace-list usage sort depends on this value; changing it changes which
+# spans the sort reads.
+from tracer.services.clickhouse.v2.query_builders.why_compare import TRACE_LOOKBACK
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_EXCLUDE,
     SIMULATION_FILTER_ONLY,
@@ -48,6 +56,17 @@ def content_filter(item):
 
 
 _PARAM_REF = re.compile(r"%\((\w+)\)s")
+# DateTime64 range the span bounds are clamped to (naive UTC, like the window).
+_SPAN_BOUND_MIN = datetime(1970, 1, 1)
+_SPAN_BOUND_MAX = datetime(2299, 12, 31)
+
+
+def _naive_utc(moment: datetime) -> datetime:
+    return (
+        moment.astimezone(UTC).replace(tzinfo=None)
+        if moment.tzinfo is not None
+        else moment
+    )
 
 
 def _prefix_params(sql, params, prefix):
@@ -110,9 +129,10 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
         """Exact global usage order, never a page-local/client-side sort.
 
         Only project-scoped usage/time predicates are supported. The root time
-        window selects trace identities, not child timestamps; FINAL and the
-        existing request memory/deadline settings remain authoritative. Unlike
-        the newest-first scanner this path cannot publish a partial prefix.
+        window selects trace identities, while the outer FINAL read is bounded
+        to that window widened by TRACE_LOOKBACK on each side; the caller passes
+        the request wall as the server execution cap. Unlike the newest-first
+        scanner this path cannot publish a partial prefix.
         """
         if not self.project_id or self.project_ids is not None or not sort_params:
             raise ValueError("Usage sorting requires one project and an explicit sort")
@@ -134,10 +154,23 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
         if not hasattr(self, "_usage_window"):
             self._usage_window = self.analyze_bounded_datetime_filters(self.filters)
         window = self._usage_window
+        if not hasattr(self, "_usage_span_bounds"):
+            lower = max(_naive_utc(window.start), _SPAN_BOUND_MIN + TRACE_LOOKBACK)
+            upper = min(
+                _naive_utc(window.end),
+                _SPAN_BOUND_MAX - TRACE_LOOKBACK - timedelta(hours=1),
+            )
+            self._usage_span_bounds = (
+                _unix_microseconds(floor_hour(lower) - TRACE_LOOKBACK),
+                _unix_microseconds(ceil_hour(upper) + TRACE_LOOKBACK),
+            )
+        span_floor_us, span_ceil_us = self._usage_span_bounds
         params = {
             **self.params,
             "usage_start_us": _unix_microseconds(window.start),
             "usage_end_us": _unix_microseconds(window.end),
+            "usage_span_floor_us": span_floor_us,
+            "usage_span_ceil_us": span_ceil_us,
         }
         compiler = ClickHouseFilterBuilderV2(
             table=self.TABLE, query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN
@@ -236,6 +269,8 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                         {usage_coverage_sql(attrs="attrs_string", include_summary=True)} AS usage_coverage{sim_select}{content_select}
                     FROM spans FINAL
                     PREWHERE {self.project_filter_sql()}
+                        AND start_time >= fromUnixTimestamp64Micro(%(usage_span_floor_us)s)
+                        AND start_time < fromUnixTimestamp64Micro(%(usage_span_ceil_us)s)
                         AND trace_id IN (
                             SELECT trace_id FROM spans
                             PREWHERE {self.project_filter_sql()}
