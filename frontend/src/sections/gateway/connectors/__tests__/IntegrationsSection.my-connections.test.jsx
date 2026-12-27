@@ -27,7 +27,7 @@ import {
   revoked,
   started,
 } from "../__fixtures__/my-connections";
-import { authorizeTarget, signInHost } from "../connect-flow";
+import { authorizeTarget, signInHosts } from "../connect-flow";
 import IntegrationsSection from "../IntegrationsSection";
 import {
   useAddConnector,
@@ -228,7 +228,7 @@ describe("a member's own accounts", () => {
     );
   });
 
-  it("names the server's host before it leaves, and stays on Cancel", async () => {
+  it("names both hosts before it leaves, and stays on Cancel", async () => {
     const target = `${AUTHORIZE_URL}&resource=${encodeURIComponent("https://mcp.issues.example/mcp")}`;
     api.list = listOf([connection(ISSUES)]);
     api.post = vi.fn(async () => ({ data: started(target) }));
@@ -245,7 +245,7 @@ describe("a member's own accounts", () => {
         name: `Sign in to ${ISSUES}?`,
       });
       expect(asked).toHaveTextContent(
-        "This sign-in is for the server at mcp.issues.example. If the page that opens asks for access to something else, close it.",
+        "You sign in at auth.vendor.example. The server at mcp.issues.example gets the access. If the page that opens asks for access to something else, close it.",
       );
       expect(browser.opened).toEqual([]);
       await userEvent.click(
@@ -1331,20 +1331,20 @@ it("offers a read instead of retrying a shared account target on the same server
   expect(api.post).not.toHaveBeenCalled();
 });
 
-describe("the host a sign-in is for", () => {
+describe("where a sign-in leads", () => {
   it.each([
     [
-      "the server's",
+      "names both",
       "https://auth.example.com/a?resource=https%3A%2F%2Fmcp.example.com%2Fmcp",
       "mcp.example.com",
     ],
-    ["the page's own", "https://auth.example.com/a", "auth.example.com"],
+    ["names no server", "https://auth.example.com/a", ""],
     [
-      "the page's own for a name that is no address",
+      "has no address for the server",
       "https://auth.example.com/a?resource=urn%3Aserver",
-      "auth.example.com",
+      "",
     ],
-  ])("is %s", (_label, target, host) => {
-    expect(signInHost(target)).toBe(host);
+  ])("%s", (_label, target, server) => {
+    expect(signInHosts(target)).toEqual({ page: "auth.example.com", server });
   });
 });
