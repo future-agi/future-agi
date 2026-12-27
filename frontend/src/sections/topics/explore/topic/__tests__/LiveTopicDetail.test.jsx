@@ -3570,6 +3570,43 @@ describe("live topic why it happens", () => {
     expect(search().get("example")).toBe("u2");
   });
 
+  it("gives the focus back to the quote a conversation was opened from", async () => {
+    // The page of the test before gives its focus back a moment later.
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+    h.examples = EXAMPLES;
+    h.walk.mockImplementation(walkOf(["u2", "u1"]));
+    h.detail.mockReturnValue({
+      data: detail({ topic: { root_cause: CAUSE } }),
+    });
+    mount();
+    const quote = () =>
+      screen.getByRole("button", {
+        name: "Open the conversation quoted as #2",
+        hidden: true,
+      });
+    const close = () => {
+      // The screen holds the focus while it is there.
+      const button = within(conversation()).getByRole("button", {
+        name: "Close",
+      });
+      button.focus();
+      fireEvent.click(button);
+    };
+    quote().focus();
+    fireEvent.click(quote());
+    close();
+    // Also where the page has a card for the same conversation.
+    await waitFor(() => expect(quote()).toHaveFocus());
+    fireEvent.click(quote());
+    pressIn("Next");
+    await waitFor(() => expect(search().get("example")).toBe("u1"));
+    close();
+    // Whoever went on to another one is at that one's card.
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAttribute("data-conversation", "u1"),
+    );
+  });
+
   it("says how sure once: 'Likely cause: Prompt v2.4', not '· Likely'", () => {
     h.detail.mockReturnValue({
       data: detail({

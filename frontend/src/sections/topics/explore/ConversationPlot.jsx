@@ -1,5 +1,6 @@
 import React, {
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -267,10 +268,12 @@ export default function ConversationPlot({
   extras = null,
   fade = null,
   compare = false,
+  surfaceRef = null,
   children = null,
 }) {
   const theme = useTheme();
   const surface = useRef(null);
+  useImperativeHandle(surfaceRef, () => surface.current, []);
   const gesture = useRef(null);
   const frame = useRef(null);
   // A click held for a possible double-click, and what it landed on.
@@ -1214,6 +1217,8 @@ ConversationPlot.propTypes = {
   fade: PropTypes.object,
   // Compare with last week: labels say which groups grew.
   compare: PropTypes.bool,
+  // The map itself, for whoever gives it the focus.
+  surfaceRef: PropTypes.object,
   // Drawn over the map: the selection bar.
   children: PropTypes.node,
 };

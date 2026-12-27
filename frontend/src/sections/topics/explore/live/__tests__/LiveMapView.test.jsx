@@ -42,7 +42,13 @@ const shown = vi.hoisted(() => ({ screen: vi.fn() }));
 vi.mock("src/sections/projects/TracesDrawer/TracesDrawer", () => ({
   default: (props) => {
     shown.screen(props);
-    return <div role="dialog" aria-label="Conversation" />;
+    return (
+      <div role="dialog" aria-label="Conversation">
+        <button type="button" onClick={props.onClose}>
+          Close the screen
+        </button>
+      </div>
+    );
   },
 }));
 vi.mock("notistack", async (importOriginal) => ({
@@ -1949,6 +1955,63 @@ describe("a map label", () => {
     expect(screen.getByText("Grew +119%")).toHaveStyle({
       color: theme.palette.text.secondary,
     });
+  });
+});
+
+describe("a conversation opened from the map", () => {
+  const open = () => {
+    explained.data = refunds;
+    projects += 1;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter initialEntries={["/before", "/map"]} initialIndex={1}>
+            <MapView
+              model={model}
+              shown={model.groups.map((g) => g.topic)}
+              projectId={`p${projects}`}
+              onOpenTopic={vi.fn()}
+            />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+  };
+  const sentence = () =>
+    screen.getByRole("button", { name: /Asked when the refund arrives/ });
+  const dialog = () => screen.queryByRole("dialog", { name: "Conversation" });
+  // The screen holds the focus while it is there.
+  const close = () => {
+    const button = within(dialog()).getByRole("button");
+    button.focus();
+    fireEvent.click(button);
+    expect(dialog()).toBeNull();
+  };
+
+  it("gives the focus back to the sentence it was opened from", async () => {
+    open();
+    sentence().focus();
+    fireEvent.click(sentence());
+    close();
+    await waitFor(() => expect(sentence()).toHaveFocus());
+  });
+
+  it("gives it back to the map for a dot, and where the sentence is gone", async () => {
+    open();
+    const map = screen.getByRole("group", { name: "Conversation map" });
+    // Pressed on the map, the map has the focus.
+    map.focus();
+    fireEvent.click(sentence());
+    close();
+    await waitFor(() => expect(map).toHaveFocus());
+    sentence().focus();
+    fireEvent.click(sentence());
+    fireEvent.click(screen.getByRole("button", { name: "Close cluster" }));
+    close();
+    await waitFor(() => expect(map).toHaveFocus());
   });
 });
 

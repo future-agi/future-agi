@@ -19,6 +19,7 @@ import useConversationWalk, {
   useOpened,
 } from "../../conversation/useConversationWalk";
 import { liveTopicHref } from "../live/liveModel";
+import useFocusBack, { focusAgain } from "../useFocusBack";
 import { conversationLink, focusConversation } from "./conversationMark";
 
 // One conversation of a topic in the session screen. This file brings what the
@@ -155,19 +156,18 @@ export default function TopicTranscript({
         onClick: fixPlan.onOpen,
       },
   ].filter(Boolean);
-  // The drawer does not look after the focus itself: once it is gone, also by
-  // Back, the conversation last read has it, unless something else took it.
+  // Closed, also by Back, one is where one opened it: at a card, a row or a
+  // quoted sentence. Whoever went on to another conversation is at that one's.
   const last = useRef(id);
   last.current = id;
-  useEffect(
-    () => () => {
-      setTimeout(() => {
-        const at = document.activeElement;
-        if (!at || at === document.body) focusConversation(last.current);
-      });
-    },
-    [],
-  );
+  const first = useRef(null);
+  if (first.current?.times !== openedTimes) {
+    first.current = { times: openedTimes, id: addressed };
+  }
+  useFocusBack(openedTimes, (from) => {
+    if (last.current === first.current.id && focusAgain(from)) return;
+    focusConversation(last.current, from);
+  });
   // The topic's address, for it brings the list along.
   const copyLink = (traceId, turn) => {
     const { start: since, end } = range;

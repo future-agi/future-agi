@@ -7,6 +7,7 @@ import { preloadReading } from "src/sections/projects/TracesDrawer/ReadingPlace"
 import TracesDrawer from "src/sections/projects/TracesDrawer/TracesDrawer";
 import { unitOf } from "../../conversation/readAhead";
 import { readingQuery, transcriptQuery } from "../api/topicSessionsApi";
+import useFocusBack, { focusAgain } from "../useFocusBack";
 
 // A dot read in full beside the map, with its group's panel left open behind:
 // the session screen in one column. The dots have no order, so there is no
@@ -21,9 +22,13 @@ export default function MapTranscript({
   meta,
   onClose,
   onOpenTopic,
+  focusMap,
 }) {
   useEffect(preloadReading, []);
   const id = String(point.id);
+  // The sentence of the panel it was opened from has the focus again; a dot
+  // is part of the map, which has it then.
+  useFocusBack(id, (from) => focusAgain(from) || focusMap?.());
   const unit = unitOf(meta.unit_label?.one);
   // The screen asks for it: here only its topic is looked at.
   const { data } = useQuery({
@@ -83,4 +88,6 @@ MapTranscript.propTypes = {
   // Opens the dot's topic page at this conversation; left out where the
   // page is the topic's own.
   onOpenTopic: PropTypes.func,
+  // Gives the map the focus, where what opened it is gone.
+  focusMap: PropTypes.func,
 };

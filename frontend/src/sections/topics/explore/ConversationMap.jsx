@@ -846,6 +846,8 @@ export function MapView({
   const [focus, setFocus] = useState(null);
   const [focusLobe, setFocusLobe] = useState(null);
   const [reading, setReading] = useState(null);
+  const plot = useRef(null);
+  const focusMap = () => plot.current?.focus({ preventScroll: true });
   const [moves, setMoves] = useState([]);
   // Whether the person moved the camera (drag, zoom, keys) since the map
   // last framed itself.
@@ -1902,6 +1904,7 @@ export function MapView({
             sx={{ position: "relative" }}
           >
             <ConversationPlot
+              surfaceRef={plot}
               selecting={selecting}
               onSelect={spatial ? selectDots : finishSelection}
               spread={spread}
@@ -2183,6 +2186,7 @@ export function MapView({
           group={reading.group}
           meta={meta}
           onClose={() => setReading(null)}
+          focusMap={focusMap}
           onOpenTopic={onOpenExample}
         />
       )}
