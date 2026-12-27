@@ -3061,10 +3061,14 @@ Proof: `TestDeepSeekGetsTheReasoningOfEveryTurn`,
 
 ### Responses: background on Groq, the `store` field, and own-key labels
 
-- A `/v1/responses` request with `background: true` to Groq answers 400
-  `background_not_supported` before it is sent. Groq ran the whole request
-  first, and the gateway then refused the answer. Failover skips Groq and
-  OpenRouter for a background request.
+- A `/v1/responses` request with `background: true` to Groq is answered at once with the
+  completed response, because Groq has no work in the background.
+  `X-AgentCC-Background-Fallback: synchronous` says so, on a stream too. `GET
+  /v1/responses/{id}` finds it completed, and it is charged once.
+- The same header is there when another provider answers a background request at once and
+  says nothing of `background`.
+- OpenRouter answers 400 `background_not_supported`, as before. Failover skips it for a
+  background request when another provider of the model can be asked.
 - A response that the gateway keeps says `"store": true`, also when the
   provider answers `false`. A failed or incomplete streamed response is not
   kept, and its last event stays as the provider sent it.
@@ -3072,13 +3076,14 @@ Proof: `TestDeepSeekGetsTheReasoningOfEveryTurn`,
   image, audio, search and OCR calls that an organization's own provider key
   serves.
 
-Proof: `TestResponses_BackgroundTrueRefusedWhenUnsupported`,
+Proof: `TestResponses_BackgroundTrueWhereItIsNotSupported`,
 `TestResponses_BackgroundFailoverSkipsATargetWithoutBackground`,
+`TestBackgroundCost_AnAnswerAtOnceIsBookedOnce`,
 `TestResponsesStream_StoredResponseLifecycle`,
 `TestOwnKeyPrefixedModelReachesTheHostAsItsOwnID`.
 
 **Who notices:** a caller that sends background requests to Groq. **What to
-do:** send them without `background`.
+do:** nothing. The connection stays open until the answer is there.
 
 ### A streamed response is stored also when the client leaves at its end
 
