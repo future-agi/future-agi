@@ -2485,13 +2485,15 @@ def _get_root_spans_batch(
 
 def _get_trace_totals(
     trace_id: str,
+    project_id: str,
 ) -> tuple[int | None, int | None, int | None]:
-    """Return (latency_ms, prompt_tokens, completion_tokens) aggregated from spans.
+    """Return (latency_ms, prompt_tokens, completion_tokens) for a trace.
 
+    Latency is the root span's latency and tokens are summed across spans.
     Single-trace convenience -- uses _get_trace_totals_batch under the
     hood so the CH query shape is identical.
     """
-    totals = _get_trace_totals_batch([str(trace_id)])
+    totals = _get_trace_totals_batch([str(trace_id)], project_id)
     return totals.get(str(trace_id), (None, None, None))
 
 
@@ -2500,7 +2502,8 @@ def _get_trace_totals_batch(
 ) -> dict:
     """Return {trace_id_str: (latency, prompt, completion)} aggregated from spans.
 
-    Summed CH-side — three ints per trace come back, not the span payloads.
+    Root-span latency and summed tokens, computed CH-side — three ints per
+    trace come back, not the span payloads.
     ``project_id`` (optional) prunes the scan by primary-key prefix.
     """
     if not trace_ids:
@@ -3175,8 +3178,8 @@ def _build_representative_trace(
 
     if not _prefetched and root is None and project_id:
         root = _get_root_span(trace_id_str, project_id)
-    if not _prefetched and totals is None:
-        totals = _get_trace_totals(trace_id_str)
+    if not _prefetched and totals is None and project_id:
+        totals = _get_trace_totals(trace_id_str, project_id)
     latency, prompt_tokens, completion_tokens = totals or (None, None, None)
     if not _prefetched and score is None:
         score = _get_trace_score(trace_id_str, project_id)
@@ -3615,7 +3618,7 @@ def _fetch_traces_aggregates(
     if avg_score is None and member_session_ids:
         avg_score = _avg_session_eval_score(member_session_ids, project_id=project_id)
 
-    # Latency percentiles: sum(latency_ms) per trace via CH batch helper.
+    # Latency percentiles: root-span latency per trace via CH batch helper.
     totals_by_trace = _get_trace_totals_batch(trace_ids, project_id)
     per_trace_latency: list[int] = [
         t[0] for t in totals_by_trace.values() if t[0] is not None

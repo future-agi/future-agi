@@ -32,6 +32,7 @@ import (
 func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer h.releaseAccountPoolReservation(rc)
 	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
@@ -215,25 +216,49 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !orgModelResolved {
+		rc.PassThrough = toolview.Responses(body)
 		var upstreamModel string
-		provider, upstreamModel, err = h.resolveProvider(ctx, rc, orgCfg, req.Model)
-		if err != nil {
-			if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-				if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
-					provider = orgP
-					rc.Provider = providerID
-					rc.Metadata["org_provider"] = "true"
-					err = nil
+		var resting *models.APIError
+		var accountSelected bool
+		if orgID != "" {
+			var poolErr error
+			if provider, upstreamModel, accountSelected, poolErr = h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, req.Model); poolErr != nil {
+				errors.As(poolErr, &resting)
+				var mayFallBack *accountsRestingError
+				if !errors.As(poolErr, &mayFallBack) {
+					if deferredPinErr != nil {
+						poolErr = deferredPinErr
+					}
+					models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, poolErr))
+					return
 				}
 			}
+		}
+		if !accountSelected {
+			provider, upstreamModel, err = h.resolveProvider(withAccountsResting(ctx, resting), rc, orgCfg, req.Model)
 			if err != nil {
-				if deferredPinErr != nil {
-					err = deferredPinErr
+				if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
+					if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
+						provider = orgP
+						rc.Provider = providerID
+						rc.Metadata["org_provider"] = "true"
+						err = nil
+					}
 				}
-				models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
-				return
+				if err != nil {
+					var apiErr *models.APIError
+					if resting != nil && errors.As(err, &apiErr) && apiErr.NotServed {
+						err = resting
+					}
+					if deferredPinErr != nil {
+						err = deferredPinErr
+					}
+					models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+					return
+				}
 			}
-		} else if upstreamModel != req.Model {
+		}
+		if upstreamModel != "" && upstreamModel != req.Model {
 			sentModel = upstreamModel
 			if body, err = rewriteRequestModel(body, upstreamModel); err != nil {
 				models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
@@ -308,7 +333,8 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// asynchronous background Responses execution (OpenRouter, Groq), rather
 	// than silently executing synchronously and dropping the flag. Failover
 	// picks its own targets and skips such a provider itself.
-	if background && responsesBackgroundUnsupported(rc.Provider, provider) && h.responsesFailover(rc, orgCfg, !orgModelResolved) == nil {
+	allowFailover := !orgModelResolved && rc.Metadata["account_pool_id"] == ""
+	if background && responsesBackgroundUnsupported(rc.Provider, provider) && h.responsesFailover(rc, orgCfg, allowFailover) == nil {
 		models.WriteError(w, models.ErrBadRequest(
 			"background_not_supported",
 			fmt.Sprintf("Provider %q does not support background=true on /v1/responses", rc.Provider),
@@ -317,9 +343,9 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Stream {
-		h.handleResponseStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, !orgModelResolved, deferredPinErr)
+		h.handleResponseStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, allowFailover, deferredPinErr)
 	} else {
-		h.handleResponseNonStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, !orgModelResolved, deferredPinErr)
+		h.handleResponseNonStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, allowFailover, deferredPinErr)
 	}
 }
 
@@ -513,6 +539,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			}
 			continuation.retriever = retriever
 		}
+		if p, ok := targetRP.(providers.Provider); ok {
+			noteAccountPoolAttempt(callRC, p)
+		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
 		unserved = cannotServeResponses(targetRP, err)
 		stampProvider(callRC, err, targetProviderID)
@@ -686,9 +715,11 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	processErr := h.engine.ProcessWithResponseCommit(ctx, rc, providerCall, commit)
 	h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 	if err := pipelineErr(rc, processErr); err != nil {
+		h.recordAccountPoolOutcome(context.WithoutCancel(ctx), rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
+	h.recordAccountPoolOutcome(context.WithoutCancel(ctx), rc, nil)
 
 	// Short-circuit check (e.g., cache hit).
 	if rc.Flags.ShortCircuited && rc.Response != nil {
@@ -728,7 +759,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// Derive an explicit cancellable stream context so client write errors or
 	// mid-stream disconnects immediately cancel the upstream HTTP stream before
 	// post-plugins run, preventing leaked upstream goroutines and token burn.
-	streamRootCtx, cancelUpstream := context.WithCancel(ctx)
+	streamRootCtx, cancelUpstream := context.WithCancel(models.WithDispatchTrace(ctx))
 	defer cancelUpstream()
 
 	var nativeAttempt capbudget.NativeAttempt
@@ -787,6 +818,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		}
 		continuation.providerID = targetProviderID
 		continuation.providerSecrets = callRC.ProviderSecrets()
+		if p, ok := targetRP.(providers.Provider); ok {
+			noteAccountPoolAttempt(callRC, p)
+		}
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
 		unserved = cannotServeResponses(targetRP, err)
@@ -880,6 +914,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	prepareTextInspection(ctx, rc, "responses.create")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
 		postComplete = true
+		h.recordAccountPoolOutcome(context.WithoutCancel(ctx), rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
@@ -1125,6 +1160,11 @@ relay:
 	postComplete = true
 	h.engine.RunPostPlugins(checksContext(ctx, held, false), rc)
 	h.afterNativeBilling(context.WithoutCancel(ctx), rc)
+	var outcomeErr error
+	if len(rc.Errors) > 0 {
+		outcomeErr = rc.Errors[len(rc.Errors)-1]
+	}
+	h.recordAccountPoolOutcome(context.WithoutCancel(ctx), rc, outcomeErr)
 	// Only publish a successful terminal response after output checks pass.
 	// rememberResponse also enforces the client's storage opt-out (not the
 	// upstream's store echo, as for non-streamed responses) and keeps the same
