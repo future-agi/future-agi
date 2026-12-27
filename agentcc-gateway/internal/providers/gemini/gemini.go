@@ -54,13 +54,13 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		poolSize = admission.DefaultConnPoolSize
 	}
 
-	transport := &http.Transport{
+	transport := answer.Transport(&http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     90 * time.Second,
 		ForceAttemptHTTP2:   true,
 		DialContext:         cfg.DialContext,
-	}
+	})
 
 	baseURL := strings.TrimRight(cfg.BaseURL, "/")
 
@@ -280,11 +280,27 @@ func (p *Provider) releaseSemaphore(ctx context.Context) {
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
-// AddsSchema reports whether a schema goes out in another field than before, and
-// AddsParts whether a tool result does with more than before (server/added_parts.go).
+// AddsSchema reports whether the schema of the answer goes out in another field than
+// before, AddsToolSchemas whether that of a function does with more than before, and
+// AddsParts whether a tool result does (server/added_parts.go).
 func (p *Provider) AddsSchema(req *models.ChatCompletionRequest) bool {
 	schema := models.AnswerSchema(req.ResponseFormat)
 	return schema != nil && p.ServesNativeGenAI(req.Model) && !genaifmt.FitsResponseSchema(schema)
+}
+
+func (p *Provider) AddsToolSchemas(req *models.ChatCompletionRequest) bool {
+	return p.ServesNativeGenAI(req.Model) && slices.ContainsFunc(req.Tools, func(t models.Tool) bool {
+		return t.IsFunction() && len(t.Function.Parameters) > 0 && req.SaysMoreToGemini(t.Function.Parameters)
+	})
+}
+
+// SentTools is req with the schemas of its functions as model is sent them here, for what
+// they cost.
+func (p *Provider) SentTools(model string, req *models.ChatCompletionRequest) *models.ChatCompletionRequest {
+	if !p.ServesNativeGenAI(model) {
+		return req
+	}
+	return models.WithGeminiToolSchemas(req)
 }
 
 func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
@@ -368,7 +384,7 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 			tool := &prepared.Tools[i]
 			fn := &tool.Function
 			if tool.IsFunction() && fn.Strict != nil && *fn.Strict && len(fn.Parameters) != 0 {
-				fn.Parameters = normalizeToolSchema(fn.Parameters)
+				fn.Parameters, _ = req.GeminiTool(fn.Parameters)
 			}
 		}
 		return &prepared, nil

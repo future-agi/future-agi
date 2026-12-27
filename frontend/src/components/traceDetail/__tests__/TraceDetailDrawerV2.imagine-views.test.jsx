@@ -17,6 +17,10 @@ vi.mock("notistack", async (importOriginal) => ({
   enqueueSnackbar: vi.fn(),
 }));
 
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: true, canDelete: true }),
+}));
+
 vi.mock("src/api/project/saved-views", async (importOriginal) => ({
   ...(await importOriginal()),
   useGetSavedViews: () => mocks.savedViews,

@@ -701,9 +701,23 @@ def save_virtual_bundle(
                 f"({exc.with_account}). Take one of the two out.",
                 code=BUNDLE_CONNECTOR_TWICE,
             ) from exc
+        other_ids = {
+            vs["id"]
+            for other_slug, vs in vservers.items()
+            if other_slug != clean_slug
+            and isinstance(vs, Mapping)
+            and isinstance(vs.get("id"), str)
+            and vs["id"]
+        }
         vs_id = bundle_vs.get("id")
-        if not isinstance(vs_id, str) or not _VIRTUAL_SERVER_ID_RE.fullmatch(vs_id):
+        if (
+            not isinstance(vs_id, str)
+            or not _VIRTUAL_SERVER_ID_RE.fullmatch(vs_id)
+            or vs_id in other_ids
+        ):
             vs_id = _new_virtual_server_id()
+            while vs_id in other_ids:
+                vs_id = _new_virtual_server_id()
         bundle_vs["id"] = vs_id
         bundle_vs["title"] = bundle_vs["title"] or clean_slug
         if allowed_groups is not None:

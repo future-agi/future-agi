@@ -1155,6 +1155,45 @@ def distinct_sessions(project_id: str, trace_ids: Iterable[str]) -> list[str]:
     return [r[0] for r in rows if r[0]]
 
 
+_ERROR_TRACE_BATCH = 2500
+
+
+def _error_trace_ids(project_id: str, trace_ids: Iterable[str]) -> set[str]:
+    """Return trace IDs in ``trace_ids`` that have any live ERROR span."""
+    ids = _ids_list(trace_ids)
+    if not ids:
+        return set()
+    latest = _latest_spans(_RCA_SET_WHERE, ("status",))
+    query = f"""
+        SELECT DISTINCT trace_id
+        FROM (
+            SELECT trace_id, status, id
+            FROM {latest}
+            WHERE is_deleted = 0
+            LIMIT 1 BY id
+        )
+        WHERE status = 'ERROR'
+    """
+    errored: set[str] = set()
+    for start in range(0, len(ids), _ERROR_TRACE_BATCH):
+        chunk = ids[start : start + _ERROR_TRACE_BATCH]
+        rows = _required_read(query, {"pid": str(project_id), "tids": chunk})
+        errored.update(str(r[0]) for r in rows if r and r[0])
+    return errored
+
+
+def _apply_child_span_errors(
+    project_id: str, out: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Mark traces whose error lives on a span without the session id."""
+    unchecked = [tid for tid, info in out.items() if not info["has_error"]]
+    if unchecked:
+        for tid in _error_trace_ids(project_id, unchecked):
+            if tid in out:
+                out[tid]["has_error"] = True
+    return out
+
+
 def traces_in_session(project_id: str, session_id: str) -> dict[str, dict[str, Any]]:
     """Per-trace root info for all traces in one session (chronological via
     first_start). Powers read(session). Returns {trace_id: root-info}."""
@@ -1197,7 +1236,7 @@ def traces_in_session(project_id: str, session_id: str) -> dict[str, dict[str, A
             ORDER BY first_start
         """
         rows = _required_read(query, {"pid": str(project_id), "sid": str(session_id)})
-        return {
+        out = {
             str(r[0]): {
                 "input": r[1],
                 "output": r[2],
@@ -1207,6 +1246,7 @@ def traces_in_session(project_id: str, session_id: str) -> dict[str, dict[str, A
             }
             for r in rows
         }
+        return _apply_child_span_errors(project_id, out)
 
     latest = _latest_spans(session_where, (*root_cols, *TRAJECTORY_SPAN_COLUMNS))
     query = f"""
@@ -1268,11 +1308,11 @@ def traces_in_session(project_id: str, session_id: str) -> dict[str, dict[str, A
             }
         )
     _hydrate_rca_rows(project_id, dicts, read_state)
-    out: dict[str, dict[str, Any]] = {}
+    rows_out: dict[str, dict[str, Any]] = {}
     for d in dicts:
         tid = d.pop("trace_id")
-        out[tid] = d
-    return out
+        rows_out[tid] = d
+    return _apply_child_span_errors(project_id, rows_out)
 
 
 def error_messages_in_traces(

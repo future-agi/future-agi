@@ -32,6 +32,7 @@ func (h *Handlers) capAttempt(rc *models.RequestContext, kind models.AttemptKind
 
 // noteTarget records whose own API the next attempt goes to, and what is sent there.
 func (h *Handlers) noteTarget(rc *models.RequestContext, selected ...providers.Provider) {
+	h.tellsTools(rc)
 	b := &rc.Billing
 	b.OutputLimitVendor, b.SendsTool, b.ToOpenRouter, b.ToPerplexity = "", nil, false, false
 	if len(selected) == 0 {

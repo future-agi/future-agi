@@ -15,6 +15,7 @@ import React from "react";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { useGatewayCreditSummary } from "src/sections/settings/BillingV2/gateway-credits/api";
 import { formatBalance } from "src/sections/settings/BillingV2/gateway-credits/format";
+import { otherChanges } from "src/sections/settings/PricingV3/planChange";
 import { fCurrency } from "src/utils/format-number";
 
 // Without a preview nobody knows here which kind of plan it is.
@@ -31,15 +32,14 @@ const ConfirmDowngrade = ({
   previewLoading = false,
   previewError = null,
   previewUnavailable = false,
+  removedAddonsNotice = null,
 }) => {
   const targetLabel = preview?.target_plan_display_name || "Developer";
   const { data: credits } = useGatewayCreditSummary({ enabled: Boolean(open) });
   const removedAddons = Array.isArray(preview?.removed_addons)
     ? preview.removed_addons
     : [];
-  const lostFeatures = Array.isArray(preview?.lost_features)
-    ? preview.lost_features
-    : [];
+  const lostFeatures = otherChanges(preview);
   const effectiveDate =
     preview?.effective_date || preview?.next_renewal_date || null;
 
@@ -145,6 +145,7 @@ const ConfirmDowngrade = ({
                 ))}
               </Alert>
             )}
+            {removedAddonsNotice}
             {lostFeatures.length > 0 && (
               <Box data-testid="downgrade-lost-features">
                 <Typography variant="caption" fontWeight={600} display="block">
@@ -214,6 +215,7 @@ ConfirmDowngrade.propTypes = {
   previewLoading: PropTypes.bool,
   previewError: PropTypes.string,
   previewUnavailable: PropTypes.bool,
+  removedAddonsNotice: PropTypes.node,
 };
 
 export default ConfirmDowngrade;

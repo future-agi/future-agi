@@ -190272,6 +190272,11 @@
                     "type": "integer",
                     "x-nullable": true
                 },
+                "pass_unknown_options": {
+                    "title": "Pass unknown options",
+                    "description": "Every field of a picture, speech or transcription request goes to this provider as it came. Left out when this is off.",
+                    "type": "boolean"
+                },
                 "has_api_key": {
                     "title": "Has api key",
                     "type": "boolean"

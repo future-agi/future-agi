@@ -265,21 +265,53 @@ def test_a_run_for_one_org_names_its_servers(flag):
 
 
 def test_an_org_with_a_value_that_does_not_fit_does_not_stop_the_others():
+    from django.db import DataError
+
     pair = [_org(name, (BEFORE, _servers(tools=WITH_TOKEN))) for name in ("a", "b")]
     first, second = sorted(pair, key=lambda org: org.pk)  # the command's order
-    too_long = _servers(**{NAME + "x" * 64: WITH_TOKEN})
-    AgentccOrgConfig.no_workspace_objects.filter(organization=first).update(
-        mcp=too_long
+    before_first = _mcp(first)
+    real_store = vault.store
+
+    def fail_first(org, *args, **kwargs):
+        if org.pk == first.pk:
+            raise DataError(f"value too long for {NAME}")
+        return real_store(org, *args, **kwargs)
+
+    with patch.object(vault, "store", side_effect=fail_first):
+        ok, text = _run("--apply")
+        assert not ok
+        assert f"org {first.pk}: not migrated: DataError, run with --org" in text
+        assert f"1 org(s) not migrated: {first.pk}" in text
+        assert NAME not in text
+        assert (_mcp(first) == before_first) is True
+        assert not AgentccMCPCredential.objects.filter(organization=first).exists()
+        assert "credential" in _mcp(second)["servers"]["tools"]
+        assert "too long" in _run("--apply", org=str(first.pk))[1]
+
+
+def test_an_org_with_a_server_id_over_64_chars_migrates_cleanly():
+    long_id = "legacy-" + "s" * 70
+    org = _org(
+        "long-id", (AFTER, _servers(**{long_id: WITH_TOKEN, "tools": WITH_TOKEN}))
     )
-    ok, text = _run("--apply")
-    assert not ok
-    assert f"org {first.pk}: not migrated: DataError, run with --org" in text
-    assert f"1 org(s) not migrated: {first.pk}" in text
-    assert NAME not in text
-    assert (_mcp(first) == too_long) is True
-    assert not AgentccMCPCredential.objects.filter(organization=first).exists()
-    assert "credential" in _mcp(second)["servers"]["tools"]
-    assert "too long" in _run("--apply", org=str(first.pk))[1]
+    ok, text = _run("--apply", org=str(org.pk))
+    assert ok, text
+    assert TOKEN not in text
+    rows = list(AgentccMCPCredential.objects.filter(organization=org))
+    by_status = {row.status: row for row in rows}
+    assert set(by_status) == {"active", "revoked"}
+    assert by_status["active"].server_id == "tools"
+    assert len(by_status["revoked"].server_id) <= 64
+    assert by_status["revoked"].label.startswith(
+        "Kept from the org config, not accepted by the vault, never sent:"
+    )
+    assert "auth" not in _mcp(org)["servers"][long_id]
+    assert "credential" not in _mcp(org)["servers"][long_id]
+    assert _run("--check", org=str(org.pk))[0]
+    assert _run("--remove-kept", "--apply", before=None, org=str(org.pk))[0]
+    assert not AgentccMCPCredential.objects.filter(
+        organization=org, status="revoked"
+    ).exists()
 
 
 def _connector(ref, **secret):

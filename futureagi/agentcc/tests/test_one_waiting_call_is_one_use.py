@@ -130,7 +130,7 @@ def test_only_a_refused_repeat_adds_no_stored_bytes(
 
 @pytest.fixture
 def notified(storage_mode, organization):
-    """What a batch tells people: (event, request) pairs, and the mailed request."""
+    """What a batch tells people: (event, request) pairs, and the requests for a mail."""
     AgentccWebhook.no_workspace_objects.create(
         organization=organization,
         name="on-call",
@@ -146,20 +146,25 @@ def notified(storage_mode, organization):
         provider="sendgrid",
         cooldown_minutes=0,
     )
-    start = "agentcc.services.email_sender.send_alert_email_activity.apply_async"
+    record = "agentcc.services.alert_dispatcher.record_request_events"
 
     def run(entries):
         AgentccWebhookEvent.no_workspace_objects.filter(
             organization=organization
         ).delete()
-        with patch(start) as send:
+        with patch(record) as recorded:
             ingest_request_logs(entries)
         events = AgentccWebhookEvent.no_workspace_objects.filter(
             organization=organization, deleted=False
         )
         return (
             sorted((e.event_type, e.payload["request_id"]) for e in events),
-            [call.kwargs["args"][2]["request_id"] for call in send.call_args_list],
+            [
+                event["context"]["request_id"]
+                for call in recorded.call_args_list
+                for told in call.args[1].values()
+                for event in told
+            ],
         )
 
     return run

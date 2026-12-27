@@ -15,6 +15,7 @@ from io import BytesIO
 from urllib.parse import urljoin, urlparse
 
 import numpy as np
+from evaluations.usage_step import single_run_event_id
 from tfc.utils.lazy_extras import av
 from tfc.utils.lazy_extras import soundfile as sf
 import structlog
@@ -1659,6 +1660,7 @@ def upload_file_to_s3(
             ):
                 emit(
                     UsageEvent(
+                        event_id=single_run_event_id(),
                         org_id=str(org_id),
                         event_type=BillingEventType.KB_STORAGE,
                         amount=len(file_bytes),
