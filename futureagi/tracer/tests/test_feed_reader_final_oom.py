@@ -263,6 +263,10 @@ def test_totals_by_trace_ids_prunes_by_project():
     # everywhere" cleanup would otherwise leak deleted spans into the per-trace
     # totals with every other test still green.
     assert "is_deleted = 0" in client.sql
+    assert "sum(latency_ms)" not in client.sql
+    assert "argMax(parent_span_id, _version)" in client.sql
+    assert "_peerdb_version" not in client.sql
+    assert "AND parent_span_id = ''" in client.sql
     assert client.settings.get("use_skip_indexes_if_final") is None
     assert "project_id IN %(project_ids)s" in client.sql
     assert client.params.get("project_ids") == ("p1",)
