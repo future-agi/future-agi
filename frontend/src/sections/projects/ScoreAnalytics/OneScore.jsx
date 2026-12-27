@@ -1,10 +1,12 @@
 import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, MenuItem, TextField, Typography } from "@mui/material";
+import { Box, Typography } from "@mui/material";
+import { Link as RouterLink } from "react-router-dom";
+import { paths } from "src/routes/paths";
 import { dsRadius } from "src/theme/ds-tokens";
 import Agreement from "./Agreement";
 import { Answers, BeforeKey, SaidMost } from "./AnswerBars";
-import CompareScores from "./CompareScores";
+import CompareScores, { CompareWith } from "./CompareScores";
 import Givers from "./Givers";
 import OpenedItem from "./OpenedItem";
 import ScoreTrend from "./ScoreTrend";
@@ -13,13 +15,14 @@ import Written from "./Written";
 import { itemKey } from "./ownAnswer";
 import { MIN_TREND_SLOTS, trendSlots } from "./scoreBars";
 import { barAnswer, openLinks } from "./scoreLinks";
-import { ItemsInText, OpenItemContext } from "./scoreParts";
-import { Part } from "./ScorePart";
+import { ItemsInText, OpenItemContext, TEXT_LINK_SX } from "./scoreParts";
+import { Part, text12 } from "./ScorePart";
 import {
   answerBasis,
   answerNote,
   answerTitle,
   changeSentence,
+  itemNoun,
   measureName,
   worstAnswer,
 } from "./scoreText";
@@ -31,9 +34,13 @@ import {
 
 /** The scores this one can be set against, and the one the address names if
  * it is none of them. */
-const comparable = (details, labels, compareId) => {
+const comparable = ({ distribution, details }, labels, compareId) => {
   const offered = details.compare_with;
-  if (!compareId || offered.some((item) => item.id === compareId))
+  if (
+    !compareId ||
+    compareId === distribution.label.id ||
+    offered.some((item) => item.id === compareId)
+  )
     return offered;
   const named = labels.find((item) => item.id === compareId);
   return named ? [...offered, { ...named, n: null }] : offered;
@@ -193,14 +200,19 @@ export default function OneScore({
   const hasTrend = trend.length >= MIN_TREND_SLOTS;
   const measure = measureName(distribution, details.headline.category);
   const isText = distribution.kind === "text";
-  const others = comparable(details, labels, compareId);
-  // The part is left out where it cannot be asked: with one person, end users
-  // or the API picked, and for a score no person gave. Where one person gave it
-  // all it stays, and says how a second answer is had.
+  const others = comparable(report, labels, compareId);
+  const compared = others.find((item) => item.id === compareId) ?? null;
+  const compareWith = (
+    <CompareWith others={others} picked={compared} onPick={onCompare} />
+  );
+  // Whether they agree is left out where it cannot be asked: with one person,
+  // end users or the API picked, and for a score no person gave.
   const canDiffer =
+    Boolean(details.reviewers) &&
     !person &&
     (!source || source === "human") &&
     details.people.some((entry) => entry.score_source === "human");
+  const isAlone = canDiffer && !details.reviewers.n && !details.end_users;
   const line = {
     display: "grid",
     gap: "1px",
@@ -281,39 +293,12 @@ export default function OneScore({
           )}
         </Box>
         <Where found={found} report={report} linksOfGroup={linksOfGroup} />
-        {details.reviewers && canDiffer && (
+        {canDiffer && !isAlone && (
           <Agreement projectId={projectId} report={report} />
         )}
         <Written projectId={projectId} report={report} given={given} />
-        {others.length > 0 && (
-          <Part title="Against another score">
-            <TextField
-              select
-              size="small"
-              label="Compare with"
-              value={
-                others.some((item) => item.id === compareId) ? compareId : ""
-              }
-              onChange={(event) => onCompare(event.target.value)}
-              sx={{ minWidth: 220, mb: 1.5 }}
-              SelectProps={{ displayEmpty: true }}
-              InputLabelProps={{ shrink: true }}
-            >
-              <MenuItem value="">No comparison</MenuItem>
-              {others.map((item) => (
-                <MenuItem key={item.id} value={item.id}>
-                  {item.name}
-                  {item.n != null && (
-                    <Box
-                      component="span"
-                      sx={{ color: "text.tertiary", ml: 0.75 }}
-                    >
-                      {item.n.toLocaleString()} in common
-                    </Box>
-                  )}
-                </MenuItem>
-              ))}
-            </TextField>
+        {compared && (
+          <Part title="Against another score" aside={compareWith}>
             <CompareScores
               projectId={projectId}
               label={label}
@@ -322,6 +307,38 @@ export default function OneScore({
               itemsFrom={itemsFrom}
             />
           </Part>
+        )}
+        {/* What this score has nothing to show of yet, in one line. */}
+        {(isAlone || (!compared && others.length > 0)) && (
+          <Box
+            component="section"
+            aria-label="More to ask"
+            sx={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              columnGap: 3,
+              rowGap: 1,
+              px: 2,
+              py: 1,
+            }}
+          >
+            {isAlone && (
+              <Typography sx={{ ...text12, color: "text.secondary" }}>
+                No two people scored the same {itemNoun(details.items)}. An{" "}
+                <Box
+                  component={RouterLink}
+                  to={paths.dashboard.annotations.queues}
+                  sx={TEXT_LINK_SX}
+                >
+                  annotation queue
+                </Box>{" "}
+                can hand the same ones to several.
+              </Typography>
+            )}
+            {!compared && others.length > 0 && compareWith}
+          </Box>
         )}
       </Box>
       {opened && (

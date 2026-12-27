@@ -376,17 +376,20 @@ describe("Annotation scores", () => {
       }),
     );
     renderView(`${PAGE}?score=s`);
-    const pick = (name) => {
-      fireEvent.mouseDown(
-        screen.getByRole("combobox", { name: "Compare with" }),
-      );
+    const pick = (field, name) => {
+      fireEvent.mouseDown(screen.getByRole("combobox", { name: field }));
       fireEvent.click(
         within(screen.getByRole("listbox")).getByRole("option", { name }),
       );
     };
-    pick("accuracy");
+    // The part opens only when it is asked for.
+    expect(screen.queryByText("Against another score")).toBeNull();
+    pick("Compare with another score", "accuracy");
     expect(lastOne().params.compare_label_id).toBe("b");
-    pick("No comparison");
+    expect(
+      screen.getByRole("heading", { name: "Against another score" }),
+    ).toBeInTheDocument();
+    pick("Compared with accuracy", "No comparison");
     expect(lastOne().params).not.toHaveProperty("compare_label_id");
   });
 

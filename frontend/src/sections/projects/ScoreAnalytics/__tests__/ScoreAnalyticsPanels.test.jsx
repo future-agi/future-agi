@@ -1319,11 +1319,44 @@ describe("one score", () => {
     expect(screen.queryByRole("note")).toBeNull();
   });
 
-  it("leads to a queue where nothing was scored twice", () => {
-    one(thumbsReport());
+  it("says in one line what a score has nothing to show of", () => {
+    const { unmount } = one(
+      thumbsReport({
+        details: { compare_with: [{ ...label("c"), n: 58 }] },
+      }),
+    );
+    const more = within(screen.getByRole("region", { name: "More to ask" }));
     expect(
-      screen.getByRole("link", { name: "annotation queue" }),
+      more.getByRole("link", { name: "annotation queue" }),
     ).toHaveAttribute("href", "/dashboard/annotations/queues");
+    expect(
+      more.getByText(/^No two people scored the same traces\./),
+    ).toBeInTheDocument();
+    expect(
+      more.getByRole("combobox", { name: "Compare with another score" }),
+    ).toBeInTheDocument();
+    // No part of the page is a heading with nothing under it.
+    expect(screen.queryByText("Do they agree?")).toBeNull();
+    expect(screen.queryByText("Against another score")).toBeNull();
+    unmount();
+    // Where two people did, and there is nothing to compare: no line at all.
+    one(thumbsReport({ details: { reviewers: reviewers() } }));
+    expect(screen.queryByRole("region", { name: "More to ask" })).toBeNull();
+  });
+
+  it("leaves out where it is high and low when nothing sorts the traces", async () => {
+    const alone = sorted({
+      top: null,
+      keys: [{ key: "region", values: [group("eu", period(300, 0.65))] }],
+    });
+    get.mockResolvedValue({ data: { result: alone } });
+    one(many());
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("region", { name: "Where it is high and low" }),
+      ).toBeNull(),
+    );
+    expect(get).toHaveBeenCalledTimes(1);
   });
 
   it("shows what was written, with its trace", () => {
@@ -1503,7 +1536,7 @@ describe("one score", () => {
   it("offers only the scores this one can be set against", () => {
     const offered = (report, props) => {
       const { unmount } = one(report, props);
-      const field = screen.queryByRole("combobox", { name: "Compare with" });
+      const field = screen.queryByRole("combobox", { name: /^Compare/ });
       let names = null;
       if (field) {
         fireEvent.mouseDown(field);
@@ -1522,8 +1555,8 @@ describe("one score", () => {
           { ...label("b"), n: null },
         ]),
       ),
-    ).toEqual(["No comparison", "helpfulness58 in common", "accuracy"]);
-    // Nothing shares enough: the part is left out, unless the address asks.
+    ).toEqual(["helpfulness58 in common", "accuracy"]);
+    // Nothing shares enough: none is offered, unless the address asks.
     expect(offered(stars([]))).toBeNull();
     expect(offered(stars([]), { compareId: "c" })).toEqual([
       "No comparison",
@@ -1689,8 +1722,8 @@ describe("two scores", () => {
     expect(screen.getByText(/can't be compared/i)).toBeInTheDocument();
   });
 
-  it("asks for a second score when none is picked", () => {
-    compare("a", null);
-    expect(screen.getByText(/Pick a second score/i)).toBeInTheDocument();
+  it("says nothing before the picked score is read", () => {
+    const { container } = compare("a", null);
+    expect(container).toBeEmptyDOMElement();
   });
 });

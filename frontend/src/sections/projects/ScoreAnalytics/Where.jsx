@@ -267,6 +267,9 @@ export default function Where({ found, report, linksOfGroup }) {
   if (!isAsked) return null;
   const keys = whereShown(where?.keys ?? []);
   const entry = keys.find(({ key }) => key === picked) ?? keys[0];
+  const missing = where && !entry ? whereMissing(where) : "";
+  // Nothing sorts these traces: there is no high or low to speak of.
+  if (where && !entry && !missing) return null;
   return (
     <Part
       title="Where it is high and low"
@@ -307,11 +310,11 @@ export default function Where({ found, report, linksOfGroup }) {
           ))}
         </Box>
       )}
-      {where && !entry && (
+      {missing && (
         <Typography
           sx={{ ...text12, color: "text.secondary", maxWidth: "84ch" }}
         >
-          {whereMissing(where)}
+          {missing}
         </Typography>
       )}
       {entry && (

@@ -2,9 +2,7 @@ import React, { useContext, useMemo } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Typography } from "@mui/material";
 import { format } from "date-fns";
-import { Link as RouterLink } from "react-router-dom";
 import { useAuthContext } from "src/auth/hooks";
-import { paths } from "src/routes/paths";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { STANDINGS, allDifferences, inOrder, isOpenFor } from "./ownAnswer";
 import { itemHref } from "./scoreLinks";
@@ -14,7 +12,6 @@ import {
   ItemLink,
   OPENS_SX,
   OpenItemContext,
-  TEXT_LINK_SX,
 } from "./scoreParts";
 import {
   LIST_SX,
@@ -229,7 +226,7 @@ const goThrough = (waiting, answered, listed, isCut) => {
 };
 
 /** What is counted, and what it means. */
-function Group({ title, fact, detail, hint, children }) {
+function Group({ title, fact, detail, hint }) {
   return (
     <Box role="group" aria-label={title || undefined} sx={{ minWidth: 0 }}>
       {title && (
@@ -253,7 +250,6 @@ function Group({ title, fact, detail, hint, children }) {
           {fact}
         </Box>{" "}
         {detail && (hint ? <Hint title={hint}>{detail}</Hint> : detail)}
-        {children}
       </Typography>
     </Box>
   );
@@ -263,7 +259,6 @@ Group.propTypes = {
   fact: PropTypes.string.isRequired,
   detail: PropTypes.string,
   hint: PropTypes.string,
-  children: PropTypes.node,
 };
 
 export default function Agreement({ projectId, report }) {
@@ -313,21 +308,7 @@ export default function Agreement({ projectId, report }) {
             fact={among.fact}
             detail={among.means}
             hint={among.hint}
-          >
-            {!reviewers.n && (
-              <>
-                An{" "}
-                <Box
-                  component={RouterLink}
-                  to={paths.dashboard.annotations.queues}
-                  sx={TEXT_LINK_SX}
-                >
-                  annotation queue
-                </Box>{" "}
-                can hand the same traces to several people.
-              </>
-            )}
-          </Group>
+          />
           {against && (
             <Group
               title="Reviewers and end users"

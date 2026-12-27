@@ -2,11 +2,13 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
+  MenuItem,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableRow,
+  TextField,
   Typography,
 } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
@@ -300,6 +302,44 @@ Cells.propTypes = {
   itemsFrom: PropTypes.string,
 };
 
+/** Which other score this one is set against, if any. */
+export function CompareWith({ others, picked, onPick }) {
+  const words = picked
+    ? `Compared with ${picked.name}`
+    : "Compare with another score";
+  return (
+    <TextField
+      select
+      size="small"
+      value={picked?.id ?? ""}
+      onChange={(event) => onPick(event.target.value)}
+      SelectProps={{
+        displayEmpty: true,
+        renderValue: () => (picked ? picked.name : words),
+        SelectDisplayProps: { "aria-label": words },
+      }}
+      sx={{ minWidth: 200 }}
+    >
+      {picked && <MenuItem value="">No comparison</MenuItem>}
+      {others.map((item) => (
+        <MenuItem key={item.id} value={item.id}>
+          {item.name}
+          {item.n != null && (
+            <Box component="span" sx={{ color: "text.tertiary", ml: 0.75 }}>
+              {item.n.toLocaleString()} in common
+            </Box>
+          )}
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+}
+CompareWith.propTypes = {
+  others: PropTypes.array.isRequired,
+  picked: PropTypes.object,
+  onPick: PropTypes.func.isRequired,
+};
+
 export default function CompareScores({
   projectId,
   label,
@@ -319,10 +359,8 @@ export default function CompareScores({
       {text}
     </Typography>
   );
-  if (!agreement)
-    return say(
-      "Pick a second score to see whether the two say the same about the traces that have both.",
-    );
+  // Picked just now, and not read yet.
+  if (!agreement) return null;
   const other = agreement.label;
   if (agreement.status === "incompatible")
     return say(

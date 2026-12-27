@@ -490,20 +490,13 @@ export const whereShown = (keys) =>
       values.length > 1 || values.some((one) => one.differs || one.moved),
   );
 
-/** Why there are no groups to show; "" where there are. */
-export function whereMissing({ status, keys }) {
+/** Why it is not known whether there are groups; "" where it is. */
+export function whereMissing({ status }) {
   if (status === "too_many")
     return "This range holds too many scored traces to sort by what they are about. A shorter one can be.";
-  if (status === "unavailable")
-    return "What the scored traces are about could not be read just now.";
-  if (status !== "ok") return "Too few scored traces to sort into groups.";
-  if (whereShown(keys).length) return "";
-  if (keys.length === 1)
-    return `Only ${keys[0].key} “${keys[0].values[0].value}” has 20 answers and more, and it is not clearly apart from the rest.`;
-  if (keys.length)
-    return "No group of 20 answers and more is clearly apart from the rest.";
-  // Whether the traces carry none, or too few carry the same, is not known.
-  return "No attribute sorts these traces into groups of 20 answers and more. A longer range can hold some; else send one with each trace, such as its topic or the customer's plan.";
+  return status === "unavailable"
+    ? "What the scored traces are about could not be read just now."
+    : "";
 }
 
 /** How far one person is from the others on the same things: "0.8 stars below

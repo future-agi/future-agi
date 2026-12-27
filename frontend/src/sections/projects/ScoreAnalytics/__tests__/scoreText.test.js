@@ -730,29 +730,18 @@ describe("where a score differs", () => {
     });
   });
 
-  it("says why there are no groups", () => {
+  it("says why it is not known whether there are groups", () => {
     const missing = (status) => whereMissing({ status, keys: [] });
-    // The traces can carry one all the same: a longer range is named first.
-    expect(missing("ok")).toBe(
-      "No attribute sorts these traces into groups of 20 answers and more. A longer range can hold some; else send one with each trace, such as its topic or the customer's plan.",
-    );
     expect(missing("too_many")).toMatch(/A shorter one can be\.$/);
-    expect(missing("too_few")).toMatch(/^Too few/);
     expect(missing("unavailable")).toMatch(/could not be read just now/);
-    expect(whereMissing(where(delivery()))).toBe("");
+    // Known, and there are none: nothing to say.
+    expect(missing("ok")).toBe("");
+    expect(missing("too_few")).toBe("");
   });
 
   it("does not compare one group with nothing", () => {
     const alone = where(delivery({ differs: false }), null);
     expect(whereShown(alone.keys)).toEqual([]);
-    expect(whereMissing(alone)).toBe(
-      "Only topic “Delivery” has 20 answers and more, and it is not clearly apart from the rest.",
-    );
-    // With one group of each of two attributes, neither is the only one.
-    const [topic] = alone.keys;
-    expect(
-      whereMissing({ ...alone, keys: [topic, { ...topic, key: "plan" }] }),
-    ).toBe("No group of 20 answers and more is clearly apart from the rest.");
     const { keys } = where(delivery());
     expect(whereShown(keys)).toEqual(keys);
   });
