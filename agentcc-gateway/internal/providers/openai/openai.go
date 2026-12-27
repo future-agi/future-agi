@@ -226,6 +226,9 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 	reqCopy.Model = resolveModelName(req.Model)
 	reqCopy.Stream = stream
 	p.normalizeMaxTokens(&reqCopy)
+	if asksForMore(req) && p.isAt("groq", groqHost) {
+		reqCopy.N = nil
+	}
 	if p.acceptsMessagePrefix() {
 		for i := range req.Messages {
 			if req.Messages[i].Prefix { // so the copy has a list of its own
