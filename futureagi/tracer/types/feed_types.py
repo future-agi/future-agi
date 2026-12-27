@@ -94,6 +94,7 @@ class FeedListRow:
     status_changed_at: datetime | None = None
     escalation: FeedEscalation | None = None
     escalation_error: str | None = None
+    root_cause_preview: str | None = None
 
 
 @dataclass

@@ -29,14 +29,14 @@ function watchErrors(page: Page) {
 }
 
 test(
-  'OBS-E2E-078: trace bookmarks, bookmarked select-all, bulk export, and score analytics work end to end',
+  'OBS-E2E-078: trace bookmarks, bookmarked select-all, bulk export, and annotation scores work end to end',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
       id: 'OBS-E2E-078',
       area: 'observe',
       userGoal:
-        'A developer in Observe LLMTracing can bookmark a trace in the grid, filter by Bookmarked, safely select-all to add only bookmarked traces to an annotation queue, run a bookmarked bulk export and download the file, inspect Score analytics, and rely on cross-tenant isolation',
+        'A developer in Observe LLMTracing can bookmark a trace in the grid, filter by Bookmarked, safely select-all to add only bookmarked traces to an annotation queue, run a bookmarked bulk export and download the file, inspect Annotation scores, and rely on cross-tenant isolation',
       steps: [
         'seed two traces across today and yesterday, create a numeric score label with scores on both traces, and create a default annotation queue',
         'bookmark today trace from the LLMTracing grid star button and confirm it persists across reload without opening the trace drawer',
@@ -44,8 +44,8 @@ test(
         'click header select-all while Bookmarked is active, choose Actions -> Add to annotation queue, and confirm only the bookmarked trace is enqueued',
         'run a bulk export while Bookmarked is active, download the CSV, and open Export options and Manage schedules dialogs cleanly',
         'verify live bookmark controls render on phone width (390px)',
-        'open Score analytics from the Evaluate menu and via the score-analytics route and verify the real score distribution',
-        'verify another account receives 403/404 for bookmark PATCH, score analytics GET, and bulk export GET/POST without mutating the bookmark',
+        'open Annotation scores from the Evaluate menu, open the score from its row and verify the real score distribution; open the score-analytics route directly',
+        'verify another account receives 403/404 for bookmark PATCH, both score-analytics GETs, and bulk export GET/POST without mutating the bookmark',
       ],
       backendChecks: [
         'PATCH /tracer/trace/{id}/bookmark/ returns 200 and writes trace_overlay.bookmarked = true in Postgres',
@@ -54,14 +54,14 @@ test(
         'POST /tracer/bulk-exports/ carries filters.bookmarked = true and the exported CSV includes the bookmarked trace and excludes the unbookmarked trace',
         'the exported object is private: its download URL without the signature is refused with 403 by the object store',
         'GET /tracer/score-analytics/ returns 200 with distribution n=2 and mean=55',
-        'a second tenant receives 403/404 on bookmark PATCH, score-analytics GET, and bulk-exports GET/POST while trace_overlay remains unchanged',
+        'a second tenant receives 403/404 on bookmark PATCH, both score-analytics GETs, and bulk-exports GET/POST while trace_overlay remains unchanged',
       ],
       browserChecks: [
         'clicking the grid bookmark button updates aria-pressed to true without changing URL or opening the trace drawer and survives page reload',
         'Bookmarked filter renders 1 grid row and updates URL query with bookmarked=true',
         'Export options and Manage schedules dialogs open with zero alert banners and close cleanly',
         'phone viewport (390x844) shows live Remove bookmark and Bookmark trace buttons',
-        'Score analytics renders without empty-state or error banners and the entire flow records zero API 4xx/5xx or page errors',
+        'Annotation scores renders without empty-state or error banners and the entire flow records zero API 4xx/5xx or page errors',
       ],
     }),
   },
@@ -81,7 +81,7 @@ test(
       const yId = seeded.yesterday.traceId;
 
       // Numeric score label and default annotation queue; scores are seeded right before
-      // Score analytics so inline score writes do not pre-attach traces to the default queue.
+      // Annotation scores so inline score writes do not pre-attach traces to the default queue.
       const label = await actor.api.post<{ result: { id: string } }>(LABELS, {
         name: `${suffix}-quality`,
         type: 'numeric',
@@ -295,7 +295,7 @@ test(
         await page.setViewportSize({ width: 1440, height: 900 });
       });
 
-      await test.step('seed scores on both traces for Score analytics', async () => {
+      await test.step('seed scores on both traces for Annotation scores', async () => {
         for (const [tid, v] of [
           [todayId, 80],
           [yId, 30],
@@ -312,32 +312,44 @@ test(
         }
       });
 
-      await test.step('score analytics from the Evaluate menu shows the real scores', async () => {
+      await test.step('Annotation scores from the Evaluate menu shows the real scores', async () => {
         await page.keyboard.press('Escape');
         await page.getByRole('button', { name: 'Evaluate' }).click();
+        await page.getByRole('menuitem', { name: /Annotation scores/ }).click();
+        await expect(page).toHaveURL(new RegExp(`/dashboard/observe/${pid}/score-analytics`));
+        // It opens on all scores; the one given here opens from its row.
+        const row = page.getByTestId('score-row');
+        await expect(row).toHaveCount(1);
+        await expect(row).toContainText(`${suffix}-quality`);
+        await expect(row).toContainText('on average, 0 to 100');
         const sa = page.waitForResponse(
           (r) =>
             new URL(r.url()).pathname === '/tracer/score-analytics/' &&
-            new URL(r.url()).searchParams.has('label_id'),
+            new URL(r.url()).searchParams.get('label_id') === labelId,
         );
-        await page.getByRole('menuitem', { name: /Score analytics/ }).click();
-        await expect(page).toHaveURL(new RegExp(`/dashboard/observe/${pid}/score-analytics`));
+        await row.click();
         const r = await sa;
         const j = await r.json();
         expect(r.status()).toBe(200);
         const dist = (j.result ?? j).distribution;
         expect(dist.n).toBe(2);
         expect(dist.mean).toBe(55);
-        await expect(page.getByText('No scores in this project yet')).toHaveCount(0);
-        await expect(page.getByText('Score analytics could not be loaded')).toHaveCount(0);
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+          `${suffix}-quality: 55.0 on average`,
+        );
         await expect(
-          page.getByRole('tab', { name: /Score Analytics/ }),
+          page.getByText(/From 2 answers on 2 traces\. On a scale of 0 to 100\./),
+        ).toBeVisible();
+        await expect(page.getByText('No scores in this project yet')).toHaveCount(0);
+        await expect(page.getByText('Annotation scores could not be loaded')).toHaveCount(0);
+        await expect(
+          page.getByRole('tab', { name: /Annotation scores/ }),
         ).toBeVisible();
 
         await page.goto(`/dashboard/observe/${pid}/score-analytics?tab=score-analytics`, {
           waitUntil: 'domcontentloaded',
         });
-        await expect(page.getByText('Loading score analytics')).toHaveCount(0, {
+        await expect(page.getByText('Loading annotation scores')).toHaveCount(0, {
           timeout: UI_READY,
         });
         await expect(page.getByText('No scores in this project yet')).toHaveCount(0);
@@ -352,6 +364,9 @@ test(
         const s = await other.api.request('get', '/tracer/score-analytics/', {
           params: { project_id: pid },
         });
+        const o = await other.api.request('get', '/tracer/score-analytics/overview/', {
+          params: { project_id: pid },
+        });
         const e = await other.api.request('get', `/tracer/bulk-exports/${jobId}/`);
         const l = await other.api.request('post', '/tracer/bulk-exports/', {
           data: {
@@ -361,7 +376,7 @@ test(
             format: 'csv',
           },
         });
-        for (const st of [b.status, s.status, e.status, l.status]) {
+        for (const st of [b.status, s.status, o.status, e.status, l.status]) {
           expect([403, 404]).toContain(st);
         }
         const rows = await probe.pg<{ bookmarked: boolean }>(

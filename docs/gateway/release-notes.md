@@ -2625,12 +2625,14 @@ memory.
   circuit breaker, its health and its latency.
 - The gateway reads the next large event from the provider when the client has taken the
   one before.
+- A stream that ends while a large event waits for memory no longer decodes that event.
 - Smaller events go on as before. Without a Go memory limit no event waits for memory.
 
 Proof: `TestAStreamThatWaitsForMemoryIsNoFailureOfTheProvider`,
 `TestAnAnswerThatBeginsWithALargeEventWaitsForMemory`,
 `TestALargeEventHoldsUpNoneBeforeIt`,
 `TestAStreamThatWaitsForMemoryEndsWithItsCaller`,
+`TestAnEventThatGotNoMemoryIsNotPassedOn`,
 `TestStreamsThatGrowTogetherAllEnd`,
 `TestALargeEventKeepsItsPartUntilTheClientHasIt`,
 `TestOneLargeEventWaitsForTheClient`,
@@ -2641,6 +2643,28 @@ Proof: `TestAStreamThatWaitsForMemoryIsNoFailureOfTheProvider`,
 same moment. Such a stream can take longer.
 **What to do:** nothing in most cases. If such streams now end at a time limit, give the
 gateway more memory.
+
+### A large answer of an MCP tool shares that memory
+
+- A large answer of an MCP server over HTTP takes its part of that memory too: of a tool, of
+  a resource or of a prompt, as JSON or as events. When there is no room, it waits.
+  Without a Go memory limit nothing waits.
+- `mcp.tool_call_timeout`, and the `timeout_ms` of a server, limit the MCP server alone. The
+  wait does not count, because the tool has already run. It ends at the latest shortly before
+  `server.max_request_timeout` or `server.write_timeout`, whichever is shorter. Only a longer
+  limit of the tool, or none, lets it last longer.
+- When the wait ends without room for the answer, the error is `upstream_error` with
+  `"attribution": "gateway"`, a new value. It says that the tool may have done its work: look
+  before you call it again. The call is charged as one that times out, and its
+  record names the gateway as the origin.
+- The search for the credential in a large answer of a connector's own API has its turn, as
+  other work on large answers has.
+
+**Who notices:** callers of tools with large answers. **What to do:** nothing.
+
+Proof: `TestAToolAnswerMayWaitForMemoryLongerThanItsLimit`, `TestASlowToolKeepsItsLimit`,
+`TestAToolAnswerLostInTheWaitForMemoryIsNoFailureOfTheTool`,
+`TestAWaitingToolCallEndsWithItsCaller`, `TestProxySearchesALargeAnswerInItsTurn`.
 
 ### Long lists count for the memory they use
 

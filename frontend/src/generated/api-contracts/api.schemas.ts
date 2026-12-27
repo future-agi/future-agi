@@ -14398,7 +14398,7 @@ export interface AutomationRuleScopeApi {
 }
 
 export type AutomationRuleConditionsApiFilterItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -14801,7 +14801,7 @@ export const SelectionApiFilterItemFilterConfigAttributeValueTypesItem = {
 } as const;
 
 export type SelectionApiFilterItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -22722,7 +22722,7 @@ export const DatasetRowDataRequestApiFiltersItemFilterConfigAttributeValueTypesI
   } as const;
 
 export type DatasetRowDataRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -28906,7 +28906,7 @@ export const EvalMetricRequestApiFiltersItemFilterConfigAttributeValueTypesItem 
   } as const;
 
 export type EvalMetricRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -32014,6 +32014,8 @@ export interface CreateScoreApi {
   notes?: string;
   score_source?: CreateScoreApiScoreSource;
   queue_item_id?: string;
+  /** Tracer project the trace / span was opened from. The same id can exist in several projects; when supplied, the score is written to that project's copy. */
+  project_id?: string;
 }
 
 export interface ScoreResponseApi {
@@ -56046,7 +56048,7 @@ export const HarnessEnvironmentEvalEditApiFiltersItemFilterConfigAttributeValueT
   } as const;
 
 export type HarnessEnvironmentEvalEditApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -56116,7 +56118,7 @@ export const SimulateEvalConfigResponseApiFiltersItemFilterConfigAttributeValueT
   } as const;
 
 export type SimulateEvalConfigResponseApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -56300,7 +56302,7 @@ export const EvidenceSelectionApiFilterItemFilterConfigAttributeValueTypesItem =
   } as const;
 
 export type EvidenceSelectionApiFilterItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -65120,7 +65122,7 @@ export type EvalConfigDefinitionApiConfig = { [key: string]: unknown };
 export type EvalConfigDefinitionApiMapping = { [key: string]: unknown };
 
 export type EvalConfigDefinitionApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -65545,7 +65547,7 @@ export const EvalConfigUpdateRequestApiFiltersItemFilterConfigAttributeValueType
   } as const;
 
 export type EvalConfigUpdateRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -72502,7 +72504,7 @@ export const DashboardQueryApiFiltersItemFilterConfigAttributeValueTypesItem = {
 } as const;
 
 export type DashboardQueryApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -72642,7 +72644,7 @@ export const DashboardMetricApiFiltersItemFilterConfigAttributeValueTypesItem =
   } as const;
 
 export type DashboardMetricApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -73407,7 +73409,7 @@ export const DatasetSourcePreviewApiFiltersItemFilterConfigAttributeValueTypesIt
   } as const;
 
 export type DatasetSourcePreviewApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -75049,7 +75051,7 @@ export type EvalTaskApiFilters = {
      */
     group?: number;
     filter_config: {
-      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
       filter_type: string;
       /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
       filter_op: string;
@@ -75079,7 +75081,7 @@ export type EvalTaskApiFilters = {
      */
     group?: number;
     filter_config: {
-      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
       filter_type: string;
       /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
       filter_op: string;
@@ -75584,7 +75586,7 @@ export const EvalTaskDetailsResultApiRowType = {
 } as const;
 
 export type EvalTaskDetailsResultApiFiltersAppliedFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -75618,7 +75620,7 @@ export type EvalTaskDetailsResultApiFiltersAppliedFiltersItem = {
 
 export type EvalTaskDetailsResultApiFiltersAppliedSpanAttributesFiltersItemFilterConfig =
   {
-    /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+    /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
     filter_type: string;
     /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
     filter_op: string;
@@ -76184,7 +76186,7 @@ export const SamplingPreviewRequestApiFiltersFiltersItemFilterConfigAttributeVal
   } as const;
 
 export type SamplingPreviewRequestApiFiltersFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -76228,7 +76230,7 @@ export const SamplingPreviewRequestApiFiltersSpanAttributesFiltersItemFilterConf
 
 export type SamplingPreviewRequestApiFiltersSpanAttributesFiltersItemFilterConfig =
   {
-    /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+    /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
     filter_type: string;
     /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
     filter_op: string;
@@ -76405,7 +76407,7 @@ export type EvalTaskUpdateRequestApiFilters = {
      */
     group?: number;
     filter_config: {
-      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
       filter_type: string;
       /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
       filter_op: string;
@@ -76435,7 +76437,7 @@ export type EvalTaskUpdateRequestApiFilters = {
      */
     group?: number;
     filter_config: {
-      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
       filter_type: string;
       /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
       filter_op: string;
@@ -78127,7 +78129,7 @@ export const InstantEvalEstimateRequestApiFiltersItemFilterConfigAttributeValueT
   } as const;
 
 export type InstantEvalEstimateRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -78605,7 +78607,7 @@ export const InstantEvalStartRequestApiFiltersItemFilterConfigAttributeValueType
   } as const;
 
 export type InstantEvalStartRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -80391,7 +80393,7 @@ export const ObserveGraphDataRequestApiFiltersItemFilterConfigAttributeValueType
   } as const;
 
 export type ObserveGraphDataRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -81066,7 +81068,7 @@ export const ObserveFilterCountRequestApiFiltersItemFilterConfigAttributeValueTy
   } as const;
 
 export type ObserveFilterCountRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -81691,7 +81693,7 @@ export const ProjectUserGraphDataRequestApiFiltersItemFilterConfigAttributeValue
   } as const;
 
 export type ProjectUserGraphDataRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -81774,7 +81776,7 @@ export const ProjectUserMetricsRequestApiFiltersItemFilterConfigAttributeValueTy
   } as const;
 
 export type ProjectUserMetricsRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -81825,7 +81827,7 @@ export const ProjectUsersAggregateGraphDataRequestApiFiltersItemFilterConfigAttr
   } as const;
 
 export type ProjectUsersAggregateGraphDataRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -84344,6 +84346,14 @@ export interface SavedViewDuplicateApi {
   name?: string;
 }
 
+export type ScoreAnalyticsResponseApiTrendStep =
+  (typeof ScoreAnalyticsResponseApiTrendStep)[keyof typeof ScoreAnalyticsResponseApiTrendStep];
+
+export const ScoreAnalyticsResponseApiTrendStep = {
+  day: "day",
+  week: "week",
+} as const;
+
 export interface ScoreAnalyticsLabelApi {
   id: string;
   /** @minLength 1 */
@@ -84378,16 +84388,29 @@ export interface ScoreAnalyticsCategoryApi {
   count: number;
 }
 
+/**
+ * One entry per bucket, in the same order.
+ */
+export interface ScoreItemCountsApi {
+  traces: number;
+  spans: number;
+  sessions: number;
+}
+
 export interface ScoreAnalyticsDistributionApi {
   label: ScoreAnalyticsLabelApi;
   kind: ScoreAnalyticsDistributionApiKind;
   n: number;
-  mean: number;
-  min: number;
-  max: number;
+  mean: number | null;
+  min: number | null;
+  max: number | null;
   buckets: ScoreAnalyticsBucketApi[];
   categories: ScoreAnalyticsCategoryApi[];
   categories_truncated: boolean;
+  /** One entry per bucket, in the same order. */
+  bucket_items: ScoreItemCountsApi[];
+  /** One entry per category, in the same order. */
+  category_items: ScoreItemCountsApi[];
 }
 
 export interface ScoreAnalyticsRatioApi {
@@ -84399,8 +84422,18 @@ export interface ScoreAnalyticsRatioApi {
 export interface ScoreAnalyticsTrendPointApi {
   date: string;
   n: number;
-  mean: number;
+  mean: number | null;
   ratios: ScoreAnalyticsRatioApi[];
+  start: string;
+  end: string;
+  items: ScoreItemCountsApi;
+  /** Whether the average, or the share of the headline's category, is further from the other points than chance would explain. */
+  unusual: boolean;
+}
+
+export interface ScoreScaleApi {
+  min: number | null;
+  max: number | null;
 }
 
 export type ScoreAnalyticsAgreementApiKind =
@@ -84424,35 +84457,413 @@ export const ScoreAnalyticsAgreementApiStatus = {
 export interface ScoreAnalyticsPointApi {
   x: number;
   y: number;
+  trace_id: string | null;
+  span_id: string | null;
+}
+
+/**
+ * Of two categorical scores: the items that have both, those on which they differ first.
+ */
+export interface ScoreAnalyticsPairApi {
   /** @minLength 1 */
-  trace_id: string;
+  a: string;
   /** @minLength 1 */
-  span_id: string;
+  b: string;
+  trace_id: string | null;
+  span_id: string | null;
 }
 
 export interface ScoreAnalyticsAgreementApi {
   label: ScoreAnalyticsLabelApi;
+  scale: ScoreScaleApi;
   kind: ScoreAnalyticsAgreementApiKind;
   status: ScoreAnalyticsAgreementApiStatus;
   n: number;
   min_overlap: number;
-  pearson: number;
-  spearman: number;
-  kappa: number;
-  accuracy: number;
+  pearson: number | null;
+  spearman: number | null;
+  kappa: number | null;
+  accuracy: number | null;
   labels: string[];
   matrix: number[][];
   points: ScoreAnalyticsPointApi[];
   points_truncated: boolean;
+  /** Of two categorical scores: the items that have both, those on which they differ first. */
+  pairs: ScoreAnalyticsPairApi[];
+}
+
+/**
+ * The category given next most often, where chance alone could have put it first: neither stands out then.
+ */
+export interface ScoreSecondApi {
+  value: number;
+  /** @minLength 1 */
+  category: string;
+}
+
+export interface ScoreHeadlineApi {
+  value: number | null;
+  category: string | null;
+  second: ScoreSecondApi;
+}
+
+export interface ScoreFormApi {
+  /** The options of a categorical score. */
+  choices: string[];
+  multi_choice: boolean;
+  step: number;
+  allow_notes: boolean;
+}
+
+export interface ScoreBeforeApi {
+  n: number;
+  value: number | null;
+}
+
+export interface ScoreChangeApi {
+  delta: number;
+  /** Whether the change is larger than chance would explain. */
+  clear: boolean;
+  better: boolean | null;
+}
+
+/**
+ * The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.
+ */
+export interface ScoreMovedAnswerApi {
+  /**
+   * The category, or the number of stars: 1, 2 and so on.
+   * @minLength 1
+   */
+  answer: string;
+  now: number;
+  before: number;
+  /** Set for the lowest and the highest star alone. */
+  better: boolean;
+}
+
+/**
+ * Set for a person whose answers are further from the others' on the same items than chance would explain.
+ */
+export interface ScoreApartApi {
+  /** How many items this person and others have scored. */
+  n: number;
+  /** How far this person's answers are from the others' on these. */
+  delta: number;
+}
+
+export interface ScoreGiverApi {
+  /** @minLength 1 */
+  score_source: string;
+  annotator_id: string | null;
+  name: string | null;
+  n: number;
+  value: number | null;
+  apart: ScoreApartApi;
+  items: ScoreItemCountsApi;
+  last_at: string;
+}
+
+/**
+ * Everyone who gave this score in the range, unfiltered.
+ */
+export interface ScoreGivenByApi {
+  /** @minLength 1 */
+  score_source: string;
+  annotator_id: string | null;
+  name: string | null;
+  n: number;
+}
+
+export type ScoreItemRefApiSourceType =
+  (typeof ScoreItemRefApiSourceType)[keyof typeof ScoreItemRefApiSourceType];
+
+export const ScoreItemRefApiSourceType = {
+  trace: "trace",
+  observation_span: "observation_span",
+  trace_session: "trace_session",
+} as const;
+
+export interface ScoreItemRefApi {
+  source_type: ScoreItemRefApiSourceType;
+  trace_id: string | null;
+  span_id: string | null;
+  session_id: string | null;
+  title: string | null;
+}
+
+export interface ScoreMajorityApi {
+  value: number;
+  values: string[];
+  n: number;
+}
+
+export interface ScoreReviewerAnswerApi {
+  id: string;
+  /** @minLength 1 */
+  score_source: string;
+  annotator_id: string | null;
+  name: string | null;
+  value: number | null;
+  values: string[];
+  comment: string | null;
+}
+
+/**
+ * Those without a majority first, then the furthest apart.
+ */
+export interface ScoreDifferenceApi {
+  item: ScoreItemRefApi;
+  at: string;
+  gap: number | null;
+  majority: ScoreMajorityApi;
+  answers: ScoreReviewerAnswerApi[];
+}
+
+export interface ScoreReviewersApi {
+  n: number;
+  items: ScoreItemCountsApi;
+  min_overlap: number;
+  agreed: number;
+  expected: number | null;
+  alpha: number | null;
+  /** Whether they agree more than chance would explain. */
+  beyond_chance: boolean;
+  typical_gap: number | null;
+  random_gap: number | null;
+  differ: number;
+  /** On how many of the items they differ on no answer was given by more than half of them: another answer settles those. */
+  tied: number;
+  /** Those without a majority first, then the furthest apart. */
+  differences: ScoreDifferenceApi[];
+}
+
+/**
+ * Where every reviewer gave one answer and the end user another.
+ */
+export interface ScoreOpposedApi {
+  reviewers: string[];
+  end_user: string[];
+  n: number;
+}
+
+export interface ScoreEndUsersApi {
+  n: number;
+  items: ScoreItemCountsApi;
+  /** On how many the reviewers and the end user all said the same. */
+  same: number;
+  differ: number;
+  /** On how many of the items they differ on no answer was given by more than half of them: another answer settles those. */
+  tied: number;
+  reviewers_mean: number | null;
+  end_users_mean: number | null;
+  /** Where every reviewer gave one answer and the end user another. */
+  opposed: ScoreOpposedApi[];
+  /** Those without a majority first, then the furthest apart. */
+  differences: ScoreDifferenceApi[];
+}
+
+export interface ScoreSaidMostApi {
+  /** @minLength 1 */
+  text: string;
+  n: number;
+  items: ScoreItemCountsApi;
+}
+
+export interface ScoreWrittenApi {
+  /** @minLength 1 */
+  text: string;
+  value: number | null;
+  values: string[];
+  /** @minLength 1 */
+  score_source: string;
+  name: string | null;
+  at: string;
+  item: ScoreItemRefApi;
+}
+
+export interface ScoreCompareWithApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  type: string;
+  n: number | null;
+}
+
+export interface ScoreDetailsApi {
+  headline: ScoreHeadlineApi;
+  scale: ScoreScaleApi;
+  form: ScoreFormApi;
+  items: ScoreItemCountsApi;
+  before: ScoreBeforeApi | null;
+  before_window: ScoreAnalyticsWindowApi;
+  before_too_many: boolean;
+  /** The share of the answers of the period before for each star or category of the distribution, in the same order. Empty where there is no such answer, and for other kinds of score. */
+  before_shares: number[];
+  change: ScoreChangeApi | null;
+  moved_answer: ScoreMovedAnswerApi;
+  people: ScoreGiverApi[];
+  people_total: number;
+  /** Everyone who gave this score in the range, unfiltered. */
+  given_by: ScoreGivenByApi[];
+  reviewers: ScoreReviewersApi | null;
+  end_users: ScoreEndUsersApi | null;
+  said_most: ScoreSaidMostApi[];
+  written: ScoreWrittenApi[];
+  written_total: number;
+  compare_with: ScoreCompareWithApi[];
+  items_from: string | null;
+  last_at: string | null;
 }
 
 export interface ScoreAnalyticsResponseApi {
   labels: ScoreAnalyticsLabelApi[];
   labels_truncated: boolean;
   window: ScoreAnalyticsWindowApi;
-  distribution: ScoreAnalyticsDistributionApi;
+  distribution: ScoreAnalyticsDistributionApi | null;
   trend: ScoreAnalyticsTrendPointApi[];
-  agreement: ScoreAnalyticsAgreementApi;
+  trend_step: ScoreAnalyticsResponseApiTrendStep;
+  counted_from: string | null;
+  agreement: ScoreAnalyticsAgreementApi | null;
+  details: ScoreDetailsApi | null;
+}
+
+export interface ScoreSourceCountApi {
+  /** @minLength 1 */
+  score_source: string;
+  n: number;
+}
+
+export type ScoreOverviewRowApiKind =
+  (typeof ScoreOverviewRowApiKind)[keyof typeof ScoreOverviewRowApiKind];
+
+export const ScoreOverviewRowApiKind = {
+  numeric: "numeric",
+  categorical: "categorical",
+  text: "text",
+} as const;
+
+/**
+ * Of a text score: what was written most often, or the latest where nothing was written twice (``n`` is 1).
+ */
+export interface ScoreSaidApi {
+  /** @minLength 1 */
+  text: string;
+  n: number;
+}
+
+export interface ScoreSpreadBarApi {
+  value: string | null;
+  lower: number | null;
+  upper: number | null;
+  count: number;
+}
+
+export interface ScoreOverviewRowApi {
+  label: ScoreAnalyticsLabelApi;
+  kind: ScoreOverviewRowApiKind;
+  n: number;
+  headline: ScoreHeadlineApi;
+  said_most: ScoreSaidApi;
+  scale: ScoreScaleApi;
+  spread: ScoreSpreadBarApi[];
+  before: ScoreBeforeApi | null;
+  change: ScoreChangeApi | null;
+  moved_answer: ScoreMovedAnswerApi;
+  people: number;
+  /** On how many traces, spans and sessions the people who scored them gave different answers. */
+  differ: number;
+  /** On how many of the items they differ on no answer was given by more than half of them: another answer settles those. */
+  tied: number;
+  sources: ScoreSourceCountApi[];
+  last_at: string;
+}
+
+export interface ScoreOverviewResponseApi {
+  window: ScoreAnalyticsWindowApi;
+  before_window: ScoreAnalyticsWindowApi;
+  labels_truncated: boolean;
+  n: number;
+  items: ScoreItemCountsApi;
+  people: number;
+  sources: ScoreSourceCountApi[];
+  /** Everyone who gave a score in the range, unfiltered. */
+  given_by: ScoreGivenByApi[];
+  counted_from: string | null;
+  before_counted: boolean;
+  scores: ScoreOverviewRowApi[];
+  unscored: ScoreAnalyticsLabelApi[];
+  last_at: string | null;
+}
+
+/**
+ * Why nothing is sorted: the score is text, has too few answers about traces, or too many traces to read, or the read failed.
+ */
+export type ScoreWhereApiStatus =
+  (typeof ScoreWhereApiStatus)[keyof typeof ScoreWhereApiStatus];
+
+export const ScoreWhereApiStatus = {
+  ok: "ok",
+  no_result: "no_result",
+  too_few: "too_few",
+  too_many: "too_many",
+  unavailable: "unavailable",
+} as const;
+
+export interface ScoreWhereItemsApi {
+  /** Traces that were scored themselves. */
+  traces: number;
+  /** Traces of which a span was scored. */
+  of_spans: number;
+}
+
+export interface ScoreWhereValueApi {
+  /** @minLength 1 */
+  value: string;
+  now: ScoreBeforeApi;
+  before: ScoreBeforeApi;
+  rest: ScoreBeforeApi;
+  rest_before: ScoreBeforeApi;
+  /** Whether the result differs from that of the rest by more than chance explains, with all that were tried counted in. */
+  differs: boolean;
+  /** Whether it moved otherwise than the rest since the period before, in the same sense. */
+  moved: boolean;
+  items: ScoreWhereItemsApi;
+}
+
+/**
+ * The attribute with what stands out most first.
+ */
+export interface ScoreWhereKeyApi {
+  /** @minLength 1 */
+  key: string;
+  values: ScoreWhereValueApi[];
+}
+
+/**
+ * What stands out most, where anything does.
+ */
+export interface ScoreWhereTopApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  value: string;
+}
+
+export interface ScoreWhereApi {
+  /** Why nothing is sorted: the score is text, has too few answers about traces, or too many traces to read, or the read failed. */
+  status: ScoreWhereApiStatus;
+  /** How many comparisons were made: a finding has to be unlikely among all of them. */
+  tried: number;
+  /** The attribute with what stands out most first. */
+  keys: ScoreWhereKeyApi[];
+  top: ScoreWhereTopApi;
+}
+
+export interface ScoreWrittenPageApi {
+  total: number;
+  written: ScoreWrittenApi[];
 }
 
 export type SharedLinkListApiResourceType =
@@ -85503,7 +85914,7 @@ export interface TopicPipelineApi {
 }
 
 export type TopicConfigV2ApiScopeFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -85592,7 +86003,7 @@ export const TopicConfigUpdateV2ApiScopeFiltersItemFilterConfigAttributeValueTyp
   } as const;
 
 export type TopicConfigUpdateV2ApiScopeFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -85715,7 +86126,7 @@ export const TopicCrossRequestApiFiltersItemFilterConfigAttributeValueTypesItem 
   } as const;
 
 export type TopicCrossRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -85802,7 +86213,7 @@ export const TopicCrossCellRequestApiFiltersItemFilterConfigAttributeValueTypesI
   } as const;
 
 export type TopicCrossCellRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -86156,7 +86567,7 @@ export const TopicGridRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
   } as const;
 
 export type TopicGridRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -87725,7 +88136,7 @@ export const TopicSetupPreviewRequestApiScopeFiltersItemFilterConfigAttributeVal
   } as const;
 
 export type TopicSetupPreviewRequestApiScopeFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -87919,7 +88330,7 @@ export const TopicSplitRequestApiFiltersItemFilterConfigAttributeValueTypesItem 
   } as const;
 
 export type TopicSplitRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -88140,7 +88551,7 @@ export const SplitTopicSplitSuggestRequestApiFiltersItemFilterConfigAttributeVal
   } as const;
 
 export type SplitTopicSplitSuggestRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -89182,7 +89593,7 @@ export const TraceSessionGraphDataRequestApiFiltersItemFilterConfigAttributeValu
   } as const;
 
 export type TraceSessionGraphDataRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -89881,7 +90292,7 @@ export const TraceGraphDataRequestApiFiltersItemFilterConfigAttributeValueTypesI
   } as const;
 
 export type TraceGraphDataRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -90413,7 +90824,7 @@ export const TraceSkillsRequestApiFiltersItemFilterConfigAttributeValueTypesItem
   } as const;
 
 export type TraceSkillsRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -93692,7 +94103,7 @@ export const WhyExplanationRequestApiTopicFiltersItemFilterConfigAttributeValueT
   } as const;
 
 export type WhyExplanationRequestApiTopicFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -108525,10 +108936,22 @@ export type ScoreAnalyticsRetrieveParams = {
   source_type?: ScoreAnalyticsRetrieveSourceType;
   annotator_id?: string;
   /**
+   * Of a categorical score: the category the headline, the change, the people and the trend are about. Without it, or where the score has no such category, the one given most often.
+   * @minLength 1
+   * @maxLength 1000
+   */
+  category?: string;
+  /**
    * @minimum 1
    * @maximum 50
    */
   bins?: number;
+  /**
+   * IANA time zone the days of the trend are in, for example Asia/Kolkata. When left out, the UTC offset of start_date.
+   * @minLength 1
+   * @maxLength 64
+   */
+  timezone?: string;
 };
 
 export type ScoreAnalyticsRetrieveScoreSource =
@@ -108546,6 +108969,116 @@ export type ScoreAnalyticsRetrieveSourceType =
   (typeof ScoreAnalyticsRetrieveSourceType)[keyof typeof ScoreAnalyticsRetrieveSourceType];
 
 export const ScoreAnalyticsRetrieveSourceType = {
+  trace: "trace",
+  observation_span: "observation_span",
+  trace_session: "trace_session",
+} as const;
+
+export type ScoreAnalyticsOverviewParams = {
+  project_id: string;
+  start_date?: string;
+  end_date?: string;
+  score_source?: ScoreAnalyticsOverviewScoreSource;
+  source_type?: ScoreAnalyticsOverviewSourceType;
+  annotator_id?: string;
+};
+
+export type ScoreAnalyticsOverviewScoreSource =
+  (typeof ScoreAnalyticsOverviewScoreSource)[keyof typeof ScoreAnalyticsOverviewScoreSource];
+
+export const ScoreAnalyticsOverviewScoreSource = {
+  human: "human",
+  api: "api",
+  auto: "auto",
+  imported: "imported",
+  end_user: "end_user",
+} as const;
+
+export type ScoreAnalyticsOverviewSourceType =
+  (typeof ScoreAnalyticsOverviewSourceType)[keyof typeof ScoreAnalyticsOverviewSourceType];
+
+export const ScoreAnalyticsOverviewSourceType = {
+  trace: "trace",
+  observation_span: "observation_span",
+  trace_session: "trace_session",
+} as const;
+
+export type ScoreAnalyticsWhereParams = {
+  project_id: string;
+  label_id: string;
+  start_date?: string;
+  end_date?: string;
+  score_source?: ScoreAnalyticsWhereScoreSource;
+  source_type?: ScoreAnalyticsWhereSourceType;
+  annotator_id?: string;
+  /**
+   * Of a categorical score: the category the results are about.
+   * @minLength 1
+   * @maxLength 1000
+   */
+  category?: string;
+};
+
+export type ScoreAnalyticsWhereScoreSource =
+  (typeof ScoreAnalyticsWhereScoreSource)[keyof typeof ScoreAnalyticsWhereScoreSource];
+
+export const ScoreAnalyticsWhereScoreSource = {
+  human: "human",
+  api: "api",
+  auto: "auto",
+  imported: "imported",
+  end_user: "end_user",
+} as const;
+
+export type ScoreAnalyticsWhereSourceType =
+  (typeof ScoreAnalyticsWhereSourceType)[keyof typeof ScoreAnalyticsWhereSourceType];
+
+export const ScoreAnalyticsWhereSourceType = {
+  trace: "trace",
+  observation_span: "observation_span",
+  trace_session: "trace_session",
+} as const;
+
+export type ScoreAnalyticsWrittenParams = {
+  project_id: string;
+  label_id: string;
+  start_date?: string;
+  end_date?: string;
+  score_source?: ScoreAnalyticsWrittenScoreSource;
+  source_type?: ScoreAnalyticsWrittenSourceType;
+  annotator_id?: string;
+  /**
+   * Only answers or comments that contain this text.
+   * @maxLength 200
+   */
+  search?: string;
+  /**
+   * @minimum 0
+   * @maximum 10000
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 50
+   */
+  limit?: number;
+};
+
+export type ScoreAnalyticsWrittenScoreSource =
+  (typeof ScoreAnalyticsWrittenScoreSource)[keyof typeof ScoreAnalyticsWrittenScoreSource];
+
+export const ScoreAnalyticsWrittenScoreSource = {
+  human: "human",
+  api: "api",
+  auto: "auto",
+  imported: "imported",
+  end_user: "end_user",
+} as const;
+
+export type ScoreAnalyticsWrittenSourceType =
+  (typeof ScoreAnalyticsWrittenSourceType)[keyof typeof ScoreAnalyticsWrittenSourceType];
+
+export const ScoreAnalyticsWrittenSourceType = {
   trace: "trace",
   observation_span: "observation_span",
   trace_session: "trace_session",
