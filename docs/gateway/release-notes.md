@@ -47,6 +47,21 @@ Proof: `TestReachedSpendLimitStopsToolsOnOwnMCPServers`,
 `TestASlowPauseIsHeardForEveryOrganization`, `TestAPauseEndsWithItsOwnMonth`,
 `TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections`.
 
+### A stream under a key policy takes less processor time
+
+- When a guardrail policy for chosen keys checks the request and can block it, the gateway
+  compares the request with what was checked until the first part of the answer goes out.
+  A later change of the request does not reach that answer.
+- The checks on the answer do not change.
+
+**Who notices:** people who run a gateway whose keys have such a policy. **What to do:**
+nothing.
+
+Proof: `TestInspectionWriter_ComparesTheRequestUntilTheAnswerIsOnItsWay`,
+`TestInspectionWriter_ComparesTheRequestAfterAnEarlyAnswer`,
+`TestInspectionWriter_ComparesTheRequestAfterAnEmptyWrite`,
+`TestInspectionWriter_ComparesTheRequestAFixedNumberOfTimes`.
+
 ### A model that only a refused provider serves gets the rule's answer
 
 - When an organization's rules refuse the one provider that lists a model, and another
@@ -430,7 +445,7 @@ to date: the tool runners of older ones run each `tool_use` block, whatever the 
     a call that stands last in an answer that ended at its limit is left out, also when it was
     whole. When a text or another call follows it, it is whole and stays;
   - from any provider, when nothing of the parameters had come.
-  `finishReason` is `MAX_TOKENS`, as before.
+    `finishReason` is `MAX_TOKENS`, as before.
 - A stream for a request with `candidateCount` above 1 has the first candidate alone, as the
   answer that is not streamed. The texts and the calls of all of them were mixed into one.
 - Two calls that a server streams under the same number are two calls. They were mixed too.
