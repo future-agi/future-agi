@@ -6377,6 +6377,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     # (rare, e.g. orphaned span).
                     from model_hub.utils.annotation_queue_helpers import (
                         DefaultQueueArchived,
+                        attach_unlinked_scores,
                         resolve_default_queue_item_for_source,
                         span_source_trace_id,
                         tracer_project_id_for_source,
@@ -6425,6 +6426,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     )
                     span_trace_id = span_source_trace_id(
                         "observation_span", observation_span
+                    )
+                    # The answer this one replaces may belong to no item yet.
+                    attach_unlinked_scores(
+                        default_item,
+                        [annotation_label.pk],
+                        project_id=tracer_project_id,
                     )
                     score, _ = Score.no_workspace_objects.update_or_create(
                         observation_span_id=observation_span.pk,

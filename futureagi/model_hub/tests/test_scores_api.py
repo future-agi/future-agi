@@ -566,6 +566,225 @@ class TestScoreWriteDefaultQueueMembership:
 
 
 @pytest.mark.django_db
+class TestRemoveFromDefaultQueue:
+    """A default queue's items hold answers given in the trace and session
+    screens, and older ones of other people that had no item. Removing an item
+    takes none of them."""
+
+    QUEUES = "/model-hub/annotation-queues/"
+
+    @pytest.fixture
+    def queue(self, auth_client, observe_project, star_label):
+        response = auth_client.post(
+            f"{self.QUEUES}get-or-create-default/",
+            {"project_id": str(observe_project.id)},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        queue = AnnotationQueue.objects.get(
+            project=observe_project, is_default=True, deleted=False
+        )
+        self._require(queue, star_label)
+        return queue
+
+    def _require(self, queue, label):
+        AnnotationQueueLabel.objects.update_or_create(
+            queue=queue, label=label, defaults={"required": True}
+        )
+
+    def _answer(self, client, span, label, rating):
+        from django.test import TestCase
+
+        with TestCase.captureOnCommitCallbacks(execute=True):
+            response = client.post(
+                SCORE_URL,
+                {
+                    "source_type": "observation_span",
+                    "source_id": span.id,
+                    "label_id": str(label.id),
+                    "value": {"rating": rating},
+                },
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK, response.data
+
+    def _older(self, person, span, label, rating):
+        """An answer with no item, as the bulk annotation API saves it."""
+        return Score.objects.create(
+            source_type="observation_span",
+            observation_span_id=span.id,
+            label=label,
+            annotator=person,
+            value={"rating": rating},
+            organization=label.organization,
+            workspace=label.workspace,
+            tracer_project_id=span.project_id,
+        )
+
+    @pytest.mark.parametrize("bulk", [False, True])
+    def test_every_answer_stays_and_one_given_again_replaces_its_own(
+        self,
+        auth_client,
+        user,
+        organization,
+        workspace,
+        observation_span,
+        star_label,
+        queue,
+        bulk,
+    ):
+        anna = create_workspace_member(organization, workspace, email_prefix="anna")
+        older = self._older(anna, observation_span, star_label, 2)
+        self._answer(auth_client, observation_span, star_label, 4)
+        older.refresh_from_db()
+        item = older.queue_item
+        assert item.queue_id == queue.pk
+        remove = f"{self.QUEUES}{queue.pk}/items/bulk-remove/"
+        body = {"item_ids": [str(item.pk)]}
+
+        counted = auth_client.post(remove, {**body, "dry_run": True}, format="json")
+
+        assert counted.status_code == status.HTTP_200_OK, counted.data
+        expected = {"removed": 1, "answers_removed": 0, "answers_kept": 2}
+        assert counted.data["result"] == expected
+        item.refresh_from_db()
+        assert item.deleted is False
+
+        if bulk:
+            removed = auth_client.post(remove, body, format="json")
+            assert removed.data["result"] == expected
+        else:
+            removed = auth_client.delete(f"{self.QUEUES}{queue.pk}/items/{item.pk}/")
+            assert removed.status_code == status.HTTP_204_NO_CONTENT, removed.data
+
+        assert QueueItem.all_objects.get(pk=item.pk).deleted is True
+        live = Score.objects.filter(label=star_label, deleted=False)
+        assert {s.annotator_id: s.value["rating"] for s in live} == {
+            anna.pk: 2,
+            user.pk: 4,
+        }
+        shown = auth_client.get(
+            f"{SCORE_URL}for-source/",
+            {"source_type": "observation_span", "source_id": observation_span.id},
+        )
+        assert len(shown.data["result"]) == 2
+
+        # The same person answers again: one answer each, on a new item.
+        self._answer(auth_client, observation_span, star_label, 5)
+        rows = [(s.annotator_id, s.value["rating"], s.queue_item) for s in live.all()]
+        assert {row[:2] for row in rows} == {(anna.pk, 2), (user.pk, 5)}
+        assert len(rows) == 2
+        assert {row[2].queue_id for row in rows} == {queue.pk}
+        assert {row[2].deleted for row in rows} == {False}
+
+    def _items(self, queue):
+        return QueueItem.objects.filter(queue=queue, deleted=False)
+
+    def _take_back(self, client, label):
+        score = Score.objects.get(label=label, deleted=False)
+        response = client.delete(f"{SCORE_URL}{score.pk}/")
+        assert response.status_code == status.HTTP_200_OK, response.data
+        return score
+
+    def test_an_item_only_an_answer_made_goes_with_it_and_comes_back(
+        self, auth_client, observation_span, star_label, queue
+    ):
+        self._answer(auth_client, observation_span, star_label, 4)
+        item = self._items(queue).get()
+
+        self._take_back(auth_client, star_label)
+
+        assert not self._items(queue).exists()
+        # Undo gives the answer again and names the item it stood on.
+        response = auth_client.post(
+            SCORE_URL,
+            {
+                "source_type": "observation_span",
+                "source_id": observation_span.id,
+                "label_id": str(star_label.id),
+                "value": {"rating": 4},
+                "queue_item_id": str(item.pk),
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        again = Score.objects.get(label=star_label, deleted=False)
+        assert again.queue_item_id == self._items(queue).get().pk != item.pk
+
+    def test_an_item_somebody_added_stays_as_work_to_do(
+        self, auth_client, observation_span, star_label, queue
+    ):
+        self._answer(auth_client, observation_span, star_label, 4)
+        item = self._items(queue).get()
+        assert item.status == QueueItemStatus.COMPLETED.value
+        # Added by hand after an answer had made it.
+        response = auth_client.post(
+            f"{self.QUEUES}{queue.pk}/items/add-items/",
+            {
+                "items": [
+                    {
+                        "source_type": "observation_span",
+                        "source_id": observation_span.id,
+                    }
+                ]
+            },
+            format="json",
+        )
+        assert response.data["result"]["duplicates"] == 1
+
+        self._take_back(auth_client, star_label)
+
+        item.refresh_from_db()
+        assert item.deleted is False
+        assert item.status == QueueItemStatus.PENDING.value
+
+    def test_an_item_with_an_answer_left_is_done_no_more_once_one_is_missing(
+        self, auth_client, observation_span, star_label, numeric_label, queue
+    ):
+        self._require(queue, numeric_label)
+        self._answer(auth_client, observation_span, star_label, 4)
+        Score.objects.create(
+            source_type="observation_span",
+            observation_span_id=observation_span.id,
+            label=numeric_label,
+            annotator=Score.objects.get(label=star_label).annotator,
+            value={"value": 1},
+            organization=star_label.organization,
+            workspace=star_label.workspace,
+            tracer_project_id=observation_span.project_id,
+            queue_item=self._items(queue).get(),
+        )
+        self._items(queue).update(status=QueueItemStatus.COMPLETED.value)
+
+        self._take_back(auth_client, numeric_label)
+
+        assert self._items(queue).get().status == QueueItemStatus.IN_PROGRESS.value
+
+    def test_two_older_answers_of_one_person_hold_no_other_back(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        observation_span,
+        star_label,
+        queue,
+    ):
+        anna = create_workspace_member(organization, workspace, email_prefix="anna")
+        cara = create_workspace_member(organization, workspace, email_prefix="cara")
+        first = self._older(anna, observation_span, star_label, 1)
+        newest = self._older(anna, observation_span, star_label, 2)
+        other = self._older(cara, observation_span, star_label, 3)
+
+        self._answer(auth_client, observation_span, star_label, 4)
+
+        for score in (first, newest, other):
+            score.refresh_from_db()
+        assert first.queue_item_id is None
+        assert newest.queue_item_id == other.queue_item_id
+        assert newest.queue_item.queue_id == queue.pk
+
+
+@pytest.mark.django_db
 class TestArchivedQueueLabels:
     @pytest.mark.parametrize("read", ["default", "detail", "for-source"])
     def test_drawer_returns_only_active_labels(

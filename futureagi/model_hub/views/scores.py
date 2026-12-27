@@ -44,7 +44,9 @@ from model_hub.serializers.scores import (
 )
 from model_hub.utils.annotation_queue_helpers import (
     DEFAULT_QUEUE_ARCHIVED_MESSAGE,
+    MADE_BY_ANSWER,
     DefaultQueueArchived,
+    attach_unlinked_scores,
     get_or_create_source_queue_item,
     pinned_source_project_ids,
     resolve_default_queue_item_for_source,
@@ -167,7 +169,18 @@ def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, us
                 deleted=False,
             )
         except QueueItem.DoesNotExist:
-            return None
+            # An item that an answer made goes with that answer. Whoever gives
+            # it again names the item it stood on: it gets a new one.
+            if not QueueItem.all_objects.filter(
+                pk=queue_item_id,
+                organization=organization,
+                queue__is_default=True,
+                metadata=MADE_BY_ANSWER,
+            ).exists():
+                return None
+            return resolve_default_queue_item_for_source(
+                source_type, source_obj, organization, user
+            )
         fk_field = SCORE_SOURCE_FK_MAP.get(source_type)
         queue_item_source_id = (
             getattr(queue_item, f"{fk_field}_id", None) if fk_field else None
@@ -354,6 +367,58 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
                 qi.save(update_fields=["status", "updated_at"])
 
 
+def _settle_default_queue_item(queue_item_id):
+    """Bring a default queue's item in line with an answer taken back from it.
+
+    An item that only an answer had made goes with its last one, unless somebody
+    was assigned to it or wrote on it. Any other one is work to do again, as far
+    as its required labels lack an answer now.
+    """
+    from model_hub.models.annotation_queues import (
+        QueueItemAssignment,
+        QueueItemNote,
+        QueueItemReviewThread,
+    )
+    from model_hub.views.annotation_queues import _item_has_required_label_coverage
+
+    item = (
+        QueueItem.no_workspace_objects.select_for_update(of=("self",))
+        .select_related("queue")
+        .filter(pk=queue_item_id, deleted=False, queue__is_default=True)
+        .first()
+    )
+    if item is None:
+        return
+    here = {"queue_item_id": item.pk, "deleted": False}
+    is_answered = Score.no_workspace_objects.filter(**here).exists()
+    if (
+        not is_answered
+        and item.metadata == MADE_BY_ANSWER
+        and not QueueItemAssignment.objects.filter(**here).exists()
+        and not QueueItemNote.no_workspace_objects.filter(**here).exists()
+        and not QueueItemReviewThread.no_workspace_objects.filter(**here).exists()
+    ):
+        item.deleted = True
+        item.deleted_at = timezone.now()
+        item.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        return
+    if item.status not in (
+        QueueItemStatus.COMPLETED.value,
+        QueueItemStatus.IN_PROGRESS.value,
+    ):
+        return
+    if is_answered and _item_has_required_label_coverage(item):
+        return
+    item.status = (
+        QueueItemStatus.IN_PROGRESS.value
+        if is_answered
+        else QueueItemStatus.PENDING.value
+    )
+    # What was up for review, or reviewed, is not there any more.
+    item.review_status = None
+    item.save(update_fields=["status", "review_status", "updated_at"])
+
+
 def _auto_create_queue_items_for_default_queues(
     source_type, source_obj, label_ids, organization=None, *, score_project_id=None
 ):
@@ -491,25 +556,15 @@ def _auto_create_queue_items_for_default_queues(
                 "organization": source_org,
                 "workspace": queue.workspace,
                 "status": QueueItemStatus.PENDING.value,
+                "metadata": dict(MADE_BY_ANSWER),
             },
             manager=QueueItem.no_workspace_objects,
         )
-        scores = Score.no_workspace_objects.filter(
-            source_type=source_type,
-            **{f"{fk_field}_id": source_obj.pk},
-            label_id__in=queue.queue_labels.filter(deleted=False).values_list(
-                "label_id", flat=True
-            ),
-            organization=source_org,
-            queue_item__isnull=True,
-            deleted=False,
+        attach_unlinked_scores(
+            item,
+            queue.queue_labels.filter(deleted=False).values_list("label_id", flat=True),
+            project_id=score_project_id,
         )
-        if score_project_id is not None:
-            scores = scores.filter(
-                Q(tracer_project_id=score_project_id)
-                | Q(tracer_project_id__isnull=True)
-            )
-        scores.update(queue_item=item)
 
 
 class _ScorePagination(ExtendedPageNumberPagination):
@@ -864,6 +919,11 @@ class ScoreViewSet(viewsets.ModelViewSet):
         # continue to work correctly.
         source_trace_id = _span_source_trace_id(source_type, source_obj)
         with transaction.atomic():
+            if queue_item.queue.is_default:
+                # The answer this one replaces may belong to no item yet.
+                attach_unlinked_scores(
+                    queue_item, [label.pk], project_id=tracer_project_id
+                )
             score, created = Score.no_workspace_objects.update_or_create(
                 **{f"{fk_field}_id": source_obj.pk},
                 label_id=label.pk,
@@ -1034,6 +1094,12 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     status.HTTP_409_CONFLICT,
                     conflict,
                     code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
+                )
+
+            if active_label_ids and queue_item.queue.is_default:
+                # As in create(): the answers these replace may have no item.
+                attach_unlinked_scores(
+                    queue_item, active_label_ids, project_id=tracer_project_id
                 )
 
             for score_data in data["scores"]:
@@ -1499,5 +1565,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
         score.deleted = True
         score.deleted_at = timezone.now()
-        score.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        with transaction.atomic():
+            score.save(update_fields=["deleted", "deleted_at", "updated_at"])
+            _settle_default_queue_item(score.queue_item_id)
         return self._gm.success_response({"deleted": True})

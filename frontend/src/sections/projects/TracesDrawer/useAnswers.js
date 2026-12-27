@@ -15,8 +15,8 @@ import {
 // What people answered about a session (annotation scores), and the labels of
 // the project one can answer. An answer is kept the moment it is given: each
 // label is saved by itself, one after the other, so that the last answer is
-// the one that stays. An answer taken back is deleted; a queue item that was
-// completed by it stays completed.
+// the one that stays. An answer taken back is deleted, and the server brings the
+// item it stood on in the project's queue in line with that.
 
 const SOURCE = "trace_session";
 const resultOf = (response) =>
