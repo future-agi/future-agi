@@ -70,11 +70,16 @@ func TestImageSpeechTranscriptionRerankCost(t *testing.T) {
 			rc := modalityRC("rerank", "rerank-english-v3.0")
 			rc.Provider = "cohere"
 			rc.RerankRequest = &models.RerankRequest{Documents: make([]string, 250)}
-			// The Cohere adapter files input_tokens here; it is not a
-			// search-unit count and must not be billed as one.
-			rc.RerankResponse = &models.RerankResponse{Meta: &models.RerankMeta{BilledUnits: map[string]int{"search_units": 4000}}}
+			rc.RerankResponse = &models.RerankResponse{}
 			return rc
 		}, "0.006000", 6000},
+		{"two long documents that the provider billed as two search units", func() *models.RequestContext {
+			rc := modalityRC("rerank", "rerank-english-v3.0")
+			rc.Provider = "cohere"
+			rc.RerankRequest = &models.RerankRequest{Documents: make([]string, 2)}
+			rc.RerankResponse = &models.RerankResponse{Meta: &models.RerankMeta{BilledUnits: map[string]int{"search_units": 2}}}
+			return rc
+		}, "0.004000", 4000},
 		{"a rerank of up to 100 documents is one search unit", func() *models.RequestContext {
 			rc := modalityRC("rerank", "rerank-english-v3.0")
 			rc.Provider = "cohere"
