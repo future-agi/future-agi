@@ -1,4 +1,4 @@
-import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
+import { dateRangeText } from "src/components/custom-datepicker/dateRange";
 import ConflictDialog from "src/components/observe-tabs/ConflictDialog";
 import { useTabStore } from "./tabStore";
 import { savedViewStorageKeys } from "./savedViewStorage";
@@ -2475,16 +2475,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       return labels[option] || `Past ${option}`;
     }
     // Custom range — show dates
-    const dates = raw?.dateFilter;
-    if (!dates || dates.length < 2) return "Past 7D";
-    try {
-      const start = new Date(dates[0]);
-      const end = getDateRangeDisplayEnd(dates);
-      if (isNaN(start.getTime()) || isNaN(end.getTime())) return "Past 7D";
-      return `${start.toLocaleDateString()} - ${end.toLocaleDateString()}`;
-    } catch {
-      return "Past 7D";
-    }
+    return dateRangeText(raw?.dateFilter) || "Past 7D";
   }, [selectedTab, primaryTraceDateFilter, primarySpanDateFilter]);
 
   // wasOnSavedViewRef gates the null-branch reset to genuine saved-view →
