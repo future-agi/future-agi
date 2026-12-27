@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "securityscorecard"
-version: "1.0.1"
+version: "1.1.0"
 name: "SecurityScorecard"
 description: "Third-party cyber risk rating platform scoring vendor security across ten risk categories."
 vendor:
@@ -22,8 +22,7 @@ tags:
 docsUrl: "https://securityscorecard.readme.io/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-14"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://securityscorecard.readme.io/"

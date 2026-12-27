@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "local-jaeger-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Jaeger Tracing Local MCP"
 description: "Local stdio MCP server for searching distributed traces, services, and span latencies in Jaeger."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.jaegertracing.io/docs/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://www.jaegertracing.io/docs/"

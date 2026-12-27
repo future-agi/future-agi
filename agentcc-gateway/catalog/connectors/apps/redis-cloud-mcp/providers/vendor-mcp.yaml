@@ -1,14 +1,15 @@
 schema: "connector-manifest/v1#provider"
 app: "redis-cloud-mcp"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "2.0.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "http"
-  url: "https://mcp.redis.io/mcp"
+  url: "https://cloud.mcp.redis.io/mcp"
+  variant: "streamable"
   era: "auto"
 hosted: true
 trusted: false
@@ -18,12 +19,17 @@ auth:
   kind: "api_key"
   credentialParts:
     - in: "header"
-      name: "Authorization"
-      prefix: "Bearer "
+      name: "x-api-key"
       secret: true
-      label: "Redis Cloud MCP Server MCP token"
-      help: "MCP access token from your Redis Cloud MCP Server workspace."
-      helpUrl: "https://redis.io/docs/latest/integrate/redis-mcp/"
+      label: "API account key"
+      help: "The API account key of your Redis Cloud account, under Access Management > API Keys."
+      helpUrl: "https://redis.io/docs/latest/integrate/redis-mcp/remote-cloud-mcp/"
+    - in: "header"
+      name: "x-api-secret-key"
+      secret: true
+      label: "API user key"
+      help: "An API user key of the same Redis Cloud account."
+      helpUrl: "https://redis.io/docs/latest/integrate/redis-mcp/remote-cloud-mcp/"
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"
@@ -36,8 +42,17 @@ lifecycle:
   status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://redis.io/docs/latest/integrate/redis-mcp/"
-    fetchedAt: "2026-12-04"
+    url: "https://redis.io/docs/latest/integrate/redis-mcp/remote-cloud-mcp/"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://redis.io/docs/latest/integrate/redis-mcp/remote-cloud-mcp/"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://redis.io/docs/latest/integrate/redis-mcp/remote-cloud-mcp/"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.credentialParts"
+    url: "https://redis.io/docs/latest/integrate/redis-mcp/remote-cloud-mcp/"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

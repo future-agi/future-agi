@@ -1,0 +1,52 @@
+schema: "connector-manifest/v1#provider"
+app: "looker"
+id: "mcp"
+version: "1.0.0"
+kind: "vendor_mcp"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{instance}/mcp"
+  urlVariables:
+    instance:
+      description: "The host of your Looker-hosted instance, such as company.cloud.looker.com or company.looker.app."
+      pattern: '^[a-z0-9][a-z0-9-]{0,62}(\.[a-z0-9-]{1,63}){0,3}\.(looker\.com|looker\.app)$'
+      scope: "org"
+  variant: "streamable"
+  era: "auto"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+  - "user"
+auth:
+  kind: "mcp_oauth"
+  help: "A Looker admin must turn on MCP and register this app as an OAuth client first."
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "transport.url"
+    url: "https://docs.cloud.google.com/looker/docs/mcp"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://docs.cloud.google.com/looker/docs/mcp"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://docs.cloud.google.com/looker/docs/mcp"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.urlVariables.instance"
+    url: "https://docs.cloud.google.com/looker/docs/mcp"
+    fetchedAt: "2026-12-27"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

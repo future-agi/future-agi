@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hotglue"
-version: "1.0.0"
+version: "1.0.1"
 name: "hotglue"
 description: "Embedded customer integration flows and bidirectional SaaS data pipelines MCP."
 vendor:
@@ -18,7 +18,7 @@ tags:
   - "flows"
   - "tenants"
   - "embedded-etl"
-docsUrl: "https://docs.hotglue.xyz"
+docsUrl: "https://docs.hotglue.com/api-reference/mcp/hotglue-mcp.md"
 defaultProvider: "vendor-mcp"
 lifecycle:
   status: "active"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "matrix-element"
-version: "1.0.0"
+version: "1.0.1"
 name: "Element Matrix"
 description: "Decentralized end-to-end encrypted Matrix messaging and room management server."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://spec.matrix.org/latest/client-server-api/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://spec.matrix.org/latest/client-server-api/"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "freescout"
-version: "1.0.0"
+version: "1.0.1"
 name: "FreeScout"
 description: "Self-hosted open-source shared mailbox and customer support helpdesk server."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://github.com/freescout-helpdesk/freescout/wiki"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://github.com/freescout-helpdesk/freescout/wiki"

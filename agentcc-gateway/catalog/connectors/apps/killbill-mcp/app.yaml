@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "killbill-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Kill Bill Billing MCP"
 description: "Local stdio MCP server for open-source Kill Bill subscription billing and catalog engine."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://killbill.github.io/slate/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://killbill.github.io/slate/"

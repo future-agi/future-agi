@@ -1,14 +1,15 @@
 schema: "connector-manifest/v1#provider"
 app: "cortex-idp-mcp"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "1.1.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "http"
-  url: "https://mcp.getcortexapp.com/mcp"
+  url: "https://mcp.cortex.io/mcp"
+  variant: "streamable"
   era: "auto"
 hosted: true
 trusted: false
@@ -21,9 +22,9 @@ auth:
       name: "Authorization"
       prefix: "Bearer "
       secret: true
-      label: "Cortex Catalog MCP MCP token"
-      help: "MCP access token from your Cortex Catalog MCP workspace."
-      helpUrl: "https://docs.cortex.io/docs/api"
+      label: "Personal access token"
+      help: "Create a personal access token in Cortex under Settings. This is the address for the US; EU workspaces use another one."
+      helpUrl: "https://docs.cortex.io/get-started/cortex-ai-assistant/mcp/configuring-cortex-mcp.md"
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"
@@ -36,8 +37,17 @@ lifecycle:
   status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://docs.cortex.io/docs/api"
-    fetchedAt: "2026-12-04"
+    url: "https://docs.cortex.io/get-started/cortex-ai-assistant/mcp/configuring-cortex-mcp.md"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://docs.cortex.io/get-started/cortex-ai-assistant/mcp/configuring-cortex-mcp.md"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://docs.cortex.io/get-started/cortex-ai-assistant/mcp/configuring-cortex-mcp.md"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.credentialParts"
+    url: "https://docs.cortex.io/get-started/cortex-ai-assistant/mcp/configuring-cortex-mcp.md"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

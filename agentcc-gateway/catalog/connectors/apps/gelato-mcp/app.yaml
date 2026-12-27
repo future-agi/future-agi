@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "gelato-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Gelato Print MCP"
 description: "Route local print-on-demand posters, photobooks, and merch across 32 countries via Gelato MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://dashboard.gelato.com/docs/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://dashboard.gelato.com/docs/"

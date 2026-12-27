@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "stack-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "Stack AI"
 description: "Enterprise no-code AI workflow builder connecting LLMs to internal knowledge bases."
 vendor:
@@ -18,7 +18,7 @@ tags:
   - "agents"
   - "knowledge-base"
   - "workflows"
-docsUrl: "https://docs.stack-ai.com"
+docsUrl: "https://docs.stackai.com/stackai-mcp/connect-and-choose-your-organization.md"
 defaultProvider: "vendor-mcp"
 lifecycle:
   status: "active"

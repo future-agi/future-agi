@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "keila"
-version: "1.0.0"
+version: "1.0.1"
 name: "Keila"
 description: "Open-source newsletter and email campaign tool managing subscriber forms and segments."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.keila.io/docs/api"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://www.keila.io/docs/api"

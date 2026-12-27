@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "chatwoot"
-version: "1.0.0"
+version: "1.0.1"
 name: "Chatwoot"
 description: "Open-source omnichannel customer engagement suite for self-hosted live chat and support inboxes."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.chatwoot.com/developers/api/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://www.chatwoot.com/developers/api/"

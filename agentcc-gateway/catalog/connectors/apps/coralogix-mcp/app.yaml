@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "coralogix-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Coralogix Observability MCP"
 description: "Remote MCP server for Coralogix DataPrime log analytics, alert rules, and archive queries."
 vendor:
@@ -21,7 +21,9 @@ tags:
 docsUrl: "https://coralogix.com/docs/developer-portal/apis/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
+  replacedBy: "coralogix"
 sources:
   - fact: "vendor.domains"
     url: "https://coralogix.com/docs/developer-portal/apis/"

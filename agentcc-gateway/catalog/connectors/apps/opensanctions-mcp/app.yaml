@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "opensanctions-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "OpenSanctions AML MCP"
 description: "Local stdio MCP server screening entities against OpenSanctions global PEP and sanctions lists."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.opensanctions.org/docs/api/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://www.opensanctions.org/docs/api/"

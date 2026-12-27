@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "imagemagick-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "ImageMagick Local MCP"
 description: "Batch resize, crop, convert color spaces, and composite local raster images via ImageMagick MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://imagemagick.org/script/command-line-processing.php"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://imagemagick.org/script/command-line-processing.php"

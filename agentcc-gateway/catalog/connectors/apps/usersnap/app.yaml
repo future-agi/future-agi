@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "usersnap"
-version: "1.0.0"
+version: "1.0.1"
 name: "Usersnap"
 description: "Visual customer feedback and screenshot bug-reporting platform for support and product teams."
 vendor:
@@ -18,7 +18,7 @@ tags:
   - "feedback-widget"
   - "cx"
   - "triage"
-docsUrl: "https://docs.usersnap.com/"
+docsUrl: "https://help.usersnap.com/docs/mcp-connector.md"
 defaultProvider: "vendor-mcp"
 lifecycle:
   status: "active"

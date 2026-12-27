@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bitbucket-remote-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Bitbucket Cloud MCP"
 description: "Remote MCP server for Bitbucket Cloud repositories, pull request diffs, and pipeline runs."
 vendor:
@@ -22,7 +22,9 @@ tags:
 docsUrl: "https://developer.atlassian.com/cloud/bitbucket/rest/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
+  replacedBy: "bitbucket"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.atlassian.com/cloud/bitbucket/rest/"

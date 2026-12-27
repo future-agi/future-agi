@@ -1,17 +1,19 @@
 schema: "connector-manifest/v1#provider"
 app: "local-hashicorp-tf-mcp"
 id: "local"
-version: "1.0.0"
+version: "1.1.0"
 kind: "vendor_local"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "stdio"
-  command: "npx"
+  command: "docker"
   args:
-    - "-y"
-    - "@hashicorp/terraform-mcp-server"
+    - "run"
+    - "-i"
+    - "--rm"
+    - "hashicorp/terraform-mcp-server"
 hosted: false
 trusted: false
 accountModes:
@@ -29,9 +31,12 @@ quality:
 lifecycle:
   status: "active"
 sources:
-  - fact: "kind"
+  - fact: "transport.command"
     url: "https://github.com/hashicorp/terraform-mcp-server"
-    fetchedAt: "2026-12-04"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.args"
+    url: "https://github.com/hashicorp/terraform-mcp-server"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

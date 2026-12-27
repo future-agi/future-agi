@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cloudcannon"
-version: "1.0.0"
+version: "1.0.1"
 name: "CloudCannon"
 description: "Git-backed visual CMS enabling editorial teams to edit Astro, Next.js, and Hugo sites live."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://cloudcannon.com/documentation/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://cloudcannon.com/documentation/"

@@ -1,0 +1,52 @@
+schema: "connector-manifest/v1#provider"
+app: "netsuite"
+id: "mcp"
+version: "1.0.0"
+kind: "vendor_mcp"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{accountId}.suitetalk.api.netsuite.com/services/mcp/v1/all"
+  urlVariables:
+    accountId:
+      description: "Your NetSuite account ID in lowercase with a hyphen before sb or rp, such as 1234567 or 1234567-sb1."
+      pattern: '^[a-z0-9][a-z0-9-]{1,40}$'
+      scope: "org"
+  variant: "streamable"
+  era: "auto"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+  - "user"
+auth:
+  kind: "mcp_oauth"
+  help: "A NetSuite administrator must turn on the AI Connector Service. Sign in with a role that is not Administrator and has MCP Server Connection."
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "transport.url"
+    url: "https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_0714082142.html"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_0714082142.html"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_0714082142.html"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.urlVariables.accountId"
+    url: "https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_0714082142.html"
+    fetchedAt: "2026-12-27"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

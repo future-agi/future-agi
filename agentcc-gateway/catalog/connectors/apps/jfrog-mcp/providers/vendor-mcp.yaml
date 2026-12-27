@@ -1,29 +1,29 @@
 schema: "connector-manifest/v1#provider"
 app: "jfrog-mcp"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "2.0.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "http"
-  url: "https://mcp.jfrog.io/mcp"
+  url: "https://{host}/mcp"
+  urlVariables:
+    host:
+      description: "Your JFrog Platform host, such as company.jfrog.io."
+      pattern: '^[a-z0-9][a-z0-9-]{0,62}\.jfrog\.io$'
+      scope: "org"
+  variant: "streamable"
   era: "auto"
 hosted: true
 trusted: false
 accountModes:
   - "agent"
+  - "user"
 auth:
-  kind: "api_key"
-  credentialParts:
-    - in: "header"
-      name: "Authorization"
-      prefix: "Bearer "
-      secret: true
-      label: "JFrog Platform MCP MCP token"
-      help: "MCP access token from your JFrog Platform MCP workspace."
-      helpUrl: "https://jfrog.com/help/r/jfrog-rest-apis/"
+  kind: "mcp_oauth"
+  help: "A JFrog Platform admin must turn on the JFrog MCP Server under Integrations and allow this sign-in as a callback address."
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"
@@ -36,8 +36,17 @@ lifecycle:
   status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://jfrog.com/help/r/jfrog-rest-apis/"
-    fetchedAt: "2026-12-04"
+    url: "https://docs.jfrog.com/integrations/docs/enable-the-jfrog-mcp-server"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://docs.jfrog.com/integrations/docs/enable-the-jfrog-mcp-server"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://docs.jfrog.com/integrations/docs/enable-the-jfrog-mcp-server"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.urlVariables.host"
+    url: "https://docs.jfrog.com/integrations/docs/enable-the-jfrog-mcp-server"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

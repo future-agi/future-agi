@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "krispcall"
 id: "vendor-mcp"
-version: "1.0.1"
+version: "2.0.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
@@ -9,21 +9,16 @@ vendorStatus:
 transport:
   kind: "http"
   url: "https://mcp.krispcall.com/mcp"
+  variant: "streamable"
   era: "auto"
 hosted: true
 trusted: false
 accountModes:
   - "agent"
+  - "user"
 auth:
-  kind: "api_key"
-  credentialParts:
-    - in: "header"
-      name: "Authorization"
-      prefix: "Bearer "
-      secret: true
-      label: "KrispCall MCP token"
-      help: "MCP access token from your KrispCall workspace."
-      helpUrl: "https://docs.krispcall.com/"
+  kind: "mcp_oauth"
+  help: "Sign in with your KrispCall account."
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"
@@ -33,12 +28,17 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-14"
+  status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://docs.krispcall.com/"
-    fetchedAt: "2026-12-04"
+    url: "https://mcp.krispcall.com/.well-known/oauth-protected-resource/mcp"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://mcp.krispcall.com/.well-known/oauth-protected-resource/mcp"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://mcp.krispcall.com/.well-known/oauth-protected-resource/mcp"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

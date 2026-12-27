@@ -1,8 +1,8 @@
 schema: "connector-manifest/v1#app"
 id: "marketo"
-version: "1.0.1"
+version: "2.0.0"
 name: "Adobe Marketo Engage"
-description: "Enterprise B2B marketing automation managing leads, programs, smart lists, and campaigns."
+description: "Work with Marketo Engage leads, programs, emails and forms."
 vendor:
   name: "Adobe"
   domains:
@@ -19,11 +19,10 @@ tags:
   - "programs"
   - "smart-campaigns"
   - "leads"
-docsUrl: "https://experienceleague.adobe.com/en/docs/marketo-developer/marketo/rest/rest-api"
-defaultProvider: "futureagi-rest"
+docsUrl: "https://experienceleague.adobe.com/en/docs/marketo-developer/marketo/mcp-server"
+defaultProvider: "mcp"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-14"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://experienceleague.adobe.com/en/docs/marketo-developer/marketo/rest/rest-api"

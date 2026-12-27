@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "wagtail"
-version: "1.0.0"
+version: "1.0.1"
 name: "Wagtail"
 description: "Django-based open-source editorial CMS exposing StreamField pages, images, and snippets."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.wagtail.org/en/stable/advanced_topics/api/v2/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.wagtail.org/en/stable/advanced_topics/api/v2/"

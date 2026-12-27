@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "quantive-results"
-version: "1.0.0"
+version: "1.0.1"
 name: "Quantive Results"
 description: "Enterprise strategy execution and automated OKR key-result tracking via MCP."
 vendor:
@@ -21,7 +21,9 @@ tags:
 docsUrl: "https://docs.quantive.com"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
+  replacedBy: "workboard"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.quantive.com"

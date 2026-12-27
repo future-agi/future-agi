@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "lnbits-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "LNbits Lightning MCP"
 description: "Local stdio MCP server for self-hosted LNbits Lightning wallets and BOLT11 invoices."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://demo.lnbits.com/docs"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://demo.lnbits.com/docs"

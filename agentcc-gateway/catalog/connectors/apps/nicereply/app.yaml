@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "nicereply"
-version: "1.0.0"
+version: "1.0.1"
 name: "Nicereply"
 description: "One-click CSAT, CES, and NPS customer satisfaction survey tool integrated into support tickets."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.nicereply.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.nicereply.com/"

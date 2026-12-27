@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "openbb-mcp"
 id: "local"
-version: "1.0.0"
+version: "1.1.0"
 kind: "vendor_local"
 publisher: "vendor"
 vendorStatus:
@@ -10,7 +10,11 @@ transport:
   kind: "stdio"
   command: "uvx"
   args:
+    - "--from"
+    - "openbb-mcp-server"
     - "openbb-mcp"
+    - "--transport"
+    - "stdio"
 hosted: false
 trusted: false
 accountModes:
@@ -28,9 +32,12 @@ quality:
 lifecycle:
   status: "active"
 sources:
-  - fact: "kind"
-    url: "https://docs.openbb.co/"
-    fetchedAt: "2026-12-04"
+  - fact: "transport.command"
+    url: "https://docs.openbb.co/odp/python/extensions/interface/openbb-mcp"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.args"
+    url: "https://docs.openbb.co/odp/python/extensions/interface/openbb-mcp"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

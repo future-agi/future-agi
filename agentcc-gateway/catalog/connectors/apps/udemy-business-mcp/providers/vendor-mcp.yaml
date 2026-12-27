@@ -1,29 +1,24 @@
 schema: "connector-manifest/v1#provider"
 app: "udemy-business-mcp"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "2.0.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "http"
-  url: "https://mcp.udemy.com/mcp"
+  url: "https://api.udemy.com/mcp"
+  variant: "streamable"
   era: "auto"
 hosted: true
 trusted: false
 accountModes:
   - "agent"
+  - "user"
 auth:
-  kind: "api_key"
-  credentialParts:
-    - in: "header"
-      name: "Authorization"
-      prefix: "Bearer "
-      secret: true
-      label: "Udemy Business MCP MCP token"
-      help: "MCP access token from your Udemy Business MCP workspace."
-      helpUrl: "https://business-support.udemy.com/hc/en-us/articles/115012699288"
+  kind: "mcp_oauth"
+  help: "Sign in with your Udemy Business account."
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"
@@ -36,8 +31,14 @@ lifecycle:
   status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://business-support.udemy.com/hc/en-us/articles/115012699288"
-    fetchedAt: "2026-12-04"
+    url: "https://business-support.udemy.com/hc/en-us/articles/34213384429335-How-to-Integrate-the-Udemy-Business-MCP-Server-With-Your-AI-Tool"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://business-support.udemy.com/hc/en-us/articles/34213384429335-How-to-Integrate-the-Udemy-Business-MCP-Server-With-Your-AI-Tool"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://business-support.udemy.com/hc/en-us/articles/34213384429335-How-to-Integrate-the-Udemy-Business-MCP-Server-With-Your-AI-Tool"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

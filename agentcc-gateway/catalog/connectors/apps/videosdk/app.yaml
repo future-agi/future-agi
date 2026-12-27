@@ -1,8 +1,8 @@
 schema: "connector-manifest/v1#app"
 id: "videosdk"
-version: "1.0.0"
+version: "1.0.1"
 name: "VideoSDK"
-description: "Real-time audio, video, and interactive livestreaming API built for embedded app calls."
+description: "Search and read VideoSDK's documentation for its real-time audio and video SDKs."
 vendor:
   name: "VideoSDK"
   domains:
@@ -18,7 +18,7 @@ tags:
   - "hls"
   - "rtc"
   - "voice-agents"
-docsUrl: "https://docs.videosdk.live/api-reference/realtime-communication/intro"
+docsUrl: "https://docs.videosdk.live/ai-tools/mcp-server"
 defaultProvider: "vendor-mcp"
 lifecycle:
   status: "active"

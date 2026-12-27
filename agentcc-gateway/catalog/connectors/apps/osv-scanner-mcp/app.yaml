@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "osv-scanner-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "OSV Vulnerability MCP"
 description: "Local stdio MCP server querying Google Open Source Vulnerabilities database for package advisories."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://google.github.io/osv.dev/api/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://google.github.io/osv.dev/api/"

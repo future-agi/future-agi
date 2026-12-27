@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "snipcart"
-version: "1.0.0"
+version: "1.0.1"
 name: "Snipcart"
 description: "Developer-first HTML/JS shopping cart adding full checkout, orders, and inventory to any site."
 vendor:
@@ -18,7 +18,7 @@ tags:
   - "orders"
   - "discounts"
   - "inventory"
-docsUrl: "https://docs.snipcart.com/v3/api-reference/introduction"
+docsUrl: "https://docs.snipcart.com/v3/mcp-server/installation"
 defaultProvider: "vendor-mcp"
 lifecycle:
   status: "active"

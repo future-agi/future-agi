@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "poe-api"
-version: "1.0.0"
+version: "1.0.1"
 name: "Poe"
 description: "Multi-model AI bot platform aggregating frontier LLMs and custom creator bots."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://creator.poe.com/docs"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://creator.poe.com/docs"

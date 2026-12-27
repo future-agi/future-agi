@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "elementary-data"
-version: "1.0.0"
+version: "1.0.1"
 name: "Elementary Data"
 description: "dbt-native data observability reporting test results, anomaly alerts, and lineage."
 vendor:
@@ -18,7 +18,7 @@ tags:
   - "dbt-tests"
   - "anomalies"
   - "lineage"
-docsUrl: "https://docs.elementary-data.com"
+docsUrl: "https://docs.elementary-data.com/cloud/mcp/setup-guide"
 defaultProvider: "vendor-mcp"
 lifecycle:
   status: "active"

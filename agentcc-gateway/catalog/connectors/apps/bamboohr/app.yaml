@@ -1,8 +1,8 @@
 schema: "connector-manifest/v1#app"
 id: "bamboohr"
-version: "1.0.1"
+version: "2.0.0"
 name: "BambooHR"
-description: "Access employee directory, worker profiles, time-off requests, and HR metadata via BambooHR."
+description: "Ask about employees, time off and reports in BambooHR."
 vendor:
   name: "BambooHR"
   domains:
@@ -14,18 +14,17 @@ categories:
 tags:
   - "hr"
   - "hr-security"
-docsUrl: "https://documentation.bamboohr.com/reference/get-employee"
-defaultProvider: "futureagi-rest"
+docsUrl: "https://documentation.bamboohr.com/docs/mcp-server"
+defaultProvider: "mcp"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-14"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://documentation.bamboohr.com/reference/get-employee"
     fetchedAt: "2026-12-03"
   - fact: "docsUrl"
-    url: "https://documentation.bamboohr.com/reference/get-employee"
-    fetchedAt: "2026-12-03"
+    url: "https://documentation.bamboohr.com/docs/mcp-server"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

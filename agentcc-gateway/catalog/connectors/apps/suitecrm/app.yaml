@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "suitecrm"
-version: "1.0.0"
+version: "1.0.1"
 name: "SuiteCRM"
 description: "Open-source enterprise CRM server exposing accounts, opportunities, and quotes via stdio MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.suitecrm.com/developer/api/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.suitecrm.com/developer/api/"

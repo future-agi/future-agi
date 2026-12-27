@@ -1,0 +1,66 @@
+schema: "connector-manifest/v1#provider"
+app: "marketo"
+id: "mcp"
+version: "1.0.0"
+kind: "vendor_mcp"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://marketo-mcp.adobe.io/mcp"
+  variant: "streamable"
+  era: "auto"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Marketo-Client-Id"
+      secret: false
+      source: "customer"
+      label: "Client ID"
+      help: "The client ID of the custom service in Marketo under Admin > LaunchPoint. MCP access must be enabled for your Munchkin account."
+      helpUrl: "https://experienceleague.adobe.com/en/docs/marketo-developer/marketo/mcp-server"
+    - in: "header"
+      name: "X-Marketo-Client-Secret"
+      secret: true
+      label: "Client secret"
+      help: "The client secret of the same LaunchPoint service."
+      helpUrl: "https://experienceleague.adobe.com/en/docs/marketo-developer/marketo/mcp-server"
+    - in: "header"
+      name: "X-Marketo-Munchkin-Id"
+      secret: false
+      source: "customer"
+      label: "Munchkin account ID"
+      help: "Your Munchkin account ID, such as 123-ABC-456, under Admin > Munchkin."
+      helpUrl: "https://experienceleague.adobe.com/en/docs/marketo-developer/marketo/mcp-server"
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "transport.url"
+    url: "https://experienceleague.adobe.com/en/docs/marketo-developer/marketo/mcp-server"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://experienceleague.adobe.com/en/docs/marketo-developer/marketo/mcp-server"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://experienceleague.adobe.com/en/docs/marketo-developer/marketo/mcp-server"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.credentialParts"
+    url: "https://experienceleague.adobe.com/en/docs/marketo-developer/marketo/mcp-server"
+    fetchedAt: "2026-12-27"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

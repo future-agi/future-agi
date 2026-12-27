@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "mautic"
-version: "1.0.0"
+version: "1.0.1"
 name: "Mautic"
 description: "Open-source marketing automation platform managing email campaigns, contact segments, and forms."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.mautic.org/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.mautic.org/"

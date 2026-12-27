@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "spdx-license-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "SPDX Legal SBOM MCP"
 description: "Audit SPDX software bills of materials and open-source legal license obligations locally."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://spdx.dev/specifications/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://spdx.dev/specifications/"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "chargepoint-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "ChargePoint EV MCP"
 description: "Monitor commercial EV charging stations, active sessions, and load management via ChargePoint MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.chargepoint.com/businesses/services/api"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://www.chargepoint.com/businesses/services/api"

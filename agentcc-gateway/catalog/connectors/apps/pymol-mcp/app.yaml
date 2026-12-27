@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "pymol-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "PyMOL Molecular Local MCP"
 description: "Visualize local PDB protein complexes, measure binding pocket distances, and ray-trace via PyMOL."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://pymolwiki.org/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://pymolwiki.org/"
