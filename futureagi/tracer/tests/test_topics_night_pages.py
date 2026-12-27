@@ -149,8 +149,9 @@ def world(observe_project):
 def _night_sorts(world) -> dict[str, dict]:
     """What the run writes: in every grouping a topic with a subtopic from a
     third of the sessions in none, another third in the topics there were, and
-    two sessions read meanwhile that go to the new topic. For each grouping the
-    topic it ``made`` and how many sessions each topic has ``held`` after it."""
+    two sessions read meanwhile that go to the new topic; and a possible new
+    topic. For each grouping the topic it ``made`` and how many sessions each
+    topic has ``held`` after it."""
     project, config = world["project"], world["config"]
     got = {}
     for lens in LENSES:
@@ -187,6 +188,13 @@ def _night_sorts(world) -> dict[str, dict]:
                 world["second"][lens]: was["second"] + len(known) - third // 2,
             },
         }
+    TopicReviewItem.objects.create(
+        project=project,
+        lens="want",
+        proposed_name=f"{TONIGHT} by phone",
+        sessions=40,
+        merge_suggestion=got["want"]["made"],
+    )
     night.note_moved(project)
     return got
 
@@ -427,6 +435,12 @@ def test_every_page_stays_as_it_was_through_the_run_and_follows_at_its_end(
     name = got["want"]["made"].name
     assert name in json.dumps(after["page of first short"])
     assert name in json.dumps(after["map of short"])
+    listed = after["suggestions"][1]["result"]["items"]
+    assert [item["merge_suggestion"] and item["name"] for item in listed] == [
+        f"{TONIGHT} by phone",
+        None,
+    ]
+    assert after["settings"][1]["result"]["review_count"] == 2
     # Nothing is left of the run.
     assert not Topic.no_workspace_objects.filter(origin_ref__has_key="night").exists()
     rows = TopicAssignment.no_workspace_objects.filter(project=project, topic=None)

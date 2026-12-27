@@ -51,7 +51,7 @@ from tracer.serializers.topics_setup import (
     TopicConfigUpdateV2Serializer,
     TopicConfigV2ResponseSerializer,
 )
-from tracer.services.topics import setup_preview
+from tracer.services.topics import night, setup_preview
 from tracer.services.topics.enable_state import STALLED_REASON, start_stalled
 from tracer.services.topics.gate import topics_gated
 from tracer.utils.workspace_scope import (
@@ -418,9 +418,10 @@ def _config_item(
     project = project or config.project
     lenses = config.lenses or list(BUILTIN_LENSES)
     progress = (config.backfill_progress or {}).get("lenses") or {}
-    review_count = TopicReviewItem.objects.filter(
+    opened = TopicReviewItem.objects.filter(
         project_id=config.project_id, state=TopicReviewState.OPEN
-    ).count()
+    )
+    review_count = night.from_before(config.project_id, opened).count()
     unit = _unit(config, project, saved)
     items = [
         _lens_item(
