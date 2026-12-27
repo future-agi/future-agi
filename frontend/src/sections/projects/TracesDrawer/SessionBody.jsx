@@ -213,6 +213,8 @@ const SessionBody = React.forwardRef(function SessionBody(
     details,
     actions,
     evalCount,
+    evalsUnread = false,
+    onEvalsNear,
     newTask,
     timeline = false,
     onTrace,
@@ -739,6 +741,7 @@ const SessionBody = React.forwardRef(function SessionBody(
       exchanges={exchanges}
       total={total}
       calls={calls}
+      evalsUnread={evalsUnread}
       barred={!wide && isThere && home === null}
       told={told}
       onTold={setTold}
@@ -836,6 +839,7 @@ const SessionBody = React.forwardRef(function SessionBody(
             onTab={onTab}
             hasEvals={unit === "session"}
             evalCount={evalCount}
+            onEvalsNear={onEvalsNear}
             hasWords={isThere && turns.length > 0}
             raw={raw}
             onRaw={onRaw}
@@ -1025,6 +1029,10 @@ SessionBody.propTypes = {
   details: PropTypes.array.isRequired,
   actions: PropTypes.array.isRequired,
   evalCount: PropTypes.number,
+  // The whole session has, or may have, results that were not read yet.
+  evalsUnread: PropTypes.bool,
+  // Somebody comes near the Evals tab.
+  onEvalsNear: PropTypes.func,
   newTask: PropTypes.string,
   // One column: the timeline was asked for.
   timeline: PropTypes.bool,

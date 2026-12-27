@@ -343,7 +343,7 @@ export default function SessionBar({
   facts = null,
   details,
   coverage = null,
-  drawn = true,
+  resting = true,
   gone = false,
   walk = null,
   onStep,
@@ -396,7 +396,7 @@ export default function SessionBar({
             projectId={projectId}
             targetType="session"
             targetId={sessionId}
-            counts={drawn}
+            counts={resting}
             hideZero
             sx={{ height: 28, minWidth: 28 }}
           />
@@ -464,8 +464,9 @@ SessionBar.propTypes = {
   facts: PropTypes.object,
   details: PropTypes.array.isRequired,
   coverage: PropTypes.object,
-  // The words are on the screen: other things may be asked for now.
-  drawn: PropTypes.bool,
+  // The words are on the screen, and none are on their way: what stands
+  // around them may be asked for now.
+  resting: PropTypes.bool,
   // It is not there, or not here: only its name and the way out stand.
   gone: PropTypes.bool,
   walk: PropTypes.object,

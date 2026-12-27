@@ -407791,6 +407791,7 @@
             "properties": {
                 "session_metadata": {
                     "title": "Session metadata",
+                    "description": "The facts of the session as a whole. With 'navigation=none' the first page also has 'total_evals': how many eval results the whole session has, those of its single traces not counted, or null when they could not be counted.",
                     "type": "object",
                     "additionalProperties": true
                 },

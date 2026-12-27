@@ -254,8 +254,10 @@ const readOutput = (value) => {
     return null;
   }
 };
+const RUNS = /^(pending|running)$/i;
 /** The results of the whole session, from the pages the Evals tab reads:
- * `[{name, passed, reason}]`; those that still run are left out. */
+ * `[{name, passed, scored, reason}]`; those that still run are left out. Where
+ * a score judges nothing the word counts that the tab writes beside it. */
 export function sessionResults(pages) {
   return (pages ?? [])
     .flatMap((page) => page?.items ?? [])
@@ -263,17 +265,22 @@ export function sessionResults(pages) {
       const detail = item.detail ?? {};
       const output = readOutput(detail.output_str) ?? readOutput(item.result);
       const score = item.score ?? output?.score ?? detail.output_float ?? null;
-      let passed = detail.output_bool ?? null;
+      // The store has 1 and 0 for it.
+      const verdict = detail.output_bool ?? null;
+      let passed = verdict === null ? null : Boolean(verdict);
       if (passed === null && typeof score === "number") {
         passed = judged(`${score * 100}%`);
       }
       passed ??= judged(output?.choice ?? item.result);
       const errored = item.status === "error" || item.eval_status === "errored";
+      const runs = RUNS.test(item.status) || RUNS.test(item.eval_status);
+      const says = score !== null || passed !== null || detail.output_str;
       return {
         name: item.eval_name || "Eval",
         passed: errored ? null : passed,
+        scored: score !== null,
         reason: Boolean(item.reason),
-        settled: errored || score !== null || passed !== null || item.reason,
+        settled: !runs && Boolean(errored || says || item.reason),
       };
     })
     .filter((one) => one.settled);
@@ -319,13 +326,17 @@ function storedRow({ over, reading, one }) {
  * What evals say in one row: `{missed, text}` or null. `missed`: it broke, by
  * the reading, and no eval found that, which is said only where all of them
  * gave a result and one of them judged the turn that broke or the whole
- * session.
+ * session. `isAll`: every result there is stands in `exchanges` and `session`.
+ * `isUnread`: nobody has read those of the whole session. Then only what failed
+ * already is said, for the others may change the rest.
  */
 export function evalsRow({
   over,
   reading,
   exchanges,
   session: results,
+  isAll = true,
+  isUnread = false,
   one = "session",
 }) {
   const turns = exchanges.flatMap((exchange) =>
@@ -337,14 +348,19 @@ export function evalsRow({
   );
   // Until those are there, and for a run or a call, which has no list of its
   // own: what was stored with the reading.
-  if (!turns.length && !results.length) {
-    return storedRow({ over, reading, one });
-  }
-  const failed = [...turns, ...results].filter((v) => v.passed === false);
+  const isStored = !turns.length && !results.length;
+  const said = isStored ? reading.diagnosis.evals : [...turns, ...results];
+  const failed = said.filter((v) => v.passed === false);
+  if (isUnread && !failed.length) return null;
+  if (isStored) return storedRow({ over, reading, one });
   const good = turns.filter((v) => v.passed);
   const whole = results.filter((v) => v.passed);
-  const mute = results.filter((v) => v.passed === null);
-  const open = turns.filter((v) => v.passed === null);
+  const isOpen = (v) => v.passed === null;
+  const mute = results.filter((v) => isOpen(v) && !v.scored);
+  const open = [
+    ...turns.filter(isOpen),
+    ...results.filter((v) => isOpen(v) && v.scored),
+  ];
   const at = [...new Set(good.map((v) => v.index + 1))];
   const text = [
     failed.length > 0 &&
@@ -361,6 +377,7 @@ export function evalsRow({
   return {
     missed:
       isBroken({ over, reading }) &&
+      isAll &&
       saw &&
       !failed.length &&
       !mute.length &&

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { focusManager } from "@tanstack/react-query";
 import {
   app,
   LIST,
@@ -467,7 +468,17 @@ describe("The evals of a session", () => {
     ...over,
   });
 
-  it("are counted once the words are drawn, and not asked for again by their tab", async () => {
+  const tab = () => screen.getByRole("tab", { name: /^Evals/ });
+  const total = () => screen.getByTestId("session-evals-count");
+  const soon = () =>
+    act(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(resolve, 60);
+        }),
+    );
+
+  it("are counted by the words, and read once somebody comes near their tab", async () => {
     const server = serve({
       sessions: {
         [A]: [
@@ -480,22 +491,85 @@ describe("The evals of a session", () => {
     show();
     await showsTurns([1, 2]);
     // Two of the whole session and one of a turn.
-    await waitFor(() =>
-      expect(screen.getByTestId("session-evals-count")).toHaveTextContent("3"),
-    );
-    fireEvent.click(screen.getByRole("tab", { name: /^Evals/ }));
+    expect(total()).toHaveTextContent("3");
+    await waitFor(() => expect(app.comments.counts).toBe(true));
+    await soon();
+    expect(server.evalsAsked()).toBe(0);
+
+    fireEvent.pointerEnter(tab());
+    await waitFor(() => expect(server.evalsAsked()).toBe(1));
+    await soon();
+    fireEvent.click(tab());
     const panel = screen.getByTestId("session-evals");
     expect(within(panel).getByText("Eval 1")).toBeVisible();
     expect(panel).toHaveTextContent(/Tone.*40%/);
-    expect(
-      server.asked.filter(({ path }) => path.endsWith("/eval_logs/")),
-    ).toHaveLength(1);
+    expect(server.evalsAsked()).toBe(1);
+    expect(total()).toHaveTextContent("3");
     // Through the tabs with the arrows as well.
     fireEvent.keyDown(screen.getByRole("tab", { name: /^Evals/ }), {
       key: "ArrowLeft",
     });
     expect(screen.getByRole("tab", { name: "Conversation" })).toHaveFocus();
     await showsTurns([1, 2]);
+  });
+
+  /** Goes to another window, and comes back. */
+  const comesBack = () =>
+    act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+  afterEach(() => focusManager.setFocused(undefined));
+
+  it("are read for their number where the server does not say it", async () => {
+    const server = serve({
+      sessions: { [A]: { rows: traceRows(2), total_evals: undefined } },
+      evals: [one(1), one(2)],
+    });
+    show();
+    await showsTurns([1, 2]);
+    await waitFor(() => expect(total()).toHaveTextContent("2"));
+    expect(server.evalsAsked()).toBe(1);
+  });
+
+  it("are not counted a second time by themselves where the server could not", async () => {
+    const server = serve({
+      sessions: { [A]: { rows: traceRows(2), total_evals: null } },
+      evals: [one(1), one(2)],
+    });
+    show();
+    await showsTurns([1, 2]);
+    await waitFor(() => expect(app.comments.counts).toBe(true));
+    await soon();
+    expect(server.evalsAsked()).toBe(0);
+    expect(screen.queryByTestId("session-evals-count")).toBeNull();
+    fireEvent.pointerEnter(tab());
+    await waitFor(() => expect(total()).toHaveTextContent("2"));
+  });
+
+  it("follow what is new once somebody comes back to the window, as the answers do", async () => {
+    const server = serve({
+      sessions: { [A]: traceRows(2) },
+      evals: [one(1)],
+    });
+    show();
+    await showsTurns([1, 2]);
+    await waitFor(() => expect(server.answersOf()).toEqual([0]));
+    await soon();
+    expect(total()).toHaveTextContent("1");
+    expect(server.evalsAsked()).toBe(0);
+    server.evals.push(one(2));
+    // The answers are read again when they are older than a minute.
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now + 61_000);
+    await comesBack();
+    await waitFor(() => expect(total()).toHaveTextContent("2"));
+    await waitFor(() => expect(server.answersOf()).toEqual([0, 0]));
+    // And the time after that.
+    server.evals.push(one(3));
+    Date.now.mockImplementation(() => now + 122_000);
+    await comesBack();
+    await waitFor(() => expect(total()).toHaveTextContent("3"));
   });
 });
 

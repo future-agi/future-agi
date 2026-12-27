@@ -712,6 +712,52 @@ def _session_evidence_execute(
     )
 
 
+# What the words of a session give the count of its evals: ClickHouse stops it there.
+_EVAL_COUNT_CAP_MS = 1_000
+
+
+def _count_session_evals(
+    analytics: Any,
+    session_id: str,
+    timeout_ms: int,
+    **limits: int,
+) -> int:
+    """How many eval results of the whole session its Evals tab lists. One
+    ClickHouse statement and no Postgres read: it may run in a worker."""
+    from tracer.services.clickhouse.eval_logger_table import (
+        eval_logger_live_state_columns,
+        eval_logger_source,
+        eval_logger_version_column,
+    )
+
+    table, live = eval_logger_source("latest_eval", include_cdc_tombstone_guard=True)
+    live_projection = ", ".join(
+        f"eval_scan.{column}" for column in eval_logger_live_state_columns(table)
+    )
+    query = f"""
+        SELECT count() AS cnt
+        FROM (
+            SELECT
+                eval_scan.id,
+                {live_projection}
+            FROM {table} AS eval_scan
+            WHERE eval_scan.trace_session_id = %(sid)s
+              AND eval_scan.target_type = 'session'
+            ORDER BY eval_scan.{eval_logger_version_column(table)} DESC
+            LIMIT 1 BY eval_scan.id
+        ) AS latest_eval
+        WHERE {live}
+    """
+    rows = analytics.execute_ch_query(
+        query,
+        {"sid": session_id},
+        timeout_ms=timeout_ms,
+        settings=_session_read_settings(max_result_rows=1),
+        **limits,
+    ).data
+    return rows[0]["cnt"] if rows else 0
+
+
 _MAX_EVIDENCE_PAGE_SESSIONS = 500
 
 
@@ -1854,6 +1900,36 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
         with_neighbours = page_number == 0 and navigation == "list"
 
+        # The first words say how many evals the session's tab lists, so that
+        # nobody asks for them to show their number. Counted beside the other
+        # reads; the words never fail for it, nor wait long, and ClickHouse does
+        # not go on with a count that nobody waits for any more.
+        counting = None
+        if page_number == 0 and navigation == "none":
+            cap_ms = read_deadline.remaining_ms(_EVAL_COUNT_CAP_MS)
+            pool = ThreadPoolExecutor(max_workers=1)
+            counting = pool.submit(
+                _count_session_evals,
+                analytics,
+                str(trace_session_id),
+                cap_ms,
+                server_execution_cap_ms=cap_ms,
+            )
+            pool.shutdown(wait=False)
+
+        def eval_count():
+            if counting is None:
+                return {}
+            try:
+                seconds = read_deadline.remaining_ms(_EVAL_COUNT_CAP_MS) / 1000
+                return {"total_evals": counting.result(timeout=seconds)}
+            except Exception as exc:
+                logger.warning(
+                    "session_retrieve_eval_count_unavailable",
+                    error_type=type(exc).__name__,
+                )
+                return {"total_evals": None}
+
         session_group_ids = _expand_session_group(
             analytics, str(trace_session_id), deadline=read_deadline
         )
@@ -1973,6 +2049,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         if not traces_data:
             if with_neighbours:
                 session_metadata.update(neighbours())
+            session_metadata.update(eval_count())
             return self._gm.success_response(
                 {
                     "session_metadata": session_metadata,
@@ -2112,6 +2189,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
         if with_neighbours:
             session_metadata.update(neighbours())
+        session_metadata.update(eval_count())
 
         return self._gm.success_response(
             {
@@ -4999,27 +5077,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 "result_overflow_mode": "throw",
             }
 
-            count_q = f"""
-                SELECT count() AS cnt
-                FROM (
-                    SELECT
-                        eval_scan.id,
-                        {live_projection}
-                    FROM {el_table} AS eval_scan
-                    WHERE eval_scan.trace_session_id = %(sid)s
-                      AND eval_scan.target_type = 'session'
-                    ORDER BY eval_scan.{el_version} DESC
-                    LIMIT 1 BY eval_scan.id
-                ) AS latest_eval
-                WHERE {el_pred}
-            """
-            count_r = analytics.execute_ch_query(
-                count_q,
-                {"sid": session_id},
-                timeout_ms=read_deadline.remaining_ms(SESSION_LIST_QUERY_TIMEOUT_MS),
-                settings={**read_settings, "max_result_rows": 1},
+            total = _count_session_evals(
+                analytics,
+                session_id,
+                read_deadline.remaining_ms(SESSION_LIST_QUERY_TIMEOUT_MS),
             )
-            total = count_r.data[0]["cnt"] if count_r.data else 0
 
             items = []
             if total > 0:

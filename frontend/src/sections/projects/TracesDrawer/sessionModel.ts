@@ -711,6 +711,9 @@ export interface SessionSummary {
   total_tokens?: number | null;
   total_traces?: number | null;
   total_traces_count?: number | null;
+  /** How many eval results the whole session has: in the first page of its
+   * words, null where they could not be counted. */
+  total_evals?: number | null;
   user_id?: string | null;
 }
 

@@ -66,6 +66,8 @@ export const useScoresForSource = (
 ) => {
   return useQuery({
     queryKey: scoreKeys.forSource(sourceType, sourceId, projectId),
+    // Without its signal: taken back when a drawer closes, the read after an
+    // answer was saved would leave the one before in its place.
     queryFn: () =>
       modelHubScoresForSource({
         source_type: sourceType,

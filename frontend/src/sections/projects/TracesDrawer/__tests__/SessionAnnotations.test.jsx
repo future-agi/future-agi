@@ -1,5 +1,6 @@
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enqueueSnackbar } from "notistack";
 import {
   app,
   label,
@@ -22,6 +23,11 @@ import {
 } from "src/utils/test-utils";
 import { useScreenChoices } from "../screenChoices";
 import TracesDrawer from "../TracesDrawer";
+
+vi.mock("notistack", async (original) => ({
+  ...(await original()),
+  enqueueSnackbar: vi.fn(),
+}));
 
 const A = SESSION(1);
 const B = SESSION(2);
@@ -61,7 +67,13 @@ const open = async (given = {}, props = {}) => {
 };
 const annotate = () =>
   fireEvent.click(screen.getByRole("button", { name: /^Annotate/ }));
-const form = () => screen.findByTestId("session-annotate-form");
+const fields = () =>
+  screen.getByTestId("session-annotate-form").querySelector(".fields");
+/** The form, once it knows what was answered. */
+const form = async () => {
+  await screen.findByTestId("session-annotate-form");
+  await waitFor(() => expect(fields()).toBeEnabled());
+};
 const card = (name) =>
   screen.getByRole("group", { name: new RegExp(`^${name}, label`) });
 const press = (name, choice) => {
@@ -269,6 +281,233 @@ describe("Answering the labels of a session", () => {
     );
     // Only the form was closed.
     expect(screen.getByTestId("session-screen")).toBeVisible();
+  });
+});
+
+describe("The answers that are stored", () => {
+  const isStored = ({ path }) => path.endsWith("/scores/for-source/");
+  const friendly = () => scoreOf(STARS, { rating: 4 }, { notes: "Friendly" });
+  const star = (n) =>
+    within(card("Rating")).getByRole("button", { name: `${n} of 5` });
+  /** The form as it opens while they are kept back. */
+  const opens = async (given, keep) => {
+    useScreenChoices.setState({ annotating: true });
+    const server = serve({
+      sessions: { [A]: traceRows(2) },
+      labels: [STARS, YES],
+      ...given,
+    });
+    const release = keep(server);
+    render(
+      <TracesDrawer
+        open
+        onClose={() => {}}
+        projectId={PROJECT}
+        rowData={{ session_id: A }}
+        navigationContext={LIST}
+      />,
+    );
+    await screen.findByTestId("session-annotate-form");
+    return { server, release };
+  };
+
+  it("are waited for: until they are here nothing is answered, and nothing lost", async () => {
+    const { server, release } = await opens({ scores: [friendly()] }, (one) =>
+      one.hold(isStored),
+    );
+    expect(kept()).toBe("Loading your answers");
+    expect(card("Rating")).toHaveFocus();
+    fireEvent.keyDown(card("Rating"), { key: "4" });
+    expect(card("Rating")).toHaveFocus();
+    fireEvent.click(star(2));
+    expect(star(2)).toHaveAttribute("aria-pressed", "false");
+    expect(star(2)).toBeDisabled();
+    await release();
+    await waitFor(() => expect(fields()).toBeEnabled());
+    expect(star(4)).toHaveAttribute("aria-pressed", "true");
+    expect(saves(server)).toEqual([]);
+    expect(removals(server)).toEqual([]);
+
+    // What was written about the one before goes along with the new one.
+    fireEvent.keyDown(card("Rating"), { key: "2" });
+    await waitFor(() =>
+      expect(server.scores).toEqual([
+        expect.objectContaining({ value: { rating: 2 }, notes: "Friendly" }),
+      ]),
+    );
+  });
+
+  it("are read again on Retry where they could not be loaded", async () => {
+    const { server, release } = await opens({ scores: [friendly()] }, (one) =>
+      one.refuse(isStored, 400),
+    );
+    await waitFor(() =>
+      expect(kept()).toBe("Your answers could not be loaded. Retry"),
+    );
+    expect(fields()).toBeDisabled();
+    release();
+    const retry = screen.getByRole("button", { name: "Retry" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(fields()).toBeEnabled());
+    expect(star(4)).toHaveAttribute("aria-pressed", "true");
+    // The button is gone, and the keys are still the form's.
+    expect(card("Rating")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement, { key: "2" });
+    await waitFor(() => expect(server.scores[0].value).toEqual({ rating: 2 }));
+  });
+
+  it("are read, and can be changed, where the words could not be loaded", async () => {
+    const { server } = await opens({ scores: [friendly()] }, (one) => {
+      one.refuse(({ path }) => path.endsWith("/query/"), 400);
+    });
+    await waitFor(() => expect(fields()).toBeEnabled());
+    expect(star(4)).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(star(2));
+    await waitFor(() => expect(kept()).toBe("1 of 2 answered, saved"));
+    expect(server.scores[0].value).toEqual({ rating: 2 });
+  });
+
+  /** An answer given while what is kept back is on its way, and the drawer
+   * closed before that. */
+  const leaves = async (keep, scores = [friendly()]) => {
+    const drawer = (isOpen) => (
+      <TracesDrawer
+        open={isOpen}
+        onClose={() => {}}
+        projectId={PROJECT}
+        rowData={{ session_id: A }}
+        navigationContext={LIST}
+      />
+    );
+    useScreenChoices.setState({ annotating: true });
+    const server = serve({
+      sessions: { [A]: traceRows(2) },
+      labels: [STARS],
+      scores,
+    });
+    const { rerender } = render(drawer(true));
+    await form();
+    const release = keep(server);
+    press("Rating", "2 of 5");
+    await waitFor(() => expect(saves(server)).toHaveLength(1));
+    rerender(drawer(false));
+    await waitFor(() =>
+      expect(screen.queryByTestId("session-screen")).toBeNull(),
+    );
+    return { server, release, comesBack: () => rerender(drawer(true)) };
+  };
+  const isSaving = ({ path }) => path.endsWith("/scores/bulk/");
+
+  it("are waited for where the screen is opened again while one is still being saved", async () => {
+    const { release, comesBack } = await leaves((one) => one.hold(isSaving));
+    comesBack();
+    await screen.findByTestId("session-annotate-form");
+    expect(kept()).toBe("Loading your answers");
+    expect(fields()).toBeDisabled();
+    await release();
+    await form();
+    expect(star(2)).toHaveAttribute("aria-pressed", "true");
+    expect(kept()).toBe("1 of 1 answered, saved");
+  });
+
+  it("are said to be without one that could not be saved after the screen was closed", async () => {
+    const told = vi.mocked(enqueueSnackbar).mockClear();
+    const { server, release } = await leaves((one) => {
+      const letGo = one.hold(isSaving);
+      return () => {
+        one.refuse(isSaving);
+        return letGo();
+      };
+    }, []);
+    expect(told).not.toHaveBeenCalled();
+    await release();
+    await waitFor(() =>
+      expect(told).toHaveBeenCalledWith("Your answer could not be saved.", {
+        variant: "error",
+      }),
+    );
+    expect(server.scores).toEqual([]);
+  });
+
+  it.each([
+    ["the read after it was saved is", isStored],
+    ["it is", ({ path }) => path.endsWith("/scores/bulk/")],
+  ])(
+    "are the new ones where the screen is closed while %s on its way",
+    async (_name, onItsWay) => {
+      const drawer = (isOpen) => (
+        <TracesDrawer
+          open={isOpen}
+          onClose={() => {}}
+          projectId={PROJECT}
+          rowData={{ session_id: A }}
+          navigationContext={LIST}
+        />
+      );
+      useScreenChoices.setState({ annotating: true });
+      const server = serve({
+        sessions: { [A]: traceRows(2) },
+        labels: [STARS],
+        scores: [friendly()],
+      });
+      const { rerender } = render(drawer(true));
+      await form();
+      const release = server.hold(onItsWay);
+      const before = server.asked.filter(onItsWay).length;
+      press("Rating", "2 of 5");
+      await waitFor(() =>
+        expect(server.asked.filter(onItsWay)).toHaveLength(before + 1),
+      );
+      rerender(drawer(false));
+      await waitFor(() =>
+        expect(screen.queryByTestId("session-screen")).toBeNull(),
+      );
+      await release();
+      await waitFor(() => expect(server.answersOf()).toEqual([0, 0]));
+      expect(server.scores[0].value).toEqual({ rating: 2 });
+
+      // What stands there at once, before anything is read again.
+      server.hold(isStored);
+      rerender(drawer(true));
+      await form();
+      expect(star(2)).toHaveAttribute("aria-pressed", "true");
+      expect(star(4)).toHaveAttribute("aria-pressed", "false");
+    },
+  );
+
+  it("never replace what somebody is typing", async () => {
+    const { server } = await open({
+      labels: [WHY, STARS, YES],
+      scores: [scoreOf(WHY, { text: "Slow" }), friendly()],
+    });
+    annotate();
+    await form();
+    const text = within(card("Why")).getByRole("textbox", { name: "Why" });
+    const note = screen.getByRole("textbox", { name: "Note for Rating" });
+    fireEvent.change(text, { target: { value: "Too slow" } });
+    fireEvent.change(note, { target: { value: "Polite" } });
+    // Answered in another tab, and read here with the next answer.
+    server.scores = [
+      scoreOf(WHY, { text: "Fast" }),
+      scoreOf(STARS, { rating: 5 }, { notes: "Rude" }),
+    ];
+    press("Resolved", "Yes");
+    await waitFor(() =>
+      expect(star(5)).toHaveAttribute("aria-pressed", "true"),
+    );
+    expect(text).toHaveValue("Too slow");
+    expect(note).toHaveValue("Polite");
+    fireEvent.blur(text);
+    fireEvent.blur(note);
+    await waitFor(() =>
+      expect(server.scores).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ value: { text: "Too slow" } }),
+          expect.objectContaining({ value: { rating: 5 }, notes: "Polite" }),
+        ]),
+      ),
+    );
   });
 });
 

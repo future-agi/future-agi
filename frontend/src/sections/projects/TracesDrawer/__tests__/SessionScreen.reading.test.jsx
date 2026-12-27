@@ -3,6 +3,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   app,
+  beside,
+  holdMoments,
   label,
   LIST,
   page,
@@ -240,6 +242,181 @@ describe("A session that was read, opened in Observe", () => {
     const keys = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
     expect(keys).toHaveTextContent("Annotate");
     expect(keys).not.toHaveTextContent("AI");
+  });
+
+  it("names the evals of the session, which are read for it alone", async () => {
+    const passed = {
+      id: "e1",
+      eval_name: "Tone",
+      result: "Passed",
+      score: null,
+      status: "completed",
+      detail: { output_bool: 1 },
+      created_at: "2026-12-01T10:00:00Z",
+    };
+    const more = { evals: [passed] };
+    const server = serveRead({ [A]: rows(3, 2) }, { [A]: read(A, 3, 2) }, more);
+    const view = render(drawer());
+    expect(await claim()).toBeVisible();
+    await waitFor(() =>
+      expect(document.querySelector(".claimed")).toHaveTextContent(
+        "1 eval of the whole session passed.",
+      ),
+    );
+    expect(server.evalsAsked()).toBe(1);
+    view.unmount();
+
+    // Without a reading the number in the tab is enough.
+    const other = serveRead({ [B]: rows(3, 2) }, {}, more);
+    render(drawer({ rowData: { session_id: B } }));
+    await showsTurns([1, 2, 3]);
+    expect(screen.getByTestId("session-evals-count")).toHaveTextContent("1");
+    await waitFor(() => expect(readings(other)).toHaveLength(1));
+    await soon();
+    expect(other.evalsAsked()).toBe(0);
+  });
+
+  it("says nothing of evals until the session's results are read, at once with it", async () => {
+    const whole = {
+      id: "e1",
+      eval_name: "Refund policy",
+      result: "Failed",
+      score: null,
+      status: "completed",
+      detail: { output_bool: 0 },
+      created_at: "2026-12-01T10:00:00Z",
+    };
+    // An eval of the very turn that broke passed.
+    const talk = rows(3, 2, {
+      evals_metrics: { a: { name: "Tone", score: 100 } },
+    });
+    const server = serveRead(
+      { [A]: talk, [B]: rows(2, 1) },
+      { [A]: read(A, 3, 2) },
+      { evals: [whole] },
+    );
+    const letGo = server.hold(({ path }) => path.endsWith("/eval_logs/"));
+    // The way to the next session is not known yet.
+    server.hold(beside);
+    holdMoments();
+    render(drawer({ navigationContext: LIST }));
+    expect(await claim()).toBeVisible();
+    await waitFor(() => expect(server.evalsAsked()).toBe(1));
+    // What stands around the words is not asked for yet.
+    expect(app.comments.counts).toBe(false);
+    await soon();
+    const claimed = () => document.querySelector(".claimed");
+    expect(claimed()).not.toHaveTextContent(/No eval failed it|Evals|passed/);
+    await letGo();
+    await waitFor(() =>
+      expect(claimed()).toHaveTextContent(
+        "Refund policy failed. 1 passed, in turn 2.",
+      ),
+    );
+    expect(claimed()).not.toHaveTextContent("No eval failed it");
+    expect(server.evalsAsked()).toBe(1);
+  });
+
+  it("says nothing of evals where they could not be counted, and reads them for nobody", async () => {
+    const talk = rows(3, 2, {
+      evals_metrics: { a: { name: "Tone", score: 100 } },
+    });
+    const server = serveRead(
+      { [A]: { rows: talk, total_evals: null } },
+      { [A]: read(A, 3, 2) },
+    );
+    render(drawer());
+    expect(await claim()).toBeVisible();
+    await waitFor(() => expect(app.comments.counts).toBe(true));
+    await soon();
+    expect(document.querySelector(".claimed")).not.toHaveTextContent(
+      "No eval failed it",
+    );
+    expect(server.evalsAsked()).toBe(0);
+    // Read for their tab they are known, and there are none.
+    fireEvent.pointerEnter(screen.getByRole("tab", { name: /^Evals/ }));
+    await waitFor(() =>
+      expect(document.querySelector(".claimed")).toHaveTextContent(
+        "1 passed, in turn 2. No eval failed it.",
+      ),
+    );
+  });
+
+  describe("says that no eval failed it only where every one there is has said so", () => {
+    const Tone = (score) => ({
+      evals_metrics: { a: { name: "Tone", score } },
+    });
+    const result = (n, over) => ({
+      id: `e${n}`,
+      eval_name: `Eval ${n}`,
+      result: "Passed",
+      score: 1,
+      status: "success",
+      detail: { output_bool: 1 },
+      created_at: "2026-12-01T10:00:00Z",
+      ...over,
+    });
+    const claimed = () => document.querySelector(".claimed");
+    const shows = async (session, evals, more) => {
+      const server = serveRead(
+        { [A]: session },
+        { [A]: read(A, session.length ?? session.rows.length, 2) },
+        { evals },
+      );
+      more?.(server);
+      render(drawer());
+      expect(await claim()).toBeVisible();
+      return server;
+    };
+
+    it.each(["pending", "running"])("not while one is %s", async (status) => {
+      const runs = { result: "", score: null, detail: {}, status };
+      await shows(rows(3, 2), [result(1), result(2, runs)]);
+      await waitFor(() =>
+        expect(claimed()).toHaveTextContent(
+          "1 eval of the whole session passed.",
+        ),
+      );
+      expect(claimed()).not.toHaveTextContent("No eval failed it");
+    });
+
+    it("not while turns are left that were not loaded", async () => {
+      const twelve = rows(12, 2, Tone(100));
+      Object.assign(twelve[11], Tone(0));
+      const server = await shows(twelve, []);
+      await waitFor(() =>
+        expect(claimed()).toHaveTextContent("1 passed, in turn 2."),
+      );
+      expect(claimed()).not.toHaveTextContent("No eval failed it");
+      expect(server.words()).toEqual(["page 0 of 0"]);
+    });
+
+    it("and once all of them passed", async () => {
+      await shows(rows(3, 2, Tone(100)), [result(1)]);
+      await waitFor(() =>
+        expect(claimed()).toHaveTextContent(
+          "1 passed, in turn 2. 1 eval of the whole session passed. No eval failed it.",
+        ),
+      );
+    });
+
+    it.each([
+      ["could not be counted", null, () => {}],
+      [
+        "could not be read",
+        1,
+        (server) => server.refuse(({ path }) => path.endsWith("/eval_logs/")),
+      ],
+    ])(
+      "and names the turn's that failed also where those of the session %s",
+      async (_name, total_evals, more) => {
+        const session = { rows: rows(3, 2, Tone(0)), total_evals };
+        await shows(session, [result(1)], more);
+        await waitFor(() =>
+          expect(claimed()).toHaveTextContent("Tone failed."),
+        );
+      },
+    );
   });
 
   it("holds the place from the first paint only where the opener knows of one", async () => {

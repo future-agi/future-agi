@@ -106,8 +106,9 @@ export interface Walk {
   /** The next one is not read yet, or could not be. */
   waiting?: boolean;
   failed?: boolean;
-  /** Reads the list on where it ends near this one: called once the words are
-   * there, and by a press that can't be answered yet. */
+  /** Reads the list on where it ends near this one: called beside the words of
+   * the one that is opened, after those of one that is gone to, and by a press
+   * that can't be answered yet. */
   readOn?(): void;
   /** What Prev (-1) and Next (1) lead to, by name; "" while not known. */
   nameAt?(step: -1 | 1): string;
