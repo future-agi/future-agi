@@ -952,6 +952,38 @@ Proof: `TestAPolicyReadsTheModelOnEveryRoute`,
 rule on the model, while an application calls the gateway in Google's format. **What to do:**
 take the model out of the rule if calls that it denies may go on there.
 
+### A rule that denies a model holds also when a request falls back to that model
+
+- An organization's own check, or a rule in the gateway's config file, that blocks a model by
+  its name was asked about the first model only. When that one failed and the request went on
+  to a fallback model that the rule denies, the fallback answered. It is not called now, and
+  the request ends with `403` and the refusal of the rule, as with a policy of the key. The
+  refusal names both models. So on `/v1/chat/completions` and `/v1/messages`, streamed or not,
+  and between the targets of a model on `/v1/responses`.
+- The models behind the denied one are not tried.
+- A list of allowed models that does not have the fallback lets the request go on, as before:
+  only a rule that names the fallback refuses it. The request's log has a note of such a rule
+  now. A rule that warns or logs is not asked again. Neither is a check that does not read the
+  model.
+- Another provider of the same model is no fallback model, as before.
+- Write the name of the model alone in such a rule. One with its provider in front
+  (`provider/model`) does not hold on chat, for the first model or for a fallback, unless the
+  provider itself lists the model by that name.
+
+Proof: `TestARuleHoldsForTheModelOfAFallback`,
+`TestARuleIsNotAskedAboutTheSameModelAtAnotherProvider`,
+`TestACheckThatDoesNotReadTheModelRunsOnce`.
+
+**Who notices:** organizations that deny a model by its name, when that model stands behind
+another one that fails. **What to do**, by where it stands:
+
+- in your organization's fallbacks: take it out, or put it last;
+- in the fallbacks of the gateway's config file: save a list of your own for the first model,
+  which is used in its place;
+- in the caller's own request (`models`, or the `x-agentcc-config` header): leave it out there;
+- behind `auto`, which can pick it when its first choice fails: ask for a model by its name;
+- or take the model out of the rule.
+
 ### Daily caps cannot be turned on by API either
 
 - `budgets.admission_caps_enabled: true` is refused with HTTP `400` by every call that
