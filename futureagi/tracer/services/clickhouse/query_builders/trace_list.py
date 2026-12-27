@@ -6427,9 +6427,13 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         """Pivot annotation results keyed by trace_id.
 
         Returns:
-            ``{trace_id: {label_id: annotation_value}}``.
+            ``{trace_id: {label_id: annotation_value}}``, without the values
+            that hold no answer (``list_cell``).
         """
         import json
+
+        # Imported here: the query builders load before the apps.
+        from tracer.services.score_analytics import list_cell
 
         label_types = label_types or {}
         result: dict[str, dict[str, Any]] = {}
@@ -6447,20 +6451,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             else:
                 val = raw_val if isinstance(raw_val, dict) else {}
 
-            if label_type in ("numeric", "star"):
-                value_key = "value" if label_type == "numeric" else "rating"
-                value = val.get(value_key) if isinstance(val, dict) else val
-            elif label_type == "thumbs_up_down":
-                thumb_val = val.get("value") if isinstance(val, dict) else val
-                value = thumb_val in (True, "up", 1, "true")
-            elif label_type == "categorical":
-                value = val.get("selected", []) if isinstance(val, dict) else val
-            elif label_type == "text":
-                value = val.get("text", val) if isinstance(val, dict) else val
-            else:
-                value = val
-
-            result.setdefault(trace_id, {})[label_id] = value
+            value = list_cell(val, label_type)
+            if value is not None:
+                result.setdefault(trace_id, {})[label_id] = value
 
         return result
 

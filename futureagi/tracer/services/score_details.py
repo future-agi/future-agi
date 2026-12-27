@@ -140,12 +140,7 @@ def _text(value: Any) -> str | None:
 
 def parse_value(label: Any, value: Any) -> Any:
     """The answer in one stored value, or None when it holds none."""
-    kind = base.kind_of(label.type)
-    if kind == "numeric":
-        return base.numeric_value(value, label.type)
-    if kind == "categorical":
-        return tuple(base.categorical_values(value, label.type)) or None
-    return base.text_value(value)
+    return base.answer_in(value, label.type)
 
 
 def _answer(label: Any, row: Sequence[Any]) -> Answer:

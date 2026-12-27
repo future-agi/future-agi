@@ -273,6 +273,32 @@ def single_category(value, label_type):
     return values[0] if len(values) == 1 else None
 
 
+def answer_in(value, label_type):
+    """The answer in one stored value, or None when it holds none: a float, a
+    tuple of chosen values or a text."""
+    kind = kind_of(label_type)
+    if kind == "numeric":
+        return numeric_value(value, label_type)
+    if kind == "categorical":
+        return tuple(categorical_values(value, label_type)) or None
+    return text_value(value)
+
+
+def list_cell(value, label_type):
+    """The answer in one stored value as the lists of traces, spans and
+    sessions hold it: a float, whether the thumb is up, the list of chosen
+    options or a text; None when it holds none, so that a list shows what is
+    counted here. The value of a label of another type stays as it is."""
+    if label_type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
+        answer = answer_in(value, label_type)
+        return None if answer is None else answer == ("up",)
+    if label_type == AnnotationTypeChoices.CATEGORICAL.value:
+        return categorical_values(value, label_type) or None
+    if label_type in NUMERIC_TYPES or label_type == AnnotationTypeChoices.TEXT.value:
+        return answer_in(value, label_type)
+    return value
+
+
 # ── aggregates (pure) ───────────────────────────────────────────────────────
 
 
