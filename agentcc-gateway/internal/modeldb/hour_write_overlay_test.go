@@ -21,6 +21,7 @@ func TestSync_ARowWithoutAHourWriteKeepsTheBundledOne(t *testing.T) {
 		{"states none", `"input_cost_per_token":4e-6,"output_cost_per_token":2e-5,"cache_creation_input_token_cost":5e-6`, want(8e-6)},
 		{"states its own", `"input_cost_per_token":4e-6,"output_cost_per_token":2e-5,"cache_creation_input_token_cost":5e-6,"cache_creation_input_token_cost_above_1hr":7e-6`, want(7e-6)},
 		{"another write price", `"input_cost_per_token":4e-6,"output_cost_per_token":2e-5,"cache_creation_input_token_cost":6e-6`, want(6e-6)},
+		{"another output price", `"input_cost_per_token":4e-6,"output_cost_per_token":3e-5,"cache_creation_input_token_cost":5e-6`, want(5e-6) + 1000*1e-5},
 		{"another input price", `"input_cost_per_token":3e-6,"output_cost_per_token":2e-5,"cache_creation_input_token_cost":5e-6`, want(5e-6) - 1000*1e-6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

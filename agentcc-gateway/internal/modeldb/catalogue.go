@@ -127,7 +127,7 @@ func (c *Catalogue) overlay(fetched map[string]*ModelInfo, zero priceDeclaration
 		merged[id] = m
 	}
 	for id, m := range fetched {
-		merged[id] = withHourWrite(m, c.base[id])
+		merged[id] = withBundledRates(m, c.base[id])
 	}
 	// A bundled copy (explicitly created via copyOf, or a bundled
 	// "openai/<model>" duplicate not itself updated in fetched) keeps the
@@ -172,12 +172,14 @@ func (c *Catalogue) recordFailure(err error) {
 	c.info.LastError = err.Error()
 }
 
-// withHourWrite is the fetched entry with the bundled entry's price of a one-hour
-// cache write, when the fetched one states none and is otherwise the same price.
-// Without a price of its own such a write is counted at the five-minute price,
-// which is less than the vendor charges.
-func withHourWrite(fetched, bundled *ModelInfo) *ModelInfo {
-	if bundled == nil || fetched.Pricing.hourWriteRate != nil || bundled.Pricing.hourWriteRate == nil {
+// withBundledRates is the fetched entry with two of the bundled entry's prices, when
+// the fetched one states none and is otherwise at the same price: that of a one-hour
+// cache write, and Anthropic's for a long prompt. Without a price of its own such a
+// write is counted at the five-minute price and a long prompt at the short one's,
+// both less than the vendor charges. So a list that wants to end such a price states
+// the new number; leaving the field out keeps the bundled one.
+func withBundledRates(fetched, bundled *ModelInfo) *ModelInfo {
+	if bundled == nil {
 		return fetched
 	}
 	f, b := fetched.Pricing, bundled.Pricing
@@ -185,8 +187,18 @@ func withHourWrite(fetched, bundled *ModelInfo) *ModelInfo {
 		f.writeRate == nil || b.writeRate == nil || *f.writeRate != *b.writeRate {
 		return fetched
 	}
+	hour := f.hourWriteRate == nil && b.hourWriteRate != nil
+	long := len(f.tiers) == 0 && len(b.tiers) > 0 && fetched.Provider == "anthropic" && bundled.Provider == "anthropic"
+	if !hour && !long {
+		return fetched
+	}
 	own := *fetched
-	own.Pricing.hourWriteRate = b.hourWriteRate
+	if hour {
+		own.Pricing.hourWriteRate = b.hourWriteRate
+	}
+	if long {
+		own.Pricing.tiers = b.tiers
+	}
 	return &own
 }
 
