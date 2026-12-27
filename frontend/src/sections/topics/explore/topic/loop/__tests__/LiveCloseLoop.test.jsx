@@ -958,7 +958,10 @@ describe("Create eval", () => {
     const { create } = await openEval();
     await waitFor(() => expect(create).toBeEnabled());
     fireEvent.click(create);
-    await waitFor(() => expect(h.resume).toHaveBeenCalledWith(uuid(903)));
+    // As a new one does: not what came while it was stopped.
+    await waitFor(() =>
+      expect(h.resume).toHaveBeenCalledWith(uuid(903), { fromNow: true }),
+    );
     await waitFor(() =>
       expect(lastToast()?.[0]).toBe(
         "Eval created: “Refund status”. It now answers every new session.",
@@ -980,8 +983,19 @@ describe("Create eval", () => {
     mount();
     fireEvent.click(tile("Create eval"));
     const view = await drawer("Eval “Refund status”");
+    // What it answers once resumed, what that costs and what it leaves out.
+    expect(
+      await within(view).findByText(
+        "Nothing while paused; then every new session · 0.5 credits each",
+      ),
+    ).toBeVisible();
+    expect(view).toHaveTextContent(
+      "it goes on from now: the sessions that came while it was paused stay unanswered. To have it answer those too, resume it in Tasks.",
+    );
     click(view, "Resume");
-    await waitFor(() => expect(h.resume).toHaveBeenCalledWith(TASK));
+    await waitFor(() =>
+      expect(h.resume).toHaveBeenCalledWith(TASK, { fromNow: true }),
+    );
     expect(h.start).not.toHaveBeenCalled();
   });
 

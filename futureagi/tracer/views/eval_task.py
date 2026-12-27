@@ -92,6 +92,7 @@ from tracer.serializers.eval_task import (
     EvalTaskListWithProjectNameQuerySerializer,
     EvalTaskLogsResponseSerializer,
     EvalTaskMessageResponseSerializer,
+    EvalTaskResumeQuerySerializer,
     EvalTaskSerializer,
     EvalTaskUpdateRequestSerializer,
     EvalTaskUpdateResponseSerializer,
@@ -3526,7 +3527,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
 
     @validated_request(
         request_serializer=EmptyRequestSerializer,
-        query_serializer=EvalTaskIdQuerySerializer,
+        query_serializer=EvalTaskResumeQuerySerializer,
         responses={
             200: EvalTaskMessageResponseSerializer,
             400: ApiErrorResponseSerializer,
@@ -3562,7 +3563,18 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             ).count()
             eval_task.status = EvalTaskStatus.PENDING
             eval_task.failure_reason = None
-            eval_task.save(update_fields=["status", "failure_reason"])
+            fields = ["status", "failure_reason"]
+            if (
+                request.validated_query_data["from_now"]
+                and eval_task.run_type == RunType.CONTINUOUS
+            ):
+                # As an explicit rerun does, coverage begins anew here: with no
+                # cursor the next pass is a complete proof from this floor, so
+                # it leaves out what came before and drops what was pending.
+                eval_task.start_time = timezone.now()
+                eval_task.continuous_cursor = None
+                fields += ["start_time", "continuous_cursor"]
+            eval_task.save(update_fields=fields)
 
             # Pause exits the workflow; resuming starts a fresh run that picks up
             # the remaining pending/running entries.

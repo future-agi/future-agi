@@ -47,6 +47,7 @@ import {
 import {
   SHORT,
   VIEW_MS,
+  capital,
   caseCounts,
   caseResult,
   counted,
@@ -224,7 +225,8 @@ export default function EvalStep({
   const topicRef = { lens, topic_id: topic.id };
   const estimate = useQuery({
     queryKey: ["topics-live-loop", "estimate", projectId, topic.id, filters],
-    enabled: confirming && Boolean(projectId),
+    // A paused one says what an answer costs before it is resumed.
+    enabled: (confirming || (open && paused)) && Boolean(projectId),
     queryFn: ({ signal }) =>
       estimateAsk({
         projectId,
@@ -342,9 +344,11 @@ export default function EvalStep({
       });
       if (typeof created?.id !== "string" || !isUUID(created.id))
         throw new Error("Creation unconfirmed");
-      // One that asked this before, and was replaced since, answers again.
+      // One that asked this before, and was replaced since, answers again:
+      // from now on, as a new one would. What came while it was stopped was
+      // the other's to answer, and is not billed a second time.
       const again = created.matchedStatus === "paused";
-      if (again) await resumeLiveTask(created.id);
+      if (again) await resumeLiveTask(created.id, { fromNow: true });
       close();
       setAttempt(null);
       const notice = createdNotice(again ? undefined : created.matchedStatus);
@@ -385,7 +389,8 @@ export default function EvalStep({
     setBusy(true);
     setError(null);
     try {
-      await resumeLiveTask(made.id);
+      // As the drawer says: what came while it was paused stays unanswered.
+      await resumeLiveTask(made.id, { fromNow: true });
       await refresh();
       enqueueSnackbar(`Resumed. It answers every new ${units.one} again.`, {
         variant: "success",
@@ -420,6 +425,11 @@ export default function EvalStep({
     seed && made && seed !== passesWhenOf(made.question) ? seed : null;
   const saysPasses = passesWhenOf(made?.question);
 
+  const everyNew =
+    plan?.perAnswer != null
+      ? `every new ${units.one} · ${creditCount(plan.perAnswer)} each`
+      : `every new ${units.one}`;
+
   const rows = [
     { label: "Name", value: topic.name },
     {
@@ -436,13 +446,7 @@ export default function EvalStep({
             ? "Not billed"
             : creditWords(plan.credits),
     },
-    {
-      label: "Then",
-      value:
-        plan?.perAnswer != null
-          ? `Every new ${units.one} · ${creditCount(plan.perAnswer)} each`
-          : `Every new ${units.one}`,
-    },
+    { label: "Then", value: capital(everyNew) },
     ...(changing
       ? [
           {
@@ -564,7 +568,7 @@ export default function EvalStep({
             {
               label: "Runs on",
               value: paused
-                ? `Nothing while paused; then every new ${units.one}`
+                ? `Nothing while paused; then ${everyNew}`
                 : `Every new ${units.one}`,
             },
             { label: "Status", value: paused ? "Paused" : "Answering" },
@@ -636,6 +640,11 @@ export default function EvalStep({
             >
               {`Suggested instead: “${suggested}”`}
             </Alert>
+          )}
+          {paused && (
+            <Typography variant="s1" color="text.secondary">
+              {`Resumed here, it goes on from now: the ${units.many} that came while it was paused stay unanswered. To have it answer those too, resume it in Tasks.`}
+            </Typography>
           )}
           {made.shared && (
             <Typography variant="s1" color="text.secondary">

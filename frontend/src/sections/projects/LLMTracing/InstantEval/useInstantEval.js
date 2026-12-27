@@ -924,9 +924,17 @@ export async function stopLiveTask(taskId) {
   }
 }
 
-/** Start a stopped live task answering new rows again. */
-export async function resumeLiveTask(taskId) {
-  await axios.post(endpoints.project.resumeEvalTask(taskId), {});
+/**
+ * Start a stopped live task answering new rows again. It goes back over what
+ * came while it was stopped, and what it still had to answer, unless
+ * `fromNow` leaves both out.
+ */
+export async function resumeLiveTask(taskId, { fromNow = false } = {}) {
+  await axios.post(
+    endpoints.project.resumeEvalTask(taskId),
+    {},
+    ...(fromNow ? [{ params: { from_now: true } }] : []),
+  );
 }
 
 /** Delete a run: it leaves History, and its answers go with it. */
