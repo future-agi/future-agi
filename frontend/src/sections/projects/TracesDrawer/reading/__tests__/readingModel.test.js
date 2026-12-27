@@ -178,6 +178,22 @@ describe("the line above the reply that broke", () => {
     });
   });
 
+  it("has the same colour in the list of the turns as above the reply", () => {
+    const tag = (quotes, more) =>
+      lay(refund({ diagnosis: found({ quotes }), ...more })).turns.get(0).tag;
+    expect(tag([user])).toEqual({
+      text: "broke",
+      red: false,
+      tip: "The reading says it broke here. None of its quotes was found in this turn.",
+    });
+    expect(tag([{ text: "Your refund is done.", turn: 1 }]).red).toBe(true);
+    // A person who names the same turn bears it out.
+    expect(tag([user], { verdicts: [by("Asha", { turn: 1 })] })).toEqual({
+      text: "broke, by Asha",
+      red: true,
+    });
+  });
+
   it("says nothing of a quote that was not found, for it may be of this reply", () => {
     expect(
       lineOf({ text: "Words that are nowhere here", turn: 1 }).notes,

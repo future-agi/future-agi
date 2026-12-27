@@ -404,7 +404,11 @@ export function readingOver(exchanges, reading, { calls = null } = {}) {
           red: false,
           tip: `The reading says it broke here. ${cap(people.by)} found it wrong.`,
         }
-      : { text: `broke${by}`, red: true };
+      : { text: `broke${by}`, red: turn.here.red };
+    if (!people.quiet && !turn.here.red) {
+      turn.tag.tip =
+        "The reading says it broke here. None of its quotes was found in this turn.";
+    }
     if (!people.quiet) turn.proof = proofOf(broken, said);
   }
   if (people.index !== null && !people.same) {
