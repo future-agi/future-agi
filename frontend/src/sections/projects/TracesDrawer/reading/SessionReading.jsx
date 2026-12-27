@@ -7,27 +7,24 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import {
-  useInfiniteQuery,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { Box, Button, Tooltip } from "@mui/material";
 import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { runTopicEdit } from "src/sections/topics/explore/topic/topicEdits";
-import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
 import { liveTopicHref } from "src/sections/topics/explore/live/liveModel";
 import {
   requestTopic,
   useTopicLookupStore,
 } from "src/sections/topics/explore/observe/observeTopicColumn";
+import { useTopicsReadable } from "src/sections/topics/explore/observe/useTopicsReadable";
 import { topicLens } from "src/sections/topics/explore/topicsFromInsights";
 import { useReader } from "../reader/readerContext";
 import { inShort, Press, Square, Ticks } from "../reader/ReaderParts";
 import { tidy } from "../reader/readerText";
 import { cap, WHO } from "../reader/words";
+import { useSessionEvals } from "../SessionEvalsList";
 import {
   endingsOf,
   evalsRow,
@@ -437,12 +434,10 @@ function useTopicsOf({ projectId, unitId, own }) {
   useEffect(() => {
     requestTopic(projectId, unitId);
   }, [projectId, unitId]);
-  // The groupings have the names this project gave them.
-  const { data: config } = useQuery({
-    queryKey: topicsKeys.config(projectId),
-    queryFn: () => null,
-    enabled: false,
-  });
+  // The groupings have the names this project gave them. Nothing is asked for
+  // here, but a refresh of the settings may read them with what this one says:
+  // it is the same read as everywhere else.
+  const { config } = useTopicsReadable(projectId, { enabled: false });
   return {
     others: (entries ?? []).filter(
       (entry) => entry?.topic_id && entry.lens !== own,
@@ -677,14 +672,8 @@ export default function SessionReading({
   useLayoutEffect(() => () => send.current(null), []);
 
   // The same results as the tab shows, once it or the screen has read them:
-  // nothing is asked for here.
-  const results = useInfiniteQuery({
-    queryKey: ["sessionEvalLogs", given.unitId],
-    queryFn: () => null,
-    initialPageParam: 0,
-    getNextPageParam: () => undefined,
-    enabled: false,
-  });
+  // nothing is asked for here, and it is the tab's own read all the same.
+  const results = useSessionEvals(given.unitId, { enabled: false });
   const session = useMemo(
     () => sessionResults(results.data?.pages),
     [results.data],
