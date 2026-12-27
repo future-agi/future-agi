@@ -19,11 +19,11 @@ import {
   noOf,
   quotesOf,
   withQuotes,
-} from "./readerModel";
-import { useReader } from "./readerContext";
-import { CutTip, Door, Letter, Press, Square } from "./ReaderParts";
-import { count, find, same, sizeOf, tidy, tied } from "./readerText";
-import { dayAndClock, lasted, money, WHO } from "./readerWords";
+} from "../reader/conversationModel";
+import { useReader } from "../reader/readerContext";
+import { CutTip, Door, Letter, Press, Square } from "../reader/ReaderParts";
+import { count, find, same, sizeOf, tidy, tied } from "../reader/readerText";
+import { dayAndClock, lasted, money, WHO } from "../reader/words";
 import { BrokeByLine, VerdictLine } from "./ReadingVerdict";
 import { useVerdict } from "./verdictContext";
 import { brokeNow, hereName, hereWords } from "./verdictWords";

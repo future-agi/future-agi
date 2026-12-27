@@ -1,5 +1,5 @@
-import { grouped } from "./readerText";
-import { cap, clock, dateOf, dayOf } from "./readerWords";
+import { grouped } from "../reader/readerText";
+import { cap, clock, dateOf, dayOf } from "../reader/words";
 import { isPlaced, isQuiet, isWrong } from "./verdictModel";
 
 // What the reader, the list and the cards say of a reading that somebody

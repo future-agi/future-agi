@@ -16,8 +16,15 @@ import { typography } from "src/theme/typography";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
+import {
+  answer,
+  called,
+  found,
+  long,
+  refund,
+  said,
+} from "src/sections/projects/TracesDrawer/reading/__tests__/conversations";
 import ConversationReader from "../ConversationReader";
-import { answer, called, found, long, refund, said } from "./conversations";
 
 const theme = createTheme({ palette: palette("light"), typography });
 const ID = refund().unit_id;

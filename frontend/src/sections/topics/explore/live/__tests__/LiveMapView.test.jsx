@@ -17,7 +17,10 @@ import { typography } from "src/theme/typography";
 import { MapView } from "../../ConversationMap";
 import { semanticCloud } from "../../conversationLayout";
 import TopicMap from "../../topic/TopicMap";
-import { found, refund } from "../../../conversation/__tests__/conversations";
+import {
+  found,
+  refund,
+} from "src/sections/projects/TracesDrawer/reading/__tests__/conversations";
 import MapTranscript from "../MapTranscript";
 import { MapLabel } from "../MapMarks";
 
@@ -45,7 +48,7 @@ vi.mock("../../api/topicSessionsApi", () => ({
 const verdicts = vi.hoisted(() => ({
   asked: vi.fn(() => ({ verdict: null })),
 }));
-vi.mock("../../../conversation/useVerdicts", () => ({
+vi.mock("src/sections/projects/TracesDrawer/reading/useVerdicts", () => ({
   default: verdicts.asked,
 }));
 vi.mock("notistack", () => ({

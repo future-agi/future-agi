@@ -6,15 +6,15 @@ import {
   errorMessage,
   errorStatus,
   transcriptQuery,
-} from "../explore/api/topicSessionsApi";
-import { topicsKeys } from "../explore/api/topicsKeys";
+} from "src/sections/topics/explore/api/topicSessionsApi";
+import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
 import {
   retryVerdict,
   saveVerdict,
   verdictsQuery,
-} from "../explore/api/verdictsApi";
+} from "src/sections/topics/explore/api/verdictsApi";
+import { nameOf } from "./readingWords";
 import { counted, withMine } from "./verdictModel";
-import { nameOf } from "./readerWords";
 
 // What people say of the reading of the conversation that is open, and a
 // person's own word on it. The drawer holds this, not the open conversation:

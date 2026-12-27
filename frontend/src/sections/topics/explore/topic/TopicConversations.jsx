@@ -19,9 +19,14 @@ import ErrorState from "src/components/error-state";
 import SideDrawer from "src/components/side-drawer";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { Link as RouterLink } from "react-router-dom";
-import { ConversationRow } from "../../conversation/ReaderList";
-import { markSx, rowSx } from "../../conversation/readerStyles";
-import { plain, tidy } from "../../conversation/readerText";
+import {
+  markSx,
+  rowSx,
+} from "src/sections/projects/TracesDrawer/reader/readerStyles";
+import {
+  plain,
+  tidy,
+} from "src/sections/projects/TracesDrawer/reader/readerText";
 import {
   OUTCOMES,
   isRead,
@@ -30,9 +35,10 @@ import {
   quoteOf,
   usualOutcome,
   wantedOf,
-} from "../../conversation/readerWords";
+} from "src/sections/projects/TracesDrawer/reading/readingWords";
+import { rowWords } from "src/sections/projects/TracesDrawer/reading/verdictWords";
+import { ConversationRow } from "../../conversation/ReaderList";
 import { useOpened } from "../../conversation/useConversationWalk";
-import { rowWords } from "../../conversation/verdictWords";
 import { useTopicSessions } from "../api/topicSessionsApi";
 import { compactCount } from "../live/liveModel";
 import { shortDay } from "../exploreModel";

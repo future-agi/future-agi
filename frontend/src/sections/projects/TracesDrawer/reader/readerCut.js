@@ -1,4 +1,4 @@
-import { inWords } from "./readerWords";
+import { inWords } from "./words";
 
 // Cutting the long messages of the user, in the page: how high a message is
 // drawn is known only there. A cut one shows the part that matters: the words

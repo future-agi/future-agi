@@ -16,9 +16,17 @@ import {
   repeatOf,
   turnsAt,
   withQuotes,
-} from "../readerModel";
-import { lasted, later, money, quoteOf, reactionOf } from "../readerWords";
-import { answer, called, found, long, refund, said } from "./conversations";
+} from "../conversationModel";
+import { lasted, later, money } from "../words";
+import { quoteOf, reactionOf } from "../../reading/readingWords";
+import {
+  answer,
+  called,
+  found,
+  long,
+  refund,
+  said,
+} from "../../reading/__tests__/conversations";
 
 const read = (data, options) => readConversation(data, options);
 const notes = (model) =>

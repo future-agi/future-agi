@@ -8,7 +8,14 @@ import React, {
 import PropTypes from "prop-types";
 import { ToggleButton, ToggleButtonGroup } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { count, grouped, plain, same, tidy } from "./readerText";
+import { Press } from "src/sections/projects/TracesDrawer/reader/ReaderParts";
+import {
+  count,
+  grouped,
+  plain,
+  same,
+  tidy,
+} from "src/sections/projects/TracesDrawer/reader/readerText";
 import {
   isRead,
   nameOf,
@@ -16,10 +23,12 @@ import {
   quoteOf,
   sentenceOf,
   usualOutcome,
-} from "./readerWords";
-import { Press } from "./ReaderParts";
+} from "src/sections/projects/TracesDrawer/reading/readingWords";
+import {
+  rowWords,
+  tally,
+} from "src/sections/projects/TracesDrawer/reading/verdictWords";
 import { WALK_PAGE } from "./useConversationWalk";
-import { rowWords, tally } from "./verdictWords";
 
 // The conversations of the topic. Beside two columns the list takes the
 // place of the claim, so the words that broke stay in sight, and the arrow

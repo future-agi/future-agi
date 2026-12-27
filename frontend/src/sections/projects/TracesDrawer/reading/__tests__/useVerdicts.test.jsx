@@ -11,7 +11,7 @@ vi.mock("src/api/contracts/api-surface", () => ({
   apiPath: (template) => template,
 }));
 
-import { topicsKeys } from "../../explore/api/topicsKeys";
+import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
 import useVerdicts from "../useVerdicts";
 import { RIGHT, WRONG } from "../verdictModel";
 import { found, refund } from "./conversations";

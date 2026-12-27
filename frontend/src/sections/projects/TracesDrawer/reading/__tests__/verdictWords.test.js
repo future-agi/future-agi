@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { readConversation, turnName } from "../readerModel";
-import { quoteOf } from "../readerWords";
+import { readConversation, turnName } from "../../reader/conversationModel";
+import { quoteOf } from "../readingWords";
 import {
   counted,
   isQuiet,

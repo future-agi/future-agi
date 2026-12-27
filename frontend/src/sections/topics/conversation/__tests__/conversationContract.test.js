@@ -10,10 +10,18 @@ import { validateContractedRequestConfig } from "src/api/contracts/openapi-contr
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("src/utils/axios", () => ({ default: http }));
 
+import {
+  answer,
+  found,
+  refund,
+  said,
+} from "src/sections/projects/TracesDrawer/reading/__tests__/conversations";
+import {
+  RIGHT,
+  WRONG,
+} from "src/sections/projects/TracesDrawer/reading/verdictModel";
 import { sessionsParams } from "../../explore/api/topicSessionsApi";
 import { saveVerdict } from "../../explore/api/verdictsApi";
-import { RIGHT, WRONG } from "../verdictModel";
-import { answer, found, refund, said } from "./conversations";
 
 const transcript = (result) =>
   TracerTopicsTranscriptListResponse.parse({ status: true, result }).result;

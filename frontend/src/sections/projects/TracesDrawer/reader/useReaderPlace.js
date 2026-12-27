@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { noOf, placeOf, turnName } from "./conversationModel";
 import { cutMessages, isCutOff } from "./readerCut";
-import { noOf, placeOf, turnName } from "./readerModel";
 import { tidy } from "./readerText";
 
 // Where the reader stands in the words: opening on the break, going to a

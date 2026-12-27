@@ -8,9 +8,9 @@ import React, {
 import PropTypes from "prop-types";
 import { ToggleButton, ToggleButtonGroup, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { useReader } from "./readerContext";
-import { Press, ToTurn } from "./ReaderParts";
-import { cap } from "./readerWords";
+import { useReader } from "../reader/readerContext";
+import { Press, ToTurn } from "../reader/ReaderParts";
+import { cap } from "../reader/words";
 import { useVerdict, VerdictContext } from "./verdictContext";
 import { isWrong, placed, pressed, RIGHT, WRONG } from "./verdictModel";
 import {

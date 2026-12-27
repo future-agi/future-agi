@@ -12,14 +12,11 @@ import {
   tidy,
   within,
 } from "./readerText";
+import { cap, clock, dateOf, inWords, WHO } from "./words";
 import {
   adds,
-  cap,
-  clock,
-  dateOf,
   endingOf,
   evalsOf,
-  inWords,
   isRead,
   missedOf,
   nameOf,
@@ -27,11 +24,10 @@ import {
   sentenceOf,
   titleOf,
   wantedOf,
-  WHO,
-} from "./readerWords";
-import { ASKED, countedOf } from "./readerCounts";
-import { doorsOf } from "./readerDoors";
-import { hereName } from "./verdictWords";
+} from "../reading/readingWords";
+import { ASKED, countedOf } from "../reading/readerCounts";
+import { doorsOf } from "../reading/readerDoors";
+import { hereName } from "../reading/verdictWords";
 
 // What the transcript endpoint sends, as the reader shows it: the turns with
 // their messages, each quote of the reading tied to the message whose words

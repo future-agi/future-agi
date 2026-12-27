@@ -1,4 +1,4 @@
-import { find } from "./readerText";
+import { find } from "../reader/readerText";
 
 // The sentence of a reading is the way into the conversation: every name and
 // number in it that stands there, letter for letter, leads to its place, and

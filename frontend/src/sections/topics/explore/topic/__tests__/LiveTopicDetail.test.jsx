@@ -97,7 +97,7 @@ vi.mock("../../../conversation/useConversationWalk", async (original) => ({
   default: (...args) => h.walk(...args),
 }));
 // So does what people say of a reading.
-vi.mock("../../../conversation/useVerdicts", () => ({
+vi.mock("src/sections/projects/TracesDrawer/reading/useVerdicts", () => ({
   default: (...args) => h.verdicts(...args),
 }));
 // Every change is a POST to the edits endpoint; the messages stay real.

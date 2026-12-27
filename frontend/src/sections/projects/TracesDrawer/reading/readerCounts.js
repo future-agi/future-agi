@@ -5,7 +5,7 @@ import {
   ITEM,
   letters,
   wordsIn,
-} from "./readerText";
+} from "../reader/readerText";
 
 // What the page can count of a claim itself: how long the reply is where the
 // user set a length, how many items a list has, whether there is a block of

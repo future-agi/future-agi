@@ -7,11 +7,11 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { grouped } from "src/sections/projects/TracesDrawer/reader/readerText";
 import {
   topicSessionsQuery,
   transcriptQuery,
 } from "../explore/api/topicSessionsApi";
-import { grouped } from "./readerText";
 
 // The list a conversation was opened from: every conversation of the topic
 // in the page's time range and filters, newest first, or only those that

@@ -26,7 +26,7 @@ import {
   reasonOf,
   repeatOf,
   turnName,
-} from "./readerModel";
+} from "./conversationModel";
 import { hideFolded, useReader } from "./readerContext";
 import {
   Findable,
@@ -55,14 +55,14 @@ import {
   moment,
   sameDay,
   WHO,
-} from "./readerWords";
+} from "./words";
 import {
   BrokeBy,
   BrokeWords,
   ItBrokeHere,
   NothingBroke,
-} from "./ReadingVerdict";
-import { useVerdict } from "./verdictContext";
+} from "../reading/ReadingVerdict";
+import { useVerdict } from "../reading/verdictContext";
 
 // One turn of the conversation: what the user said in a bubble at the right,
 // the agent's tool calls as one joined list, its reply as plain text at the

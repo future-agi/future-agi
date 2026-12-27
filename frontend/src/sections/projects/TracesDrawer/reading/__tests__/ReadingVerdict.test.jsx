@@ -9,7 +9,7 @@ import { typography } from "src/theme/typography";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
-import ConversationReader from "../ConversationReader";
+import ConversationReader from "src/sections/topics/conversation/ConversationReader";
 import { withMine } from "../verdictModel";
 import { answer, found, long, refund, said } from "./conversations";
 

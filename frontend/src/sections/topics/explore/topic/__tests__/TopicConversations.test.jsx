@@ -11,7 +11,7 @@ vi.mock("../../api/topicSessionsApi", () => ({
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
-import { found } from "../../../conversation/__tests__/conversations";
+import { found } from "src/sections/projects/TracesDrawer/reading/__tests__/conversations";
 import TopicConversations from "../TopicConversations";
 
 const range = {

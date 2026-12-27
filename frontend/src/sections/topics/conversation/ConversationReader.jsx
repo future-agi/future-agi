@@ -22,47 +22,71 @@ import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { copyToClipboard } from "src/utils/utils";
 import {
+  firstTurns,
+  MANY,
+  noOf,
+  readConversation,
+  turnsAt,
+} from "src/sections/projects/TracesDrawer/reader/conversationModel";
+import { ReaderContext } from "src/sections/projects/TracesDrawer/reader/readerContext";
+import {
+  Press,
+  Square,
+} from "src/sections/projects/TracesDrawer/reader/ReaderParts";
+import { readerSx } from "src/sections/projects/TracesDrawer/reader/readerStyles";
+import {
+  count,
+  grouped,
+  plain,
+  same,
+  tidy,
+} from "src/sections/projects/TracesDrawer/reader/readerText";
+import Turn, {
+  LeftOut,
+  Run,
+} from "src/sections/projects/TracesDrawer/reader/ReaderTurn";
+import useReaderPlace, {
+  isLow,
+  light,
+  stillAt,
+} from "src/sections/projects/TracesDrawer/reader/useReaderPlace";
+import {
+  cap,
+  clock,
+  dayOf,
+  sameDay,
+} from "src/sections/projects/TracesDrawer/reader/words";
+import {
   Actions,
   AllReplies,
   Claim,
   Numbers,
   Rail,
   Stuck,
-} from "./ReaderClaim";
-import { ReaderContext } from "./readerContext";
-import ReaderList from "./ReaderList";
-import { Press, Square } from "./ReaderParts";
-import Turn, { LeftOut, Run } from "./ReaderTurn";
+} from "src/sections/projects/TracesDrawer/reading/ReaderClaim";
+import { VerdictProvider } from "src/sections/projects/TracesDrawer/reading/ReadingVerdict";
 import {
-  firstTurns,
-  MANY,
-  noOf,
-  readConversation,
-  turnsAt,
-} from "./readerModel";
-import { readerSx } from "./readerStyles";
-import { count, grouped, plain, same, tidy } from "./readerText";
-import {
-  cap,
-  clock,
-  dayOf,
   endingOf,
   isRead,
   nameOf,
   outcomeWords,
   reactionOf,
-  sameDay,
   sentenceOf,
   titleOf,
   wantedOf,
-} from "./readerWords";
-import { VerdictProvider } from "./ReadingVerdict";
+} from "src/sections/projects/TracesDrawer/reading/readingWords";
+import { useVerdict } from "src/sections/projects/TracesDrawer/reading/verdictContext";
+import {
+  isQuiet,
+  isWrong,
+} from "src/sections/projects/TracesDrawer/reading/verdictModel";
+import { verdictSx } from "src/sections/projects/TracesDrawer/reading/verdictStyles";
+import {
+  brokeNow,
+  stateWords,
+} from "src/sections/projects/TracesDrawer/reading/verdictWords";
+import ReaderList from "./ReaderList";
 import { awayWords } from "./useConversationWalk";
-import useReaderPlace, { isLow, light, stillAt } from "./useReaderPlace";
-import { useVerdict } from "./verdictContext";
-import { isQuiet, isWrong } from "./verdictModel";
-import { verdictSx } from "./verdictStyles";
-import { brokeNow, stateWords } from "./verdictWords";
 
 // One conversation, read beside what its reading found: the same component
 // for the topic page's drawer and the map's. The claim stands at the left,

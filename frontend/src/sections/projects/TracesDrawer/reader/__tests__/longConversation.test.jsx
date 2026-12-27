@@ -8,8 +8,8 @@ import { typography } from "src/theme/typography";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
-import ConversationReader from "../ConversationReader";
-import { long } from "./conversations";
+import ConversationReader from "src/sections/topics/conversation/ConversationReader";
+import { long } from "../../reading/__tests__/conversations";
 
 // The words in a page that has heights: jsdom gives none, so here a turn is
 // 300 px high, every other row of the words 30, and the drawer 800.

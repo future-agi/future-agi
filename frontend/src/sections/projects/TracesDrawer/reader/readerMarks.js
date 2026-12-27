@@ -12,7 +12,7 @@ import {
   sizeOf,
   widened,
 } from "./readerText";
-import { cap, inWords } from "./readerWords";
+import { cap, inWords } from "./words";
 
 // Marking and folding a message. Both work on a page's tree after it was
 // sanitized, so a message can add nothing of its own to them. A mark is an

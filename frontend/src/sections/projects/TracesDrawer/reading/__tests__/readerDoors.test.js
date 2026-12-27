@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readConversation } from "../readerModel";
+import { readConversation } from "../../reader/conversationModel";
 import { namesIn, numberIn } from "../readerDoors";
 import { answer, found, said } from "./conversations";
 

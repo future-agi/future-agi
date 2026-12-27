@@ -2,14 +2,14 @@ import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { enqueueSnackbar } from "notistack";
 import SideDrawer from "src/components/side-drawer";
+import { count } from "src/sections/projects/TracesDrawer/reader/readerText";
+import { nameOf } from "src/sections/projects/TracesDrawer/reading/readingWords";
+import useVerdicts from "src/sections/projects/TracesDrawer/reading/useVerdicts";
 import { copyToClipboard } from "src/utils/utils";
 import ConversationReader from "../../conversation/ConversationReader";
-import { count } from "../../conversation/readerText";
-import { nameOf } from "../../conversation/readerWords";
 import useConversationWalk, {
   useOpened,
 } from "../../conversation/useConversationWalk";
-import useVerdicts from "../../conversation/useVerdicts";
 import { useTranscript } from "../api/topicSessionsApi";
 import { conversationLink, focusConversation } from "./conversationMark";
 

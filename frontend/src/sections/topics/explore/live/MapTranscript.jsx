@@ -2,8 +2,8 @@ import React from "react";
 import PropTypes from "prop-types";
 import SideDrawer from "src/components/side-drawer";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
+import useVerdicts from "src/sections/projects/TracesDrawer/reading/useVerdicts";
 import ConversationReader from "../../conversation/ConversationReader";
-import useVerdicts from "../../conversation/useVerdicts";
 import { useTranscript } from "../api/topicSessionsApi";
 
 // A dot read in full over the map, with its group's panel left open behind:

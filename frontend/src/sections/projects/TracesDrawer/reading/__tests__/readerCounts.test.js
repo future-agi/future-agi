@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { lengthsIn } from "../readerCounts";
-import { isBorneOut, misfits, readConversation } from "../readerModel";
+import {
+  isBorneOut,
+  misfits,
+  readConversation,
+} from "../../reader/conversationModel";
 import { answer, found, said } from "./conversations";
 
 const words = (n) => Array.from({ length: n }, () => "word").join(" ");
