@@ -201,23 +201,22 @@ Marked.propTypes = {
 
 // An arrow under a line points at a place in it.
 const ARROWS = /^.*\n[^\S\n]*[\^~]+[^\S\n]*$/gm;
-/** Whether code may wrap without an arrow in it pointing elsewhere: no line
- * with one under it is longer than there are letters on a line. */
-export const mayWrap = (code, letters) =>
-  [...code.matchAll(ARROWS)].every(([lines]) => lines.indexOf("\n") <= letters);
-// So many letters of code stand on a line of a user's message, at the least.
-const ON_A_LINE = { wide: 60, narrow: 40 };
+/** How many letters the longest line has that an arrow points into. */
+export const pointedAt = (code) =>
+  Math.max(
+    0,
+    ...[...code.matchAll(ARROWS)].map(([lines]) => lines.indexOf("\n")),
+  );
 
-/** Code a user pasted. It wraps, but where that would turn an arrow away from
- * its place it scrolls in itself. */
+/** Code a user pasted. Its lines wrap, but none that an arrow points into:
+ * where such a line does not fit, the code scrolls in itself. */
 function Pasted({ code, children }) {
-  const { wide } = useReader();
   const [ref, look] = useGoesOn();
-  const wraps = mayWrap(code, wide ? ON_A_LINE.wide : ON_A_LINE.narrow);
+  const least = pointedAt(code);
   return (
     <div
       ref={ref}
-      className={`mono${wraps ? " wraps" : ""}`}
+      className="mono"
       dir="ltr"
       onScroll={look}
       role="group"
@@ -225,7 +224,9 @@ function Pasted({ code, children }) {
       // Its own scroll is reached with the keyboard.
       tabIndex={0}
     >
-      {children}
+      <div style={{ minWidth: least ? `${least}ch` : undefined }}>
+        {children}
+      </div>
     </div>
   );
 }
