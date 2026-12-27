@@ -44,6 +44,10 @@ const toggled = (set, one, on) => {
   else next.delete(one);
   return next;
 };
+// Whether the reply of a turn nobody touched is open: opened at a turn (its
+// number is `home`) only that one is, else every one.
+const isOpenAtFirst = (view, home, index) =>
+  view.all ?? (home === null || index + 1 === home);
 // Whether a reply is more than one glance: only such ones are worth a fold.
 const isLong = (turn) =>
   turn.messages.some(
@@ -240,7 +244,6 @@ const SessionBody = React.forwardRef(function SessionBody(
   const [view, setView] = useState(
     () => held.view ?? { all: null, but: NONE, calls: NONE },
   );
-  const allOpen = view.all ?? home === null;
   useEffect(() => {
     held.view = view;
   }, [held, view]);
@@ -277,7 +280,7 @@ const SessionBody = React.forwardRef(function SessionBody(
   const openTurn = (n) =>
     setView((now) => ({
       ...now,
-      but: toggled(now.but, n - 1, !(now.all ?? home === null)),
+      but: toggled(now.but, n - 1, !isOpenAtFirst(now, home, n - 1)),
     }));
   const place = useReaderPlace({
     root,
@@ -375,7 +378,7 @@ const SessionBody = React.forwardRef(function SessionBody(
               but: toggled(
                 now.but,
                 index,
-                next !== (now.all ?? newest.current.home === null),
+                next !== isOpenAtFirst(now, newest.current.home, index),
               ),
             })),
           `#turn-${index + 1}`,
@@ -419,7 +422,8 @@ const SessionBody = React.forwardRef(function SessionBody(
     [steady, wide, place.rows, held, act],
   );
   const isOpen = (index) =>
-    (searching && found.turns.has(index)) || allOpen !== view.but.has(index);
+    (searching && found.turns.has(index)) ||
+    isOpenAtFirst(view, home, index) !== view.but.has(index);
 
   const goTo = (index, options) => {
     if (tab !== "words") flushSync(() => onTab("words"));
@@ -458,7 +462,7 @@ const SessionBody = React.forwardRef(function SessionBody(
     },
   };
   const foldable = !raw && turns.length > 1 && exchanges.some(isLong);
-  const everyOpen = allOpen && view.but.size === 0;
+  const everyOpen = (view.all ?? home === null) && view.but.size === 0;
   const toggleAll = () =>
     place.keep(() =>
       setView((now) => ({ ...now, all: !everyOpen, but: NONE })),
