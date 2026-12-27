@@ -9459,6 +9459,12 @@ never loosen them. A malformed value gets 400 `invalid_retry_header`.
   (1 to 36,500) set how long request logs, outcomes and attempts are kept. A
   daily job (`agentcc-log-retention`) deletes older rows. With no value set,
   rows are kept, as today. Managed-credit ledger entries are never deleted.
+- The daily jobs delete by nothing else until the people who run the
+  installation set `RETENTION_DELETES_DATA=true`. Until then they count what
+  is past the days of a plan, a contract or a saved policy, and log it as
+  `retention_would_delete`. `python manage.py retention_report` shows the same
+  for each organization. `RETENTION_DELETES_DATA=false` also stops the
+  deletion by saved days.
 - There is no console page for these settings yet.
 
 **N5. Policy rollouts (API only).** The org config's `routing.rollout`

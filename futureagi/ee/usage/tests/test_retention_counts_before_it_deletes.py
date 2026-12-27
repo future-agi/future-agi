@@ -1,0 +1,367 @@
+"""The nightly retention jobs delete nothing for good until a person turns that on.
+
+The jobs came with an update, and what they delete does not come back. While
+``RETENTION_DELETES_DATA`` is not set they count what they would delete, log it, and
+leave every row, spend total, recording and hidden row as it is.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+from io import StringIO
+from unittest.mock import patch
+
+import pytest
+from django.apps import apps
+from django.core.management import call_command
+from django.db import connection
+from django.db.models import Q
+from django.db.models.expressions import RawSQL
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+
+from agentcc.models import (
+    AgentccRequestLog,
+    AgentccRequestOutcome,
+    AgentccSpendLedger,
+)
+from agentcc.services import retention as gw_retention
+from agentcc.services.log_ingestion import _retention_cutoff
+from ee.usage.models.usage import PlanEntitlement
+from ee.usage.services import retention_policy as rp
+from ee.usage.tests.test_retention_needs_a_known_plan import (
+    AGES,
+    _ages_left,
+    _company,
+    _enter_days,
+    _night,
+    billing,  # noqa: F401 - a fixture
+)
+from tfc import retention_switch
+from tfc.temporal.schedules import agentcc_retention, data_retention
+
+pytestmark = pytest.mark.django_db
+
+ALL = (list(AGES),) * 2
+# 365 days are kept, and AGES are 20, 200 and 400 days.
+PAST = 400
+
+
+@pytest.fixture
+def cloud():
+    installed = apps.is_installed
+    with patch.object(
+        apps,
+        "is_installed",
+        side_effect=lambda name: name == "ee.cloud.control_plane" or installed(name),
+    ):
+        yield
+
+
+@pytest.fixture
+def counted():
+    """What the jobs log in place of a deletion, by kind of data."""
+    with patch.object(retention_switch, "logger") as logger:
+        yield lambda: {
+            call.kwargs["data"]: {
+                k: v for k, v in call.kwargs.items() if k not in ("data", "org_id")
+            }
+            for call in logger.info.call_args_list
+        }
+
+
+def _with_more(company):
+    """Costs, an outcome, and logs that are hidden from the customer already."""
+    org = company[0]
+    now = timezone.now()
+    AgentccRequestLog._base_manager.filter(organization=org).update(
+        cost="0.25", api_key_id="key-1", model="a-model"
+    )
+    for age in (20, PAST):
+        AgentccRequestOutcome.objects.create(
+            organization=org,
+            request_id=f"req-{age}",
+            event_id=f"event-{org.pk}-{age}",
+            occurred_at=now - timedelta(days=age),
+        )
+    for age in (30, 500):
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=org,
+            request_id=f"hidden-{age}",
+            started_at=now - timedelta(days=age),
+            deleted=True,
+        )
+    return company
+
+
+def _others_left(company) -> tuple[list[int], list[int]]:
+    """The ages of the eval results and recordings that are still there."""
+    _org, evals, calls = company
+    for row in (*evals.values(), *calls.values()):
+        row.refresh_from_db()
+    return (
+        [age for age, row in evals.items() if not row.deleted],
+        [age for age, call in calls.items() if call.recording_url],
+    )
+
+
+def _logs(org) -> list[str]:
+    return sorted(
+        AgentccRequestLog._base_manager.filter(organization=org).values_list(
+            "request_id", flat=True
+        )
+    )
+
+
+@pytest.mark.parametrize("switch", [None, False], ids=["not set", "off"])
+def test_the_first_nights_on_cloud_count_and_delete_nothing(
+    billing,  # noqa: F811
+    cloud,
+    counted,
+    settings,
+    switch,
+):
+    settings.RETENTION_DELETES_DATA = switch
+    company = _with_more(_company("first night"))
+    org = company[0]
+    _enter_days(org, 100)  # a customer of Cloud types them
+    before = _logs(org)
+
+    for _ in range(2):
+        with patch.object(gw_retention, "_purge") as purge:
+            failed = _night()
+            assert failed == (False, False, [])
+            purge.assert_not_called()
+
+    assert _logs(org) == before
+    assert _others_left(company) == ALL
+    assert AgentccRequestOutcome._base_manager.filter(organization=org).count() == 2
+    assert not AgentccSpendLedger._base_manager.filter(organization=org).exists()
+    oldest = (timezone.now() - timedelta(days=PAST)).date().isoformat()
+    found = {
+        data: (row["days"], row["rows"], row["oldest"][:10], row["already_hidden"])
+        for data, row in counted().items()
+    }
+    assert found == {
+        "gateway_logs": (100, 2, oldest, 1),
+        "gateway_outcomes": (100, 1, oldest, 0),
+        "eval_results": (365, 1, oldest, 0),
+        # The call and its snapshot.
+        "simulation_recordings": (365, 2, oldest, 0),
+    }
+
+
+def test_what_was_counted_is_what_goes_when_it_is_turned_on(
+    billing,  # noqa: F811
+    cloud,
+    counted,
+    settings,
+):
+    company = _with_more(_company("then on"))
+    org = company[0]
+    _night()
+    rows = {data: row["rows"] for data, row in counted().items()}
+
+    settings.RETENTION_DELETES_DATA = True
+    logs = gw_retention.purge_expired_request_logs()
+    _night()
+
+    assert logs == {str(org.pk): {"request_logs": rows["gateway_logs"]}}
+    # No job deletes what is hidden already.
+    assert _logs(org) == ["hidden-30", "hidden-500", "req-20", "req-200"]
+    assert _others_left(company) == ([20, 200], [20, 200])
+    ledger = AgentccSpendLedger._base_manager.get(organization=org)
+    assert (ledger.request_count, float(ledger.cost)) == (1, 0.25)
+
+
+@pytest.mark.parametrize(
+    "switch, left", [(None, [20]), (False, list(AGES)), (True, [20])]
+)
+def test_on_a_server_of_ones_own_the_saved_days_delete(
+    billing,  # noqa: F811
+    counted,
+    settings,
+    switch,
+    left,
+):
+    """There the people who run the server type them. Days of a plan or a row wait."""
+    settings.RETENTION_DELETES_DATA = switch
+    company = _company("own server")
+    org = company[0]
+    _enter_days(org, 100)
+
+    _night()
+
+    logs, evals, recordings = _ages_left(company)
+    assert logs == left
+    kept = [20, 200] if switch else list(AGES)
+    assert (evals, recordings) == (kept, kept)
+    privacy = {"retention": {"request_log_days": 100}}
+    assert gw_retention.log_retention_state(org, privacy)["deletes"] is (
+        switch is not False
+    )
+
+
+def test_shorter_days_of_a_plan_are_counted_beside_saved_ones(
+    billing,  # noqa: F811
+    counted,
+):
+    company = _company("both")
+    org = company[0]
+    _enter_days(org, 300)
+    PlanEntitlement.objects.update_or_create(
+        organization=org,
+        plan="custom",
+        feature="retention_gateway_logs_days",
+        defaults={"value_int": 90},
+    )
+
+    _night()
+
+    assert _ages_left(company)[0] == [20, 200]
+    assert (counted()["gateway_logs"]["days"], counted()["gateway_logs"]["rows"]) == (
+        90,
+        1,
+    )
+
+
+def test_a_late_record_is_kept_while_nothing_is_deleted(
+    billing,  # noqa: F811
+    cloud,
+    settings,
+):
+    org = _company("late record")[0]
+    _enter_days(org, 100)
+    late = timezone.now() - timedelta(days=PAST)
+
+    assert not gw_retention.request_log_expired(org, late)
+    assert _retention_cutoff(org) is None
+
+    settings.RETENTION_DELETES_DATA = True
+    assert gw_retention.request_log_expired(org, late)
+    assert _retention_cutoff(org) is not None
+
+
+def test_the_page_of_cloud_says_what_the_customer_sees(billing, cloud):  # noqa: F811
+    """Cloud takes such logs out of sight each night, with the switch on or off."""
+    org = _company("page")[0]
+    _enter_days(org, 100)
+    privacy = {"retention": {"request_log_days": 100}}
+
+    assert gw_retention.log_retention_state(org, privacy)["deletes"] is True
+
+
+def _report(*args) -> str:
+    out = StringIO()
+    with CaptureQueriesContext(connection) as queries:
+        call_command("retention_report", *args, stdout=out)
+    written = [
+        q["sql"]
+        for q in queries.captured_queries
+        if q["sql"].split(None, 1)[0].upper() in ("INSERT", "UPDATE", "DELETE")
+    ]
+    assert written == []
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("switch", [None, True])
+def test_one_command_shows_it_and_changes_nothing(
+    billing,  # noqa: F811
+    cloud,
+    settings,
+    switch,
+):
+    settings.RETENTION_DELETES_DATA = switch
+    company = _with_more(_company("report"))
+    unread = _company("unread")
+    billing.add(str(unread[0].pk))
+    org_id = str(company[0].pk)
+    before = _logs(company[0])
+
+    text = _report()
+    lines = [json.loads(line) for line in _report("--json").splitlines()]
+
+    assert ("not set" if switch is None else "ON") in text.splitlines()[0]
+    assert "cannot be read" in text and str(unread[0].pk) in text
+    assert _logs(company[0]) == before
+    assert _others_left(company) == ALL
+    oldest = (timezone.now() - timedelta(days=PAST)).date().isoformat()
+    assert {
+        line["data"]: (line["days"], line["rows"], line["oldest"], line["hidden"])
+        for line in lines
+        if line["organization_id"] == org_id
+    } == {
+        "gateway_logs": (365, 1, oldest, 1),
+        "gateway_outcomes": (365, 1, oldest, 0),
+        "eval_results": (365, 1, oldest, 0),
+        "simulation_recordings": (365, 2, oldest, 0),
+    }
+    assert {"organization_id": str(unread[0].pk), "unread": True} in lines
+
+
+def test_the_report_goes_by_the_shorter_days_of_the_job_of_cloud(
+    billing,  # noqa: F811
+    cloud,
+):
+    """That job has days for every company, also for one without a saved row."""
+    from ee.usage.tasks import retention as cloud_job
+
+    saved, plain = _company("saved"), _company("plain")
+    rp.OrganizationRetentionPolicy.objects.filter(organization=plain[0]).delete()
+    days = {str(saved[0].pk): 90, str(plain[0].pk): 14}
+    with patch.object(
+        cloud_job, "recording_days_by_org", lambda _failed: days, create=True
+    ):
+        lines = [json.loads(line) for line in _report("--json").splitlines()]
+
+    found = {
+        line["organization_id"]: (line["days"], line["rows"])
+        for line in lines
+        if line.get("data") == "simulation_recordings"
+    }
+    assert found == {str(saved[0].pk): (90, 4), str(plain[0].pk): (14, 6)}
+
+
+def test_a_count_that_takes_too_long_is_given_up():
+    org = _company("slow")[0]
+    slow = Q(
+        organization=org, request_id__gt=RawSQL("(SELECT '' FROM pg_sleep(1))", [])
+    )
+
+    with patch.object(retention_switch, "COUNT_LIMIT_MS", 50):
+        found = retention_switch.count_expired(AgentccRequestLog, slow, "started_at")
+
+    assert found == {"rows": None, "hidden": None, "oldest": None}
+    assert AgentccRequestLog._base_manager.filter(organization=org).count() == len(AGES)
+
+
+@pytest.mark.parametrize("switch", [None, True])
+def test_the_summary_of_the_night_says_whether_it_only_counted(
+    billing,  # noqa: F811
+    cloud,
+    settings,
+    switch,
+):
+    settings.RETENTION_DELETES_DATA = switch
+    _company("summary")
+    with (
+        patch.object(agentcc_retention, "logger") as logs,
+        patch.object(data_retention, "logger") as others,
+        patch(
+            "ee.usage.services.data_retention_enforcement."
+            "delete_managed_recording_object",
+            return_value=True,
+        ),
+    ):
+        # Without the wrapper, which closes the connection of the test.
+        for activity in (
+            agentcc_retention.purge_expired_agentcc_request_logs_activity,
+            data_retention.enforce_org_data_retention_activity,
+        ):
+            getattr(activity, "_original_func", activity)()
+
+    for logger in (logs, others):
+        said = logger.info.call_args.kwargs
+        assert said["only_counted"] is (switch is None)
+    assert (logs.info.call_args.kwargs["rows_deleted"] == 0) is (switch is None)
