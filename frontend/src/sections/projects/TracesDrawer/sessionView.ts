@@ -1,11 +1,9 @@
 import type { ToolCall } from "./screenTypes";
 
-// View helpers for the session conversation that sit beside the pure model in
-// sessionModel.ts (whose exported API stays fixed): the load-all cap,
-// a trace's tool calls read from its trace detail, and the split of a turn's
-// text into plain and highlighted segments for search.
+// What stands beside the pure model in sessionModel.ts: how many traces the
+// screen holds, and a trace's tool calls read from its trace detail.
 
-// "Load all traces" stops once this many traces are loaded.
+// Loading stops once this many traces are here.
 export const MAX_LOADED_TRACES = 200;
 
 // The parts of GET /tracer/trace/{id}/ (useGetTraceDetail's `data`) read here.
@@ -35,8 +33,7 @@ export interface TraceDetailResult {
   observation_spans?: TraceDetailEntry[] | null;
 }
 
-// One tool call, shaped for ToolCallCard (string | object arguments) and
-// ToolResultCard (no card when `result` is null).
+// One tool call as it was sent; `result` is null where nothing was returned.
 export interface SessionToolCall {
   spanId: string;
   name: string;
@@ -50,8 +47,8 @@ function toolArguments(value: unknown): string | object {
   return String(value);
 }
 
-// No output means no result card: null, undefined, "" and whitespace-only
-// strings all map to null. Other strings pass through unchanged.
+// No output means no result: null, undefined, "" and whitespace-only strings
+// all map to null. Other strings pass through unchanged.
 function toolResult(value: unknown): string | object | null {
   if (value === null || value === undefined) return null;
   if (typeof value === "string") return value.trim() === "" ? null : value;
@@ -155,36 +152,4 @@ export interface HighlightRange {
   start: number;
   end: number;
   index: number;
-}
-
-export interface HighlightSegment {
-  text: string;
-  // The global match index for a highlighted segment, null for plain text.
-  matchIndex: number | null;
-}
-
-// Splits `text` into plain and match segments. Ranges come from searchTurns,
-// so they are in reading order and never overlap. Defensively, a range is
-// clipped to the text and to what earlier ranges left, and dropped when
-// nothing remains, so the segments always join back into exactly `text`.
-export function highlightSegments(
-  text: string,
-  ranges: HighlightRange[],
-): HighlightSegment[] {
-  const segments: HighlightSegment[] = [];
-  let cursor = 0;
-  for (const range of ranges) {
-    const start = Math.max(range.start, cursor);
-    const end = Math.min(range.end, text.length);
-    if (!(start < end)) continue;
-    if (start > cursor) {
-      segments.push({ text: text.slice(cursor, start), matchIndex: null });
-    }
-    segments.push({ text: text.slice(start, end), matchIndex: range.index });
-    cursor = end;
-  }
-  if (cursor < text.length) {
-    segments.push({ text: text.slice(cursor), matchIndex: null });
-  }
-  return segments;
 }

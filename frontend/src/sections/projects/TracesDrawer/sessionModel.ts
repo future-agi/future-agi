@@ -904,38 +904,3 @@ export function buildTimeline(
   bars.sort((a, b) => a.traceIndex - b.traceIndex);
   return { bars, lanes: laneEnds.length, omitted };
 }
-
-export interface SearchMatch {
-  turnKey: string;
-  // Character offsets into the turn's text, end exclusive.
-  start: number;
-  end: number;
-}
-
-// Case-insensitive matches of `query` across turns, in reading order.
-// Whitespace-only queries match nothing; matches never overlap.
-export function searchTurns(
-  turns: ConversationTurn[],
-  query: string,
-): SearchMatch[] {
-  const needle = query.trim();
-  if (!needle) return [];
-  // Matching on the original text keeps offsets exact: lower-casing first can
-  // change a string's length (e.g. "İ"), which would shift every offset.
-  const pattern = new RegExp(
-    needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-    "giu",
-  );
-  const matches: SearchMatch[] = [];
-  for (const turn of turns) {
-    for (const found of turn.text.matchAll(pattern)) {
-      const start = found.index ?? 0;
-      matches.push({
-        turnKey: turn.key,
-        start,
-        end: start + found[0].length,
-      });
-    }
-  }
-  return matches;
-}
