@@ -226,15 +226,16 @@ export async function cancelEvalRun(projectId, runId) {
 
 /**
  * Another eval takes the place of the topic's: the live task is paused, and
- * keeps the answers it gave. One that has not started can't be paused and has
- * none, so it is deleted.
+ * keeps the answers it gave. One that has not started can't be paused: it is
+ * deleted if it never gave any. One that was resumed waits for its start too,
+ * and is left as it is, to be paused once it runs.
  */
 export async function replaceEvalTask(task) {
   if (task.status === "paused") return;
   try {
     await axios.post(endpoints.project.pauseEvalTask(task.id), {});
   } catch (failure) {
-    if (task.status !== "pending") throw failure;
+    if (task.status !== "pending" || task.answers !== 0) throw failure;
     await deleteEvalTask(task);
   }
 }
