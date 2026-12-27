@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -72,7 +73,13 @@ func (l *ProbeLease) Complete(ctx context.Context, err error) {
 		return
 	}
 	if ctx.Err() != nil && !models.ProviderFailureAnswer(err) {
-		err = ctx.Err()
+		if err == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) && answer.ProviderFinishedInTime(ctx) {
+			// The provider delivered its last byte before the deadline; any
+			// deadline expiry happened while the gateway waited for or ran its
+			// own decode turn. Do not penalize the provider's circuit breaker.
+		} else {
+			err = ctx.Err()
+		}
 	}
 	l.once.Do(func() {
 		if l.breaker != nil {

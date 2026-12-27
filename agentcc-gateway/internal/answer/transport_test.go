@@ -75,6 +75,7 @@ func TestAnUnreadAnswerHoldsWhatSuitsTheMemory(t *testing.T) {
 var otherTransports = map[string]string{
 	"providers/gauth/gauth.go":       "tokens of the cloud's metadata server",
 	"providers/bedrock/translate.go": "files that a request names",
+	"providers/registry.go":          "the list of a provider's models",
 }
 
 func TestEveryClientThatCallsModelsUsesTransport(t *testing.T) {

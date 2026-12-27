@@ -13,6 +13,7 @@ import { Box, Typography } from "@mui/material";
 import { useParams, useLocation, useNavigate } from "react-router";
 import { Helmet } from "react-helmet-async";
 import { useUrlState } from "src/routes/hooks/use-url-state";
+import { useAuthContext } from "src/auth/hooks";
 import { endpoints } from "src/utils/axios";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 import { hydrateStoredFilterList } from "src/api/contracts/filter-contract";
@@ -46,6 +47,7 @@ import {
   columnStateToOrder,
   isColumnOrderDirty,
 } from "../LLMTracing/savedViewColumns";
+import { savedViewStorageKeys } from "../LLMTracing/savedViewStorage";
 import ColumnConfigureDropDown from "src/sections/project-detail/ColumnDropdown/ColumnConfigureDropDown";
 
 // Lazy-load graph
@@ -106,6 +108,7 @@ const UsersView = ({
   // Cross-project page (no project in the route): rows carry a Project column.
   const includeProject = !observeId;
   const { currentWorkspaceId } = useWorkspace();
+  const { user } = useAuthContext();
   const location = useLocation();
   const navigate = useNavigate();
   const isObservePath = location.pathname.includes("observe");
@@ -397,7 +400,13 @@ const UsersView = ({
   // Armed on switch-to-default; the [columns] effect resets order to the default.
   const pendingDefaultReorderRef = useRef(false);
 
-  const displayStorageKey = `observe-users-display-${observeId}`;
+  const displayStorageKey = savedViewStorageKeys(
+    user?.id,
+    currentWorkspaceId,
+    observeId ?? "workspace",
+    null,
+    "users",
+  ).display;
 
   // hydratedKeyRef gates the hydrate to once per project. The columns gate
   // below ensures UsersGrid's schema seed has landed first — without it,
@@ -407,7 +416,7 @@ const UsersView = ({
   // closure can't overwrite what we just loaded.
   const skipNextSaveRef = useRef(false);
   useEffect(() => {
-    if (activeViewTabId) return;
+    if (!displayStorageKey || activeViewTabId) return;
     if (!columns || columns.length === 0) return;
     if (hydratedKeyRef.current === displayStorageKey) return;
     hydratedKeyRef.current = displayStorageKey;
@@ -443,7 +452,7 @@ const UsersView = ({
   // Default tab only — saved views own their persistence via the explicit
   // Save view button.
   useEffect(() => {
-    if (activeViewTabId) return;
+    if (!displayStorageKey || activeViewTabId) return;
     if (hydratedKeyRef.current !== displayStorageKey) return;
     if (skipNextSaveRef.current) {
       skipNextSaveRef.current = false;
@@ -513,7 +522,9 @@ const UsersView = ({
         // displayStorageKey and won't re-fire on a same-project saved-view
         // → default transition.
         try {
-          const raw = localStorage.getItem(displayStorageKey);
+          const raw = displayStorageKey
+            ? localStorage.getItem(displayStorageKey)
+            : null;
           if (raw) {
             skipNextSaveRef.current = true;
             const saved = JSON.parse(raw);
@@ -685,7 +696,6 @@ const UsersView = ({
     const baselineExtraFilters = hydrateStoredFilterList(
       activeViewConfig.extra_filters,
     );
-    const baselineDateOption = baselineDisplay.dateFilter?.dateOption ?? null;
 
     // The `actions` column is an always-present UI column (not user data); its
     // visibility/position must not count toward "modified" (TH-6119).
@@ -694,7 +704,7 @@ const UsersView = ({
     );
 
     if (!filtersContentEqual(extraFilters, baselineExtraFilters)) return true;
-    if ((dateFilter?.dateOption ?? null) !== baselineDateOption) return true;
+    if (!dateFilterEqual(dateFilter, baselineDisplay.dateFilter)) return true;
     if (
       baselineDisplay.cellHeight !== undefined &&
       baselineDisplay.cellHeight !== cellHeight
