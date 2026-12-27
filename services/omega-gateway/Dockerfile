@@ -3,6 +3,12 @@
 # registry's index for the new version, and re-run the gateway's tests.
 FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
 
+# The gateway runs Node alone. The base image also brings npm, Corepack and Yarn, whose own packages are where a scan of this
+# image finds its known holes, and system packages that have been repaired since the pinned digest was made.
+RUN apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn* \
+ && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
 WORKDIR /app
 COPY package.json ./
 COPY src ./src
