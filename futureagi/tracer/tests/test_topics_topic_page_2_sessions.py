@@ -239,6 +239,49 @@ def test_a_tool_reply_that_says_the_step_did_not_happen_is_read_from_the_text():
     assert transcript.tool_failed(no_tools) is False
 
 
+def test_a_calls_card_shows_the_reply_its_reading_quotes(
+    auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    caller, agent = "No, I paid 40.", "You get 90 back."
+    quotes = {1: [agent, caller], 2: ["Where is my refund?", caller]}
+    for n, said in quotes.items():
+        reading(
+            observe_project,
+            refunds,
+            n,
+            hours_ago=n,
+            outcome="unresolved",
+            broke_turn=1,
+            quotes=[{"quote": quote, "turn": 1} for quote in said],
+        )
+    call = "\n\n".join(
+        [
+            transcript.CALL_NOTE,
+            "User: Where is my refund?",
+            f"Assistant: {agent}",
+            f"User: {caller}",
+            "Assistant: Thank you for calling, goodbye.",
+        ]
+    )
+    texts = {sid(n): {"content": call, "trace_ids": [], "time": None} for n in quotes}
+    monkeypatch.setattr(transcript, "load_turns", lambda *args: texts)
+
+    response = read(auth_client, observe_project, refunds.id, kind="examples")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # Where only the caller is quoted, neither the goodbye nor the caller's
+    # words stand in for the reply that broke.
+    assert {
+        row["unit_id"]: (row["ask"], row["broke_reply"])
+        for row in response.json()["result"]["rows"]
+    } == {
+        sid(1): ("Where is my refund?", agent),
+        sid(2): ("Where is my refund?", ""),
+    }
+
+
 def test_examples_fall_back_to_the_reading_when_the_text_fails(
     auth_client, observe_project, monkeypatch
 ):

@@ -282,6 +282,8 @@ describe("colour by", () => {
     });
     const other = marks.find((m) => m.id === "other");
     expect(other.tip).toBe("Fits no group yet · 100 runs");
+    const recent = marks.find((m) => m.id === "recent");
+    expect(recent.tip).toContain("next to its group within about 15 minutes");
     const did = groups.map((g) => ({
       ...g,
       topic: { ...g.topic, region: "failed_quietly" },

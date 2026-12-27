@@ -1152,6 +1152,7 @@ _CONTINUE_REASONS = {
     "server_not_found": "This account cannot be connected here.",
     "sign_in_not_served": "This account cannot be connected here.",
     "app_registration_off": "This account cannot be connected here yet.",
+    "another_vendors_sign_in": "This account cannot be connected here.",
 }
 
 

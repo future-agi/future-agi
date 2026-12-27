@@ -567,12 +567,13 @@ func (b *Batch) cutOff() {
 }
 
 // halt lets b start no more items: the gateway stops. Those that run go on, and the
-// others end as soon as they would begin.
+// others are cancelled.
 func (b *Batch) halt() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.halted && b.Status == "processing" {
 		b.halted = true
+		b.cancelTheRest()
 		close(b.halts)
 	}
 }
@@ -616,10 +617,12 @@ func (b *Batch) takes(result *Result) bool {
 	return true
 }
 
-// interrupt ends the items that were cut and have not come back: b is stored now.
-func (b *Batch) interrupt() {
+// interrupt ends b and its items that were cut and have not come back: b is stored now,
+// and kept for retention.
+func (b *Batch) interrupt(retention time.Duration) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.endsAt(time.Now(), retention)
 	for i, r := range b.Results {
 		if r.Status == "pending" {
 			b.Results[i] = &Result{Index: i, Status: "error", Error: interruptedMessage}

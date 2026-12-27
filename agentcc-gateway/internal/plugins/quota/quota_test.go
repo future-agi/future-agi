@@ -281,22 +281,35 @@ func TestSpendPaused(t *testing.T) {
 	}
 }
 
-func TestTotalSpendPaused(t *testing.T) {
-	for key, want := range map[string]bool{
-		"pause:org-1:total_spend":      true,
-		"pause:org-1:managed_spend":    false,
-		"pause:org-1:gateway_requests": false,
-		"pause:org-2:total_spend":      false,
-	} {
-		got, err := New(newFakeRedis(t, fakeRedisHook{key: "2026-12"}), true).TotalSpendPaused(context.Background(), "org-1")
-		if got != want || err != nil {
-			t.Errorf("%s: TotalSpendPaused = %v, %v, want %v", key, got, err, want)
+func TestTotalSpendPauses(t *testing.T) {
+	pauses := TotalSpendPauses(context.Background(), newFakeRedis(t, fakeRedisHook{
+		"pause:org-1:total_spend":      "2026-12",
+		"pause:org-2:managed_spend":    "2026-12",
+		"pause:org-3:gateway_requests": "2026-12",
+		"pause:org-4:total_spend":      "1",
+	}), []string{"org-1", "org-2", "org-3", "org-4", "org-5"})
+	for i, want := range []string{"2026-12", "", "", "1", ""} {
+		if pauses[i].Month != want || pauses[i].Err != nil {
+			t.Errorf("org-%d: %+v, want %q", i+1, pauses[i], want)
 		}
 	}
-	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
-	t.Cleanup(func() { _ = client.Close() })
-	if paused, err := New(client, true).TotalSpendPaused(context.Background(), "org-1"); err == nil {
-		t.Errorf("no server: TotalSpendPaused = %v without an error", paused)
+
+	one := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	one.AddHook(brokenAt("pause:org-2:total_spend"))
+	none := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	t.Cleanup(func() { _, _ = one.Close(), none.Close() })
+	for name, tc := range map[string]struct {
+		client *redis.Client
+		failed []bool
+	}{
+		"one was not read": {one, []bool{false, true, false}},
+		"no server":        {none, []bool{true, true, true}},
+	} {
+		for i, pause := range TotalSpendPauses(context.Background(), tc.client, []string{"org-1", "org-2", "org-3"}) {
+			if pause.Month != "" || (pause.Err != nil) != tc.failed[i] {
+				t.Errorf("%s: org-%d: %+v, want an error: %t", name, i+1, pause, tc.failed[i])
+			}
+		}
 	}
 }
 

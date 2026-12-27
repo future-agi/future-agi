@@ -428,6 +428,15 @@ resolve_standalone_memory_limits() {
   done
 }
 
+# How long supervisord lets the gateway end at a stop. docker-compose.yml sets it
+# beside the stop_grace_period that covers it. An older Compose file gives the
+# container 60 s only, so without it the gateway keeps supervisord's 10 s.
+resolve_standalone_gateway_stop() {
+  export STANDALONE_GATEWAY_STOP_SECONDS="${STANDALONE_GATEWAY_STOP_SECONDS:-10}"
+  [[ "$STANDALONE_GATEWAY_STOP_SECONDS" =~ ^[1-9][0-9]{0,3}$ ]] \
+    || fail "STANDALONE_GATEWAY_STOP_SECONDS must be a number of seconds from 1 to 9999, got '${STANDALONE_GATEWAY_STOP_SECONDS}'"
+}
+
 # The gateway of this image is the only one and has no Redis, so it counts the
 # tool-call limits of runs and virtual servers itself unless the operator says no.
 resolve_standalone_tool_limits() {
@@ -763,6 +772,7 @@ resolve_standalone_account_pools
 resolve_standalone_worker_mode
 resolve_standalone_memory_limits
 resolve_standalone_tool_limits
+resolve_standalone_gateway_stop
 resolve_standalone_integration_encryption_key
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
 # Development (docker-compose.dev.yml, ./bin/dev): reload the API, and the

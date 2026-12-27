@@ -332,6 +332,16 @@ def _read_unit_ids(project, unit: str, window) -> list[str] | None:
     return ids or None
 
 
+def _held_facts(store, project, unit: str, unit_ids, window) -> dict:
+    """{unit id: its live fact's id} of the units discovery may read (the
+    window's when it draws its own sample), taken before it reads them: a
+    unit that has lost that fact by the time the reading is stored was
+    removed meanwhile."""
+    scope = {"unit_ids": set(unit_ids)} if unit_ids else {"window": window}
+    facts = store.facts(project, unit=unit, **scope)
+    return dict(facts.values_list("unit_id", "pk"))
+
+
 def _window(days_from: int = 0, days_to: int = WINDOW_DAYS, end=None):
     end = end or _now()
     return end - timedelta(days=days_to), end - timedelta(days=days_from)
@@ -407,6 +417,28 @@ def _signals(reading: dict) -> dict:
     }
 
 
+def _fact_metrics(numbers: dict | None, text_metrics: dict | None) -> dict:
+    """A fact's numbers: topics-2's for the unit, else the unit text's mapped
+    to the same keys (as the drain does). The unit text's own metrics also
+    carry one source trace id per trace of the unit: those are never stored
+    (a long session's would outgrow the fact's window index row)."""
+    if numbers:
+        return dict(numbers)
+    raw = dict(text_metrics or {})
+    duration_s = raw.get("duration_s")
+    return {
+        "cost_usd": raw.get("cost"),
+        "latency_ms": raw.get("latency_ms"),
+        "tokens": raw.get("tokens"),
+        "error_count": raw.get("errors"),
+        "traces": raw.get("traces"),
+        "turns": raw.get("turns"),
+        "duration_ms": duration_s * 1000
+        if isinstance(duration_s, int | float)
+        else None,
+    }
+
+
 def _unit_data(project_id, unit: str, unit_ids: list[str], window) -> tuple:
     """(attrs, metrics, evals) per unit, through topics-2's ``unit_data``;
     empty where it is absent or can't be read."""
@@ -416,32 +448,39 @@ def _unit_data(project_id, unit: str, unit_ids: list[str], window) -> tuple:
         return {}, {}, {}
     if not unit_ids:
         return {}, {}, {}
+    from tracer.services.analysis_retention import AnalysisSourceExpired
+
     read = []
     for name in ("attrs_for_units", "metrics_for_units", "evals_for_units"):
         try:
             read.append(
                 getattr(unit_data, name)(str(project_id), unit, unit_ids, window) or {}
             )
+        except AnalysisSourceExpired:
+            # What was deleted can't be told apart now: the step is tried
+            # again, as when the units can't be loaded for the same reason.
+            raise
         except Exception:  # noqa: BLE001 - a fact is still written without them
             logger.exception("topics_enable_unit_data_unread", part=name)
             read.append({})
     return tuple(read)
 
 
-def _charge(organization, project, readings: dict, spend, lenses) -> None:
-    """Bills the units read with the model (never those read in basic mode,
-    CONTRACT Q2) on Topics' own credit line."""
+def _charge(organization, project, readings: dict, spend, lenses, progress):
+    """Records what the units read with the model owe (never those read in
+    basic mode, CONTRACT Q2) on Topics' own credit line. Returns what sends
+    it to the usage meter, to call once the transaction is over, or None."""
     read = sum(1 for r in readings.values() if r.get("reading_mode") != "basic")
     if not read:
-        return
+        return None
     try:
         from ee.agenthub.topics import billing
     except ImportError:
-        return
+        return None
     from ee.agenthub.topics.drain import batch_source_id
 
-    source = batch_source_id(project.pk, "setup", [*readings, *lenses])
-    billing.charge_units(organization, project, read, spend, source)
+    source = batch_source_id(project.pk, "setup", [*readings, *lenses], progress)
+    return billing.owe_units(organization, project, read, spend, source)
 
 
 # ─── Step 1: the first topics ────────────────────────────────────────────────
@@ -615,6 +654,7 @@ def run_enable_discover(input: dict) -> dict:
 
         billing.pause_for_credits(config)
         return {"topics": 0, "sampled": 0, "paused": True}
+    held = _held_facts(store, project, unit, unit_ids, window)
     discover = _discover()
     spend = Spend()
     try:
@@ -658,6 +698,7 @@ def run_enable_discover(input: dict) -> dict:
         if requested
         else _unit_data(project.id, unit, list(readings), window)
     )
+    send_charge = None
     with transaction.atomic():
         config = store.lock_for_write(project, config)
         sorted_by_lens: dict[str, dict] = {}
@@ -690,9 +731,18 @@ def run_enable_discover(input: dict) -> dict:
                 embed_model,
                 merge_only=bool(requested),
                 source_data=source_data,
+                held=held,
+                chosen=found.get("chosen"),
             )
             if not local:
-                _charge(organization, project, readings, spend, lens_ids)
+                send_charge = _charge(
+                    organization,
+                    project,
+                    readings,
+                    spend,
+                    lens_ids,
+                    config.backfill_progress,
+                )
             # How the project reads is its own: a grouping split by an
             # attribute was read locally only because it needs no model.
             if readings and not by_attribute:
@@ -702,7 +752,18 @@ def run_enable_discover(input: dict) -> dict:
                     else "model"
                 )
                 config.save(update_fields=["reading_mode", "updated_at"])
+    # The usage meter is on the network: never while the project is locked.
+    if send_charge is not None:
+        send_charge()
     if input.get("initial_ids"):
+        from tracer.services.topics import unread
+
+        # The sweep moves past the units it handed over: the ones not read
+        # are noted, to be tried again.
+        through = {store.canonical_unit_id(unit_id) for unit_id in readings}
+        asked = [store.canonical_unit_id(unit_id) for unit_id in unit_ids or []]
+        failed = [unit_id for unit_id in asked if unit_id not in through]
+        unread.settle(config, failed=failed, through=through, now=_now())
         _launch_layouts(project, config, None)
     logger.info(
         "topics_enable_discovered",
@@ -712,7 +773,14 @@ def run_enable_discover(input: dict) -> dict:
         topics=written,
         cost_usd=round(spend.cost_usd, 6),
     )
-    return {"topics": written, "sampled": int(found.get("sampled") or 0)}
+    # The sort counts these as done, so only the units that were read: the
+    # others come back with its pages. A sweep handed its first units over
+    # (``initial_ids``) and goes on after all of them.
+    drawn = int(found.get("sampled") or 0)
+    return {
+        "topics": written,
+        "sampled": drawn if input.get("initial_ids") else len(readings),
+    }
 
 
 def _write_facts(
@@ -727,12 +795,21 @@ def _write_facts(
     *,
     merge_only: bool,
     source_data: tuple,
+    held: dict | None = None,
+    chosen: dict | None = None,
 ) -> int:
     """A fact per read unit and its assignment per lens. On a new lens of a
     live project (``merge_only``) only that lens's reading and vector are
-    merged into the stored fact."""
+    merged into the stored fact. A unit that has lost the fact ``held`` names
+    (``_held_facts``) is left out, so what was removed does not come back.
+    None, like an empty ``held``, says that no unit had a fact before it was
+    read: none can have lost one, and every reading is stored. Where a model
+    put an answer (``chosen``: {lens: the unit ids it sorted}), the next unit
+    that gives it goes too."""
     try:
-        from tracer.services.topics import store
+        from ee.agenthub.insights.facets import says_nothing
+        from ee.agenthub.topics.choose import statement
+        from tracer.services.topics import same, store
     except ImportError:
         raise _failure("store_unavailable", retry=True) from None
     if not readings or not lens_ids:
@@ -743,6 +820,7 @@ def _write_facts(
         for fact in store.facts(project, unit=unit, unit_ids=set(unit_ids))
     }
     attrs, metrics, evals = source_data
+    held = held or {}
     now = _now()
     written = 0
     for unit_id, reading in readings.items():
@@ -755,11 +833,15 @@ def _write_facts(
         if before is not None:
             lens_readings = {**(before.lens_readings or {}), **lens_readings}
             embeddings = {**(before.embeddings or {}), **embeddings}
+        # The same conversation, met again later, takes this reading.
+        mark = "" if merge_only else str(reading.get("mark") or "")
         if merge_only:
             fields = {"lens_readings": lens_readings, "embeddings": embeddings}
         else:
+            if mark:
+                lens_readings[same.MARK] = mark
             started = _parse_time(reading.get("started_at")) or now
-            unit_metrics = dict(metrics.get(unit_id) or reading.get("metrics") or {})
+            unit_metrics = _fact_metrics(metrics.get(unit_id), reading.get("metrics"))
             duration = unit_metrics.get("duration_ms")
             last_seen = (
                 started + timedelta(milliseconds=float(duration))
@@ -776,9 +858,9 @@ def _write_facts(
                 "sentiment": reading.get("sentiment"),
                 "feeling": str(reading.get("feeling") or ""),
                 "failure_present": bool(reading.get("failure_present")),
-                "failure_mode": str(reading.get("failure_mode") or "")[:255]
-                if reading.get("failure_mode") not in (None, "none")
-                else "",
+                "failure_mode": ""
+                if says_nothing(reading.get("failure_mode"))
+                else str(reading["failure_mode"])[:255],
                 "signals": _signals(reading),
                 "no_tool": bool(reading.get("no_tool")),
                 "silent_failure": bool(reading.get("silent_failure")),
@@ -796,7 +878,16 @@ def _write_facts(
             }
         if embed_model:
             fields["embed_model"] = embed_model
-        fact = store.upsert_fact(project, unit, unit_id, **fields)
+        fact = store.upsert_fact(
+            project,
+            unit,
+            unit_id,
+            replaces=held.get(unit_id),
+            ids=same.reading_ids(project, unit, mark),
+            **fields,
+        )
+        if fact is None:
+            continue
         written += 1
         for lens_id in lens_ids:
             topic_id, sub_id, centroid = sorted_by_lens.get(lens_id, {}).get(
@@ -811,6 +902,11 @@ def _write_facts(
                 distance=_distance(embeddings.get(lens_id), centroid),
                 assigned_by="centroid",
                 taxonomy_version=1,
+                ids=same.answer_ids(
+                    project, lens_id, statement(lens_readings.get(lens_id))
+                )
+                if unit_id in ((chosen or {}).get(lens_id) or ())
+                else (),
             )
     return written
 
@@ -983,6 +1079,10 @@ def run_progress(input: dict) -> dict:
             lenses[lens] = entry
             progress["lenses"] = lenses
         else:
+            from tracer.services.topics import unread
+
+            # A unit whose reading failed is still to be read, not done.
+            done = max(0, done - len(unread.noted(progress)))
             progress["done"] = done
             if total is not None:
                 known = progress.get("total")

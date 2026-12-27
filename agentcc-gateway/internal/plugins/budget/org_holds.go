@@ -47,22 +47,23 @@ func (p *Plugin) orgHoldTTL(ctx context.Context) time.Duration {
 // holds nothing (amount 0): a later attempt can cost more, or have a limit for
 // its own model there (HoldAttempt).
 type orgHold struct {
-	counter  *orgBudgetCounter
-	orgID    string
-	level    string
-	counted  string // the counter in the shared ledger; level names the budget
-	key      string
-	period   string
-	limit    float64 // 0: the level limits single models only
-	perModel map[string]float64
-	model    string // bookedModel of the attempt it is for
-	amount   int64  // micro-dollars
-	id       string // of the hold in the shared ledger
+	counter    *orgBudgetCounter
+	orgID      string
+	level      string
+	counted    string // the counter in the shared ledger; level names the budget
+	key        string
+	period     string
+	limit      float64 // 0: the level limits single models only
+	perModel   map[string]float64
+	isProvider func(string) bool
+	model      string // bookedModel of the attempt it is for
+	amount     int64  // micro-dollars
+	id         string // of the hold in the shared ledger
 }
 
 // modelLimit is the level's limit for the model the hold is booked under, or 0.
 func (h *orgHold) modelLimit() float64 {
-	limit, _ := perModelLimit(h.perModel, h.model)
+	limit, _ := perModelLimit(h.perModel, h.model, h.isProvider)
 	return max(limit, 0)
 }
 
@@ -72,7 +73,7 @@ func (h *orgHold) bookedModel(rc *models.RequestContext) string {
 	if len(h.perModel) == 0 {
 		return ""
 	}
-	return bookedModel(rc, h.perModel)
+	return bookedModel(rc, h.perModel, h.isProvider)
 }
 
 // place makes amount, booked under model, what the hold counts for in this
@@ -240,6 +241,7 @@ func (bc *orgBudgetCounter) roll(period string, now time.Time) {
 	bc.totalSpend = 0
 	bc.modelSpend = make(map[string]float64)
 	bc.doubts = budgetpkg.Doubts{}
+	bc.warnedThresholds = nil
 	bc.periodStart = start
 }
 
@@ -441,7 +443,7 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 	var moved []held
 	for _, h := range res.holds {
 		booked := h.bookedModel(rc)
-		modelLimit, _ := perModelLimit(h.perModel, booked)
+		modelLimit, _ := perModelLimit(h.perModel, booked, h.isProvider)
 		modelLimit = max(modelLimit, 0)
 		amount := uniform
 		if unpriced {
@@ -495,8 +497,8 @@ func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation,
 	}
 	others, modelOthers := h.counter.currentHeld(h.period, now)
 	others -= h.amount
-	if h.model != "" {
-		modelOthers[h.model] -= h.amount
+	if h.amount > 0 && h.model != "" {
+		modelOthers[h.model] = max(modelOthers[h.model]-h.amount, 0)
 	}
 	refusal := func(v holdVerdict, limit, spent float64, named string) *models.APIError {
 		switch v {
@@ -519,12 +521,17 @@ func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation,
 		}
 	}
 	if modelLimit > 0 {
+		canon := func(m string) string {
+			return budgetpkg.CanonicalModelWithProviders(m, h.isProvider)
+		}
+		ms := canonicalModelSpend(modelSpend, canon, model)
+		mh := canonicalModelHeld(modelOthers, canon, model)
 		// As at admission, the model named is the one the caller asked for.
 		named := "model '" + rc.Model + "'"
-		if model != budgetpkg.CanonicalModel(rc.Model) {
+		if model != canon(rc.Model) {
 			named += " as routed"
 		}
-		return refusal(judgeHold(modelLimit, modelSpend[model], modelOthers[model], amount, strict), modelLimit, modelSpend[model], named)
+		return refusal(judgeHold(modelLimit, ms, mh, amount, strict), modelLimit, ms, named)
 	}
 	return nil
 }

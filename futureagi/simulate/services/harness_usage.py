@@ -294,6 +294,36 @@ def _execution_org_id(test_execution_id: Any) -> str | None:
     return None
 
 
+_SIMULATION_TIME_DIMENSIONS = frozenset({"sandbox_vcpu_hours", "sandbox_ram_gib_hours"})
+
+
+def _has_simulation_time_free(org_id: str | None) -> bool:
+    """Whether the machine time of a simulation is on no invoice of this organization:
+    it was there before Pricing V2 and nobody has decided otherwise. The usage consumer
+    asks the same question before it counts the time."""
+    if not org_id:
+        return False
+    try:
+        from ee.cloud.billing.consumer import _org_uses_v2_first
+        from ee.cloud.billing.existing_companies import Companies
+    except ImportError:
+        return False
+    try:
+        companies = Companies([str(org_id)])
+        return bool(
+            companies.has_simulation_time_free(
+                str(org_id),
+                timezone.now().strftime("%Y-%m"),
+                on_new_names=_org_uses_v2_first(str(org_id), None, companies),
+            )
+        )
+    except Exception:  # noqa: BLE001 - a price is shown rather than none when the plan cannot be read
+        logger.warning(
+            "simulation_time_price_lookup_failed org_id=%s", org_id, exc_info=True
+        )
+        return False
+
+
 def dimension_unit_usd(
     dimension: str,
     *,
@@ -305,9 +335,11 @@ def dimension_unit_usd(
     Shared by admission checks, in-flight provisional holds, native simulation
     budget checks, and final invoice pricing. Prefers the org's active Pricing
     V2 plan rate when available, falling back to BillingConfig's first paid
-    tier.
+    tier. Only simulations and training sessions ask for the sandbox dimensions here.
     """
     if is_oss():
+        return Decimal(0)
+    if dimension in _SIMULATION_TIME_DIMENSIONS and _has_simulation_time_free(org_id):
         return Decimal(0)
     if config is None:
         v2_rate = _v2_dimension_unit_usd(dimension, org_id=org_id)
@@ -715,7 +747,8 @@ def provisional_sim_usd_batch(
     usages = provisional_sim_usage_batch(jobs)
     if is_oss():
         return {job_id: (Decimal("0.0000"), usage) for job_id, usage in usages.items()}
-    rate_cache: dict[str | None, tuple[Decimal, Decimal, Decimal, Decimal]] = {}
+    rate_cache: dict[str | None, tuple[Decimal, Decimal]] = {}
+    time_rate_cache: dict[str | None, tuple[Decimal, Decimal]] = {}
     out: dict[UUID, tuple[Decimal, dict[str, Decimal]]] = {}
     for job in jobs:
         usage = usages[job.id]
@@ -724,16 +757,27 @@ def provisional_sim_usd_batch(
             rate_cache[org_id] = (
                 dimension_unit_usd("text_sim_tokens", org_id=org_id, config=config),
                 dimension_unit_usd("voice_sim_minutes", org_id=org_id, config=config),
-                dimension_unit_usd("sandbox_vcpu_hours", org_id=org_id, config=config),
-                dimension_unit_usd(
-                    "sandbox_ram_gib_hours", org_id=org_id, config=config
-                ),
             )
-        text_rate, voice_rate, vcpu_rate, ram_rate = rate_cache[org_id]
-        sbx_usd = (
-            usage.get("sandbox_vcpu_hours", Decimal("0")) * vcpu_rate
-            + usage.get("sandbox_ram_gib_hours", Decimal("0")) * ram_rate
-        ).quantize(Decimal("0.0001"))
+        text_rate, voice_rate = rate_cache[org_id]
+        vcpu_hours = usage.get("sandbox_vcpu_hours", Decimal("0"))
+        ram_hours = usage.get("sandbox_ram_gib_hours", Decimal("0"))
+        sbx_usd = Decimal("0.0000")
+        # Whether this time has a price depends on the plan, so it is asked for only
+        # when there is time to price.
+        if vcpu_hours or ram_hours:
+            if org_id not in time_rate_cache:
+                time_rate_cache[org_id] = (
+                    dimension_unit_usd(
+                        "sandbox_vcpu_hours", org_id=org_id, config=config
+                    ),
+                    dimension_unit_usd(
+                        "sandbox_ram_gib_hours", org_id=org_id, config=config
+                    ),
+                )
+            vcpu_rate, ram_rate = time_rate_cache[org_id]
+            sbx_usd = (vcpu_hours * vcpu_rate + ram_hours * ram_rate).quantize(
+                Decimal("0.0001")
+            )
         out[job.id] = (
             (
                 usage["text_sim_tokens"] * text_rate
@@ -1742,6 +1786,11 @@ def emit_harness_usage(
     job = attempt.job
     expected_call_action = _expected_harness_call_action(job)
     is_model_cost_counted = _org_uses_v2_pricing(str(job.organization_id))
+    scenarios_with_a_call = {
+        str(record.get("scenario_key"))
+        for record in report["records"]
+        if record.get("action") in ("text_call", "voice_call")
+    }
     emitted_ids: list[str] = []
     try:
         for item, receipt in _billable_records_with_receipts(
@@ -1763,6 +1812,21 @@ def emit_harness_usage(
             action = str(item.get("action") or "")
             if action in ("rl_environment_model_usd", "rl_environment_model_micros"):
                 if str(item.get("funding") or "").lower() == "byok":
+                    continue
+                if not is_model_cost_counted:
+                    # A plan from before Pricing V2 knows no model cost. It counts the
+                    # call, which can still come in a later report, so nothing is
+                    # counted for the cost. A run without the call shows up in the log.
+                    if str(item["scenario_key"]) not in scenarios_with_a_call:
+                        logger.warning(
+                            "harness_usage_model_cost_without_a_call",
+                            extra={
+                                "harness_job_id": str(job.id),
+                                "attempt_id": str(attempt.id),
+                                "record_id": str(item["id"]),
+                                "scenario_key": str(item["scenario_key"]),
+                            },
+                        )
                     continue
                 raw_amount = Decimal(str(item["amount"]))
                 provider_cost_usd = (
@@ -3883,11 +3947,11 @@ def effective_org_max_running(organization_id: Any) -> int:
 
 
 def _epoch_rate_redis(redis_url: str) -> Any:
-    import redis
+    from tfc.utils.request_redis import RequestRedis
 
     client = _EPOCH_RATE_REDIS.get(redis_url)
     if client is None:
-        client = redis.Redis.from_url(redis_url, decode_responses=True)
+        client = RequestRedis.at(redis_url)
         _EPOCH_RATE_REDIS[redis_url] = client
     return client
 

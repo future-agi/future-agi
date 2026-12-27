@@ -42,7 +42,8 @@ const scopeFlag = (flag, id) =>
 /**
  * The whole command, run in the project's folder. `scope` is the organization
  * and workspace of the page. `project` is what the form says of the version:
- * the command keeps nothing of the version before, so each name is in it.
+ * as soon as the command names one variable or secret, those are the whole set,
+ * so each name is in it.
  */
 export function terminalDeployCommand({ origin, scope = {}, project = {} }) {
   const { name, env = {}, secretRefs = [], studio } = project;

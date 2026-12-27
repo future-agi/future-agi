@@ -174,7 +174,7 @@ function HowCards({ preview, units }) {
     },
     {
       title: "Groups them into topics",
-      help: `Lines that mean the same thing become one topic. New ${units.many} are sorted in within about 10 minutes.`,
+      help: `Lines that mean the same thing become one topic. New ${units.many} are sorted in within about 15 minutes.`,
       body: (
         <Stack direction="row" flexWrap="wrap" gap={0.75}>
           {found.slice(0, 5).map((t) => (
@@ -742,7 +742,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             />
           )}
           <Typography variant="s1" color="text.secondary">
-            {`Sorts the last 30 days of ${unit}, then each new one about 10 minutes after it ends.`}
+            {`Sorts the last 30 days of ${unit}, then each new one within about 15 minutes after it ends.`}
           </Typography>
           {found.length > 0 && (
             <CountBars

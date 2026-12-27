@@ -597,7 +597,10 @@ def _budget_rows(budgets, more):
             "Model": ", ".join(str(part) for part in model if part),
         }
         rows[f"Budget {number}"] = [
-            context.get("error_message") or context.get("error_code") or "Used up",
+            context.get("warning_message")
+            or context.get("error_message")
+            or context.get("error_code")
+            or "Used up",
             _short_time(budget.get("at")),
             *(f"{name}: {value}" for name, value in facts.items() if value),
         ]
