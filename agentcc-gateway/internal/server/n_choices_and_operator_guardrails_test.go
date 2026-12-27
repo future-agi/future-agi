@@ -60,6 +60,9 @@ func TestARequestForSeveralAnswersGetsOne(t *testing.T) {
 			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"content":"ok"`) {
 				t.Errorf("%s, stream %v: %d %s", tc.name, stream, w.Code, w.Body)
 			}
+			if n := strings.Count(w.Body.String(), `"finish_reason":"stop"`); !stream && n != 1 {
+				t.Errorf("%s: %d answers, want one; %s", tc.name, n, w.Body)
+			}
 			if sent["n"] != tc.sentN {
 				t.Errorf("%s, stream %v: n = %v was sent, want %v", tc.name, stream, sent["n"], tc.sentN)
 			}
