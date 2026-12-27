@@ -26,7 +26,7 @@ def this_process_answers_requests() -> None:
     """Called where the web server loads the application. Background workers and
     commands do not call it: nobody waits for them, and a counter that was raised
     without an answer in time would be raised once more."""
-    global _answers_requests
+    global _answers_requests  # noqa: PLW0603 - a process is a web server or it is not
     _answers_requests = True
 
 
