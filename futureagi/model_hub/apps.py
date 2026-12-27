@@ -19,6 +19,9 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # Read-only deployment summary (mode, Stripe key mode, webhook signing
         # secret status); reads settings and the environment, writes nothing.
         "deployment_status",
+        # What the nightly retention jobs would delete, for each organization. Reads
+        # rows and counts them; changes no data.
+        "retention_report",
         "collectstatic",
         # First-account bootstrap and account recovery that self-hosted
         # installs tell an operator to run ("Forgot password" without email

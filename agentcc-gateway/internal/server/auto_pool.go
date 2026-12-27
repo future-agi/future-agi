@@ -130,6 +130,7 @@ func (h *Handlers) buildAutoPoolForComputerUse(ctx context.Context, rc *models.R
 			continue
 		}
 		c.Ended = h.mayBeGone(orgCfg, c.ProviderID, model)
+		c.OnlyAlone = len(listed) == 0 && h.autoOnlyWhenNamed(orgCfg, c.ProviderID, c.Model)
 		kept = append(kept, c)
 	}
 	return h.chooseManagedSourcesWithEndpoints(rc, orgCfg, kept, endpoints), rejected
@@ -274,7 +275,9 @@ func (h *Handlers) modelInfoFor(orgCfg *tenant.OrgConfig, providerID, model stri
 	return info
 }
 
-// baseModelInfo is modelInfoFor before the org's view.
+// baseModelInfo is modelInfoFor before the org's view. A model the table lists
+// no price for under providerID (OpenAI's newest on Azure, Claude on OpenRouter)
+// has its vendor's list price here, so an own key of that provider can serve it.
 func (h *Handlers) baseModelInfo(providerID, model string) *modeldb.ModelInfo {
 	if m, ok := h.catalog.Load().Get(providerID, model); ok {
 		if m.DynamicPrice {
@@ -284,7 +287,7 @@ func (h *Handlers) baseModelInfo(providerID, model string) *modeldb.ModelInfo {
 	}
 	if db := h.ModelDB(); db != nil {
 		if info, ok := db.ForProvider(providerID, model); ok {
-			return db.WithSourcedPricing(info, db.PriceKey(model, providerID, ""), model, providerID, "")
+			return info
 		}
 	}
 	return nil

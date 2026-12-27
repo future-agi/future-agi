@@ -49,7 +49,7 @@ type responsePayer struct {
 var payerMetadata = []string{
 	"org_id", tenant.MetadataKeyOrgID,
 	"auth_key_id", "auth_key_name", "auth_key_owner", "key_type", "key_team", "rbac_team",
-	"billing_mode", models.MetadataKeyBilling, "model_alias", "fallback_model",
+	"billing_mode", models.MetadataKeyBilling, models.MetadataKeyPlatformBYOK, "model_alias", "fallback_model",
 }
 
 func payerOf(rc *models.RequestContext) responsePayer {

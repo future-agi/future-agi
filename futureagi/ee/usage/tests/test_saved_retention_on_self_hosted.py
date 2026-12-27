@@ -38,6 +38,12 @@ pytestmark = pytest.mark.django_db
 MODES = ("off", "raw_050", "observe_100")
 
 
+@pytest.fixture(autouse=True)
+def _deletion_is_turned_on(settings):
+    """These tests are about what goes then. Off: test_retention_counts_before_it_deletes."""
+    settings.RETENTION_DELETES_DATA = True
+
+
 @pytest.fixture
 def org() -> Organization:
     return Organization.objects.create(name="Saved Retention Org")

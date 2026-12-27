@@ -850,12 +850,14 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 	now := ks.now()
 	// A platform-minted ephemeral key (a sandbox run's key) may carry its
 	// expiry in metadata instead of the admin API's expires_at: honour
-	// metadata expires_at (RFC 3339) or ttl_seconds when none was passed.
-	if expiresAt == nil {
+	// metadata expires_at (RFC 3339) or ttl_seconds when none was passed. On
+	// any other key these names are the customer's own tags and set no expiry.
+	ephemeral := strings.EqualFold(strings.TrimSpace(metadata["ephemeral"]), "true")
+	if ephemeral && expiresAt == nil {
 		expiresAt = metadataExpiry(metadata, now)
 	}
 	source := "sync"
-	if expiresAt != nil && strings.EqualFold(strings.TrimSpace(metadata["ephemeral"]), "true") {
+	if ephemeral && expiresAt != nil {
 		// Kept through key syncs until it expires (the control plane never
 		// lists it); an ephemeral key always has an expiry, so it cannot
 		// outlive a sync forever.

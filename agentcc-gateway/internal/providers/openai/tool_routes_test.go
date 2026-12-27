@@ -56,8 +56,8 @@ func TestToolsOnResponsesKeepTheEffort(t *testing.T) {
 	if out.Reasoning == nil || out.Reasoning.Effort != "none" {
 		t.Errorf("reasoning = %+v, want the effort none", out.Reasoning)
 	}
-	var custom models.Tool
-	if err := json.Unmarshal([]byte(`{"type":"custom","custom":{"name":"run_sql"}}`), &custom); err != nil {
+	var hosted models.Tool
+	if err := json.Unmarshal([]byte(`{"type":"web_search"}`), &hosted); err != nil {
 		t.Fatal(err)
 	}
 	for model, want := range map[string]struct {
@@ -70,7 +70,7 @@ func TestToolsOnResponsesKeepTheEffort(t *testing.T) {
 		"gpt-5.5":     {"a model that takes them beside a reasoning effort only over the Responses API", true},
 	} {
 		req := withEffort(model, `"low"`)
-		req.Tools = append(req.Tools, custom)
+		req.Tools = append(req.Tools, hosted)
 		_, err := toResponsesRequest(req, false)
 		if err == nil || !strings.Contains(err.Message, want.reason) || strings.Contains(err.Message, `reasoning_effort to "none"`) != want.advised {
 			t.Errorf("%s: %v, want the reason %q and the advice to send none: %v", model, err, want.reason, want.advised)

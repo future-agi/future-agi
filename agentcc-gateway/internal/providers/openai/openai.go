@@ -226,6 +226,9 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 	reqCopy.Model = resolveModelName(req.Model)
 	reqCopy.Stream = stream
 	p.normalizeMaxTokens(&reqCopy)
+	if asksForMore(req) && p.isAt("groq", groqHost) {
+		reqCopy.N = nil
+	}
 	if p.acceptsMessagePrefix() {
 		for i := range req.Messages {
 			if req.Messages[i].Prefix { // so the copy has a list of its own
@@ -1524,7 +1527,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 		var response models.ChatCompletionResponse
 		if result != nil && json.Unmarshal(body, &response) == nil {
 			result.BillingEvidence = &models.ProviderBillingEvidence{
-				Generation: models.GenerationFromResponse(&response), Usage: response.Usage,
+				Generation: models.GenerationFromResponse(&response), Usage: response.UsageAtTier(),
 			}
 		}
 	}()

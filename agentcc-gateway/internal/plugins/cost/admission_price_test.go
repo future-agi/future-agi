@@ -53,6 +53,8 @@ func TestAdmissionPriceIsThePriceRecordedAfterTheCall(t *testing.T) {
 		{name: "a Bedrock inference profile with a dot", provider: "bedrock", model: "us.anthropic.claude-opus-4.5-20251101-v1:0"},
 		{name: "another vendor's model", provider: "openrouter", model: "cerebras/zai-glm-4.6"},
 		{name: "fallback to another vendor's model", provider: "openrouter", model: "cerebras/zai-glm-4.6", failed: "gpt-4o"},
+		{name: "a model that the list has for its own vendor alone", provider: "azure", model: "grok-4.7"},
+		{name: "a dotted Claude name on another vendor", provider: "azure", model: "claude-sonnet-4.5"},
 		{name: "no price", provider: "acme", model: "in-house", unpriced: true},
 		{name: "routed to a model with no price", provider: "acme", model: "deployment-7", asked: "gpt-4o-mini"},
 		{name: "routed to a listed model, custom price on the one asked for", provider: "openai", model: "gpt-4o-mini", asked: "fast", org: custom("fast", 100)},
@@ -391,7 +393,7 @@ func eachListedCall(t *testing.T, p *Plugin, in, out int) {
 			recorded, _ := strconv.ParseFloat(rc.Metadata["cost"], 64) // none for a free call
 			priced, booked := price.Basis != NoPrice, rc.Metadata["cost_source"] != string(models.CostSourceUnpriced)
 			if priced && !booked {
-				heldOnly[key] = true
+				heldOnly[key[strings.LastIndexByte(key, '/')+1:]] = true
 				continue
 			}
 			if priced == booked && math.Abs(held-recorded) <= 1e-6 { // both are rounded to a micro-dollar
@@ -404,11 +406,9 @@ func eachListedCall(t *testing.T, p *Plugin, in, out int) {
 	}
 	// Listed with a price per output image. The answers here hold only usage,
 	// so the gateway cannot know that they have no image and records them as
-	// unpriced; the calls are held at their token price.
-	known := []string{
-		"deep-research-pro-preview-12-2025", "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools",
-		"vertex_ai/deep-research-pro-preview-12-2025", "vertex_ai/gemini-3.1-pro-preview", "vertex_ai/gemini-3.1-pro-preview-customtools",
-	}
+	// unpriced; the calls are held at their token price. The same goes for a
+	// reseller's name for one that is priced from this entry.
+	known := []string{"deep-research-pro-preview-12-2025", "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools"}
 	if got := slices.Sorted(maps.Keys(heldOnly)); !slices.Equal(got, known) {
 		t.Errorf("held at a price and recorded with none: %v, want %v", got, known)
 	}

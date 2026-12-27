@@ -205,7 +205,8 @@ func TestProviderRateLimit_CustomerOrgBYOKFailoverAndRollbackOnUpstreamError(t *
 			Failover: &tenant.FailoverConfig{Enabled: true, MaxAttempts: 2},
 		},
 		RateLimiting: &tenant.RateLimitConfig{
-			Enabled: true,
+			Enabled:             true,
+			DefaultOutputTokens: 1, // each call has to fit under p1's tokens first
 			Providers: map[string]*tenant.RateLimitBucket{
 				"p1": {TPM: 100, MaxConcurrent: 1},
 				"p2": {RPM: 1},
