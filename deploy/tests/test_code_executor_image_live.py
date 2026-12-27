@@ -247,6 +247,19 @@ class ImageInitTests(unittest.TestCase):
         "CODE_EXECUTOR_API_TOKEN=" + TOKEN,
     )
 
+    # The same rights without the word "privileged". Docker 28, for one, forgets the named
+    # profile of a privileged container at its second start, and a host that restricts user
+    # namespaces then refuses every run. The old files name no profile; these tests do.
+    OLD_FILES_STARTED_AGAIN = (
+        "--cap-add",
+        "ALL",
+        "--security-opt",
+        "seccomp=unconfined",
+        "--security-opt",
+        "systempaths=unconfined",
+        *OLD_FILES[1:],
+    )
+
     def test_a_privileged_start_gives_every_other_right_up_and_serves(self):
         name = self.start(options=self.OLD_FILES)
         self.assertIn("The files are older than the images", self.logs(name))
@@ -284,7 +297,7 @@ class ImageInitTests(unittest.TestCase):
     def test_the_container_starts_again_in_the_same_network(self):
         """As Kubernetes does it in a pod, where the policy of the start before is still
         there: after a clean end, a hard one, and several times."""
-        for files, options in (("new", self.OPTIONS), ("old", self.OLD_FILES)):
+        for files, options in (("new", self.OPTIONS), ("old", self.OLD_FILES_STARTED_AGAIN)):
             with self.subTest(files=files):
                 network = f"executor-init-test-{os.getpid()}-network"
                 subprocess.run(["docker", "run", "-d", "--name", network, "--entrypoint", "sleep",
@@ -307,7 +320,8 @@ class ImageInitTests(unittest.TestCase):
     def test_a_start_finds_out_anew_whether_a_run_works(self):
         """/tmp outlasts a restart under the old files, and with it the note of the start
         before. What an administrator put in its place does not stop a start."""
-        name = self.start("server.py", options=self.OLD_FILES)
+        name = self.start("server.py", options=self.OLD_FILES_STARTED_AGAIN)
+        self.assertIn("The files are older than the images", self.logs(name))
         note = "/tmp/fa-code-executor.a-run-has-worked"
 
         def look(*command):

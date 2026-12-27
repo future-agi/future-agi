@@ -69,7 +69,9 @@ describe("widgetExportFormat", () => {
 
     it("prefixes leading trigger characters in strings while keeping numeric cells unprefixed", () => {
       expect(formatWidgetTsvCell("=SUM(A1)")).toBe("'=SUM(A1)");
-      expect(formatWidgetTsvCell("+10")).toBe("'+10");
+      // A plain number starts no formula, also when the cell holds it as text.
+      expect(formatWidgetTsvCell("+10")).toBe("+10");
+      expect(formatWidgetTsvCell("+10+A1")).toBe("'+10+A1");
       expect(formatWidgetTsvCell("-label")).toBe("'-label");
       expect(formatWidgetTsvCell("@mention")).toBe("'@mention");
       expect(formatWidgetTsvCell(-0.5)).toBe("-0.5");
