@@ -9793,6 +9793,20 @@ export const AgentccGatewaysReloadResponse = zod.object({
         "Saved checks with a mistake, and what each does all the same.",
       ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -9827,6 +9841,20 @@ export const AgentccGatewaysRemoveBudgetResponse = zod.object({
         "Saved checks with a mistake, and what each does all the same.",
       ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -9861,6 +9889,20 @@ export const AgentccGatewaysRemoveMcpServerResponse = zod.object({
         "Saved checks with a mistake, and what each does all the same.",
       ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -9894,6 +9936,20 @@ export const AgentccGatewaysRemoveProviderResponse = zod.object({
         "Saved checks with a mistake, and what each does all the same.",
       ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -9932,6 +9988,20 @@ export const AgentccGatewaysSetBudgetResponse = zod.object({
         "Saved checks with a mistake, and what each does all the same.",
       ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -10173,6 +10243,20 @@ export const AgentccGatewaysToggleGuardrailResponse = zod.object({
         "Saved checks with a mistake, and what each does all the same.",
       ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -10222,6 +10306,20 @@ export const AgentccGatewaysUpdateAlertChannelResponse = zod.object({
         "Saved checks with a mistake, and what each does all the same.",
       ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -10307,6 +10405,20 @@ export const AgentccGatewaysUpdateConfigResponse = zod.object({
         "Saved checks with a mistake, and what each does all the same.",
       ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -10345,6 +10457,20 @@ export const AgentccGatewaysUpdateGuardrailCreateResponse = zod.object({
         "Saved checks with a mistake, and what each does all the same.",
       ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -10378,6 +10504,20 @@ export const AgentccGatewaysUpdateGuardrailDeleteResponse = zod.object({
         "Saved checks with a mistake, and what each does all the same.",
       ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -10417,6 +10557,20 @@ export const AgentccGatewaysUpdateMcpGuardrailsResponse = zod.object({
         "Saved checks with a mistake, and what each does all the same.",
       ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -10466,6 +10620,20 @@ export const AgentccGatewaysUpdateMcpServerResponse = zod.object({
         "Saved checks with a mistake, and what each does all the same.",
       ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
     config_saved: zod.boolean(),
@@ -10505,6 +10673,20 @@ export const AgentccGatewaysUpdateProviderResponse = zod.object({
         "Saved checks with a mistake, and what each does all the same.",
       ),
     budget: zod.string().optional(),
+    budget_warning: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The key budgets that no gateway API key matches: not in force.",
+      ),
+    period: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+      ),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
   }),
@@ -181967,6 +182149,7 @@ export const TracerFeedIssuesReadResponse = zod.object({
               synthesis: zod.string().optional(),
               fix: zod.string().optional(),
               confidence: zod.string().min(1).optional(),
+              suggested_questions: zod.array(zod.string().min(1)).optional(),
             }),
           )
           .optional(),
@@ -182099,6 +182282,7 @@ export const TracerFeedIssuesPartialUpdateResponse = zod.object({
               synthesis: zod.string().optional(),
               fix: zod.string().optional(),
               confidence: zod.string().min(1).optional(),
+              suggested_questions: zod.array(zod.string().min(1)).optional(),
             }),
           )
           .optional(),
@@ -182307,6 +182491,7 @@ export const TracerFeedIssuesRcaTraceListResponse = zod.object({
         synthesis: zod.string().optional(),
         fix: zod.string().optional(),
         confidence: zod.string().min(1).optional(),
+        suggested_questions: zod.array(zod.string().min(1)).optional(),
       }),
     ),
   }),
@@ -198472,6 +198657,9 @@ export const TracerSharedReadResponse = zod.object({
                   synthesis: zod.string().optional(),
                   fix: zod.string().optional(),
                   confidence: zod.string().min(1).optional(),
+                  suggested_questions: zod
+                    .array(zod.string().min(1))
+                    .optional(),
                 }),
               )
               .optional(),
