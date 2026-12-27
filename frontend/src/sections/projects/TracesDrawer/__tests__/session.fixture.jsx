@@ -169,6 +169,18 @@ export function serve({
             ? `beside ${order.indexOf(path.split("/")[3])}`
             : `page ${body.page_number} of ${order.indexOf(path.split("/")[3])}`,
         ),
+    /** Of which sessions the answers that were given were asked for. */
+    answersOf: () =>
+      server.asked
+        .filter(({ path }) => path.endsWith("/scores/for-source/"))
+        .map(({ url }) =>
+          order.indexOf(
+            new URL(url, "http://app").searchParams.get("source_id"),
+          ),
+        ),
+    /** How often the results of a session's evals were asked for. */
+    evalsAsked: () =>
+      server.asked.filter(({ path }) => path.endsWith("/eval_logs/")).length,
     /** Keeps what fits back; the answer lets it go. */
     hold: (fits) => {
       let go;
@@ -219,6 +231,9 @@ export function serve({
         total_cost: 0,
         total_tokens: 0,
         user_id: null,
+        ...(body.navigation === "none" && body.page_number === 0
+          ? { total_evals: server.evals.length }
+          : {}),
         ...facts,
       },
       ...(coverage ? { capture_coverage: coverage } : {}),
@@ -280,6 +295,7 @@ export function serve({
   axios.defaults.adapter = async (config) => {
     const one = {
       method: config.method,
+      url: String(config.url),
       path: pathOf(config),
       body: bodyOf(config),
       params: config.params,

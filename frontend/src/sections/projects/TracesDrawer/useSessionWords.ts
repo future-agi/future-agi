@@ -217,7 +217,10 @@ export default function useSessionWords(
   /** The words were asked for ahead, or are on the screen: the next of a list
    * may be read. */
   drawn: boolean;
-  readAhead(sessionId: string | null | undefined): void;
+  /** How many eval results the whole session has; null where nobody said it. */
+  evalTotal: number | null;
+  /** Resolves once they are here, or can't be had. */
+  readAhead(sessionId: string | null | undefined): Promise<void>;
 } {
   const { sessionId, navigationContext, userId, open, besideKnown } = asked;
   const client = useQueryClient();
@@ -527,6 +530,7 @@ export default function useSessionWords(
     loadAll,
     retry,
     drawn,
+    evalTotal: metadata?.total_evals ?? null,
     readAhead: useCallback(
       (id: string | null | undefined) =>
         readAhead(

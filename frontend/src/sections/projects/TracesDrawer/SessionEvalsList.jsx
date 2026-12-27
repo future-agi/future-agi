@@ -164,8 +164,9 @@ function Row({ item }) {
 }
 Row.propTypes = { item: PropTypes.object.isRequired };
 
-/** The evals of whole sessions, a hundred a page. The tab's number and the
- * list read the same; only the list that is open checks again by itself. */
+/** The evals of whole sessions, a hundred a page. The list, the tab's number
+ * once they are read, and the AI's reading share them; only the list that is
+ * open checks again by itself. */
 export function useSessionEvals(
   sessionId,
   { enabled = true, pollIntervalMs = null } = {},

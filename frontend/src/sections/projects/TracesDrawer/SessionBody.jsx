@@ -213,6 +213,7 @@ const SessionBody = React.forwardRef(function SessionBody(
     details,
     actions,
     evalCount,
+    onEvalsNear,
     newTask,
     timeline = false,
     onTrace,
@@ -836,6 +837,7 @@ const SessionBody = React.forwardRef(function SessionBody(
             onTab={onTab}
             hasEvals={unit === "session"}
             evalCount={evalCount}
+            onEvalsNear={onEvalsNear}
             hasWords={isThere && turns.length > 0}
             raw={raw}
             onRaw={onRaw}
@@ -1025,6 +1027,8 @@ SessionBody.propTypes = {
   details: PropTypes.array.isRequired,
   actions: PropTypes.array.isRequired,
   evalCount: PropTypes.number,
+  // Somebody comes near the Evals tab.
+  onEvalsNear: PropTypes.func,
   newTask: PropTypes.string,
   // One column: the timeline was asked for.
   timeline: PropTypes.bool,

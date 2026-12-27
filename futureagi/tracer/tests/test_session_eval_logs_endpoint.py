@@ -592,3 +592,64 @@ class TestSessionEvalLogsLifecycle:
             "2026-12-27T10:15:30.123456Z",
             "",
         ]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestSessionEvalCountInTheWords:
+    """The first page of a session's words says how many results this endpoint
+    lists, so that a reader asks for them only to read them."""
+
+    def _words(self, auth_client, session, **params):
+        response = auth_client.post(
+            f"/tracer/trace-session/{session.id}/query/",
+            {"page_number": 0, "page_size": 10, "navigation": "none", **params},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        return _result(response)["session_metadata"]
+
+    def test_the_words_and_the_list_say_the_same_number(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        session = _make_session(observe_project, name="S1")
+        other = _make_session(observe_project, name="S2")
+        deleted = _make_session_eval(session, custom_eval_config)
+        EvalLogger.objects.filter(id=deleted.id).update(deleted=True)
+        deleted.refresh_from_db()
+        _seed(
+            _make_session_eval(session, custom_eval_config),
+            _make_session_eval(session, custom_eval_config),
+            _make_session_eval(other, custom_eval_config),
+            deleted,
+        )
+        listed = _result(
+            auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        )
+        assert listed["total"] == 2
+        assert self._words(auth_client, session)["total_evals"] == 2
+        assert self._words(auth_client, other)["total_evals"] == 1
+
+    @pytest.mark.parametrize(
+        "params", [{"page_number": 1}, {"navigation": "list"}, {"navigation": "only"}]
+    )
+    def test_nobody_else_is_told_or_waits_for_it(
+        self, auth_client, trace_session, params, monkeypatch
+    ):
+        def count(*_args):
+            raise AssertionError("counted for a caller that did not ask")
+
+        monkeypatch.setattr("tracer.views.trace_session._count_session_evals", count)
+        assert "total_evals" not in self._words(auth_client, trace_session, **params)
+
+    def test_the_words_come_without_a_number_that_could_not_be_read(
+        self, auth_client, trace_session, monkeypatch
+    ):
+        def count(*_args):
+            raise RuntimeError("the eval table can't be read")
+
+        monkeypatch.setattr("tracer.views.trace_session._count_session_evals", count)
+        metadata = self._words(auth_client, trace_session)
+        assert metadata["session_id"] == str(trace_session.id)
+        assert metadata["total_evals"] is None

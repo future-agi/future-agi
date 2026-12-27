@@ -467,7 +467,17 @@ describe("The evals of a session", () => {
     ...over,
   });
 
-  it("are counted once the words are drawn, and not asked for again by their tab", async () => {
+  const tab = () => screen.getByRole("tab", { name: /^Evals/ });
+  const total = () => screen.getByTestId("session-evals-count");
+  const soon = () =>
+    act(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(resolve, 60);
+        }),
+    );
+
+  it("are counted by the words, and read once somebody comes near their tab", async () => {
     const server = serve({
       sessions: {
         [A]: [
@@ -480,16 +490,20 @@ describe("The evals of a session", () => {
     show();
     await showsTurns([1, 2]);
     // Two of the whole session and one of a turn.
-    await waitFor(() =>
-      expect(screen.getByTestId("session-evals-count")).toHaveTextContent("3"),
-    );
-    fireEvent.click(screen.getByRole("tab", { name: /^Evals/ }));
+    expect(total()).toHaveTextContent("3");
+    await waitFor(() => expect(app.comments.counts).toBe(true));
+    await soon();
+    expect(server.evalsAsked()).toBe(0);
+
+    fireEvent.pointerEnter(tab());
+    await waitFor(() => expect(server.evalsAsked()).toBe(1));
+    await soon();
+    fireEvent.click(tab());
     const panel = screen.getByTestId("session-evals");
     expect(within(panel).getByText("Eval 1")).toBeVisible();
     expect(panel).toHaveTextContent(/Tone.*40%/);
-    expect(
-      server.asked.filter(({ path }) => path.endsWith("/eval_logs/")),
-    ).toHaveLength(1);
+    expect(server.evalsAsked()).toBe(1);
+    expect(total()).toHaveTextContent("3");
     // Through the tabs with the arrows as well.
     fireEvent.keyDown(screen.getByRole("tab", { name: /^Evals/ }), {
       key: "ArrowLeft",
@@ -497,6 +511,23 @@ describe("The evals of a session", () => {
     expect(screen.getByRole("tab", { name: "Conversation" })).toHaveFocus();
     await showsTurns([1, 2]);
   });
+
+  it.each([
+    ["does not say it", undefined],
+    ["could not count them", null],
+  ])(
+    "are read for their number where the server %s",
+    async (_name, total_evals) => {
+      const server = serve({
+        sessions: { [A]: { rows: traceRows(2), total_evals } },
+        evals: [one(1), one(2)],
+      });
+      show();
+      await showsTurns([1, 2]);
+      await waitFor(() => expect(total()).toHaveTextContent("2"));
+      expect(server.evalsAsked()).toBe(1);
+    },
+  );
 });
 
 describe("A session opened at one of its turns", () => {

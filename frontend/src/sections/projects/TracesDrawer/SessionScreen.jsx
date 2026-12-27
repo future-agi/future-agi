@@ -350,10 +350,26 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   // The next one is read ahead: where the opener has the list, and for
   // whoever has gone to another one already. A run or a call is no session to
   // query: its opener reads the next one.
+  // What stands around the words waits until the next one's are here, or there
+  // are none to read: it is not asked for at all when somebody only goes by.
   const nextId = isSession ? near?.nextId : null;
+  const isNextUnknown = isSession && Boolean(near?.waiting);
+  const [restsAt, setRestsAt] = useState(null);
+  const isResting = drawn && restsAt === sessionId;
   useEffect(() => {
-    if (drawn && nextId && (walk || walked.current)) readAhead(nextId);
-  }, [drawn, nextId, walk, readAhead]);
+    if (!drawn || isNextUnknown) return undefined;
+    if (!nextId || !(walk || walked.current)) {
+      setRestsAt(sessionId);
+      return undefined;
+    }
+    let isHere = true;
+    readAhead(nextId).then(() => {
+      if (isHere) setRestsAt(sessionId);
+    });
+    return () => {
+      isHere = false;
+    };
+  }, [drawn, isNextUnknown, nextId, walk, readAhead, sessionId]);
 
   // ---- What is switched on ----
   const [tab, setTab] = useState(memory?.tab ?? "words");
@@ -392,6 +408,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     projectId,
     canEdit: canAnswer,
     ready: drawn,
+    resting: isResting,
     wanted: labelling,
   });
   const { labels } = answers;
@@ -414,12 +431,23 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   const showsForm =
     canAnswer && labelling && Boolean(labels?.length) && status !== "missing";
 
-  // ---- Evals: how many there are, asked for once after the words ----
+  // ---- Evals ----
+  // The words say how many the session has. The results themselves are read
+  // for whoever comes near their tab, and for the AI's reading, which names
+  // them. Where nobody said how many there are, they are read for their number.
+  const [evalsNear, setEvalsNear] = useState(null);
+  useEffect(() => {
+    if (tab === "evals") setEvalsNear(sessionId);
+  }, [tab, sessionId]);
+  const said = ofSession.evalTotal;
+  const showsEvals = said === null || (said > 0 && isRead);
+  const asksEvals = evalsNear === sessionId || (isResting && showsEvals);
   const { data: evalPages } = useSessionEvals(sessionId, {
-    enabled: unit === "session" && drawn,
+    enabled: unit === "session" && drawn && asksEvals,
   });
+  const evalTotal = (asksEvals ? evalPages?.pages[0]?.total : null) ?? said;
   const evalCount =
-    (evalPages?.pages[0]?.total ?? 0) +
+    (evalTotal ?? 0) +
     exchanges.reduce((sum, turn) => sum + turn.evals.length, 0);
 
   // ---- An open trace, over the screen ----
@@ -865,7 +893,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
         facts={facts}
         details={details}
         coverage={words.coverage}
-        drawn={drawn}
+        resting={isResting}
         gone={missing}
         walk={
           near && {
@@ -985,6 +1013,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
             details={details}
             actions={screenActions}
             evalCount={evalCount}
+            onEvalsNear={() => setEvalsNear(sessionId)}
             newTask={
               canEdit && projectId
                 ? `${paths.dashboard.tasks}/create?project=${projectId}`

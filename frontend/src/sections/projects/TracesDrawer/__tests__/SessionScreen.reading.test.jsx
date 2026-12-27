@@ -242,6 +242,38 @@ describe("A session that was read, opened in Observe", () => {
     expect(keys).not.toHaveTextContent("AI");
   });
 
+  it("names the evals of the session, which are read for it alone", async () => {
+    const passed = {
+      id: "e1",
+      eval_name: "Tone",
+      result: "Passed",
+      score: null,
+      status: "completed",
+      detail: { output_bool: 1 },
+      created_at: "2026-12-01T10:00:00Z",
+    };
+    const more = { evals: [passed] };
+    const server = serveRead({ [A]: rows(3, 2) }, { [A]: read(A, 3, 2) }, more);
+    const view = render(drawer());
+    expect(await claim()).toBeVisible();
+    await waitFor(() =>
+      expect(document.querySelector(".claimed")).toHaveTextContent(
+        "1 eval of the whole session passed.",
+      ),
+    );
+    expect(server.evalsAsked()).toBe(1);
+    view.unmount();
+
+    // Without a reading the number in the tab is enough.
+    const other = serveRead({ [B]: rows(3, 2) }, {}, more);
+    render(drawer({ rowData: { session_id: B } }));
+    await showsTurns([1, 2, 3]);
+    expect(screen.getByTestId("session-evals-count")).toHaveTextContent("1");
+    await waitFor(() => expect(readings(other)).toHaveLength(1));
+    await soon();
+    expect(other.evalsAsked()).toBe(0);
+  });
+
   it("holds the place from the first paint only where the opener knows of one", async () => {
     const server = serveRead({ [A]: rows(3, 2) }, { [A]: read(A, 3, 2) });
     const letGo = server.hold(page(0));

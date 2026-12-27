@@ -35,6 +35,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import { useUrlState } from "src/routes/hooks/use-url-state";
+import { useScreenChoices } from "./screenChoices";
 import TracesDrawer from "./TracesDrawer";
 import { useStepLeft } from "./useBackStep";
 
@@ -138,6 +139,75 @@ describe("What is asked for, and when", () => {
       1,
     );
     await letGo();
+  });
+
+  // The rows of a page that knows its whole list.
+  const Rows = () => {
+    const [at, setAt] = useState(0);
+    const ids = [A, B, C];
+    return drawer({
+      rowData: { session_id: ids[at], opened: 1 },
+      navigationContext: LIST,
+      walk: {
+        index: at,
+        total: 3,
+        prevId: ids[at - 1] ?? null,
+        nextId: ids[at + 1] ?? null,
+        onOpen: (id) => setAt(ids.indexOf(id)),
+      },
+    });
+  };
+  const soon = () =>
+    act(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(resolve, 60);
+        }),
+    );
+
+  it("asks for what stands around the words when the next one's are here, and for nothing of one somebody only goes by", async () => {
+    const server = serve(three());
+    let letGo = server.hold(page(0, B));
+    render(<Rows />);
+    await showsTurns([1, 2, 3]);
+    await waitFor(() =>
+      expect(server.words()).toEqual(["page 0 of 0", "page 0 of 1"]),
+    );
+    await soon();
+    expect(server.answersOf()).toEqual([]);
+    expect(app.comments.counts).toBe(false);
+    await letGo();
+    await waitFor(() => expect(server.answersOf()).toEqual([0]));
+    expect(app.comments.counts).toBe(true);
+
+    letGo = server.hold(page(0, C));
+    pressNext();
+    await showsTurns([1, 2]);
+    await waitFor(() => expect(server.words()).toContain("page 0 of 2"));
+    await soon();
+    pressNext();
+    await showsSession(C);
+    await letGo();
+    await showsTurns([1, 2, 3, 4]);
+    // The last one has no next one to wait for.
+    await waitFor(() => expect(server.answersOf()).toEqual([0, 2]));
+    // Nobody came near the evals, and the words said that there are none.
+    expect(server.evalsAsked()).toBe(0);
+  });
+
+  it("asks at once for the answers that were given while the label form is open", async () => {
+    useScreenChoices.setState({ annotating: true });
+    try {
+      const server = serve(three());
+      const letGo = server.hold(page(0, B));
+      render(<Rows />);
+      await showsTurns([1, 2, 3]);
+      await waitFor(() => expect(server.answersOf()).toEqual([0]));
+      expect(app.comments.counts).toBe(false);
+      await letGo();
+    } finally {
+      useScreenChoices.setState({ annotating: false });
+    }
   });
 });
 
@@ -389,6 +459,8 @@ describe("A list belongs to the workspace it was read in", () => {
       const view = render(drawer({ navigationContext: LIST }), { queryClient });
       await showsTurns([1, 2, 3]);
       await canPress("Next");
+      // The last that is asked for with nothing else on its way.
+      await waitFor(() => expect(server.answersOf()).toEqual([0]));
       const asked = server.asked.length;
       // The same list again is the same list.
       view.rerender(

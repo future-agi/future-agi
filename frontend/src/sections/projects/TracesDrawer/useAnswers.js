@@ -58,14 +58,16 @@ function useLabels(projectId, wanted) {
 }
 
 /**
- * `ready`: the words are drawn; nothing is asked for before. `wanted`: the
- * label form is open.
+ * `ready`: the words are drawn; nothing is asked for before. `resting`: nor
+ * are the next one's on their way. `wanted`: the label form is open, which
+ * does not wait for those.
  */
 export default function useAnswers({
   sessionId,
   projectId,
   canEdit,
   ready,
+  resting,
   wanted,
 }) {
   const client = useQueryClient();
@@ -76,7 +78,7 @@ export default function useAnswers({
     ready && wanted,
   );
   const { data: scores } = useScoresForSource(SOURCE, sessionId, {
-    enabled: Boolean(sessionId) && ready,
+    enabled: Boolean(sessionId) && ready && (wanted || resting),
   });
 
   // What is being saved or was refused, by session and label, until the

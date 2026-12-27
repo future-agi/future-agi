@@ -3862,6 +3862,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.views.trace_session": {
+        "_count_session_evals": filed(
+            NO_SPAN_TABLE,
+            why="the number of a session's eval results",
+            table="tracer_eval_logger",
+        ),
         "TraceSessionView._fetch_end_user_info": filed(
             PROJECT_SET,
             why="session list end-user enrichment",

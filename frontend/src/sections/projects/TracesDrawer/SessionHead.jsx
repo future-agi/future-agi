@@ -157,6 +157,7 @@ export default function SessionHead({
   tab,
   onTab,
   evalCount = null,
+  onEvalsNear,
   hasEvals = true,
   hasWords,
   raw,
@@ -197,6 +198,8 @@ export default function SessionHead({
               aria-selected={tab === id}
               aria-controls={`session-panel-${id}`}
               tabIndex={tab === id ? 0 : -1}
+              onPointerEnter={id === "evals" ? onEvalsNear : undefined}
+              onFocus={id === "evals" ? onEvalsNear : undefined}
               onClick={() => onTab(id)}
             >
               {name}
@@ -246,6 +249,8 @@ SessionHead.propTypes = {
   tab: PropTypes.oneOf(["words", "evals"]).isRequired,
   onTab: PropTypes.func.isRequired,
   evalCount: PropTypes.number,
+  // The Evals tab has the pointer or the focus: its results can be read.
+  onEvalsNear: PropTypes.func,
   // A run or a call has no evals of a whole session.
   hasEvals: PropTypes.bool,
   hasWords: PropTypes.bool,
