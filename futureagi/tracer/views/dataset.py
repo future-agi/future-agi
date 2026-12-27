@@ -1,3 +1,4 @@
+import dataclasses
 import uuid
 from collections.abc import Callable
 
@@ -96,6 +97,8 @@ _FILTERED_SELECT_ALL_MAX_PAGES = 10
 _FILTERED_SELECT_ALL_WALL_MS = getattr(
     settings, "INTERACTIVE_READ_DEFAULT_WALL_MS", 30_000
 )
+# Reserve a third of the select-all wall for the root-id lookup phase.
+_FILTERED_SELECT_ALL_ROOT_RESERVE_MS = _FILTERED_SELECT_ALL_WALL_MS // 3
 # Trace ids per ClickHouse root-span lookup.
 _ROOT_SPAN_LOOKUP_CHUNK_SIZE = 1_000
 # One answer for a session that is missing, deleted or outside the project.
@@ -217,6 +220,11 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             scope = self._export_scope(request, org, workspace)
             if scope is None:
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
+            read_deadline = (
+                ReadDeadline.start(_FILTERED_SELECT_ALL_WALL_MS)
+                if trace_ids and not select_all
+                else None
+            )
             if not project and not select_all:
                 project = _project_id_from_selected_ids(
                     trace_ids,
@@ -224,6 +232,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     org,
                     workspace,
                     session_ids=session_ids,
+                    deadline=read_deadline,
                 )
 
             if not project:
@@ -246,6 +255,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 session_ids=session_ids,
                 filters=filters,
                 raw_span_ids_for_bulk=bulk_sync,
+                deadline=read_deadline,
             )
             if not span_id_list:
                 _assert_dataset_creation_allowed(org)
@@ -389,6 +399,11 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             ):
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
+            read_deadline = (
+                ReadDeadline.start(_FILTERED_SELECT_ALL_WALL_MS)
+                if trace_ids and not select_all
+                else None
+            )
             if not project and not select_all:
                 project = _project_id_from_selected_ids(
                     trace_ids,
@@ -396,6 +411,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     org,
                     workspace,
                     session_ids=session_ids,
+                    deadline=read_deadline,
                 )
                 if not project:
                     raise ValueError("Project id cannot be null")
@@ -409,6 +425,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 session_ids=session_ids,
                 filters=filters,
                 raw_span_ids_for_bulk=bulk_sync,
+                deadline=read_deadline,
             )
             if not span_id_list:
                 raise ValueError(
@@ -558,13 +575,16 @@ def _resolve_selected_span_ids(
     session_ids=None,
     filters=None,
     raw_span_ids_for_bulk=False,
+    deadline=None,
 ):
     if select_all:
         return _span_ids_for_select_all(
             request, project, trace_ids, span_ids, filters=filters
         )
     if trace_ids and len(trace_ids) > 0:
-        return _root_span_ids_for_trace_ids(request, trace_ids, project_id=project)
+        return _root_span_ids_for_trace_ids(
+            request, trace_ids, project_id=project, deadline=deadline
+        )
     if span_ids and len(span_ids) > 0:
         if raw_span_ids_for_bulk:
             return [str(span_id) for span_id in span_ids]
@@ -588,33 +608,68 @@ def _check_selection_size(ids):
         )
 
 
-def _roots_of_traces(reader, trace_ids, **scope):
-    """Yield the root spans of the given traces, a chunk of ids per statement.
+class SelectionReadTooSlow(ValueError):
+    """Raised when a bounded ClickHouse root-id read exhausts its budget."""
 
-    The ids are part of the statement text, which ClickHouse limits in size.
-    They are sorted, so the roots come in the order one statement returns.
-    """
+
+def _bounded_root_id_rows(trace_ids, *, project_id=None, org_id=None, deadline=None):
+    """Read ``(root_span_id, project_id)`` rows for ``trace_ids`` in bounded
+    chunks under ``deadline``, mapping read-budget errors to
+    ``SelectionReadTooSlow``."""
     ids = sorted({str(trace_id) for trace_id in trace_ids})
-    for start in range(0, len(ids), _ROOT_SPAN_LOOKUP_CHUNK_SIZE):
-        yield from reader.roots_by_trace_ids(
-            ids[start : start + _ROOT_SPAN_LOOKUP_CHUNK_SIZE], **scope
+    if not ids:
+        return []
+    effective_deadline = deadline or ReadDeadline.start(_FILTERED_SELECT_ALL_WALL_MS)
+    rows: list[tuple[str, str | None]] = []
+    try:
+        with get_reader() as reader:
+            for start in range(0, len(ids), _ROOT_SPAN_LOOKUP_CHUNK_SIZE):
+                chunk = ids[start : start + _ROOT_SPAN_LOOKUP_CHUNK_SIZE]
+                rows.extend(
+                    reader.all_root_ids_by_trace_ids(
+                        chunk,
+                        project_id=project_id,
+                        org_id=org_id,
+                        deadline=effective_deadline,
+                    )
+                )
+    except Exception as exc:  # noqa: BLE001
+        if not is_read_budget_error(exc):
+            raise
+        logger.warning(
+            "dataset_trace_root_ids_over_budget",
+            project_id=str(project_id) if project_id else None,
+            trace_count=len(ids),
+            error_type=type(exc).__name__,
         )
+        raise SelectionReadTooSlow(
+            "The selection took too long to read. Pick fewer traces and try again."
+        ) from exc
+    return rows
 
 
 def _project_id_from_selected_ids(
-    trace_ids, span_ids, organization, workspace, *, session_ids=None
+    trace_ids,
+    span_ids,
+    organization,
+    workspace,
+    *,
+    session_ids=None,
+    deadline=None,
 ):
     if organization is None:
         return None
     if trace_ids:
-        with get_reader() as reader:
-            project_ids = [
-                span.project_id
-                for span in _roots_of_traces(
-                    reader, trace_ids, org_id=str(organization.id)
-                )
-            ]
-        return _single_allowed_project_id(project_ids, organization, workspace)
+        rows = _bounded_root_id_rows(
+            trace_ids,
+            org_id=str(organization.id),
+            deadline=deadline,
+        )
+        return _single_allowed_project_id(
+            [project_id for _span_id, project_id in rows],
+            organization,
+            workspace,
+        )
 
     if span_ids:
         with get_reader() as reader:
@@ -672,30 +727,27 @@ def _allowed_project_id_strings(project_ids, organization, workspace):
     }
 
 
-def _root_span_ids_for_trace_ids(request, trace_ids, project_id=None):
+def _root_span_ids_for_trace_ids(request, trace_ids, project_id=None, *, deadline=None):
     trace_id_list = [str(trace_id) for trace_id in trace_ids or []]
     if not trace_id_list:
         return []
 
     org = _request_organization(request)
     workspace = _request_workspace(request)
-    with get_reader() as reader:
-        # Only the ids are kept: a root carries its input and output.
-        roots = [
-            (str(span.id), str(span.project_id))
-            for span in _roots_of_traces(
-                reader,
-                trace_id_list,
-                project_id=str(project_id) if project_id else None,
-                org_id=None if project_id else str(org.id),
-            )
-        ]
+    roots = _bounded_root_id_rows(
+        trace_id_list,
+        project_id=str(project_id) if project_id else None,
+        org_id=None if project_id else str(org.id),
+        deadline=deadline,
+    )
 
     if not project_id:
         allowed_project_ids = _allowed_project_id_strings(
-            {root_project_id for _root_id, root_project_id in roots}, org, workspace
+            {root_project_id for _root_id, root_project_id in roots if root_project_id},
+            org,
+            workspace,
         )
-        roots = [root for root in roots if root[1] in allowed_project_ids]
+        roots = [root for root in roots if root[1] and root[1] in allowed_project_ids]
 
     return [root_id for root_id, _root_project_id in roots]
 
@@ -930,6 +982,14 @@ def _span_ids_for_filtered_select_all(
     # page size. Running out of pages is only "too large" when none did.
     every_page_full = True
     deadline = ReadDeadline.start(_FILTERED_SELECT_ALL_WALL_MS)
+    resolve_wall_ms = (
+        _FILTERED_SELECT_ALL_WALL_MS - _FILTERED_SELECT_ALL_ROOT_RESERVE_MS
+    )
+    resolve_deadline = (
+        dataclasses.replace(deadline, total_ms=resolve_wall_ms)
+        if trace_ids is not None
+        else deadline
+    )
     try:
         for _page in range(_FILTERED_SELECT_ALL_MAX_PAGES):
             result = resolver(
@@ -942,7 +1002,7 @@ def _span_ids_for_filtered_select_all(
                 user=request.user,
                 cursor=cursor,
                 resumable=True,
-                deadline=deadline,
+                deadline=resolve_deadline,
             )
             for raw_id in result.ids:
                 selected_id = str(raw_id)
@@ -990,7 +1050,24 @@ def _span_ids_for_filtered_select_all(
         ) from exc
 
     if trace_ids is not None:
-        span_id_list = _first_root_span_id_per_trace(selected_ids, project_id)
+        try:
+            span_id_list = _first_root_span_id_per_trace(
+                selected_ids, project_id, deadline=deadline
+            )
+        except Exception as exc:  # noqa: BLE001
+            if not is_read_budget_error(exc):
+                raise
+            logger.warning(
+                "dataset_select_all_root_ids_over_budget",
+                project_id=str(project_id),
+                trace_count=len(selected_ids),
+                wall_ms=_FILTERED_SELECT_ALL_WALL_MS,
+                error_type=type(exc).__name__,
+            )
+            raise ValueError(
+                "The selection took too long to read. Narrow the filters or the "
+                "time range and try again."
+            ) from exc
     else:
         span_id_list = selected_ids
     if not span_id_list:
@@ -998,18 +1075,21 @@ def _span_ids_for_filtered_select_all(
     return span_id_list
 
 
-def _first_root_span_id_per_trace(trace_ids, project_id):
+def _first_root_span_id_per_trace(trace_ids, project_id, deadline=None):
     """Return one root span id per trace, in ``trace_ids`` order.
 
     A trace with several parentless spans still yields a single row; the
-    earliest root wins (``roots_by_trace_ids`` orders by start_time, id).
+    earliest root wins (``root_ids_by_trace_ids`` orders by start_time, id).
     """
     root_by_trace: dict[str, str] = {}
     with get_reader() as reader:
         for start in range(0, len(trace_ids), _ROOT_SPAN_LOOKUP_CHUNK_SIZE):
             chunk = trace_ids[start : start + _ROOT_SPAN_LOOKUP_CHUNK_SIZE]
-            for span in reader.roots_by_trace_ids(chunk, project_id=str(project_id)):
-                root_by_trace.setdefault(str(span.trace_id), str(span.id))
+            roots = reader.root_ids_by_trace_ids(
+                chunk, project_ids=[str(project_id)], deadline=deadline
+            )
+            for trace_id, (span_id, _pid) in roots.items():
+                root_by_trace.setdefault(trace_id, span_id)
     return [
         root_by_trace[trace_id] for trace_id in trace_ids if trace_id in root_by_trace
     ]

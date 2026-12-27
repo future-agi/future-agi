@@ -595,6 +595,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// before any output is no started one on chat: it is billed on what the
 	// upstream reported, and never on an estimate of its prompt.
 	finalizeStream := func(detach bool) *models.Usage {
+		sseWriter.Rest()
 		lastUsage = streamed.atTier(lastUsage)
 		reported := lastUsage
 		if reported == nil {
@@ -632,7 +633,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 			)
 			return nil
 		}
-		if err := sseWriter.WriteRaw(data); err != nil {
+		if err := sseWriter.RelayRaw(data); err != nil {
 			clientWriteFailed = true
 			return err
 		}
@@ -797,6 +798,9 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	}
 
 	for {
+		if len(chunks) == 0 {
+			sseWriter.Rest()
+		}
 		select {
 		case chunk, ok := <-chunks:
 			if !ok {

@@ -1846,6 +1846,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     data: compareAgentPathData,
     isLoading: isCompareAgentPathLoading,
     isError: isCompareAgentPathError,
+    pollingPaused: isCompareAgentPathPollingPaused,
   } = useAgentGraph(compareAgentGraphProjectId, compareAgentGraphFilters, {
     enabled:
       Boolean(compareAgentGraphProjectId) &&
@@ -4891,6 +4892,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   data={agentGraphData}
                   isLoading={isAgentGraphLoading}
                   isError={isAgentGraphError}
+                  pollingPaused={isAgentGraphPollingPaused}
                   onNodeClick={handleAgentNodeClick}
                 />
               </Box>
@@ -4927,6 +4929,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     data={compareAgentPathData}
                     isLoading={isCompareAgentPathLoading}
                     isError={isCompareAgentPathError}
+                    pollingPaused={isCompareAgentPathPollingPaused}
                     onNodeClick={handleCompareAgentNodeClick}
                   />
                 </Box>

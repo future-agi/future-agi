@@ -655,4 +655,53 @@ describe("user-info refusals and the tab's selection", () => {
       localStorage.clear();
     }
   });
+
+  it("decodes a 410 JSON Blob error response without mutating error.response.data", async () => {
+    const blob = new Blob(
+      [
+        JSON.stringify({
+          detail: "This result has expired. Run the query again.",
+        }),
+      ],
+      { type: "application/json" },
+    );
+    const config = {
+      url: "/tracer/sql-query/exec-1/download/",
+      method: "get",
+      responseType: "blob",
+    };
+    const response = { status: 410, data: blob, config };
+
+    await expect(
+      rejectedHandler()({ config, response }),
+    ).rejects.toMatchObject({
+      statusCode: 410,
+      detail: "This result has expired. Run the query again.",
+    });
+    expect(response.data).toBe(blob);
+  });
+
+  it("rejects cleanly without detail when a 502 error response is a non-JSON HTML Blob", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const htmlBlob = new Blob(["<html><body>502 Bad Gateway</body></html>"], {
+      type: "text/html",
+    });
+    const config = {
+      url: "/tracer/sql-query/exec-1/download/",
+      method: "get",
+      responseType: "blob",
+    };
+
+    try {
+      const rejected = await rejectedHandler()({
+        config,
+        response: { status: 502, data: htmlBlob, config },
+      }).catch((err) => err);
+
+      expect(rejected).toMatchObject({ statusCode: 502 });
+      expect(rejected.detail).toBeUndefined();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });

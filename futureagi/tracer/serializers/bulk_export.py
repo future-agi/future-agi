@@ -98,7 +98,9 @@ def get_export_columns(row_type, project_id, validated_query=None):
             count_mode=True,
         )
         columns = update_span_column_config_based_on_annotations(
-            columns, get_annotation_labels_for_project(project_id)
+            columns,
+            get_annotation_labels_for_project(project_id),
+            project_id=project_id,
         )
     columns = [
         *columns,
