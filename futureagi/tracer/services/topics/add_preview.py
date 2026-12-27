@@ -289,7 +289,7 @@ def _current_topics(project, lens: str, unit_ids: list[str]) -> dict[str, tuple]
     found: dict[str, tuple] = {}
     for row in rows:
         topic = getattr(row, "topic", None)
-        if topic is None or night.is_tonights(topic):
+        if topic is None:
             continue
         topic = store.resolve_topic(topic)
         found[str(row.unit_id)] = (str(topic.id), topic.name)

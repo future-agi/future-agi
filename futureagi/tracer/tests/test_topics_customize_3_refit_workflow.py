@@ -307,16 +307,22 @@ def test_the_sessions_that_wait_are_moved_before_their_hours_are_counted(
     orders = topic(observe_project, "Orders")
     fact = store.upsert_fact(observe_project, "sessions", "s1")
     night.run_refit_lens(pid, "want")
-    place, _ = held.place(observe_project, "want", orders.pk)
+    place, waits_at = held.place(observe_project, "want", orders.pk)
     store.assign(
-        observe_project, "want", fact, place, assigned_by="centroid", taxonomy_version=1
+        observe_project,
+        "want",
+        fact,
+        place,
+        sub_topic_id=waits_at,
+        assigned_by="centroid",
+        taxonomy_version=1,
     )
     counted = []
 
     def roll_up(project_id, *, seconds):
         counted.append(store.assignments(observe_project, "want").get().topic_id)
         # The pages say that the next ones are on their way.
-        assert held.standing(pid).ending and _statuses(a_night) == ["hidden"]
+        assert held.standing(pid).ending and _statuses(a_night) == ["active"]
         return {"hours": 1, "left": None}
 
     monkeypatch.setattr(hour_counts, "roll_up", roll_up)

@@ -21,11 +21,15 @@ Until the night is ended:
 - the taxonomy versions a copy is kept under are the ones the night began with
   (``mark_of``), and what it moved is told at its end (``note_moved``): a page's
   last build is found all through it, also once nothing holds it;
-- a topic the night makes is out of sight (OUT_OF_SIGHT): hidden and removed,
-  whose sessions every read counts as Other. So are the sessions it finds to
-  fit a topic there was (``place``). A page nobody had kept is built then, and
+- a topic the night makes is out of sight (OUT_OF_SIGHT), and a session it
+  sorts waits (``place``): its row names no topic, which is Other for every
+  read there is, whatever it counts, names or links, and where it goes is noted
+  as its subtopic. So no read has to know of the night: one that shows a
+  subtopic comes to it by its topic. A page nobody had kept is built then, and
   shows the topics the others show, with their counts but for the sessions read
-  since the night began.
+  since the night began. What sorts sessions does know of it: a session that
+  waits is sorted (``unsorted``), and one read meanwhile waits too
+  (``store.assign``).
 
 And while it holds the pages (``Standing``):
 
@@ -48,13 +52,13 @@ first sorts and new sessions go on: it is built as ever, and only the row of a
 project in its night stays as it was, as the reads it is made of are kept
 (``org_overview``).
 
-The last step moves the sessions that wait to the topics they fit (``settle``),
-some thousands at a time. The pages say meanwhile that the next ones are on
-their way (ENDING), as one built then has some of them. Then ``end`` puts the
-night's topics in sight in one write. The pages from before it answer until the
-ones after it are built, as after a new batch of reads (``shown``). A night that
-never got there is ended by the sweep, or by the next step or run that comes
-(``left_behind``).
+The last step puts the night's topics in sight in one write, then moves the
+sessions that wait to the topics they go to, some thousands at a time
+(``settle``). The pages say meanwhile that the next ones are on their way
+(ENDING), as one built then has some of them. Then ``end`` tells them. The pages
+from before it answer until the ones after it are built, as after a new batch of
+reads (``shown``). A night that never got there is ended by the sweep, or by the
+next step or run that comes (``left_behind``).
 """
 
 from __future__ import annotations
@@ -102,10 +106,12 @@ OVER_PREFIX = "topics-night-over:v1"
 ENDED_PREFIX = "topics-night-ended:v1"
 ENDED_KEPT_S = 30 * 24 * 3600
 # On ``Topic.origin_ref`` of a topic made by a night that has not ended, and,
-# of one where its sessions wait to go to a topic there was, where to
-# ("topic id:subtopic id", ``place``). How many of them are moved at once.
+# of one that only stands for a topic there was, for the sessions that wait to
+# go there, which one ("topic id:subtopic id", ``place``). REMOVED goes when it
+# comes in sight, KEY at the end. How many sessions are moved at once.
 KEY = "night"
-OUT_OF_SIGHT = {"removed": True, KEY: True}
+REMOVED = "removed"
+OUT_OF_SIGHT = {REMOVED: True, KEY: True}
 INTO = "into"
 SETTLED_AT_ONCE = 5000
 OPEN_STATUSES = ("active", "candidate")
@@ -481,9 +487,9 @@ def is_tonights(topic) -> bool:
 def sorted_into(topic: str = "") -> Q:
     """The topics sessions are sorted into: the open ones, and those of a
     night under way. ``topic`` is the way to them ("topic__")."""
-    ref = f"{topic}origin_ref__has_key"
+    ref = f"{topic}origin_ref"
     return Q(**{f"{topic}status__in": OPEN_STATUSES}) | (
-        Q(**{ref: KEY}) & ~Q(**{ref: INTO})
+        Q(**{f"{ref}__has_keys": [KEY, REMOVED]}) & ~Q(**{f"{ref}__has_key": INTO})
     )
 
 
@@ -491,27 +497,44 @@ def is_sorted_into(topic) -> bool:
     """``sorted_into`` for one topic."""
     if topic.deleted or goes_to(topic) is not None:
         return False
-    return topic.status in OPEN_STATUSES or is_tonights(topic)
+    hidden = is_tonights(topic) and bool(topic.origin_ref.get(REMOVED))
+    return topic.status in OPEN_STATUSES or hidden
 
 
-# ─── The sessions it puts into topics that were there ────────────────────────
-def place(project, lens: str, topic_id, sub_id=None) -> tuple[str, str | None]:
-    """``(topic id, subtopic id)``: where the night puts sessions that fit a
-    topic there was. They wait out of sight, in a topic of their own that every
-    read counts as Other, for its end to move them (``settle``). Put there at
-    once, they were in the counts of every page built since and not of those
-    kept from before. Without a night, and for a topic it made, that is the
-    topic itself. Called while the project is held (``store.lock_project``)."""
+# ─── The sessions it sorts ───────────────────────────────────────────────────
+def spot(topic_id, sub_id=None) -> tuple[str | None, str | None]:
+    """The ``(topic id, subtopic id)`` to write for a session that goes to the
+    topic, and in it to the subtopic: these. While the night that made the
+    topic has not ended, the session waits: no topic, and as its subtopic the
+    one it goes to. Asked for while the project is held
+    (``store.lock_project``), as its end finds the sessions that wait."""
+    from tracer.models.topics import Topic
+
+    topic_id, sub_id = (str(one) if one else None for one in (topic_id, sub_id))
+    asked = [one for one in (topic_id, sub_id) if one]
+    if topic_id is None:
+        return None, sub_id
+    if Topic._base_manager.filter(pk__in=asked, origin_ref__has_key=KEY).exists():
+        return None, sub_id or topic_id
+    return topic_id, sub_id
+
+
+def place(project, lens: str, topic_id, sub_id=None) -> tuple[str | None, str | None]:
+    """``spot`` for the sessions the night itself sorts. Those that go to a
+    topic there was wait as well, at one that stands for it, for its end to
+    move them (``settle``): put there at once, they were in the counts of every
+    page built since and not of those kept from before. Without a night, that
+    is the topic itself."""
     from tracer.models.topics import Topic, TopicStatus
 
-    spot = str(topic_id), str(sub_id) if sub_id else None
+    goal_id, goal_sub = spot(topic_id, sub_id)
+    if goal_id is None or mark_of(project) is None:
+        return goal_id, goal_sub
     topics = Topic.no_workspace_objects.filter(project=project, lens=lens)
-    if mark_of(project) is None:
-        return spot
-    goal = topics.filter(pk=spot[0]).first()
-    if goal is None or is_tonights(goal):
-        return spot
-    into = f"{spot[0]}:{spot[1] or ''}"
+    goal = topics.filter(pk=goal_id).first()
+    if goal is None:
+        return goal_id, goal_sub
+    into = f"{goal_id}:{goal_sub or ''}"
     waiting = topics.filter(origin_ref__into=into).first()
     if waiting is None:
         waiting = Topic.no_workspace_objects.create(
@@ -521,12 +544,12 @@ def place(project, lens: str, topic_id, sub_id=None) -> tuple[str, str | None]:
             status=TopicStatus.HIDDEN,
             origin_ref={**OUT_OF_SIGHT, INTO: into},
         )
-    return str(waiting.pk), None
+    return None, str(waiting.pk)
 
 
 def goes_to(topic) -> tuple[str, str | None] | None:
-    """The topic and subtopic that the sessions waiting in ``topic`` go to
-    (``place``); None for any other topic."""
+    """The topic and subtopic that ``topic`` stands for, for the sessions that
+    wait to go there (``place``); None for any other topic."""
     ref = getattr(topic, "origin_ref", None)
     into = ref.get(INTO) if isinstance(ref, dict) else None
     if not into:
@@ -535,9 +558,44 @@ def goes_to(topic) -> tuple[str, str | None] | None:
     return topic_id, sub_id or None
 
 
+def homes(waits_at) -> dict[str, tuple[str, str | None]]:
+    """``{id: (topic id, subtopic id)}``: where the sessions go that wait at
+    each of the topics ``waits_at`` (ids: the subtopics of rows that name no
+    topic). One that no session waits at is left out."""
+    from tracer.models.topics import Topic
+
+    ids = {str(one) for one in waits_at if one}
+    if not ids:
+        return {}
+    found = Topic._base_manager.filter(pk__in=ids, origin_ref__has_key=KEY)
+    return {str(topic.pk): _home(topic) for topic in found}
+
+
+def _home(topic) -> tuple[str, str | None]:
+    into = goes_to(topic)
+    if into is not None:
+        return into
+    if topic.parent_id:
+        return str(topic.parent_id), str(topic.pk)
+    return str(topic.pk), None
+
+
+def unsorted(project, lens: str) -> Q:
+    """The rows of the lens's sessions that are in no topic and wait for none,
+    for what sorts them: every other read counts one that waits as Other."""
+    from tracer.models.topics import Topic
+
+    tonights = Topic.no_workspace_objects.filter(
+        project=project, lens=lens, origin_ref__has_key=KEY
+    )
+    waits_at = list(tonights.values_list("pk", flat=True))
+    none = Q(topic__isnull=True)
+    return none & ~Q(sub_topic_id__in=waits_at) if waits_at else none
+
+
 def waiting_for(project, lens: str, topic_id) -> list[str]:
-    """The ids of the topics whose sessions wait to go to the topic, in it or
-    in a subtopic of it (``place``)."""
+    """The ids of the topics that stand for the topic, or for a subtopic of it,
+    for the sessions that wait to go there (``place``)."""
     from tracer.models.topics import Topic
 
     rows = Topic.no_workspace_objects.filter(
@@ -546,43 +604,71 @@ def waiting_for(project, lens: str, topic_id) -> list[str]:
     return [str(pk) for pk in rows.values_list("pk", flat=True)]
 
 
-def still_there(topic_ids) -> set[str]:
-    """Those of the topics that exist, whatever became of them, for undoing
-    what a person did: one whose sessions waited in a night (``place``) is gone
-    after it, and what they moved out of there goes back to Other."""
-    from tracer.models.topics import Topic
-
-    ids = {str(topic_id) for topic_id in topic_ids if topic_id}
-    found = Topic._base_manager.filter(pk__in=ids).values_list("pk", flat=True)
-    return {str(pk) for pk in found}
-
-
 def settle(project, seconds: float | None = None) -> bool:
-    """Moves the sessions that wait (``place``) to the topics they go to,
-    SETTLED_AT_ONCE in a transaction, so that nobody waits long for the
-    project. Whether none is left: not once ``seconds`` have passed. Begun
-    again, it goes on where it stopped."""
+    """Puts the night's topics in sight, then moves the sessions that wait
+    (``spot``) to the topics they go to, SETTLED_AT_ONCE in a transaction, so
+    that nobody waits long for the project. Whether none is left: not once
+    ``seconds`` have passed. Begun again, it goes on where it stopped."""
     from django.db import transaction
 
     from tracer.services.topics import store
 
     until = None if seconds is None else time.monotonic() + seconds
-    for waiting in _waiting(project):
+
+    def late() -> bool:
+        return until is not None and time.monotonic() >= until
+
+    waiting = list(_waiting(project))
+    # First: while its sessions come, a page names the topic they are in.
+    if not late() and any(_is_hidden(one) for one in waiting):
+        with transaction.atomic():
+            store.lock_project(project)
+            _show(project)
+    for one in waiting:
         after, moved = None, 1
         while moved:
-            if until is not None and time.monotonic() >= until:
+            if late():
                 return False
             with transaction.atomic():
                 store.lock_project(project)
-                after, moved = _move_on(waiting, after)
+                after, moved = _move_on(one, after)
     return True
 
 
+def _is_hidden(topic) -> bool:
+    """Whether the night made the topic and has not shown it yet (``_show``)."""
+    return goes_to(topic) is None and bool(topic.origin_ref.get(REMOVED))
+
+
+def _show(project) -> None:
+    """The topics the night made come in sight, in one write."""
+    from django.utils import timezone
+
+    from tracer.models.topics import TopicStatus
+
+    hidden = _waiting(project).filter(origin_ref__has_key=REMOVED)
+    hidden.exclude(origin_ref__has_key=INTO).update(
+        status=TopicStatus.ACTIVE,
+        origin_ref=_without(REMOVED),
+        updated_at=timezone.now(),
+    )
+
+
+def _without(key: str):
+    """``origin_ref`` without ``key``, for an update: whatever else a person's
+    change put there stays."""
+    from django.db.models import JSONField
+    from django.db.models.expressions import RawSQL
+
+    return RawSQL('"origin_ref" - %s::text', (key,), output_field=JSONField())
+
+
 def _waiting(project):
-    """The topics whose sessions wait to go to another (``place``)."""
+    """The topics that sessions wait at: those the night made, and those that
+    stand for one there was (``place``)."""
     from tracer.models.topics import Topic
 
-    rows = Topic.no_workspace_objects.filter(project=project, origin_ref__has_key=INTO)
+    rows = Topic.no_workspace_objects.filter(project=project, origin_ref__has_key=KEY)
     return rows.order_by("lens", "pk")
 
 
@@ -594,9 +680,12 @@ def _move_on(waiting, after: datetime | None) -> tuple[datetime | None, int]:
 
     from tracer.models.topics import TopicAssignment
 
-    # Those of removed sessions too: they name the topic, which is to go.
+    # Those of removed sessions too: they name the topic, which may be to go.
     rows = TopicAssignment._base_manager.filter(
-        project_id=waiting.project_id, lens=waiting.lens, topic_id=waiting.pk
+        project_id=waiting.project_id,
+        lens=waiting.lens,
+        topic__isnull=True,
+        sub_topic_id=waiting.pk,
     )
     left = rows if after is None else rows.filter(started_at__gte=after)
     found = list(
@@ -620,8 +709,9 @@ def _goal(waiting) -> tuple[Any, Any]:
 
     into = goes_to(waiting)
     if into is None:
-        return None, None
-    found = {str(topic.pk): topic for topic in Topic._base_manager.filter(pk__in=into)}
+        return _home(waiting)
+    asked = [one for one in into if one]
+    found = {str(topic.pk): topic for topic in Topic._base_manager.filter(pk__in=asked)}
     topic, sub = found.get(into[0]), found.get(into[1] or "")
     if topic is not None:
         topic = store.resolve_topic(topic)
@@ -677,22 +767,21 @@ def _over(project) -> None:
 
 
 def end(project, handoffs=()) -> int:
-    """Ends the project's night: its topics come into sight in one write, with
-    those of ``handoffs`` (topic ids) marked as expected hand-overs, the reads
+    """Ends the project's night: its topics are the project's from now on, those
+    of ``handoffs`` (topic ids) are marked as expected hand-overs, the reads
     that keep copies are told what it moved, and the mark goes. Returns how
     many topics came. A night that changed nothing leaves every page as it is.
-    Once is enough: a second time only what is still out of sight, or not
-    marked yet, is left to do. ``settle`` comes before it: what still waits
-    then is moved here, while the project is held."""
+    Once is enough: a second time only what is not over yet, or not marked, is
+    left to do. ``settle`` comes before it: what is still out of sight then, or
+    waits, is shown and moved here, while the project is held."""
     from django.db import transaction
     from django.utils import timezone
 
-    from tracer.models.topics import Topic, TopicConfig, TopicStatus
+    from tracer.models.topics import Topic, TopicConfig
     from tracer.services.topics import analytics, map_read, store
 
     topics = Topic.no_workspace_objects.filter(project=project)
     tonights = topics.filter(origin_ref__has_key=KEY)
-    made = tonights.exclude(origin_ref__has_key=INTO)
     handing = topics.filter(pk__in=list(handoffs), expected_handoff=False)
     with transaction.atomic():
         store.lock_project(project)
@@ -716,16 +805,14 @@ def end(project, handoffs=()) -> int:
             return 0
         kept = {lens: list(_kept_under(project, lens)) for lens in lenses}
         maps = {lens: map_read._edits(project, lens) for lens in lenses}
-        now = timezone.now()
-        waiting = list(_waiting(project))
-        for one in waiting:
+        _show(project)
+        for one in _waiting(project):
             while _move_on(one, None)[1]:
                 pass
-        # Nothing is sorted into them any more.
-        topics.filter(pk__in=[one.pk for one in waiting]).delete()
-        count: int = made.update(
-            status=TopicStatus.ACTIVE, origin_ref={}, updated_at=now
-        )
+        now = timezone.now()
+        # Nothing waits there any more.
+        tonights.filter(origin_ref__has_key=INTO).delete()
+        count: int = tonights.update(origin_ref=_without(KEY), updated_at=now)
         handing.update(expected_handoff=True, updated_at=now)
         TopicConfig.no_workspace_objects.filter(project=project).update(updated_at=now)
         said = uuid.uuid4().hex

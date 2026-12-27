@@ -133,11 +133,12 @@ def _unsorted(project, lens_id: str, window, after: str = "") -> _Pool:
     rows = store.assignments(project, lens_id, window=window).exclude(
         assigned_by=store.HUMAN
     )
-    left = assign.taking_part(rows.filter(topic__isnull=True), lens_id)
+    in_none = night.unsorted(project, lens_id)
+    left = assign.taking_part(rows.filter(in_none), lens_id)
     count = left.count()
     if count < MIN_UNITS and not after:
         return _Pool([])
-    in_topics = rows.filter(topic__isnull=False).count()
+    in_topics = rows.exclude(in_none).count()
     ordered = left.annotate(order_hash=MD5("unit_id"))
     if after:
         ordered = ordered.filter(order_hash__gt=after)
@@ -442,8 +443,8 @@ def _write(
     sorts against is carried into the new version (``refit``). A topic that
     was added while the models were asked (by a person, or by an attempt that
     was given up but went on) is not added again. In the nightly run the new
-    topics are out of sight until it ends, and so are the sessions of the
-    others (``night.place``). Returns the version, how many topics are new, and
+    topics are out of sight until it ends, and the sessions wait for that
+    (``night.place``). Returns the version, how many topics are new, and
     [(topic id, subtopic id, the facts put there)]."""
     from tracer.models.topics import Topic, TopicCentroid, TopicOrigin, TopicStatus
 
@@ -501,8 +502,7 @@ def _write(
         for key, members in old.items():
             if key in parents:
                 parent = parents[key]
-                spot = parent or key, key if parent else None
-                spots.append((*night.place(project, lens_id, *spot), members))
+                spots.append((parent or key, key if parent else None, members))
         if found:
             TopicCentroid.objects.bulk_create(
                 [
@@ -535,13 +535,15 @@ def _count_centroids(project, lens_id: str, version: int, count: int) -> None:
 
 
 def _place(project, lens_id, topic_id, sub_id, fact_ids, version, now) -> int:
-    """Moves the facts' rows that are still in no topic; returns how many."""
+    """Moves the facts' rows that are still in no topic, while the project is
+    held; returns how many. In the nightly run they wait (``night.place``)."""
     from tracer.models.topics import TopicAssignment
 
+    topic_id, sub_id = night.place(project, lens_id, topic_id, sub_id)
     rows = TopicAssignment.no_workspace_objects.filter(
+        night.unsorted(project, lens_id),
         project=project,
         lens=lens_id,
-        topic__isnull=True,
         fact_id__in=fact_ids,
     ).exclude(assigned_by=store.HUMAN)
     moved: int = rows.update(
@@ -566,13 +568,14 @@ def _spread(
     from django.db.models.fields.json import KeyTextTransform, KeyTransform
 
     reading = KeyTransform(lens_id, "fact__lens_readings")
+    in_none = night.unsorted(project, lens_id)
     moved = 0
     day = window[0]
     while where and day < window[1]:
         until = min(day + timedelta(days=1), window[1])
         rows = (
             store.assignments(project, lens_id, window=(day, until))
-            .filter(topic__isnull=True)
+            .filter(in_none)
             .exclude(assigned_by=store.HUMAN)
             .annotate(said=reading, answer=KeyTextTransform("answer", reading))
             .filter(answer__in=answers)

@@ -2774,7 +2774,8 @@ def _build(
         dots = dots_of[(key, week)] or 1
         unit_id = str(row["unit_id"])
         own_topic = None if key == OTHER or key.startswith("sug:") else key
-        sub = row.get("sub_topic_id")
+        # One in no topic may name the one it waits for (``night.spot``).
+        sub = row.get("sub_topic_id") if own_topic else None
         sub = str(sub) if sub else None
         if sub and getattr(by_id.get(sub), "parent_id", None) is not None:
             if str(by_id[sub].parent_id) not in members.get(own_topic or "", []):

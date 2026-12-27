@@ -296,7 +296,7 @@ def test_in_the_nightly_run_a_merged_suggestions_units_wait_for_its_end(project)
     assert moved == 2
     (place,) = night.waiting_for(project, LENS, target.pk)
     rows = [_row(project, fact) for fact in (marked, near)]
-    assert {str(row.topic_id) for row in rows} == {place}
+    assert {(row.topic_id, str(row.sub_topic_id)) for row in rows} == {(None, place)}
     # As a refit's moves, so that reopening the merge finds them.
     assert {(row.assigned_by, row.taxonomy_version) for row in rows} == {("refit", 3)}
 
@@ -309,7 +309,7 @@ def test_in_the_nightly_run_a_merged_suggestions_units_wait_for_its_end(project)
     assert night.settle(project)
     night.end(project)
     rows = [_row(project, fact) for fact in (marked, near)]
-    assert {row.topic_id for row in rows} == {target.pk}
+    assert {(row.topic_id, row.sub_topic_id) for row in rows} == {(target.pk, None)}
     assert {(row.assigned_by, row.taxonomy_version) for row in rows} == {("refit", 3)}
 
 

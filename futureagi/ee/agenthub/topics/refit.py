@@ -105,10 +105,10 @@ def _member_text(fact, lens: str) -> str:
 
 
 def _members(project, lens: str, topic_id: str, window):
+    """The topic's units, also those that wait to go to one of a nightly run
+    under way (``night.spot``)."""
     return (
-        store.assignments(
-            project, lens, window=window, topic_ids=[topic_id], include_other=False
-        )
+        store.assignments(project, lens, window=window, topic_ids=[topic_id])
         .select_related("fact")
         .order_by("-started_at")
     )
@@ -326,14 +326,13 @@ def absorb_merged(
     )
     window = _window(now)
     moved = 0
-    spots: dict[str, str] = {}
 
-    def spot(topic_id: str) -> str:
-        """Where the units of a target go, asked for while the project is held."""
-        if topic_id not in spots:
-            placed = night.place(project, lens, topic_id) if tonight else (topic_id,)
-            spots[topic_id] = placed[0]
-        return spots[topic_id]
+    def spot(topic_id: str) -> tuple[str | None, str | None]:
+        """What the rows of a target's units name, as topic and subtopic: asked
+        for while the project is held."""
+        if tonight:
+            return night.place(project, lens, topic_id)
+        return night.spot(topic_id)
 
     targets = []  # (centroid, target id, merge version)
     for item in items:
@@ -357,8 +356,10 @@ def absorb_merged(
         if found:
             with transaction.atomic():
                 store.lock_project(project)
+                goal_id, goal_sub = spot(str(target.id))
                 moved += members.filter(pk__in=found).update(
-                    topic_id=spot(str(target.id)),
+                    topic_id=goal_id,
+                    sub_topic_id=goal_sub,
                     distance=None,
                     assigned_by=REFIT_ASSIGNED,
                     taxonomy_version=version,
@@ -372,7 +373,7 @@ def absorb_merged(
     floor = _min_sim(model)
     matrix = np.stack([centre for centre, _, _ in targets])
     catch_all = store.catch_all_ids(project, lens)
-    unsorted = Q(topic__isnull=True) | Q(topic_id__in=catch_all)
+    unsorted = night.unsorted(project, lens) | Q(topic_id__in=catch_all)
     pool = (
         store.assignments(project, lens, window=window)
         .filter(unsorted, fact__embed_model=model)
@@ -392,11 +393,13 @@ def absorb_merged(
         _, target_id, merge_version = targets[best]
         with transaction.atomic():
             store.lock_project(project)
+            goal_id, goal_sub = spot(target_id)
             placed = store.assign(
                 project,
                 lens,
                 row.fact,
-                spot(target_id),
+                goal_id,
+                sub_topic_id=goal_sub,
                 distance=1.0 - similarity,
                 assigned_by=REFIT_ASSIGNED,
                 taxonomy_version=merge_version,

@@ -174,38 +174,35 @@ def _add_a_topic(world, name="Shipping") -> tuple[Topic, int]:
         origin_ref=dict(night.OUT_OF_SIGHT),
         first_seen_at=at(days=1),
     )
-    unsorted = TopicAssignment.no_workspace_objects.filter(
-        project=project,
-        lens="want",
-        topic__isnull=True,
-        started_at__gte=WINDOW[0],
-        started_at__lt=WINDOW[1],
-    )
-    moved = unsorted.update(topic=made)
-    night.note_moved(project)
-    return made, moved
+    return made, _sort_into(world, made)
 
 
 def _sort_into(world, goal, sub=None) -> int:
     """What a step writes for the sessions of the week that were in none and
-    fit a topic there was; how many."""
+    fit the topic ``goal``; how many."""
     project = world["project"]
     with transaction.atomic():
         store.lock_project(project)
-        topic_id, sub_id = night.place(project, "want", goal.pk, sub and sub.pk)
         rows = TopicAssignment.no_workspace_objects.filter(
-            project=project, lens="want", topic__isnull=True, started_at__lt=WINDOW[1]
-        )
-        moved = rows.filter(started_at__gte=WINDOW[0]).update(
-            topic_id=topic_id, sub_topic_id=sub_id
-        )
+            project=project,
+            lens="want",
+            topic=None,
+            started_at__gte=WINDOW[0],
+            started_at__lt=WINDOW[1],
+        ).exclude(sub_topic__origin_ref__has_key=night.KEY)
+        topic_id, sub_id = night.place(project, "want", goal.pk, sub and sub.pk)
+        moved = rows.update(topic_id=topic_id, sub_topic_id=sub_id)
     night.note_moved(project)
     return moved
 
 
-def _units_of(made) -> list[str]:
-    rows = TopicAssignment.no_workspace_objects.filter(topic=made)
-    return list(rows.values_list("unit_id", flat=True))
+def _waiting_at(place):
+    """The rows of the sessions that wait to go to the topic."""
+    return TopicAssignment.no_workspace_objects.filter(topic=None, sub_topic=place)
+
+
+def _units_of(place) -> list[str]:
+    return list(_waiting_at(place).values_list("unit_id", flat=True))
 
 
 # ─── Through the run ─────────────────────────────────────────────────────────
@@ -425,10 +422,10 @@ def test_the_map_shows_what_the_run_sorted_after_it(
     night.begin(live_project)
     with transaction.atomic():
         store.lock_project(live_project)
-        place, _ = night.place(live_project, "want", refunds.pk)
+        place, sub = night.place(live_project, "want", refunds.pk)
         TopicAssignment.no_workspace_objects.filter(
             project=live_project, lens="want", topic=None
-        ).update(topic_id=place)
+        ).update(topic_id=place, sub_topic_id=sub)
     night.note_moved(live_project)
     clock(60)
     assert seen() == (6, False)
@@ -499,7 +496,7 @@ def test_the_sessions_are_moved_some_at_a_time(world, monkeypatch, clock):
     moved = _sort_into(world, world["refunds"])
     assert moved > 1
     (place,) = night.waiting_for(project, "want", world["refunds"].pk)
-    waits = TopicAssignment.no_workspace_objects.filter(topic_id=place)
+    waits = _waiting_at(place)
     asked, lock = [], store.lock_project
 
     def locking(held):
@@ -528,6 +525,59 @@ def test_the_sessions_are_moved_some_at_a_time(world, monkeypatch, clock):
     drain._end_dead_nights([pid])
     assert night.left_behind([pid]) == []
     assert not night.waiting_for(project, "want", world["billing"].pk)
+
+
+def test_a_topic_of_the_run_is_in_sight_before_its_sessions_come(world, monkeypatch):
+    """No session is ever in a topic nobody can see, and what a person does
+    with the topic once they see it stays."""
+    project = world["project"]
+    monkeypatch.setattr(night, "SETTLED_AT_ONCE", 1)
+    night.begin(project)
+    made, moved = _add_a_topic(world)
+    part = topic(
+        project,
+        "Late parcels",
+        parent=made,
+        status=TopicStatus.HIDDEN,
+        origin_ref=dict(night.OUT_OF_SIGHT),
+    )
+    late = _waiting_at(made).order_by("unit_id").first()
+    fact = late.fact
+    store.assign(
+        project,
+        "want",
+        fact,
+        str(made.pk),
+        sub_topic_id=str(part.pk),
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+    rows = TopicAssignment.no_workspace_objects.filter(project=project, lens="want")
+    assert not rows.filter(topic=made).exists()
+    seen, lock = [], store.lock_project
+
+    def locking(held):
+        made.refresh_from_db()
+        seen.append((made.status, rows.filter(topic=made).count()))
+        lock(held)
+
+    monkeypatch.setattr(store, "lock_project", locking)
+    assert night.settle(project)
+    assert seen[0] == (TopicStatus.HIDDEN, 0)
+    assert {status for status, _ in seen[1:]} == {TopicStatus.ACTIVE}
+    assert seen[-1][1] == moved
+    made.refresh_from_db()
+    assert set(rows.filter(topic=made).values_list("sub_topic_id", flat=True)) == {
+        None,
+        part.pk,
+    }
+    # Not over yet: what the pages are kept under has not moved.
+    assert night.is_tonights(made)
+    made.status = TopicStatus.HIDDEN
+    made.save(update_fields=["status", "updated_at"])
+    assert night.end(project) == 2
+    made.refresh_from_db()
+    assert (made.status, made.origin_ref) == (TopicStatus.HIDDEN, {})
 
 
 def _merge(world):
@@ -565,27 +615,25 @@ def test_the_sessions_go_where_their_topic_is_by_then(world, change, home):
 
 
 def test_undoing_what_was_done_with_a_waiting_session_after_the_run(world):
-    """An added topic notes where each session it took was: there is no such
-    topic any more."""
+    """An added topic notes where each session it took was: in Other, for all a
+    person can see."""
     project = world["project"]
     night.begin(project)
     _sort_into(world, world["refunds"])
     (place,) = night.waiting_for(project, "want", world["refunds"].pk)
-    rows = TopicAssignment.no_workspace_objects.filter(topic_id=place)
+    rows = _waiting_at(place)
     first, second = rows.order_by("unit_id")[:2]
     note = store.note_took({}, store.placed_now([first, second]), NOW)[store.TOOK]
     added = topic(project, "Added", origin="user")
-    rows.update(topic=added)
-    # Undone while the run is under way, one waits there again.
+    rows.update(topic=added, sub_topic=None)
     one = {**note, "from": [{**note["from"][0], "units": [first.unit_id]}]}
     assert store.give_back(project, "want", added.pk, one, 0, NOW) == 1
-    assert _units_of(place) == [first.unit_id]
     night.settle(project)
     night.end(project)
     assert store.give_back(project, "want", added.pk, note, 0, NOW) == 1
-    first.refresh_from_db()
-    second.refresh_from_db()
-    assert (first.topic_id, second.topic_id) == (world["refunds"].pk, None)
+    for row in (first, second):
+        row.refresh_from_db()
+        assert (row.topic_id, row.sub_topic_id) == (None, None)
 
 
 # ─── What a person does ──────────────────────────────────────────────────────

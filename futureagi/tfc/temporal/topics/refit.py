@@ -13,8 +13,8 @@ in it, then records the refit and starts the map layout when the map is on:
    (``tracer.services.topics.night``); a night that goes on for longer than 45
    minutes has them built anew once every time that has passed.
 3. ``topics_refit_end``, however the lenses went: the topics the night made
-   appear, all together, with the sessions it sorted into the others, and the
-   pages follow. Hand-overs are marked then.
+   appear, the sessions it sorted go to their topics, and then the pages follow,
+   all together. Hand-overs are marked then.
 4. ``topics_refit_finish``: ``last_refit_at``, then one layout per lens when
    the map is on.
 
@@ -294,11 +294,11 @@ def run_emerging_lens(project_id, lens: str) -> dict:
 
 
 def end_night(project_id) -> dict:
-    """The topics the night made come into sight, with the sessions it sorted
-    into the others, and its pages follow (``night.end``). Those sessions are
-    moved first (``night.settle``) and the hours they are in are counted
-    (``_count_hours``), while the pages still are as they were. A step that is
-    tried again goes on where the last one stopped."""
+    """The topics the night made come in sight, the sessions it sorted go to
+    their topics (``night.settle``) and the hours they are in are counted
+    (``_count_hours``), while the pages still are as they were; then those
+    follow (``night.end``). A step that is tried again goes on where the last
+    one stopped."""
     from tracer.services.topics import night
 
     with night.ending(project_id):

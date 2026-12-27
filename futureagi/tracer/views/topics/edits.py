@@ -65,6 +65,7 @@ from tracer.serializers.topics_edit_tools import (
     TopicEditV2ResponseSerializer,
 )
 from tracer.services.topics import alerts as topic_alerts
+from tracer.services.topics import night
 from tracer.services.topics.gate import topics_gated
 from tracer.services.topics.store import lock_project
 from tracer.views._license import TopicsLicenseRequired
@@ -148,11 +149,13 @@ def _list_versions(project, lens: str, current: int) -> dict:
     first = None
     if setup is not None:
         at = _version_at(setup)
-        found = Topic.objects.filter(
-            project=project,
-            lens=lens,
-            parent__isnull=True,
-            origin=TopicOrigin.DISCOVERED,
+        found = night.in_sight(
+            Topic.objects.filter(
+                project=project,
+                lens=lens,
+                parent__isnull=True,
+                origin=TopicOrigin.DISCOVERED,
+            )
         ).exclude(name__iexact=OTHER_TOPIC)
         found = found.exclude(created_version__gt=setup.version)
         if at is not None:
@@ -1071,17 +1074,14 @@ class _Change:
         )
 
     def _undo_move_session(self, payload):
-        from tracer.services.topics import night
-
         before = payload.get("from") or {}
         facts = self.facts(list(before))
         version = self.current_version()
         by_topic: dict = {}
         for fact in facts:
             by_topic.setdefault(before.get(str(fact.unit_id)), []).append(fact)
-        there = night.still_there(by_topic)
         for topic_id, group in by_topic.items():
-            self.place(group, topic_id if topic_id in there else None, version)
+            self.place(group, topic_id, version)
         return {"unit_ids": [str(fact.unit_id) for fact in facts]}, []
 
     def _undo_reorder(self, payload):

@@ -367,7 +367,7 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
         if not ids:
             return 0
         return moved.model._base_manager.filter(id__in=ids).update(
-            topic=None, distance=None
+            topic=None, sub_topic=None, distance=None
         )
 
     def _reopen(self, request, item: TopicReviewItem):

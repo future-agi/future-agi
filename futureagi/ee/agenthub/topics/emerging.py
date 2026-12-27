@@ -99,7 +99,7 @@ def _pool(project, lens: str, window, model: str) -> tuple[list, float]:
     from django.db.models.functions import MD5
 
     rows = store.assignments(project, lens, window=window).filter(
-        topic__isnull=True,
+        night.unsorted(project, lens),
         fact__embed_model=model,
         fact__embeddings__has_key=lens,
     )
@@ -408,8 +408,9 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
     week = (now - WEEK, now)
     prior = (now - 2 * WEEK, now - WEEK)
     rows = store.assignments(project, lens, window=week)
-    unsorted = assign.taking_part(rows.filter(topic__isnull=True), lens)
-    week_total = rows.filter(topic__isnull=False).count() + unsorted.count()
+    in_none = night.unsorted(project, lens)
+    unsorted = assign.taking_part(rows.filter(in_none), lens)
+    week_total = rows.exclude(in_none).count() + unsorted.count()
     threshold = max(MIN_GROUP, math.ceil(MIN_SHARE * week_total))
     basic = bool(getattr(config, "basic_only", False))
     model_allowed = model_allowed and not basic

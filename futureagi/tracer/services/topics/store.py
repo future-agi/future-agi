@@ -492,13 +492,15 @@ def assign(
     """Places the fact in the lens's topic (None is Other). A person's row is
     replaced only by another person's (``assigned_by="human"``). A new row
     takes the first free one of ``ids`` when given. A fact removed since the
-    caller loaded it is placed nowhere: None is returned."""
+    caller loaded it is placed nowhere: None is returned. One that goes to a
+    topic of a nightly run under way waits for its end (``night.spot``)."""
     pid = _pid(project)
     if str(fact.project_id) != pid or fact.deleted:
         raise ValueError("Assignments require a live fact in this project.")
+    topic_id, sub_topic_id = night.spot(topic_id, sub_topic_id)
     fields = {
-        "topic_id": topic_id or None,
-        "sub_topic_id": sub_topic_id or None,
+        "topic_id": topic_id,
+        "sub_topic_id": sub_topic_id,
         "distance": distance,
         "assigned_by": assigned_by,
         "taxonomy_version": int(taxonomy_version or 0),
@@ -557,9 +559,10 @@ def assign_many(
     if not facts:
         return 0
     by_id = {fact.pk: fact for fact in facts}
+    topic_id, sub_topic_id = night.spot(topic_id)
     fields = {
-        "topic_id": topic_id or None,
-        "sub_topic_id": None,
+        "topic_id": topic_id,
+        "sub_topic_id": sub_topic_id,
         "distance": None,
         "assigned_by": assigned_by,
         "taxonomy_version": int(taxonomy_version or 0),
@@ -723,15 +726,14 @@ def note_expired(origin_ref, now: datetime) -> bool:
 def give_back(project, lens: str, topic_id, note, taxonomy_version: int, now) -> int:
     """Puts each session the topic ``topic_id`` still holds of those its
     ``note`` names back where it was: its topic (None is Other), subtopic,
-    placer and distance. One that had no place loses the one it was given, and
-    one whose topic is there no more (it waited there in a nightly run,
-    ``night.place``) goes to Other. Returns how many."""
+    placer and distance. One that had no place loses the one it was given.
+    Returns how many."""
     pid = _pid(project)
     returned = 0
-    groups = [g for g in (note or {}).get("from") or [] if isinstance(g, dict)]
-    there = night.still_there(group.get("topic") for group in groups)
-    for group in groups:
-        home = group.get("topic") if group.get("topic") in there else None
+    for group in (note or {}).get("from") or []:
+        if not isinstance(group, dict):
+            continue
+        home = group.get("topic") or None
         units = [str(unit_id) for unit_id in group.get("units") or []]
         distances = dict(zip(units, group.get("dist") or [], strict=False))
         for start in range(0, len(units), _RETURN_CHUNK):
@@ -904,8 +906,10 @@ def mark_suggestion(project, lens: str, fact_ids, review_id) -> int:
 def suggestion_units(project, lens: str, review_id, *, window: Window | None = None):
     """The lens's assignments of the units marked as the suggestion's
     (``mark_suggestion``) that are still in Other (no topic, or a catch-all
-    topic) and were not placed by a person."""
-    other = Q(topic__isnull=True) | Q(topic_id__in=catch_all_ids(project, lens))
+    topic) and were not placed by a person; not those a nightly run under way
+    has sorted (``night.unsorted``)."""
+    other = night.unsorted(_pid(project), lens)
+    other |= Q(topic_id__in=catch_all_ids(project, lens))
     lookup = {f"fact__lens_readings__{lens}__{SUGGESTION_KEY}": str(review_id)}
     # The rows themselves, to update: never a stand-in for ``assignments``.
     qs = TopicAssignment.no_workspace_objects.filter(

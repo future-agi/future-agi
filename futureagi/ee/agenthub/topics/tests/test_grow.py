@@ -758,7 +758,8 @@ def test_the_topics_a_night_makes_take_sessions_at_once_and_appear_at_its_end(
     # The second step knew of the first one's topic, and no person's it was.
     assert "- Billing" in offered[1]
     assert grow._turned_away(project, "want", []) == []
-    assert Counter(where(project).values())[("Billing", None)] == 150
+    # Its sessions are in no topic for every read, and noted as going there.
+    assert Counter(where(project).values())[(None, "Billing")] == 150
     # Each keeps a centroid, through the next refit of the lens too.
     _, centroids = store.active_centroids(project, "want")
     assert {c.topic.name for c in centroids} == {"Refunds", "Billing", "Cards"}
@@ -775,9 +776,14 @@ def test_the_topics_a_night_makes_take_sessions_at_once_and_appear_at_its_end(
     lenses = summarise.resolve_lenses(["want"])
     assert assign.assign_fact(project, late, lenses)["want"] == str(made["Billing"].pk)
 
+    assert late.assignments.get().topic_id is None
+
     assert night.end(project) == 2
     names = {t.name for t in Topic.objects.filter(project=project, status="active")}
     assert names == {"Refunds", "Billing", "Cards"}
+    # The second step looked at half of the cards.
+    spots = {("Billing", None): 151, ("Cards", None): 60, (None, None): 60}
+    assert Counter(where(project).values()) == spots
     assert analytics.lens_stamp(project, "want") != before
 
 
