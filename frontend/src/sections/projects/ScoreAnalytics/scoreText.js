@@ -616,38 +616,35 @@ export function agreementText(reviewers, { label, kind }, scale) {
   };
 }
 
-/** How the differences stand and how they are listed: "16 of the 23 are open: no
- * answer has more than half." `tied` is the server's word for the open ones;
- * `answered` are those of them that have the reader's own answer. */
-export function differText({ differ, tied: open }, { answered, type }) {
-  const first = type === "star" || type === "numeric";
-  const parts = [];
+/** How the differences between the reviewers stand: "The reviewers differ on
+ * 23, 16 of them open: no answer has more than half." "" where they differ on
+ * nothing. `tied` is the server's word for the open ones; `answered` are those
+ * of them that have the reader's own answer. */
+export function differText({ differ, tied: open }, answered = 0) {
+  if (!differ) return "";
+  const on = `The reviewers differ on ${differ.toLocaleString()}`;
   if (!open)
-    parts.push(
-      differ === 1
-        ? "More than half gave the same answer."
-        : "On each of them more than half gave the same answer.",
-    );
-  else {
-    let which = `${open.toLocaleString()} of the ${differ.toLocaleString()} ${
-      open === 1 ? "is" : "are"
-    }`;
-    if (open === differ) which = differ === 1 ? "It is" : "All are";
-    parts.push(`${which} open: no answer has more than half.`);
-  }
-  if (open && answered > 0)
-    parts.push(
-      answered === open
-        ? `You have answered ${open === 1 ? "it" : "all of them"}.`
-        : `You have answered ${answered.toLocaleString()} of them.`,
-    );
-  if (first && differ > 1)
-    parts.push(
-      open && open < differ
-        ? "The open ones come first, the furthest apart at the top."
-        : "The furthest apart come first.",
-    );
-  return parts.join(" ");
+    return differ === 1
+      ? `${on}, and more than half gave the same answer.`
+      : `${on}. On each of them more than half gave the same answer.`;
+  let which = `${open.toLocaleString()} of them open`;
+  if (open === differ) which = differ === 1 ? "and it is open" : "all open";
+  const own =
+    answered === open
+      ? ` You have answered ${open === 1 ? "it" : "all of them"}.`
+      : ` You have answered ${answered.toLocaleString()} of them.`;
+  return `${on}, ${which}: no answer has more than half.${answered ? own : ""}`;
+}
+
+/** The heading of the differences that are not open. `n` is null where not all
+ * of them are listed. */
+export function standingText(standing, n) {
+  const count = n == null ? "" : n.toLocaleString();
+  return standing === "opposed"
+    ? capital(`${count} where the end user says otherwise`.trim())
+    : capital(
+        `${count} settled: more than half gave the same answer`.trim(),
+      );
 }
 
 /** What reviewers and end users said of the same things: { fact, detail }. */

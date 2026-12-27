@@ -308,7 +308,7 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
   await test.step('the owner answers again and the two agree on every trace', async () => {
     await page.goto(oneScore, { waitUntil: 'domcontentloaded' });
     // Open, and the owner is one of the two: nothing waits for them.
-    await expect(page.getByTestId('score-differ')).toHaveText('It is open: no answer has more than half. You have answered it.');
+    await expect(page.getByTestId('score-differ')).toHaveText('The reviewers differ on 1, and it is open: no answer has more than half. You have answered it.');
     await page.getByRole('button', { name: 'Look at it' }).click();
     const said = page.getByTestId('score-said');
     const saved = page.waitForResponse((response) =>

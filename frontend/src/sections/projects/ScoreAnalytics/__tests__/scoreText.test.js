@@ -23,6 +23,7 @@ import {
   number,
   percent,
   sortRows,
+  standingText,
   whereMissing,
   whereNote,
   whereSentence,
@@ -758,38 +759,44 @@ describe("where a score differs", () => {
 });
 
 describe("how the differences stand", () => {
-  const say = (differ, tied, rest) =>
-    differText({ differ, tied }, { answered: 0, type: "star", ...rest });
-  const thumbs = { type: "thumbs_up_down" };
+  const say = (differ, tied, answered) =>
+    differText({ differ, tied }, answered);
 
   it("tells the open ones from those with a majority", () => {
-    expect(say(23, 16, thumbs)).toBe(
-      "16 of the 23 are open: no answer has more than half.",
+    expect(say(23, 16)).toBe(
+      "The reviewers differ on 23, 16 of them open: no answer has more than half.",
     );
-    expect(say(2, 1, thumbs)).toBe(
-      "1 of the 2 is open: no answer has more than half.",
+    expect(say(5, 5)).toBe(
+      "The reviewers differ on 5, all open: no answer has more than half.",
     );
-    expect(say(5, 5, thumbs)).toBe(
-      "All are open: no answer has more than half.",
+    expect(say(1, 1)).toBe(
+      "The reviewers differ on 1, and it is open: no answer has more than half.",
     );
-    expect(say(1, 1, thumbs)).toBe("It is open: no answer has more than half.");
-    expect(say(3, 0, thumbs)).toBe(
-      "On each of them more than half gave the same answer.",
+    expect(say(3, 0)).toBe(
+      "The reviewers differ on 3. On each of them more than half gave the same answer.",
     );
-    expect(say(1, 0, thumbs)).toBe("More than half gave the same answer.");
+    expect(say(1, 0)).toBe(
+      "The reviewers differ on 1, and more than half gave the same answer.",
+    );
+    // Only the end users say otherwise: the list says so itself.
+    expect(say(0, 0)).toBe("");
   });
 
-  it("says how far the reader has come, and the order of numbers", () => {
-    expect(say(23, 16, { ...thumbs, answered: 4 })).toMatch(
-      / You have answered 4 of them\.$/,
+  it("says how far the reader has come", () => {
+    expect(say(23, 16, 4)).toMatch(/ You have answered 4 of them\.$/);
+    expect(say(5, 5, 5)).toMatch(/ You have answered all of them\.$/);
+  });
+
+  it("heads those that are not open", () => {
+    expect(standingText("opposed", 12)).toBe(
+      "12 where the end user says otherwise",
     );
-    expect(say(5, 5, { ...thumbs, answered: 5 })).toMatch(
-      / You have answered all of them\.$/,
+    expect(standingText("opposed", null)).toBe(
+      "Where the end user says otherwise",
     );
-    expect(say(38, 29)).toMatch(
-      / The open ones come first, the furthest apart at the top\.$/,
+    expect(standingText("settled", 7)).toBe(
+      "7 settled: more than half gave the same answer",
     );
-    expect(say(4, 4)).toMatch(/ The furthest apart come first\.$/);
   });
 });
 

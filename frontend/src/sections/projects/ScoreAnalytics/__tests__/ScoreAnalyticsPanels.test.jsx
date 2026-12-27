@@ -540,7 +540,7 @@ describe("one score", () => {
       { onSaved },
     );
     expect(screen.getByTestId("score-differ")).toHaveTextContent(
-      "2 of the 3 are open: no answer has more than half.",
+      "The reviewers differ on 3, 2 of them open: no answer has more than half.",
     );
     fireEvent.click(
       screen.getByRole("button", { name: "Go through the 2 open" }),
@@ -649,7 +649,7 @@ describe("one score", () => {
     );
     // Open, and the reader is one of the two: nothing here waits for them.
     expect(screen.getByTestId("score-differ")).toHaveTextContent(
-      "It is open: no answer has more than half. You have answered it.",
+      "The reviewers differ on 1, and it is open: no answer has more than half. You have answered it.",
     );
     fireEvent.click(screen.getByRole("button", { name: "Look at it" }));
     await screen.findByTestId("score-said");
@@ -911,32 +911,65 @@ describe("one score", () => {
     expect(saved("score-1").value).toEqual({ value: 7 });
   });
 
-  it("sets the reviewers against the end users, with a list of its own", () => {
+  it("lists a thing once, whoever differs on it", () => {
     const user = said("end_user", null, null, "up");
     const report = thumbsReport({
       details: {
-        reviewers: reviewers(),
+        reviewers: reviewers({
+          differ: 3,
+          tied: 2,
+          differences: [difference(1), difference(2), settled(3)],
+        }),
         end_users: {
           n: 70,
           items: items(70),
-          same: 69,
-          differ: 1,
+          same: 68,
+          differ: 2,
           tied: 1,
           reviewers_mean: null,
           end_users_mean: null,
           opposed: [{ reviewers: ["down"], end_user: ["up"], n: 1 }],
-          differences: [difference(9, [ben, user])],
+          differences: [
+            difference(9, [ben, user]),
+            // The reviewers differ on it: with the end user two of three say
+            // up, and it is open all the same.
+            {
+              ...difference(2, [asha, ben, user]),
+              majority: { value: null, values: ["up"], n: 2 },
+            },
+          ],
         },
       },
     });
     const { unmount } = one(report);
-    const group = within(
-      screen.getByRole("group", { name: "Reviewers and end users" }),
+    expect(
+      within(
+        screen.getByRole("group", { name: "Reviewers and end users" }),
+      ).getByText(/the same answer on 68 of 70 traces/),
+    ).toBeVisible();
+    // One list, and one meaning of open.
+    expect(screen.getByTestId("score-differ")).toHaveTextContent(
+      "The reviewers differ on 3, 2 of them open: no answer has more than half.",
     );
-    expect(group.getByText(/the same answer on 69 of 70 traces/)).toBeVisible();
-    expect(group.getByTestId("score-difference")).toHaveTextContent(
+    expect(
+      screen.getAllByRole("button", { name: /Go through|Look/ }),
+    ).toHaveLength(1);
+    const rows = () =>
+      screen.getAllByTestId("score-difference").map((row) => row.textContent);
+    expect(rows()).toEqual([
+      "Question 15 NovAsha Thumbs upBen Thumbs down",
+      "Question 25 NovAsha Thumbs upBen Thumbs downEnd user Thumbs up",
       "Question 95 NovBen Thumbs downEnd user Thumbs up",
-    );
+      "Question 35 NovAsha Thumbs upBen Thumbs downMei Thumbs down",
+    ]);
+    expect(
+      screen.getByRole("heading", { name: "1 where the end user says otherwise" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", {
+        name: "1 settled: more than half gave the same answer",
+      }),
+    ).toBeVisible();
     unmount();
     // One giver alone has nobody to differ with.
     for (const props of [
@@ -1251,9 +1284,7 @@ describe("one score", () => {
     expect(rows[1]).toHaveTextContent("Asha Thumbs up");
     expect(rows[1]).toHaveTextContent("Ben Thumbs down");
     expect(rows[0]).toHaveTextContent("Trace trace-0");
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show all 7 they differ on" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Show all 7" }));
     expect(screen.getAllByTestId("score-difference")).toHaveLength(7);
   });
 

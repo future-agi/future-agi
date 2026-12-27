@@ -95,20 +95,53 @@ export const isSameAnswer = (a, b) =>
   (a.text ?? "") === (b.text ?? "") &&
   (a.values ?? []).join("|") === (b.values ?? []).join("|");
 
+/** How a difference stands. Open: no answer has more than half of the
+ * reviewers. Opposed: they all say the same and the end user does not. */
+export const STANDINGS = ["open", "opposed", "settled"];
+
+const isOneAnswer = (answers) =>
+  new Set(
+    answers.map(({ value, values }) =>
+      [value, ...[...(values ?? [])].sort()].join("|"),
+    ),
+  ).size === 1;
+
+/** What the reviewers differ on, and what the end user says otherwise than all
+ * of them, as one list: each thing once, with everybody's answer and how it
+ * stands (STANDINGS). `reviewers` and `endUsers` are the server's. */
+export function allDifferences(reviewers, endUsers) {
+  const asked = new Map(
+    (endUsers?.differences ?? []).map((entry) => [itemKey(entry.item), entry]),
+  );
+  const among = reviewers.differences.map((entry) => ({
+    ...entry,
+    answers: asked.get(itemKey(entry.item))?.answers ?? entry.answers,
+    standing: entry.majority ? "settled" : "open",
+  }));
+  among.forEach((entry) => asked.delete(itemKey(entry.item)));
+  // One on which the reviewers differ too is in their list, or that is cut.
+  const opposed = [...asked.values()]
+    .filter(({ answers }) =>
+      isOneAnswer(answers.filter((one) => one.score_source === "human")),
+    )
+    .map((entry) => ({ ...entry, standing: "opposed" }));
+  return [...among, ...opposed];
+}
+
 const isAnsweredBy = (entry, userId) =>
   Boolean(userId) &&
   (entry.answers ?? []).some((answer) => answer.annotator_id === userId);
 
-/** Whether a difference waits for the reader: no answer has a majority, and
- * the reader has given none. */
+/** Whether a difference waits for the reader: it is open, and the reader has
+ * given no answer. */
 export const isOpenFor = (entry, userId) =>
-  Boolean(entry.answers) && !entry.majority && !isAnsweredBy(entry, userId);
+  entry.standing === "open" && !isAnsweredBy(entry, userId);
 
 /** The differences in the order to go through them: those that wait for the
- * reader, then the other tied ones, then those most agree on. */
+ * reader, then by how they stand. */
 export function inOrder(differences, userId) {
   const rank = (entry) =>
-    isOpenFor(entry, userId) ? 0 : entry.majority ? 2 : 1;
+    isOpenFor(entry, userId) ? -1 : STANDINGS.indexOf(entry.standing);
   return [...differences].sort((a, b) => rank(a) - rank(b));
 }
 
