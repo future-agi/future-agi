@@ -5025,6 +5025,8 @@ export interface AgentccEmailAlertApi {
   readonly last_error?: string;
   readonly last_error_at?: string;
   readonly delivery_worker_available?: string;
+  readonly certificate_unverified?: string;
+  readonly delivery_unconfirmed?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
