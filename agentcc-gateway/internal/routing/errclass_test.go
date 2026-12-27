@@ -261,6 +261,15 @@ func TestIsModelGone(t *testing.T) {
 		{"the status for a code", models.APIError{ProviderStatus: 404, Code: "404", Message: "Model gpt-4.1-nano was retired."}, true},
 		{"a code made by us", models.APIError{ProviderStatus: 404, Code: "provider_404", Message: "The requested model was shut down"}, true},
 
+		{"Azure's status", models.APIError{ProviderStatus: 410, Code: "SomeCode", Message: "This model is retired."}, true},
+		{"Azure's status, of a deployment", models.APIError{ProviderStatus: 410, Message: "The deployment is no longer served."}, true},
+		{"OpenRouter's sentence", models.APIError{ProviderStatus: 404, Code: "404", Message: "No endpoints found for mistralai/codestral-2508."}, true},
+
+		{"another thing is gone", models.APIError{ProviderStatus: 410, Message: "The file is no longer available"}, false},
+		{"no endpoint with a feature", models.APIError{ProviderStatus: 404, Code: "404", Message: "No endpoints found that support tool use."}, false},
+		{"no endpoint for a policy", models.APIError{ProviderStatus: 404, Code: "404", Message: "No endpoints found matching your data policy."}, false},
+		{"no endpoint for a model with a feature", models.APIError{ProviderStatus: 404, Code: "404", Message: "No endpoints found for mistralai/codestral-2508 with image input."}, false},
+		{"Azure has no such deployment", models.APIError{ProviderStatus: 404, Code: "DeploymentNotFound", Message: "The API deployment for this resource does not exist."}, false},
 		{"nil status", models.APIError{Code: "model_not_found"}, false},
 		{"another code", models.APIError{ProviderStatus: 400, Code: "invalid_value", Message: "The model `x` does not exist"}, false},
 		{"another parameter", models.APIError{ProviderStatus: 400, Param: param("file"), Message: "The model `x` does not exist"}, false},

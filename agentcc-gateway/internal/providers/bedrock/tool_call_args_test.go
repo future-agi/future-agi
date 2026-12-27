@@ -37,6 +37,7 @@ func TestBedrockTranslate_NormalizesEmptyAndMalformedToolCallArgs(t *testing.T) 
 						}},
 					},
 				},
+				Tools: []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "get_weather"}}},
 			}
 			cr, _ := buildConverseRequest(req)
 			if _, err := json.Marshal(cr); err != nil {

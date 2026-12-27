@@ -882,3 +882,89 @@ def test_imagine_analysis_rerun_replaces_mismatched_prompt_result(
     assert analysis.prompt == saved_prompt
     assert analysis.status == "running"
     assert analysis.content is None
+
+
+@pytest.mark.django_db
+def test_imagine_analysis_allows_collector_ingested_trace_in_authorized_project(
+    auth_client,
+    observe_project,
+    workspace,
+    user,
+    workflow_calls,
+    monkeypatch,
+):
+    from tracer.services.clickhouse.v2 import collector_tombstones
+
+    saved_view = create_imagine_saved_view(observe_project, workspace, user)
+    collector_trace_id = str(uuid.uuid4())
+    lookup_calls = []
+
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+
+    def fake_live_span_counts(project_id, trace_ids, **_kwargs):
+        lookup_calls.append((str(project_id), list(trace_ids)))
+        return {collector_trace_id: 2}
+
+    monkeypatch.setattr(collector_tombstones, "live_span_counts", fake_live_span_counts)
+
+    trigger_response = post_trigger(auth_client, saved_view, collector_trace_id)
+    assert trigger_response.status_code == status.HTTP_200_OK
+    assert result(trigger_response)["analyses"][0]["status"] == "running"
+    assert len(workflow_calls) == 1
+    assert workflow_calls[0]["trace_id"] == collector_trace_id
+    assert workflow_calls[0]["project_id"] == str(observe_project.id)
+
+    poll_response = auth_client.get(
+        IMAGINE_ANALYSIS_PATH,
+        data={"saved_view_id": str(saved_view.id), "trace_id": collector_trace_id},
+    )
+    assert poll_response.status_code == status.HTTP_200_OK
+    assert result(poll_response)["analyses"][0]["status"] == "running"
+    assert lookup_calls == [
+        (str(observe_project.id), [collector_trace_id]),
+        (str(observe_project.id), [collector_trace_id]),
+    ]
+
+
+@pytest.mark.django_db
+def test_imagine_analysis_refuses_tombstoned_and_cross_workspace_collector_traces(
+    auth_client,
+    observe_project,
+    organization,
+    workspace,
+    user,
+    workflow_calls,
+    monkeypatch,
+):
+    from tracer.services.clickhouse.v2 import collector_tombstones
+
+    saved_view = create_imagine_saved_view(observe_project, workspace, user)
+    tombstoned_trace_id = str(uuid.uuid4())
+    lookup_calls = []
+
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+
+    def fake_live_span_counts(project_id, trace_ids, **_kwargs):
+        lookup_calls.append((str(project_id), list(trace_ids)))
+        return {}
+
+    monkeypatch.setattr(collector_tombstones, "live_span_counts", fake_live_span_counts)
+
+    response = post_trigger(auth_client, saved_view, tombstoned_trace_id)
+    assert_refused(response, saved_view, workflow_calls)
+    assert lookup_calls == [(str(observe_project.id), [tombstoned_trace_id])]
+
+    lookup_calls.clear()
+    other_workspace = Workspace.no_workspace_objects.create(
+        name="Imagine Collector Other Workspace",
+        organization=organization,
+        is_active=True,
+        created_by=user,
+    )
+    other_project = create_project(
+        organization, other_workspace, "Imagine Collector Other Project"
+    )
+    crossed_view = create_imagine_saved_view(other_project, workspace, user)
+    crossed_response = post_trigger(auth_client, crossed_view, str(uuid.uuid4()))
+    assert_refused(crossed_response, crossed_view, workflow_calls)
+    assert lookup_calls == []

@@ -301,3 +301,37 @@ func TestFrontierCatalogDeprecationsAndUnsourcedFallbackIsolation(t *testing.T) 
 		}
 	}
 }
+
+// A database that lends list prices answers for each provider the price of the
+// model's vendor, keeps a provider's own price and what is stated free, and
+// leaves the database it comes from as strict as it was.
+func TestWithListPricesLendsTheVendorsPrice(t *testing.T) {
+	db := New(BundledModels, nil)
+	lent := db.WithListPrices()
+	for _, tc := range []struct{ model, provider, vendor string }{
+		{"grok-4.7", "azure", "xai"},
+		{"claude-sonnet-4.5", "azure", "anthropic"},
+		{"claude-sonnet-4-5", "openai", "anthropic"},
+		{"gpt-6.2-sol", "groq", "openai"},
+	} {
+		want, ok := db.ProviderPricing(tc.model, tc.vendor, "")
+		if !ok {
+			t.Fatalf("%s has no price at %s", tc.model, tc.vendor)
+		}
+		if got, ok := lent.ProviderPricing(tc.model, tc.provider, ""); !ok || got.InputPerToken != want.InputPerToken || got.OutputPerToken != want.OutputPerToken {
+			t.Errorf("%s at %s = %+v (%t), want %s's list price %+v", tc.model, tc.provider, got, ok, tc.vendor, want)
+		}
+		if got, ok := db.ProviderPricing(tc.model, tc.provider, ""); ok {
+			t.Errorf("%s at %s = %+v without list prices, want none", tc.model, tc.provider, got)
+		}
+	}
+	if _, ok := lent.ProviderPricing("ollama/llama3", "ollama", ""); ok {
+		t.Error("a model stated free has a price")
+	}
+	if _, ok := lent.ProviderPricing("nobody-lists-this", "azure", ""); ok {
+		t.Error("a model that nobody lists has a price")
+	}
+	if (*ModelDB)(nil).WithListPrices() != nil {
+		t.Error("no database lends no prices")
+	}
+}

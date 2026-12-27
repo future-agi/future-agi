@@ -366060,7 +366060,8 @@
                         "TTS",
                         "STT",
                         "MultiModal"
-                    ]
+                    ],
+                    "readOnly": true
                 },
                 "source": {
                     "title": "Source",
@@ -366074,7 +366075,8 @@
                         "scenario",
                         "experiment_snapshot",
                         "graph"
-                    ]
+                    ],
+                    "readOnly": true
                 },
                 "user": {
                     "title": "User",

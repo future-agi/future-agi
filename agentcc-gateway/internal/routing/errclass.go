@@ -508,8 +508,9 @@ func isInvalidModelError(e *models.APIError) bool {
 }
 
 // modelGonePhrase is a sentence about the model itself that says it is not there. One
-// about a file or a parameter only names the model further on.
-var modelGonePhrase = regexp.MustCompile(`^(the |this )?(requested )?model:?( \S+)? (does not exist|(has been|was|is) (deprecated|shut down|retired|decommissioned)|is no longer available)`)
+// about a file or a parameter only names the model further on. OpenRouter's sentence ends
+// with the model; one about a feature or a policy goes on.
+var modelGonePhrase = regexp.MustCompile(`^(the |this )?(requested )?model:?( \S+)? (does not exist|(has been|was|is) (deprecated|shut down|retired|decommissioned)|is no longer available)|^no endpoints found for \S+$`)
 
 // IsModelGone reports whether e is a provider's answer that it does not have the
 // model, or no longer. It is narrower than isInvalidModelError, which also takes a
@@ -526,6 +527,9 @@ func IsModelGone(e *models.APIError) bool {
 		return false
 	}
 	msg := strings.ToLower(strings.TrimSpace(e.Message))
+	if e.ProviderStatus == http.StatusGone && (strings.Contains(msg, "model") || strings.Contains(msg, "deployment")) {
+		return true // Azure's status for each model it has retired, whatever its code is
+	}
 	if strings.Contains(msg, "verif") {
 		return false
 	}
@@ -579,6 +583,9 @@ func isBadRequestAuthError(e *models.APIError) bool {
 // client cancellations, content-filter refusals, gateway refusals, and genuine
 // client payload errors do not.
 func ShouldAutoFallback(err error) bool {
+	if LacksTool(err) {
+		return true
+	}
 	if err == nil || DispatchRejection(err) != nil || IsGatewayToolRefusal(err) {
 		return false
 	}

@@ -176,8 +176,8 @@ from model_hub.utils.annotation_queue_helpers import (
     automation_rule_entitlement_check,
     calculate_agreement,
     canonical_score_value,
+    create_default_queue_atomic,
     dataset_cells_by_row,
-    default_queue_name,
     eval_metrics_from_call_execution,
     eval_output_value,
     evaluate_rule,
@@ -5393,20 +5393,17 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 _check_annotation_queue_create_limit(
                     org, getattr(request, "workspace", None)
                 )
-                queue = AnnotationQueue.objects.create(
-                    is_default=True,
-                    name=default_queue_name(
-                        getattr(entity, "name", None)
-                        or getattr(entity, "agent_name", str(entity))
-                    ),
-                    description=f"Default annotation queue for {getattr(entity, 'name', None) or getattr(entity, 'agent_name', str(entity))}",
-                    status=AnnotationQueueStatusChoices.ACTIVE.value,
-                    organization=org,
-                    created_by=request.user,
-                    **lookup,
-                    **defaults_extra,
+                scope_name = getattr(entity, "name", None) or getattr(
+                    entity, "agent_name", str(entity)
                 )
-                action = "created"
+                queue, created = create_default_queue_atomic(
+                    lookup=lookup,
+                    organization=org,
+                    workspace=defaults_extra.get("workspace"),
+                    scope_name=scope_name,
+                    created_by=request.user,
+                )
+                action = "created" if created else "fetched"
 
         if action == "created":
             _ensure_default_queue_member_can_manage(queue, request.user)

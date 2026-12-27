@@ -25,6 +25,9 @@ func toolDelta(ctx context.Context, state *streamState, tc models.ToolCallDelta,
 	if tc.Index < 0 {
 		return fmt.Errorf("negative tool index")
 	}
+	if tc.Custom {
+		return errCustomCall()
+	}
 	if state.tools == nil {
 		state.tools = make(map[int]*streamTool)
 	}
@@ -53,15 +56,20 @@ func toolDelta(ctx context.Context, state *streamState, tc models.ToolCallDelta,
 		return nil
 	}
 	added := len(tc.ID) + len(name) + len(args)
-	if added > maxPendingToolBytes-state.toolBytes {
+	tool.id += tc.ID
+	tool.name += name
+	begins := tool.id != "" && tool.name != "" && (tool.arguments != "" || args != "")
+	waits := added
+	if begins {
+		waits -= len(args) // they go out at once: some providers send a call in one piece
+	}
+	if waits > maxPendingToolBytes-state.toolBytes {
 		return fmt.Errorf("incomplete tool state exceeds stream limit")
 	}
 	state.toolBytes += added
-	tool.id += tc.ID
-	tool.name += name
 	tool.arguments += args
 	tool.read.Write(args)
-	if tool.id != "" && tool.name != "" && tool.arguments != "" {
+	if begins {
 		startTool(ctx, state, tool, events)
 	}
 	return nil

@@ -63,6 +63,7 @@ type costUpstream struct {
 	answer string
 	onPoll func()
 	omit   string // left out of every answer
+	atOnce bool   // has no work in the background: such a request gets its answer
 }
 
 func newCostUpstream(t *testing.T) *costUpstream {
@@ -72,7 +73,7 @@ func newCostUpstream(t *testing.T) *costUpstream {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		u.mu.Lock()
-		omit := u.omit
+		omit, atOnce := u.omit, u.atOnce
 		u.mu.Unlock()
 		write := func(s string) { _, _ = io.WriteString(w, strings.ReplaceAll(s, omit, "")) }
 		switch has := func(s string) bool { return strings.Contains(string(body), s) }; {
@@ -90,6 +91,8 @@ func newCostUpstream(t *testing.T) *costUpstream {
 			w.Header().Set("Content-Type", "text/event-stream")
 			write("event: response.created\ndata: {\"type\":\"response.created\",\"response\":" + costAnswer("resp_bg", "queued", "", "") + "}\n\n" +
 				"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":" + costAnswer("resp_bg", "completed", "the answer", costUsage) + "}\n\n")
+		case has(`"background":true`) && atOnce:
+			write(costAnswer("resp_bg", "completed", "the answer", costUsage))
 		case has(`"background":true`):
 			write(costAnswer("resp_bg", "queued", "", ""))
 		default:
@@ -530,6 +533,31 @@ func TestBackgroundCost_BookingKnowsWhoseProviderServed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A provider without work in the background answers at once. That is booked then, and
+// not again by a client that polls.
+func TestBackgroundCost_AnAnswerAtOnceIsBookedOnce(t *testing.T) {
+	forEachCostStore(t, func(t *testing.T, store string) {
+		g := newCostGateways(t, store, ownProvider(backgroundOrgKey, nil))
+		g.up.mu.Lock()
+		g.up.atOnce = true
+		g.up.mu.Unlock()
+		req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(costRequest+`,"background":true}`))
+		req.Header.Set("Authorization", "Bearer "+g.payer[g.a])
+		for k, v := range costHeaders {
+			req.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		g.a.httpServer.Handler.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Header().Get("X-AgentCC-Background-Fallback") != "synchronous" {
+			t.Fatalf("answer = %d, headers %v", w.Code, w.Header())
+		}
+		g.wantBooked("after the answer", 1)
+		g.get(g.b, 200, "resp_bg")
+		g.get(g.b, 200, "resp_bg")
+		g.wantBooked("after two GETs", 1)
+	})
 }
 
 // A stream is priced from its own last event.

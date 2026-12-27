@@ -94,6 +94,9 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 		if chunk.Usage != nil {
 			pending.Usage = models.MergeUsage(pending.Usage, chunk.Usage)
 		}
+		if tier := chunk.AnsweredTier(); tier != "" {
+			pending.ServiceTier = tier
+		}
 		identity := models.GenerationFromResponse(&pending)
 		identity.Observe(models.GenerationFromResponse(&chunk))
 		pending.ID, pending.Model, pending.UpstreamProvider = identity.ID, identity.ServedModel, identity.Provider

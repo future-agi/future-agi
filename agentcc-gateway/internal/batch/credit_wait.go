@@ -31,7 +31,7 @@ type creditWait struct{ first, longest, end time.Duration }
 
 var defaultCreditWait = creditWait{first: 2 * time.Second, longest: 30 * time.Second, end: 20 * time.Minute}
 
-// places are the calls a batch runs at once, given out in the order asked. A
+// places are the calls a batch runs at once; next tells who gets a free one. A
 // refusal for held credit leaves only the places of the calls that still run, so
 // the batch tries again when one of them ends and not before. Answered items open
 // the others again, one at a time.
@@ -47,10 +47,12 @@ type places struct {
 	most       int // max_concurrency
 	open       int
 	running    int
-	waiting    []chan struct{}
-	answered   int  // items since a place opened or an item was refused
-	need       int  // answered items that open a place: most, and at most 8 times most
-	opened     bool // the items are the first since a place opened
+	items      []int // not started yet, see runAll
+	run        func(item int)
+	waiting    []chan struct{} // items that were refused
+	answered   int             // items since a place opened or an item was refused
+	need       int             // answered items that open a place: most, and at most 8 times most
+	opened     bool            // the items are the first since a place opened
 	pause      time.Duration
 	paused     bool
 	refusedAt  time.Time // the first refusal since credit last paid for an item, zero when none
@@ -65,8 +67,41 @@ func newPlaces(n int, wait creditWait) *places {
 	return &places{wait: wait, most: n, open: n, need: n}
 }
 
-// take waits for a place, and for the memory of a result. It reports false, and holds
-// none, once ctx or stop ends, or the memory is full.
+// runAll calls run for each of items, in a goroutine that starts when the item has its
+// place: one that waits costs no stack. It returns when all have ended. Once ctx or stop
+// ends, the others start too, and first tells each of them that it may not be sent.
+func (p *places) runAll(ctx context.Context, stop <-chan struct{}, items []int, run func(item int)) {
+	var wg sync.WaitGroup
+	wg.Add(len(items))
+	p.mu.Lock()
+	p.items, p.run = items, func(item int) {
+		defer wg.Done()
+		run(item)
+	}
+	p.next()
+	p.mu.Unlock()
+	ended := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+		return
+	case <-ctx.Done():
+	case <-stop:
+	}
+	p.mu.Lock()
+	for _, item := range p.items {
+		p.running++
+		go p.run(item)
+	}
+	p.items = nil
+	p.mu.Unlock()
+	<-ended
+}
+
+// take waits for a place, for an item that was refused, and then as mayRun.
 func (p *places) take(ctx context.Context, stop <-chan struct{}) bool {
 	ready := make(chan struct{})
 	p.mu.Lock()
@@ -78,6 +113,18 @@ func (p *places) take(ctx context.Context, stop <-chan struct{}) bool {
 	case <-ctx.Done():
 	case <-stop:
 	}
+	return p.mayRun(ctx, stop, ready)
+}
+
+// first is take for an item that runAll started, which has its place.
+func (p *places) first(ctx context.Context, stop <-chan struct{}) bool {
+	return p.mayRun(ctx, stop, nil)
+}
+
+// mayRun waits for what an item needs besides its place here: the memory of a result, and
+// a place among all batches. It reports false, and holds none, once ctx or stop ends, or
+// the memory is full.
+func (p *places) mayRun(ctx context.Context, stop <-chan struct{}, ready chan struct{}) bool {
 	for {
 		// Memory first: an item that waits for it keeps no place from the batches that may go on.
 		ok := !p.full.Load()
@@ -124,11 +171,20 @@ func (p *places) noResult() {
 	}
 }
 
-// next gives the free places to the items that wait. p.mu is held.
+// next gives the free places to the items that wait: first to those that were not sent
+// yet, then to those that were refused. p.mu is held.
 func (p *places) next() {
-	for !p.paused && p.running < p.open && len(p.waiting) > 0 {
-		close(p.waiting[0])
-		p.waiting = p.waiting[1:]
+	for !p.paused && p.running < p.open {
+		switch {
+		case len(p.items) > 0:
+			go p.run(p.items[0])
+			p.items = p.items[1:]
+		case len(p.waiting) > 0:
+			close(p.waiting[0])
+			p.waiting = p.waiting[1:]
+		default:
+			return
+		}
 		p.running++
 	}
 }
