@@ -134817,6 +134817,14 @@
                         "required": true,
                         "type": "string",
                         "format": "uuid"
+                    },
+                    {
+                        "name": "from_now",
+                        "in": "query",
+                        "description": "For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too.",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -392847,7 +392855,8 @@
         "TopicAlertSendTo": {
             "required": [
                 "slack",
-                "emails"
+                "emails",
+                "other"
             ],
             "type": "object",
             "properties": {
@@ -392861,6 +392870,10 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "other": {
+                    "title": "Other",
+                    "type": "boolean"
                 }
             }
         },
@@ -403368,11 +403381,13 @@
                 "name",
                 "status",
                 "question",
+                "sampling_rate",
                 "run_id",
                 "answers_id",
                 "shared",
                 "answers",
                 "issues",
+                "issue_count",
                 "made_by",
                 "created_at"
             ],
@@ -403395,6 +403410,11 @@
                 "question": {
                     "title": "Question",
                     "type": "string"
+                },
+                "sampling_rate": {
+                    "title": "Sampling rate",
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "run_id": {
                     "title": "Run id",
@@ -403422,6 +403442,10 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "issue_count": {
+                    "title": "Issue count",
+                    "type": "integer"
                 },
                 "made_by": {
                     "$ref": "#/definitions/TopicMaker"

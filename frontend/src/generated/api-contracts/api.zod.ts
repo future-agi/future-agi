@@ -177027,8 +177027,16 @@ export const TracerEvalTaskSamplingPreviewResponse = zod.object({
   }),
 });
 
+export const tracerEvalTaskUnpauseEvalTaskQueryFromNowDefault = false;
+
 export const TracerEvalTaskUnpauseEvalTaskQueryParams = zod.object({
   eval_task_id: zod.guid(),
+  from_now: zod
+    .boolean()
+    .default(tracerEvalTaskUnpauseEvalTaskQueryFromNowDefault)
+    .describe(
+      "For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too.",
+    ),
 });
 
 export const TracerEvalTaskUnpauseEvalTaskBody = zod.object({});
@@ -198259,6 +198267,7 @@ export const TracerTopicsAlertsListResponse = zod.object({
         send_to: zod.object({
           slack: zod.boolean(),
           emails: zod.array(zod.string().min(1)),
+          other: zod.boolean(),
         }),
         last_value: zod.number(),
         fires_now: zod.boolean(),
@@ -198356,6 +198365,7 @@ export const TracerTopicsAlertsCreateResponse = zod.object({
       send_to: zod.object({
         slack: zod.boolean(),
         emails: zod.array(zod.string().min(1)),
+        other: zod.boolean(),
       }),
       last_value: zod.number(),
       fires_now: zod.boolean(),
@@ -198481,6 +198491,7 @@ export const TracerTopicsAlertsPartialUpdateResponse = zod.object({
       send_to: zod.object({
         slack: zod.boolean(),
         emails: zod.array(zod.string().min(1)),
+        other: zod.boolean(),
       }),
       last_value: zod.number(),
       fires_now: zod.boolean(),
@@ -202551,11 +202562,13 @@ export const TracerTopicsLoopListResponse = zod.object({
       name: zod.string(),
       status: zod.string().min(1),
       question: zod.string(),
+      sampling_rate: zod.number(),
       run_id: zod.guid(),
       answers_id: zod.guid(),
       shared: zod.boolean(),
       answers: zod.number(),
       issues: zod.array(zod.string().min(1)),
+      issue_count: zod.number(),
       made_by: zod.object({
         id: zod.guid(),
         name: zod.string(),

@@ -6378,6 +6378,11 @@
           "eval_task_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "from_now": {
+            "type": "boolean",
+            "default": false,
+            "description": "For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too."
           }
         },
         "additionalProperties": false,
@@ -6397,7 +6402,8 @@
         "parameters": {
           "path": [],
           "query": [
-            "eval_task_id"
+            "eval_task_id",
+            "from_now"
           ],
           "body": []
         }

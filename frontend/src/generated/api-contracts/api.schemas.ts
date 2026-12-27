@@ -84979,6 +84979,7 @@ export const TopicAlertRowApiStatus = {
 export interface TopicAlertSendToApi {
   slack: boolean;
   emails: string[];
+  other: boolean;
 }
 
 export interface TopicAlertLevelApi {
@@ -88800,11 +88801,13 @@ export interface TopicLoopEvalApi {
   /** @minLength 1 */
   status: string;
   question: string;
+  sampling_rate: number;
   run_id: string;
   answers_id: string;
   shared: boolean;
   answers: number;
   issues: string[];
+  issue_count: number;
   made_by: TopicMakerApi;
   created_at: string;
 }
@@ -106680,6 +106683,10 @@ export type TracerEvalTaskSamplingAuditParams = {
 
 export type TracerEvalTaskUnpauseEvalTaskParams = {
   eval_task_id: string;
+  /**
+   * For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too.
+   */
+  from_now?: boolean;
 };
 
 export type TracerExportSchedulesListParams = {
