@@ -188,8 +188,7 @@ class Command(BaseCommand):
         if saved_fewer:
             self._line(
                 "For these organizations fewer days are saved than their contract "
-                "promises. The saved days hold: "
-                + ", ".join(sorted(saved_fewer))
+                "promises. The saved days hold: " + ", ".join(sorted(saved_fewer))
             )
         if failed:
             self._line(
