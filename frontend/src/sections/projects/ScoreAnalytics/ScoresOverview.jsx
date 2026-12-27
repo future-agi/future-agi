@@ -185,7 +185,7 @@ function ScoreRow({ row, href, comparison, now }) {
       aria-label={[
         `${row.label.name}: ${`${figure} ${rest}`.trim()}`,
         plural(row.n, "answer"),
-        [change.text, change.from].filter(Boolean).join(" "),
+        [change.text, change.was].filter(Boolean).join(", "),
         `given by ${givers.join(", ")}`,
         differ,
         `last ${last}`,
@@ -224,19 +224,21 @@ function ScoreRow({ row, href, comparison, now }) {
       <Box sx={cell(1, 4)}>
         <CustomTooltip show describeChild title={change.hint}>
           <Typography component="span" sx={text12}>
-            <Box component="span" sx={TONES[change.tone]}>
-              {change.text}
-            </Box>
-            {change.from && (
+            {change.text && (
+              <Box component="span" sx={TONES[change.tone]}>
+                {change.text}{" "}
+              </Box>
+            )}
+            {change.was && (
               <Box
                 component="span"
                 sx={{
                   color: "text.tertiary",
+                  fontVariantNumeric: "tabular-nums",
                   [COMPACT]: { display: "block" },
                 }}
               >
-                {" "}
-                {change.from}
+                {change.was}
               </Box>
             )}
           </Typography>
@@ -448,7 +450,7 @@ function Frame({ against, sorting, children }) {
           <HeadCell
             title={
               against &&
-              `Against ${against}. Named only where it is more than chance explains; in red or green where the score says which way is better.`
+              `What it was in ${against}. A change is written out only where it is more than chance explains, in red or green where the score says which way is better.`
             }
           >
             Change

@@ -215,7 +215,7 @@ describe("the row of a score", () => {
     expect(up).toMatchObject({
       text: "8 points up",
       tone: "good",
-      from: "from 68%",
+      was: "was 68%",
     });
     expect(up.hint).toBe(
       "The 30 days before: 68% of 380 answers. More than chance would explain.",
@@ -223,12 +223,13 @@ describe("the row of a score", () => {
     expect(
       changeCell(thumbs({ delta: -0.01, clear: true, better: false }), against),
     ).toMatchObject({ text: "1 point down", tone: "bad" });
-    const unclear = changeCell(
-      thumbs({ delta: 0.08, clear: false, better: null }),
-      against,
-    );
-    expect(unclear).toMatchObject({ text: "no clear change", tone: "quiet" });
-    expect(unclear.hint).toMatch(/could be chance/);
+    // What it was stands there all the same, and claims nothing.
+    expect(
+      changeCell(thumbs({ delta: 0.08, clear: false, better: null }), against),
+    ).toEqual({
+      was: "was 68%",
+      hint: "The 30 days before: 68% of 380 answers. The difference is small enough to be chance.",
+    });
   });
 
   it("takes no side where a score does not say which way is good", () => {
@@ -249,7 +250,10 @@ describe("the row of a score", () => {
   it("does not call a change what the page would show as none", () => {
     expect(
       changeCell(thumbs({ delta: 0.002, clear: true, better: true }), against),
-    ).toMatchObject({ text: "no clear change", tone: "quiet" });
+    ).toEqual({
+      was: "was 68%",
+      hint: "The 30 days before: 68% of 380 answers. The same.",
+    });
   });
 
   it("says why there is nothing to compare", () => {
@@ -264,8 +268,8 @@ describe("the row of a score", () => {
       changeCell(
         overviewRow("w", { kind: "text", before: { n: 12, value: null } }),
         against,
-      ).text,
-    ).toBe("12 before");
+      ).was,
+    ).toBe("was 12 answers");
   });
 
   it("says of one giver's scores only that this one gave none", () => {

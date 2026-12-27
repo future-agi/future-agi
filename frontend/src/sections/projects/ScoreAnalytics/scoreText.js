@@ -179,10 +179,10 @@ const beforeValue = ({ label, kind, scale }, before) =>
     ? percent(before.value)
     : average(before.value, label.type, scale);
 
-/** The change against the period before, for a cell: { text, tone, hint, from }.
- * A tone is given only to a change larger than chance would explain, and is
- * good or bad only where the score says which way is better. `from` is what
- * it was, beside such a change. */
+/** The period before, for a cell: { was, text, tone, hint }. `was` is what it
+ * was, always; `text` is written out only for a change larger than chance would
+ * explain, with a tone that is good or bad only where the score says which way
+ * is better. */
 export function changeCell(
   row,
   { beforeWindow, beforeCounted = true, givenBy },
@@ -202,39 +202,28 @@ export function changeCell(
     };
   if (row.kind === "text")
     return {
-      text: `${row.before.n.toLocaleString()} before`,
-      tone: "quiet",
+      was: `was ${plural(row.before.n, "answer")}`,
       hint: `${plural(row.before.n, "answer")} in ${period}.`,
     };
   if (!row.change) return { text: "—", tone: "quiet", hint: "" };
-  const was = `${beforeValue(row, row.before)} of ${plural(
-    row.before.n,
-    "answer",
-  )}`;
-  const wasText =
-    row.kind === "categorical"
-      ? was
-      : `${beforeValue(row, row.before)} from ${plural(
-          row.before.n,
-          "answer",
-        )}`;
+  const value = beforeValue(row, row.before);
+  const was = `was ${value}`;
+  const wasText = `${capital(period)}: ${value} ${
+    row.kind === "categorical" ? "of" : "from"
+  } ${plural(row.before.n, "answer")}.`;
   const moved = distance(row, row.change.delta);
-  if (!row.change.clear || !moved)
+  if (!moved) return { was, hint: `${wasText} The same.` };
+  if (!row.change.clear)
     return {
-      text: "no clear change",
-      tone: "quiet",
-      hint: `${capital(period)}: ${wasText}. ${
-        moved
-          ? "A difference this small, from this many answers, could be chance."
-          : "The same."
-      }`,
+      was,
+      hint: `${wasText} The difference is small enough to be chance.`,
     };
   const better = row.change.better;
   return {
+    was,
     text: `${moved} ${row.change.delta > 0 ? "up" : "down"}`,
     tone: better == null ? "known" : better ? "good" : "bad",
-    hint: `${capital(period)}: ${wasText}. More than chance would explain.`,
-    from: `from ${beforeValue(row, row.before)}`,
+    hint: `${wasText} More than chance would explain.`,
   };
 }
 

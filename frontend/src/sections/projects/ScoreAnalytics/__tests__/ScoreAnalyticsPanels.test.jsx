@@ -159,7 +159,7 @@ describe("all scores", () => {
     ).getAllByRole("link");
     // Each link says its whole row.
     expect(thumbs).toHaveAccessibleName(
-      "Helpful: 76% thumbs up. 1,208 answers. 8 points up from 68%. given by 5 people, end users. last 15 d ago",
+      "Helpful: 76% thumbs up. 1,208 answers. 8 points up, was 68%. given by 5 people, end users. last 15 d ago",
     );
     expect(thumbs).toHaveAttribute("href", "/scores?score=t");
     expect(thumbs).toHaveTextContent("76% thumbs up");
