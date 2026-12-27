@@ -46,7 +46,6 @@ from tracer.utils.skill_files_read import (
     reserved_value_key,
 )
 
-
 _ATTRIBUTE_KEY_LIMITS = load_filter_contract()["limits"]["attributeKeys"]
 MAX_ATTRIBUTE_KEYS = int(_ATTRIBUTE_KEY_LIMITS["maxKeys"])
 MAX_ATTRIBUTE_KEY_CHARS = int(_ATTRIBUTE_KEY_LIMITS["maxKeyChars"])

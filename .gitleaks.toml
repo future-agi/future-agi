@@ -95,6 +95,16 @@ regexes = [
     '''f0304373b74a44d2b584a3fb70ca9e56''',
 ]
 
+[[rules.allowlists]]
+description = "Public API error code identifier for attribute-key query budget (non-secret)"
+condition = "AND"
+paths = [
+    '''^futureagi/tfc/utils/api_errors\.py$''',
+]
+regexes = [
+    '''^attribute_keys_over_budget$''',
+]
+
 # Secret-detection and redaction tests whose fixtures are key-shaped on purpose.
 [[rules]]
 id = "private-key"
