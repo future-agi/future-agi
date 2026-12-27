@@ -2957,7 +2957,7 @@ class TestUpdateEvalTaskConfigUpdates:
             run_type=RunType.CONTINUOUS,
             sampling_rate=100,
             status=task_status,
-            continuous_cursor={"ts": "2026-01-01T00:00:00Z"},
+            continuous_cursor=timezone.now() - timedelta(hours=1),
             start_time=timezone.now() - timedelta(days=1),
             filters={"filters": []},
         )
@@ -3129,7 +3129,7 @@ class TestUpdateEvalTaskConfigUpdates:
             eval_task_views, "start_eval_task_workflow_sync", lambda *a, **kw: None
         )
         task = self._make_task(project, custom_eval_config)
-        original_cursor = dict(task.continuous_cursor)
+        original_cursor = task.continuous_cursor
 
         resp = auth_client.patch(
             "/tracer/eval-task/update_eval_task/",
