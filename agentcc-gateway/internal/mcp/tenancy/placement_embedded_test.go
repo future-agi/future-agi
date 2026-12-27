@@ -115,9 +115,18 @@ func TestEmbeddedCloseKeyReachesTheUpstreamWithItsScope(t *testing.T) {
 		t.Fatalf("Close served %d requests with both headers, want the whole session", n)
 	}
 
-	for org, field := range map[string]string{"org-scope-pushed": "credential.secret.parts[0].name", "org-major": "catalog_ref"} {
-		if _, _, err := m.Resolve(org); !errors.Is(err, ErrNoLastKnownGood) || !strings.Contains(err.Error(), field) || strings.Contains(err.Error(), key) {
-			t.Errorf("%s: Resolve err %v; want ErrNoLastKnownGood naming %s, without the key", org, err, field)
-		}
+	if _, _, err := m.Resolve("org-scope-pushed"); !errors.Is(err, ErrNoLastKnownGood) || !strings.Contains(err.Error(), "credential.secret.parts[0].name") || strings.Contains(err.Error(), key) {
+		t.Errorf("org-scope-pushed: Resolve err %v; want ErrNoLastKnownGood naming the part, without the key", err)
+	}
+	// A key made for another major version is never sent: no client is built.
+	_, pool, err = m.Resolve("org-major")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Client("close", "", mcp.AuthOverride{}); err == nil {
+		t.Error("org-major: the server of another major version has a client")
+	}
+	if rows := pool.Servers(); len(rows) != 1 || !strings.Contains(rows[0].LastError, "another major version") || strings.Contains(rows[0].LastError, key) {
+		t.Errorf("org-major: status %+v, want the reason, without the key", rows)
 	}
 }
