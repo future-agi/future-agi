@@ -6701,9 +6701,12 @@ const TraceFilterPanel = ({
         // refuses the whole request.
         .filter((p) => aiSchemaAccepts(p.registryId, source, p.category))
         .map((p) => {
-          const type = ["number", "integer", "float"].includes(p.type)
-            ? "number"
-            : "string";
+          let type = "string";
+          if (["number", "integer", "float"].includes(p.type)) {
+            type = "number";
+          } else if (["date", "datetime", "timestamp"].includes(p.type)) {
+            type = "datetime";
+          }
           return {
             field: p.id,
             property_id: p.registryId,
