@@ -274,6 +274,17 @@ describe("where it broke", () => {
     const quotes = [{ text: "Question 5", turn: 5 }];
     const diagnosis = { ...reading.diagnosis, quotes };
     expect(readingOver(exchanges, { ...row, diagnosis }).broke).toBeNull();
+    // Nor do words the agent said in several turns.
+    const often = [{ text: "It goes on with more words", turn: 5 }];
+    const by5 = (list) =>
+      readingOver(exchanges, {
+        ...row,
+        diagnosis: { ...reading.diagnosis, quotes: list },
+      }).broke;
+    expect(by5(often)).toBeNull();
+    expect(by5([...often, { text: "Answer 5.", turn: 5 }])).toMatchObject({
+      index: 4,
+    });
   });
 
   it("is a turn of a recorded call by the words quoted, for all are one trace", () => {

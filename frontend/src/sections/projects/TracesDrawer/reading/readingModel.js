@@ -71,13 +71,18 @@ function quotedReply(said, quotes) {
 }
 
 // Until the server has said which trace broke, the quotes noted under that
-// turn tell it, where one of them holds the agent's words.
+// turn tell it, where one of them holds words the agent said in one trace
+// only. What it said in several leaves it to the server.
 function brokenByQuotes(said, quotes, turn) {
-  const own = quotes.filter((quote) => quote.turn === turn);
-  return quotedReply(
-    said.filter((one) => one.role === "agent"),
-    own,
-  )?.at.traceId;
+  for (const { text } of quotes.filter((quote) => quote.turn === turn)) {
+    const traces = isReplaced(text)
+      ? []
+      : said
+          .filter((one) => one.role === "agent" && find(one.text, text)?.exact)
+          .map((one) => one.at.traceId);
+    if (new Set(traces).size === 1) return traces[0];
+  }
+  return null;
 }
 
 // The reply that broke, and the turn it is of.
