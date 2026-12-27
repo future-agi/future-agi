@@ -69,48 +69,33 @@ func TestWorkspaceMembershipWritable(t *testing.T) {
 	}
 }
 
-func addAccessRuleTables(f routingFixture) {
-	f.exec(`ALTER TABLE accounts_organization_membership ADD COLUMN IF NOT EXISTS level smallint NULL`)
-	f.exec(`CREATE TABLE IF NOT EXISTS accounts_workspacemembership (
-		id uuid PRIMARY KEY,
-		workspace_id uuid NOT NULL,
-		user_id uuid NOT NULL,
-		role varchar(20) NOT NULL,
-		level smallint NULL,
-		is_active boolean NOT NULL,
-		deleted boolean NOT NULL,
-		created_at timestamptz NOT NULL
-	)`)
-}
-
 func TestValidateKeyRefusesOrgViewerPersonalKeys(t *testing.T) {
 	pool := routingDatabase(t)
 	f := routingFixture{t: t, pool: pool}
-	addAccessRuleTables(f)
 	ctx := context.Background()
 
 	org := uuid.NewString()
 	ws := f.workspace(org, true, true, false)
 
-	legacyViewer := f.user(&org, true)
+	viewerUser := f.user(&org, true)
 	f.exec(
-		`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, level, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Viewer', NULL, true, false, now())`,
-		uuid.NewString(), legacyViewer, org,
+		`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Viewer', true, false, now())`,
+		uuid.NewString(), viewerUser, org,
 	)
-	legacyViewerBoundAPI, legacyViewerBoundSec := f.userKey("user", org, &ws, &legacyViewer)
-	legacyViewerUnboundAPI, legacyViewerUnboundSec := f.userKey("user", org, nil, &legacyViewer)
+	viewerBoundAPI, viewerBoundSec := f.userKey("user", org, &ws, &viewerUser)
+	viewerUnboundAPI, viewerUnboundSec := f.userKey("user", org, nil, &viewerUser)
 
-	levelViewer := f.user(&org, true)
+	wsViewerUser := f.user(&org, true)
 	f.exec(
-		`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, level, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Member', $4, true, false, now())`,
-		uuid.NewString(), levelViewer, org, orgLevelViewer,
+		`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, is_active, deleted, created_at) VALUES ($1, $2, $3, 'workspace_viewer', true, false, now())`,
+		uuid.NewString(), wsViewerUser, org,
 	)
-	levelViewerAPI, levelViewerSec := f.userKey("user", org, &ws, &levelViewer)
+	wsViewerAPI, wsViewerSec := f.userKey("user", org, &ws, &wsViewerUser)
 
 	member := f.user(&org, true)
 	f.exec(
-		`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, level, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Member', $4, true, false, now())`,
-		uuid.NewString(), member, org, orgLevelMember,
+		`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Member', true, false, now())`,
+		uuid.NewString(), member, org,
 	)
 	memberAPI, memberSec := f.userKey("user", org, &ws, &member)
 
@@ -119,9 +104,9 @@ func TestValidateKeyRefusesOrgViewerPersonalKeys(t *testing.T) {
 		for _, tc := range []struct {
 			name, api, sec string
 		}{
-			{"legacy_viewer_bound", legacyViewerBoundAPI, legacyViewerBoundSec},
-			{"legacy_viewer_unbound", legacyViewerUnboundAPI, legacyViewerUnboundSec},
-			{"level_viewer_bound", levelViewerAPI, levelViewerSec},
+			{"viewer_bound", viewerBoundAPI, viewerBoundSec},
+			{"viewer_unbound", viewerUnboundAPI, viewerUnboundSec},
+			{"workspace_viewer_bound", wsViewerAPI, wsViewerSec},
 		} {
 			if res, err := r.ValidateKey(ctx, tc.api, tc.sec); err != nil || res != nil {
 				t.Errorf("state=%v %s: got (%+v, %v), want (nil, nil)", state, tc.name, res, err)
@@ -136,69 +121,42 @@ func TestValidateKeyRefusesOrgViewerPersonalKeys(t *testing.T) {
 func TestValidateKeyUnboundPersonalKeyWorkspaceRules(t *testing.T) {
 	pool := routingDatabase(t)
 	f := routingFixture{t: t, pool: pool}
-	addAccessRuleTables(f)
 	ctx := context.Background()
 
 	org := uuid.NewString()
 	defaultWS := f.workspace(org, true, true, false)
-	otherWS := f.workspace(org, false, true, false)
 
 	noWSUser := f.user(&org, true)
 	f.exec(
-		`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, level, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Member', $4, true, false, now())`,
-		uuid.NewString(), noWSUser, org, orgLevelMember,
+		`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Member', true, false, now())`,
+		uuid.NewString(), noWSUser, org,
 	)
 	noWSAPI, noWSSec := f.userKey("user", org, nil, &noWSUser)
 
-	wsViewerUser := f.user(&org, true)
-	f.exec(
-		`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, level, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Member', $4, true, false, now())`,
-		uuid.NewString(), wsViewerUser, org, orgLevelMember,
-	)
-	f.exec(
-		`INSERT INTO accounts_workspacemembership (id, workspace_id, user_id, role, level, is_active, deleted, created_at) VALUES ($1, $2, $3, 'workspace_viewer', $4, true, false, now())`,
-		uuid.NewString(), defaultWS, wsViewerUser, orgLevelViewer,
-	)
-	wsViewerUnboundAPI, wsViewerUnboundSec := f.userKey("user", org, nil, &wsViewerUser)
-	wsViewerBoundAPI, wsViewerBoundSec := f.userKey("user", org, &defaultWS, &wsViewerUser)
-
-	wsMemberUser := f.user(&org, true)
-	f.exec(
-		`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, level, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Member', $4, true, false, now())`,
-		uuid.NewString(), wsMemberUser, org, orgLevelMember,
-	)
-	f.exec(
-		`INSERT INTO accounts_workspacemembership (id, workspace_id, user_id, role, level, is_active, deleted, created_at) VALUES ($1, $2, $3, 'workspace_member', $4, true, false, now())`,
-		uuid.NewString(), otherWS, wsMemberUser, orgLevelMember,
-	)
-	wsMemberAPI, wsMemberSec := f.userKey("user", org, nil, &wsMemberUser)
-
 	adminUser := f.user(&org, true)
 	f.exec(
-		`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, level, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Admin', $4, true, false, now())`,
-		uuid.NewString(), adminUser, org, orgLevelAdmin,
+		`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Admin', true, false, now())`,
+		uuid.NewString(), adminUser, org,
 	)
 	adminAPI, adminSec := f.userKey("user", org, nil, &adminUser)
 
+	ownerUser := f.user(&org, true)
+	f.exec(
+		`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Owner', true, false, now())`,
+		uuid.NewString(), ownerUser, org,
+	)
+	ownerAPI, ownerSec := f.userKey("user", org, nil, &ownerUser)
+
 	for _, state := range []columnState{columnsPresent, columnsMissing} {
 		r := routingResolver(pool, state)
-		for _, tc := range []struct {
-			name, api, sec string
-		}{
-			{"member_no_workspace_membership", noWSAPI, noWSSec},
-			{"member_workspace_viewer_unbound", wsViewerUnboundAPI, wsViewerUnboundSec},
-			{"member_workspace_viewer_bound", wsViewerBoundAPI, wsViewerBoundSec},
-		} {
-			if res, err := r.ValidateKey(ctx, tc.api, tc.sec); err != nil || res != nil {
-				t.Errorf("state=%v %s: got (%+v, %v), want (nil, nil)", state, tc.name, res, err)
-			}
-		}
-
-		if res, err := r.ValidateKey(ctx, wsMemberAPI, wsMemberSec); err != nil || res == nil || res.WorkspaceID != otherWS {
-			t.Errorf("state=%v member_writable_workspace: got (%+v, %v), want workspace %s", state, res, err, otherWS)
+		if res, err := r.ValidateKey(ctx, noWSAPI, noWSSec); err != nil || res != nil {
+			t.Errorf("state=%v member_no_workspace_membership: got (%+v, %v), want (nil, nil)", state, res, err)
 		}
 		if res, err := r.ValidateKey(ctx, adminAPI, adminSec); err != nil || res == nil || res.WorkspaceID != defaultWS {
 			t.Errorf("state=%v admin_unbound_default_workspace: got (%+v, %v), want default workspace %s", state, res, err, defaultWS)
+		}
+		if res, err := r.ValidateKey(ctx, ownerAPI, ownerSec); err != nil || res == nil || res.WorkspaceID != defaultWS {
+			t.Errorf("state=%v owner_unbound_default_workspace: got (%+v, %v), want default workspace %s", state, res, err, defaultWS)
 		}
 	}
 }
