@@ -44,6 +44,26 @@ coding agents, under a limit of tokens per minute.
 
 Proof: `TestMultiScope_TokenCountsUseNoTokens`, `TestR7RoutesAnthropicCountTokensUsesNoTokens`.
 
+### The Omega Console can answer with your organization's models
+
+- The Console lists the models of the organization: those of its own provider keys, and
+  those that its Future AGI credits pay for. Choosing one was refused. Now a Quick answer
+  runs on it, and the call is billed and logged at the gateway like any other call of the
+  organization.
+- It works for a person in the session that opens the Console, when their role lets them
+  make changes in the workspace. An API key, a connected app, a support session, a viewer
+  and an operator do not get this permission.
+- The operator sets it up once, as [INSTALLATION.md](../../INSTALLATION.md#let-the-console-use-the-models-of-future-agi)
+  says. Without that, choosing such a model is refused as before.
+
+Proof: `test_a_password_sign_in_lists_and_may_run_the_models_of_its_own_organization`,
+`test_a_person_of_another_organization_gets_nothing_of_this_one`,
+`test_only_a_role_that_may_change_the_workspace`, `test_a_session_that_does_not_open_the_console`,
+`test_an_api_key_is_not_a_person_at_the_console`.
+
+**Who notices:** people who choose one of these models in the Console. **What to do:**
+nothing.
+
 ### The tool search finds the tools that a key can call
 
 - `POST /v1/tools/search` and `GET /v1/tools` knew the catalogue of apps only. A key can
