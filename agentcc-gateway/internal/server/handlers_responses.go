@@ -1131,6 +1131,7 @@ relay:
 			// too: the provider bills the output it generated, though the
 			// stream was cut before its last event reported it.
 			estimateBudgetedResponsesStream(ctx, rc, &output)
+			rc.Response.Usage.ServiceTier = usage.namedTier()
 			slog.Warn("responses stream reported no usage the gateway could read; it is priced on an estimate",
 				"request_id", rc.RequestID, "model", rc.ResolvedModel, "stream_ended", ended,
 				"budgeted", budgeted, "line_over_limit", usage.skipped, "last_event_over_limit", usage.finalSkipped,

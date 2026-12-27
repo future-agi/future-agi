@@ -56,7 +56,7 @@ func (p *Plugin) priceAfterMiss(rc *models.RequestContext, a *models.Attempt, us
 	c.reportedUSD = usd * p.aliasFactor(rc)
 	c.upstream = usdToMicros(c.reportedUSD)
 	c.billed, c.landed = c.upstream, 0
-	c.source, c.priced = models.CostSourceProviderReported, true
+	c.source, c.priced, c.unpricedTier = models.CostSourceProviderReported, true, ""
 	rc.Metadata[MetadataReportedUnit] = UnitUSD
 	rc.Metadata[MetadataFallback] = FallbackResponse
 	return true

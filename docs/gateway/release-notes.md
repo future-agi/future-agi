@@ -146,6 +146,17 @@ Proof: `TestARefusedRequestKeepsItsStatus`, `TestIsRefusedRequest`,
 **What to do:** nothing. A program that waited for 502 here gets the provider's 400,
 413 or 422.
 
+### A call whose connection breaks after it was sent is not repeated by the gateway itself
+
+- When the connection to an OpenAI-compatible provider breaks after the whole request was
+  sent, the gateway no longer sends the call again by itself, because the provider may have
+  worked on it. Configured retries still apply.
+
+Proof: `TestOpenAIProvider_DoesNotSilentlyRetryFreshConnectionAfterWrite`.
+
+**Who notices:** callers without configured retries, who can get the error of such a call.
+**What to do:** nothing, or configure retries.
+
 ### The gateway warns about a Redis in cluster mode
 
 - For the state that gateways share (`redis.address`), a Redis in cluster mode is not
@@ -1226,6 +1237,31 @@ request can now reach a later fallback where it failed before.
 
 Proof: `TestFallbackRefusedByItsProviderGivesItsHoldBack`,
 `TestSkippedHopLeavesTheNextHold`, `TestAttemptWithUsageKeepsItsWholeHold`.
+
+### An own-key call is recorded at the price of its service tier
+
+- On your own provider key, the request log, `x-agentcc-cost` and budgets now use the price
+  of the service tier that the provider reports. A budget can fill faster, or slower, than
+  before for calls at another tier.
+- The tier is the one that the answer names: `service_tier` in OpenAI's format, and
+  `speed` and `inference_geo` in the usage of Anthropic. The tier in the request decides
+  nothing. A stream that ends early counts at the tier that it named until then.
+- The prices are those of the bundled price list. When the answer names no tier, or the
+  list has no price for it, the call is recorded at the listed price as before. For a tier
+  without a price, the gateway's own log has one warning for each model.
+- Prepaid keys and calls on credits do not change. Nor do a price that your organization
+  set, a cost that the provider reports itself, and the fee for a web search.
+
+Proof: `TestEveryServiceTierPriceIsTheListedOne`,
+`TestEveryServiceTierIsRecordedAtTheListedPrice`,
+`TestCostFollowsTheServiceTierOfTheAnswer`,
+`TestBackgroundCostFollowsTheServiceTierOfTheAnswer`,
+`TestServiceTierPricesOnlyOrdinaryKeysOnOwnProviders`,
+`TestServiceTierLeavesStatedPrices`, `TestServiceTierLeavesTheWebSearchFee`,
+`TestServiceTierWithoutAPriceIsLoggedOnce`.
+
+**Who notices:** organizations whose calls run at a tier such as `priority` or `flex` on
+their own provider key. **What to do:** check that the limit of a budget still fits.
 
 ### A webhook says when the cost of a request is not known
 
