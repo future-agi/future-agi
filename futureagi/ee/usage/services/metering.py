@@ -385,7 +385,8 @@ def _kept_monthly_amounts(org_id: str) -> dict[str, Any]:
         ):
             raise
         return {}
-    return kept_monthly_amounts(org_id)
+    amounts: dict[str, Any] = kept_monthly_amounts(org_id)
+    return amounts
 
 
 def _configured_free_allowance(config: Any, dimension: str, plan: str) -> Any:
