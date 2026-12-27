@@ -371,9 +371,15 @@ export function projectPerDay(topic, window) {
   return perDay(topic.sessions / share, window);
 }
 
+const daysOf = (window) =>
+  (Date.parse(window?.end) - Date.parse(window?.start)) / DAY;
+
+/** Whether the page shows less than a day, which says nothing of a whole one. */
+export const underADay = (window) => daysOf(window) < 1;
+
 /** A count over the window, a day. */
 export function perDay(sessions, window) {
-  const days = (Date.parse(window?.end) - Date.parse(window?.start)) / DAY;
+  const days = daysOf(window);
   if (!Number.isFinite(days) || days <= 0 || !Number.isFinite(sessions))
     return null;
   return sessions / Math.max(1, days);

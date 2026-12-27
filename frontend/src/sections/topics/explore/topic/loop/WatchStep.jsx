@@ -37,7 +37,7 @@ import {
   watchStart,
   watches,
 } from "./loopModel";
-import { CreatedDrawer, LoopStep } from "./LoopParts";
+import { CreatedDrawer, LoopStep, useTile } from "./LoopParts";
 import { GoalBullet } from "./LoopVisuals";
 
 // Step 3, Track (topic.js:453-468): an alert that tells you when the topic is
@@ -88,6 +88,7 @@ export default function WatchStep({
   flash = false,
 }) {
   const navigate = useNavigate();
+  const [tile, fromTile] = useTile();
   const { user } = useSafeAuthContext();
   const mounted = useRef(true);
   useEffect(() => {
@@ -368,7 +369,7 @@ export default function WatchStep({
           variant: "success",
           autoHideDuration: VIEW_MS,
           action: () => (
-            <Button color="inherit" size="small" onClick={openView}>
+            <Button color="inherit" size="small" onClick={fromTile(openView)}>
               View alert
             </Button>
           ),
@@ -483,6 +484,7 @@ export default function WatchStep({
   return (
     <>
       <LoopStep
+        ref={tile}
         n={n}
         title="Track"
         meta={meta}

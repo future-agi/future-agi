@@ -59,8 +59,9 @@ import {
   passesWhenOf,
   projectPerDay,
   seededPassesWhen,
+  underADay,
 } from "./loopModel";
-import { CreatedDrawer, LoopStep } from "./LoopParts";
+import { CreatedDrawer, LoopStep, useTile } from "./LoopParts";
 import { SplitBar } from "./LoopVisuals";
 
 // Step 1, Create eval (topic.js:377-397, 522-563): a yes/no question,
@@ -194,6 +195,7 @@ export default function EvalStep({
   flash = false,
 }) {
   const navigate = useNavigate();
+  const [tile, fromTile] = useTile();
   const refresh = useRefreshLoop(projectId, topic.id);
   const { user } = useSafeAuthContext();
   // An explanation's Create eval seeds "Passes when" with the line its
@@ -278,7 +280,7 @@ export default function EvalStep({
     setChanging(true);
   };
   const view = () => (
-    <Button color="inherit" size="small" onClick={onOpen}>
+    <Button color="inherit" size="small" onClick={fromTile(onOpen)}>
       View eval
     </Button>
   );
@@ -474,6 +476,7 @@ export default function EvalStep({
   return (
     <>
       <LoopStep
+        ref={tile}
         n={n}
         title="Create eval"
         meta={meta}

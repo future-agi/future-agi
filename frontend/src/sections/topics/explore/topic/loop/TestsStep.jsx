@@ -19,7 +19,7 @@ import {
   testTotals,
   testsState,
 } from "./loopModel";
-import { ChoiceList, LoopStep } from "./LoopParts";
+import { ChoiceList, LoopStep, useTile } from "./LoopParts";
 import { useDatasetChoice } from "./useDatasetChoice";
 import {
   useEnvironmentChoice,
@@ -231,6 +231,7 @@ export default function TestsStep({
   onClose,
   flash = false,
 }) {
+  const [tile, fromTile] = useTile();
   const made = loop.data;
   const situation =
     environments.data && runnerReady
@@ -258,6 +259,7 @@ export default function TestsStep({
   return (
     <>
       <LoopStep
+        ref={tile}
         n={n}
         title="Build tests"
         meta={meta}
@@ -283,7 +285,7 @@ export default function TestsStep({
           runnerReady={runnerReady}
           simulation={simulation}
           filterText={filterText}
-          onOpen={onOpen}
+          onOpen={fromTile(onOpen)}
           onClose={onClose}
         />
       )}

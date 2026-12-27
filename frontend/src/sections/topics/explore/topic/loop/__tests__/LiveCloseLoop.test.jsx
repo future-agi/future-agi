@@ -2236,6 +2236,31 @@ describe("Track", () => {
         /that is no Slack webhook. It starts with https:\/\/hooks\.slack\.com\/services\//,
       ),
     ).toBeVisible();
+    // It goes once the field is corrected, before the next save.
+    fireEvent.change(within(panel).getByLabelText("Slack webhook URL"), {
+      target: { value: "https://hooks.slack.com/services/T0/B0/x" },
+    });
+    expect(panel).not.toHaveTextContent("that is no Slack webhook");
+  });
+
+  it("goes back to the step once a drawer the message opened is closed", async () => {
+    mount();
+    fireEvent.click(tile("Track"));
+    click(await drawer("Track"), "Save alert");
+    await waitFor(() => expect(lastToast()).toBeDefined());
+    // The message is gone by the time its drawer closes.
+    const toast = render(lastToast()[1].action());
+    const open = within(toast.container).getByRole("button", {
+      name: "View alert",
+    });
+    open.focus();
+    fireEvent.click(open);
+    toast.unmount();
+    const view = await drawer(/^Alert: /);
+    click(view, "Undo");
+    click(view, "Remove");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(tile("Track")).toHaveFocus();
   });
 
   it("says in the server's words why an alert wasn't saved", async () => {

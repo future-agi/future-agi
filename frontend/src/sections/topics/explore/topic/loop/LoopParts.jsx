@@ -1,4 +1,4 @@
-import React, { forwardRef, useState } from "react";
+import React, { forwardRef, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -148,6 +148,20 @@ LoopStep.propTypes = {
   unavailable: PropTypes.bool,
   flash: PropTypes.bool,
 };
+
+/**
+ * `[tile, fromTile]` of a step: the ref of its tile, and what opens a drawer
+ * from there. A toast's button is gone by the time the drawer it opened closes,
+ * so the keyboard goes back to the tile.
+ */
+export function useTile() {
+  const tile = useRef(null);
+  const fromTile = (open) => () => {
+    tile.current?.focus({ preventScroll: true });
+    open();
+  };
+  return [tile, fromTile];
+}
 
 /**
  * A choice between equals inside a step: each says in one line what one
