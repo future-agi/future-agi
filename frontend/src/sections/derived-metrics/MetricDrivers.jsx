@@ -102,10 +102,25 @@ export default function MetricDrivers({ metric, scope, window }) {
   const excluded = rows.length - valid.length;
   const comparable = sameMetricRead(query.data, kpi.data);
   // Retain only the selected source's identity, not masked metric data. Keep
-  // this keyed drawer mounted so refetches do not reset its session or tab.
-  const sourceOpen = Boolean(
-    metric && valid.some((row) => row.unit_id === selected?.unitId),
-  );
+  // this drawer mounted so refetches do not reset its session or tab.
+  const sourceAt = valid.findIndex((row) => row.unit_id === selected?.unitId);
+  const sourceOpen = Boolean(metric && sourceAt >= 0);
+  const openSource = (unitId) =>
+    setSelected((was) => ({
+      unitId,
+      level: definition?.level ?? was?.level,
+      projectId: metric?.project_id ?? was?.projectId,
+    }));
+  // Prev and Next in a conversation's screen go through the drivers in their
+  // order, as far as they are on this page.
+  const walk = {
+    index: sourceAt,
+    total: valid.length,
+    which: page > 0 || query.data?.next_cursor ? "on this page" : undefined,
+    prevId: valid[sourceAt - 1]?.unit_id ?? null,
+    nextId: (sourceAt >= 0 && valid[sourceAt + 1]?.unit_id) || null,
+    onOpen: openSource,
+  };
   const sourceDrawer = selected && (
     <Suspense
       key="source"
@@ -115,17 +130,11 @@ export default function MetricDrivers({ metric, scope, window }) {
     >
       {selected.level === "conversation" ? (
         <TracesDrawer
-          key={selected.unitId}
           open={sourceOpen}
           onClose={() => setSelected(null)}
           projectId={selected.projectId}
           rowData={{ session_id: selected.unitId }}
-          navigationContext={{
-            workspace_id: scope.workspaceId,
-            project_id: selected.projectId,
-            filters: [],
-            sort_params: [],
-          }}
+          walk={walk}
         />
       ) : (
         <TaskRunTraceDrawer
@@ -246,13 +255,7 @@ export default function MetricDrivers({ metric, scope, window }) {
                                   color: "text.disabled",
                                 },
                               }}
-                              onClick={() =>
-                                setSelected({
-                                  unitId: row.unit_id,
-                                  level: definition.level,
-                                  projectId: metric.project_id,
-                                })
-                              }
+                              onClick={() => openSource(row.unit_id)}
                             >
                               <Box component="span" sx={ellipsis}>
                                 {row.unit_id}

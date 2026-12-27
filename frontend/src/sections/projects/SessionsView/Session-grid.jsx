@@ -15,6 +15,8 @@ import EmptyContent from "src/components/empty-content";
 import TotalRowsStatusBar from "src/sections/develop-detail/Common/TotalRowsStatusBar";
 import { readQuery, endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
+import { paths } from "src/routes/paths";
+import { factsOf } from "../TracesDrawer/sessionModel";
 import TracesDrawer from "../TracesDrawer/TracesDrawer";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
@@ -145,7 +147,6 @@ const SessionGrid = React.forwardRef(
       isOnSavedView = false,
       onUserReorder,
       userIdForUserMode,
-      turnFieldPreferences,
       topicColumn,
       onHideColumn,
       hiddenColumnsRef,
@@ -154,6 +155,11 @@ const SessionGrid = React.forwardRef(
   ) => {
     const [open, setOpen] = useState(false);
     const [currentRowData, setCurrentRowData] = useState(null);
+    // What the row knows of the session stands in the screen at once.
+    const currentFacts = useMemo(
+      () => factsOf(currentRowData),
+      [currentRowData],
+    );
     const [navigationContext, setNavigationContext] = useState(null);
     const rowNavigationContexts = useRef(new WeakMap());
     const { currentWorkspaceId: workspaceId } = useWorkspace();
@@ -904,8 +910,23 @@ const SessionGrid = React.forwardRef(
       }
       // A topic chip opens its topic, not the session.
       if (event.event?.target?.closest?.("[data-topic-chip]")) return;
+      // As with any link: with Cmd or Ctrl it opens its own address beside.
+      const rowProjectId = projectId || event.data.project_id;
+      if ((event.event?.metaKey || event.event?.ctrlKey) && rowProjectId) {
+        window.open(
+          paths.dashboard.observeSession(rowProjectId, event.data.session_id),
+          "_blank",
+          "noopener",
+        );
+        return;
+      }
 
-      setCurrentRowData(event.data);
+      // The page stays alive beside the open session: a click counts also on
+      // the row it was opened from, after somebody went on with Next.
+      setCurrentRowData((was) => ({
+        ...event.data,
+        opened: (was?.opened ?? 0) + 1,
+      }));
       setNavigationContext(
         rowNavigationContexts.current.get(event.data) || null,
       );
@@ -1013,13 +1034,14 @@ const SessionGrid = React.forwardRef(
             />
             {currentRowData ? (
               <TracesDrawer
-                key={currentRowData?.session_id}
                 open={open}
                 onClose={handleDrawerClose}
+                // A user's list holds sessions of several projects.
+                projectId={projectId || currentRowData.project_id}
                 rowData={currentRowData}
+                facts={currentFacts}
                 userIdForUserMode={userIdForUserMode}
                 navigationContext={navigationContext}
-                turnFieldPreferences={turnFieldPreferences}
               />
             ) : null}
           </Box>
@@ -1046,7 +1068,6 @@ SessionGrid.propTypes = {
   canonicalOrderRef: PropTypes.object,
   isOnSavedView: PropTypes.bool,
   userIdForUserMode: PropTypes.string,
-  turnFieldPreferences: PropTypes.object,
   // useObserveTopicColumn's answer: whether and how to show the Topic column.
   topicColumn: PropTypes.object,
   onHideColumn: PropTypes.func,
