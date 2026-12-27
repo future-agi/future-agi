@@ -918,6 +918,17 @@ describe("Create eval", () => {
     );
   });
 
+  it("says of a paused one that leaving it is enough to keep its answers", async () => {
+    h.made = { eval: { ...EVAL, status: "paused", answers: 8, issues: [] } };
+    mount();
+    fireEvent.click(tile("Create eval"));
+    const view = await drawer("Eval “Refund status”");
+    click(view, "Undo");
+    expect(view).toHaveTextContent(
+      "with the 8 answers it gave to new sessions. Leave it paused to keep them.",
+    );
+  });
+
   it("counts all the issues that go, of which it names the first", async () => {
     h.made = {
       eval: { ...EVAL, answers: 60, issues: ["E-1", "E-2"], issue_count: 17 },

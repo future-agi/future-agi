@@ -99,7 +99,7 @@ const givenWords = (answers, units) =>
  * issues the server names the first: "the 35 Error Feed issues made of them
  * (E-1, E-2, … and 15 more)".
  */
-function goesWith({ answers = 0, issues = [], issue_count }, units) {
+function goesWith({ answers = 0, issues = [], issue_count, status }, units) {
   if (!answers) return "";
   const given = givenWords(answers, units);
   const all = issue_count ?? issues.length;
@@ -108,7 +108,8 @@ function goesWith({ answers = 0, issues = [], issue_count }, units) {
   const named = !issues.length
     ? ""
     : ` and the ${all === 1 ? "Error Feed issue" : `${formatCount(all)} Error Feed issues`} made of them (${names})`;
-  return `, with the ${given}${named}. Pause it in Tasks to keep them`;
+  const instead = status === "paused" ? "Leave it paused" : "Pause it in Tasks";
+  return `, with the ${given}${named}. ${instead} to keep them`;
 }
 
 /**
