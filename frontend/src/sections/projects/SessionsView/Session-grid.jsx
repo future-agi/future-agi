@@ -20,6 +20,7 @@ import { factsOf } from "../TracesDrawer/sessionModel";
 import TracesDrawer from "../TracesDrawer/TracesDrawer";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
+import { getStorage } from "src/hooks/use-local-storage";
 import {
   getSessionListColumnDef,
   initialVisibility,
@@ -252,7 +253,9 @@ const SessionGrid = React.forwardRef(
       setShownId(row.session_id);
       if (rowPage === null) return;
       if (rowPage + 1 !== page) {
-        goToPage(rowPage + 1);
+        // Auto refresh is switched off by any page but the first one. Whoever
+        // has it on keeps it, and the grid stays where it is.
+        if (rowPage === 0 || !getStorage("autoRefresh")) goToPage(rowPage + 1);
         return;
       }
       withLiveGridApi(gridApiRef?.current?.api, (api) => {
@@ -335,6 +338,24 @@ const SessionGrid = React.forwardRef(
     const agTheme = useAgThemeWith(gridThemeParams);
     const handleDrawerClose = () => {
       setOpen(false);
+      // The drawer gives the focus back to the cell that was pressed. That one
+      // is gone when the grid was turned to another page: then it is the
+      // marked row's.
+      setTimeout(() => {
+        if (document.activeElement !== document.body) return;
+        withLiveGridApi(gridApiRef?.current?.api, (api) => {
+          const index = api.getRowNode?.(shownId)?.rowIndex;
+          const column = api
+            .getAllDisplayedColumns?.()
+            .find(
+              (one) =>
+                one.getColId() !== APP_CONSTANTS.AG_GRID_SELECTION_COLUMN,
+            );
+          if (Number.isInteger(index) && column) {
+            api.setFocusedCell(index, column);
+          }
+        });
+      }, 0);
     };
 
     const { toggledNodes, selectAll } = useSessionsGridStoreShallow((s) => ({

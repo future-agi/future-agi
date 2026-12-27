@@ -872,6 +872,44 @@ describe("SessionGrid walked through from an open session", () => {
     expect(first.api.paginationGoToPage.mock.calls).toEqual([[1], [0]]);
   });
 
+  it("stays on the first page while auto refresh is on, which another page would end", async () => {
+    localStorage.setItem("autoRefresh", "true");
+    try {
+      render(grid());
+      answer(1, 25);
+      const first = await showPage(1);
+      await press(first, 25);
+      answer(26, 30, null);
+      await readOn();
+      first.api.paginationGoToPage.mockClear();
+      await go("session-26");
+      expect(walk()).toMatchObject({ index: 25, nextId: "session-27" });
+      expect(first.api.paginationGoToPage).not.toHaveBeenCalled();
+    } finally {
+      localStorage.removeItem("autoRefresh");
+    }
+  });
+
+  it("gives the focus to the marked row when the pressed one is on another page", async () => {
+    render(grid());
+    answer(1, 25);
+    const first = await showPage(1);
+    await press(first, 25);
+    answer(26, 30, null);
+    await readOn();
+    await go("session-26");
+    const cells = [{ getColId: () => "session_id" }];
+    Object.assign(first.api, {
+      getRowNode: (id) => (id === "session-26" ? { rowIndex: 25 } : null),
+      getAllDisplayedColumns: () => cells,
+      setFocusedCell: vi.fn(),
+    });
+    act(() => gridState.drawer.onClose());
+    await waitFor(() =>
+      expect(first.api.setFocusedCell).toHaveBeenCalledWith(25, cells[0]),
+    );
+  });
+
   it("asks at the end of what is loaded for the grid's own next page, once", async () => {
     const topic = "want:8f3a51c2-0000-4000-8000-0000000000a1";
     window.history.replaceState(null, "", `/?topic=${topic}`);
