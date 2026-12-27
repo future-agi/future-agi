@@ -559,9 +559,10 @@ export default function SessionReading({
     () => (given.verdicts === list ? given : { ...given, verdicts: list }),
     [given, list],
   );
+  const whole = exchanges.length >= (total ?? 0);
   const over = useMemo(
-    () => readingOver(exchanges, reading, { calls }),
-    [exchanges, reading, calls],
+    () => readingOver(exchanges, reading, { calls, whole }),
+    [exchanges, reading, calls, whole],
   );
   const send = useRef(onOver);
   send.current = onOver;

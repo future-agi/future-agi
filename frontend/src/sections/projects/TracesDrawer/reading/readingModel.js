@@ -72,7 +72,8 @@ function quotedReply(said, quotes) {
 
 // Until the server has said which trace broke, the quotes noted under that
 // turn tell it, where one of them holds words the agent said in one trace
-// only. What it said in several leaves it to the server.
+// only. What it said in several leaves it to the server, and so does a
+// conversation of which only some turns are here.
 function brokenByQuotes(said, quotes, turn) {
   for (const { text } of quotes.filter((quote) => quote.turn === turn)) {
     const traces = isReplaced(text)
@@ -86,14 +87,14 @@ function brokenByQuotes(said, quotes, turn) {
 }
 
 // The reply that broke, and the turn it is of.
-function brokenOf(exchanges, said, reading, calls) {
+function brokenOf(exchanges, said, reading, { calls, whole }) {
   const { diagnosis, partial } = reading;
   const turn = diagnosis.broke_turn ?? null;
   if (!diagnosis.failure_present || turn === null) return null;
   const quotes = diagnosis.quotes ?? [];
   const traceId =
     traceOf(reading, turn) ||
-    (partial && brokenByQuotes(said, quotes, turn)) ||
+    (partial && whole && brokenByQuotes(said, quotes, turn)) ||
     null;
   if (!traceId) return null;
   const turns = exchanges.filter((one) => one.traceId === traceId);
@@ -301,15 +302,19 @@ const NOTHING = () => ({
 
 /**
  * What the reading means for the turns that are loaded (ReadingOver in
- * screenTypes). `calls` holds the tool calls that were read, by trace. Null
- * without a reading a model made.
+ * screenTypes). `calls` holds the tool calls that were read, by trace, `whole`
+ * says that every turn is loaded. Null without a reading a model made.
  */
-export function readingOver(exchanges, reading, { calls = null } = {}) {
+export function readingOver(
+  exchanges,
+  reading,
+  { calls = null, whole = true } = {},
+) {
   if (!reading || !isRead(reading.diagnosis)) return null;
   const { diagnosis, outcome } = reading;
   const failed = Boolean(diagnosis.failure_present);
   const said = wordsOf(exchanges, calls);
-  const broken = brokenOf(exchanges, said, reading, calls);
+  const broken = brokenOf(exchanges, said, reading, { calls, whole });
   const reply = broken?.reply ?? null;
   const there = Boolean(broken) && broken.index !== null;
   const people = saidOf(reading, exchanges);
