@@ -5,10 +5,13 @@ invite a user or edit their role.
 
 `Operator` (organization role) and `Workspace Operator` (workspace role) are set
 aside for people who run agents without creating, changing or deleting them.
-**Omega Console, where agents run, isn't open to them yet.** Today an operator
-can look at everything in their workspaces, as a viewer can, and cannot run or
-change anything. To let someone run agents, choose `Member` and
-`Workspace Member`; an organization `Operator` stays one in every workspace.
+**Omega Console, where agents run, isn't open to them yet.** Today a `Workspace
+Operator` can look at everything in the workspace, as a `Workspace Viewer` can,
+and cannot change anything there or run agents. To let someone run agents,
+choose `Member` and `Workspace Member`: for Omega Console an organization
+`Operator` stays one in every workspace, whatever the workspace role is. A
+refusal that names the role says "Operators can't ..." or "Viewers can't ...";
+its code is `viewer_read_only` for both.
 
 ## Organization roles
 

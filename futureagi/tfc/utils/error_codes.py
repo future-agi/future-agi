@@ -117,6 +117,10 @@ err_dict = {
         "Viewers can't make changes in this workspace. "
         "Ask a workspace admin for the Member role."
     ],
+    "OPERATOR_READ_ONLY": [
+        "Operators can't make changes in this workspace. "
+        "Ask a workspace admin for the Member role."
+    ],
     "WAITLISTED": [
         "You're on the early-access list. We'll email you when your spot is ready."
     ],
