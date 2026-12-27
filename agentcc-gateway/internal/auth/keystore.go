@@ -208,6 +208,8 @@ type KeyStore struct {
 	delegation    delegatedEligibility
 	revocation    *keyRevocationCheck                                     // guarded by mu; nil only in single-instance mode
 	sharedLookup  func(ctx context.Context, hash string) (*APIKey, error) // guarded by mu; nil in single-instance mode
+	// revocationTurn is what SetRevocationCheckTurn set. Guarded by mu.
+	revocationTurn func(context.Context) (done func(), err error)
 	// orgsMet are the organizations whose keys were ever here, listMet whether a
 	// control-plane list was, and onNewOrg what SetOnNewOrg set. Guarded by mu.
 	orgsMet  map[string]struct{}

@@ -157,6 +157,25 @@ without cluster mode for `redis.address`.
 
 Proof: `TestARedisInClusterModeGetsAWarning`.
 
+### A check in Redis keeps its time while it waits for a connection
+
+- Before a call, the gateway asks Redis whether the key is still valid and whether the
+  organization's requests are paused. Each check has one second. That second also ran
+  while the check waited for a free connection, so a call could get 503
+  `auth_store_unavailable` or `budget_state_unavailable` although Redis answered.
+- The second now starts when a connection is free for the check. A check waits for that
+  up to five seconds, and no longer than the call itself may take.
+- A key that is revoked during the wait is refused. Without an answer from Redis the call
+  is refused, as before.
+
+**Who notices:** callers of a gateway with Redis. A call that got one of these errors
+because no connection was free waits a moment and is served. **What to do:** nothing.
+
+Proof: `TestManyRequestsAtOnceWaitForTheQuotaCheck`,
+`TestACheckHasItsWholeTimeAfterTheWaitForATurn`,
+`TestAKeyRevokedDuringTheWaitForATurnIsRefused`, `TestWithoutATurnTheKeyIsNotAdmitted`,
+`TestTheWaitForATurnEnds`.
+
 ### Reading an answer of an MCP tool takes less processor time
 
 - Reading an answer of an MCP tool takes less processor time. What the gateway accepts
@@ -1446,13 +1465,9 @@ one gateway with 2 CPUs and `max_in_flight: 1024`, while one organization sent
 1,100 slow calls at once: about 85% of the calls of the other organizations were
 refused, and about 0.3% with `max_in_flight_per_org: 512`.
 
-A sudden burst can bring 503 `budget_state_unavailable`, although Redis works:
-the quota check waits at most 200 ms for Redis. In our test it came with 768
-calls in progress and not with 512, and also in builds without this change. With
-the default limit, 768 is new. The call can be repeated after `Retry-After`. More
-connections to Redis helped: in a test with bursts of 1,200 calls,
-`AGENTCC_REDIS_POOL_SIZE=192` (`redis.pool_size`) had none of these errors in
-three runs. The default is now 16 for each CPU, and at least 64; the last release
+In a sudden burst, calls wait for a free connection to Redis, and more connections
+make that wait shorter (`AGENTCC_REDIS_POOL_SIZE`, `redis.pool_size`). The default is
+now 16 for each CPU, and at least 64; the last release
 opened 10. Each replica can open that many connections, so keep replicas times
 this value, plus the connections of a Redis response cache if you use one (its
 own `pool_size`, 10 if not set), below the connection limit of your Redis.

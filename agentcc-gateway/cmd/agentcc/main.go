@@ -840,6 +840,7 @@ func main() {
 	// Historical ID markers stay authoritative during and after hash migration.
 	if cfg.Redis.Enabled && keyStore != nil {
 		broadcaster := redisstate.NewKeyRevocationBroadcaster(redisClient)
+		keyStore.SetRevocationCheckTurn(redisClient.CheckTurns().Take)
 		keyStore.SetRevocationIdentityCheck(broadcaster.CheckCredentialRevocation)
 		srv.SetKeyRevocationPublisher(broadcaster)
 		if redisClient != nil {
