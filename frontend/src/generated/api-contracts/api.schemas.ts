@@ -81887,6 +81887,7 @@ export interface ProjectIdListItemApi {
 
 export interface ProjectIdListResultApi {
   projects: ProjectIdListItemApi[];
+  has_more?: boolean;
 }
 
 export interface ProjectIdListResponseApi {
@@ -107653,12 +107654,13 @@ export type TracerProjectGetUsersAggregateGraphDataParams = {
 };
 
 export type TracerProjectListProjectIdsParams = {
+  name?: string;
+  project_type?: string;
+  sort_by?: string;
+  sort_direction?: string;
   /**
-   * A page number within the paginated result set.
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
+   * @minimum 1
+   * @maximum 100
    */
   limit?: number;
 };
