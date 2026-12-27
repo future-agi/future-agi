@@ -18,10 +18,13 @@ import { drawer, expectCard, idsOf, NOTHING_DONE, openTopic, rowOf, seedLoopProj
 // The organization is the test's own: the flow starts where no agent is connected yet.
 //
 // Deliberate failures, one run per check; each run must fail on that check and no earlier one:
-// 1. connect the agent from Agents in the sidebar, without the topic's address: it is linked to no project.
-// 2. clear the dialog's "What should this environment test?" before the build: the job lacks the topic.
+// 1. connect the agent on a page that names no project: the banner asks for the link.
+// 2. have the build test something else: the job lacks the topic.
 // 3. skip the stand-in: the banner goes on saying that the build stopped.
-// 4. expect the cases to be the topic's six sessions: only the three that went wrong are sent.
+// 4. expect a session that went right among the cases.
+// And with the server broken: an agent connected without its project (services/production_project.py), an import
+// saved without its topic (views/harness_environment.py _selection_with_topic), a build that drops what it
+// should test (services/harness_provider.py test_focus).
 
 const CASES = WENT_WRONG.length;
 // e2e/stack/mock-daytona/server.mjs SCAN: the one agent every scan finds.
@@ -32,12 +35,13 @@ const NAME_PLACEHOLDER = 'Support agent';
 const AGENT_PAGE = /^\/dashboard\/agents\/connected\/([0-9a-f-]{36})\/overview$/;
 const ENVIRONMENT_PAGE = /^\/dashboard\/simulate\/environments\/([0-9a-f-]{36})$/;
 
+/** Every environment of the organization, built or not; a run of one names it in environment_id. */
 const environmentsOf = (probe: StateProbe, organizationId: string) =>
-  probe.pg<{ id: string; state: string; failure: string | null; name: string; agent: string; focus: string }>(
+  probe.pg<{ id: string; state: string; failure: string | null; name: string; agent: string; focus: string | null }>(
     `SELECT id::text AS id, state, failure->>'code' AS failure, payload->'metadata'->>'name' AS name,
             payload->'metadata'->>'agent_definition_id' AS agent, payload->'metadata'->>'test_focus' AS focus
-       FROM simulate_hosted_harness_job WHERE organization_id = $1 AND environment_id IS NULL AND deleted = false
-        AND payload->'metadata' ? 'test_focus'`, [organizationId]);
+       FROM simulate_hosted_harness_job WHERE organization_id = $1 AND environment_id IS NULL AND deleted = false`,
+    [organizationId]);
 
 test.use({ viewport: { width: 1600, height: 1100 } });
 

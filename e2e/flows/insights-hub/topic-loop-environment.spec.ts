@@ -15,11 +15,15 @@ import { backToTopic, importsOf, sendCases, suiteOf } from './loop-environment';
 // services), as SIM-E2E-054 uses it.
 //
 // Deliberate failures, one run per check; each run must fail on that check and no earlier one:
-// 1. seed the environment without its owner: the step opens on Dataset, not on Environment.
-// 2. expect the cases to be the topic's six sessions: only the three that went wrong are sent.
+// 1. seed the environment without its owner: the step does not open on Environment.
+// 2. expect the unclear session among the cases: only the three that went wrong are sent.
 // 3. skip the stand-in: the tile stays at "3 being drafted".
-// 4. leave one draft unticked: two are added, and the suite holds two more scenarios, not three.
-// 5. drop the topic from the import's selection (a product break): the step is not done after the reload.
+// 4. untick one draft: two are added.
+// 5. take the topic off the import before the reload: the tests are there "through another topic".
+// And with the server broken: an import saved without its topic (views/harness_environment.py
+// _selection_with_topic), drafts that are added and never saved in the suite (services/evidence_import.py
+// _save_added), an eval that is said to be removed and is still in Tasks (views/eval_task.py
+// mark_eval_tasks_deleted).
 
 const CASES = WENT_WRONG.length;
 const ENVIRONMENT_DONE = 'Build testsEnvironment';

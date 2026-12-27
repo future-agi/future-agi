@@ -7,13 +7,17 @@ import { answersNewSession, createEval, drawer, ensureTypesafeKey, EVAL_DONE, ex
 } from './loop-steps';
 
 // Deliberate failures, one run per check; each run must fail on that check and no earlier one:
-// 1. expect the topic's answers to hold the unsorted session: the run answered the topic's six alone.
-// 2. send the later session to another project: the live eval never answers it.
-// 3. expect the unclear session among the rows: it is left out, as is every session of the other topic.
-// 4. seed one failure text anew after the setup: the row says what the reading said.
-// 5. expect the alert on the other topic: it is on this one.
-// 6. leave the dataset's metadata without its topic (a product break): the step is not done after the reload.
-// 7. skip Remove in the dataset's Undo: the dataset is still there.
+// 1. expect the unsorted session among the run's answers in place of one of the topic's.
+// 2. pause the live eval as the later session is sent: it is never answered.
+// 3. expect rows of the other topic's session in place of one of this topic's.
+// 4. sort the sessions with another failure text: each row says what its own reading said.
+// 5. expect the alert on the other topic.
+// 6. take the topic off the dataset before the reload: the step is no longer done.
+// 7. put the dataset back after its Undo: the store has it again.
+// 8. press Keep in place of Remove: nothing is undone.
+// And with the server broken: a dataset saved without its topic (views/dataset.py), an abandoned session that
+// does not count as gone wrong (services/topics/loop.py WRONG_OUTCOMES), an alert that is said to be removed and
+// is not (views/topics/alerts.py delete).
 
 // frontend/src/sections/topics/explore/topic/loop/loopModel.js datasetColumns, in the order they are made.
 const COLUMNS = ['input', 'output', 'result', 'outcome', 'what_went_wrong', 'model', 'cost', 'latency_ms',
