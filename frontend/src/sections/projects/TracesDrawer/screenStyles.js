@@ -272,6 +272,13 @@ const head = {
       "&::after": { content: '""', position: "absolute", inset: "-9px -3px" },
       "&:hover": { bgcolor: icon },
       "&[aria-pressed='true']": { bgcolor: "text.primary" },
+      // The turn that broke; while one reads it, with a ring around it.
+      "&.red, &.red:hover": { bgcolor: "status.danger.solid" },
+      "&.red[aria-pressed='true']": {
+        bgcolor: "status.danger.solid",
+        boxShadow: ({ palette }) =>
+          `0 0 0 1.5px ${palette.background.paper}, 0 0 0 3px ${palette.status.danger.solid}`,
+      },
     },
     "& .has::before": {
       content: '""',
@@ -873,6 +880,7 @@ const media = {
   },
   [CONTRAST]: {
     "& .axis button": { background: "CanvasText" },
+    "& .axis .red": { outline: "2px solid" },
     "& .tabs2 [aria-selected='true']::after": { background: "Highlight" },
     "& .on, & .opts [aria-checked='true']": {
       outline: "1px solid",

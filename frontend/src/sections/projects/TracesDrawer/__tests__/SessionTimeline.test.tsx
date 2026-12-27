@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { cleanup, fireEvent, render, screen } from "src/utils/test-utils";
 
 import SessionTimeline from "../SessionTimeline";
 import type { SessionTimelineProps } from "../SessionTimeline";
+import type { TurnOver } from "../screenTypes";
 import { exchangeOf } from "../sessionModel";
 
 const TRACES = ["0a1b2c3d", "1a1b2c3d", "2a1b2c3d", "3a1b2c3d", "4a1b2c3d"];
@@ -170,6 +171,26 @@ describe("SessionTimeline", () => {
     expect(attrs("aria-label")[1]).toMatch(/, 2 matches$/);
     expect(bars()[1]).toHaveClass("has");
     expect(bars()[0]).not.toHaveClass("has");
+  });
+
+  it("shows the turn that broke, in red only where the list of turns has it red", () => {
+    const times: [number, number][] = [
+      [0, 500],
+      [2000, 500],
+    ];
+    const withTag = (tag: { text: string; red: boolean }) => ({
+      over: {
+        turns: new Map([[1, { tag } as unknown as TurnOver]]),
+      },
+    });
+    draw(times, withTag({ text: "broke", red: true }));
+    expect(attrs("aria-label")[1]).toMatch(/^Turn 2, broke, /);
+    expect(bars()[1]).toHaveClass("red");
+    expect(bars()[0]).not.toHaveClass("red");
+    cleanup();
+    draw(times, withTag({ text: "AI: broke", red: false }));
+    expect(attrs("aria-label")[1]).toMatch(/^Turn 2, AI: broke, /);
+    expect(bars()[1]).not.toHaveClass("red");
   });
 
   it("leaves out a trace without a start time, and says so to a screen reader", () => {
