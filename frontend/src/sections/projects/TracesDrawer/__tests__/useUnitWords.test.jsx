@@ -177,6 +177,27 @@ describe("its words and its reading", () => {
     expect(http.get).toHaveBeenCalledTimes(1);
   });
 
+  it("lasted as long as the one trace says that they are, over the turn and as a whole", async () => {
+    const lasts = async (data) => {
+      client = new QueryClient();
+      http.get.mockResolvedValue({ data: { result: data } });
+      const result = mount();
+      await waitFor(() => expect(result.current.words.status).toBe("ready"));
+      const { facts, exchanges } = result.current.words;
+      return [facts.durationMs, ...exchanges.map((one) => one.latencyMs)];
+    };
+    // What the reading noted when the trace was read is another number.
+    const metrics = { ...found().metrics, duration_ms: 261_000 };
+    const data = answer([said(1, "user", "Fix it")], {
+      diagnosis: found({ metrics }),
+    });
+    expect(await lasts(data)).toEqual([1200, 1200]);
+    // A trace that did not record it: the reading's number is all there is.
+    const [first] = data.exchanges;
+    const silent = { ...data, exchanges: [{ ...first, latency_ms: null }] };
+    expect(await lasts(silent)).toEqual([261_000, null]);
+  });
+
   it("have as many turns as traces, however many roots those have", async () => {
     const total = async (data) => {
       client = new QueryClient();

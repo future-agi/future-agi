@@ -179,6 +179,27 @@ class TestTraceSessionRetrieveAPI:
         data = get_result(response)
         assert "session_metadata" in data
         assert data["session_metadata"]["session_id"] == str(trace_session.id)
+        assert data["session_metadata"]["session_name"] == trace_session.name
+
+    @pytest.mark.parametrize(
+        ("renamed", "name"), [(None, "wc-604d983dc769"), ("Refund talk", "Refund talk")]
+    )
+    def test_retrieve_names_a_collected_session_as_the_list_does(
+        self, auth_client, observe_project, monkeypatch, renamed, name
+    ):
+        """The ID the customer's app sent, or what a person renamed it to, from
+        the read that finds the session: nothing more is asked for it."""
+        monkeypatch.setattr(
+            "tracer.views.trace_session._resolve_ch_session_fields",
+            lambda *args: {
+                "project_id": observe_project.id,
+                "display_name": renamed,
+                "external_session_id": "wc-604d983dc769",
+            },
+        )
+        response = auth_client.get(f"/tracer/trace-session/{uuid.uuid4()}/")
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response)["session_metadata"]["session_name"] == name
 
     def test_query_reads_session_aliases_once(
         self, auth_client, session_detail_aliases, monkeypatch

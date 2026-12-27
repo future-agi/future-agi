@@ -44,6 +44,7 @@ import {
   factsOfRow,
 } from "./screenWords";
 import useAnswers from "./useAnswers";
+import useBackStep from "./useBackStep";
 import useSessionReading, { readingOfRow } from "./useSessionReading";
 import useSessionWords, { useDrawn } from "./useSessionWords";
 import { useTraceDrawerStore } from "./useTraceDrawerStore";
@@ -419,6 +420,9 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     const turn = exchanges.find((one) => one.index === index);
     if (turn) setTrace({ traceId: turn.traceId, open: true });
   };
+  const closeTrace = () => setTrace((was) => was && { ...was, open: false });
+  // Back closes the trace, and the session stays at the turn one was at.
+  useBackStep("openTrace", Boolean(trace?.open), closeTrace);
 
   // ---- Links ----
   const linkTo = (index) => {
@@ -699,9 +703,12 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   };
 
   // ---- Where each of them leads ----
+  // The ID its list shows, which is the one the customer's app sent.
+  const name = facts?.name ?? (isFirst ? ofRow?.name : undefined);
   const details = detailsOf(facts, {
     unit,
     id: sessionId ?? "",
+    name,
     userLink: facts?.userId
       ? userPageLink(facts.userId, { time: facts.startedAt })
       : undefined,
@@ -782,7 +789,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
       {
         id: "id",
         text: `Copy ${unit} ID`,
-        onClick: () => copy(sessionId, `${cap(unit)} ID copied`),
+        onClick: () => copy(name || sessionId, `${cap(unit)} ID copied`),
       },
       unit === "session" && {
         id: "share",
@@ -1067,7 +1074,8 @@ const SessionScreen = React.forwardRef(function SessionScreen(
         <TraceDetailDrawerV2
           traceId={trace.traceId}
           open={trace.open}
-          onClose={() => setTrace((was) => was && { ...was, open: false })}
+          takesFocus
+          onClose={closeTrace}
           projectId={projectId || traceDetail?.trace?.project || undefined}
           hasPrev={false}
           hasNext={false}

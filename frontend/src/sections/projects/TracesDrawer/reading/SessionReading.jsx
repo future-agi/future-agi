@@ -7,13 +7,23 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { Box, Button, Tooltip } from "@mui/material";
 import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { runTopicEdit } from "src/sections/topics/explore/topic/topicEdits";
+import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
 import { liveTopicHref } from "src/sections/topics/explore/live/liveModel";
+import {
+  requestTopic,
+  useTopicLookupStore,
+} from "src/sections/topics/explore/observe/observeTopicColumn";
+import { topicLens } from "src/sections/topics/explore/topicsFromInsights";
 import { useReader } from "../reader/readerContext";
 import { inShort, Press, Square, Ticks } from "../reader/ReaderParts";
 import { tidy } from "../reader/readerText";
@@ -417,48 +427,141 @@ Ending.propTypes = {
   inFull: PropTypes.bool,
 };
 
-// The topic, and the way out of it at its name, in Observe as in Insights.
-function TopicRow({ topic, href, one, can, wrong, removal, onRemove, busy }) {
-  if (removal.movedFrom) {
-    return (
-      <Row label="Topic">
-        <span role="status">{`Moved out of ${removal.movedFrom}. `}</span>
-        {removal.onUndo && (
-          <Press className="ref" onClick={removal.onUndo}>
-            Undo
-          </Press>
-        )}
-      </Row>
-    );
-  }
-  if (!topic) return null;
+/** Every topic the conversation stands in, one in each grouping of the project:
+ * `{others, groupingOf(lens)}`, `others` without the one of `own`. Observe's
+ * list may have read them already; else they are asked for once. */
+function useTopicsOf({ projectId, unitId, own }) {
+  const entries = useTopicLookupStore(
+    (state) => state.entries[`${projectId}:${unitId}`],
+  );
+  useEffect(() => {
+    requestTopic(projectId, unitId);
+  }, [projectId, unitId]);
+  // The groupings have the names this project gave them.
+  const { data: config } = useQuery({
+    queryKey: topicsKeys.config(projectId),
+    queryFn: () => null,
+    enabled: false,
+  });
+  return {
+    others: (entries ?? []).filter(
+      (entry) => entry?.topic_id && entry.lens !== own,
+    ),
+    groupingOf: (lens) =>
+      config?.lenses?.find((item) => item?.id === lens)?.name ||
+      topicLens(lens)?.name ||
+      "",
+  };
+}
+
+function TopicLink({ projectId, topic, grouping }) {
   return (
-    <Row label="Topic">
+    <>
       <Tooltip title="Open the topic" arrow describeChild>
-        <RouterLink className="ref" to={href}>
+        <RouterLink
+          className="ref"
+          to={liveTopicHref(projectId, topic.lens, topic.id)}
+        >
           {topic.name}
         </RouterLink>
       </Tooltip>
-      {can && (
-        <Tooltip
-          title={`Moves this ${one} out of the topic. The reading itself stays.`}
-          arrow
-          describeChild
-        >
-          <Press className="text rm" disabled={busy} onClick={onRemove}>
-            Remove
-          </Press>
-        </Tooltip>
-      )}
-      {wrong && (
-        <span className="still">Still counted there until it is removed.</span>
-      )}
-    </Row>
+      {grouping && <span className="grouping">{` (${grouping})`}</span>}
+    </>
   );
 }
-TopicRow.propTypes = {
+TopicLink.propTypes = {
+  projectId: PropTypes.string.isRequired,
+  topic: PropTypes.object.isRequired,
+  grouping: PropTypes.string,
+};
+
+// The topic of the grouping one came from, and the way out of it at its name,
+// in Observe as in Insights; then those of the other groupings, which stay.
+function TopicRows({
+  projectId,
+  unitId,
+  topic,
+  lens,
+  one,
+  can,
+  wrong,
+  removal,
+  onRemove,
+  busy,
+}) {
+  const { others, groupingOf } = useTopicsOf({
+    projectId,
+    unitId,
+    own: topic?.lens ?? lens,
+  });
+  const grouping = topic ? groupingOf(topic.lens) : "";
+  const rest = others.length > 0 && (
+    <Row label={topic || removal.movedFrom ? "Also in" : "Topic"}>
+      {others.map((entry, k) => (
+        <React.Fragment key={entry.lens}>
+          {k > 0 && ", "}
+          <TopicLink
+            projectId={projectId}
+            topic={{ id: entry.topic_id, name: entry.name, lens: entry.lens }}
+            grouping={groupingOf(entry.lens)}
+          />
+        </React.Fragment>
+      ))}
+    </Row>
+  );
+  if (removal.movedFrom) {
+    return (
+      <>
+        <Row label="Topic">
+          <span role="status">{`Moved out of ${removal.movedFrom}. `}</span>
+          {removal.onUndo && (
+            <Press className="ref" onClick={removal.onUndo}>
+              Undo
+            </Press>
+          )}
+        </Row>
+        {rest}
+      </>
+    );
+  }
+  if (!topic) return rest || null;
+  const from = `${topic.name}${grouping ? ` (${grouping})` : ""}`;
+  return (
+    <>
+      <Row label="Topic">
+        <TopicLink projectId={projectId} topic={topic} grouping={grouping} />
+        {can && (
+          <Tooltip
+            title={`Moves this ${one} out of ${from}. ${others.length ? "Its other topics and the reading stay." : "The reading itself stays."}`}
+            arrow
+            describeChild
+          >
+            <Press
+              className="text rm"
+              aria-label={`Remove from ${topic.name}`}
+              disabled={busy}
+              onClick={onRemove}
+            >
+              Remove
+            </Press>
+          </Tooltip>
+        )}
+        {wrong && (
+          <span className="still">
+            Still counted there until it is removed.
+          </span>
+        )}
+      </Row>
+      {rest}
+    </>
+  );
+}
+TopicRows.propTypes = {
+  projectId: PropTypes.string.isRequired,
+  unitId: PropTypes.string.isRequired,
   topic: PropTypes.object,
-  href: PropTypes.string,
+  // The grouping the reading was asked for in, also where it has no topic.
+  lens: PropTypes.string,
   one: PropTypes.string,
   can: PropTypes.bool,
   wrong: PropTypes.bool,
@@ -485,7 +588,7 @@ function useRemoval({ projectId, reading, given }) {
         projectId,
         lens: topic.lens,
         body: { op: "move_session", unit_ids: [id] },
-        message: "Moved out. Topics learns from this.",
+        message: `Moved out of ${topic.name}. Topics learns from this.`,
         onDone: () =>
           setMoved((was) =>
             new Map(was).set(id, { from: topic.name, undo: null }),
@@ -761,9 +864,11 @@ export default function SessionReading({
             )}
           </Row>
         )}
-        <TopicRow
+        <TopicRows
+          projectId={projectId}
+          unitId={given.unitId}
           topic={topic}
-          href={topic && liveTopicHref(projectId, topic.lens, topic.id)}
+          lens={given.lens}
           one={one}
           can={can && !elsewhere}
           wrong={wrong}
@@ -799,6 +904,7 @@ export default function SessionReading({
           className="stuck"
           sx={stuckSx}
           data-on={barred ? "" : undefined}
+          data-barred={barred ? "" : undefined}
           data-wrong={mark}
           onKeyDown={onKeyDown}
         >

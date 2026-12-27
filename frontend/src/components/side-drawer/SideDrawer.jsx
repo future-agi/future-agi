@@ -54,6 +54,17 @@ export default function SideDrawer({
         document.contains(opener)
       ) {
         opener.focus();
+        // A drawer this one covered shows again only after this, and what is
+        // hidden takes no focus: then it is given once more, unless something
+        // else took it meanwhile.
+        const held = document.activeElement;
+        if (held !== opener) {
+          setTimeout(() => {
+            const now = document.activeElement;
+            if (now === held || now === document.body)
+              opener.focus({ preventScroll: true });
+          });
+        }
       }
     }
     wasOpenRef.current = Boolean(open);

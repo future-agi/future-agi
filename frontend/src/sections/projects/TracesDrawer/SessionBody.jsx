@@ -43,6 +43,8 @@ const PAGE = 10;
 const MATCH_AT = 0.38;
 // Opened from its topic the words wait at most this long for where it broke.
 const PATIENT_MS = 1500;
+// Scrolled no further than this one is still at the beginning.
+const AT_TOP = 8;
 const NONE = new Set();
 
 const toggled = (set, one, on) => {
@@ -427,6 +429,23 @@ const SessionBody = React.forwardRef(function SessionBody(
   });
   placeRef.current = place;
 
+  // In one column the claim's line may stand beside the tabs for as long as
+  // they are in sight (screenStyles).
+  const { scroller } = place;
+  useEffect(() => {
+    const el = root.current;
+    if (wide || !el) return undefined;
+    const look = () =>
+      column.current?.toggleAttribute(
+        "data-top",
+        (scroller()?.scrollTop ?? 0) <= AT_TOP,
+      );
+    look();
+    const how = { capture: true, passive: true };
+    el.addEventListener("scroll", look, how);
+    return () => el.removeEventListener("scroll", look, how);
+  }, [root, wide, scroller]);
+
   // Whoever judges one after the other (`judges`) has the focus on the buttons
   // of this one's reading once they are there: its row may say what broke
   // before one can answer it. Where there is nothing to answer it goes to what
@@ -756,7 +775,13 @@ const SessionBody = React.forwardRef(function SessionBody(
   );
 
   const column1 = (
-    <section ref={column} className="claim" aria-label={`About this ${unit}`}>
+    <section
+      ref={column}
+      className="claim"
+      aria-label={`About this ${unit}`}
+      // With answers the line of facts stands over the tabs, and has the room.
+      data-beside={given.length ? undefined : (raw && "raw") || ""}
+    >
       <div className="read">
         {claim}
         {wide && isThere && listed && (

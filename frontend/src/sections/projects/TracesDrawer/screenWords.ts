@@ -65,7 +65,8 @@ export function factsLine(
 }
 
 /** What the row of a topic's list knows of the conversation as a whole. Of a
- * run or a call it counts the trace, which says nothing of its turns. */
+ * run or a call it counts the trace, which says nothing of its turns; and how
+ * long that one trace took its own answer says (useUnitWords). */
 export function factsOfRow(
   row: TopicRow | null,
   unit: ConversationUnit = "session",
@@ -74,7 +75,7 @@ export function factsOfRow(
   if (!row || !metrics) return null;
   return {
     startedAt: row.started_at ?? null,
-    durationMs: metrics.duration_ms ?? null,
+    durationMs: (unit === "session" && metrics.duration_ms) || null,
     traces: (unit === "session" && metrics.turns) || null,
     cost: metrics.cost_usd ?? null,
     tokens: metrics.tokens ?? null,
@@ -119,11 +120,15 @@ export function detailsOf(
   {
     unit,
     id,
+    name,
     more = [],
     userLink,
   }: {
     unit: ConversationUnit;
+    /** The one the product knows it by. */
     id: string;
+    /** The one the customer's app gave it, where it is known. */
+    name?: string;
     more?: Detail[];
     userLink?: string;
   },
@@ -162,7 +167,8 @@ export function detailsOf(
       toName: "Open this user in Users",
     },
     ...more,
-    { label: ID_NAME[unit], value: id },
+    { label: ID_NAME[unit], value: name || id },
+    name && name !== id && { label: "Internal ID", value: id },
   ];
   return rows.filter((row): row is Detail => Boolean(row));
 }

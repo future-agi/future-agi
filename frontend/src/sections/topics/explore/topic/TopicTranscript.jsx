@@ -208,6 +208,9 @@ export default function TopicTranscript({
     <ListContext.Provider value={list}>
       <TracesDrawer
         open
+        // The page's address names it, with a step in the history (`open` in
+        // LiveTopicDetail).
+        addressed
         onClose={close}
         projectId={projectId}
         unit={one}

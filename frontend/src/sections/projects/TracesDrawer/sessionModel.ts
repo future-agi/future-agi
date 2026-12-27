@@ -702,6 +702,8 @@ const recorded = (value: unknown): number | null => {
 /** What the session query, or a row of the list of sessions, says of a session
  * as a whole. The two call the number of its traces differently. */
 export interface SessionSummary {
+  /** The ID the customer's app sent. */
+  session_name?: string | null;
   start_time?: string | null;
   /** In seconds. */
   duration?: number | null;
@@ -729,6 +731,7 @@ export function factsOf(
       : recorded(summary.total_cost),
     tokens: recorded(summary.total_tokens),
     userId: summary.user_id || null,
+    name: summary.session_name || undefined,
     observed,
   };
 }
