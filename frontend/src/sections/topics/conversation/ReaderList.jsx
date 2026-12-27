@@ -51,7 +51,8 @@ export const ConversationRow = React.forwardRef(function ConversationRow(
   const ask = plain(row?.ask).slice(0, 160);
   let said = "";
   if (quote) said = tidy(quote.text);
-  else if (row) said = isRead(diagnosis) ? "" : "Not read yet";
+  // Said only of one the server says was not read by a model.
+  else if (diagnosis?.by_model === false) said = "Not read yet";
   return (
     <Press
       ref={ref}

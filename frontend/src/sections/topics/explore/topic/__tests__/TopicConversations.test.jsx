@@ -95,6 +95,12 @@ const PAGE = {
       ...EXAMPLES.rows[0],
       unit_id: "a2",
     },
+    {
+      ...EXAMPLES.rows[0],
+      unit_id: "a3",
+      ask: "Change my address",
+      diagnosis: found({ by_model: false, quotes: [] }),
+    },
   ],
 };
 
@@ -300,11 +306,15 @@ describe("every conversation of the topic", () => {
       }),
     );
     // The rows are those of the reader's own list.
-    const [first, second] = within(drawer)
+    const [first, second, unread] = within(drawer)
       .getAllByRole("button")
       .filter((one) => one.classList.contains("row"));
     expect(first).toHaveTextContent("Track my parcel");
     expect(first).toHaveTextContent("Nov 27");
+    // Why its reading is not there is not known: nothing is said of it.
+    expect(first).not.toHaveTextContent("Not read yet");
+    expect(unread).toHaveTextContent("Change my address");
+    expect(unread).toHaveTextContent("Not read yet");
     expect(second).toHaveTextContent("Refund claimed too early");
     // The words that broke, plain: in a list where every row broke red would
     // say nothing.
