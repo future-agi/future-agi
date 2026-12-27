@@ -288,13 +288,19 @@ class TestTheDeletionWorkerWithoutCloud:
 
     @pytest.mark.parametrize(
         ("plan_gives", "row_days", "expected"),
-        [(14, 90, 90), (14, 30, 30), (365, 30, 365), (-1, 30, -1), (14, None, 14)],
+        [
+            (14, 90, 365),
+            (14, 30, 365),
+            (400, 30, 400),
+            (-1, 30, -1),
+            (14, None, 365),
+        ],
     )
     def test_a_row_that_nobody_chose_hides_no_log_earlier_than_before(
         self, org, plan_gives, row_days, expected
     ):
-        """The job that hides logs asks here. A contract without a stored plan gets the
-        smallest plan's days, and the row has kept its logs in sight for longer."""
+        """The job that hides logs asks here. A contract without a stored plan got the
+        smallest plan's days. Neither those nor the row cut what the contract includes."""
         OrganizationBillingContract.objects.create(
             organization=org,
             plan_key="enterprise",
