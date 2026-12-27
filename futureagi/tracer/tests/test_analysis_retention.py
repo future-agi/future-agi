@@ -441,6 +441,45 @@ def test_a_deleted_source_takes_the_run_that_was_compared_with_its_reader(
     assert not origin.deleted
 
 
+@pytest.mark.parametrize("unit", ["sessions", "traces"])
+def test_a_delete_finished_later_takes_what_was_written_from_a_reader_that_is_gone(
+    observe_project, cutoff, unit
+):
+    """A delete that could not ask ClickHouse for the session's other ids is
+    finished by a retry, and by then retention may have taken the run that had
+    read one of them. The younger run goes for what that one had read, though
+    it was made since the delete itself."""
+    session_id = str(uuid.uuid4())
+    _, reader, read = report(observe_project, cutoff - timedelta(days=9), unit=unit)
+    InsightUnit.objects.filter(pk=read.pk).update(
+        metrics={"source_session_ids": [session_id]}
+    )
+    later = run_again(reader, reader, arrived=cutoff + timedelta(days=5))
+    assert expire(observe_project, cutoff) == 1
+
+    def finish(deleted_at, *, whole):
+        return retention.retire_session_copies(
+            project_id=observe_project.id,
+            session_ids=[session_id],
+            whole=whole,
+            cutoff=deleted_at,
+            fenced_at=deleted_at,
+        )["insight_runs"]
+
+    # A reader made since the delete had read what is left of the session.
+    assert finish(reader.created_at - timedelta(seconds=1), whole=True) == 0
+    if unit == "traces":
+        # What was read trace by trace goes only with the whole session.
+        assert finish(reader.created_at, whole=False) == 0
+    later.refresh_from_db()
+    assert not later.deleted
+
+    assert finish(reader.created_at, whole=unit == "traces") == 1
+
+    expired(later)
+    assert finish(reader.created_at, whole=True) == 0
+
+
 def test_the_count_is_what_the_job_then_takes(observe_project, cutoff):
     """One selection for both, so the number that is read before the deletion is
     turned on is the number that goes."""
