@@ -286,6 +286,37 @@ func TestAnAnswerHoldsOnePlace(t *testing.T) {
 	})
 }
 
+// The rooms for small answers and for begins change where a text holds its bytes, and not how
+// many.
+func TestATextHoldsWhatHasArrived(t *testing.T) {
+	var held []int64
+	for _, m := range []*Memory{NewMemory(1), withSmall()} {
+		ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
+		a := arrival{holder: holderOf(ctx), start: holderOf(ctx).newStart(), text: m.texts.Text("a", usualText)}
+		if err := a.read(ctx, response(bytes.NewReader(make([]byte, mib))), 10*mib); err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, a.text.Held())
+		a.text.Close()
+		done()
+		allFree(t, m)
+	}
+	if held[0] < mib-SmallText || held[1] != held[0] {
+		t.Errorf("a text of 1 MiB holds %d, and %d with these rooms", held[0], held[1])
+	}
+
+	ctx, done := WithMemory(t.Context(), withSmall(), "a", toolWeight)
+	defer done()
+	e, arrive := tool(ctx, false, -1)
+	defer e.Close()
+	if err := arrive(strings.Repeat("x", small)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Next(ctx); err != nil || e.start.held() < 2*(small-32<<10) {
+		t.Errorf("%d bytes of a tool hold %d with the buffers of their readers, %v", small, e.start.held(), err)
+	}
+}
+
 // One caller fills the room for small answers as far as it can. Another one still gets the
 // texts and the work of two small answers at once there.
 func TestOneCallerLeavesRoomForTheSmallAnswersOfOthers(t *testing.T) {
@@ -347,6 +378,7 @@ func TestTheBeginsOfLargeAnswersKeepNobodyElseWaiting(t *testing.T) {
 			leave()
 			done()
 		}
+		holds(t, m.begun, "b", begunRoom/4)()
 		close(end)
 		synctest.Wait()
 		allFreeWithSmall(t, m)
