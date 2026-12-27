@@ -198058,6 +198058,28 @@ export const ScoreAnalyticsWhereResponse = zod.object({
       value: zod.string().min(1),
     })
     .describe("What stands out most, where anything does."),
+  traces: zod
+    .number()
+    .optional()
+    .describe("How many scored traces were sorted."),
+  scored_traces: zod
+    .number()
+    .optional()
+    .describe(
+      "How many the range holds. More than ``traces`` where there are too many to read: the newest are sorted then.",
+    ),
+  counted_from: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "Since when the sorted ones were scored, where those are not all.",
+    ),
+  before_left_out: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Whether the period before is not compared because both together are too many to read.",
+    ),
 });
 
 /**

@@ -84872,6 +84872,14 @@ export interface ScoreWhereApi {
   /** The attribute with what stands out most first. */
   keys: ScoreWhereKeyApi[];
   top: ScoreWhereTopApi;
+  /** How many scored traces were sorted. */
+  traces?: number;
+  /** How many the range holds. More than ``traces`` where there are too many to read: the newest are sorted then. */
+  scored_traces?: number;
+  /** Since when the sorted ones were scored, where those are not all. */
+  counted_from?: string;
+  /** Whether the period before is not compared because both together are too many to read. */
+  before_left_out?: boolean;
 }
 
 export interface ScoreWrittenPageApi {

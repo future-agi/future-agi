@@ -34,8 +34,9 @@ from tracer.services.score_stats import (
     is_unlikely,
 )
 
-# The attributes of at most so many scored traces are read, both periods
-# together; a longer range says that a shorter one can be sorted.
+# The attributes of at most so many scored traces are read. Where both periods
+# hold more, the period before is left out; where the range alone does, its
+# newest are sorted, and the answer says since when.
 MAX_TRACES = 5_000
 # Attributes and values of one that are listed, those that stand out first.
 MAX_KEYS = 6
@@ -227,6 +228,20 @@ def _trace_counts(
     return {"traces": len(scored["trace"]), "of_spans": len(scored["observation_span"])}
 
 
+def _newest_begin(answers: Iterable[details.Answer]) -> datetime | None:
+    """From when on ``answers`` are about ``MAX_TRACES`` traces at most; None
+    where all of them are."""
+    seen: set[str] = set()
+    for answer in sorted(answers, key=lambda one: one.at, reverse=True):
+        if answer.source_type == "trace_session" or not answer.trace_id:
+            continue
+        seen.add(answer.trace_id)
+        if len(seen) > MAX_TRACES:
+            begin: datetime = answer.at + base._NEXT_INSTANT
+            return begin
+    return None
+
+
 def score_where(
     project: Any,
     organization: Any,
@@ -271,11 +286,23 @@ def score_where(
         )
     now_numbers = _numbers(label, category, answers)
     before_numbers = _numbers(label, category, before)
-    traces = now_numbers.keys() | before_numbers.keys()
     if len(now_numbers) < 2 * MIN_ANSWERS_TO_COMPARE:
         return {**report, "status": "too_few"}
-    if len(traces) > MAX_TRACES:
-        return {**report, "status": "too_many"}
+    report["scored_traces"] = len(now_numbers)
+    report["before_left_out"] = False
+    if len(now_numbers.keys() | before_numbers.keys()) > MAX_TRACES:
+        report["before_left_out"] = bool(before_numbers)
+        before, before_numbers = [], {}
+        counted_from = _newest_begin(answers)
+        if counted_from is not None:
+            answers = [one for one in answers if one.at >= counted_from]
+            now_numbers = _numbers(label, category, answers)
+            report["counted_from"] = counted_from
+        # Scored in one go, they have no newest among them.
+        if len(now_numbers) < 2 * MIN_ANSWERS_TO_COMPARE:
+            return {**report, "status": "too_many"}
+    report["traces"] = len(now_numbers)
+    traces = now_numbers.keys() | before_numbers.keys()
 
     since = details.first_item_at(
         project,
