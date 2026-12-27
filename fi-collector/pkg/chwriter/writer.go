@@ -83,8 +83,8 @@ type Config struct {
 	AuthMode  string `yaml:"auth_mode"`
 	TokenFile string `yaml:"token_file"`
 	// Optional PEM CA bundle for private-CA HTTPS ClickHouse endpoints (TLS
-	// verification and hostname checks stay enabled). External hosts require
-	// https unless AllowInsecureHTTP is explicitly enabled.
+	// verification and hostname checks stay enabled). Plain http to an external
+	// host is logged as a warning at startup unless AllowInsecureHTTP is set.
 	CACertFile        string `yaml:"ca_cert_file"`
 	AllowInsecureHTTP bool   `yaml:"allow_insecure_http"`
 	// Database + table. The exporter pins the table because schema is owned
@@ -283,7 +283,8 @@ func New(cfg Config) (*Writer, error) {
 	if cfg.URL == "" {
 		return nil, fmt.Errorf("chwriter: URL is required")
 	}
-	if err := validateTransportURL(cfg.URL, cfg.AllowInsecureHTTP); err != nil {
+	externalHTTP, err := validateTransportURL(cfg.URL)
+	if err != nil {
 		return nil, err
 	}
 	transport, err := buildHTTPTransport(cfg.CACertFile)
@@ -352,6 +353,10 @@ func New(cfg Config) (*Writer, error) {
 		url:       cfg.URL + q,
 		strictURL: cfg.URL + q + "&input_format_skip_unknown_fields=0",
 		rng:       rand.New(rand.NewSource(time.Now().UnixNano())),
+	}
+	if externalHTTP && !cfg.AllowInsecureHTTP {
+		w.logger().Warn("chwriter: ClickHouse is an external host and its URL is plain http, so rows and the password travel unencrypted; " +
+			"use https, or set allow_insecure_http or FI_CH_ALLOW_INSECURE_HTTP=true to accept this")
 	}
 	w.restrictDeadLetterModes()
 	return w, nil

@@ -243,12 +243,14 @@ func (a *streamAccumulator) addCalls(deltas []models.ToolCallDelta) {
 	}
 }
 
-// calls returns the calls so far as parts, in their order, and forgets them.
+// calls returns the calls so far as parts, in their order, and forgets them. The end of
+// the answer says when one of them was cut off.
 func (a *streamAccumulator) calls() []geminiPart {
 	var parts []geminiPart
 	for i := 0; i < len(a.toolArgs); i++ {
 		if acc, ok := a.toolArgs[i]; ok {
 			parts = append(parts, functionCallPart(acc.id, acc.name, acc.args.String()))
+			a.last.FinishReason = finishBesideCall(a.last.FinishReason, acc.args.String())
 		}
 	}
 	a.toolArgs = make(map[int]*toolCallAccum)

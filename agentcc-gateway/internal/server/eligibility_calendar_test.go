@@ -60,7 +60,7 @@ func TestCalendarShutdownRefusedBeforeUpstream(t *testing.T) {
 // OpenAI's days hold for a provider at OpenAI's own API, by its address: the gateway's
 // or an org's, whatever its name. Azure, OpenRouter, an own base URL and a proxy go on.
 func TestOpenAIsOwnDaysFollowTheAddress(t *testing.T) {
-	const refused, left = "gpt-5", "gpt-4-turbo" // shut down 2026-12-11 and 2026-10-23; OpenAI refuses the second itself
+	const refused, left = "dall-e-3", "gpt-5" // shut down 2026-05-12 and 2026-12-11; OpenAI refuses the second itself
 	org := optedIn()
 	org.Providers = map[string]*tenant.ProviderConfig{
 		"openai":       {Enabled: true, APIKey: "k"},

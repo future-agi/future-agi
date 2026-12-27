@@ -79,7 +79,12 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	caller, requests, refusal := s.roomForBatch(r.Context(), batch.CallerForAPIKey(r, id), id, body.Requests, body.MaxConcurrency)
+	if idempotencyKey != "" {
+		// The keyed id is scoped to the org; the submitting key's id is added so
+		// another key of the same org never gets this key's batch.
+		idempotencyKey = s.batchProcessor.KeyName(id) + "\x00" + idempotencyKey
+	}
+	caller, requests, refusal := s.roomForBatch(r.Context(), batch.CallerForAPIKey(r, id), id, idempotencyKey, body.Requests, body.MaxConcurrency)
 	if refusal != nil {
 		models.WriteError(w, refusal)
 		return
@@ -89,9 +94,7 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 	if idempotencyKey != "" {
 		// A retry with the same Idempotency-Key gets the batch already
 		// submitted and runs nothing new, on any replica (SubmitWithKeyAs).
-		// The keyed id is scoped to the org; the submitting key's id is added
-		// so another key of the same org never gets this key's batch.
-		b, err = s.batchProcessor.SubmitWithKeyAs(r.Context(), caller, s.batchProcessor.KeyName(id)+"\x00"+idempotencyKey, traceID, requests, body.MaxConcurrency)
+		b, err = s.batchProcessor.SubmitWithKeyAs(r.Context(), caller, idempotencyKey, traceID, requests, body.MaxConcurrency)
 		if errors.Is(err, batch.ErrIdempotencyKeyReused) {
 			models.WriteError(w, models.ErrIdempotencyReused(batchIdempotencyKeyHeader+" was already used for a different batch request"))
 			return
@@ -168,7 +171,10 @@ func (s *Server) getCallerBatchHandler(w http.ResponseWriter, r *http.Request) {
 	if writeCallerBatchLookupError(w, err) {
 		return
 	}
-	writeBatch(w, r, b, map[string]interface{}{"object": "batch", "id": b.ID}, writeCallerBatchLookupError)
+	s.batchProcessor.WasRead(b, false)
+	if writeBatch(w, r, b, map[string]interface{}{"object": "batch", "id": b.ID}, writeCallerBatchLookupError) {
+		s.batchProcessor.WasRead(b, true)
+	}
 }
 
 func (s *Server) cancelCallerBatchHandler(w http.ResponseWriter, r *http.Request) {

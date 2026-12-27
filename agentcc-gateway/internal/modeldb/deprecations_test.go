@@ -400,12 +400,16 @@ func TestShutdownOpenAIRetiredTextModels(t *testing.T) {
 		{"o3-2025-04-16", "gpt-6.2-sol"},
 		{"o3-pro", "gpt-6.2-sol"},
 	} {
-		if _, gone := cal.ShutDown(OpenAIAPI, tc.model, before); gone {
-			t.Errorf("%s refused on %s before 2026-12-11", tc.model, before.Format(time.DateOnly))
+		if _, ended := cal.Ended(OpenAIAPI, tc.model, before); ended {
+			t.Errorf("%s ended on %s, before 2026-12-11", tc.model, before.Format(time.DateOnly))
 		}
-		d, gone := cal.ShutDown(OpenAIAPI, tc.model, after)
-		if !gone || d.ShutdownDate != "2026-12-11" || d.Replacement != tc.replacement {
-			t.Errorf("ShutDown(api.openai.com, %s, %s) = (%+v, %t), want 2026-12-11 -> %s", tc.model, after.Format(time.DateOnly), d, gone, tc.replacement)
+		d, ended := cal.Ended(OpenAIAPI, tc.model, after)
+		if !ended || d.ShutdownDate != "2026-12-11" || d.Replacement != tc.replacement {
+			t.Errorf("Ended(api.openai.com, %s, %s) = (%+v, %t), want 2026-12-11 -> %s", tc.model, after.Format(time.DateOnly), d, ended, tc.replacement)
+		}
+		// OpenAI refuses the call itself, so a fallback on its 404 still runs.
+		if _, refused := cal.ShutDown(OpenAIAPI, tc.model, after); refused {
+			t.Errorf("%s is refused before OpenAI is asked", tc.model)
 		}
 	}
 

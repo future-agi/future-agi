@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -28,13 +29,16 @@ import (
 // attemptForms are the forms of one attempt. earlier is nil when there is no
 // second one: nothing was added, or the first is the earlier form already.
 type attemptForms struct {
-	first   models.SentForm
-	earlier *models.SentForm
-	asked   schemaSent
-	called  schemaSent // the functions
-	schema  bool       // the first form adds the schema
-	tools   bool       // it says more of its functions
-	more    bool       // it adds other parts
+	first    models.SentForm
+	earlier  *models.SentForm
+	asked    schemaSent
+	called   schemaSent   // the functions
+	schema   bool         // the first form adds the schema
+	tools    bool         // it says more of its functions
+	more     bool         // it adds parts to the messages, or a seed
+	settings models.Added // and these settings
+	// The provider's own pages have the settings, so a failure of it has another reason.
+	documented bool
 
 	started time.Time
 	within  time.Duration // the time that the attempt has, or unlimited
@@ -53,7 +57,7 @@ type toolSchemaAdder interface {
 }
 
 type partsAdder interface {
-	AddsParts(*models.ChatCompletionRequest) bool
+	AddsParts(*models.ChatCompletionRequest) models.Added
 }
 
 // hop is where an attempt goes: the provider, by its name in the request's context, and
@@ -77,6 +81,9 @@ func (h *Handlers) formsOf(ctx context.Context, rc *models.RequestContext, provi
 func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at hop, provider providers.Provider, req *models.ChatCompletionRequest) attemptForms {
 	first, earlier := models.SentForm{Request: req}, models.SentForm{Request: models.WithoutAddedParts(req)}
 	forms := attemptForms{started: time.Now(), within: timeOf(ctx)}
+	// One time limit for what the gateway added is enough: after it the request's other
+	// tries go out without anything that can take longer, wherever they go.
+	late := rc != nil && rc.FormTimedOut
 	adder, _ := provider.(schemaAdder)
 	translated := req.TranslatedFrom != "" && !models.SameFormat(req.ResponseFormat, req.FormatBefore)
 	if translated || adder != nil && adder.AddsSchema(req) {
@@ -84,7 +91,7 @@ func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at ho
 		if models.AnswerSchema(req.ResponseFormat) != nil && models.AnswerSchema(earlier.Request.ResponseFormat) == nil {
 			earlier.LeftOut = []string{models.AnswerSchemaPart}
 		}
-		if !h.schemas.documentedBy(provider) || h.leftOut(rc, forms.asked, forms.within) || translated && !h.takesSchema(rc, at, provider, req) {
+		if late || !h.schemas.documentedBy(provider) || h.leftOut(rc, forms.asked, forms.within) || translated && !h.takesSchema(rc, at, provider, req) {
 			first = models.SentForm{Request: models.WithEarlierSchema(req), LeftOut: slices.Clone(earlier.LeftOut)}
 		} else {
 			forms.schema = true
@@ -92,12 +99,7 @@ func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at ho
 	}
 	if functions, ok := provider.(toolSchemaAdder); ok && functions.AddsToolSchemas(req) {
 		forms.called = functionsSentOf(rc, provider, req)
-		forms.tools = h.schemas.documentedBy(provider) && !h.leftOut(rc, forms.called, forms.within)
-		if forms.schema && forms.tools && h.leftOut(rc, forms.asked.with(forms.called), forms.within) { // nobody knows which of them it was
-			forms.schema, forms.tools = false, false
-			first = models.SentForm{Request: models.WithEarlierSchema(req), LeftOut: slices.Clone(earlier.LeftOut)}
-		}
-		if !forms.tools {
+		if forms.tools = !late && h.schemas.documentedBy(provider) && !h.leftOut(rc, forms.called, forms.within); !forms.tools {
 			first.Request = models.WithEarlierTools(first.Request)
 		}
 	}
@@ -110,23 +112,84 @@ func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at ho
 		}
 	}
 	if parts, ok := provider.(partsAdder); ok {
-		forms.more = parts.AddsParts(first.Request)
+		added := parts.AddsParts(first.Request)
+		forms.more, forms.settings = added&models.AddsPart != 0, added&^models.AddsPart
+		forms.documented = documentsSettings(provider) || h.schemas.documentedBy(provider)
 	}
-	if forms.more {
+	if forms.more || forms.settings != models.AddsNothing {
 		forms.asked = schemaSentOf(rc, provider, req)
-		if h.leftOut(rc, forms.asked.anyPart(), forms.within) { // the schema can stay
-			without := slices.DeleteFunc(slices.Clone(earlier.LeftOut), func(part string) bool { return forms.schema && part == models.AnswerSchemaPart })
-			first, forms.more = models.SentForm{Request: models.WithoutOtherParts(first.Request), LeftOut: without}, false
-		}
 	}
-	if !forms.schema && !forms.tools && !forms.more { // nothing is added
+	if forms.more && (late || h.leftOut(rc, forms.asked.anyPart(), forms.within)) { // the schema can stay
+		without := slices.DeleteFunc(slices.Clone(earlier.LeftOut), func(part string) bool { return forms.schema && part == models.AnswerSchemaPart })
+		first, forms.more = models.SentForm{Request: models.WithoutOtherParts(first.Request), LeftOut: without}, false
+	}
+	first.Request = h.withoutSettings(rc, &forms, first.Request, late)
+	if !forms.schema && !forms.tools && !forms.more && forms.settings == models.AddsNothing { // nothing is added
 		return attemptForms{first: first}
 	}
-	if failedHere(rc, at, req) {
+	if failedHere(rc, at, req) || !forms.more && h.leftOut(rc, forms.together(req), forms.within) {
 		return attemptForms{first: earlier}
 	}
 	forms.first, forms.earlier = first, &earlier
 	return forms
+}
+
+// withoutSettings is req, a first form, without the settings that were refused there
+// lately, and without an effort for which there was no time.
+func (h *Handlers) withoutSettings(rc *models.RequestContext, forms *attemptForms, req *models.ChatCompletionRequest, late bool) *models.ChatCompletionRequest {
+	var without models.Added
+	if forms.settings&models.AddsWork != 0 && (late || h.leftOut(rc, forms.asked.setting(models.AddsWork, ""), forms.within)) {
+		without = models.AddsEffort
+	}
+	for _, one := range forms.eachSetting() {
+		if without&one == 0 && h.leftOut(rc, forms.asked.setting(one, req.SettingText(one)), forms.within) {
+			without |= one
+		}
+	}
+	if without == models.AddsNothing {
+		return req
+	}
+	if forms.settings &^= without; without&models.AddsEffort != 0 {
+		forms.settings &^= models.AddsWork
+	}
+	return models.WithoutSettings(req, without)
+}
+
+func (forms *attemptForms) eachSetting() []models.Added {
+	return slices.DeleteFunc([]models.Added{models.AddsMarks, models.AddsEffort}, func(one models.Added) bool { return forms.settings&one == 0 })
+}
+
+// together is all that the first form of req adds but parts of its messages: a refusal
+// that names none of it is remembered for the same together, for nobody knows which it was.
+func (forms *attemptForms) together(req *models.ChatCompletionRequest) schemaSent {
+	var all []schemaSent
+	if forms.schema {
+		all = append(all, forms.asked)
+	}
+	if forms.tools {
+		all = append(all, forms.called)
+	}
+	for _, one := range forms.eachSetting() {
+		all = append(all, forms.asked.setting(one, req.SettingText(one)))
+	}
+	what := all[0]
+	if len(all) == 1 {
+		return what
+	}
+	var text []byte
+	for _, one := range all {
+		text = append(text, one.schema[:]...)
+	}
+	what = what.setting(forms.settings, string(text))
+	what.functions = forms.tools
+	return what
+}
+
+// documentsSettings reports whether the provider's own pages have the settings, where
+// they are not those that have the schema of an answer.
+func documentsSettings(provider providers.Provider) bool {
+	documented, ok := provider.(interface{ DocumentsSettings() bool })
+	return ok && documented.DocumentsSettings()
 }
 
 // tellsFirstForm lets the holds and estimates of a translated request ask how it goes out
@@ -149,7 +212,13 @@ func (h *Handlers) tellsFirstForm(ctx context.Context, rc *models.RequestContext
 		// the two answers differ, the whole request is held.
 		form := h.formsAt(ctx, rc, hop{providerID, false}, provider, &asked).first.Request
 		if other := h.formsAt(ctx, rc, hop{providerID, true}, provider, &asked).first.Request; !sameParts(form, other) {
-			return &asked
+			form = &asked
+		}
+		if p, ok := provider.(interface {
+			ChatRouteDrops(*models.ChatCompletionRequest) (models.ChatRoute, []string)
+		}); ok && form.AsksHourWrite() {
+			route, _ := p.ChatRouteDrops(form)
+			form = models.AtCost(route, form)
 		}
 		return form
 	}
@@ -189,7 +258,7 @@ func (h *Handlers) tellsTools(rc *models.RequestContext) {
 
 // sameParts reports whether two forms of one request have the same added parts.
 func sameParts(a, b *models.ChatCompletionRequest) bool {
-	return a == b || a.AsBefore == b.AsBefore && a.SchemaAsBefore == b.SchemaAsBefore && a.ToolsAsBefore == b.ToolsAsBefore && models.SameFormat(a.ResponseFormat, b.ResponseFormat) &&
+	return a == b || a.AsBefore == b.AsBefore && a.SchemaAsBefore == b.SchemaAsBefore && a.ToolsAsBefore == b.ToolsAsBefore && a.SettingsAsBefore == b.SettingsAsBefore && models.SameFormat(a.ResponseFormat, b.ResponseFormat) &&
 		slices.EqualFunc(a.Messages, b.Messages, func(a, b models.Message) bool { return bytes.Equal(a.Content, b.Content) })
 }
 
@@ -214,26 +283,28 @@ func (h *Handlers) leftOut(rc *models.RequestContext, sent schemaSent, within ti
 // statusOverloaded is Anthropic's.
 const statusOverloaded = 529
 
-// sendsEarlier reports whether the earlier form goes out at once after err, which ended
+// sendsEarlier reports whether another form goes out at once after err, which ended
 // the first before any output: an error answer, an error event in a stream, or an answer
 // that broke off. What the gateway added can be the reason for each of them, and providers
 // say it with many a status.
 //
-//   - A wrong key, no money or no right has another reason.
+//   - A wrong key, no money or no right has another reason. Bedrock says no right of a cache
+//     mark as well, and then its text names it.
 //   - After a limit or an overload a retry has to wait. When one follows, it goes out in
 //     the earlier form, and else this one does.
 //   - When the attempt's time ran out there is none left. That is remembered (tookTooLong),
-//     and the request's other tries go out as before, wherever they go: one time limit for
-//     what the gateway added is enough. So they do after a provider that gave up by itself,
-//     which leaves time for the earlier form (noteEarlierForm).
+//     and the request's other tries go out without what can take longer. So they do after a
+//     provider that gave up by itself, which leaves time for another form (noteEarlierForm).
 //
-// Whatever it was, the request's other tries at this provider go out as before.
+// Whatever else it was, the request's other tries at this provider go out as before, unless
+// err says nothing about what was added (attemptForms.notTheReason).
 func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, forms attemptForms, err error) bool {
-	if err == nil {
+	if err == nil || forms.notTheReason(ctx, err) {
 		return false
 	}
 	status, answered := statusOf(err)
-	if answered && forms.onlyTools() && !blamesTools(status) {
+	late := ranOutOfTime(err) || errors.Is(ctx.Err(), context.DeadlineExceeded)
+	if answered && forms.onlyTools() && !blamesTools(status) && forms.blamed(err) == models.AddsNothing {
 		if ranOutOfTime(err) {
 			if rc != nil {
 				rc.FormTimedOut = true
@@ -242,37 +313,114 @@ func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, 
 		}
 		return false
 	}
-	if rc != nil {
+	if rc != nil && late {
+		rc.FormTimedOut = true
+	} else if rc != nil {
 		rc.FailedForms = append(rc.FailedForms, askedOf(hopOf(rc), forms.first.Request))
 	}
-	over := ctx.Err() != nil || !answered
-	if ranOutOfTime(err) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		if rc != nil {
-			rc.FormTimedOut = true
-		}
-		if over { // nothing more is learnt about it
+	if ctx.Err() != nil || !answered {
+		if late { // nothing more is learnt about it
 			h.tookTooLong(forms, schemaKept)
 		}
-	}
-	if over {
 		return false
 	}
 	switch status {
-	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden:
+	case http.StatusUnauthorized, http.StatusPaymentRequired:
 		return false
+	case http.StatusForbidden:
+		return forms.blamed(err) != models.AddsNothing
 	case http.StatusTooManyRequests, http.StatusServiceUnavailable, statusOverloaded:
-		return !routing.TryFollows(ctx, err)
+		return forms.blamed(err) != models.AddsNothing || !routing.TryFollows(ctx, err)
 	}
 	return true
 }
 
-// onlyTools reports whether the first form adds nothing but what its functions say.
-func (forms attemptForms) onlyTools() bool { return forms.tools && !forms.schema && !forms.more }
+// afterFirst are the forms of the call that follows at once on the first of forms. After a
+// lack of time that one still has the settings that need none, and an earlier form behind
+// it: a conversation without its cache marks would be paid whole once more.
+func (forms attemptForms) afterFirst(err error) attemptForms {
+	earlier := *forms.earlier
+	if forms.settings&models.AddsWork != 0 {
+		forms.settings &^= models.AddsEffort | models.AddsWork
+	}
+	if !ranOutOfTime(err) || forms.settings == models.AddsNothing {
+		return attemptForms{first: earlier}
+	}
+	without := models.WithoutOtherParts(models.WithEarlierTools(models.WithEarlierSchema(forms.first.Request)))
+	forms.schema, forms.tools, forms.more = false, false, false
+	forms.first = models.SentForm{Request: models.WithoutSettings(without, models.AddsSettings&^forms.settings), LeftOut: earlier.LeftOut}
+	return forms
+}
+
+// placed is how a provider's error names the place of a setting that the gateway added, and
+// named how it speaks of one when nothing else was added: a refused schema can have an
+// argument with the name effort, and stands in output_config itself.
+var (
+	placed = map[models.Added]*regexp.Regexp{
+		models.AddsMarks:  regexp.MustCompile(`(?i)cache_control|cache ?(point|breakpoint|checkpoint)|prompt.caching`),
+		models.AddsEffort: regexp.MustCompile(`(?i)output_config\.effort|reasoning_effort`),
+	}
+	named = map[models.Added]*regexp.Regexp{
+		models.AddsMarks:  placed[models.AddsMarks],
+		models.AddsEffort: regexp.MustCompile(`(?i)output_config|reasoning_effort|\beffort\b`),
+	}
+)
+
+// bestEffort is how a provider speaks of its service, not of a setting.
+var bestEffort = regexp.MustCompile(`(?i)\bbest[- ]efforts?\b`)
+
+// blamed is the settings among those of the first form that a provider's error names.
+func (forms attemptForms) blamed(err error) (settings models.Added) {
+	var refusal *models.APIError
+	if !errors.As(err, &refusal) {
+		return models.AddsNothing
+	}
+	text, names := bestEffort.ReplaceAllString(refusal.ProviderParam+" "+refusal.Message, ""), named
+	if forms.schema || forms.tools || forms.more {
+		names = placed
+	}
+	for _, one := range forms.eachSetting() {
+		if names[one].MatchString(text) {
+			settings |= one
+		}
+	}
+	return settings
+}
+
+// onlyTools reports whether the first form adds nothing that can fail in many ways, but
+// what its functions say, and maybe a setting that takes no time.
+func (forms attemptForms) onlyTools() bool {
+	return forms.tools && !forms.schema && !forms.more && forms.settings&models.AddsWork == 0
+}
 
 // blamesTools reports whether a provider can say with status that it does not take a
 // function. With any other the attempt ends as it did before there were two forms.
 func blamesTools(status int) bool {
 	return status == http.StatusBadRequest || status == http.StatusUnprocessableEntity || status == http.StatusInternalServerError
+}
+
+// notTheReason reports whether settings are all that was added, and err surely has another
+// reason: a limit, an overload, a failure of the vendor's own server, or a lack of time
+// for a setting that needs none. The attempt then ends as it did before there were two
+// forms, and a next try goes out as this one did. Claude keeps another cache for another
+// effort, so a try without it would pay the whole conversation once more:
+// https://platform.claude.com/docs/en/build-with-claude/effort (best practices)
+func (forms attemptForms) notTheReason(ctx context.Context, err error) bool {
+	if forms.schema || forms.tools || forms.more || forms.settings == models.AddsNothing {
+		return false
+	}
+	if ranOutOfTime(err) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return forms.settings&models.AddsWork == 0
+	}
+	if forms.blamed(err) != models.AddsNothing {
+		return false
+	}
+	switch status, _ := statusOf(err); status {
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable, statusOverloaded:
+		return true
+	default:
+		return forms.documented && (status == 0 || status >= 500)
+	}
 }
 
 // statusOf is the provider's own status in err; answered is false when the error is the
@@ -312,7 +460,8 @@ func timeOf(ctx context.Context) time.Duration {
 // tookTooLong remembers that a request with what forms adds was not answered in time.
 // Nobody knows how long the model would have needed without it, so for a while nothing
 // of the kind is sent there: no schema, whatever it is, for some callers write a new
-// one for each request, and no other part, for a picture stays in the conversation. That
+// one for each request, no other part, for a picture stays in the conversation, and no
+// effort above the model's own. A cache mark takes no time. That
 // holds for requests with as little time: a caller with a limit of a second does not
 // decide for the others.
 func (h *Handlers) tookTooLong(forms attemptForms, d time.Duration) {
@@ -329,27 +478,37 @@ func (h *Handlers) tookTooLong(forms attemptForms, d time.Duration) {
 	if forms.more {
 		h.schemas.refuse(forms.asked.anyPart(), d, within)
 	}
+	if forms.settings&models.AddsWork != 0 {
+		h.schemas.refuse(forms.asked.setting(models.AddsWork, ""), d, within)
+	}
 }
 
-// sendChat makes an attempt's call, and once more in the earlier form when the
+// sendChat makes an attempt's call, and once more in an earlier form when the
 // provider does not take the first.
-func (h *Handlers) sendChat(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest,
-	call func(context.Context, *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error)) (*models.ChatCompletionResponse, error) {
+func (h *Handlers) sendChat(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest, call chatCall) (*models.ChatCompletionResponse, error) {
 	forms, sent := h.formsOf(ctx, rc, provider, req), sentFormsOf(rc)
+	return h.sendForms(models.WithSentForms(ctx, sent), rc, forms, sent, call)
+}
+
+type chatCall func(context.Context, *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error)
+
+func (h *Handlers) sendForms(ctx context.Context, rc *models.RequestContext, forms attemptForms, sent *models.SentForms, call chatCall) (*models.ChatCompletionResponse, error) {
 	sent.Set(forms.first)
-	ctx = models.WithSentForms(ctx, sent)
 	resp, err := call(ctx, forms.first.Request)
 	if forms.earlier == nil {
 		return resp, err
 	}
 	if err == nil && saysNothing(resp) {
-		err = models.ErrUpstreamProvider(http.StatusBadGateway, "the provider's answer is empty")
+		empty := models.ErrUpstreamProvider(http.StatusBadGateway, "the provider's answer is empty")
+		if forms.notTheReason(ctx, empty) {
+			return resp, nil
+		}
+		err = empty
 	}
 	if !h.sendsEarlier(ctx, rc, forms, err) {
 		return resp, err
 	}
-	sent.Set(*forms.earlier)
-	resp, second := call(models.NextRequest(ctx), forms.earlier.Request)
+	resp, second := h.sendForms(models.NextRequest(ctx), rc, forms.afterFirst(err), sent, call)
 	h.noteEarlierForm(rc, forms, err, second)
 	return resp, second
 }
@@ -379,8 +538,12 @@ type streamCall func(context.Context, *models.ChatCompletionRequest) (<-chan mod
 func (h *Handlers) startStream(begin, live context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest,
 	open streamCall, wait func(context.Context, <-chan models.StreamChunk, <-chan error) error) error {
 	forms, sent := h.formsOf(begin, rc, provider, req), sentFormsOf(rc)
+	return h.streamForms(begin, models.WithSentForms(live, sent), rc, forms, sent, open, wait)
+}
+
+func (h *Handlers) streamForms(begin, live context.Context, rc *models.RequestContext, forms attemptForms, sent *models.SentForms,
+	open streamCall, wait func(context.Context, <-chan models.StreamChunk, <-chan error) error) error {
 	sent.Set(forms.first)
-	live = models.WithSentForms(live, sent)
 	if forms.earlier == nil {
 		chunks, errs := open(live, forms.first.Request)
 		return wait(begin, chunks, errs)
@@ -393,10 +556,8 @@ func (h *Handlers) startStream(begin, live context.Context, rc *models.RequestCo
 		return err
 	}
 	cancelAndDrainStream(end, chunks)
-	sent.Set(*forms.earlier)
 	models.StreamAgain(begin)
-	chunks, errs = open(models.NextRequest(live), forms.earlier.Request)
-	second := wait(begin, chunks, errs)
+	second := h.streamForms(begin, models.NextRequest(live), rc, forms.afterFirst(err), sent, open, wait)
 	h.noteEarlierForm(rc, forms, err, second)
 	return second
 }
@@ -417,21 +578,15 @@ type schemaSent struct {
 	provider string // its name and address: a call with a key of its own gets an adapter of its own
 	model    string
 	tools    bool
-	schema   [sha256.Size]byte
-	kind     sentKind
+	schema   [sha256.Size]byte // or what a setting asks for
+	// It is of the functions, or stands for these other parts that the gateway adds.
+	functions bool
+	other     models.Added
 }
 
-type sentKind int
-
-const (
-	ofAnswer    sentKind = iota
-	ofFunctions          // the schemas of the functions
-	ofBoth               // these, beside the schema of an answer
-	ofOthers             // the other parts that the gateway adds
-)
-
-// anySchema stands for each schema of its kind that is sent there, and anyPart for each picture and
-// whatever else is added.
+// anySchema stands for each schema of its kind that is sent there, anyPart for each
+// picture and whatever else is added to messages, and setting for one setting, or for
+// several together, that ask for text.
 func (s schemaSent) anySchema() schemaSent {
 	s.tools, s.schema = false, [sha256.Size]byte{}
 	return s
@@ -439,13 +594,12 @@ func (s schemaSent) anySchema() schemaSent {
 
 func (s schemaSent) anyPart() schemaSent {
 	s = s.anySchema()
-	s.kind = ofOthers
+	s.functions, s.other = false, models.AddsPart
 	return s
 }
 
-// with is the schema of an answer together with those of functions.
-func (s schemaSent) with(functions schemaSent) schemaSent {
-	s.schema, s.kind = sha256.Sum256(append(s.schema[:], functions.schema[:]...)), ofBoth
+func (s schemaSent) setting(which models.Added, text string) schemaSent {
+	s.tools, s.schema, s.functions, s.other = false, sha256.Sum256([]byte(text)), false, which
 	return s
 }
 
@@ -467,7 +621,7 @@ func functionsSentOf(rc *models.RequestContext, provider providers.Provider, req
 	for _, tool := range req.Tools {
 		all.Write(tool.Function.Parameters)
 	}
-	sent.schema, sent.kind = [sha256.Size]byte(all.Sum(nil)), ofFunctions
+	sent.schema, sent.functions = [sha256.Size]byte(all.Sum(nil)), true
 	return sent
 }
 
@@ -581,7 +735,7 @@ func (s *sentSchemas) refused(sent schemaSent, within time.Duration) bool {
 
 // noteEarlierForm is told why the first form was given up and how the earlier one
 // ended. When that was refused too, or something else was added, the schema need not be
-// the reason, nor when the whole request was too long.
+// the reason, nor when the whole request was too long. A setting that the refusal names is.
 func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms, first, second error) {
 	provider := ""
 	if rc != nil {
@@ -597,23 +751,34 @@ func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms
 		h.tookTooLong(forms, schemaKept)
 		return
 	}
-	if !forms.schema && !forms.tools || forms.more || second != nil || tooLong(first) {
+	if second != nil {
 		return
 	}
-	what := forms.asked
-	switch {
-	case !forms.schema:
-		what = forms.called
-	case forms.tools:
-		what = what.with(forms.called)
+	status, _ := statusOf(first)
+	if blamed := forms.blamed(first); blamed != models.AddsNothing {
+		for _, one := range forms.eachSetting() {
+			what := forms.asked.setting(one, forms.first.Request.SettingText(one))
+			if status == http.StatusForbidden { // that is about the model, and not about this request
+				what = what.anySchema()
+			}
+			if blamed&one != 0 {
+				h.schemas.refuse(what, schemaKept, unlimited)
+			}
+		}
+		return
 	}
-	switch status, _ := statusOf(first); {
+	if forms.more || tooLong(first) {
+		return
+	}
+	what := forms.together(forms.first.Request)
+	switch {
 	case status == http.StatusTooManyRequests, status == http.StatusServiceUnavailable, status == statusOverloaded:
-		// It says nothing about the schema.
+		// It says nothing about what was added.
 	case status/100 == 4:
 		h.schemas.refuse(what, schemaKept, unlimited)
-	default:
-		h.schemas.refuse(what, afterFailure, unlimited)
+	case forms.schema || forms.tools: // a setting is hardly ever why a server fails
+		forms.settings = models.AddsNothing
+		h.schemas.refuse(forms.together(forms.first.Request), afterFailure, unlimited)
 	}
 }
 
@@ -621,10 +786,10 @@ func askedOf(at hop, req *models.ChatCompletionRequest) string {
 	return at.provider + "\x00" + req.Model
 }
 
-// failedHere reports whether a first form failed at the provider in this request already,
-// or took too long anywhere.
+// failedHere reports whether a first form failed at the provider in this request already.
+// After one that took too long formsAt leaves out what can take longer, and no more.
 func failedHere(rc *models.RequestContext, at hop, req *models.ChatCompletionRequest) bool {
-	return rc != nil && (rc.FormTimedOut || slices.Contains(rc.FailedForms, askedOf(at, req)))
+	return rc != nil && slices.Contains(rc.FailedForms, askedOf(at, req))
 }
 
 // tooLong reports whether a refusal speaks of the length of the whole request.
