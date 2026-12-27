@@ -1317,10 +1317,11 @@ to do:** turn request logging on if you need these webhooks.
   `o3-pro` on Azure too, and OpenAI's image models in the same way. A day now holds
   only at the host whose page gives it. At OpenAI's own API its image models are refused
   from their day on, as before; the others are sent, like every other model of the list.
-- The GPT-5 family on Azure (9 February and 7 April 2027) and `codestral-2508` at
-  OpenRouter (31 December 2026) are sent after their day as well. When Azure or OpenRouter
-  answers that the model is gone, a fallback takes over, or the client gets the 410 with
-  the replacement.
+- The GPT-5 family on Azure (9 February, 7 April and, for GPT-5 Mini, 13 July 2027) and
+  `codestral-2508` at OpenRouter (31 December 2026) are sent after their day as well. When
+  Azure or OpenRouter answers that the model is gone, a fallback takes over, or the client
+  gets the 410 with the replacement.
+- `gpt-image-1.5` on Azure is answered again, until Azure's day for it, 1 March 2027.
 - No price is taken away: the cost of past requests stays as it was.
 
 Proof: `TestAModelPastItsDayIsStillAskedFor`, `TestAModelPastItsDayInRouting`,
@@ -1498,11 +1499,17 @@ in the gateway's settings.
   vendor, such as OpenAI's newest models on Azure or Claude on OpenRouter. The model is a
   candidate again, as in 1.68, and is compared at its vendor's list price.
 - What is chosen on credits does not change.
+- The newest models, such as `claude-opus-5-6` and `gpt-6.3-astra`, have a list price now.
+  On own keys `auto` chooses one of them only when the organization names it in
+  `routing.auto.candidates` or has a price of its own for it, or when no other connected
+  model can take the request. So nobody gets a dearer model unasked; the same holds on a
+  gateway that reads another price list. Calls that name the model are not affected.
 
-Proof: `TestR7AutoOwnKeyModelWithoutAProviderPrice`, `TestR7AutoOrgPricingManagedUnchanged`.
+Proof: `TestR7AutoOwnKeyModelWithoutAProviderPrice`, `TestR7AutoOrgPricingManagedUnchanged`,
+`TestAutoTakesANewModelOnlyWhenItIsNamed`.
 
 **Who notices:** organizations that send `model: "auto"` on their own keys. **What to do:**
-nothing.
+nothing. To let `auto` choose one of the newest models, name your candidates.
 
 ### A model named with its provider in front reaches every provider
 
