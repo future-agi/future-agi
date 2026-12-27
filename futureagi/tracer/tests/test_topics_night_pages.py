@@ -65,7 +65,8 @@ def _began(i: int, now):
 @pytest.fixture
 def world(observe_project):
     """Sessions of two weeks: in each grouping three of eight are in the first
-    topic (some in its subtopic), two in the second and three in none."""
+    topic (some in its subtopic), two in the second and three in none. A
+    ``suggestion`` is open, an island of those in none on the map."""
     cache.clear()
     project = observe_project
     config = live(project, embed_model="hash-v1", unit="sessions")
@@ -132,8 +133,13 @@ def world(observe_project):
             maps.place(
                 project, lens, fact, 3.0 * at + spot + 0.01 * (i % 9), 0.02 * (i % 13)
             )
-    TopicReviewItem.objects.create(
-        project=project, lens="want", proposed_name="Ask by phone", sessions=9
+    suggestion = TopicReviewItem.objects.create(
+        project=project,
+        lens="want",
+        proposed_name="Ask by phone",
+        sessions=9,
+        centroid=[0.0, 0.0, 1.0],
+        embed_model="hash-v1",
     )
     return {
         "project": project,
@@ -143,6 +149,7 @@ def world(observe_project):
         "sub": sub,
         "second": second,
         "unsorted": unsorted,
+        "suggestion": suggestion,
     }
 
 
@@ -150,8 +157,9 @@ def _night_sorts(world) -> dict[str, dict]:
     """What the run writes: in every grouping a topic with a subtopic from a
     third of the sessions in none, another third in the topics there were, and
     two sessions read meanwhile that go to the new topic; and a possible new
-    topic. For each grouping the topic it ``made`` and how many sessions each
-    topic has ``held`` after it."""
+    topic. The one that was open is nearest to the topic it made now. For each
+    grouping the topic it ``made`` and how many sessions each topic has
+    ``held`` after it."""
     project, config = world["project"], world["config"]
     got = {}
     for lens in LENSES:
@@ -195,6 +203,9 @@ def _night_sorts(world) -> dict[str, dict]:
         sessions=40,
         merge_suggestion=got["want"]["made"],
     )
+    known_before = TopicReviewItem.objects.get(pk=world["suggestion"].pk)
+    known_before.merge_suggestion = got["want"]["made"]
+    known_before.save(update_fields=["merge_suggestion", "updated_at"])
     night.note_moved(project)
     return got
 
@@ -222,6 +233,11 @@ def _routes(world) -> dict[str, tuple[str, str, dict]]:
         "suggestions": ("get", "/tracer/topics/review/", {"project_id": pid}),
         "settings": ("get", "/tracer/topics/config/", {"project_id": pid}),
         "simulations": ("get", "/tracer/topics/simulations/", {"project_id": pid}),
+        "small map of the suggestion": (
+            "get",
+            "/tracer/topics/map/mini/",
+            {"project_id": pid, "review_id": str(world["suggestion"].pk)},
+        ),
         "the topics of sessions": (
             "post",
             "/tracer/topics/assignments/lookup/",
@@ -249,6 +265,8 @@ def _routes(world) -> dict[str, tuple[str, str, dict]]:
         if lens == "short":
             # Its map draws no Other.
             del about["Other"]
+        if lens == "want":
+            about["the suggestion"] = f"sug:{world['suggestion'].pk}"
         for group, cluster in about.items():
             routes[f"map of {lens}, about {group}"] = (
                 "post",
@@ -397,6 +415,9 @@ def test_every_page_stays_as_it_was_through_the_run_and_follows_at_its_end(
     project = world["project"]
     before = pages()
     assert {what: found for what, found in before.items() if found[0] != 200} == {}
+    # The open suggestion is on the map, and would merge into no topic yet.
+    island = f"sug:{world['suggestion'].pk}"
+    assert _drawn(before, "want")[island]["emerging"]["merge_into"] is None
 
     night.begin(project)
     got = _night_sorts(world)
@@ -421,8 +442,7 @@ def test_every_page_stays_as_it_was_through_the_run_and_follows_at_its_end(
     after = pages()
     for lens in LENSES:
         made = got[lens]["made"]
-        shown = json.dumps(after[f"map of {lens}"])
-        assert str(made.pk) in shown and made.name in shown
+        assert _drawn(after, lens)[str(made.pk)]["name"] == made.name
         for home, sessions in got[lens]["held"].items():
             assert _held(world, lens, home) == sessions, home.name
     for lens in LISTED:
@@ -435,16 +455,25 @@ def test_every_page_stays_as_it_was_through_the_run_and_follows_at_its_end(
     name = got["want"]["made"].name
     assert name in json.dumps(after["page of first short"])
     assert name in json.dumps(after["map of short"])
+    # Both suggestions would merge into the topic it made, wherever they are.
+    into = {"topic_id": str(got["want"]["made"].pk), "name": name}
     listed = after["suggestions"][1]["result"]["items"]
-    assert [item["merge_suggestion"] and item["name"] for item in listed] == [
-        f"{TONIGHT} by phone",
-        None,
-    ]
+    assert {item["name"]: item["merge_suggestion"] for item in listed} == {
+        f"{TONIGHT} by phone": into,
+        "Ask by phone": into,
+    }
+    assert _drawn(after, "want")[island]["emerging"]["merge_into"] == into
     assert after["settings"][1]["result"]["review_count"] == 2
     # Nothing is left of the run.
     assert not Topic.no_workspace_objects.filter(origin_ref__has_key="night").exists()
     rows = TopicAssignment.no_workspace_objects.filter(project=project, topic=None)
     assert not rows.filter(sub_topic__isnull=False).exists()
+
+
+def _drawn(found: dict, lens: str) -> dict[str, dict]:
+    """{id: group} of the grouping's map."""
+    groups = found[f"map of {lens}"][1]["result"]["clusters"]
+    return {group["id"]: group for group in groups}
 
 
 def _different(before: dict, after: dict) -> dict:

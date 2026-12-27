@@ -3276,22 +3276,34 @@ def _emerging(item, day0, days) -> dict:
     """A suggestion's island facts: its review item, sessions this week, its
     14 days of counts lined up with the map's days, the day it was first
     seen, and the topic it would merge into."""
-    suggestion = (
-        getattr(item, "merge_suggestion", None)
-        if getattr(item, "merge_suggestion_id", None)
-        else None
-    )
     return {
         "review_id": str(item.id),
         "first_seen": _seen_day(item, day0, days),
         "sessions": int(item.sessions or 0),
         "daily": _padded_daily(item, days),
-        "merge_into": (
-            {"topic_id": str(suggestion.id), "name": suggestion.name}
-            if suggestion
-            else None
-        ),
+        "merge_into": _merge_into(item),
     }
+
+
+def _merge_into(item) -> dict | None:
+    """The topic a suggestion would merge into, by Review's rule
+    (``views.topics.review._merge_suggestion``): the one stored, or what that
+    was merged into since, while it is an open topic of the lens. None for any
+    other, as nobody can choose it: one a person hid, or one that a nightly run
+    under way has made (``night``)."""
+    from tracer.services.topics import store
+
+    suggested = getattr(item, "merge_suggestion", None)
+    target = store.resolve_topic(suggested) if suggested is not None else None
+    if (
+        target is None
+        or target.deleted
+        or target.lens != item.lens
+        or target.project_id != item.project_id
+        or target.status not in night.OPEN_STATUSES
+    ):
+        return None
+    return {"topic_id": str(target.id), "name": target.name}
 
 
 def _island_since(item, day0, days) -> str | None:
