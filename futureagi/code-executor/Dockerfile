@@ -51,6 +51,10 @@ RUN chown root:root /usr/local/bin/executor-init \
 # config/python.cfg is not read: server.py passes nsjail flags (see above).
 COPY config/ /sandbox/config/
 COPY server.py egress_guard.py egress_runtime.py executor_init.py executor_health.py /sandbox/
+# Compiled here, because neither the server nor a run can write: without it Python
+# compiles whatever a run imports again each time, which takes most of a short run.
+RUN python -m compileall -q -j 0 --invalidation-mode unchecked-hash -x '/(tests?|lib2to3)/' \
+    "$(python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')" /sandbox
 
 WORKDIR /sandbox
 

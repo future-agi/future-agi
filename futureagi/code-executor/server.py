@@ -1274,7 +1274,10 @@ def _build_js_script(code: str, input_data: dict, status_fd: int | None = None) 
         _runner = new Function(
             'inputData',
             '__marker',
-            _userCode
+            'require',
+            'module',
+            'exports',
+            '"use strict";\\n' + _userCode
                 + '\\n;if (typeof evaluate === "function") return {{ [__marker]: true, found: true, value: evaluate(inputData) }};'
                 + '\\nif (typeof main === "function") return {{ [__marker]: true, found: true, value: main(inputData) }};'
                 + '\\nreturn {{ [__marker]: true, found: false }};'
@@ -1288,7 +1291,7 @@ def _build_js_script(code: str, input_data: dict, status_fd: int | None = None) 
     const _MARKER = Symbol('eval_outcome');
     let _outcome;
     try {{
-        _outcome = _runner(inputData, _MARKER);
+        _outcome = _runner(inputData, _MARKER, require, module, exports);
     }} catch (e) {{
         _reportStatus("script_error");
         _write(_stringify({{status: "error", data: "Runtime error: " + (e && e.message ? e.message : String(e))}}) + "\\n");

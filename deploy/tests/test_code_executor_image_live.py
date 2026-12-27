@@ -287,6 +287,46 @@ class ImageInitTests(unittest.TestCase):
             self.run_code("javascript", "function evaluate() { return 1 + 2; }"), 3
         )
 
+    def test_a_javascript_run_can_load_the_modules_of_node(self):
+        code = (
+            "const crypto = require('crypto');\n"
+            "function evaluate() {\n"
+            "  const said = require('child_process').execSync('echo hi').toString();\n"
+            "  return {score: 1, reason: crypto.createHash('md5').update('x').digest('hex') + said};\n"
+            "}\n"
+        )
+        self.assertEqual(
+            self.run_code("javascript", code)["reason"],
+            "9dd4e461268c8034f5c8564e155c67a6hi\n",
+        )
+
+    def test_a_python_run_can_use_asyncio(self):
+        code = (
+            "import asyncio\n"
+            "async def two():\n"
+            "    return sum(await asyncio.gather(asyncio.sleep(0, 1), asyncio.sleep(0, 1)))\n"
+            "def evaluate():\n"
+            "    return {'score': 1, 'reason': str(asyncio.run(two()))}\n"
+        )
+        self.assertEqual(self.run_code("python", code)["reason"], "2")
+
+    def test_the_image_holds_compiled_python(self):
+        """The server and the runs cannot write any. Without it a short run takes four
+        times as long, most of it to compile the standard library."""
+        check = (
+            "import ctypes, functools, importlib.util, json, numpy, os, re, typing\n"
+            "for m in (ctypes, functools, json, numpy, re, typing):\n"
+            "    assert os.path.exists(importlib.util.cache_from_source(m.__file__)), m\n"
+        )
+        ran = subprocess.run(
+            ["docker", "run", "--rm", "--entrypoint", "python",
+             os.environ["CODE_EXECUTOR_TEST_IMAGE"], "-I", "-c", check],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+
     def test_a_run_under_the_old_files_gets_folders_of_its_own(self):
         code = (
             "import ctypes, os\n"
