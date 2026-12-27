@@ -4977,6 +4977,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 eval_logger_source,
                 eval_logger_version_column,
             )
+            from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+                _parse_output_str_list,
+            )
 
             analytics = V2AnalyticsQueryService()
             read_deadline = ReadDeadline.start(SESSION_LIST_WALL_DEADLINE_MS)
@@ -5028,6 +5031,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         output_bool,
                         output_float,
                         output_str,
+                        output_str_list,
                         error,
                         error_message,
                         eval_explanation,
@@ -5043,6 +5047,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             eval_scan.output_bool,
                             eval_scan.output_float,
                             eval_scan.output_str,
+                            eval_scan.output_str_list,
                             eval_scan.error,
                             eval_scan.error_message,
                             eval_scan.eval_explanation,
@@ -5122,7 +5127,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         score_val = None
                         status = "success"
                     else:
-                        result_label = ""
+                        # A choice that has no score is stored in this list alone.
+                        result_label = ", ".join(
+                            _parse_output_str_list(log.get("output_str_list"))
+                        )
                         score_val = None
                         status = "success"
 
