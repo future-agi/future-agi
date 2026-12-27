@@ -229,6 +229,8 @@ describe("a conversation opened from its topic", () => {
   });
 
   it("opens at the turn a link names", async () => {
+    // Words with a height, so that there is a place to go to.
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
     mount({ trace: TRACE(2) });
     await waitFor(() =>
       expect(turn(2)).toHaveAttribute("data-selected", "true"),
