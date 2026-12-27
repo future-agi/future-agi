@@ -36,6 +36,7 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import FilterErrorBoundary from "src/components/ComplexFilter/FilterErrorBoundary";
 import { getRandomId, getUniqueColorPalette } from "src/utils/utils";
 import {
+  ATTRIBUTE_KEY_BUDGET,
   buildApiFilterFromPanelRow,
   hydrateStoredFilterList,
 } from "src/api/contracts/filter-contract";
@@ -6129,6 +6130,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               onRemoveColumns={handleRemoveCustomColumns}
               onAttributeSearchChange={setCustomAttributeSearch}
               inventoryControlProps={inventoryControlProps}
+              attributeKeyBudget={
+                selectedTab === "trace" ? ATTRIBUTE_KEY_BUDGET : null
+              }
               skillColumns={skillColumnChoices}
               skillColumnsTitle={OBSERVE_SKILL_COPY.group}
             />
@@ -6178,6 +6182,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     runtimeLatencySort={runtimeLatencySort}
                     extraFilters={extraFilters}
                     ref={primaryTraceGridRef}
+                    onEditCustomColumns={() => setOpenCustomColumn(true)}
                     setFilters={setPrimaryTraceFilters}
                     setExtraFilters={setExtraFilters}
                     setFilterOpen={setIsPrimaryFilterOpen}
@@ -6220,6 +6225,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     extraFilters={compareExtraFilters}
                     ref={compareTraceGridRef}
                     setFilters={setCompareTraceFilters}
+                    onEditCustomColumns={() => setOpenCustomColumn(true)}
                     setExtraFilters={setCompareExtraFilters}
                     setFilterOpen={setIsPrimaryFilterOpen}
                     setLoading={setLoadingEnhanced}

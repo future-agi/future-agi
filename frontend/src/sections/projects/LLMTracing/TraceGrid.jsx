@@ -64,7 +64,11 @@ import ListCursorContinuationNotice from "./ListCursorContinuationNotice";
 import { createFirstPageTelemetryReporter } from "./firstPageTelemetry";
 import { trackEvent } from "src/utils/Mixpanel";
 import { getListReadMessage, getListTotalState } from "./listTotalMetadata";
-import { getTraceAttributeRequestKey } from "./traceAttributeRequest";
+import {
+  ATTRIBUTE_KEY_BUDGET_MESSAGE,
+  getTraceAttributeRequestKey,
+  isAttributeKeyBudgetError,
+} from "./traceAttributeRequest";
 import {
   parseAxiosResult,
   parseTraceObserveListResponse,
@@ -456,6 +460,7 @@ const TraceGrid = React.forwardRef(
       // useObserveTopicColumn's answer: whether and how to show the Topic
       // column (Insights › Topics).
       topicColumn = null,
+      onEditCustomColumns,
     },
     gridRef,
   ) => {
@@ -631,6 +636,7 @@ const TraceGrid = React.forwardRef(
       }
     }, [canUsageSort, usageSort, gridRef]);
     const [readMessage, setReadMessage] = useState(null);
+    const [readErrorIsBudget, setReadErrorIsBudget] = useState(false);
     const readMessageRef = useRef(null);
     const [continuationNotice, setContinuationNotice] = useState(null);
     const [gridLoading, setGridLoading] = useState(enabled);
@@ -1042,6 +1048,7 @@ const TraceGrid = React.forwardRef(
                 if (!preserveExistingRows) setGridLoading(true);
                 readMessageRef.current = null;
                 setReadMessage(null);
+                setReadErrorIsBudget(false);
                 setContinuationNotice(null);
               }
 
@@ -1139,6 +1146,7 @@ const TraceGrid = React.forwardRef(
                 });
                 readMessageRef.current = nextReadMessage;
                 setReadMessage(nextReadMessage);
+                setReadErrorIsBudget(false);
               }
               const newCols = normalizeConfigKeys(res?.config);
 
@@ -1320,6 +1328,7 @@ const TraceGrid = React.forwardRef(
               }
               readMessageRef.current = QUERY_FAILED_RETRY_MESSAGE;
               setReadMessage(QUERY_FAILED_RETRY_MESSAGE);
+              setReadErrorIsBudget(isAttributeKeyBudgetError(error));
               failServerSideGridRead({ ...params, fail: finishRequest });
             } finally {
               // Completion releases AG Grid's slot even for an obsolete cache.
@@ -1842,8 +1851,22 @@ const TraceGrid = React.forwardRef(
           <ErrorState
             role="alert"
             title="Couldn't load traces"
-            detail={readMessage}
-            onRetry={() => refreshGrid(true)}
+            detail={
+              readErrorIsBudget ? ATTRIBUTE_KEY_BUDGET_MESSAGE : readMessage
+            }
+            onRetry={readErrorIsBudget ? undefined : () => refreshGrid(true)}
+            action={
+              readErrorIsBudget && onEditCustomColumns ? (
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  onClick={onEditCustomColumns}
+                >
+                  Edit custom columns
+                </Button>
+              ) : undefined
+            }
             sx={{ flex: 1 }}
           />
         )}
@@ -2069,6 +2092,7 @@ TraceGrid.propTypes = {
   showErrors: PropTypes.bool,
   topicColumn: PropTypes.object,
   bookmarkedOnly: PropTypes.bool,
+  onEditCustomColumns: PropTypes.func,
 };
 
 export default TraceGrid;

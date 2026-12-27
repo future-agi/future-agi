@@ -144387,18 +144387,36 @@
                 "description": "List project ids for a given project.",
                 "parameters": [
                     {
-                        "name": "page",
+                        "name": "name",
                         "in": "query",
-                        "description": "A page number within the paginated result set.",
                         "required": false,
-                        "type": "integer"
+                        "type": "string"
+                    },
+                    {
+                        "name": "project_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "sort_by",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "sort_direction",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
                     },
                     {
                         "name": "limit",
                         "in": "query",
-                        "description": "Number of results to return per page.",
                         "required": false,
-                        "type": "integer"
+                        "type": "integer",
+                        "maximum": 100,
+                        "minimum": 1
                     }
                 ],
                 "responses": {
@@ -144418,6 +144436,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": []
@@ -386162,6 +386181,10 @@
                     "items": {
                         "$ref": "#/definitions/ProjectIdListItem"
                     }
+                },
+                "has_more": {
+                    "title": "Has more",
+                    "type": "boolean"
                 }
             }
         },

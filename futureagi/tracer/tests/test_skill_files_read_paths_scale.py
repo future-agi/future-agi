@@ -1275,6 +1275,41 @@ def test_users_view_returns_attribute_keys_over_budget_error_code():
     assert response.data["details"]["attribute_keys"] == [COUNT_MESSAGE]
 
 
+@pytest.mark.unit
+def test_trace_list_merged_filter_keys_over_budget_returns_budget_code():
+    from types import SimpleNamespace
+
+    from tfc.utils.error_codes import get_error_message
+    from tracer.views.trace import TraceView
+
+    view = TraceView()
+    validated_data = {
+        "attribute_keys": tuple(f"k{n:03d}" for n in range(LIST_KEY_COUNT - 1)),
+        "filters": [
+            {
+                "column_id": "extra_filter_a",
+                "filter_config": {"col_type": "SPAN_ATTRIBUTE"},
+            },
+            {
+                "column_id": "extra_filter_b",
+                "filter_config": {"col_type": "SPAN_ATTRIBUTE"},
+            },
+        ],
+        "page_number": 0,
+        "page_size": 25,
+    }
+    response = view._list_traces_of_session_clickhouse(
+        request=SimpleNamespace(user=None),
+        project_id=PROJECT_ID,
+        validated_data=validated_data,
+        analytics=SimpleNamespace(),
+    )
+
+    assert response.status_code == 400
+    assert response.data["code"] == "attribute_keys_over_budget"
+    assert response.data["message"] == get_error_message("ATTRIBUTE_KEYS_OVER_BUDGET")
+
+
 def _users_key_batch(extra):
     """Container keys and ordinary keys filling the users key batch, plus
     ``extra`` keys past it."""
