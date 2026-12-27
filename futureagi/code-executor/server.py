@@ -247,7 +247,7 @@ _no_start_logged_at = float("-inf")
 def _could_not_start() -> ExecutorResult:
     """A run that nsjail could not start. /readyz goes on saying what it found at first,
     so the log has to say it: once a minute at most in each server process."""
-    global _no_start_logged_at
+    global _no_start_logged_at  # noqa: PLW0603 - when this server process last logged it
     cause = _sandbox_unavailable()
     if time.monotonic() - _no_start_logged_at >= 60:
         _no_start_logged_at = time.monotonic()
@@ -1602,7 +1602,7 @@ def _noted_that_a_run_has_worked() -> bool:
 
 
 def _note_that_a_run_has_worked() -> None:
-    global _a_run_has_worked_here
+    global _a_run_has_worked_here  # noqa: PLW0603 - known once by each server process
     _a_run_has_worked_here = True
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
     with contextlib.suppress(OSError):
