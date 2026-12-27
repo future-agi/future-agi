@@ -532,7 +532,14 @@ export default function useReaderPlace({
     const every = (selector) => [...root.current.querySelectorAll(selector)];
     const focused = document.activeElement;
     const last = turns.at(-1)?.n ?? 0;
-    const runs = every(".run").filter((el) => within(el, AHEAD));
+    const isAbove = (el) => Number(el.dataset.to) < now.current + 1;
+    // In one column the claim stands over the words: turns that came in between
+    // the two would push it away before anybody has read it.
+    const untouched =
+      aim.current?.first && Math.abs(aim.current.top - sc.scrollTop) <= 4;
+    const runs = every(".run").filter(
+      (el) => within(el, AHEAD) && (wide || !untouched || !isAbove(el)),
+    );
     // The ends stay, for the keys that go there, and what stands still.
     const far =
       stays || turns.length <= MANY
@@ -545,7 +552,6 @@ export default function useReaderPlace({
     // What changes above the words in sight moves the scroll by as much, and
     // that would stop one that is still on its way: it waits for the rest.
     const rests = performance.now() - scrolledAt.current > REST;
-    const isAbove = (el) => Number(el.dataset.to) < now.current + 1;
     const next =
       runs.find((el) => !isAbove(el)) ??
       runs.find((el) => rests || within(el, CLOSE));

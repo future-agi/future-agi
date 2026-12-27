@@ -19,12 +19,14 @@ const HEIGHT = 800;
 let height = HEIGHT;
 const STILL = stillAt(HEIGHT);
 const column = () => document.querySelector(".col");
-const talk = () => document.querySelector(".talk");
+const talk = () => document.querySelector(scrolls);
 const turn = (n) => document.querySelector(`#turn-${n}`);
 const turns = () => [...document.querySelectorAll(".turn")];
 const heightOf = (el) => (el.classList.contains("turn") ? 300 : 30);
 const sum = (rows) => rows.reduce((all, el) => all + heightOf(el), 0);
-const isTalk = (el) => Boolean(el.matches?.(".talk"));
+// What scrolls: the words beside the claim, or all of it in one column.
+let scrolls = ".talk";
+const isTalk = (el) => Boolean(el.matches?.(scrolls));
 let scrolled = 0;
 
 function rectOf(el) {
@@ -52,6 +54,7 @@ const define = (name, how) => {
 
 beforeEach(() => {
   scrolled = 0;
+  scrolls = ".talk";
   height = HEIGHT;
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
     function rect() {
@@ -116,13 +119,15 @@ const runsInSight = () =>
   ).length;
 
 // A conversation of `n` turns that broke in turn `home`, opened there.
-const open = async (n, home, kept = {}) => {
+const open = async (n, home, kept = {}, wide = true) => {
+  scrolls = wide ? ".talk" : ".sheet";
   const { exchanges, reading } = talkOf(long(n, home));
   const over = readingOver(exchanges, reading);
   const move = {};
   const page = render(
     <Themed>
       <Talk
+        wide={wide}
         exchanges={exchanges}
         over={over}
         home={home}
@@ -283,6 +288,25 @@ describe("five hundred turns", () => {
     await open(500, 253, kept);
     await rest(50);
     expect(rectOf(turn(was)).top).toBe(top);
+  });
+});
+
+describe("one column", () => {
+  it("opens with the claim in sight, earlier turns in one line until one scrolls", async () => {
+    await open(12, 5, {}, false);
+    await rest();
+    expect(scrolled).toBe(0);
+    expect(turn(4)).toBeNull();
+    const earlier = document.querySelector(".run[data-to='4']");
+    expect(earlier).toHaveTextContent("4 earlier turns");
+    // Those after it are there before one gets to them.
+    expect(turn(12)).not.toBeNull();
+    const { top } = rectOf(turn(5));
+    await scrollBy(300);
+    await rest();
+    // Now they come in, and the turn one reads stays under the eye.
+    expect(turn(1)).not.toBeNull();
+    expect(rectOf(turn(5)).top).toBe(top - 300);
   });
 });
 

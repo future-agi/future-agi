@@ -663,12 +663,15 @@ const words = {
   "& .sign": {
     position: "absolute",
     top: "3px",
-    left: "-22px",
+    // One column has a margin of 16 px.
+    left: "-16px",
     width: 16,
     height: 16,
     color: "status.danger.fg",
     "&::after": spread("-5px"),
   },
+  // The row of turns stands under the claim's line while that is there.
+  "&:has(.stuck[data-on]) .rail": { top: 36 },
   "&[data-wide] .sign": { left: "-26px" },
   "& .raw": {
     typography: "reading_side",
