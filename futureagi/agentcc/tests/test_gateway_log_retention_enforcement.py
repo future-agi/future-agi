@@ -15,6 +15,12 @@ from tfc.temporal.schedules import agentcc_retention
 SAVED = SimpleNamespace(request_log_days=1, attempt_days=1)
 
 
+@pytest.fixture(autouse=True)
+def _deletion_is_turned_on(settings):
+    """These tests are about what goes then. Off: test_retention_counts_before_it_deletes."""
+    settings.RETENTION_DELETES_DATA = True
+
+
 def test_extract_privacy_request_log_days_handles_snake_and_camel_case():
     assert gw_retention.extract_privacy_request_log_days(None) is None
     assert gw_retention.extract_privacy_request_log_days({}) is None
