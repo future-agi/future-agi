@@ -101,7 +101,10 @@ vi.mock("src/utils/axios", () => ({
     },
   },
 }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 vi.mock("src/components/iconify", () => ({
   default: ({ icon }) => <span data-testid={icon} />,
 }));
