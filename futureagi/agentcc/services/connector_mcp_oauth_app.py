@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from typing import TypedDict
 
 from accounts.models import Organization, User
+from agentcc import mcp_features
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.serializers.org_config import (
@@ -41,6 +42,7 @@ class OAuthAppConfiguration(TypedDict, total=False):
     configured: bool
     mode: str
     registration: str
+    app_registration_off: bool
     has_secret: bool
     discovery_url: str
     redirect_uri: str
@@ -109,7 +111,10 @@ def configuration(org: Organization, app_id: str) -> OAuthAppConfiguration:
             status=AgentccMCPCredential.Status.ACTIVE,
         ).exists()
     )
-    manual = has_secret or catalog.oauth2_by_org_app(plan.provider_record)
+    own_app_only = catalog.oauth2_by_org_app(plan.provider_record)
+    # The only way left where the vendor would otherwise register us by itself.
+    switched_off = not own_app_only and not mcp_features.app_registration_enabled()
+    manual = has_secret or own_app_only or (switched_off and not configured)
     mode = "per_user" if "user" in plan.modes else "shared"
     if configured and entry is not None:
         cred = entry.get("credential")
@@ -124,6 +129,7 @@ def configuration(org: Organization, app_id: str) -> OAuthAppConfiguration:
         configured=configured,
         mode=mode,
         registration="manual" if manual else "dcr",
+        app_registration_off=switched_off,
         has_secret=has_secret,
         discovery_url=discovery_url,
         redirect_uri=connect.callback_url(),
@@ -180,6 +186,7 @@ def test_discovery(app_id: str, data: Mapping[str, object]) -> OAuthDiscoverySum
 def _register(url: str, data: Mapping[str, object]) -> connect.Discovery:
     """What the vendor says now, once it is known to register at the host the
     admin confirmed and has registered the client that sign-ins need."""
+    connect.require_app_registration()
     found = connect.discover(url)
     host = connect.takes_us_by_itself(found)
     if host is None:

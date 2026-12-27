@@ -7,6 +7,30 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### Apps whose vendor registers Future AGI by itself can be set up
+
+- An Owner or Admin can set up a catalogue app without an OAuth app of their own where
+  the vendor registers Future AGI as a client, or reads its client document. The page
+  names the address first and registers after a yes.
+- This is off on every deployment until an operator sets
+  `AGENTCC_MCP_APP_REGISTRATION_ENABLED=true` for the backend.
+- A sign-in to a catalogue app asks for the rights that the catalogue lists for it, and
+  for no others that the vendor offers.
+- A sign-in that this deployment could not finish or use does not start. Before, the
+  person agreed at the vendor first and read then that it did not work.
+- A vendor that does not name itself in its answer gets an address of its own to send
+  people back to, below `/agentcc/mcp/connect/callback/`.
+
+Proof: `test_connector_registers_by_itself.py`, `test_connector_app_registration_switch.py`,
+`test_connector_rights_asked_for.py`, `test_connector_sign_in_that_cannot_work.py`,
+`test_connector_sign_in_mix_up.py`.
+
+**Who notices:** organizations that connect apps by a sign-in, and operators whose proxy
+lets only some paths through. **What to do:** let everything below
+`/agentcc/mcp/connect/callback/` and `/agentcc/mcp/connect/client/` through. Accounts
+that are connected go on working. A server that registered Future AGI before registers it
+once more at the next sign-in, when its vendor does not name itself.
+
 ### The tool search finds the tools that a key can call
 
 - `POST /v1/tools/search` and `GET /v1/tools` knew the catalogue of apps only. A key can

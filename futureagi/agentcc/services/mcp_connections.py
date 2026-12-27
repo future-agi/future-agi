@@ -295,6 +295,8 @@ def _readiness(
         return NEEDS_ADMIN, OAUTH_CLIENT_UNREADABLE
     if not found:
         if connect.confirmed_host(org, server_id):
+            if server.from_catalogue and not mcp_features.app_registration_enabled():
+                return NEEDS_ADMIN, ORG_OAUTH_APP_REQUIRED
             return READY, REGISTERS_BY_ITSELF
         return UNKNOWN, CLIENT_NOT_CONFIRMED
     return READY, ORG_OAUTH_APP

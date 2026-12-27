@@ -20,6 +20,7 @@ from agentcc.tests.mcp_upstream_oauth_helpers import (
     CALLBACK_PATH,
     INTERNAL_SECRET,
     ISSUER,
+    member,
 )
 from agentcc.tests.test_connector_registers_by_itself import (
     APP,
@@ -42,6 +43,7 @@ MINE = "/agentcc/mcp/connect/"
 def _settings(settings, monkeypatch):
     settings.AGENTCC_MCP_CONNECT_CALLBACK_URL = CALLBACK
     monkeypatch.setenv("AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED", "true")
+    monkeypatch.setenv("AGENTCC_MCP_APP_REGISTRATION_ENABLED", "true")
     monkeypatch.setenv(connect.INTERNAL_SECRET_ENV, INTERNAL_SECRET)
     monkeypatch.setattr(gateway_client, "AGENTCC_ADMIN_TOKEN", ADMIN_TOKEN)
 
@@ -145,12 +147,17 @@ def test_an_app_that_is_set_up_says_where_this_person_signs_in(auth_client, answ
 
 def test_one_persons_account_is_not_anothers(
     auth_client,
+    organization,
+    workspace,
     answers,
     make_company,
 ):
     vendor = answers(AppVendor())
     assert _set_up(auth_client).status_code == 201
     _sign_in(auth_client, vendor)
+
+    _, colleague = member(organization, workspace)
+    assert _server(colleague)["connected"] is False
 
     _, other = make_company()
     assert "servers" not in _card(other)
@@ -180,7 +187,7 @@ def test_without_the_admins_yes_no_start_is_offered(auth_client, organization, a
     assert _server(auth_client)["start_url"] is None
 
 
-def test_the_organizations_one_account(auth_client, answers):
+def test_the_organizations_one_account(auth_client, organization, workspace, answers):
     vendor = answers(AppVendor())
     assert _set_up(auth_client, mode="shared").status_code == 201
     server = _server(auth_client)
@@ -197,3 +204,13 @@ def test_the_organizations_one_account(auth_client, answers):
     # Never a token, whatever the card says of the account.
     text = str(_card(auth_client))
     assert all(issued["access_token"] not in text for issued in vendor.issued)
+
+    # A colleague uses it, and cannot end it.
+    _, colleague = member(organization, workspace)
+    server = _server(colleague)
+    assert server["connected"] is True
+    (account,) = server["accounts"]
+    assert account["mine"] is False
+    assert "disconnect_url" not in account
+    assert colleague.delete(f"{MINE}{APP}/?mode=shared").status_code == 403
+    assert _server(auth_client)["connected"] is True

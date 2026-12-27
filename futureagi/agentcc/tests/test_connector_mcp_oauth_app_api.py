@@ -391,8 +391,10 @@ def test_console_oauth_app_check_and_save_request_bodies():
     assert decrypt_token(saved_row.encrypted_secret) == manual_secret
 
     # Console DCR Save payload (with confirm_registration=True) succeeds on a fresh org
+    # where the operator lets apps register by themselves
     _, _, _, admin_dcr = _make_org_and_client()
     with (
+        patch.dict("os.environ", {"AGENTCC_MCP_APP_REGISTRATION_ENABLED": "true"}),
         patch.object(connect, "discover", return_value=fake_found),
         patch.object(
             connect,

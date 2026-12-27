@@ -104,10 +104,10 @@ _REASONS = {
 
 
 def _is_callback_path(path):
-    # Match slashless redirects and SCRIPT_NAME prefixes as well as the route.
-    return isinstance(path, str) and unquote(path).removesuffix("/").endswith(
-        connect.CALLBACK_PATH.removesuffix("/")
-    )
+    # Match slashless redirects and SCRIPT_NAME prefixes as well as the routes,
+    # and whatever else is asked for below the callback's address. The path of an
+    # end user's callback is also the end of the console's.
+    return isinstance(path, str) and connect.HOSTED_CALLBACK_PATH in f"{unquote(path)}/"
 
 
 def _redact_callback_request(sender, request, log_kwargs, **kwargs):
@@ -483,13 +483,14 @@ def _console_callback_return(app_id, outcome):
 
 
 @require_GET
-def connect_callback(request):
+def connect_callback(request, part=""):
     """The vendor's redirect back. Answers a page, never a redirect, so the
-    code in this URL goes nowhere else."""
+    code in this URL goes nowhere else. ``part`` tells which vendor's address
+    was called (``connect.issuer_part``)."""
     if connect.callback_hidden(request.GET.get("state")):
         return mcp_features.not_found()
     try:
-        result = connect.complete(request.GET, request.COOKIES)
+        result = connect.complete(request.GET, request.COOKIES, part)
         status = 200 if result.ok else 400
         if not result.ok and result.reason == "gateway_unreachable":
             status = 502
@@ -527,8 +528,9 @@ def connect_callback(request):
 
 
 @require_GET
-def client_metadata_document(request):
-    """Our client metadata document: the client id is this URL."""
-    response = JsonResponse(connect.client_metadata())
+def client_metadata_document(request, part=""):
+    """Our client metadata document: the client id is this URL. ``part``: the
+    document for one authorization server (``connect.issuer_part``)."""
+    response = JsonResponse(connect.client_metadata(part))
     response["Cache-Control"] = "public, max-age=300"
     return response

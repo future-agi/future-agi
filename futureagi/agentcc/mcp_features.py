@@ -20,6 +20,7 @@ from tfc.utils.api_errors import build_error_envelope
 UPSTREAM_OAUTH = "AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED"
 CLIENT_OAUTH = "AGENTCC_MCP_CLIENT_OAUTH_ENABLED"
 K2_APPS = "AGENTCC_MCP_K2_APPS_ENABLED"
+APP_REGISTRATION = "AGENTCC_MCP_APP_REGISTRATION_ENABLED"
 APPROVALS = "AGENTCC_MCP_APPROVALS_ENABLED"
 CLIENT_INSTALLS = "AGENTCC_MCP_CLIENT_INSTALLS_ENABLED"
 TOOL_CALL_EXPLORER = "AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED"
@@ -29,6 +30,9 @@ CREDENTIAL_VAULT = "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED"
 VIRTUAL_SERVERS = "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED"
 
 _DEFAULT_ON_SELF_HOSTED = frozenset({UPSTREAM_OAUTH, CLIENT_OAUTH, K2_APPS})
+# Off on Cloud and self-hosted until that way's security review is signed. Then
+# this line turns it on.
+_APP_REGISTRATION_DEFAULT = False
 _FALSY = frozenset({"0", "false", "no", "off"})
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 K2_GROUPS = frozenset({"google", "microsoft", "arcade"})
@@ -99,6 +103,16 @@ def feature_enabled(name: str, *, default: bool | None = None) -> bool:
 
 def upstream_oauth_enabled() -> bool:
     return feature_enabled(UPSTREAM_OAUTH)
+
+
+def app_registration_enabled() -> bool:
+    """Whether an admin can set up a catalogue app whose vendor gets to know
+    Future AGI by itself (as a client it registers, or by our client metadata
+    document), and people can sign in to one set up that way. An app with the
+    organization's own OAuth app does not need it."""
+    return enabled(UPSTREAM_OAUTH) and feature_enabled(
+        APP_REGISTRATION, default=_APP_REGISTRATION_DEFAULT
+    )
 
 
 def client_oauth_enabled() -> bool:

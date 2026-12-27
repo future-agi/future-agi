@@ -38,6 +38,10 @@ Connect (``start`` then ``complete``):
    organization, registered again when the app is renamed or its profile
    changes).
    Organization and platform clients keep ``callback_url()``.
+   So does our own client at an authorization server that names itself in its
+   answer (``iss``). Any other one sends people back to an address of its own,
+   and the callback takes an answer only at the address the sign-in named
+   (``issuer_part``).
 4. A connect row holds what the callback needs: ``state`` and the browser
    cookie only as hashes, the PKCE verifier encrypted. The response sets a
    ``__Host-`` cookie (Secure, HttpOnly, SameSite=Lax) on the browser that
@@ -81,6 +85,7 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import secrets
 import uuid
 from collections.abc import Mapping
@@ -110,7 +115,7 @@ from agentcc.models.mcp_upstream_oauth import (
     AgentccMCPUpstreamClient,
 )
 from agentcc.models.org_config import AgentccOrgConfig
-from agentcc.serializers.org_config import connector_catalog_ref
+from agentcc.serializers.org_config import connector_catalog_ref, has_catalog_ref_key
 from agentcc.services import (
     connector_icon,
     connector_k2,
@@ -137,6 +142,9 @@ Status = AgentccMCPCredential.Status
 CONNECT_TTL = timedelta(minutes=10)
 CALLBACK_PATH = "/agentcc/mcp/connect/callback/"
 CLIENT_METADATA_PATH = "/agentcc/mcp/connect/client.json"
+# The part of our address that one authorization server has for itself
+# (``issuer_part``), as the last part of the path.
+_ISSUER_PART = re.compile(r"/([0-9a-f]{16})/?$")
 COOKIE_PREFIX = "__Host-agentcc_mcp_connect_"
 CLIENT_NAME = "Future AGI"
 # Names that no public name server answers (RFC 6761, 6762, 8375, 9476).
@@ -190,10 +198,11 @@ METADATA_LIMIT = 256 * 1024
 # fails counts too, and a further refusal within it is told, not retried.
 CLIENT_RETRY_AFTER = timedelta(minutes=10)
 # The vendor's answer to a look at an authorize request is read to this much.
-LOOK_LIMIT = 4096
+LOOK_LIMIT = 256 * 1024
 # The RFC 6749 error codes (5.2, 4.1.2.1) by which an authorization server
 # says it does not know, or will not take, the client. Only the code counts,
-# never words on a page.
+# never words on a page: a vendor that shows a page instead is asked about a
+# client that nobody has (``_treated_as_unknown``).
 _CLIENT_ERRORS = ("invalid_client", "unauthorized_client")
 _REDIRECTS = (301, 302, 303, 307, 308)
 
@@ -310,11 +319,46 @@ def callback_url() -> str:
     return settings.BASE_URL.rstrip("/") + CALLBACK_PATH
 
 
-def client_metadata_url() -> str:
+def issuer_part(found: "Discovery") -> str:
+    """What sets apart the address that ``found``'s authorization server sends
+    people back to; "" for one that names itself in every answer (``iss``, RFC
+    9207), which uses ``callback_url()`` like every OAuth app.
+
+    An answer without a name is told apart by where it arrives (RFC 9700,
+    section 4.4.2)."""
+    return "" if found.iss_required else _hash(found.issuer.rstrip("/"))[:16]
+
+
+def callback_url_with(part: str) -> str:
+    """``callback_url()``, or below it the address with an ``issuer_part``."""
+    return _below(callback_url(), part) if part else callback_url()
+
+
+def _below(url: str, part: str) -> str:
+    parts = urlsplit(url)
+    return urlunsplit(parts._replace(path=f"{parts.path.rstrip('/')}/{part}/"))
+
+
+def own_address(redirect_uri: str, issuer: str) -> str:
+    """The address below ``redirect_uri`` that ``issuer`` sends people back to
+    when it does not name itself (``issuer_part``)."""
+    return _below(redirect_uri, _hash(issuer.rstrip("/"))[:16])
+
+
+def _part_of(redirect_uri: str) -> str:
+    found = _ISSUER_PART.search(urlsplit(redirect_uri).path)
+    return found.group(1) if found else ""
+
+
+def client_metadata_url(part: str = "") -> str:
     """Our CIMD client id: the client metadata document, on the host that
-    serves the callback."""
+    serves the callback. ``part``: the document for one authorization server
+    (``issuer_part``), with that server's redirect URI."""
     parts = urlsplit(callback_url())
-    return urlunsplit((parts.scheme, parts.netloc, CLIENT_METADATA_PATH, "", ""))
+    path = CLIENT_METADATA_PATH
+    if part:
+        path = f"{path.removesuffix('.json')}/{part}.json"
+    return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
 
 
 def client_document_is_public() -> bool:
@@ -331,13 +375,13 @@ def client_document_is_public() -> bool:
         return "." in host and not host.endswith(_PRIVATE_NAMES)
 
 
-def client_metadata() -> dict:
+def client_metadata(part: str = "") -> dict:
     """Our client metadata document (CIMD): a public client with one
-    redirect URI."""
+    redirect URI, that of ``part`` (``client_metadata_url``)."""
     document = {
-        "client_id": client_metadata_url(),
+        "client_id": client_metadata_url(part),
         "client_name": CLIENT_NAME,
-        "redirect_uris": [callback_url()],
+        "redirect_uris": [callback_url_with(part)],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
         "token_endpoint_auth_method": "none",
@@ -1084,11 +1128,14 @@ def choose_client(
         raise ConnectRefused(refused[0], refused[1], 409)
     if chosen is not None:
         return chosen
-    if uses_client_document(found, confirmed_host(org, server_id)):
+    registers_at = confirmed_host(org, server_id)
+    if registers_at and has_catalog_ref_key(server_entry(org.pk, server_id)):
+        require_app_registration()
+    if uses_client_document(found, registers_at):
         return connect_clients.Client(
             app_client_metadata_url(org, found.scopes)
             if hosted
-            else client_metadata_url(),
+            else client_metadata_url(issuer_part(found)),
             AgentccMCPConnectState.ClientKind.CIMD,
         )
     if found.registration_endpoint:
@@ -1103,6 +1150,20 @@ def choose_client(
         "document nor client registration",
         409,
     )
+
+
+def require_app_registration() -> None:
+    """Refuse a catalogue app that was, or would be, set up for its vendor to get
+    to know us by itself, while that is switched off
+    (``mcp_features.app_registration_enabled``)."""
+    if not mcp_features.app_registration_enabled():
+        raise ConnectRefused(
+            "app_registration_off",
+            "On this deployment, vendors may not register Future AGI by "
+            "themselves. Whoever runs it can turn that on, or an admin can set up "
+            "your organization's own OAuth app.",
+            409,
+        )
 
 
 def uses_client_document(found: Discovery, registers_at: str | None) -> bool:
@@ -1146,9 +1207,10 @@ class _ClientSpec:
         return _hash(json.dumps(shown, sort_keys=True, separators=(",", ":")))
 
 
-def _shared_spec() -> _ClientSpec:
-    metadata = {k: v for k, v in client_metadata().items() if k != "client_id"}
-    return _ClientSpec(callback_url(), metadata)
+def _shared_spec(found: Discovery) -> _ClientSpec:
+    part = issuer_part(found)
+    metadata = {k: v for k, v in client_metadata(part).items() if k != "client_id"}
+    return _ClientSpec(callback_url_with(part), metadata)
 
 
 def _app_spec(org, found: Discovery) -> _ClientSpec:
@@ -1261,7 +1323,7 @@ def _registered_client(
     Future AGI's shared one. An app's client registered under other metadata
     (the app was renamed, or its profile changed) is registered again
     (``_registered_anew``)."""
-    spec = spec or _shared_spec()
+    spec = spec or _shared_spec(found)
     known = _registered_row(found, spec).first()
     if known is not None and spec.organization is not None:
         if known.metadata_digest == spec.digest and not _ends_soon(known):
@@ -1355,7 +1417,7 @@ def _register(found: Discovery, metadata=None) -> _Registered:
     A vendor that refuses what we say of ourselves is asked once more with less
     (``_plainer``)."""
     if metadata is None:
-        metadata = _shared_spec().metadata
+        metadata = _shared_spec(found).metadata
     registered, error = _registration_answer(found, metadata)
     plain = _plainer(found, metadata, error)
     if registered is None and plain is not None:
@@ -1480,6 +1542,37 @@ def _client_refused(
     another error code, no page, a redirect elsewhere, a server error, a
     request the egress guard refuses) says nothing about the client."""
     redirect_uri = redirect_uri or callback_url()
+    response, state = _authorize_look(found, client.client_id, redirect_uri)
+    return _look_error(response, state, redirect_uri) in _CLIENT_ERRORS
+
+
+def _treated_as_unknown(
+    found: Discovery, client: connect_clients.Client, answer, redirect_uri: str
+) -> bool:
+    """Whether ``answer``, the authorization server's to ``client``'s authorize
+    request, is the 400 or 401 that a client nobody has gets too. Some drop a
+    registered client that is not used, and say so only on a page for people.
+    This is a sign and no proof: a server may refuse every look."""
+    ours = _look_words(answer, client.client_id)
+    if ours is None:
+        return False
+    nobody = str(uuid.uuid4())
+    return ours == _look_words(_authorize_look(found, nobody, redirect_uri)[0], nobody)
+
+
+def _look_words(response, client_id: str):
+    """What a refused look says to a person, without the client's own id; None
+    for any other answer. Never raises."""
+    if response is None or response.status not in (400, 401):
+        return None
+    text = response.content.decode("utf-8", "replace").replace(client_id, "")
+    text = re.sub(r"(?is)<(script|style)\b.*?</\1\s*>|<[^>]*>", " ", text)
+    return response.status, " ".join(text.split())
+
+
+def _authorize_look(found: Discovery, client_id: str, redirect_uri: str):
+    """The answer to one authorize request of ``client_id``, and the state it
+    named; None when there is no answer."""
     challenge = (
         base64.urlsafe_b64encode(hashlib.sha256(secrets.token_bytes(32)).digest())
         .rstrip(b"=")
@@ -1488,7 +1581,7 @@ def _client_refused(
     state = secrets.token_urlsafe(32)
     query = {
         "response_type": "code",
-        "client_id": client.client_id,
+        "client_id": client_id,
         "redirect_uri": redirect_uri,
         "code_challenge": challenge,
         "code_challenge_method": "S256",
@@ -1507,13 +1600,13 @@ def _client_refused(
         )
     except Exception as error:  # noqa: BLE001 - a look never blocks a sign-in
         logger.info("mcp_connect_client_look_failed", error_type=type(error).__name__)
-        return False
-    return _look_error(response, state, redirect_uri) in _CLIENT_ERRORS
+        return None, state
+    return response, state
 
 
 def _look_error(response, state: str, redirect_uri: str = "") -> str | None:
     """The RFC 6749 ``error`` code an authorize look was answered with, or
-    None: the ``error`` member of an ``application/json`` body on a 400 or
+    None (also without an answer): the ``error`` member of an ``application/json`` body on a 400 or
     401, or the one ``error`` parameter of a redirect to the look's redirect
     URI (``redirect_uri``, else ``callback_url()``) that carries no state but
     ``state``. Never raises."""
@@ -1552,7 +1645,7 @@ def _claim_re_registration(found: Discovery, client: connect_clients.Client, spe
     no other sign-in, in any process or organization, claims it again within
     the window; ``("replaced", client)`` when another sign-in has already stored
     another client; None otherwise (claimed within the window, or no row)."""
-    spec = spec or _shared_spec()
+    spec = spec or _shared_spec(found)
     with transaction.atomic():
         row = _registered_row(found, spec).select_for_update().first()
         if row is None:
@@ -1573,7 +1666,7 @@ def _registered_again(
     """A client registered with ``found``'s authorization server in place of
     ``stale_id``, with ``spec``'s current metadata (Future AGI's shared
     client's when none), stored in the same row (the claim's)."""
-    spec = spec or _shared_spec()
+    spec = spec or _shared_spec(found)
     registered = _register(found, spec.metadata)
     replaced = (
         _registered_row(found, spec)
@@ -1618,13 +1711,21 @@ def _client_the_vendor_knows(
         connect_clients.ORG,
     ):
         return client
-    spec = (
-        _app_spec(org, found)
-        if hosted and client.kind == AgentccMCPConnectState.ClientKind.DCR
-        else _shared_spec()
-    )
-    if not _client_refused(found, client, spec.redirect_uri):
-        return client
+    redirect_uri = _redirect_for(client, found, hosted=hosted)
+    answer, state = _authorize_look(found, client.client_id, redirect_uri)
+    if _look_error(answer, state, redirect_uri) not in _CLIENT_ERRORS:
+        if client.kind == connect_clients.ORG or not _treated_as_unknown(
+            found, client, answer, redirect_uri
+        ):
+            return client
+        spec = _app_spec(org, found) if hosted else _shared_spec(found)
+        known = _registered_row(found, spec).first()
+        # Not certain, so nothing here keeps a person from the vendor's page, and
+        # no account that is connected is put at risk: one of a client with a
+        # secret cannot be refreshed once another client takes its place.
+        if known is None or known.encrypted_secret:
+            return client
+        return _registered_anew(found, known, spec, (org, server_id))
     name = _vendor_name(org, server_id)
     if client.kind == connect_clients.ORG:
         raise ConnectRefused(
@@ -1638,6 +1739,7 @@ def _client_the_vendor_knows(
         f"{name} is not accepting this sign-in right now. Try again in a few minutes.",
         409,
     )
+    spec = _app_spec(org, found) if hosted else _shared_spec(found)
     # Before the claim: a refusal keeps the window for the day the confirmed
     # host answers again.
     _require_confirmed_host(org, server_id, found)
@@ -1758,17 +1860,20 @@ def _is_loopback(host: str | None) -> bool:
         return False
 
 
-def _redirect_for(client: connect_clients.Client, *, hosted: bool) -> str:
-    """The redirect URI a sign-in with ``client`` names: the hosted callback
-    for an organization's own app's client (an end user's sign-in with our
-    metadata document or a registered client), ``callback_url()`` for every
-    other client."""
-    if hosted and client.kind in (
+def _redirect_for(
+    client: connect_clients.Client, found: Discovery, *, hosted: bool
+) -> str:
+    """The redirect URI a sign-in with ``client`` names: for our metadata
+    document or a registered client, the one it gives ``found``'s authorization
+    server (``issuer_part``), or the hosted callback for an organization's own
+    app's client (an end user's sign-in); ``callback_url()`` for every other
+    client."""
+    if client.kind not in (
         AgentccMCPConnectState.ClientKind.CIMD,
         AgentccMCPConnectState.ClientKind.DCR,
     ):
-        return hosted_callback_url()
-    return callback_url()
+        return callback_url()
+    return hosted_callback_url() if hosted else callback_url_with(issuer_part(found))
 
 
 def _sign_in_client(
@@ -1794,7 +1899,7 @@ def _sign_in_client(
     )
     client = choose_client(org, server_id, found, hosted=hosted)
     client = _client_the_vendor_knows(org, server_id, found, client, hosted=hosted)
-    redirect_uri = _redirect_for(client, hosted=hosted)
+    redirect_uri = _redirect_for(client, found, hosted=hosted)
     return found, client, False, redirect_uri
 
 
@@ -2064,8 +2169,9 @@ def callback_hidden(state) -> bool:
     )
 
 
-def complete(params, cookies) -> CompleteResult:
-    """Finish a connect from the query and browser cookies, single-use.
+def complete(params, cookies, part: str = "") -> CompleteResult:
+    """Finish a connect from the query and browser cookies, single-use. ``part``
+    is the ``issuer_part`` of the address the answer came to.
 
     Shared callbacks retain an unreachable state row through exchange as an
     additional fence (including for older workers). Publication also checks the
@@ -2100,13 +2206,13 @@ def complete(params, cookies) -> CompleteResult:
     if row is None:
         return CompleteResult(False, "invalid_state", cookie_name=name)
     try:
-        return _complete_consumed(row, params, cookies, name)  # type: ignore[no-any-return]
+        return _complete_consumed(row, params, cookies, name, part)  # type: ignore[no-any-return]
     finally:
         if row.mode == shared_account.SHARED:
             AgentccMCPConnectState.objects.filter(pk=row.pk).delete()
 
 
-def _complete_consumed(row, params, cookies, name):
+def _complete_consumed(row, params, cookies, name, part):
     if row.mode == AgentccMCPConnectState.Mode.END_USER:
         organization = row.organization
         identity = server_identity(row.organization_id, row.server_id)
@@ -2150,6 +2256,9 @@ def _complete_consumed(row, params, cookies, name):
                 account_mode=row.mode,
             )
 
+    if part != _part_of(row.redirect_uri):
+        # This sign-in's vendor was given another address.
+        return done(False, "issuer_mismatch")
     if params.get("error") in _CLIENT_ERRORS:
         return done(False, "client_refused")
     if not hosted and params.get("error") == "access_denied":

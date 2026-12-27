@@ -37,6 +37,7 @@ def _settings(settings, monkeypatch):
     settings.AGENTCC_MCP_CONNECT_CALLBACK_URL = CALLBACK
     settings.FRONTEND_BASE_URL = "https://app.example.test"
     monkeypatch.setenv("AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED", "true")
+    monkeypatch.setenv("AGENTCC_MCP_APP_REGISTRATION_ENABLED", "true")
     monkeypatch.setenv(connect.INTERNAL_SECRET_ENV, INTERNAL_SECRET)
     monkeypatch.setattr(gateway_client, "AGENTCC_ADMIN_TOKEN", ADMIN_TOKEN)
 
