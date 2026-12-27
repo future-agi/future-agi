@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -34,6 +35,7 @@ type Server struct {
 	engine           *pipeline.Engine
 	providerRegistry *providers.Registry
 	caller           CallerFunc
+	maxBodySize      int64
 	ownerID          string
 	leaseTTL         time.Duration
 	done             chan struct{}
@@ -313,6 +315,8 @@ func (s *syncTaskStore) Cleanup(maxAge time.Duration) {
 	s.mu.Unlock()
 }
 
+const defaultMaxBodySize int64 = 50 * 1024 * 1024
+
 // NewServer creates an A2A server.
 // If engine and providerRegistry are provided, message/send routes through the
 // full pipeline (pre-plugins → provider call → post-plugins). Otherwise it
@@ -320,15 +324,16 @@ func (s *syncTaskStore) Cleanup(maxAge time.Duration) {
 func NewServer(cardCfg CardConfig, registry *Registry, opts ...ServerOption) *Server {
 	subCtx, subCancel := context.WithCancel(context.Background())
 	s := &Server{
-		cardGen:   NewCardGenerator(cardCfg),
-		registry:  registry,
-		tasks:     newSyncTaskStore(),
-		caller:    singleTenant,
-		ownerID:   generateOwnerID(),
-		leaseTTL:  defaultLeaseTTL,
-		done:      make(chan struct{}),
-		subCtx:    subCtx,
-		subCancel: subCancel,
+		cardGen:     NewCardGenerator(cardCfg),
+		registry:    registry,
+		tasks:       newSyncTaskStore(),
+		caller:      singleTenant,
+		maxBodySize: defaultMaxBodySize,
+		ownerID:     generateOwnerID(),
+		leaseTTL:    defaultLeaseTTL,
+		done:        make(chan struct{}),
+		subCtx:      subCtx,
+		subCancel:   subCancel,
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -374,11 +379,37 @@ func (s *Server) HandleMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var msg mcp.Message
-	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+	if r.Body == nil {
+		writeA2AError(w, nil, mcp.ErrCodeParse, "invalid JSON: empty body")
+		return
+	}
+
+	limit := s.maxBodySize
+	if limit <= 0 {
+		limit = defaultMaxBodySize
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil {
 		if middleware.AnsweredBodyWithoutRoom(w, r) {
 			return
 		}
+		if errors.Is(err, middleware.ErrInFlightBodyBudgetExceeded) {
+			writeA2ABodyBudgetExceeded(w)
+			return
+		}
+		writeA2AError(w, nil, mcp.ErrCodeParse, "invalid JSON: "+err.Error())
+		return
+	}
+	if int64(len(body)) > limit {
+		writeA2ABodyTooLarge(w, limit)
+		return
+	}
+	if !middleware.RoomForEntries(w, r, "/a2a", func() middleware.CallerChecks { return middleware.NoChecks }, body) {
+		return
+	}
+
+	var msg mcp.Message
+	if err := json.Unmarshal(body, &msg); err != nil {
 		writeA2AError(w, nil, mcp.ErrCodeParse, "invalid JSON: "+err.Error())
 		return
 	}
@@ -482,6 +513,15 @@ func WithChatCompletionExecutor(executor ChatCompletionExecutor) ServerOption {
 func WithRedisTasks(client *redisstate.Client, prefix string) ServerOption {
 	return func(s *Server) {
 		s.tasks.redis = newRedisTaskStore(client, prefix)
+	}
+}
+
+// WithMaxBodySize sets the maximum request body size accepted by HandleMessage.
+func WithMaxBodySize(limit int64) ServerOption {
+	return func(s *Server) {
+		if limit > 0 {
+			s.maxBodySize = limit
+		}
 	}
 }
 
@@ -939,6 +979,29 @@ func writeA2AUnauthorized(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusUnauthorized)
 	json.NewEncoder(w).Encode(mcp.NewErrorResponse(json.RawMessage("null"), mcp.ErrCodeInvalidRequest, "Invalid or missing API key"))
+}
+
+func writeA2ABodyTooLarge(w http.ResponseWriter, limit int64) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusRequestEntityTooLarge)
+	json.NewEncoder(w).Encode(mcp.NewErrorResponse(
+		json.RawMessage("null"),
+		mcp.ErrCodeInvalidRequest,
+		fmt.Sprintf("request body exceeds maximum size of %d bytes", limit),
+	))
+}
+
+func writeA2ABodyBudgetExceeded(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", "1")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]any{
+			"message": "Gateway in-flight request body limit exceeded; please retry after backoff",
+			"type":    models.ErrTypeServer,
+			"code":    "server_overloaded",
+		},
+	})
 }
 
 func writeA2AError(w http.ResponseWriter, id json.RawMessage, code int, message string) {
