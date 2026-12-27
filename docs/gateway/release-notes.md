@@ -7,6 +7,24 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A call on an own key keeps its cost where only the model's vendor has a price
+
+- Some hosts serve models of another vendor: Grok or Claude on Azure, Claude or DeepSeek
+  behind an OpenAI-compatible address. The price list often has such a model for its own
+  vendor only. A call to it on an own key is priced at that list price, as in v1.68. Without
+  a price, budgets and spend limits did not count it.
+- An own price for such a model gives cached tokens the discount of the list price too.
+- An own price, the host's own price in the list, a second price list and a cost that the
+  host states in its answer all still come first. Calls on credits are priced as before.
+
+**Who notices:** organizations that call another vendor's model on their own key. The
+request log, budgets and spend limits show its cost.
+**What to do:** nothing. To use another price, set an own price for the model.
+
+Proof: `TestOwnKeyCallWithoutAProviderPriceKeepsTheListPrice`,
+`TestOwnKeyCallWithoutAProviderPriceCountsTheTokensItUsed`, `TestCostSourceOrder`,
+`TestOrgPriceWithoutAProviderPriceKeepsTheCacheDiscount`.
+
 ### The tool search finds the tools that a key can call
 
 - `POST /v1/tools/search` and `GET /v1/tools` knew the catalogue of apps only. A key can
