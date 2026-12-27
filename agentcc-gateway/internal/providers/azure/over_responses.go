@@ -146,25 +146,25 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 // place is a call's place among the provider's upstream calls. The call keeps it when it
 // is sent a second time: it has waited already.
 type place struct {
-	slots *admission.Limiter
-	taken bool
+	slots   *admission.Limiter
+	release func() // nil while the call has no place
 }
 
 func (s *place) take(ctx context.Context) error {
-	if s.taken {
+	if s.release != nil {
 		return nil
 	}
 	if err := s.slots.Acquire(ctx); err != nil {
 		return err
 	}
-	s.taken = true
+	s.release = func() { s.slots.Release(ctx) }
 	return nil
 }
 
 func (s *place) giveBack() {
-	if s.taken {
-		s.taken = false
-		s.slots.Release()
+	if s.release != nil {
+		s.release()
+		s.release = nil
 	}
 }
 
@@ -193,7 +193,7 @@ func (p *Provider) onEitherEndpoint(ctx context.Context, req *models.ChatComplet
 		return refusal
 	case refusesModel(refusal):
 		shown = openai.NotOnChat
-	case !refusesTools(refusal) || !openai.HasFunctionTool(req):
+	case !refusesTools(refusal) || !openai.HasOwnTool(req):
 		return refusal
 	}
 	err := send(models.NextRequest(ctx), true)
@@ -270,10 +270,10 @@ func lacksResponses(err error) bool {
 }
 
 // ChatRouteDrops names the settings that a request leaves behind when it goes over
-// the Responses API at once.
+// the Responses API at once, and what one from another dialect does in a chat.
 func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
 	if !p.goesOverResponses(req) {
-		return "", nil
+		return common.ChatCompletionsRouteDrops(req)
 	}
 	return models.RouteResponses, p.overResponses(nil).Drops(req)
 }
@@ -303,7 +303,7 @@ func (p *Provider) createResponse(ctx context.Context, place *place, body []byte
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
-	return p.readResponse(resp)
+	return p.readResponse(ctx, resp)
 }
 
 func (p *Provider) streamResponse(ctx context.Context, place *place, body []byte) (io.ReadCloser, int, error) {

@@ -2,6 +2,8 @@ package models
 
 import (
 	"encoding/json"
+	"math"
+	"slices"
 	"strings"
 )
 
@@ -51,9 +53,27 @@ var chatParams = []chatParam{
 	{"service_tier", func(r *ChatCompletionRequest) bool {
 		return r.ServiceTier != "" && r.ServiceTier != "auto" && r.ServiceTier != "default"
 	}},
+	{"custom_tools", func(r *ChatCompletionRequest) bool {
+		return HasCustomTool(r.Tools)
+	}},
 	{"parallel_tool_calls", func(r *ChatCompletionRequest) bool {
 		return r.ParallelToolCalls != nil && !*r.ParallelToolCalls && len(r.Tools) > 0 && !toolChoiceIsNone(r.ToolChoice)
 	}},
+	{"is_error", func(r *ChatCompletionRequest) bool {
+		return slices.ContainsFunc(r.Messages, func(m Message) bool { return m.IsError })
+	}},
+	{"input_audio", hasPart("input_audio")},
+	{"file", hasPart("file")},
+	{"image", hasPart("image_url")},
+	{"cache_control", hasCacheMarks},
+}
+
+func hasPart(kind string) func(*ChatCompletionRequest) bool {
+	return func(r *ChatCompletionRequest) bool {
+		return slices.ContainsFunc(r.Messages, func(m Message) bool {
+			return slices.ContainsFunc(m.ParsedContent().Parts, func(p ContentPartSummary) bool { return p.Type == kind })
+		})
+	}
 }
 
 func extraSet(name string) func(*ChatCompletionRequest) bool {
@@ -77,19 +97,47 @@ func extraNumber(name string, neutral float64) func(*ChatCompletionRequest) bool
 // a response-cache hit, which reports about the request it answers.
 var omittedParams = map[ChatRoute]map[string]bool{
 	RouteResponses: names("stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n",
-		"prediction", "web_search_options", "data_sources", "user_security_context"),
-	RouteMessages: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier"),
-	RouteMiniMax: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier"),
+		"prediction", "web_search_options", "data_sources", "user_security_context", "is_error", "image", "cache_control"),
+	RouteChat: names("is_error", "image", "cache_control"),
+	RouteMessages: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image", "cache_control"),
+	RouteMiniMax: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image", "cache_control"),
 	RouteBedrock: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier"),
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image", "cache_control",
+		"custom_tools"),
 	RouteGemini: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "thinking", "verbosity", "service_tier"),
+		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "is_error", "image", "cache_control", "custom_tools"),
 	RouteCohere: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
-		"parallel_tool_calls"),
+		"parallel_tool_calls", "is_error", "input_audio", "file", "image", "cache_control", "custom_tools"),
+	RouteAccount: names("n", "custom_tools"),
 }
+
+// someSent holds the settings on a route's list of which the provider takes some
+// values: whether this request's value is sent nevertheless.
+var someSent = map[ChatRoute]map[string]func(*ChatCompletionRequest) bool{
+	RouteMessages: {"json_schema": claudeTakesSchema,
+		"reasoning_effort": func(r *ChatCompletionRequest) bool { return ClaudeEffort(r) != "" }},
+	RouteMiniMax: {"json_schema": claudeTakesSchema},
+	RouteBedrock: {"reasoning_effort": func(r *ChatCompletionRequest) bool { return BedrockClaudeEffort(r) != "" }},
+	RouteCohere:  {"json_schema": func(r *ChatCompletionRequest) bool { return CohereAnswerSchema(r) != nil }, "seed": CohereTakesSeed},
+	RouteGemini:  {"seed": GeminiTakesSeed},
+}
+
+// CohereTakesSeed is false for a negative seed, which Cohere refuses:
+// https://docs.cohere.com/reference/chat
+func CohereTakesSeed(r *ChatCompletionRequest) bool {
+	return !r.AsBefore && r.Seed != nil && *r.Seed >= 0
+}
+
+// GeminiTakesSeed is false for a seed that is no 32-bit number, which Gemini
+// refuses: https://ai.google.dev/api/generate-content (generationConfig.seed)
+func GeminiTakesSeed(r *ChatCompletionRequest) bool {
+	return !r.AsBefore && r.Seed != nil && *r.Seed >= math.MinInt32 && *r.Seed <= math.MaxInt32
+}
+
+func claudeTakesSchema(r *ChatCompletionRequest) bool { return ClaudeAnswerSchema(r) != nil }
 
 func names(list ...string) map[string]bool {
 	set := make(map[string]bool, len(list))
@@ -106,9 +154,24 @@ func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
 	if req == nil || omitted == nil {
 		return nil
 	}
+	req = asRead(route, req)
 	var params []string
 	for _, param := range chatParams {
-		if omitted[param.name] && param.set(req) {
+		if sent := someSent[route][param.name]; sent != nil && sent(req) {
+			continue
+		}
+		left := omitted[param.name] && param.set(req)
+		switch param.name { // these depend on the route and on the form
+		case "is_error":
+			left = left && !takesErrorMark(route, req)
+		case "image":
+			left = left && partsLeft(route, req, "image_url") > 0
+		case "file", "input_audio":
+			left = left || partsLeft(route, req, param.name) > 0
+		case "cache_control":
+			left = left && leavesCacheMarks(route, req)
+		}
+		if left {
 			params = append(params, param.name)
 		}
 	}
@@ -127,13 +190,17 @@ type ChatRoute string
 
 const (
 	RouteResponses ChatRoute = "responses"
-	RouteGemini    ChatRoute = "gemini"
+	// RouteChat is chat completions for a request that came in another dialect.
+	RouteChat   ChatRoute = "chat"
+	RouteGemini ChatRoute = "gemini"
 	// RouteMessages is Anthropic's Messages API; RouteMiniMax the same API at
 	// MiniMax, which is sent the caller's thinking settings.
 	RouteMessages ChatRoute = "messages"
 	RouteMiniMax  ChatRoute = "minimax"
 	RouteBedrock  ChatRoute = "bedrock"
 	RouteCohere   ChatRoute = "cohere"
+	// RouteAccount is a connected subscription account.
+	RouteAccount ChatRoute = "account"
 )
 
 // HasNonDirectCallerPolicy distinguishes an absent or direct-only setting
@@ -146,7 +213,14 @@ func (t Tool) HasNonDirectCallerPolicy() bool {
 // settings that the translation leaves out, never caller values.
 func GeminiOmittedParams(req *ChatCompletionRequest) []string {
 	params, _ := GeminiToolPolicyWarning(req)
-	return append(params, OmittedParams(RouteGemini, req)...)
+	params = append(params, OmittedParams(RouteGemini, req)...)
+	if req != nil && slices.ContainsFunc(req.Tools, func(t Tool) bool {
+		_, missing := req.GeminiTool(t.Function.Parameters)
+		return t.IsFunction() && missing
+	}) {
+		params = append(params, "tool_schema")
+	}
+	return params
 }
 
 // GeminiToolPolicyWarning returns only setting keys and affected function names,
@@ -165,7 +239,7 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 		if err != nil {
 			return nil, nil
 		}
-	} else if named, ok := namedToolChoice(req.ToolChoice); ok {
+	} else if named, ok := NamedToolChoice(req.ToolChoice); ok {
 		filtered := make([]Tool, 0, 1)
 		for _, tool := range tools {
 			if tool.IsFunction() && tool.Function.Name == named {
@@ -217,10 +291,10 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 	return params, names
 }
 
-// namedToolChoice returns the function name selected by an explicit single-tool
+// NamedToolChoice returns the function name selected by an explicit single-tool
 // choice (OpenAI {"type":"function","function":{"name":"X"}} or
 // {"type":"function","name":"X"}, or Anthropic {"type":"tool","name":"X"}).
-func namedToolChoice(raw json.RawMessage) (string, bool) {
+func NamedToolChoice(raw json.RawMessage) (string, bool) {
 	if len(raw) == 0 {
 		return "", false
 	}

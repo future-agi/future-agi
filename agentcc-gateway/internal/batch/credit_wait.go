@@ -36,6 +36,10 @@ var defaultCreditWait = creditWait{first: 2 * time.Second, longest: 30 * time.Se
 // the others again, one at a time.
 type places struct {
 	wait creditWait
+	room Room // see Room.WaitToStart; nil when nothing is counted
+	// gate has the places of all batches. A place here comes with one there.
+	gate   *sharedPlaces
+	tenant string
 
 	mu         sync.Mutex
 	most       int // max_concurrency
@@ -71,14 +75,25 @@ func (p *places) take(ctx context.Context, stop <-chan struct{}) bool {
 	case <-ctx.Done():
 	case <-stop:
 	}
-	ended := ctx.Err() != nil
-	select {
-	case <-stop:
-		ended = true
-	default:
-	}
-	if !ended {
-		return true
+	for {
+		if p.room != nil {
+			p.room.WaitToStart(ctx, stop)
+		}
+		ended := ctx.Err() != nil
+		select {
+		case <-stop:
+			ended = true
+		default:
+		}
+		if ended || !p.gate.take(ctx, stop, p) {
+			break
+		}
+		// Results that came while it waited for the place can have filled the memory. An
+		// item that waits for memory keeps no place from the batches that may go on.
+		if p.room == nil || p.room.MayStart() {
+			return true
+		}
+		p.gate.leave(p)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -102,11 +117,12 @@ func (p *places) next() {
 
 // release gives back the place of an item that has its result.
 func (p *places) release(paid bool) {
+	p.gate.leave(p)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.running--
 	if paid {
-		p.refusedAt, p.pause, p.over = time.Time{}, 0, false
+		p.refusedAt, p.pause, p.paused, p.over = time.Time{}, 0, false, false
 	}
 	p.answered++
 	if p.answered >= p.need {
@@ -134,6 +150,7 @@ func (p *places) refused() bool {
 		p.over, p.open = true, p.most
 		return false
 	}
+	p.gate.leave(p)
 	p.triedAgain++
 	p.running--
 	if p.opened { // too early: open the next one later

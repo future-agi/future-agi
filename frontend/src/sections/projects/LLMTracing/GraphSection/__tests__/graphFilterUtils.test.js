@@ -5,9 +5,11 @@ import {
   buildDefaultDateEntry,
   combineGraphFilters,
   isCreatedAtFilter,
+  isFilterableAgentNode,
   resolveAgentGraphProjectScopes,
   selectPanelGraphFilters,
   singleProjectIdFromFilters,
+  toggleAgentNodeTypeFilter,
 } from "../graphFilterUtils";
 import {
   FILTER_FOR_ERRORS,
@@ -366,5 +368,121 @@ describe("resolveAgentGraphProjectScopes", () => {
       primaryProjectId: "primary-project",
       compareProjectId: "compare-project",
     });
+  });
+});
+
+describe("isFilterableAgentNode", () => {
+  it.each([
+    ["agent node", { id: "agent:planner", type: "agent", name: "planner" }],
+    [
+      "tool node with explicit is_aggregate false",
+      { id: "tool:search", type: "tool", name: "search", is_aggregate: false },
+    ],
+    ["llm node", { id: "llm:chat", type: "llm", name: "chat" }],
+  ])("returns true for %s", (_, node) => {
+    expect(isFilterableAgentNode(node)).toBe(true);
+  });
+
+  it.each([
+    ["null", null],
+    ["undefined", undefined],
+    ["node without type", { id: "agent:missing" }],
+    ["node with blank type", { id: "agent:blank", type: "   " }],
+    ["start sentinel", { id: "__start__", type: "start" }],
+    ["end sentinel", { id: "__end__", type: "end" }],
+    [
+      "overflow bucket with is_aggregate and aggregate type",
+      {
+        id: "aggregate:other",
+        name: "Other nodes",
+        type: "aggregate",
+        is_aggregate: true,
+        member_count: 12,
+      },
+    ],
+    [
+      "overflow bucket with aggregate type only",
+      { id: "aggregate:other", name: "Other nodes", type: "aggregate" },
+    ],
+    [
+      "overflow bucket with uppercase aggregate type",
+      { id: "aggregate:other", name: "Other nodes", type: "AGGREGATE" },
+    ],
+    [
+      "node flagged with is_aggregate true",
+      { id: "tool:grouped", name: "Grouped tools", type: "tool", is_aggregate: true },
+    ],
+  ])("returns false for %s", (_, node) => {
+    expect(isFilterableAgentNode(node)).toBe(false);
+  });
+});
+
+describe("toggleAgentNodeTypeFilter", () => {
+  const existingNonNodeFilter = {
+    column_id: "status",
+    filter_config: {
+      filter_type: "text",
+      filter_op: "in",
+      filter_value: ["error"],
+    },
+  };
+
+  it("adds and toggles off a node_type filter for a normal node", () => {
+    const added = toggleAgentNodeTypeFilter([existingNonNodeFilter], {
+      id: "tool:lookup",
+      type: "tool",
+    });
+    expect(added).toEqual([
+      existingNonNodeFilter,
+      {
+        column_id: "node_type",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "in",
+          filter_value: ["tool"],
+        },
+      },
+    ]);
+
+    const toggledOff = toggleAgentNodeTypeFilter(added, {
+      id: "tool:lookup",
+      type: "tool",
+    });
+    expect(toggledOff).toEqual([existingNonNodeFilter]);
+  });
+
+  it("leaves existing filters untouched when given an aggregate or sentinel node", () => {
+    const existing = [
+      existingNonNodeFilter,
+      {
+        column_id: "node_type",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "in",
+          filter_value: ["agent"],
+        },
+      },
+    ];
+
+    expect(
+      toggleAgentNodeTypeFilter(existing, {
+        id: "aggregate:other",
+        name: "Other nodes",
+        type: "aggregate",
+        is_aggregate: true,
+      }),
+    ).toBe(existing);
+
+    expect(
+      toggleAgentNodeTypeFilter(existing, {
+        id: "aggregate:other",
+        name: "Other nodes",
+        type: "aggregate",
+      }),
+    ).toBe(existing);
+
+    expect(
+      toggleAgentNodeTypeFilter(existing, { id: "__start__", type: "start" }),
+    ).toBe(existing);
   });
 });

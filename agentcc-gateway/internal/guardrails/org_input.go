@@ -89,12 +89,16 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	if owned.Request, err = input.Request.Clone(); err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
+	if owned.Request != nil {
+		owned.Request.TakeCacheMarks(input.Request) // its messages become the request's
+	}
 	if owned.InspectionRequest, err = input.InspectionRequest.Clone(); err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
 	owned.Action = input.Action
 	owned.InspectionOnly = input.InspectionOnly
 	owned.SentFields = input.SentFields // no check writes into it
+	owned.Route = input.Route           // nor into this
 	owned.MessagesOnly = input.MessagesOnly
 	owned.postDiagnostics = input.postDiagnostics
 	return &owned, nil

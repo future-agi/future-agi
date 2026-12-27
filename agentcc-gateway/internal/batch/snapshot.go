@@ -6,7 +6,8 @@ import (
 	"time"
 )
 
-// Snapshot is deliberately credential-free. It is also safe to serialize
+// Snapshot is a batch without its results (EachResult). It is deliberately
+// credential-free. It is also safe to serialize
 // concurrently with processing or repeated cancellation/readback.
 type Snapshot struct {
 	ID          string     `json:"batch_id"`
@@ -15,7 +16,6 @@ type Snapshot struct {
 	OrgID       string     `json:"org_id"`
 	KeyID       string     `json:"key_id,omitempty"`
 	Total       int        `json:"total"`
-	Results     []*Result  `json:"results,omitempty"`
 	MaxConc     int        `json:"max_concurrency"`
 	CreatedAt   time.Time  `json:"created_at"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
@@ -25,16 +25,22 @@ type Snapshot struct {
 func (b *Batch) Snapshot() Snapshot {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return Snapshot{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, Results: append([]*Result(nil), b.Results...), MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt}
+	return Snapshot{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt}
 }
 func (b *Batch) MarshalJSON() ([]byte, error) { return json.Marshal(b.Snapshot()) }
 
-// Counts are the item tallies get's summary reports: completed counts every
-// item that ran (failed ones included), cancelled every item that never ran.
+// Counts are the item tallies that get and a listing report, also while a batch
+// runs: completed counts the items that succeeded, failed those that ran without
+// success, cancelled every item that never ran.
 type Counts struct {
 	Completed int `json:"completed"`
 	Failed    int `json:"failed"`
 	Cancelled int `json:"cancelled"`
+}
+
+// Counts are b's items that have ended so far.
+func (b *Batch) Counts() Counts {
+	return Counts{Completed: int(b.completed.Load()), Failed: int(b.failed.Load()), Cancelled: int(b.cancelled.Load())}
 }
 
 // ListRow is one batch in a GET /-/batches listing, in either mode (733
@@ -109,6 +115,6 @@ func (b *Batch) rowIf(accept func() bool) (ListRow, bool) {
 		row.ExpiresAt = &at
 	}
 	b.mu.Unlock()
-	row.Counts = Counts{Completed: int(b.completed.Load()), Failed: int(b.failed.Load()), Cancelled: int(b.cancelled.Load())}
+	row.Counts = b.Counts()
 	return row, true
 }

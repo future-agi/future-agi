@@ -194,11 +194,10 @@ func TestBodyLineWhoWaits(t *testing.T) {
 
 // A setting of 0 or less decodes every body at once.
 func TestBodyLineOff(t *testing.T) {
+	oneAtATime(t)
 	for _, setting := range []int{0, -1} {
 		srv := newHeldBodyServer(t, "http://127.0.0.1:1", func(cfg *config.Config) { cfg.Server.MaxWaitingBodies = setting })
-		if srv.bodyLine != nil {
-			t.Errorf("max_waiting_bodies %d has a line", setting)
-		}
+		takeTheTurn(t, srv)
 		rr := httptest.NewRecorder()
 		srv.httpServer.Handler.ServeHTTP(rr, heldBodyRequest("/v1/chat/completions", heldBodyKey, strings.NewReader(`{"messages":["`+lineText+`"]}`)))
 		if rr.Code != http.StatusBadRequest {
@@ -308,7 +307,7 @@ func TestBodyLineBatchItemWaits(t *testing.T) {
 // lineBehindABudget is a server where one body has its turn and each request body
 // needs room in a budget of limit bytes. ended gets each status.
 func lineBehindABudget(t *testing.T, limit int64, waiting int) (server *httptest.Server, line *middleware.BodyLine, leave func(), ended chan int) {
-	line = middleware.NewBodyLine(1, waiting, 0)
+	line = middleware.NewBodyLine(1, 1, waiting, 0)
 	line.Hold, line.Wait = time.Hour, time.Minute
 	_, leave, _ = line.Enter(nil, httptest.NewRequest(http.MethodPost, "/", http.NoBody), []byte(lineText))
 	t.Cleanup(leave)
@@ -496,7 +495,12 @@ func TestBodyLineRefusalsStay(t *testing.T) {
 		srv.httpServer.Handler.ServeHTTP(rr, req)
 		return fmt.Sprintln(rr.Code, requestID.ReplaceAllString(rr.Body.String(), ""))
 	}
-	longKey := `{"` + strings.Repeat("k", 5000) + `":"v"}`
+	names := make(map[string]string, MaxCallerMetadataKeys+1)
+	for i := range MaxCallerMetadataKeys + 1 {
+		names[fmt.Sprintf("k%d", i)] = "v"
+	}
+	raw, _ := json.Marshal(names)
+	tooMany := string(raw)
 	for path := range lineRoutes {
 		for _, contentType := range []string{"application/json", "text/plain", ""} {
 			want, got := send(off, path, contentType, "", &brokenBody{}), send(on, path, contentType, "", &brokenBody{})
@@ -504,7 +508,7 @@ func TestBodyLineRefusalsStay(t *testing.T) {
 				t.Errorf("%s, content type %q, unread body = %s, want %s", path, contentType, got, want)
 			}
 		}
-		want, got := send(off, path, "application/json", longKey, strings.NewReader(lineText)), send(on, path, "application/json", longKey, strings.NewReader(lineText))
+		want, got := send(off, path, "application/json", tooMany, strings.NewReader(lineText)), send(on, path, "application/json", tooMany, strings.NewReader(lineText))
 		if got != want || !strings.HasPrefix(want, "400") || !strings.Contains(want, "metadata") {
 			t.Errorf("%s, bad metadata header = %s, want %s", path, got, want)
 		}

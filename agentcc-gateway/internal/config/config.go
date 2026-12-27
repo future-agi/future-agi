@@ -223,6 +223,10 @@ type ManagedConfig struct {
 	// cannot run up unbounded managed spend.
 	SpendGuard SpendGuardConfig `yaml:"spend_guard" json:"spend_guard"`
 
+	// StoppedStreams is how a stream on credits that ended before the provider
+	// reported its cost waits for that cost.
+	StoppedStreams StoppedStreamsConfig `yaml:"stopped_streams" json:"stopped_streams"`
+
 	// UpstreamKeyMode chooses the upstream credential for managed traffic:
 	// "shared" (the provider's own key), "per_org" (the org's pushed key; a
 	// missing one is 503 managed_upstream_key_missing) or
@@ -238,6 +242,41 @@ type ManagedConfig struct {
 	// revenue, for landed cost: 2.9% + $0.30 on a $105 top-up
 	// is about 3.19%.
 	ProcessingFeeBps int `yaml:"processing_fee_bps" json:"processing_fee_bps"`
+}
+
+// StoppedStreamsConfig is managed.stopped_streams.
+type StoppedStreamsConfig struct {
+	// CostLookups are the times after the end of the stream at which the gateway asks
+	// the provider for the cost. The last one is the time after which the last lookup
+	// is made. That lookup is later when many streams wait or when the provider asks
+	// for fewer lookups. An empty list charges the stream at once, without the
+	// provider's cost.
+	CostLookups []time.Duration `yaml:"cost_lookups" json:"cost_lookups"`
+	// MaxPending is how many streams may wait, over all replicas. One more is charged
+	// at once.
+	MaxPending int `yaml:"max_pending" json:"max_pending"`
+	// MaxPendingPerOrg is how many streams of one organization may wait.
+	MaxPendingPerOrg int `yaml:"max_pending_per_org" json:"max_pending_per_org"`
+	// MaxLookups is how many costs one replica asks for at the same time.
+	MaxLookups int `yaml:"max_lookups" json:"max_lookups"`
+}
+
+// MaxStoppedStreamWait is the most that the last of CostLookups can be: the stream
+// keeps its credit hold until then.
+const MaxStoppedStreamWait = time.Hour
+
+func (s StoppedStreamsConfig) validate() error {
+	var last time.Duration
+	for _, after := range s.CostLookups {
+		if after <= last || after > MaxStoppedStreamWait {
+			return fmt.Errorf("managed.stopped_streams.cost_lookups must be positive, in rising order and at most %s; got %v", MaxStoppedStreamWait, s.CostLookups)
+		}
+		last = after
+	}
+	if last > 0 && (s.MaxPending < 1 || s.MaxPendingPerOrg < 1 || s.MaxLookups < 1) {
+		return fmt.Errorf("managed.stopped_streams: max_pending, max_pending_per_org and max_lookups must be at least 1; empty cost_lookups to wait for no cost")
+	}
+	return nil
 }
 
 // Managed upstream key modes (ManagedConfig.UpstreamKeyMode).
@@ -1217,6 +1256,12 @@ type ProviderConfig struct {
 	// markup. Any other global provider stays reserved for internal keys.
 	Managed bool `yaml:"managed" json:"managed"`
 
+	// PassUnknownOptions sends the fields of a picture or sound call that the gateway
+	// does not know to this provider as they came, for a proxy or a server of one's own.
+	// Without it such a call carries what the provider's own pages name. The provider's
+	// answer is the answer, also when it refuses such a field.
+	PassUnknownOptions bool `yaml:"pass_unknown_options" json:"pass_unknown_options"`
+
 	// UpstreamFeeBps is what the upstream adds on top of model prices, for
 	// landed cost. Unset means 550 for an openrouter catalog
 	// source and 0 otherwise; read it through EffectiveUpstreamFeeBps.
@@ -2116,15 +2161,70 @@ func DefaultMaxInFlight() int {
 // of a flood of refused connections, and five times its body for a chat request
 // in progress. Five times the limit and the quarter that organizations may use
 // past it leave a tenth of the rest free. caches is the memory the response
-// caches may fill. It stops at maxDefaultInFlightBodyBytes. 0, no gate, without
-// such a limit.
+// caches may fill. The answers of models get their part first, see allAnswerBytes. It stops at
+// maxDefaultInFlightBodyBytes. 0, no gate, without such a limit.
 func DefaultMaxInFlightBodyBytes(caches int64) int64 {
-	limit := debug.SetMemoryLimit(-1)
-	if limit == math.MaxInt64 {
+	free, ok := freeMemory(caches)
+	if !ok {
 		return 0
 	}
-	return min(max((limit-(240<<20)-caches)/7, 16<<20), maxDefaultInFlightBodyBytes)
+	return min(max((free-allAnswerBytes(free))/memoryPerBodyByte, 16<<20), maxDefaultInFlightBodyBytes)
 }
+
+// freeMemory is what the Go memory limit leaves for requests, ok is false without one.
+func freeMemory(caches int64) (free int64, ok bool) {
+	limit := debug.SetMemoryLimit(-1)
+	return limit - idleMemory - caches, limit != math.MaxInt64
+}
+
+// answerBytes is a fifth of free, and enough for one whole answer of the largest size
+// beside others.
+func answerBytes(free int64) int64 { return max(free/5, 120<<20) }
+
+// allAnswerBytes is answerBytes, and a quarter of it more for the small answers, which are
+// not counted.
+func allAnswerBytes(free int64) int64 { return answerBytes(free) / 4 * 5 }
+
+// AnswerBytes is the memory that the answers of models may take together while the
+// gateway reads them, works on them and sends them, 0 for no limit. bodies is the memory
+// that the default budget for request bodies stands for, of which they may borrow.
+func (c *Config) AnswerBytes() (own, bodies int64) {
+	caches := c.Cache.memoryBytes()
+	free, ok := freeMemory(caches)
+	if !ok {
+		return 0, 0
+	}
+	return answerBytes(free), DefaultMaxInFlightBodyBytes(caches) * 5
+}
+
+// What DefaultMaxInFlightBodyBytes plans for a gateway without requests, and for each
+// byte of its limit.
+const (
+	idleMemory        = 240 << 20
+	memoryPerBodyByte = 7
+)
+
+// BatchResultsBytes is what the results that batches keep in memory may use on top of
+// what they borrow from the request bodies: the memory that no other limit plans for, and
+// never less than least. most is the limit of both: a quarter of what requests and results
+// share beside the answers of models stays free for calls. All are 0 without a Go memory
+// limit: then nothing limits the results.
+func (c *Config) BatchResultsBytes() (room, least, most int64) {
+	free, ok := freeMemory(c.Cache.memoryBytes())
+	if !ok {
+		return 0, 0, 0
+	}
+	least = max(debug.SetMemoryLimit(-1)/32, 24<<20)
+	free -= allAnswerBytes(free)
+	return roomForBatchResults(free-memoryPerBodyByte*c.Server.MaxInFlightBodyBytes, least), least, free - free/4
+}
+
+// maxBatchResults: a gateway that keeps more than this for an hour needs Redis.
+const maxBatchResults = 2 << 30
+
+// roomForBatchResults is the room for results when the other limits leave rest of the
+// Go memory limit.
+func roomForBatchResults(rest, least int64) int64 { return min(max(rest, least), maxBatchResults) }
 
 // maxDefaultInFlightBodyBytes: with more memory than this needs, the CPU and not
 // the memory decides how many large bodies end in time, and more of them at once
@@ -2199,6 +2299,19 @@ func (s ServerConfig) MaxInFlightCeiling() int {
 		return s.MaxInFlight
 	}
 	return s.MaxInFlight + s.MaxInFlight/2
+}
+
+// MaxBatchItemsInFlight is how many items of batches run at once: half of MaxInFlight,
+// and of one organization half of a MaxInFlightPerOrg that is set, but at least one.
+// 0 is no limit.
+func (s ServerConfig) MaxBatchItemsInFlight() (all, ofOrg int) {
+	if s.MaxInFlight <= 0 {
+		return 0, 0
+	}
+	if s.MaxInFlightPerOrg > 0 {
+		ofOrg = max(s.EffectiveMaxInFlightPerOrg()/2, 1)
+	}
+	return max(s.MaxInFlight/2, 1), ofOrg
 }
 
 // EffectiveMaxInFlightPerOrg returns the active per-organization in-flight
@@ -2281,6 +2394,13 @@ func loadDefaults() *Config {
 			AccountMissingRetryAfter:   30 * time.Second,
 			ProcessingFeeBps:           320,
 			SpendGuard:                 DefaultSpendGuard(),
+			StoppedStreams: StoppedStreamsConfig{
+				CostLookups: []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second,
+					time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute},
+				MaxPending:       2000,
+				MaxPendingPerOrg: 500,
+				MaxLookups:       16,
+			},
 		},
 		Catalog: CatalogConfig{
 			HistorySize:      50,
@@ -3285,6 +3405,9 @@ func (c *Config) validateV2Keys() error {
 	if c.Managed.HoldTTL < 0 || c.Managed.AccountMissingRetryAfter < 0 || c.Managed.ReserveDefaultOutputTokens < 0 || c.Managed.DefaultMaxOutputTokens < 0 ||
 		c.Managed.UnpricedReserveUSD < 0 || c.Managed.MaxOverdraftUSD < 0 || c.Managed.ProcessingFeeBps < 0 {
 		return fmt.Errorf("managed: hold_ttl, account_missing_retry_after, reserve_default_output_tokens, default_max_output_tokens, unpriced_reserve_usd, max_overdraft_usd and processing_fee_bps must not be negative")
+	}
+	if err := c.Managed.StoppedStreams.validate(); err != nil {
+		return err
 	}
 	if sg := c.Managed.SpendGuard; !(sg.MaxUSDPerMinute >= 0) || !(sg.MaxUSDPerHour >= 0) || !(sg.AlertUSDPerHour >= 0) || !(sg.NewOrgDailyCapUSD >= 0) {
 		return fmt.Errorf("managed.spend_guard: max_usd_per_minute, max_usd_per_hour, alert_usd_per_hour and new_org_daily_cap_usd must be nonnegative and not NaN (0 is no cap)")

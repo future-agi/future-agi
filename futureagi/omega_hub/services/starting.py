@@ -56,6 +56,7 @@ STEERS = (
     "bundledDependencies",
     "pnpm",
     "packageManager",
+    "devEngines",
 )
 
 
@@ -72,6 +73,9 @@ SETTINGS = frozenset(
         "pnpm-workspace.yaml",
         ".pnpmfile.cjs",
         ".pnpmfile.mjs",
+        "pnpmfile.js",
+        "package.yaml",
+        "package.json5",
         "bunfig.toml",
         "package-lock.json",
         "npm-shrinkwrap.json",
@@ -92,18 +96,40 @@ def settings_files(files: dict[str, bytes]) -> list[str]:
 
 
 def other_scripts(files: dict[str, bytes]) -> list[str]:
-    """What stands under `scripts` in the package.json files of an entry and is not on the list. A
-    package.json that is no object, such as a list, has none."""
+    """What stands under `scripts` in the package.json files of an entry and is not on the list, and
+    commands of its own (`bin`). A package.json that is no object, such as a list, has none."""
     found = set()
     for path, data in files.items():
         if _name(path) != "package.json":
             continue
         package = json.loads(data)
-        scripts = package.get("scripts", {}) if isinstance(package, dict) else {}
+        if not isinstance(package, dict):
+            continue
+        folders = package.get("directories")
+        if "bin" in package or (isinstance(folders, dict) and "bin" in folders):
+            found.add(f"{path}: bin")
+        scripts = package.get("scripts", {})
         if isinstance(scripts, dict):
             found |= {f"{path}: {name}" for name in scripts if name not in SCRIPTS}
         else:
             found.add(f"{path}: no list of names")
+    return sorted(found)
+
+
+def other_places(files: dict[str, bytes]) -> list[str]:
+    """The Omega packages that the package.json files of an entry do not ask for by their published
+    names. The checker refuses them in an upload; the lines on a page always say both names."""
+    found = set()
+    for path, data in files.items():
+        package = json.loads(data) if _name(path) == "package.json" else None
+        for field in ASKED:
+            names = package.get(field) if isinstance(package, dict) else None
+            for name, asked in names.items() if isinstance(names, dict) else ():
+                short = name.removeprefix(SCOPE)
+                if short != name and not str(asked).startswith(
+                    f"npm:@future-agi/omega-{short}@"
+                ):
+                    found.add(f"{path}: {name} {str(asked)[:80]}")
     return sorted(found)
 
 

@@ -1,9 +1,8 @@
 package bedrock
 
 import (
-	"bytes"
+	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -51,13 +51,13 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		poolSize = admission.DefaultConnPoolSize
 	}
 
-	transport := &http.Transport{
+	transport := answer.Transport(&http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     90 * time.Second,
 		ForceAttemptHTTP2:   true,
 		DialContext:         cfg.DialContext,
-	}
+	})
 
 	region := extractRegion(cfg.BaseURL, cfg.Headers, cfg.AWSRegion)
 
@@ -78,6 +78,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // UpstreamModelName is the id every call sends Bedrock for model
 // (providers.UpstreamModelNamer).
 func (p *Provider) UpstreamModelName(model string) string { return resolveModelName(model) }
@@ -94,21 +97,38 @@ func (p *Provider) acquireSemaphore(ctx context.Context) error {
 	return p.slots.Acquire(ctx)
 }
 
-func (p *Provider) releaseSemaphore() {
-	p.slots.Release()
+func (p *Provider) releaseSemaphore(ctx context.Context) {
+	p.slots.Release(ctx)
 }
 
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
+// LackedTool is the refusal of a request for its custom tools, which Bedrock does not have:
+// a call of one in the history, or a choice that needs one.
+func (p *Provider) LackedTool(req *models.ChatCompletionRequest) error {
+	_, err := prepareToolPolicy(req)
+	return common.LackedTool(err)
+}
+
 func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	if err := cmp.Or(common.RefuseCustomCalls("bedrock", req), common.RefuseCustomChoice("bedrock", req)); err != nil {
+		return nil, err
+	}
 	normalized, err := normalizeToolChoice(req)
 	if err != nil {
 		return nil, err
 	}
-	converse := usesConverse(askedModelID(req.Model))
+	modelID := askedModelID(req.Model)
+	converse := usesConverse(modelID)
+	claudesNone := converse && takesClaudesNone(modelID, normalized)
+	if claudesNone && normalized.ParallelToolCalls != nil { // no call at all is not two at once
+		alone := *normalized
+		alone.ParallelToolCalls = nil
+		normalized = &alone
+	}
 	prepared, err := common.PrepareDirectToolPolicy(normalized, common.ToolPolicySupport{
-		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true,
+		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true, NoneChoice: claudesNone, NoCustomTools: true,
 	})
 	if err != nil || !converse {
 		return prepared, err
@@ -136,28 +156,31 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	req = prepared
 
+	// A call that waits for its files must not hold a slot.
+	modelID := askedModelID(req.Model)
+	var body *invokeBody
+	if !usesConverse(modelID) {
+		var err error
+		if body, err = newInvokeBody(ctx, req); err != nil {
+			return nil, err
+		}
+		defer body.close()
+	}
+
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
-	modelID := askedModelID(req.Model)
-	if usesConverse(modelID) {
+	if body == nil {
 		return p.chatCompletionConverse(ctx, req)
-	}
-
-	br, _ := translateRequest(req)
-
-	body, err := json.Marshal(br)
-	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("bedrock: marshaling request: %v", err))
 	}
 
 	reqURL := fmt.Sprintf("%s/model/%s/invoke", p.baseURL, url.PathEscape(modelID))
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewReader(body))
+	httpReq, err := body.request(ctx, reqURL)
 	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("bedrock: creating request: %v", err))
+		return nil, err
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -176,7 +199,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "bedrock: reading response")
 	}
@@ -186,7 +209,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	var br2 bedrockResponse
-	if err := json.Unmarshal(respBody, &br2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &br2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("bedrock: parsing response: %v", err))
 	}
 
@@ -213,14 +236,25 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		req = prepared
 
+		// A call that waits for its files must not hold a slot.
+		modelID := askedModelID(req.Model)
+		var body *invokeBody
+		if !usesConverse(modelID) {
+			var err error
+			if body, err = newInvokeBody(ctx, req); err != nil {
+				errs <- err
+				return
+			}
+			defer body.close()
+		}
+
 		if err := p.acquireSemaphore(ctx); err != nil {
 			errs <- err
 			return
 		}
-		defer p.releaseSemaphore()
+		defer p.releaseSemaphore(ctx)
 
-		modelID := askedModelID(req.Model)
-		if usesConverse(modelID) {
+		if body == nil {
 			ch, er := p.streamChatCompletionConverse(ctx, req)
 			for {
 				select {
@@ -253,19 +287,11 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 		}
 
-		br, _ := translateRequest(req)
-
-		body, err := json.Marshal(br)
-		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("bedrock: marshaling request: %v", err))
-			return
-		}
-
 		reqURL := fmt.Sprintf("%s/model/%s/invoke-with-response-stream", p.baseURL, url.PathEscape(modelID))
 
-		httpReq, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewReader(body))
+		httpReq, err := body.request(ctx, reqURL)
 		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("bedrock: creating request: %v", err))
+			errs <- err
 			return
 		}
 

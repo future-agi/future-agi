@@ -941,6 +941,17 @@ class TestOneScore:
             2026, 11, 4, 18, 30, tzinfo=UTC
         )
         assert local["items"] == {"traces": 1, "spans": 0, "sessions": 0}
+        # Without a time zone the days are those of the range that is asked for.
+        [offset] = _result(
+            _get(
+                auth_client,
+                project,
+                label_id=str(numeric_label.id),
+                start_date="2026-11-01T00:00:00+05:30",
+                end_date="2026-11-08T00:00:00+05:30",
+            )
+        )["trend"]
+        assert offset == local
 
     def test_a_day_at_the_edge_covers_only_the_asked_range(
         self, auth_client, project, numeric_label

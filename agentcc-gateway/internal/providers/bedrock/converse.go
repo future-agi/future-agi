@@ -13,9 +13,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
+
+func init() {
+	models.BedrockConverse = func(model string) bool { return usesConverse(askedModelID(model)) }
+}
 
 // usesConverse reports whether modelID is asked through Bedrock's Converse
 // API, whose body is the same for every family of models. InvokeModel takes the
@@ -51,6 +56,17 @@ type converseRequest struct {
 	InferenceConfig converseInference     `json:"inferenceConfig,omitempty"`
 	ToolConfig      *converseToolConfig   `json:"toolConfig,omitempty"`
 	OutputConfig    *converseOutputConfig `json:"outputConfig,omitempty"`
+	// AdditionalModelRequestFields goes to the model as it is. Claude reads its
+	// effort there, and that it shall call no tool (converse_no_tools.go):
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html
+	AdditionalModelRequestFields *converseModelFields `json:"additionalModelRequestFields,omitempty"`
+
+	leftOut []string // of its messages
+}
+
+type converseModelFields struct {
+	OutputConfig *bedrockOutputConfig `json:"output_config,omitempty"`
+	ToolChoice   *bedrockToolChoice   `json:"tool_choice,omitempty"`
 }
 
 type converseOutputConfig struct {
@@ -72,8 +88,28 @@ type converseJSONSchema struct {
 	Description string `json:"description,omitempty"`
 }
 
+// converseSystemMsg is a text, or a cache point after one.
 type converseSystemMsg struct {
-	Text string `json:"text"`
+	Text       string              `json:"text,omitempty"`
+	CachePoint *converseCachePoint `json:"cachePoint,omitempty"`
+}
+
+// converseCachePoint keeps everything before it in the prompt cache:
+// https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_CachePointBlock.html
+type converseCachePoint struct {
+	Type string `json:"type"`
+	TTL  string `json:"ttl,omitempty"`
+}
+
+// cachePoint is the cache point of a mark (cache_control), nil for none.
+func cachePoint(mark json.RawMessage) *converseCachePoint {
+	var control struct {
+		TTL string `json:"ttl"`
+	}
+	if mark = cacheControl(mark); mark == nil || json.Unmarshal(mark, &control) != nil {
+		return nil
+	}
+	return &converseCachePoint{Type: "default", TTL: control.TTL}
 }
 
 type converseInference struct {
@@ -86,6 +122,8 @@ type converseInference struct {
 type converseMessage struct {
 	Role    string                `json:"role"`
 	Content []converseContentPart `json:"content"`
+
+	leftOut []string // the kinds of parts that have no place or could not be read (models.LeaveOut)
 }
 
 // messageHasToolResult reports whether any content part in the message is a
@@ -106,6 +144,15 @@ type converseContentPart struct {
 	Image      *converseImagePart  `json:"image,omitempty"`
 	ToolUse    *converseToolUse    `json:"toolUse,omitempty"`
 	ToolResult *converseToolResult `json:"toolResult,omitempty"`
+	CachePoint *converseCachePoint `json:"cachePoint,omitempty"`
+}
+
+// withCachePoint is parts with the cache point of a mark behind them, if there is one.
+func withCachePoint(parts []converseContentPart, mark json.RawMessage) []converseContentPart {
+	if point := cachePoint(mark); point != nil && len(parts) > 0 {
+		return append(parts, converseContentPart{CachePoint: point})
+	}
+	return parts
 }
 
 type converseImagePart struct {
@@ -126,6 +173,7 @@ type converseToolUse struct {
 type converseToolResult struct {
 	ToolUseID string                `json:"toolUseId"`
 	Content   []converseContentPart `json:"content"`
+	Status    string                `json:"status,omitempty"`
 }
 
 type converseToolConfig struct {
@@ -133,8 +181,10 @@ type converseToolConfig struct {
 	ToolChoice map[string]any `json:"toolChoice,omitempty"`
 }
 
+// converseTool is a tool, or a cache point after one.
 type converseTool struct {
-	ToolSpec converseToolSpec `json:"toolSpec"`
+	ToolSpec   *converseToolSpec   `json:"toolSpec,omitempty"`
+	CachePoint *converseCachePoint `json:"cachePoint,omitempty"`
 }
 
 type converseToolSpec struct {
@@ -200,14 +250,18 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	}
 	cr.InferenceConfig = cfg
 
-	for _, msg := range req.Messages {
+	for _, msg := range models.MessagesFor(models.RouteBedrock, req) {
 		if msg.Role == "system" {
-			if text := extractTextContent(msg.Content); text != "" {
-				cr.System = append(cr.System, converseSystemMsg{Text: text})
+			for _, block := range textBlocks(msg.Content) {
+				cr.System = append(cr.System, converseSystemMsg{Text: block.Text})
+				if point := cachePoint(block.CacheControl); point != nil {
+					cr.System = append(cr.System, converseSystemMsg{CachePoint: point})
+				}
 			}
 			continue
 		}
 		cm := buildConverseMessage(msg)
+		cr.leftOut = append(cr.leftOut, cm.leftOut...)
 
 		// Bedrock Converse API requires alternating user/assistant roles.
 		// We merge consecutive same-role messages ONLY when BOTH sides are
@@ -238,13 +292,16 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 				continue
 			}
 			tc.Tools = append(tc.Tools, converseTool{
-				ToolSpec: converseToolSpec{
+				ToolSpec: &converseToolSpec{
 					Name:        t.Function.Name,
 					Description: t.Function.Description,
-					InputSchema: converseSchema{JSON: t.Function.Parameters},
+					InputSchema: converseSchema{JSON: models.FunctionSchema(t.Function.Parameters, t.Function.Strict)},
 					Strict:      t.Function.Strict,
 				},
 			})
+			if point := cachePoint(models.BedrockToolMark(req, t)); point != nil {
+				tc.Tools = append(tc.Tools, converseTool{CachePoint: point})
+			}
 		}
 		if len(tc.Tools) > 0 {
 			cr.ToolConfig = tc
@@ -253,6 +310,19 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 
 	if format := buildConverseOutputFormat(req.ResponseFormat); format != nil {
 		cr.OutputConfig = &converseOutputConfig{TextFormat: format}
+	}
+	if effort := models.BedrockClaudeEffort(req); effort != "" {
+		cr.AdditionalModelRequestFields = &converseModelFields{OutputConfig: &bedrockOutputConfig{Effort: effort}}
+	}
+
+	switch {
+	case cr.ToolConfig == nil:
+		cr.Messages = withoutToolBlocks(cr.Messages)
+	case takesClaudesNone(modelID, req):
+		if cr.AdditionalModelRequestFields == nil {
+			cr.AdditionalModelRequestFields = &converseModelFields{}
+		}
+		cr.AdditionalModelRequestFields.ToolChoice = &bedrockToolChoice{Type: "none"}
 	}
 
 	if cr.ToolConfig != nil {
@@ -302,25 +372,30 @@ func buildConverseOutputFormat(rf *models.ResponseFormat) *converseTextFormat {
 }
 
 func buildConverseMessage(msg models.Message) converseMessage {
+	content, leftOut := buildConverseContentParts(msg.Content)
 	if msg.Role == "tool" {
 		toolResult := &converseToolResult{
 			ToolUseID: msg.ToolCallID,
-			Content:   buildConverseContentParts(msg.Content),
+			Content:   content,
 		}
 		if len(toolResult.Content) == 0 {
 			empty := ""
 			toolResult.Content = []converseContentPart{{Text: &empty}}
 		}
+		if msg.IsError {
+			toolResult.Status = "error"
+		}
 		return converseMessage{
 			Role:    "user",
-			Content: []converseContentPart{{ToolResult: toolResult}},
+			Content: withCachePoint([]converseContentPart{{ToolResult: toolResult}}, msg.BlockMark(0).Control()),
+			leftOut: leftOut,
 		}
 	}
 
-	cm := converseMessage{Role: msg.Role, Content: buildConverseContentParts(msg.Content)}
+	cm := converseMessage{Role: msg.Role, Content: content, leftOut: leftOut}
 
 	if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
-		for _, tc := range msg.ToolCalls {
+		for i, tc := range msg.ToolCalls {
 			input := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
 			if !json.Valid(input) || string(input) == "null" {
 				input = json.RawMessage("{}")
@@ -330,6 +405,7 @@ func buildConverseMessage(msg models.Message) converseMessage {
 				Name:      tc.Function.Name,
 				Input:     input,
 			}})
+			cm.Content = withCachePoint(cm.Content, msg.BlockMark(i+1).Control())
 		}
 	}
 
@@ -340,16 +416,16 @@ func buildConverseMessage(msg models.Message) converseMessage {
 	return cm
 }
 
-func buildConverseContentParts(content json.RawMessage) []converseContentPart {
-	var blocks []converseContentPart
-
+func buildConverseContentParts(content json.RawMessage) (blocks []converseContentPart, leftOut []string) {
 	var parts []struct {
-		Type     string          `json:"type"`
-		Text     string          `json:"text"`
-		ImageURL json.RawMessage `json:"image_url"`
+		Type         string          `json:"type"`
+		Text         string          `json:"text"`
+		ImageURL     json.RawMessage `json:"image_url"`
+		CacheControl json.RawMessage `json:"cache_control"`
 	}
 	if err := json.Unmarshal(content, &parts); err == nil {
 		for _, p := range parts {
+			before := len(blocks)
 			switch p.Type {
 			case "text":
 				t := p.Text
@@ -358,24 +434,30 @@ func buildConverseContentParts(content json.RawMessage) []converseContentPart {
 				var iu struct {
 					URL string `json:"url"`
 				}
-				if json.Unmarshal(p.ImageURL, &iu) == nil {
-					if img := dataURLToConverseImage(iu.URL); img != nil {
-						blocks = append(blocks, converseContentPart{Image: img})
-					}
+				_ = json.Unmarshal(p.ImageURL, &iu)
+				if img := dataURLToConverseImage(iu.URL); img != nil {
+					blocks = append(blocks, converseContentPart{Image: img})
+				} else {
+					leftOut = append(leftOut, "image")
 				}
+			case "file":
+				leftOut = append(leftOut, "file")
+			}
+			if len(blocks) > before {
+				blocks = withCachePoint(blocks, p.CacheControl)
 			}
 		}
 		if len(blocks) > 0 {
-			return blocks
+			return blocks, leftOut
 		}
 	}
 
 	if text := extractTextContent(content); text != "" {
 		t := text
-		return []converseContentPart{{Text: &t}}
+		return []converseContentPart{{Text: &t}}, leftOut
 	}
 
-	return nil
+	return nil, leftOut
 }
 
 func dataURLToConverseImage(dataURL string) *converseImagePart {
@@ -471,6 +553,7 @@ func translateConverseResponse(resp *converseResponse, model string) *models.Cha
 
 func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	cr, modelID := buildConverseRequest(req)
+	models.LeaveOut(ctx, req, cr.leftOut...)
 
 	body, err := json.Marshal(cr)
 	if err != nil {
@@ -492,14 +575,14 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
-		if ctx.Err() != nil {
+		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("bedrock converse: request timed out")
 		}
 		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "bedrock converse: reading response")
 	}
@@ -509,7 +592,7 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 	}
 
 	var cr2 converseResponse
-	if err := json.Unmarshal(respBody, &cr2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &cr2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("bedrock converse: parsing response: %v", err))
 	}
 
@@ -529,6 +612,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 		defer close(errs)
 
 		cr, modelID := buildConverseRequest(req)
+		models.LeaveOut(ctx, req, cr.leftOut...)
 
 		body, err := json.Marshal(cr)
 		if err != nil {
@@ -553,7 +637,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 
 		resp, err := common.DoStream(p.httpClient, httpReq)
 		if err != nil {
-			if ctx.Err() != nil {
+			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("bedrock converse stream: timed out")
 				return
 			}
@@ -580,7 +664,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			msg, err := readEventStreamMessage(resp.Body)
 			if err != nil {
 				if ctx.Err() == nil {
-					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %s", common.TransportCause(err)))
+					errs <- common.ReadError(err, 0, "bedrock converse: stream read")
 				}
 				return
 			}

@@ -10,9 +10,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/startregexp"
 )
 
 // Remediation defines how detected PII is handled.
@@ -39,11 +41,15 @@ type Detection struct {
 
 type entityDetector struct {
 	entityType string
-	pattern    *regexp.Regexp
+	find       func(text string) [][]int // as FindAllStringIndex of its pattern
 }
+
+// internationalFormats is the key of New's config for it.
+const internationalFormats = "international_formats"
 
 // PIIGuardrail detects and optionally remediates PII in messages.
 type PIIGuardrail struct {
+	international    bool // internationalFormats
 	detectors        []entityDetector
 	remediation      Remediation
 	maxEntities      int
@@ -54,6 +60,10 @@ type PIIGuardrail struct {
 }
 
 // New creates a PIIGuardrail from a rule config map.
+//
+// international_formats: true finds phone numbers of other countries and IBANs in groups
+// (international.go). A rule without it finds what it found before there was this key: more
+// finds would refuse requests that passed.
 func New(cfg map[string]interface{}) *PIIGuardrail {
 	g := &PIIGuardrail{
 		remediation: RemediationBlock,
@@ -69,6 +79,7 @@ func New(cfg map[string]interface{}) *PIIGuardrail {
 			g.keepNonTextParts = v
 			g.keepNonTextSet = true
 		}
+		g.international = cfg[internationalFormats] == true
 		if v, ok := cfg["max_entities"]; ok {
 			switch n := v.(type) {
 			case int:
@@ -106,6 +117,11 @@ func validateConfig(cfg map[string]interface{}) error {
 	if v, present := cfg["keep_non_text_parts"]; present {
 		if _, ok := v.(bool); !ok {
 			return fmt.Errorf("pii-detection keep_non_text_parts must be a boolean")
+		}
+	}
+	if v, present := cfg[internationalFormats]; present {
+		if _, ok := v.(bool); !ok {
+			return fmt.Errorf("pii-detection %s must be a boolean", internationalFormats)
 		}
 	}
 	value, present := cfg["entities"]
@@ -210,6 +226,9 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 				}
 			}
 			msg := &input.Request.Messages[i]
+			if msg.Sample {
+				continue
+			}
 			allDetections = g.checkContent(ctx, msg, allDetections, reqRem)
 			for _, call := range msg.FunctionCalls() {
 				allDetections = g.checkArguments(ctx, call, allDetections, reqRem)
@@ -347,9 +366,16 @@ func (g *PIIGuardrail) detect(ctx context.Context, text string) []Detection {
 		if ctx.Err() != nil {
 			return detections
 		}
-		matches := d.pattern.FindAllStringIndex(text, -1)
-		if d.entityType == "phone" {
-			matches = validPhoneMatches(text, matches)
+		matches := d.find(text)
+		switch d.entityType {
+		case "phone":
+			if matches = validPhoneMatches(text, matches); g.international {
+				matches = withInternationalPhones(text, matches)
+			}
+		case "iban":
+			if g.international {
+				matches = append(matches, spacedIBANs(text)...)
+			}
 		}
 		for _, m := range matches {
 			detections = append(detections, Detection{
@@ -364,8 +390,8 @@ func (g *PIIGuardrail) detect(ctx context.Context, text string) []Detection {
 }
 
 var (
-	uuidSpanPattern = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
-	hexTokenPattern = regexp.MustCompile(`(?i)\b[0-9a-f]{12,}\b`)
+	uuidSpanPattern = startregexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+	hexTokenPattern = startregexp.MustCompile(`(?i)\b[0-9a-f]{12,}\b`)
 )
 
 func isASCIIAlphaNum(b byte) bool {
@@ -377,7 +403,7 @@ func isASCIIAlphaNum(b byte) bool {
 // strings, hyphenated/dotted IDs). Standalone and punctuated phone numbers stay.
 func validPhoneMatches(text string, matches [][]int) [][]int {
 	matches = slices.DeleteFunc(matches, func(m []int) bool { return continuesIdentifier(text, m[0], m[1]) })
-	for _, identifier := range []*regexp.Regexp{uuidSpanPattern, hexTokenPattern} {
+	for _, identifier := range []*startregexp.Regexp{uuidSpanPattern, hexTokenPattern} {
 		if len(matches) == 0 {
 			break
 		}
@@ -549,24 +575,61 @@ func parseRemediation(s string) Remediation {
 	}
 }
 
-// buildDetectors creates compiled regex detectors for enabled entity types.
+// buildDetectors is the detectors for enabled entity types, or all of them, in the order
+// of their names.
 func buildDetectors(enabled map[string]bool) []entityDetector {
-	all := defaultPatterns()
-	var detectors []entityDetector
-	for entityType, pattern := range all {
-		if enabled != nil && !enabled[entityType] {
-			continue
-		}
-		detectors = append(detectors, entityDetector{
-			entityType: entityType,
-			pattern:    regexp.MustCompile(pattern),
-		})
-	}
-	// Sort for deterministic order.
-	sort.Slice(detectors, func(i, j int) bool {
-		return detectors[i].entityType < detectors[j].entityType
+	return slices.DeleteFunc(slices.Clone(allDetectors()), func(d entityDetector) bool {
+		return enabled != nil && !enabled[d.entityType]
 	})
-	return detectors
+}
+
+var allDetectors = sync.OnceValue(func() (all []entityDetector) {
+	for entityType, pattern := range defaultPatterns() {
+		all = append(all, entityDetector{entityType, finder(entityType, pattern)})
+	}
+	slices.SortFunc(all, func(a, b entityDetector) int { return strings.Compare(a.entityType, b.entityType) })
+	return all
+})
+
+// finder is FindAllStringIndex of pattern. It must not run a pattern from each place where
+// a match can start when a part without an upper limit can read past the next such place.
+func finder(entityType, pattern string) func(text string) [][]int {
+	switch entityType {
+	case "email":
+		return emailFinder(pattern)
+	case "url_credentials":
+		re := regexp.MustCompile(pattern)
+		return func(text string) [][]int { return re.FindAllStringIndex(text, -1) }
+	}
+	re := startregexp.MustCompile(pattern)
+	return func(text string) [][]int { return re.FindAllStringIndex(text, -1) }
+}
+
+// emailFinder runs pattern from the start of the name in front of each "@".
+func emailFinder(pattern string) func(text string) [][]int {
+	re := regexp.MustCompile(`\A` + pattern)
+	return func(text string) (found [][]int) {
+		from := 0 // the end of the match before
+		for i := 0; i < len(text); i++ {
+			next := strings.IndexByte(text[i:], '@')
+			if next < 0 {
+				break
+			}
+			i += next
+			start := i
+			for start > from && (isASCIIAlphaNum(text[start-1]) || strings.IndexByte("._%+-", text[start-1]) >= 0) {
+				start--
+			}
+			if start == i {
+				continue // no name
+			}
+			if at := re.FindStringIndex(text[start:]); at != nil {
+				from = start + at[1]
+				found = append(found, []int{start, from})
+			}
+		}
+		return found
+	}
 }
 
 // defaultPatterns returns regex patterns for all supported PII entity types.
@@ -578,6 +641,8 @@ func defaultPatterns() map[string]string {
 		// Phone: US delimited formats (+1-555-123-4567, (555) 123-4567, 555.123.4567,
 		// 555-123-4567, 555 123 4567) and E.164 +15551234567. Bare 10-digit runs
 		// without separators are excluded to avoid matching UUIDs, git SHAs and IDs.
+		// Numbers of other countries are found by withInternationalPhones, for a rule
+		// that asks for them.
 		"phone": `(?:\+?1[\s\-.]?)?(?:\([2-9]\d{2}\)[\s\-.]?|[2-9]\d{2}[\s\-.])\d{3}[\s\-.]\d{4}|\+1[2-9]\d{2}\d{3}\d{4}`,
 
 		// SSN: 123-45-6789 or 123 45 6789 (RE2 compatible — excludes 000/666/9xx).
@@ -603,7 +668,8 @@ func defaultPatterns() map[string]string {
 		// US Driver's license: context keyword followed by state letter + digits.
 		"drivers_license": `(?i)(?:driver'?s?\s*(?:license|lic)|DL)[#:\s]+[A-Z]\d{4,12}\b`,
 
-		// IBAN: 2-letter country code + 2 check digits + up to 30 alphanum.
+		// IBAN: 2-letter country code + 2 check digits + up to 30 alphanum. One in
+		// groups of four is found by spacedIBANs, for a rule that asks for it.
 		"iban": `\b[A-Z]{2}\d{2}[A-Z0-9]{4,30}\b`,
 
 		// US ZIP code: 5+4 format only (5-digit alone is too common for false positives).

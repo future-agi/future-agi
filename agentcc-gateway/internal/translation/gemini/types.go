@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -53,6 +54,16 @@ type geminiPart struct {
 	ProtoCodeExecutionResult *geminiCodeExecutionResult `json:"code_execution_result,omitempty"`
 }
 
+// MarshalJSON writes a part that holds nothing as an empty text. That is a part of
+// its own for Google's SDKs, and {} is none.
+func (p geminiPart) MarshalJSON() ([]byte, error) {
+	if p == (geminiPart{}) {
+		return []byte(`{"text":""}`), nil
+	}
+	type plain geminiPart
+	return json.Marshal(plain(p))
+}
+
 type geminiInlineData struct {
 	MimeType      string `json:"mimeType"`
 	ProtoMimeType string `json:"mime_type,omitempty"`
@@ -83,9 +94,12 @@ func (id *givenID) UnmarshalJSON(data []byte) error {
 
 type geminiFunctionCall struct {
 	// ID is optional. A functionResponse with the same id answers this call.
-	ID   givenID         `json:"id,omitempty"`
-	Name string          `json:"name"`
-	Args json.RawMessage `json:"args"`
+	ID givenID `json:"id,omitempty"`
+	// named says that such a response comes, before the next call with this id
+	// (countTogether).
+	named bool
+	Name  string          `json:"name"`
+	Args  json.RawMessage `json:"args"`
 }
 
 type geminiFuncResponse struct {
@@ -271,6 +285,30 @@ func (r *geminiRequest) generationConfig() (*geminiGenerationConfig, error) {
 	}
 	return cfg, nil
 }
+
+// answerSchema is the schema of the answer as JSON Schema. responseSchema is in
+// Gemini's own dialect, which no other provider reads.
+func (cfg *geminiGenerationConfig) answerSchema() json.RawMessage {
+	switch {
+	case isSet(cfg.ResponseJSONSchema):
+		return cfg.ResponseJSONSchema
+	case isSet(cfg.ResponseSchema):
+		return genaifmt.AnswerJSONSchema(cfg.ResponseSchema)
+	}
+	return nil
+}
+
+// formatBefore is the format that went out before the schema was rewritten or,
+// for a responseJsonSchema, was carried over at all.
+func (cfg *geminiGenerationConfig) formatBefore() *models.ResponseFormat {
+	if len(cfg.ResponseSchema) == 0 {
+		return &models.ResponseFormat{Type: "json_object"}
+	}
+	schema, _ := json.Marshal(map[string]json.RawMessage{"name": json.RawMessage(`"response"`), "schema": cfg.ResponseSchema})
+	return &models.ResponseFormat{Type: "json_schema", JSONSchema: schema}
+}
+
+func isSet(raw json.RawMessage) bool { return len(raw) > 0 && string(raw) != "null" }
 
 // safetySettings is read under either spelling, and refused under both.
 func (r *geminiRequest) safetySettings() ([]json.RawMessage, error) {

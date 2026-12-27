@@ -2,6 +2,7 @@ package batch
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"sync"
 	"time"
@@ -109,21 +110,36 @@ func (s *repMemStore) Meta(_ context.Context, id string) (*Meta, error) {
 		return nil, err
 	}
 	m := b.meta
-	m.Accepted = b.accepted
+	m.Accepted, m.Counts = b.accepted, b.counts()
 	return &m, nil
 }
 
-func (s *repMemStore) Results(_ context.Context, id string, _, total int) (map[int]*Result, int, error) {
+func (b *memBatch) counts() (c Counts) {
+	for _, r := range b.results {
+		switch r.Status {
+		case "success":
+			c.Completed++
+		case "error":
+			c.Failed++
+		case "cancelled":
+			c.Cancelled++
+		}
+	}
+	return c
+}
+
+func (s *repMemStore) Results(_ context.Context, id string, _, total int) (map[int][]byte, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(id)
 	if err != nil {
 		return nil, 0, err
 	}
-	out := make(map[int]*Result, len(b.results))
-	for k, v := range b.results {
-		c := *v
-		out[k] = &c
+	out := make(map[int][]byte, len(b.results))
+	for index, r := range b.results {
+		if out[index], err = json.Marshal(r); err != nil {
+			return nil, 0, err
+		}
 	}
 	return out, total, nil
 }
@@ -288,16 +304,7 @@ func (s *repMemStore) List(_ context.Context, owner string) ([]ListRow, error) {
 			CreatedAt:   b.meta.CreatedAt,
 			CompletedAt: b.meta.CompletedAt,
 			keyPrint:    b.meta.KeyPrint,
-		}
-		for _, r := range b.results {
-			switch r.Status {
-			case "success":
-				row.Counts.Completed++
-			case "error":
-				row.Counts.Failed++
-			case "cancelled":
-				row.Counts.Cancelled++
-			}
+			Counts:      b.counts(),
 		}
 		if row.Status == "completed" && row.Total > 0 && row.Counts.Failed == row.Total {
 			row.Status = "failed"

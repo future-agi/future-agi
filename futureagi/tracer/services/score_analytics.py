@@ -16,6 +16,7 @@ import math
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from datetime import UTC, timedelta
+from functools import partial
 from typing import Any
 
 from django.db.models import Exists, OuterRef, Q
@@ -378,18 +379,23 @@ def category_order(observed, options=()):
     return ordered + extra
 
 
-def utc_day(created_at):
-    return created_at.astimezone(UTC).date()
+def window_tz(start, end):
+    """The time zone a window is given in: the trend counts by its days where
+    no other time zone is asked for."""
+    return getattr(start, "tzinfo", None) or getattr(end, "tzinfo", None) or UTC
 
 
-def daily_trend(rows, kind, categories=None, day_of=utc_day):
+def daily_trend(rows, kind, categories=None, *, tz=UTC, day_of=None):
     """``rows``: (created_at, value) pairs; numeric values are floats,
-    categorical values are lists of chosen values. One point per UTC day
-    with scores: the mean, or each category's share of that day's scores.
-    ``day_of`` puts them in other days (a reader's own) or in weeks."""
+    categorical values are lists of chosen values. One point per day in ``tz``
+    (default UTC) with scores: the mean, or each category's share of that
+    day's scores. ``day_of``, where given, says what day an instant counts for
+    instead, or puts them in weeks."""
+    bucket_tz = tz or UTC
     days = defaultdict(list)
     for created_at, value in rows:
-        days[day_of(created_at)].append(value)
+        day = day_of(created_at) if day_of else created_at.astimezone(bucket_tz).date()
+        days[day].append(value)
     points = []
     for day in sorted(days):
         values = days[day]
@@ -589,7 +595,8 @@ def label_categories(label, observed):
     )
 
 
-def distribution(label, rows, bins, day_of=utc_day):
+def distribution(label, rows, bins, *, tz=UTC, day_of=None):
+    trend = partial(daily_trend, tz=tz, day_of=day_of)
     kind = kind_of(label.type)
     result = {
         "label": label_summary(label),
@@ -619,7 +626,7 @@ def distribution(label, rows, bins, day_of=utc_day):
             for value, created_at, *_ in rows
             if (v := numeric_value(value, label.type)) is not None
         ]
-        return result, daily_trend(trend_rows, "numeric", day_of=day_of)
+        return result, trend(trend_rows, "numeric")
     if kind == "categorical":
         answers = [
             (created_at, chosen)
@@ -634,14 +641,14 @@ def distribution(label, rows, bins, day_of=utc_day):
         result["categories"] = [
             {"value": value, "count": observed.get(value, 0)} for value in order
         ]
-        return result, daily_trend(answers, "categorical", order, day_of=day_of)
+        return result, trend(answers, "categorical", order)
     answered = [
         (created_at, None)
         for value, created_at, *_ in rows
         if text_value(value) is not None
     ]
     result["n"] = len(answered)
-    return result, daily_trend(answered, "text", day_of=day_of)
+    return result, trend(answered, "text")
 
 
 def per_item(label, rows):
@@ -772,9 +779,9 @@ def score_analytics(
 ):
     """For a caller that says more about the scores (``score_details``):
     ``days_of``, given how many rows there are, returns what day an instant
-    counts for (UTC's without it), ``rows_out``, a list, is filled with the
-    rows read for ``label``, and ``labels`` is what ``project_labels`` returned
-    when the caller has read it."""
+    counts for (without it, its day in ``window_tz``), ``rows_out``, a list, is
+    filled with the rows read for ``label``, and ``labels`` is what
+    ``project_labels`` returned when the caller has read it."""
     filters = filters or {}
     labels, labels_truncated = labels or project_labels(project, organization)
     report = {
@@ -794,7 +801,11 @@ def score_analytics(
     if rows_out is not None:
         rows_out.extend(rows)
     report["distribution"], report["trend"] = distribution(
-        label, rows, bins, days_of(len(rows)) if days_of else utc_day
+        label,
+        rows,
+        bins,
+        tz=window_tz(start, end),
+        day_of=days_of(len(rows)) if days_of else None,
     )
     if compare_label is not None:
         report["agreement"] = agreement(

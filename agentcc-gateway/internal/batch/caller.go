@@ -28,12 +28,24 @@ type Caller struct {
 	room       Room   // nil when nothing is counted
 }
 
-// Room is what the gateway counts for the memory of one open batch.
+// Room is what the gateway counts for the memory of one batch.
 type Room interface {
 	// GiveBack ends what the batch holds since its submit. A second call does nothing.
 	GiveBack()
 	// ForItems marks the context of the batch's items, which need no room of their own.
 	ForItems(ctx context.Context) context.Context
+	// Keep counts n more bytes of results that the batch keeps in memory, and Forget
+	// ends that: memory no longer has the batch.
+	Keep(n int64)
+	Forget()
+	// WaitToStart waits until the results in memory leave room for those of one more
+	// item, or ctx or stop ends.
+	WaitToStart(ctx context.Context, stop <-chan struct{})
+	// MayStart is WaitToStart without the wait.
+	MayStart() bool
+	// WasRead says that the caller has got all results of the batch, or, when all is
+	// false, asks for them. When memory is short later, drop removes the batch.
+	WasRead(all bool, drop func())
 }
 
 // WithRoom is c for a submit whose batch holds room. The submit passes it to the batch,
@@ -165,8 +177,7 @@ func (p *Processor) callerRejection(ctx context.Context) auth.DelegationRejectio
 		if p.keyCheck == nil || p.keyCheck.keys == nil {
 			return auth.DelegationUnavailable
 		}
-		k := p.keyCheck.keys.Get(keyID)
-		if k == nil || !k.IsActive() || p.keyCheck.keys.Identity(k).OrgID != orgID {
+		if !p.keyCheck.keys.IsActiveForOrg(keyID, orgID) {
 			return auth.DelegationRejection("key_revoked")
 		}
 		return ""

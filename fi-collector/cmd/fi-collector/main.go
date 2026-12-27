@@ -379,6 +379,16 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	if v := os.Getenv("FI_CH_TOKEN_FILE"); v != "" {
 		c.Writer.TokenFile = v
 	}
+	if v := os.Getenv("FI_CH_CA_CERT_FILE"); v != "" {
+		c.Writer.CACertFile = v
+	}
+	if v := strings.TrimSpace(os.Getenv("FI_CH_ALLOW_INSECURE_HTTP")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.Writer.AllowInsecureHTTP = b
+		} else {
+			log.Warn("ignoring invalid FI_CH_ALLOW_INSECURE_HTTP", "value", v)
+		}
+	}
 	for _, o := range []struct {
 		env    string
 		target *int

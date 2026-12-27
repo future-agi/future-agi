@@ -150,35 +150,41 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 			}
 		}
 	} else {
-		text := extractAllText(ctx, input)
-		if err := ctx.Err(); err != nil {
+		seenMatch := make(map[string]struct{})
+		search := func(text string) error {
+			if ctx.Err() != nil || text == "" {
+				return ctx.Err()
+			}
+			rawDetections := g.detectSpans(ctx.Done(), text, rem)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			for _, d := range rawDetections {
+				key := d.SecretType + "\x00" + text[d.Start:d.End]
+				if _, dup := seenMatch[key]; dup {
+					continue
+				}
+				seenMatch[key] = struct{}{}
+				detections = append(detections, d)
+			}
+			return nil
+		}
+		err := search(extractAllText(ctx, input))
+		if size := entryBytes(input); err == nil && size > 0 {
+			reader, done := halfTime(ctx)
+			defer done()
+			// What is found already counts: a rest that could take too long is not begun then.
+			if len(detections) == 0 || reader.fits(size) {
+				err = search(entryText(input))
+			}
+		}
+		if err != nil {
 			return &guardrails.CheckResult{
 				Pass:    false,
 				Score:   1.0,
 				Message: fmt.Sprintf("secrets check interrupted: %v", err),
 				Err:     err,
 			}
-		}
-		if text == "" {
-			return &guardrails.CheckResult{Pass: true}
-		}
-		rawDetections := g.detectSpans(ctx.Done(), text, rem)
-		if err := ctx.Err(); err != nil {
-			return &guardrails.CheckResult{
-				Pass:    false,
-				Score:   1.0,
-				Message: fmt.Sprintf("secrets check interrupted: %v", err),
-				Err:     err,
-			}
-		}
-		seenMatch := make(map[string]struct{}, len(rawDetections))
-		for _, d := range rawDetections {
-			key := d.SecretType + "\x00" + text[d.Start:d.End]
-			if _, dup := seenMatch[key]; dup {
-				continue
-			}
-			seenMatch[key] = struct{}{}
-			detections = append(detections, d)
 		}
 	}
 
@@ -302,21 +308,16 @@ func appendRequestText(ctx context.Context, parts *[]string, req *models.ChatCom
 		appendMessageText(parts, req.Messages[i])
 	}
 	for _, t := range req.Tools {
-		if t.Function.Name != "" {
-			*parts = append(*parts, t.Function.Name)
-		}
-		if t.Function.Description != "" {
-			*parts = append(*parts, t.Function.Description)
-		}
-		if len(t.Function.Parameters) > 0 {
-			appendTextOrJSONStrings(parts, string(t.Function.Parameters))
-		}
+		appendFunctionText(parts, t.Function)
 	}
 	if len(req.Stop) > 0 {
 		appendTextOrJSONStrings(parts, string(req.Stop))
 	}
-	if req.ResponseFormat != nil && len(req.ResponseFormat.JSONSchema) > 0 {
-		appendTextOrJSONStrings(parts, string(req.ResponseFormat.JSONSchema))
+	// FormatBefore can go out too, when the provider refuses the other one.
+	for _, format := range []*models.ResponseFormat{req.ResponseFormat, req.FormatBefore} {
+		if format != nil && len(format.JSONSchema) > 0 {
+			appendTextOrJSONStrings(parts, string(format.JSONSchema))
+		}
 	}
 	if len(req.Extra) > 0 {
 		keys := make([]string, 0, len(req.Extra))
@@ -327,6 +328,60 @@ func appendRequestText(ctx context.Context, parts *[]string, req *models.ChatCom
 		for _, k := range keys {
 			appendTextOrJSONStrings(parts, string(req.Extra[k]))
 		}
+	}
+}
+
+func requestsOf(input *guardrails.CheckInput) (requests []*models.ChatCompletionRequest) {
+	if input.Request != nil {
+		requests = append(requests, input.Request)
+	}
+	if input.InspectionRequest != nil && input.InspectionRequest != input.Request {
+		requests = append(requests, input.InspectionRequest)
+	}
+	return requests
+}
+
+// entryBytes is the size of the tools entries that entryText reads.
+func entryBytes(input *guardrails.CheckInput) (n int) {
+	for _, req := range requestsOf(input) {
+		for i := range req.Tools {
+			n += len(req.Tools[i].Raw)
+		}
+	}
+	return n
+}
+
+// entryText is what a provider can read in the tools entries beside the function: a custom
+// tool, and an entry whose members are written in other letters.
+func entryText(input *guardrails.CheckInput) string {
+	var parts []string
+	for _, req := range requestsOf(input) {
+		var reader models.ToolReader
+		for _, t := range req.Tools {
+			readings, _ := reader.Read(t)
+			for _, read := range readings { // a provider can read any of them
+				if custom, ok := read.Custom(); ok {
+					parts = append(parts, custom.Name, custom.Description)
+					appendTextOrJSONStrings(&parts, string(custom.Format))
+				}
+				if len(readings) > 1 {
+					appendFunctionText(&parts, read.Function)
+				}
+			}
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func appendFunctionText(parts *[]string, function models.ToolFunction) {
+	if function.Name != "" {
+		*parts = append(*parts, function.Name)
+	}
+	if function.Description != "" {
+		*parts = append(*parts, function.Description)
+	}
+	if len(function.Parameters) > 0 {
+		appendTextOrJSONStrings(parts, string(function.Parameters))
 	}
 }
 

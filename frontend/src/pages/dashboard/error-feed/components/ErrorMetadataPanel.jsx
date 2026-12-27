@@ -9,6 +9,7 @@ import {
   DialogTitle,
   Divider,
   IconButton,
+  InputBase,
   Link,
   Menu,
   MenuItem,
@@ -33,7 +34,8 @@ import {
 } from "src/api/errorFeed/error-feed";
 import { useErrorFeedAlerts } from "src/api/errorFeed/alerts";
 import { useIntegrationConnections } from "src/api/integrations";
-import { useOrgMembers } from "src/api/annotation-queues/annotation-queues";
+import { useOrgMembersInfinite } from "src/api/annotation-queues/annotation-queues";
+import { useDebounce } from "src/hooks/use-debounce";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useSharedIssueSidebar } from "src/api/shared-links";
 import openExternal, { safeExternalUrl } from "../openExternal";
@@ -478,9 +480,25 @@ function getInitials(name, email) {
   return (email || "??").slice(0, 2).toUpperCase();
 }
 
-function AssigneeDropdown({ current, onChange, members = [] }) {
+function AssigneeDropdown({
+  current,
+  onChange,
+  members = [],
+  search = "",
+  onSearchChange,
+  hasMore = false,
+  isFetchingMore = false,
+  onLoadMore,
+}) {
   const [anchorEl, setAnchorEl] = useState(null);
   const member = members.find((m) => m.email === current);
+  const displayLabel = member
+    ? member.name || member.email.split("@")[0]
+    : current;
+  const closeMenu = () => {
+    setAnchorEl(null);
+    onSearchChange?.("");
+  };
 
   return (
     <>
@@ -517,7 +535,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
           transition: "all 0.15s",
         }}
       >
-        {member ? (
+        {current ? (
           <>
             <Box
               sx={{
@@ -536,7 +554,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
                 fontWeight={600}
                 sx={{ color: "status.discovery.fg" }}
               >
-                {getInitials(member.name, member.email)}
+                {getInitials(member?.name, member?.email || current)}
               </Typography>
             </Box>
             <Typography
@@ -545,7 +563,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
               noWrap
               sx={{ maxWidth: 90 }}
             >
-              {member.name || member.email.split("@")[0]}
+              {displayLabel}
             </Typography>
           </>
         ) : (
@@ -573,13 +591,24 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
       <Menu
         anchorEl={anchorEl}
         open={Boolean(anchorEl)}
-        onClose={() => setAnchorEl(null)}
+        onClose={closeMenu}
         PaperProps={{
+          onScroll: (e) => {
+            const el = e.currentTarget;
+            if (
+              hasMore &&
+              !isFetchingMore &&
+              el.scrollTop + el.clientHeight >= el.scrollHeight - 40
+            ) {
+              onLoadMore?.();
+            }
+          },
           sx: {
             borderRadius: "8px",
             border: "1px solid",
             borderColor: "divider",
-            minWidth: 200,
+            minWidth: 220,
+            maxHeight: 320,
             mt: 0.5,
           },
         }}
@@ -596,13 +625,32 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
           >
             Assign to
           </Typography>
+          <InputBase
+            value={search}
+            onChange={(e) => onSearchChange?.(e.target.value)}
+            onKeyDown={(e) => e.stopPropagation()}
+            placeholder="Search members..."
+            inputProps={{ "aria-label": "Search members" }}
+            fullWidth
+            sx={{
+              mt: 0.75,
+              px: 1,
+              py: 0.35,
+              fontSize: "11px",
+              borderRadius: "4px",
+              border: "1px solid",
+              borderColor: "divider",
+              bgcolor: "background.paper",
+              color: "text.primary",
+            }}
+          />
         </Box>
         <Divider sx={{ borderColor: "divider" }} />
         {current && (
           <MenuItem
             onClick={() => {
               onChange?.(null);
-              setAnchorEl(null);
+              closeMenu();
             }}
             sx={{ gap: 1, py: 0.75 }}
           >
@@ -623,7 +671,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
               key={m.email}
               onClick={() => {
                 onChange?.(m.email);
-                setAnchorEl(null);
+                closeMenu();
               }}
               sx={{ gap: 1, py: 0.75 }}
             >
@@ -652,6 +700,11 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
               </Typography>
             </MenuItem>
           ))}
+        {isFetchingMore && (
+          <Box sx={{ display: "flex", justifyContent: "center", py: 1 }}>
+            <CircularProgress size={14} />
+          </Box>
+        )}
       </Menu>
     </>
   );
@@ -660,6 +713,11 @@ AssigneeDropdown.propTypes = {
   current: PropTypes.string,
   onChange: PropTypes.func,
   members: PropTypes.array,
+  search: PropTypes.string,
+  onSearchChange: PropTypes.func,
+  hasMore: PropTypes.bool,
+  isFetchingMore: PropTypes.bool,
+  onLoadMore: PropTypes.func,
 };
 
 // ── Co-occurring issues ───────────────────────────────────────────────────────
@@ -1156,8 +1214,16 @@ export default function ErrorMetadataPanel({ error }) {
   const canTriage = useCanTriageErrorFeed();
   const readOnlyTriage = Boolean(shared) || !canTriage;
   const { currentOrganizationId } = useOrganization();
-  const { data: orgMembers = [] } = useOrgMembers(
+  const [assigneeSearch, setAssigneeSearch] = useState("");
+  const debouncedAssigneeSearch = useDebounce(assigneeSearch.trim(), 250);
+  const {
+    data: orgMembers = [],
+    hasNextPage: hasMoreMembers = false,
+    fetchNextPage: fetchMoreMembers,
+    isFetchingNextPage: isFetchingMoreMembers = false,
+  } = useOrgMembersInfinite(
     readOnlyTriage ? null : currentOrganizationId,
+    debouncedAssigneeSearch,
   );
   const updateIssue = useUpdateErrorFeedIssue();
 
@@ -1325,6 +1391,11 @@ export default function ErrorMetadataPanel({ error }) {
                   current={assignee}
                   onChange={setAssignee}
                   members={orgMembers}
+                  search={assigneeSearch}
+                  onSearchChange={setAssigneeSearch}
+                  hasMore={hasMoreMembers}
+                  isFetchingMore={isFetchingMoreMembers}
+                  onLoadMore={fetchMoreMembers}
                 />
               )}
             </FieldRow>

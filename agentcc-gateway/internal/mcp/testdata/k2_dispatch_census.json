@@ -559,6 +559,10 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
+  "internal/providers/bedrock/named_files.go|*namedFile.download|Do": {
+    "count": 1,
+    "reason": "Loads a file that a chat request names by address; a plain GET to public addresses only, with no provider, customer or platform credential (was client.Get in translate.go, which this census does not count)."
+  },
   "internal/providers/cohere/cohere.go|*Provider.ChatCompletion|Do": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
@@ -819,6 +823,10 @@
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
   },
+  "internal/redisstate/budget.go|*BudgetStore.ExtendHold|Do": {
+    "count": 1,
+    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
   "internal/redisstate/budget.go|*BudgetStore.GetSpend|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
@@ -827,7 +835,7 @@
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
   },
-  "internal/redisstate/budget.go|*BudgetStore.RecordSpend|Do": {
+  "internal/redisstate/budget.go|*BudgetStore.recordSpend|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },

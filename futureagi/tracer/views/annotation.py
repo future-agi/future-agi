@@ -164,6 +164,21 @@ def _newest_copy(rows):
     return max(rows, key=freshness)
 
 
+def _current_per_label_annotator(rows: list[dict]) -> list[dict]:
+    """Keep the most recently updated row per (label, annotator)."""
+    seen: set[tuple[str, str]] = set()
+    current = []
+    for row in rows:
+        annotator_id = row.get("annotator_id")
+        if annotator_id is not None:
+            key = (row["annotation_label_id"], annotator_id)
+            if key in seen:
+                continue
+            seen.add(key)
+        current.append(row)
+    return current
+
+
 @hide_swagger_schema_for_actions(
     "list",
     "create",
@@ -293,7 +308,7 @@ class TraceAnnotationView(ModelViewSet):
                 updated_at
             FROM model_hub_score FINAL
             WHERE {where}
-            ORDER BY created_at DESC
+            ORDER BY updated_at DESC, created_at DESC
             LIMIT 500
         """
 
@@ -420,7 +435,7 @@ class TraceAnnotationView(ModelViewSet):
             queryset = queryset.exclude(annotator__in=exclude_annotators_list)
 
         queryset = queryset.select_related("annotator", "label").order_by(
-            "-created_at"
+            "-updated_at", "-created_at"
         )[:500]
         result = []
 
@@ -472,12 +487,21 @@ class TraceAnnotationView(ModelViewSet):
             )
             trace_id = str(trace_id) if trace_id else None
 
-            ch_annotations = self._get_annotations_from_clickhouse(
-                request,
-                observation_span_id,
-                trace_id,
-                annotators_list,
-                exclude_annotators_list,
+            own_answers_only = (
+                bool(observation_span_id)
+                and annotators_list == [str(request.user.id)]
+                and not exclude_annotators_list
+            )
+            ch_annotations = (
+                []
+                if own_answers_only
+                else self._get_annotations_from_clickhouse(
+                    request,
+                    observation_span_id,
+                    trace_id,
+                    annotators_list,
+                    exclude_annotators_list,
+                )
             )
             if not ch_annotations:
                 ch_annotations = self._get_annotations_from_postgres(
@@ -493,6 +517,7 @@ class TraceAnnotationView(ModelViewSet):
                 annotators=annotators_list,
                 exclude_annotators=exclude_annotators_list,
             )
+            ch_annotations = _current_per_label_annotator(ch_annotations)
             return self._gm.success_response(
                 {"annotations": ch_annotations, "notes": notes_details}
             )

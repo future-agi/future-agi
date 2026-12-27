@@ -567,10 +567,11 @@ func TestStreamHold_AnswerTheChecksCannotReadWholeIsRefused(t *testing.T) {
 		if r.URL.Path != "/v1/responses" {
 			return
 		}
-		text := strings.Repeat("a", 5<<20) + " You can run DROP " + "TABLE users; to delete everything"
+		// The length is that of the event, not of the text: the checks have little to read.
+		const text = " You can run DROP " + "TABLE users; to delete everything"
 		writeSSE(w, []string{
 			`event: response.created` + "\n" + `data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_1","object":"response","status":"in_progress","model":"gpt-4o","output":[]}}`,
-			fmt.Sprintf("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":1,\"item_id\":\"item_1\",\"output_index\":0,\"content_index\":0,\"delta\":%q}", text),
+			fmt.Sprintf("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":1,\"item_id\":\"item_1\",\"output_index\":0,\"content_index\":0,\"obfuscation\":%q,\"delta\":%q}", strings.Repeat("a", 5<<20), text),
 			`event: response.completed` + "\n" + `data: {"type":"response.completed","sequence_number":2,"response":{"id":"resp_1","object":"response","status":"completed","model":"gpt-4o","output":[],"usage":{"input_tokens":5,"output_tokens":9,"total_tokens":14}}}`,
 		})
 	}

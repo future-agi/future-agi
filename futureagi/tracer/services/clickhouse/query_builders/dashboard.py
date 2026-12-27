@@ -5232,7 +5232,11 @@ _NEGATED_TO_POSITIVE_OPERATORS: dict[str, str] = {
 
 
 def _generate_time_buckets(
-    start: datetime, end: datetime, granularity: str
+    start: datetime,
+    end: datetime,
+    granularity: str,
+    *,
+    limit: int | None = None,
 ) -> list[str]:
     """Generate all time bucket ISO strings between *start* and *end*.
 
@@ -5262,9 +5266,12 @@ def _generate_time_buckets(
         cur = start.replace(hour=0, minute=0, second=0, microsecond=0)
         delta = timedelta(days=1)
 
+    stop_at = limit + 1 if limit is not None else None
     if granularity == "month":
         while cur <= end:
             buckets.append(cur.isoformat())
+            if stop_at is not None and len(buckets) >= stop_at:
+                break
             # Advance to next month
             if cur.month == 12:
                 cur = cur.replace(year=cur.year + 1, month=1)
@@ -5273,10 +5280,14 @@ def _generate_time_buckets(
     elif granularity == "year":
         while cur <= end:
             buckets.append(cur.isoformat())
+            if stop_at is not None and len(buckets) >= stop_at:
+                break
             cur = cur.replace(year=cur.year + 1)
     else:
         while cur <= end:
             buckets.append(cur.isoformat())
+            if stop_at is not None and len(buckets) >= stop_at:
+                break
             cur += delta
 
     return buckets

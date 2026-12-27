@@ -140,6 +140,7 @@ func (p *Plugin) holdBound(rc *models.RequestContext, model string, est admissio
 		return p.hold(rc, model, est, est.Micros, mode)
 	}
 	bound := raised(est, output)
+	rc.Billing.FeeMicros = bound.FeeMicros
 	if bound.Micros <= est.Micros {
 		return p.hold(rc, model, est, est.Micros, mode)
 	}
@@ -222,9 +223,9 @@ func clearOutputLimit(rc *models.RequestContext) {
 // is the limit without that estimate, the balance and an unsized part; a lower
 // one is named in the response header.
 func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model string) (limits []int, room, full int) {
-	req, b := rc.Request, &rc.Billing
+	req, b := rc.FirstForm(providerID, model), &rc.Billing
 	if req == nil || req.MaxTokens != nil || req.MaxCompletionTokens != nil || p.settings.DefaultMaxOutputTokens <= 0 ||
-		b.OwnedRequired || b.OwnedRequest || (b.ReservePrice != nil && b.ReservePrice.Inclusive != nil) ||
+		(b.ReservePrice != nil && b.ReservePrice.Inclusive != nil) ||
 		p.listedFree(rc, providerID, model) {
 		return nil, math.MaxInt, 0
 	}

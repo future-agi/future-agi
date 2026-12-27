@@ -64,6 +64,9 @@ type GuardrailPlugin struct {
 
 	// standIn marks a plugin built by NewStandInPlugin.
 	standIn bool
+
+	// modelRefusals has the keys that logFirstModelRefusal has logged.
+	modelRefusals sync.Map
 }
 
 // NewPlugin creates a new guardrail pipeline plugin.
@@ -202,10 +205,14 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 			CallerMetadataKeys: rc.CustomMetadataKeys,
 		}
 
+		input.Route = routeOf(ctx, rc, input.Request)
 		result := p.engine.RunPre(ctx, input, keyPolicy, reqPolicy)
 		pluginResult := p.processResult(rc, result)
 		if pluginResult.Action != pipeline.Continue {
 			return pluginResult
+		}
+		for _, name := range result.Unlisted {
+			noteUnlisted(rc, models.GuardrailResult{}, name)
 		}
 	}
 
@@ -910,7 +917,8 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 			afterReq, _ := json.Marshal(in.Request.Messages)
 			cr.InputRewritten = cr.InputRewritten || !bytes.Equal(beforeReq, afterReq)
 		}
-		if cr != nil && cr.InputRewritten && in != nil && !in.InspectionOnly && rc.Request != nil && !rc.GuardrailInspectionOnly && in.Request == rc.Request {
+		if cr != nil && cr.InputRewritten && in != nil && !in.InspectionOnly && wireBackedRequest(rc) &&
+			((rc.Request != nil && in.Request == rc.Request) || (rc.Request == nil && in.Request != nil)) {
 			cr.WireRewritten = true
 		}
 		outcomes[i] = cr
@@ -987,6 +995,8 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 		return pipeline.ResultError(blockErr)
 	}
 
+	noteAllUnlisted(rc, models.GuardrailResult{PolicyName: "Organization guardrails", PolicyScope: "org"}, checks, outcomes)
+
 	// Apply metadata for non-blocking triggers.
 	if len(result.Triggered) > 0 {
 		p.applyMetadata(rc, result)
@@ -1018,6 +1028,7 @@ func orgCheckInput(ctx context.Context, rc *models.RequestContext, g Guardrail, 
 	if stage == StagePre {
 		input.InspectionRequest = rc.SelectedGuardrailRequest
 		input.SentFields = sentFields(rc)
+		input.Route = routeOf(ctx, rc, input.Request)
 	}
 	if stage == StagePost {
 		input.Request = requestForAnswerChecks(ctx, rc)
@@ -1636,7 +1647,7 @@ func (p *GuardrailPlugin) processResult(rc *models.RequestContext, result *Pipel
 		))
 	}
 
-	if rc.Request == nil || rc.GuardrailInspectionOnly {
+	if !wireBackedRequest(rc) {
 		for i := range result.Triggered {
 			if result.Triggered[i].Outcome == "redacted" {
 				result.Triggered[i].Outcome = "logged"

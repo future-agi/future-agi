@@ -25,6 +25,7 @@ from tracer.services.score_analytics import (
     ScoreAnalyticsInvalidData,
     ScoreAnalyticsReadBoundExceeded,
     project_label,
+    window_tz,
 )
 from tracer.services.score_details import (
     hold_back_recordings,
@@ -97,7 +98,11 @@ class ScoreAnalyticsView(APIView):
                 compare_label=labels.get("compare_label_id"),
                 filters=_score_filters(query),
                 bins=query["bins"],
-                tz=ZoneInfo(query["timezone"]),
+                tz=(
+                    ZoneInfo(query["timezone"])
+                    if query.get("timezone")
+                    else window_tz(query["start_date"], query["end_date"])
+                ),
                 category=query.get("category"),
             )
         except ScoreAnalyticsReadBoundExceeded as exc:

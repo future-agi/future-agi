@@ -21,6 +21,7 @@ import {
 } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
+import { onPopBeforeRouter } from "src/utils/popBeforeRouter";
 import IntegrationsSection from "../IntegrationsSection";
 import {
   connected,
@@ -480,7 +481,7 @@ it("keeps one review and the real Forward entry through repeated Back", async ()
   // without making them visible to the router under test.
   const entries = [];
   const record = () => entries.push(window.location.href);
-  window.addEventListener("popstate", record, true);
+  const stopRecording = onPopBeforeRouter(record);
   const { field } = await open(FORMS[0]);
   const address = window.location.href;
   const length = window.history.length;
@@ -499,7 +500,7 @@ it("keeps one review and the real Forward entry through repeated Back", async ()
     );
     await dismiss(dialog);
   } finally {
-    window.removeEventListener("popstate", record, true);
+    stopRecording();
   }
   expect(window.location.href).toBe(address);
   expect(window.history.length).toBe(length);

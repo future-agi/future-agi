@@ -27,6 +27,10 @@ type ChatCompletionResponse struct {
 	// provider's own additions reach the caller: Perplexity's citations and
 	// search_results, and whatever the next provider adds. See passthrough.go.
 	Extra map[string]json.RawMessage `json:"-"`
+
+	// SchemaMissed says that the answer never matched the schema it was asked for,
+	// and that the same request can succeed: it is not cached.
+	SchemaMissed bool `json:"-"`
 }
 
 func (r *ChatCompletionResponse) UnmarshalJSON(data []byte) error {
@@ -114,6 +118,8 @@ type Usage struct {
 	// HalfDayWriteTokens is the part of an OpenAI prompt's cache writes kept
 	// for 12 hours, which cost more than the default 30 minutes.
 	HalfDayWriteTokens int `json:"-"`
+	// ServiceTier is the tier that the answer named, as it named it; "" for none.
+	ServiceTier string `json:"-"`
 	// ServerToolUse counts provider-executed tool calls, which are billed per
 	// call on top of tokens.  A response that reports tokens alone understates
 	// what the request cost.
@@ -441,6 +447,10 @@ type StreamChunk struct {
 	// stream ends before final usage. It is not a client-visible usage chunk.
 	ProvisionalUsage *Usage `json:"-"`
 
+	// ServiceTier is the tier of an answer whose own format is not this one. In a chat
+	// chunk it is in Extra (AnsweredTier).
+	ServiceTier string `json:"-"`
+
 	// Acknowledgement marks a chunk sent on the upstream's acknowledgement.
 	Acknowledgement bool `json:"-"`
 
@@ -540,6 +550,9 @@ type ToolCallDelta struct {
 	ID       string             `json:"id,omitempty"`
 	Type     string             `json:"type,omitempty"`
 	Function *FunctionCallDelta `json:"function,omitempty"`
+	// Custom says that Function is a part of a custom tool's call: of its name and
+	// its input (ToolTypeCustom). Only the first part of a call names its type.
+	Custom bool `json:"-"`
 	// A signature-only delta need not repeat the tool ID or function.
 	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }

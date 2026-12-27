@@ -208,6 +208,11 @@ type KeyStore struct {
 	delegation    delegatedEligibility
 	revocation    *keyRevocationCheck                                     // guarded by mu; nil only in single-instance mode
 	sharedLookup  func(ctx context.Context, hash string) (*APIKey, error) // guarded by mu; nil in single-instance mode
+	// orgsMet are the organizations whose keys were ever here, listMet whether a
+	// control-plane list was, and onNewOrg what SetOnNewOrg set. Guarded by mu.
+	orgsMet  map[string]struct{}
+	listMet  bool
+	onNewOrg func(orgID string, since time.Time)
 	// gone holds, by hash, the keys that a key sync removed, with the time its list
 	// was fetched, for as long as another replica's copy of one can last: the list
 	// decides over the copy. Guarded by mu.
@@ -632,6 +637,7 @@ func (ks *KeyStore) lookupOrFetch(ctx context.Context, hash string) *APIKey {
 	}
 	fetched.takeLimitsFromMetadata()
 	ks.markAddedLocked(fetched)
+	ks.meetOrgLocked(fetched.Metadata["org_id"], ks.now())
 	ks.byHash[hash] = fetched
 	ks.byID[fetched.ID] = fetched
 	return fetched
@@ -686,6 +692,18 @@ func (ks *KeyStore) Get(id string) *APIKey {
 	ks.mu.RLock()
 	defer ks.mu.RUnlock()
 	return ks.byID[id]
+}
+
+// IsActiveForOrg reports whether the key with id exists, is active (not revoked
+// or expired), and belongs to orgID, all checked under the store lock.
+func (ks *KeyStore) IsActiveForOrg(id, orgID string) bool {
+	ks.mu.RLock()
+	defer ks.mu.RUnlock()
+	k := ks.byID[id]
+	if k == nil || !k.IsActive() {
+		return false
+	}
+	return k.Metadata["org_id"] == orgID
 }
 
 // List returns all canonical keys. Snapshot each before reading mutable fields.
@@ -830,12 +848,14 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 	now := ks.now()
 	// A platform-minted ephemeral key (a sandbox run's key) may carry its
 	// expiry in metadata instead of the admin API's expires_at: honour
-	// metadata expires_at (RFC 3339) or ttl_seconds when none was passed.
-	if expiresAt == nil {
+	// metadata expires_at (RFC 3339) or ttl_seconds when none was passed. On
+	// any other key these names are the customer's own tags and set no expiry.
+	ephemeral := strings.EqualFold(strings.TrimSpace(metadata["ephemeral"]), "true")
+	if ephemeral && expiresAt == nil {
 		expiresAt = metadataExpiry(metadata, now)
 	}
 	source := "sync"
-	if expiresAt != nil && strings.EqualFold(strings.TrimSpace(metadata["ephemeral"]), "true") {
+	if ephemeral && expiresAt != nil {
 		// Kept through key syncs until it expires (the control plane never
 		// lists it); an ephemeral key always has an expiry, so it cannot
 		// outlive a sync forever.
@@ -866,6 +886,7 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 	ks.markAddedLocked(key)
 
 	key.MetadataEnforcement = metadataEnforcementOrOff(enforcementMode)
+	ks.meetOrgLocked(key.Metadata["org_id"], ks.now())
 	ks.byHash[hash] = key
 	ks.byID[id] = key
 
@@ -1459,9 +1480,10 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 			continue
 		}
 		if existing, exists := ks.byHash[sk.KeyHash]; exists {
-			// The key already holds this secret: a push may still end its
-			// previous secret early (TH-14033).
-			ks.shortenPreviousLocked(existing, sk)
+			// The key already holds this secret: apply any notice updates to
+			// its previous secret, prefix, and expiry without waiting for the
+			// next periodic walk.
+			ks.applyNoticeUpdateLocked(existing, sk)
 			continue
 		}
 
@@ -1469,8 +1491,9 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		if id == "" {
 			id = newKeyID()
 		}
-		// A secret rotation: the same key under a new hash (TH-14033).
-		if existing := ks.byID[id]; existing != nil && sk.PrevExpiresAt != nil {
+		// A secret rotation: the same key under a new hash (either with a
+		// grace expiry or naming the replaced hash directly).
+		if existing := ks.byID[id]; existing != nil && isRotationNotice(existing, sk) {
 			if ks.rotateLocked(existing, sk) {
 				added++
 			}
@@ -1487,6 +1510,7 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		key.mintedAt = ks.now()
 		ks.markAddedLocked(key)
 
+		ks.meetOrgLocked(key.Metadata["org_id"], ks.now())
 		ks.byHash[sk.KeyHash] = key
 		ks.byID[id] = key
 		ks.indexPrevLocked(key)
@@ -1666,6 +1690,7 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 		}
 	}
 
+	ks.meetListLocked(keys)
 	for _, sk := range keys {
 		if sk.KeyHash == "" || refused[sk.ID] {
 			continue
@@ -1806,6 +1831,7 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 	// Load the new set from the control plane.
 	requireOwner := ks.latched733
 	loaded := 0
+	ks.meetListLocked(keys)
 	for _, sk := range keys {
 		if sk.KeyHash == "" || refused[sk.ID] {
 			continue

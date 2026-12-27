@@ -3,6 +3,7 @@ package toolpolicy
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -75,6 +76,34 @@ func TestGlobalDenyStrip(t *testing.T) {
 	}
 	if rc.Metadata["tools_requested"] != "4" {
 		t.Fatalf("expected tools_requested=4, got %q", rc.Metadata["tools_requested"])
+	}
+}
+
+// A provider refuses a choice without a tool, and one that names a tool it does not get.
+func TestChoiceOfAStrippedTool(t *testing.T) {
+	const pick, allowed = `{"type":"function","function":{"name":"send_email"}}`, `{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","function":{"name":"send_email"}}]}}`
+	for _, tc := range []struct {
+		name, tools, choice, want string
+		parallel                  bool
+	}{
+		{"none left", "send_email", `"auto"`, "", false},
+		{"none left, by name", "send_email", pick, "", false},
+		{"by name", "search,send_email", pick, "", true},
+		{"another by name", "search,send_email", `{"type":"function","function":{"name":"search"}}`, `{"type":"function","function":{"name":"search"}}`, true},
+		{"any", "search,send_email", `"required"`, `"required"`, true},
+		{"a list of allowed tools", "search,send_email", allowed, allowed, true},
+		{"nothing stripped", "search", pick, pick, true},
+	} {
+		rc := makeRC(strings.Split(tc.tools, ",")...)
+		no := false
+		rc.Request.ToolChoice, rc.Request.ParallelToolCalls = json.RawMessage(tc.choice), &no
+		p := New(config.ToolPolicyConfig{Enabled: true, Deny: []string{"send_email"}}, nil)
+		if result := p.ProcessRequest(context.Background(), rc); result.Error != nil {
+			t.Fatal(tc.name, result.Error)
+		}
+		if got := string(rc.Request.ToolChoice); got != tc.want || (rc.Request.ParallelToolCalls != nil) != tc.parallel {
+			t.Errorf("%s: tool_choice %s, parallel_tool_calls %v, want %s and %t", tc.name, got, rc.Request.ParallelToolCalls, tc.want, tc.parallel)
+		}
 	}
 }
 

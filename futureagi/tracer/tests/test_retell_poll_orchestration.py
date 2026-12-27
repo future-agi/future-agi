@@ -117,6 +117,9 @@ class _FakeRow:
     deleted: bool = (
         False  # soft-delete flag: `objects` hides it, `all_objects` must not
     )
+    project: SimpleNamespace = field(
+        default_factory=lambda: SimpleNamespace(deleted=False)
+    )
 
 
 def _q_matches(row: _FakeRow, node) -> bool:
@@ -135,6 +138,8 @@ def _q_matches(row: _FakeRow, node) -> bool:
         return fval is not None and fval > value
     if op_name == "isnull":
         return (fval is None) is value
+    if fval is not None and hasattr(fval, op_name):
+        return getattr(fval, op_name) == value
     raise NotImplementedError(op_name)
 
 
@@ -5112,7 +5117,11 @@ def test_fetch_logs_for_provider_passes_deadline_to_other_providers(
     )
     _freeze_now(monkeypatch, now)
     monkeypatch.setattr(collector_ingest, "provider_import_poll_enabled", lambda: True)
-    monkeypatch.setattr(op.ObservabilityProvider.objects, "get", lambda id: provider)
+    monkeypatch.setattr(
+        op.ObservabilityProvider.objects,
+        "get",
+        lambda id, project__deleted=False: provider,
+    )
     monkeypatch.setattr(op, "_record_provider_sync_success", lambda *_a, **_kw: None)
     seen: list[dict] = []
 

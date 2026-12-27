@@ -20,6 +20,8 @@ type attemptCost struct {
 	// reportedUSD is the upstream's stated cost in USD, unrounded, when the
 	// attempt was priced at it (source provider_reported).
 	reportedUSD float64
+	// unpricedTier is the service tier of the answer that the list has no price for.
+	unpricedTier string
 }
 
 // FinalizeRequest prices every attempt of rc and fills rc.Billing.
@@ -70,7 +72,7 @@ func (p *Plugin) FinalizeRequest(rc *models.RequestContext) {
 		return
 	}
 	if rc.Metadata["billing_mode"] == models.BillingModeManaged && rc.Request != nil && !rc.Request.Stream && rc.Response != nil && rc.Response.Usage.NeedsTokenEstimate() {
-		rc.Response.Usage = billing.CompleteUsage(rc.Response.Usage, billing.EstimateResponseUsage(rc.Request, rc.Response))
+		rc.Response.Usage = billing.CompleteUsage(rc.Response.Usage, billing.EstimateResponseUsage(rc.SentRequest(), rc.Response))
 	}
 	attempts := rc.AttemptsSnapshot()
 	recorded := len(attempts) > 0
@@ -98,6 +100,7 @@ func (p *Plugin) FinalizeRequest(rc *models.RequestContext) {
 	costs := make([]attemptCost, len(attempts))
 	for i := range attempts {
 		costs[i] = p.priceAttempt(rc, &attempts[i], i == serving)
+		p.warnUnpricedTier(rc, &attempts[i], costs[i])
 		if recorded {
 			c := costs[i]
 			rc.UpdateAttempt(attempts[i].AttemptID, func(a *models.Attempt) {
@@ -135,6 +138,7 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 		c.estimated = a.UsageEstimated || rc.Metadata["usage_estimated"] == "true"
 	}
 	usage := attemptUsage(rc, a, serving)
+	setPricedTier(rc, a, usage, serving)
 	if result, ok := p.priceOwned(rc, a, usage, serving); ok {
 		return result
 	}
@@ -225,6 +229,9 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 		if !c.managed && !prepaidKey(rc) && p.priceAfterMiss(rc, &priced, usage, listSource, serving, modality, orgPricingSnapshot, &c) {
 			return c
 		}
+		if !c.managed && !modality && usage != nil && listSource == models.CostSourceUnpriced && p.priceAtListPrice(rc, &priced, usage, serving, &c) {
+			return c
+		}
 		if c.managed {
 			countUnpricedManaged()
 			slog.Warn("managed attempt has no price; it was not billed",
@@ -245,6 +252,10 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 func (p *Plugin) priceTokens(rc *models.RequestContext, a *models.Attempt, usage *models.Usage, card models.PriceCard, source models.CostSource, reported bool, c *attemptCost) bool {
 	var got string
 	ok, skipFallback := false, false
+	listed := card // the fee of a tool is not a price of the tier
+	if !reported {
+		card = p.cardAtTier(rc, a, usage, card, source, c)
+	}
 	if !c.managed && !reported && rc.EndpointType != "decision" && rc.EndpointType != "embedding" {
 		if usd, priced, handled := p.priceBYOKModelDBOrOrg(rc, a, usage, card, source); handled {
 			skipFallback = true
@@ -274,7 +285,7 @@ func (p *Plugin) priceTokens(rc *models.RequestContext, a *models.Attempt, usage
 			ok = true
 		}
 	}
-	p.addServerToolFees(rc, a, usage, card, ok, c)
+	p.addServerToolFees(rc, a, usage, listed, ok, c)
 	return ok
 }
 
@@ -336,7 +347,8 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 	}
 	fromCache := rc.Flags.CacheHit || rc.Metadata["cache_status"] == "hit_exact" || rc.Metadata["cache_status"] == "hit_semantic"
 	opts := modeldb.CostOptions{
-		Cached: rc.Metadata["cache_status"] == "hit",
+		Cached:      rc.Metadata["cache_status"] == "hit",
+		ServiceTier: usage.ServiceTier,
 	}
 	if !fromCache {
 		opts.ReadTokens = usage.CachedTokens()
@@ -385,11 +397,13 @@ func (p *Plugin) priceBYOKTokens(rc *models.RequestContext, a *models.Attempt, p
 				}
 			}
 		}
-		for _, model := range orgCandidates {
-			if cat, ok := db.ProviderPricingAt(model, a.Provider, table, billingTime(rc)); ok && cat.InputPerToken > 0 {
-				input := cat.OrgPromptCost(prompt, opts, card.Prompt)
-				output := float64(completion) * card.Completion
-				return input + output, true, true
+		for _, list := range []*modeldb.ModelDB{db, db.WithListPrices()} {
+			for _, model := range orgCandidates {
+				if cat, ok := list.ProviderPricingAt(model, a.Provider, table, billingTime(rc)); ok && cat.InputPerToken > 0 {
+					input := cat.OrgPromptCost(prompt, opts, card.Prompt)
+					output := float64(completion) * card.Completion
+					return input + output, true, true
+				}
 			}
 		}
 	}

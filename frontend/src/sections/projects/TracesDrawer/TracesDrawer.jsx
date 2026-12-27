@@ -319,6 +319,9 @@ const TracesDrawer = ({
             rowData={sessionMetadata}
             isNextLoading={isNextLoading}
             isPrevLoading={isPrevLoading}
+            initialLoading={isInitialLoading}
+            projectId={projectIdToUse}
+            sessionId={activeSessionId}
           />
           {notice}
           <Box display="flex" gap={1}>

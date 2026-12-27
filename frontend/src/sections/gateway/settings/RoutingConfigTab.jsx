@@ -31,13 +31,19 @@ import {
   ROUTING_STRATEGY_CHOICES,
   routingStrategyChoice,
 } from "../fallbacks/fallbackSwitches";
+import { RETRY_DEFAULTS } from "../fallbacks/retryDefaults";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { storedRoutingOnly } from "./routingNotApplied";
 import { isModelTimeout, lowerTimeoutLimits } from "./modelTimeoutLimits";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
 import { atFieldSx, fieldRowSx } from "../components/frame/fieldRow";
-import { statusCode, useTyped } from "./typedEntries";
+import {
+  fallbackField,
+  statusCode,
+  useOfferedModels,
+  useTyped,
+} from "./typedEntries";
 
 // ---------- Section wrapper for collapsible cards ----------
 // The header is a button that says whether the section is open; Enter or
@@ -197,6 +203,7 @@ const RoutingConfigTab = ({
     const updated = { ...fallbacks };
     delete updated[primary];
     onChange({ ...config, model_fallbacks: updated });
+    type({ [fallbackField(primary)]: "" });
   };
 
   const fallbackEntries = Object.entries(fallbacks);
@@ -334,6 +341,9 @@ const RoutingConfigTab = ({
   // Model timeouts config
   const modelTimeouts = config.model_timeouts || config.modelTimeouts || {};
   const newTimeoutModel = typed.timeoutModel ?? "";
+  const timeoutModels = useOfferedModels(availableModels, newTimeoutModel, () =>
+    type({ timeoutModel: "" }),
+  );
   const newTimeoutValue = typed.timeout ?? "";
   const timeoutUnreadable =
     newTimeoutValue.trim() !== "" && !isModelTimeout(newTimeoutValue);
@@ -1090,7 +1100,11 @@ const RoutingConfigTab = ({
                   size="small"
                   type="number"
                   label="Max retries"
-                  value={retryConfig.max_retries ?? retryConfig.maxRetries ?? 3}
+                  value={
+                    retryConfig.max_retries ??
+                    retryConfig.maxRetries ??
+                    RETRY_DEFAULTS.maxRetries
+                  }
                   onChange={(e) =>
                     handleNestedChange(
                       "retry",
@@ -1107,7 +1121,7 @@ const RoutingConfigTab = ({
                   value={
                     retryConfig.initial_delay ??
                     retryConfig.initialDelay ??
-                    "500ms"
+                    RETRY_DEFAULTS.initialDelay
                   }
                   onChange={(e) =>
                     handleNestedChange("retry", "initial_delay", e.target.value)
@@ -1118,7 +1132,11 @@ const RoutingConfigTab = ({
                 <TextField
                   size="small"
                   label="Max delay"
-                  value={retryConfig.max_delay ?? retryConfig.maxDelay ?? "30s"}
+                  value={
+                    retryConfig.max_delay ??
+                    retryConfig.maxDelay ??
+                    RETRY_DEFAULTS.maxDelay
+                  }
                   onChange={(e) =>
                     handleNestedChange("retry", "max_delay", e.target.value)
                   }
@@ -1129,7 +1147,7 @@ const RoutingConfigTab = ({
                   size="small"
                   type="number"
                   label="Multiplier"
-                  value={retryConfig.multiplier ?? 2.0}
+                  value={retryConfig.multiplier ?? RETRY_DEFAULTS.multiplier}
                   onChange={(e) =>
                     handleNestedChange(
                       "retry",
@@ -1267,12 +1285,14 @@ const RoutingConfigTab = ({
               select
               size="small"
               label="Model"
-              value={newTimeoutModel}
+              value={
+                timeoutModels.includes(newTimeoutModel) ? newTimeoutModel : ""
+              }
               onChange={(e) => type({ timeoutModel: e.target.value })}
               sx={{ minWidth: 200 }}
             >
               <MenuItem value="">None</MenuItem>
-              {availableModels.map((m) => (
+              {timeoutModels.map((m) => (
                 <MenuItem key={m} value={m}>
                   {m}
                 </MenuItem>

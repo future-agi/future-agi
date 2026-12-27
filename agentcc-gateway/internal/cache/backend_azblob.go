@@ -89,8 +89,8 @@ func (a *AzBlobBackend) Get(key string) (*models.ChatCompletionResponse, bool) {
 		}
 	}
 
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCacheObjectBytes+1))
+	if err != nil || int64(len(body)) > maxCacheObjectBytes {
 		return nil, false
 	}
 
@@ -99,9 +99,9 @@ func (a *AzBlobBackend) Get(key string) (*models.ChatCompletionResponse, bool) {
 		if err != nil {
 			return nil, false
 		}
-		body, err = io.ReadAll(gr)
+		body, err = io.ReadAll(io.LimitReader(gr, maxCacheObjectBytes+1))
 		gr.Close()
-		if err != nil {
+		if err != nil || int64(len(body)) > maxCacheObjectBytes {
 			return nil, false
 		}
 	}

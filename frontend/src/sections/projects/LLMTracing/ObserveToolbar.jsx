@@ -1171,6 +1171,7 @@ const ObserveToolbar = ({
                 filters={bulkExport.filters}
                 attributeKeys={bulkExport.attributeKeys}
                 bookmarkedOnly={bulkExport.bookmarkedOnly}
+                topic={bulkExport.topic}
                 compact
                 onOpenDialog={() => setExportAnchor(null)}
               />

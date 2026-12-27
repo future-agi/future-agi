@@ -127,6 +127,10 @@ export function formValuesFor(meta, check, actionOf, defaultThreshold = 0.8) {
       // Keep explicit null/empty and absent policy modes distinct. Only a new
       // rule gets the catalog default; an existing rule needs deliberate repair.
       fields[field.key] = value;
+    } else if (field.type === "switch") {
+      // Off is stored as no value. The default is for a new rule alone: a
+      // stored one without a value is shown as it runs.
+      fields[field.key] = check ? value === true : field.defaultValue === true;
     } else if (field.type === "password") {
       // Write-only: a stored credential is never put back on screen.
       fields[field.key] = "";
@@ -154,6 +158,19 @@ export function formValuesFor(meta, check, actionOf, defaultThreshold = 0.8) {
     fields,
     storedSecrets,
   };
+}
+
+/**
+ * What a new check that is turned on without its form starts with: the settings
+ * that are on in a new rule. Undefined when it has none.
+ */
+export function startingConfig(meta) {
+  const on = (meta?.fields || []).filter(
+    ({ type, defaultValue }) => type === "switch" && defaultValue === true,
+  );
+  return on.length
+    ? Object.fromEntries(on.map(({ key }) => [key, true]))
+    : undefined;
 }
 
 /**
@@ -198,6 +215,8 @@ export function formToConfig(
     } else if (LIST_TYPES.has(type)) {
       const list = Array.isArray(value) ? value : [];
       put(list, list.length > 0);
+    } else if (type === "switch") {
+      put(true, value === true);
     } else if (type === "number") {
       put(Number(value), isSet(value) && !Number.isNaN(Number(value)));
     } else if (STRING_TYPES.has(type) || !type) {

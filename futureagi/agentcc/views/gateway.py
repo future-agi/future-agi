@@ -152,6 +152,7 @@ from agentcc.serializers.provider_credential import (
     not_finite_error,
     nul_character_error,
     out_of_range_error,
+    passes_unknown_options,
     saved_credentials,
     sends_new_aws_key_id,
     stated_api_path_prefix,
@@ -162,6 +163,12 @@ from agentcc.services import mcp_admin
 from agentcc.services.alert_channels import (
     edit_alert_channel,
     send_stored_channel_test,
+)
+from agentcc.services.approval_store import (
+    NO_STORE_CODE,
+    NO_STORE_MESSAGE,
+    approval_store,
+    refused_switch_on,
 )
 from agentcc.services.budget_validation import (
     budget_keys_validation_error,
@@ -187,6 +194,7 @@ from agentcc.services.config_push import (
     validate_org_config,
 )
 from agentcc.services.config_sync_receipts import collect_sync_warnings
+from agentcc.services.config_values import reject_changed_bad_values
 from agentcc.services.connector_virtual_bundles import virtual_servers_enabled
 from agentcc.services.credential_manager import (
     CREDENTIAL_FIELD_SPELLINGS,
@@ -222,6 +230,7 @@ from agentcc.services.guardrail_sync import (
     strip_guardrails_internal_keys,
     submitted_guardrail_secret_keys,
 )
+from agentcc.services.log_mode_offer import refuse_mode_not_offered
 from agentcc.services.managed_connector_catalog import (
     mcp_managed_server_entry_error,
     mcp_managed_servers_write_error,
@@ -270,6 +279,16 @@ from agentcc.services.provider_key_hint import (
     with_key_hint,
 )
 from agentcc.services.provider_label import MANAGED
+from agentcc.services.request_tag_budgets import (
+    older_gateway_note,
+    save_tag_budgets,
+    waiting_tag_budgets,
+)
+from agentcc.services.retention import (
+    log_retention_state,
+    save_entered_retention,
+    without_cleared_days,
+)
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
     GATEWAY_SILENT,
@@ -742,7 +761,7 @@ def _refuse_new_check_error(section, org):
 
 def _guardrail_notes_of(config):
     """What a save answers about saved checks with a mistake; nothing without one."""
-    notes = guardrail_notes(config.guardrails)
+    notes = guardrail_notes(config.guardrails, org_id=config.organization_id)
     return {"guardrail_notes": notes} if notes else {}
 
 
@@ -1394,6 +1413,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     "conn_pool_size": cred.conn_pool_size,
                     "has_api_key": has_api_key,
                 }
+                if passes_unknown_options(cred.extra_config):
+                    entry["pass_unknown_options"] = True
                 if is_admin_or_owner and has_api_key:
                     entry["key_hint"] = public_key_hint(cred)
                 providers_map[cred.provider_name] = entry
@@ -1520,6 +1541,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             result["providers"] = providers_map
             result["gateway_log_storage_mode"] = storage_mode
             result["logging"] = logging_info
+            if org is not None:
+                result["log_retention"] = log_retention_state(
+                    org, org_config.privacy if org_config is not None else None
+                )
+                result["waiting_tag_budgets"] = waiting_tag_budgets(
+                    org.id, org_config.budgets if org_config is not None else None
+                )
             if gateway_node_batch is not None:
                 result["batch"] = gateway_node_batch
             gateway_info: dict[str, Any] = {"status": gateway_status}
@@ -1627,6 +1655,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 if field in config_patch:
                     refuse_control_characters(field, config_patch[field])
                     refuse_ciphertext(field, config_patch[field])
+            if refused_switch_on(org, config_patch.get("mcp")):
+                return self._gm.custom_error_response(
+                    409, NO_STORE_MESSAGE, code=NO_STORE_CODE
+                )
 
             def _deep_merge(base, patch):
                 """Recursively merge patch into base. None values = delete."""
@@ -1845,6 +1877,16 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             submitted, organization=org, lookups=lookups
                         )
                     setattr(cfg, field, value)
+                if "privacy" in config_patch:
+                    cfg.privacy = without_cleared_days(
+                        config_patch["privacy"], cfg.privacy
+                    )
+
+            def _saved(cfg: AgentccOrgConfig) -> None:
+                if "privacy" in config_patch:
+                    save_entered_retention(
+                        org, config_patch["privacy"], cfg.privacy, request.user
+                    )
 
             updater = _validate_guardrail_edit(
                 _updater,
@@ -1860,8 +1902,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 expected_version=expected_version,
                 expected_sections=tuple(config_patch),
                 lock_credentials=bool(mcp_servers),
+                on_saved=_saved,
             )
             data = {"version": new_config.version, "gateway_synced": synced}
+            data |= older_gateway_note(org.id)
             if "guardrails" in config_patch:
                 data |= _guardrail_notes_of(new_config)
             if not synced:
@@ -3677,6 +3721,12 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             },
         }
         caps = probe_gateway_runtime_capabilities()
+        # Approvals are part of MCP: a gateway with MCP off, down or too old to
+        # say has none, so it is not asked for their store.
+        if caps.get("mcp_enabled") is True:
+            store = approval_store()
+            if store is not None:
+                payload["features"]["approval_store"] = store
         profile = caps.get("deployment_profile")
         if profile:
             payload["deployment_profile"] = profile
@@ -4137,7 +4187,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 org, gateway_mcp_admin.list_resources, "uri", uri
             )
             result = client.mcp_read_resource(org.id, uri, vs)
-            return self._gm.success_response(mcp_admin.with_access_refusal(result))
+            return self._gm.success_response(mcp_admin.with_access_refusal(result, vs))
         except mcp_admin.ToolRunRefused as e:
             return self._gm.success_response({"code": e.code, "error": e.message})
         except GatewayClientError as e:
@@ -4173,7 +4223,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 org, gateway_mcp_admin.list_prompts, "name", name
             )
             result = client.mcp_get_prompt(org.id, name, arguments, vs)
-            return self._gm.success_response(mcp_admin.with_access_refusal(result))
+            return self._gm.success_response(mcp_admin.with_access_refusal(result, vs))
         except mcp_admin.ToolRunRefused as e:
             return self._gm.success_response({"code": e.code, "error": e.message})
         except GatewayClientError as e:
@@ -4198,6 +4248,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         expected_version=None,
         expected_sections=(),
         lock_credentials=False,
+        on_saved: Callable[[AgentccOrgConfig], None] | None = None,
     ):
         with collect_sync_warnings() as warnings, transaction.atomic():
             if lock_credentials:
@@ -4262,7 +4313,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 )
             # A copy, so an updater that edits routing in place still compares.
             stored_routing = copy.deepcopy(new_config.routing)
+            stored_budgets = copy.deepcopy(new_config.budgets)
             updater_fn(new_config)
+            new_config.budgets = save_tag_budgets(
+                org, new_config.budgets, stored_budgets
+            )
             refuse_new_routing_secrets(new_config.routing, stored_routing)
             if ui_policy_created and ui_policy is not None:
                 ui_policy.refresh_from_db(fields=["checks", "encrypted_check_configs"])
@@ -4271,9 +4326,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             # Fail closed: a version the gateway contract rejects must not
             # become active. Raising here rolls the whole save back.
             validate_org_config(new_config)
+            reject_changed_bad_values(new_config, active_config)
             require_licence_to_turn_on(active_config, new_config)
+            refuse_mode_not_offered(active_config, new_config)
             require_cap_ledger_for_activation(active_config, new_config)
             new_config.save()
+            if on_saved is not None:
+                on_saved(new_config)
 
         # After the commit: the removal of a replaced token has run then.
         synced = self._push_current_config(org, new_config)

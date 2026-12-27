@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -119,5 +123,67 @@ func TestOutcomeSignalKeysCarryTheRedisPrefix(t *testing.T) {
 				t.Errorf("PTTL(%s) = %v, want within (0, 1h]", last, pttl)
 			}
 		})
+	}
+}
+
+// The statistics that routing learns from have a fallback, a key check has none: Redis
+// calls of the first that end too late must not make the gateway stop asking for the second.
+func TestLateSignalCallsLeaveTheKeyCheckOnRedis(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	var signals, checks atomic.Int32
+	serve := func(conn net.Conn) {
+		defer conn.Close()
+		for in := bufio.NewReader(conn); ; {
+			args, err := readTestCommand(in)
+			if err != nil {
+				return
+			}
+			reply := "-ERR unknown command\r\n"
+			switch strings.ToLower(args[0]) {
+			case "hello", "client":
+			case "ping":
+				reply = "+PONG\r\n"
+			case "sismember":
+				checks.Add(1)
+				reply = ":0\r\n"
+			default: // a signal: no answer in time
+				signals.Add(1)
+				continue
+			}
+			if _, err := conn.Write([]byte(reply)); err != nil {
+				return
+			}
+		}
+	}
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go serve(conn)
+		}
+	}()
+	client, err := redisstate.NewClient(redisstate.Config{Address: listener.Addr().String(), Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+
+	pins, counts := newSignalStores(client, "test:")
+	for i := range 5 {
+		pins.Get(t.Context(), "org-1", fmt.Sprint(i), affinity.ClassMain)
+		counts.Last(t.Context(), "org-1", fmt.Sprint(i))
+	}
+	if n := signals.Load(); n != 3 {
+		t.Errorf("%d signal calls reached Redis, want 3: after them the stores use memory", n)
+	}
+	revoked, err := redisstate.NewKeyRevocationBroadcaster(client).CheckCredentialRevocation(t.Context(), "key-1", strings.Repeat("a", 64))
+	if err != nil || revoked || checks.Load() != 2 {
+		t.Errorf("the key check = %v, %v after %d reads, want an answer from Redis", revoked, err, checks.Load())
 	}
 }

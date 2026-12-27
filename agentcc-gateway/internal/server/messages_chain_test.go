@@ -228,6 +228,23 @@ func TestMessagesThreadGoesOutAsWrittenBesideAChain(t *testing.T) {
 	}
 }
 
+// A max_tokens below 1 is no reason to send the body as written, which Anthropic would
+// refuse: beside a chain the model gets the adapter's own limit, and a header says so.
+func TestAMessagesLimitBelowOneBesideAChain(t *testing.T) {
+	for _, limit := range []string{"0", "-1", "null"} {
+		host := startMessagesHost(t, func(sent string, _ int, stream bool) (int, string) { return http.StatusOK, chainAnswer(sent, stream) })
+		srv := chainGateway(t, host, host, r7StartUpstream(t, nil), `"model_fallbacks":{"org-model":["gpt-other","org-model-2"]}`)
+		w := postMessages(t, srv, "/v1/messages", r7CustA, `{"model":"org-model","max_tokens":`+limit+`,"messages":[{"role":"user","content":"hello"}]}`)
+		drops := "max_tokens_unsupported"
+		if limit == "null" {
+			drops = ""
+		}
+		if bodies, _, _, _ := host.calls(); w.Code != http.StatusOK || len(bodies) != 1 || !strings.Contains(bodies[0], `"max_tokens":4096`) || w.Header().Get("x-agentcc-translation-drops") != drops {
+			t.Errorf("max_tokens %s: %d, header %q, sent %q: %s", limit, w.Code, w.Header().Get("x-agentcc-translation-drops"), bodies, w.Body)
+		}
+	}
+}
+
 // A body that goes out as written cannot be lowered to fit a maximum price, so a
 // request that names one is refused before any provider is called, as it is without
 // a chain.
@@ -357,7 +374,13 @@ func TestClaudeCodeRequestsToTheGatewaysOwnProviders(t *testing.T) {
 	serve := func(sent string, _ int, stream bool) (int, string) { return http.StatusOK, chainAnswer(sent, stream) }
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("mixed APIs/stream=%v", stream), func(t *testing.T) {
-			alpha, beta, other := startMessagesHost(t, serve), startMessagesHost(t, serve), startMessagesHost(t, serve)
+			alpha, beta := startMessagesHost(t, serve), startMessagesHost(t, serve)
+			other := startMessagesHost(t, func(_ string, _ int, stream bool) (int, string) {
+				if stream {
+					return http.StatusOK, chatStream
+				}
+				return http.StatusOK, chatAnswer
+			})
 			cfg := config.DefaultConfig()
 			var targets []config.RoutingTargetConfig
 			for id, host := range map[string]*messagesHost{"alpha": alpha, "beta": beta, "other": other} {
@@ -376,7 +399,7 @@ func TestClaudeCodeRequestsToTheGatewaysOwnProviders(t *testing.T) {
 			for call := 1; call <= 9; call++ {
 				if status, body := ask(t, gateway, "m", stream); status == http.StatusOK && body == chainAnswer("m", stream) {
 					passed++
-				} else if status != http.StatusNotImplemented && status != http.StatusBadRequest { // the route itself chose the other API: translated or refused, not this road
+				} else if translated := status == http.StatusOK && strings.Contains(body, `"text":"ok"`); !translated && status != http.StatusNotImplemented && status != http.StatusBadRequest { // the route itself chose the other API: translated or refused, not this road
 					t.Errorf("call %d -> %d %s", call, status, body)
 				}
 			}

@@ -40,17 +40,17 @@ func mockImageDownloadClient(t *testing.T, mediaType, body string) {
 
 // An image URL in a request must not reach an internal address, including
 // the metadata services outside link-local.
-func TestDownloadImageAsBase64_RefusesInternalAddresses(t *testing.T) {
+func TestNamedFile_RefusesInternalAddresses(t *testing.T) {
 	for _, url := range []string{
 		"http://127.0.0.1/cat.png",
 		"http://100.64.0.1/cat.png",
 		"http://100.100.100.200/latest/meta-data", // Alibaba Cloud metadata
 		"http://168.63.129.16/machine",            // Azure WireServer
 	} {
-		_, _, err := downloadImageAsBase64(url)
+		_, _, err := newNamedFiles(t.Context()).load(url)
 		var blocked *netguard.BlockedError
 		if !errors.As(err, &blocked) {
-			t.Errorf("downloadImageAsBase64(%q) = %v, want the connection refused", url, err)
+			t.Errorf("load(%q) = %v, want the connection refused", url, err)
 		}
 	}
 }
@@ -905,7 +905,7 @@ func TestConvertImageToBedrock_DataURI_JPEG(t *testing.T) {
 func TestConvertImageToBedrock_HTTPURL(t *testing.T) {
 	mockImageDownloadClient(t, "image/jpeg", "photo-bytes")
 
-	block := convertImageToBedrock("https://example.com/photo.jpg")
+	block := newNamedFiles(t.Context()).image("https://example.com/photo.jpg")
 	if block == nil {
 		t.Fatal("expected non-nil block")
 	}
@@ -1307,6 +1307,9 @@ func TestTranslateResponse_StopReasonMapping(t *testing.T) {
 		{"refusal", "refusal", "content_filter"},
 		{"content filtered", "content_filtered", "content_filter"},
 		{"guardrail", "guardrail_intervened", "content_filter"},
+		{"malformed output", "malformed_model_output", "length"},
+		{"malformed call", "malformed_tool_use", "length"},
+		{"paused", "pause_turn", "length"},
 		{"unknown_reason", "unknown_reason", "stop"},
 		{"empty_reason", "", "stop"},
 	}
@@ -1928,6 +1931,7 @@ func TestBuildConverseRequest_DoesNotMergeUserFollowingToolResult(t *testing.T) 
 			{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"result"`)},
 			{Role: "user", Content: json.RawMessage(`"and now Y"`)},
 		},
+		Tools: []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "f"}}},
 	}
 
 	cr, _ := buildConverseRequest(req)

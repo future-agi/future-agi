@@ -21,6 +21,7 @@ from tracer.services.clickhouse.bounded_graph_reads import (
 )
 from tracer.services.clickhouse.exact_graph_reads import (
     ExactGraphReadError,
+    _effective_graph_interval,
     read_exact_session_system_graph,
     session_graph_reads_lean_roots,
     session_graph_root_estimate_sql,
@@ -32,6 +33,8 @@ from tracer.services.clickhouse.graph_dispatch import (
     OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
     _pending_graph_payload,
     _require_rollup_result_shape,
+    _snapshot_keeps_coarse_interval,
+    _without_exact_bucket_interval,
     degraded_graph_response,
     fetch_annotation_graph_ch,
     fetch_eval_graph_ch,
@@ -938,6 +941,11 @@ def _requested_session_system_metric(call: dict[str, Any]) -> str | None:
     return str(config.get("id") or "session_count")
 
 
+def _windowed_interval(filters: list[dict[str, Any]], interval: str) -> str:
+    window = BaseQueryBuilder.analyze_bounded_datetime_filters(filters, strict=True)
+    return _effective_graph_interval(interval, window.start, window.end)
+
+
 @stamps_metric_statistic("session", _requested_session_system_metric)
 def fetch_session_graph_ch(
     *,
@@ -996,7 +1004,7 @@ def fetch_session_graph_ch(
                 analytics=_DeadlineBoundAnalytics(analytics, deadline),
                 project_id=str(project_id),
                 filters=filters,
-                interval=interval,
+                interval=_windowed_interval(filters, interval),
                 metric_id=metric_id,
                 started=started,
                 excluded_session_ids=_rollup_excluded_session_ids(str(project_id)),
@@ -1013,7 +1021,7 @@ def fetch_session_graph_ch(
                 ),
                 project_id=str(project_id),
                 filters=filters,
-                interval=interval,
+                interval=_windowed_interval(filters, interval),
                 metric_id=metric_id,
                 started=started,
                 deadline_ms=deadline_ms,
@@ -1042,10 +1050,19 @@ def fetch_session_graph_ch(
         can_schedule = bool(organization_id and workspace_id)
 
         def accept_snapshot(payload: Any) -> bool:
-            # A latency snapshot not marked as the mean is a miss.
+            # A latency snapshot not marked as the mean is a miss, and a
+            # month/year snapshot must carry the coarse-interval stamp.
             return snapshot_names_its_statistic(
                 _SESSION_GRAPH_NAMESPACE, metric_id, payload
+            ) and _snapshot_keeps_coarse_interval(
+                _SESSION_GRAPH_NAMESPACE, identity, payload
             )
+
+        def _strip_bucket_interval(payload: Any) -> dict[str, Any]:
+            cleaned = _without_exact_bucket_interval(payload)
+            if isinstance(cleaned, dict):
+                return cleaned
+            return {}
 
         if publishes_latency("session", metric_id) and session_latency_may_inline(
             analytics=analytics, project_id=str(project_id), filters=filters
@@ -1075,9 +1092,9 @@ def fetch_session_graph_ch(
                 and graph_payload_is_publishable(cached, allow_sampled=False)
             )
             if isinstance(cached, dict) and cached.get("query_refreshing") is True:
-                return cached
+                return _strip_bucket_interval(cached)
             if hit and not refresh and isinstance(cached, dict):
-                return cached
+                return _strip_bucket_interval(cached)
             if not hit:
                 inline = _inline_session_latency_graph(
                     analytics=analytics,
@@ -1095,14 +1112,16 @@ def fetch_session_graph_ch(
             # and the statement is not run inline; retrying cannot change the
             # missing workspace.
             raise BoundedGraphReadError("workspace_required", retryable=False)
-        return read_or_schedule_exact_snapshot(
-            _SESSION_GRAPH_NAMESPACE,
-            identity,
-            refresh=bool(refresh),
-            pending_payload=pending_payload,
-            accept_snapshot=accept_snapshot,
-            # A revisit of an open window serves the hit and refreshes it.
-            revalidate_open_window=True,
+        return _strip_bucket_interval(
+            read_or_schedule_exact_snapshot(
+                _SESSION_GRAPH_NAMESPACE,
+                identity,
+                refresh=bool(refresh),
+                pending_payload=pending_payload,
+                accept_snapshot=accept_snapshot,
+                # A revisit of an open window serves the hit and refreshes it.
+                revalidate_open_window=True,
+            )
         )
 
     # Eval and annotation graphs, like filtered system graphs, are exact

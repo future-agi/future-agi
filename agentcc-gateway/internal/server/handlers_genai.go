@@ -178,7 +178,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	case "countTokens":
 		rc.PassThrough = requestview.GeminiCountTokens(body, model)
 	case "embedContent":
-		rc.PassThrough = requestview.GeminiEmbedContent(body)
+		rc.PassThrough = requestview.GeminiEmbedContent(body, model)
 	}
 	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, rc.Model)
 	if err != nil {
@@ -202,6 +202,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
+	h.noteEndedModel(rc, orgCfg, rc.Provider, upstreamModel)
 	if apiErr := h.orgPolicyRefusal(rc, orgCfg, rc.Provider, upstreamModel, provider); apiErr != nil {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -261,7 +262,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		if action == "embedContent" {
 			// The checks on the request read the text embedded (its parts and
 			// its title), and the provider gets it with any rewrite of theirs.
-			embed := requestview.GeminiEmbedContent(body)
+			embed := requestview.GeminiEmbedContent(body, model)
 			rc.PassThrough = embed
 			call = func(ctx context.Context) ([]byte, int, http.Header, error) {
 				return gp.EmbedContent(ctx, model, embed.Body(), googleHeaders)
@@ -289,6 +290,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		passThrough := toolview.Gemini(body, model, action == "streamGenerateContent")
 		rc.PassThrough = passThrough
 		if grErr == nil && grReq != nil {
+			grReq.Model = model // Google's body has none: it stands in the address
 			rc.SelectedGuardrailRequest = grReq
 		}
 		if grErr != nil || !completeNativeInput("google", body) {
@@ -346,6 +348,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.Model = upstreamModel
 	canonicalReq.Stream = action == "streamGenerateContent"
 	canonicalReq.TranslatedFrom = "google"
+	h.tellsFirstForm(ctx, rc)
 
 	switch action {
 	case "generateContent":
@@ -400,19 +403,24 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 		}
 		recordServedBy(rc, gp)
 		if statusCode < 400 {
-			applyGenAIUsage(rc, respBody)
-			rc.GuardrailResponse = assistantText(genaiResponseText(respBody))
-			setNativeOutputProjection(rc, "google", respBody)
+			answerInTurn(ctx, respBody, func() {
+				applyGenAIUsage(rc, respBody)
+				rc.GuardrailResponse = assistantText(genaiResponseText(respBody))
+				setNativeOutputProjection(rc, "google", respBody)
+			})
 			// An output check reads the answer the client gets, every
 			// candidate of it, not only its usage.
 			if rc.Flags.AnswerReaders != 0 {
-				if answer, err := geminiprov.AnswerFromNative(respBody); err == nil {
-					giveChecksTheAnswer(rc, answer)
+				var answer *models.ChatCompletionResponse
+				var err error
+				answerInTurn(ctx, respBody, func() { answer, err = geminiprov.AnswerFromNative(respBody) })
+				if err == nil {
+					giveChecksTheAnswer(ctx, rc, answer)
 				} else {
 					markAnswerUnreadable(rc)
 				}
 			} else {
-				completeOutputInspection(rc)
+				inspectOutput(ctx, rc)
 			}
 		}
 		if refusal := validateNativeResponse(ctx, req, rc.Routing.ComputerUse, respBody); refusal != nil {
@@ -452,10 +460,12 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	if genaiCarriesError(bytes.TrimSpace(respBody)) {
-		respBody = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
-	}
-	w.Write(respBody)
+	answerInTurn(ctx, respBody, func() {
+		if genaiCarriesError(bytes.TrimSpace(respBody)) {
+			respBody = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
+		}
+	})
+	sendAnswer(ctx, w, respBody)
 }
 
 func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gp providers.GenAINativeProvider, model string, req models.NativeBody, headers map[string]string) {
@@ -798,7 +808,7 @@ func applyGenAIStreamUsageWithEstimate(rc *models.RequestContext, usage *genaifm
 	metered := usage.UsageEvidence()
 	if metered == nil && outputChars > 0 {
 		if rc.Request != nil {
-			metered = billing.EstimateUsage(rc.Request, outputChars)
+			metered = billing.EstimateUsage(rc.SentRequest(), outputChars)
 		} else {
 			completion := (outputChars + 3) / 4
 			metered = models.NewUsage(nil, &completion)
@@ -832,6 +842,7 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 			"request was answered internally but the response could not be formatted")
 		return
 	}
+	rc.Response.JoinAnswerParts() // a cached one can be a chat client's
 	out, err := translator.ResponseFromCanonical(rc.Response)
 	if err != nil {
 		h.setAgentccErrorHeaders(w, rc)
@@ -915,7 +926,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 	if genaiCarriesError(bytes.TrimSpace(respBody)) {
 		respBody = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
 	}
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 // nativeOnlyStatus is the status handleGenAINativeOnly answers with for the
@@ -946,13 +957,15 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	var canonicalResp *models.ChatCompletionResponse
 	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		var callErr error
-		canonicalResp, callErr = translatedChatCompletion(ctx, provider, canonicalReq)
+		canonicalResp, callErr = h.sendChat(ctx, rc, provider, canonicalReq, func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+			return translatedChatCompletion(ctx, provider, req)
+		})
 		if callErr != nil {
 			return callErr
 		}
 		recordServedBy(rc, provider)
 		rc.Response = canonicalResp
-		completeOutputInspection(rc)
+		inspectOutput(ctx, rc)
 		return nil
 	})
 	// An output check that withheld the answer is refused like a pre-stage
@@ -997,6 +1010,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	}
 	if canonicalResp == nil {
 		canonicalResp = rc.Response
+		canonicalResp.JoinAnswerParts() // a cached one can be a chat client's
 	}
 	if canonicalResp == nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
@@ -1025,7 +1039,9 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	}
 	h.recordAccountPoolOutcome(ctx, rc, nil)
 
-	respBody, marshalErr := translator.ResponseFromCanonical(canonicalResp)
+	var respBody []byte
+	var marshalErr error
+	answerInTurn(ctx, nil, func() { respBody, marshalErr = translator.ResponseFromCanonical(canonicalResp) })
 	if marshalErr != nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
 			Status:  http.StatusInternalServerError,
@@ -1042,7 +1058,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 // handleGenAIStreamViaCanonical routes a streaming Gemini
@@ -1071,22 +1087,30 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 
 	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		ttft.begin()
-		rawChunkCh, errCh = translatedStreamChatCompletion(ctx, provider, canonicalReq)
-		if rawChunkCh == nil {
-			return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
-		}
-		recordServedBy(rc, provider)
 		// Keep admission inside Process, before SSE headers and its single
 		// post-plugin pass. GenAI also waits past metadata-only prefixes so a
 		// credential refusal before model output retains the JSON contract.
-		var startErr error
-		var admitted *models.StreamChunk
-		admitted, errCh, startErr = awaitCanonicalStreamStart(ctx, rawChunkCh, errCh)
-		if startErr == nil {
-			first, prefixes, startErr = waitForManagedStreamStart(ctx, rawChunkCh, errCh, false, *admitted)
+		startErr := h.startStream(ctx, ctx, rc, provider, canonicalReq, func(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+			return translatedStreamChatCompletion(ctx, provider, req)
+		}, func(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error) error {
+			rawChunkCh, errCh = chunks, errs
+			if chunks == nil {
+				return nil
+			}
+			recordServedBy(rc, provider)
+			admitted, rest, err := awaitCanonicalStreamStart(ctx, chunks, errs)
+			errCh = rest
+			if err == nil {
+				first, prefixes, err = waitForManagedStreamStart(ctx, chunks, rest, false, *admitted)
+			}
+			return err
+		})
+		if rawChunkCh == nil {
+			return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
 		}
 		if startErr == nil {
 			ttft.record(rc)
+			noteRouteDrops(nil, rc, provider, canonicalReq) // the start says in which form it was sent
 		}
 		if startErr != nil {
 			if isServerShutdown(ctx) {
@@ -1102,7 +1126,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				startErr = models.ErrUpstreamProvider(0, "provider stream could not start")
 			}
 		}
-		stampProvider(startErr, rc.Provider)
+		stampProvider(rc, startErr, rc.Provider)
 		if startErr != nil && first != nil && first.Usage != nil {
 			// Usage reported before the failure still belongs to this call.
 			if first.Model != "" {
@@ -1216,10 +1240,38 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	var sentErr *models.APIError
 	var providerErr error
 	var sawFinish bool // the translator sent the answer's finishReason
+	// relay writes one event of the translator to the client.
+	relay := func(event []byte) error {
+		sawFinish = sawFinish || bytes.Contains(event, []byte(`"finishReason":"`))
+		if upstreamErr := genaiUpstreamStreamError(event, rc.ProviderSecrets()...); upstreamErr != nil {
+			// The translator's error chunk goes out as it was sent, after
+			// what the holder holds back.
+			rc.AddError(upstreamErr)
+			sentErr = upstreamErr
+			event = append(holder.flush(nil), event...)
+		} else if holder != nil {
+			ev, _ := streaming.NewEventReader(bytes.NewReader(event)).Next()
+			if event = holder.push(ev); len(event) == 0 {
+				return nil
+			}
+		}
+		if _, writeErr := w.Write(event); writeErr != nil {
+			return writeErr
+		}
+		flusher.Flush()
+		return nil
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			markClientCancelled(ctx, rc)
+			// The translator ends with ctx, after the text that it had left.
+			for eventCh != nil {
+				event, ok := <-eventCh
+				if !ok || relay(event) != nil {
+					break
+				}
+			}
 			fail(genaiStreamEndError(ctx, ctx, rc, ctx.Err()), true)
 			return
 
@@ -1230,26 +1282,12 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				eventCh = nil
 				break
 			}
-			sawFinish = sawFinish || bytes.Contains(event, []byte(`"finishReason":"`))
-			if upstreamErr := genaiUpstreamStreamError(event, rc.ProviderSecrets()...); upstreamErr != nil {
-				// The translator's error chunk goes out as it was sent, after
-				// what the holder holds back.
-				rc.AddError(upstreamErr)
-				sentErr = upstreamErr
-				event = append(holder.flush(nil), event...)
-			} else if holder != nil {
-				ev, _ := streaming.NewEventReader(bytes.NewReader(event)).Next()
-				if event = holder.push(ev); len(event) == 0 {
-					break
-				}
-			}
-			if _, writeErr := w.Write(event); writeErr != nil {
+			if writeErr := relay(event); writeErr != nil {
 				slog.Warn("error writing translated genai stream", "request_id", rc.RequestID, "error", writeErr)
 				markShutdownCut(ctx, rc, sawFinish)
 				finalize(true)
 				return
 			}
-			flusher.Flush()
 
 		case err, ok := <-translatorErrCh:
 			if !ok {

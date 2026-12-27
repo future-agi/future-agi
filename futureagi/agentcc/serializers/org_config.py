@@ -778,7 +778,11 @@ def validate_inline_key_policies(
     policies = guardrails.get(field)
     if not isinstance(policies, list):
         return
-    context = {"organization": organization, "lookups": lookups}
+    context = {
+        "organization": organization,
+        "lookups": lookups,
+        "policy_in_settings": True,
+    }
     for index, policy in enumerate(policies):
         if isinstance(policy, dict):
             _validate_inline_key_policy(policy, f"guardrails.{field}[{index}]", context)
@@ -1053,7 +1057,9 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             data["guardrails"]
         )
         # Read-only too: the rules and patterns with a mistake, and what comes of it.
-        data["guardrail_notes"] = guardrail_notes(data["guardrails"])
+        data["guardrail_notes"] = guardrail_notes(
+            data["guardrails"], org_id=getattr(instance, "organization_id", None)
+        )
         # Mask any guardrail secrets (both nested config.* and one-level-up
         # fields) on all org-config reads and gateway config responses.
         data["guardrails"] = mask_guardrail_secrets(data["guardrails"])
@@ -1825,7 +1831,7 @@ def _go_glob(pattern):
     escapes. None for a malformed pattern, which path.Match matches nothing
     with. Python's fnmatch differs (a literal \\, [!...] negation), so it is
     not used for a glob the gateway also reads."""
-    out = []
+    pieces = [""]  # what stands between the stars
     i = 0
     while i < len(pattern):
         char = pattern[i]
@@ -1834,17 +1840,24 @@ def _go_glob(pattern):
             if parsed is None:
                 return None
             regex, i = parsed
-            out.append(regex)
+            pieces[-1] += regex
             continue
         if char == "\\":
             i += 1
             if i == len(pattern):
                 return None
-            out.append(re.escape(pattern[i]))
+            pieces[-1] += re.escape(pattern[i])
+        elif char == "*":
+            pieces.append("")
         else:
-            out.append({"*": "[^/]*", "?": "[^/]"}.get(char) or re.escape(char))
+            pieces[-1] += "[^/]" if char == "?" else re.escape(char)
         i += 1
-    return re.compile("".join(out), re.DOTALL)
+    regex, *others = pieces
+    if others:
+        # Compared from left to right, as path.Match does.
+        *between, end = others
+        regex += "".join(f"(?>[^/]*?{piece})" for piece in between) + f"[^/]*{end}"
+    return re.compile(regex, re.DOTALL)
 
 
 def _go_glob_class(pattern, i):
@@ -2649,6 +2662,7 @@ def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
         raise serializers.ValidationError("mcp.virtual_servers must be a JSON object")
     stored = stored if isinstance(stored, dict) else {}
     out = {}
+    seen_ids: dict[str, str] = {}
     for slug, entry in virtual_servers.items():
         path = f"mcp.virtual_servers.{slug}"
         if slug not in stored and not _MCP_VIRTUAL_SERVER_SLUG.fullmatch(slug):
@@ -2672,7 +2686,19 @@ def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
                 "change an existing one's.",
                 code=VS_ID_IMMUTABLE,
             )
-        out[slug] = {**entry, "id": stored_id or sent_id or _new_virtual_server_id()}
+        vs_id = stored_id or sent_id
+        if vs_id is None:
+            vs_id = _new_virtual_server_id()
+            while vs_id in seen_ids:
+                vs_id = _new_virtual_server_id()
+        elif vs_id in seen_ids:
+            prior_slug = seen_ids[vs_id]
+            raise serializers.ValidationError(
+                f"{path}.id duplicates mcp.virtual_servers.{prior_slug}.id",
+                code="virtual_server_id_duplicate",
+            )
+        seen_ids[vs_id] = slug
+        out[slug] = {**entry, "id": vs_id}
     return out
 
 
