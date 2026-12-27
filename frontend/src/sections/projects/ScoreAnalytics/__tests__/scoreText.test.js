@@ -380,6 +380,29 @@ describe("the answer of one score", () => {
     expect(answerNote(withScale(thumbsReport()))).toBe("");
   });
 
+  it("says so where answers lie outside the scale", () => {
+    // As a request can send them: they count, and have no bar.
+    const stars = starReport([0, 1, 1, 1, 2]);
+    Object.assign(stars.distribution, { n: 8, min: -2, max: 9 });
+    expect(answerNote(withScale(stars))).toBe(
+      "3 answers outside 1 to 5 stars count in the average, and in no bar.",
+    );
+    expect(worstAnswer(stars).text).toBe(
+      "The lowest bar, 2 stars, was given once, on",
+    );
+    const given = (min, max) => {
+      const report = withScale(averaged);
+      return answerNote({
+        ...report,
+        distribution: { ...report.distribution, min, max },
+      });
+    };
+    expect(given(12, 2500)).toBe(
+      "On a scale of 0 to 100, but the answers go from 12 to 2,500.",
+    );
+    expect(given(0, 100)).toBe("On a scale of 0 to 100.");
+  });
+
   it("does not average or share out a single answer", () => {
     const one = (category) => ({
       distribution: {

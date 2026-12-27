@@ -344,16 +344,27 @@ export function answerBasis({ distribution }) {
   return `From ${plural(n, "answer")}`;
 }
 
-/** What has to be known to read the title: the scale of a number, or that of
- * two answers named the first is not clearly ahead. "" for the rest. */
+/** What has to be known to read the title: the scale of a number, answers that
+ * lie outside it, as a request can send them, or that of two answers named the
+ * first is not clearly ahead. "" for the rest. */
 export function answerNote({ distribution, scale, details }) {
+  const { label, n, min, max, buckets } = distribution;
   const { category, second } = details.headline;
-  if (second && distribution.n > 1)
+  if (second && n > 1)
     return `“${category}” is not clearly ahead: chance alone could have put “${second.category}” first.`;
+  if (label.type === "star") {
+    const outside = n - buckets.reduce((sum, { count }) => sum + count, 0);
+    return outside > 0
+      ? `${plural(outside, "answer")} outside 1 to ${scale?.max ?? 5} stars ${
+          outside === 1 ? "counts" : "count"
+        } in the average, and in no bar.`
+      : "";
+  }
   const range = scaleText(scale);
-  return distribution.label.type === "numeric" && range
-    ? `On a scale of ${range}.`
-    : "";
+  if (label.type !== "numeric" || !range) return "";
+  return min < scale.min || max > scale.max
+    ? `On a scale of ${range}, but the answers go from ${number(min, null, scale)} to ${number(max, null, scale)}.`
+    : `On a scale of ${range}.`;
 }
 
 /** What the period before says about it, in a sentence; "" when unknown.
@@ -406,10 +417,12 @@ export function worstAnswer({ distribution }) {
     const bucket = buckets[index];
     // The lowest rating is no bad one when it is also the best there is.
     if (index === buckets.length - 1) return null;
+    // One below the first star has no bar, and is lower still.
+    const lowest = distribution.min < 0.5 ? "The lowest bar" : "The lowest";
     return {
       index,
       count: bucket.count,
-      text: `The lowest, ${plural(bucket.lower, "star")}, was given ${times(
+      text: `${lowest}, ${plural(bucket.lower, "star")}, was given ${times(
         bucket.count,
       )}, on`,
     };
