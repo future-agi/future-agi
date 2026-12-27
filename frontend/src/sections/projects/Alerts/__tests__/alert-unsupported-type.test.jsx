@@ -76,13 +76,16 @@ describe("Unsupported annotation_score alert type visibility", () => {
 
     renderSettingsForm();
 
-    const trigger = screen.getByRole("combobox", { name: /alert type/i });
-    fireEvent.mouseDown(trigger);
+    const metricTypeInput = document.querySelector(
+      '[data-alert-field="metric-type"]',
+    );
+    expect(metricTypeInput).not.toBeNull();
+    fireEvent.click(metricTypeInput);
 
     await waitFor(() => {
-      expect(screen.getByRole("listbox")).toBeInTheDocument();
+      expect(screen.getByText("Evaluation Metrics")).toBeInTheDocument();
     });
-    expect(screen.queryByRole("option", { name: "Feedback score" })).toBeNull();
+    expect(screen.queryByText("Feedback score")).toBeNull();
   });
 
   it("keeps Feedback score visible when editing an existing annotation_score alert", async () => {
@@ -115,7 +118,7 @@ describe("Unsupported annotation_score alert type visibility", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText("Feedback score")).toBeInTheDocument();
+      expect(screen.getByDisplayValue("Feedback score")).toBeInTheDocument();
     });
   });
 
