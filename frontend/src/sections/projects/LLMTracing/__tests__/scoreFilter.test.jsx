@@ -11,7 +11,9 @@ import {
   isScoreFilter,
   scoreAnswerText,
   scoreFilterChip,
+  scoredLabelId,
   scoredWhenText,
+  withScoredColumnsInView,
 } from "../scoreFilter";
 
 // A list opened from the Annotation scores page says in one chip which score
@@ -50,6 +52,46 @@ const scoreFilter = (value, rest) => ({
 const DOWN = [
   { filter_type: "thumbs", filter_op: "equals", filter_value: "down" },
 ];
+
+describe("the columns of a list with a score filter", () => {
+  const definitions = [
+    "trace_name",
+    "input",
+    "output",
+    "status",
+    "label-2",
+    "label-1",
+    "label-1.annotators.asha",
+  ].map((field) => ({ field }));
+  const fields = (filters, from = definitions) =>
+    withScoredColumnsInView(from, scoredLabelId(filters)).map(
+      ({ field }) => field,
+    );
+
+  it("shows the score one came for right after the output", () => {
+    expect(fields([scoreFilter({ answer: DOWN })])).toEqual([
+      "trace_name",
+      "input",
+      "output",
+      "label-1",
+      "label-1.annotators.asha",
+      "status",
+      "label-2",
+    ]);
+  });
+
+  it("leaves every other list as it is", () => {
+    const ordinary = { column_id: "label-1", filter_config: {} };
+    for (const filters of [undefined, [], [ordinary]])
+      expect(fields(filters)).toEqual(definitions.map(({ field }) => field));
+    // No output to stand beside.
+    const few = [{ field: "trace_name" }, { field: "label-1" }];
+    expect(fields([scoreFilter({ answer: DOWN })], few)).toEqual([
+      "trace_name",
+      "label-1",
+    ]);
+  });
+});
 
 describe("the words of a score filter", () => {
   it.each([

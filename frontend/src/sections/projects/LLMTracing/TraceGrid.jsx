@@ -105,6 +105,7 @@ import {
 import { formatLatency } from "./formatters";
 import useObserveListScope from "./useObserveListScope";
 import SkillFilterPausedState from "./SkillFilterPausedState";
+import { scoredLabelId, withScoredColumnsInView } from "./scoreFilter";
 import { TraceTemplateCell } from "./TraceCustomDisplaySection";
 import { SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "./defaultColumns";
 import {
@@ -1379,6 +1380,7 @@ const TraceGrid = React.forwardRef(
       liveDataSourceRef.current = dataSource;
     }, [dataSource]);
 
+    const scoredId = scoredLabelId(extraFilters);
     const { columnDefs } = useMemo(() => {
       const displayColumns = (definitions) => {
         // If none of the priority fields are enabled, keep the first saved
@@ -1483,7 +1485,11 @@ const TraceGrid = React.forwardRef(
       }
       if (topicDef) columnDefsResult.push(topicDef);
       return {
-        columnDefs: withLeadingColumns(displayColumns(columnDefsResult)),
+        columnDefs: withLeadingColumns(
+          displayColumns(
+            withScoredColumnsInView(columnDefsResult, scoredId),
+          ),
+        ),
         bottomRow: [
           {
             ...bottomRowObj,
@@ -1499,6 +1505,7 @@ const TraceGrid = React.forwardRef(
       isPhone,
       displayTemplate,
       topicDef,
+      scoredId,
     ]);
 
     useEffect(() => {

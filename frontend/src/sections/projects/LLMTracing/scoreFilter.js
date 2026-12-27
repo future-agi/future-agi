@@ -10,6 +10,26 @@ export const SCORE_FILTER_TYPE = "score";
 export const isScoreFilter = (filter) =>
   filter?.filter_config?.filter_type === SCORE_FILTER_TYPE;
 
+/** The score a list is narrowed to by one of `filters`, by its id. */
+export const scoredLabelId = (filters) =>
+  filters?.find?.(isScoreFilter)?.column_id ?? null;
+
+/** The columns of a list, with those of the score `id` it is narrowed to right
+ * after the output: the answers one came for, beside what they are about. The
+ * order the person keeps for the list is not changed by it. */
+export function withScoredColumnsInView(definitions, id) {
+  if (!id) return definitions;
+  const isScored = ({ field }) => field === id || field?.startsWith(`${id}.`);
+  const others = definitions.filter((definition) => !isScored(definition));
+  const after = others.findIndex(({ field }) => field === "output") + 1;
+  if (!after) return definitions;
+  return [
+    ...others.slice(0, after),
+    ...definitions.filter(isScored),
+    ...others.slice(after),
+  ];
+}
+
 const GIVERS = {
   human: "by people",
   end_user: "by end users",
