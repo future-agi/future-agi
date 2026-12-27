@@ -1,59 +1,84 @@
 package startregexp
 
 import (
+	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 )
 
-// An expression that can match what none of its starts begins would leave a match unseen, so
-// it does not compile.
-func TestEveryMatchHasOneOfTheStarts(t *testing.T) {
-	for _, tc := range []struct {
-		name, expr string
-		starts     []string
-		ok         bool
-	}{
-		{"each alternative has its start", `sk-[a-z]+|AIza[a-z]+|(?:AKIA|ASIA)[0-9]{2}`, []string{"sk-", "AIza", "AKIA", "ASIA"}, true},
-		{"an optional start", `(?i)(?:x-)?api[_-]?key`, []string{"x-api", "api"}, true},
-		{"an alternative without its start", `sk-[a-z]+|ghp_[a-z]+`, []string{"sk-"}, false},
-		{"an alternative with the first letter of another", `sk-[a-z]+|sq0[a-z]+`, []string{"sk-"}, false},
-		{"an optional start that is not named", `(?:x-)?api`, []string{"x-api"}, false},
-		{"a class", `[a-z]{40}`, []string{"a"}, false},
-		{"any character", `.key`, []string{"key"}, false},
-		{"nothing", `(?:sk-)*`, []string{"sk-"}, false},
-		{"upper and lower case further inside", `(?:(?i)sk-)[a-z]+`, []string{"SK-"}, false},
-		{"a start in upper case with (?i)", `(?i)sk-[a-z]+`, []string{"SK-"}, false},
-		{"the start of the text", `^sk-[a-z]+`, []string{"sk-"}, false},
-		{"a word boundary", `\bsk-[a-z]+`, []string{"sk-"}, false},
-		{"a word boundary at the end", `sk-[a-z]+\b`, []string{"sk-"}, true},
+// everyText calls f with all texts of up to n of pieces.
+func everyText(pieces []string, n int, f func(s string)) {
+	var grow func(s string, n int)
+	grow = func(s string, n int) {
+		f(s)
+		if n > 0 {
+			for _, piece := range pieces {
+				grow(s+piece, n-1)
+			}
+		}
+	}
+	grow("", n)
+}
+
+func TestMatchesAreThoseOfThePlainExpression(t *testing.T) {
+	for expr, pieces := range map[string][]string{
+		`\bab?\b`:                       {"a", "b", " ", "_", "\u00e9", "\xc3"},
+		`(?i)\bsk[a-c]+`:                {"s", "K", "\u017f", "\u212a", "b", "-"},
+		`(?i)k{2}s|\bk\b`:               {"S", "k", "\u017f", "\u212a", " ", "\xe2"},
+		`(?i)ks+|[^k]\b`:                {"\xe2\x84", "\xaa", "\xc5", "\xbf", "k", "S"}, // characters cut in two
+		`[^a]b`:                         {"a", "b", "\u00e9", "\u4e2d", "\xc3", "\xa9"},
+		`.b|\B\xa9|\x{FFFD}`:            {"b", "\n", "\u00e9", "\xc3", "\xa9", "\ufffd"},
+		`^ab|b$|a(?:\bb|\B )`:           {"a", "b", " ", "\n"},
+		`(?:ab|a)(?:b?|\d+)a`:           {"a", "b", "1", "-"},
+		`(?:a?b|\ba{2})-?`:              {"a", "b", "-", " "},
+		`(?:(?:\b|(?:))*)a|aaaaaaaaab?`: {"a", "aaa", "b", "-"},
+		`(a)|(b)(-)?`:                   {"a", "b", "-", " "},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			defer func() {
-				if refused := recover() != nil; refused == tc.ok {
-					t.Errorf("refused = %v, want %v", refused, !tc.ok)
-				}
-			}()
-			MustCompile(Token, tc.starts, tc.expr)
+		plain, re := regexp.MustCompile(expr), MustCompile(expr)
+		everyText(pieces, 6, func(s string) {
+			want, got := plain.FindAllStringIndex(s, -1), re.FindAllStringIndex(s, -1)
+			if len(want)+len(got) > 0 && !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s in %q: %v, want %v", expr, s, got, want)
+			}
+			if got := re.MatchString(s); got != (len(want) > 0) {
+				t.Fatalf("%s in %q: MatchString is %v", expr, s, got)
+			}
+			if want, got := plain.ReplaceAllString(s, "<$1$0$2>"), re.ReplaceAllString(s, "<$1$0$2>"); got != want {
+				t.Fatalf("%s in %q: replaced to %q, want %q", expr, s, got, want)
+			}
 		})
 	}
 }
 
 // What a match has taken does not come before the next one: not a backslash that would make
 // what follows an escape, and not a character that no token has.
-func TestAMatchDoesNotStandBeforeTheNext(t *testing.T) {
-	const expr = `a[\\ ]?`
-	plain := regexp.MustCompile(`(^|[^A-Za-z0-9_]|\\(?:[bfnrt]|u[0-9A-Fa-f]{4}))` + expr)
-	re := MustCompile(Token, []string{"a"}, expr)
-	var try func(s string, pieces int)
-	try = func(s string, pieces int) {
-		if want, got := plain.ReplaceAllString(s, "${1}<>"), re.ReplaceAllString(s, "<>"); got != want {
-			t.Fatalf("text %q\nwant %q\ngot  %q", s, want, got)
-		}
-		if pieces > 0 {
-			for _, piece := range []string{"a", `\`, "n", "u0000", " "} {
-				try(s+piece, pieces-1)
+func TestTokenHasItsStartBeforeIt(t *testing.T) {
+	const before = `(^|[^A-Za-z0-9_]|\\(?:[bfnrt]|u[0-9A-Fa-f]{4}))`
+	for _, expr := range []string{`a[\\ ]?`, `(?i)a[\\ ]?`} {
+		plain := regexp.MustCompile(expr[:len(expr)-len(`a[\\ ]?`)] + before + `a[\\ ]?`)
+		re := MustCompileToken(expr)
+		everyText([]string{"a", `\`, "n", "R", "u0000", "U00e9", "\u017f", " "}, 5, func(s string) {
+			if want, got := plain.ReplaceAllString(s, "${1}<>"), re.ReplaceAllString(s, "<>"); got != want {
+				t.Fatalf("%s in %q: %q, want %q", expr, s, got, want)
 			}
-		}
+		})
 	}
-	try("", 6)
+}
+
+func TestExpressionWithoutATableIsRefused(t *testing.T) {
+	many := make([]string, 26) // words that are different from their first letters on
+	for i := range many {
+		many[i] = strings.Repeat(string(rune('A'+i)), 2) + "0123456789"
+	}
+	for _, expr := range []string{`a*`, `\b`, `(?:ab)?`, `a|`, strings.Join(many, "|")} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s compiles", expr)
+				}
+			}()
+			MustCompile(expr)
+		}()
+	}
 }

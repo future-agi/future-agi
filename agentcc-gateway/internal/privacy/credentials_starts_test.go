@@ -9,6 +9,22 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/startregexp/startregexptest"
 )
 
+// A text full of the beginnings of a pattern takes time in proportion to its length.
+func TestCredentialPatternsTakeTimeInProportion(t *testing.T) {
+	texts := map[string][]string{
+		"bearer":     {"bearer ", "bearer", "bearer  a "},
+		"sk_key":     {"sk-", "sk-abc "},
+		"google_key": {"AIza", "AIza "},
+		"aws_key":    {"AKIA", "AKIA "},
+		"secret":     {"key", "key ", "key = ", "key=", "x-api-key ", "token:\\", "secret'"},
+	}
+	for _, p := range privacy.CredentialPatterns() {
+		t.Run(p.Name, func(t *testing.T) {
+			startregexptest.InProportion(t, texts[p.Name], func(text string) { p.Re.ReplaceAllString(text, "") })
+		})
+	}
+}
+
 // Each shared pattern removes what the plain expression removes.
 func TestCredentialPatternsMatchLikePlainExpressions(t *testing.T) {
 	plain := map[string]struct{ often, letters, expr string }{
