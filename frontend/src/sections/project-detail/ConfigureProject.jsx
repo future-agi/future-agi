@@ -46,8 +46,9 @@ const samplingRateMarks = [
 
 // Caches that list Observe projects by name: the Tracing list
 // (ObserveListView), the bulk-delete list (ProjectWrapperView) and the header
-// project switcher (useProjectList). Invalidating marks inactive entries
-// stale, so they refetch on their next mount whatever their staleTime.
+// project switcher (useProjectSwitcherPage, key ["project-list", "switcher", ...]).
+// Invalidating marks inactive entries stale, so they refetch on their next
+// mount whatever their staleTime.
 const OBSERVE_PROJECT_LIST_KEYS = [
   ["observe-projects"],
   ["project-observe-list"],

@@ -275,6 +275,7 @@ func isLegacyCompletionModel(model string) bool {
 // reads each of them, and the log shows them all.
 func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider nativeTextCompletionProvider, req *models.CompletionRequest) {
 	var nativeResp *models.CompletionResponse
+	boundFallback := rc.FallbackModel
 
 	// The provider gets req's prompt and suffix, not rc.Request, which the
 	// checks on the request read: a check's rewrite of rc.Request (a
@@ -301,21 +302,21 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 		rc.Metadata["cache_native_default_limit"] = "1"
 	}
 
-	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
+	runNative := func(ctx context.Context, rc *models.RequestContext, p nativeTextCompletionProvider, callReq *models.CompletionRequest) error {
 		var resp *models.CompletionResponse
 		callCtx, _ := answer.NewProviderDoneClock(ctx)
-		err := h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
+		err := h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, p, func() error {
 			start := time.Now()
 			var callErr error
-			resp, callErr = provider.TextCompletion(callCtx, req)
-			h.recordProviderOutcome(callCtx, provider, answer.Elapsed(callCtx, start), callErr)
+			resp, callErr = p.TextCompletion(callCtx, callReq)
+			h.recordProviderOutcome(callCtx, p, answer.Elapsed(callCtx, start), callErr)
 			return callErr
 		})
 		if err != nil {
 			h.recordProviderRateLimitRejection(rc, err)
 			return err
 		}
-		recordServedBy(rc, provider)
+		recordServedBy(rc, p)
 		nativeResp = resp
 		rc.Response = chatAnswerFromCompletion(resp)
 		selected := *rc.Response
@@ -330,6 +331,22 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 		rc.ResolvedModel = resp.Model
 		inspectOutput(ctx, rc)
 		return nil
+	}
+
+	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			_, orgCfg := h.resolveOrgConfig(rc)
+			return h.callModelFallbacks(ctx, rc, orgCfg, rc.Model, refusedFallbackError(rc), false, func(p providers.Provider) error {
+				nativeP, ok := supportsNativeTextCompletion(p)
+				if !ok {
+					return models.ErrInternal("fallback provider does not support native completions")
+				}
+				reqCopy := *req
+				reqCopy.Model = rc.Request.Model
+				return runNative(ctx, rc, nativeP, &reqCopy)
+			})
+		}
+		return runNative(ctx, rc, provider, req)
 	}
 
 	// An output check that withheld the answer is refused like a pre-stage
@@ -401,23 +418,33 @@ func chatAnswerFromCompletion(resp *models.CompletionResponse) *models.ChatCompl
 }
 
 func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider) {
-	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
+	boundFallback := rc.FallbackModel
+	runChat := func(ctx context.Context, rc *models.RequestContext, p providers.Provider) error {
 		var resp *models.ChatCompletionResponse
 		callCtx, _ := answer.NewProviderDoneClock(ctx)
-		err := h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
+		err := h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, p, func() error {
 			var callErr error
-			resp, callErr = h.callChatProvider(callCtx, provider, rc.Request)
+			resp, callErr = h.callChatProvider(callCtx, p, rc.Request)
 			return callErr
 		})
 		if err != nil {
 			h.recordProviderRateLimitRejection(rc, err)
 			return err
 		}
-		recordServedBy(rc, provider)
+		recordServedBy(rc, p)
 		rc.Response = resp
 		rc.ResolvedModel = resp.Model
 		inspectOutput(ctx, rc)
 		return nil
+	}
+	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			_, orgCfg := h.resolveOrgConfig(rc)
+			return h.callModelFallbacks(ctx, rc, orgCfg, rc.Model, refusedFallbackError(rc), false, func(p providers.Provider) error {
+				return runChat(ctx, rc, p)
+			})
+		}
+		return runChat(ctx, rc, provider)
 	}
 
 	// An output check that withheld the answer is refused like a pre-stage
