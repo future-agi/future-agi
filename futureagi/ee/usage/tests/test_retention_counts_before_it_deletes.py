@@ -299,6 +299,7 @@ def test_one_command_shows_it_and_changes_nothing(
     )
     assert ("not set" if switch is None else "ON") in text.splitlines()[1]
     assert "cannot be read" in text and str(unread[0].pk) in text
+    assert "keeps the names and descriptions of its categories" in text
     assert _logs(company[0]) == before
     assert _others_left(company) == ALL
     oldest = (timezone.now() - timedelta(days=PAST)).date().isoformat()

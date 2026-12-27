@@ -147,6 +147,11 @@ class Command(BaseCommand):
                 self._line(json.dumps({"organization_id": org_id, "unread": True}))
             return
         self._line(f"{total} rows would go, found in {windows} counts.")
+        self._line(
+            "An Insight report goes by the age of the text it read itself. A younger one "
+            "keeps the names and descriptions of its categories, also those that an "
+            "older report found."
+        )
         if promised_more:
             self._line(
                 "DO NOT TURN THE DELETION ON. The contract of these organizations "
