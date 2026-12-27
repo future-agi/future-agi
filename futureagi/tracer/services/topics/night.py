@@ -114,6 +114,8 @@ REMOVED = "removed"
 OUT_OF_SIGHT = {REMOVED: True, KEY: True}
 INTO = "into"
 SETTLED_AT_ONCE = 5000
+# How long the sweep waits for a project, or a row in it, that another holds.
+SWEEP_WAITS = "5s"
 OPEN_STATUSES = ("active", "candidate")
 # Beside a copy's own key: that a night kept it on (``keep_on``).
 KEPT_ON = "kept-on"
@@ -616,12 +618,16 @@ class UnderWay(Exception):
 @contextmanager
 def _held(project, dead: bool = False) -> Iterator[None]:
     """The project, held for one transaction of its night's end. ``dead``: only
-    while nobody says that the night is under way (UnderWay else)."""
-    from django.db import transaction
+    while nobody says that the night is under way (UnderWay else), and not after
+    a wait of more than SWEEP_WAITS (OperationalError else)."""
+    from django.db import connection, transaction
 
     from tracer.services.topics import store
 
     with transaction.atomic():
+        if dead:
+            with connection.cursor() as cursor:
+                cursor.execute(f"SET LOCAL lock_timeout = '{SWEEP_WAITS}'")
         store.lock_project(project)
         if dead and not left_behind([_pid(project)]):
             raise UnderWay

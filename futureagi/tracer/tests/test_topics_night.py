@@ -12,13 +12,14 @@ how the run sorts into the topics it made is tested beside ``grow``.
 
 from __future__ import annotations
 
+import threading
 import time
 import types
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.core.cache import cache
-from django.db import transaction
+from django.db import connection, transaction
 
 from tracer.models.project import Project
 from tracer.models.topics import (
@@ -1097,6 +1098,59 @@ def test_the_sweep_leaves_a_run_alone_that_goes_on_after_all(
     assert made.status == TopicStatus.HIDDEN and _units_of(made)
     assert _list(world) == before and rebuilds == []
     assert night.end(pid) == 1
+
+
+@pytest.mark.parametrize("trouble", ["fails", "is held"])
+def test_a_run_that_cannot_be_ended_keeps_the_sweep_from_no_other(
+    world, org, clock, monkeypatch, trouble
+):
+    """The runs that died after it stayed as they were, topics out of sight,
+    and the reading of the page's projects waited for a project that was held."""
+    from tfc.temporal.topics import drain
+
+    first, second = world["project"], org.busy
+    for project in (first, second):
+        night.begin(project)
+        topic(
+            project,
+            "Shipping",
+            status=TopicStatus.HIDDEN,
+            origin_ref=dict(night.OUT_OF_SIGHT),
+        )
+        clock.dies(project)
+    clock(night.SIGN_S)
+    over, taken = threading.Event(), threading.Event()
+
+    def hold():
+        with transaction.atomic():
+            store.lock_project(first)
+            taken.set()
+            over.wait(20)
+        connection.close()
+
+    holder = threading.Thread(target=hold)
+    if trouble == "is held":
+        holder.start()
+        assert taken.wait(10)
+    else:
+        lenses = night._lenses
+
+        def failing(project):
+            if night._pid(project) == str(first.pk):
+                raise OSError("no")
+            return lenses(project)
+
+        monkeypatch.setattr(night, "_lenses", failing)
+    pids = [str(first.pk), str(second.pk)]
+    began = time.monotonic()
+    try:
+        drain._end_dead_nights(pids)
+        assert time.monotonic() - began < 15
+        assert night.left_behind(pids) == pids[:1]
+    finally:
+        over.set()
+        if holder.ident:
+            holder.join()
 
 
 def test_a_long_run_lets_go_of_the_pages_once_every_so_long(world, rebuilds, clock):
