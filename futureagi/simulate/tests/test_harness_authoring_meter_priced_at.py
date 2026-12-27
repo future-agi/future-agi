@@ -496,6 +496,7 @@ def test_a_gemini_2_5_request_is_priced_only_from_the_start(
     from simulate.services import harness_authoring_meter as meter
 
     attempt, key, _, events, _ = bound
+    settle(attempt)
     set_clock(monkeypatch, observed)
     log = entry(
         key,

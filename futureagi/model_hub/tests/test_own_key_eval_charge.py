@@ -349,8 +349,8 @@ def _cell_event(cost, instance_extra):
     return emit.call_args.args[0]
 
 
-def _assert_own_key_event(event):
-    assert event.amount == pytest.approx(FEE_ONLY)
+def _assert_own_key_event(event, amount=FEE_ONLY):
+    assert event.amount == pytest.approx(amount)
     assert float(event.properties["raw_cost_usd"]) == pytest.approx(PER_RUN_FEE)
     assert event.properties["eval_charge"] == "fee_only"
     assert "pricing_source" not in event.properties
@@ -359,16 +359,18 @@ def _assert_own_key_event(event):
 
 
 @pytest.mark.parametrize("cost", [PRICED, UNKNOWN], ids=["priced", "unknown-price"])
-def test_an_own_key_dataset_cell_charges_the_fee(cost):
+def test_an_own_key_dataset_cell_records_the_fee_alone(cost):
     event = _cell_event(dict(cost), {"ran_only_on_own_key": lambda: True})
 
-    _assert_own_key_event(event)
+    # A dataset cell is sent as one run, with the cost recorded beside it.
+    _assert_own_key_event(event, amount=1)
 
 
 def test_a_dataset_cell_on_our_key_keeps_the_model_cost():
     event = _cell_event(dict(PRICED), {})
 
-    assert event.amount == pytest.approx((0.5 + PER_RUN_FEE) * 100)
+    assert event.amount == 1
+    assert float(event.properties["raw_cost_usd"]) == pytest.approx(0.5 + PER_RUN_FEE)
     assert "eval_charge" not in event.properties
 
 
@@ -449,7 +451,7 @@ def test_an_own_key_tracer_eval_charges_the_fee(cost):
 
 
 @pytest.mark.parametrize("cost", [PRICED, UNKNOWN], ids=["priced", "unknown-price"])
-def test_an_own_key_sdk_eval_charges_the_fee(monkeypatch, cost):
+def test_an_own_key_sdk_eval_records_the_fee_alone(monkeypatch, cost):
     from sdk.tests.test_run_billed_eval import _engine_result, _template
     from sdk.utils import evaluations
 
@@ -478,7 +480,7 @@ def test_an_own_key_sdk_eval_charges_the_fee(monkeypatch, cost):
     )
 
     emit.assert_called_once()
-    _assert_own_key_event(emit.call_args.args[0])
+    _assert_own_key_event(emit.call_args.args[0], amount=1)
 
 
 # --- the weekly spend limit of an eval task ---------------------------------
