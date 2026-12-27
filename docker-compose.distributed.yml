@@ -285,6 +285,20 @@ x-backend-env: &backend-env
   AWS_REGION: ${AWS_REGION:-us-east-1}
 
 
+  # Insights hub switches and live Topics limits for the API and every worker,
+  # set in the env file Compose reads (deploy/.env.production under the
+  # production overlay, whose backend doesn't read the checkout .env). The web
+  # app's VITE_* switches go on the frontend service. deploy/env-reference.toml
+  # says what each one does. An empty TOPICS_MAP is passed as it is: the backend
+  # reads it as off.
+  TOPICS_LIVE: ${TOPICS_LIVE:-off}
+  TOPICS_MAX_UNITS_PER_DAY: ${TOPICS_MAX_UNITS_PER_DAY:-20000}
+  TOPICS_MAP: ${TOPICS_MAP-on}
+  TOPICS_EXPLORE: ${TOPICS_EXPLORE:-off}
+  INSIGHTS_HUB: ${INSIGHTS_HUB:-off}
+  WHY_EXPLAINER: ${WHY_EXPLAINER:-off}
+  ASK_VERSION_SPLIT: ${ASK_VERSION_SPLIT:-off}
+
 x-catalog-bootstrap-env: &catalog-bootstrap-env
   <<: *backend-env
   # Pass the actual collector destination into the shared validation, not just
