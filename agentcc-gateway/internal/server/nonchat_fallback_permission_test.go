@@ -44,7 +44,7 @@ func TestCompletionsResolvedFallbackRefusedByTeamTriesLaterFallback(t *testing.T
 			})
 			withTeamModelCheck(srv, "alpha", []string{"missing", "allowed-fallback"}, "models:*")
 
-			status, body := postCompletionProbe(t, gateway, "missing", fallbackAdmissionKey)
+			status, body := postCompletionProbe(t, gateway.URL, "missing", fallbackAdmissionKey)
 			if status != http.StatusOK || !strings.Contains(body, "fallback-served") {
 				t.Fatalf("status=%d body=%s, want later team-allowed fallback", status, body)
 			}
@@ -59,7 +59,7 @@ func TestCompletionsResolvedFallbackRefusedByKeyModelsTriesLaterFallback(t *test
 	chains := map[string][]string{"missing": {"fallback", "allowed-fallback"}}
 	_, gateway, up := newFallbackAdmissionServerWith(t, false, false, chains, []string{"missing", "allowed-fallback"}, nil)
 
-	status, body := postCompletionProbe(t, gateway, "missing", fallbackAdmissionKey)
+	status, body := postCompletionProbe(t, gateway.URL, "missing", fallbackAdmissionKey)
 	if status != http.StatusOK || !strings.Contains(body, "fallback-served") {
 		t.Fatalf("status=%d body=%s, want later key-allowed fallback", status, body)
 	}
@@ -77,7 +77,9 @@ func TestFallbackCandidatesUsesProvisionalRouteBeforeFix(t *testing.T) {
 	h.modelFallbacks.Store(routing.NewModelFallbacks(map[string][]string{
 		"missing": {"first-fb", "second-fb", "third-fb"},
 	}))
-	rc := models.NewRequestContext("req-1")
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.RequestID = "req-1"
 	rc.Model = "missing"
 	rc.FallbackModel = "first-fb"
 	rc.Metadata["key_access_groups"] = "tier-basic"
