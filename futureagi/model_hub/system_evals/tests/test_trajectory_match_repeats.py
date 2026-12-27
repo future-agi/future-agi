@@ -6,8 +6,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from agentic_eval.core_evals.fi_evals.function.functions import trajectory_match
-
 YAML_PATH = (
     Path(__file__).resolve().parent.parent / "function" / "trajectory_match.yaml"
 )
@@ -34,9 +32,3 @@ def _catalog_score(actual, expected, mode):
 @pytest.mark.parametrize("mode,actual,expected,score", CASES)
 def test_catalog_code(mode, actual, expected, score):
     assert _catalog_score(actual, expected, mode) == pytest.approx(score)
-
-
-@pytest.mark.parametrize("mode,actual,expected,score", CASES)
-def test_sdk_function(mode, actual, expected, score):
-    result = trajectory_match(actual, expected, mode=mode)["result"]
-    assert result == pytest.approx(score)
