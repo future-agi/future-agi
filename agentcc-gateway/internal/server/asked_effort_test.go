@@ -282,7 +282,9 @@ func TestTheLevelThatClaudeCodeNamesByItself(t *testing.T) {
 		}
 	}
 
-	// The program is known by the header that it sends with each request.
+	// The program is known by the header that it sends with each request, and by nothing
+	// else: another client gets its level in full, whatever its name is, and no request fails
+	// over the header.
 	var sent []string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
@@ -297,10 +299,11 @@ func TestTheLevelThatClaudeCodeNamesByItself(t *testing.T) {
 	}
 	srv := newSchemaBridge(t)
 	srv.registry.RegisterProvider("openai", levelHost{p}, []string{"gpt-5.2"})
-	for _, session := range []string{"one", ""} {
-		req := bridgeRequest("/v1/messages", strings.NewReplacer("QUESTION", "the same", "STREAM", "false").Replace(levelMessages))
-		if session != "" {
-			req.Header.Set("x-claude-code-session-id", session)
+	for i, headers := range []map[string]string{{claudeCodeSession: "one"}, {"User-Agent": "claude-code-like/1.0", "x-app": "cli"}, {claudeCodeSession: " \"odd\" ;"}, {claudeCodeSession: ""}} {
+		session := headers[claudeCodeSession]
+		req := bridgeRequest("/v1/messages", strings.NewReplacer("QUESTION", fmt.Sprint("the same ", i/2), "STREAM", "false").Replace(levelMessages))
+		for name, value := range headers {
+			req.Header.Set(name, value)
 		}
 		w := httptest.NewRecorder()
 		srv.httpServer.Handler.ServeHTTP(w, req)
@@ -308,7 +311,9 @@ func TestTheLevelThatClaudeCodeNamesByItself(t *testing.T) {
 			t.Errorf("session %q: status %d, named %q", session, w.Code, w.Header().Get("x-agentcc-translation-drops"))
 		}
 	}
-	if len(sent) != 2 || strings.Contains(sent[0], "reasoning_effort") || !strings.Contains(sent[1], `"reasoning_effort":"low"`) {
-		t.Errorf("from Claude Code and from another client went out %s", sent)
+	for i, body := range sent {
+		if got := strings.Contains(body, `"reasoning_effort":"low"`); got != (i%2 == 1) || len(sent) != 4 {
+			t.Errorf("request %d of %d went out with the level = %t: %s", i, len(sent), got, body)
+		}
 	}
 }

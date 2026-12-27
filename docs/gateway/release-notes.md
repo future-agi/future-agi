@@ -2218,6 +2218,8 @@ keys.
   ones.
   Claude Opus 5.6, Opus 5.5, Sonnet 5.6 and Haiku 5.5 run at `medium` by themselves, so
   `high` costs more there. `high` is what the other models do by themselves.
+- What Claude thinks counts toward `max_tokens`. With a small limit and `high` or more, an
+  answer can be cut or empty that is whole today: raise the limit, or ask for `medium`.
 - **Who notices:** callers of Claude who set `reasoning_effort`. A request without it
   is sent as before. `max_tokens` is the limit as before, and the hold of a managed
   call is taken from it. **What to do:** leave the field out, or set `medium`, where a
@@ -2258,6 +2260,9 @@ keys.
   another vendor's model gets it only when it is not more than what the model does anyway,
   so these chats do not become dearer: `low` reaches GPT-5.6, `high` does not, and GPT-5.4,
   which does not reason by itself, gets none. Claude on Bedrock gets every level.
+  There is no way yet to ask for a higher level of another vendor's model on purpose from
+  Claude Code: neither a header, nor a setting of the key, nor a name of the model has one.
+  Any other client of `/v1/messages`, and `reasoning_effort` in chat completions, does.
 - The answer names `effort_unsupported`, for a Gemini client `thinking_config_unsupported`,
   when the level stays behind: for a model that does not reason, for a server that the
   gateway does not know, for Gemini and Cohere, and for an OpenAI model beside a
@@ -2271,7 +2276,11 @@ keys.
 - A Messages client that switches thinking off (`"thinking": {"type": "disabled"}`) gets no
   level either: another vendor's model would think because of it.
 - The tokens of the reasoning count toward the request's own limit (`max_tokens`,
-  `maxOutputTokens`), as they do at each vendor. A small limit can be used up by them.
+  `maxOutputTokens`), as they do at each vendor. A small limit can be used up by them, and
+  then the answer is cut or empty: raise it, or use `medium`, when a request asks for `high`
+  or more.
+- The log of a streamed answer shows for its attempt, too, how many tokens came from a
+  prompt cache or were written to it, and how many the reasoning took.
 - **Who notices:** callers of `/v1/messages` and of the Gemini API who name a level and get
   an answer of another vendor's model. **What to do:** leave the level out, or name a lower
   one, where a call should cost no more than today.

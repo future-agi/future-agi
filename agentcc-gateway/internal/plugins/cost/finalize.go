@@ -106,6 +106,12 @@ func (p *Plugin) FinalizeRequest(rc *models.RequestContext) {
 					a.ServedUpstreamProvider = attempts[i].ServedUpstreamProvider
 					if u := attemptUsage(rc, &attempts[i], true); u != nil {
 						a.PromptTokens, a.CompletionTokens = u.PromptTokens, u.CompletionTokens
+						// The attempt of a stream ends with its first chunk, before most
+						// providers have counted.
+						u.ParseDetails()
+						a.CachedTokens = max(a.CachedTokens, u.PromptDetails.CachedTokens)
+						a.CacheWriteTokens = max(a.CacheWriteTokens, u.PromptDetails.CacheWriteTokens)
+						a.ReasoningTokens = max(a.ReasoningTokens, u.CompletionDetails.ReasoningTokens)
 					}
 				}
 			})
