@@ -139,10 +139,12 @@ func RelayReadFailure(err error) string {
 // own text names the connection's two addresses, and the remote one can be
 // pieces of a base URL's userinfo that url.Parse read as a host and a port.
 func RelayReadError(err error, status int, what string) *models.APIError {
+	apiErr := models.ErrUpstreamProvider(status, what+" could not be read: "+RelayReadFailure(err))
 	if timedOut(err) {
-		return models.ErrGatewayTimeout("reading " + what + " timed out")
+		apiErr = models.ErrGatewayTimeout("reading " + what + " timed out")
 	}
-	return models.ErrUpstreamProvider(status, what+" could not be read: "+RelayReadFailure(err))
+	apiErr.WaitedForMemory = answer.HasWaited(err)
+	return apiErr
 }
 
 // ReadNativeRelayResponse returns only the status for a provider rejection.
@@ -153,7 +155,7 @@ func ReadNativeRelayResponse(ctx context.Context, resp *http.Response, what stri
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return nil, resp.StatusCode, nil
 	}
-	body, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	body, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, RelayReadError(err, resp.StatusCode, what)
 	}

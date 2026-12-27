@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 	"github.com/futureagi/agentcc-gateway/internal/keyscope"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
@@ -72,6 +73,7 @@ type SharedCreatedKeyStore interface {
 // SharedKeyCreditStore persists prepaid managed-key top-ups in Redis so
 // top-ups survive subsequent balance checks and are visible across replicas.
 type SharedKeyCreditStore interface {
+	// TopUpMicros adds amount once for each idempotencyKey (redisstate.CreditStore).
 	TopUpMicros(ctx context.Context, keyID string, amount int64, idempotencyKey string) (int64, error)
 }
 
@@ -727,13 +729,24 @@ func (h *KeyHandlers) AddCredits(w http.ResponseWriter, r *http.Request) {
 		if idemKey == "" {
 			idemKey = strings.TrimSpace(req.IdempotencyKey)
 		}
+		again := "Send it again with the same Idempotency-Key."
+		if idemKey == "" {
+			// The Redis client sends a command again after a lost connection.
+			idemKey = middleware.NewID()
+			again = "Send it again with Idempotency-Key " + idemKey + "."
+		}
 		newMicros, err := h.creditStore.TopUpMicros(r.Context(), keyID, amountMicros, idemKey)
 		if err != nil {
-			if errors.Is(err, redisstate.ErrBalanceAbsent) {
+			switch {
+			case errors.Is(err, redisstate.ErrBalanceAbsent):
 				models.WriteError(w, models.ErrServiceUnavailable("Key credit balance is absent in Redis; top-up refused"))
-				return
+			case errors.Is(err, redisstate.ErrTopUpKeyReused):
+				models.WriteError(w, models.ErrIdempotencyReused("Idempotency-Key was used for a top-up with another amount"))
+			case errors.Is(err, redisstate.ErrCreditStoreUnavailable):
+				models.WriteError(w, models.ErrServiceUnavailable("Redis credit store is unavailable; top-up was not applied"))
+			default:
+				models.WriteError(w, models.ErrServiceUnavailable("Redis did not confirm the top-up. It may have been applied. "+again))
 			}
-			models.WriteError(w, models.ErrServiceUnavailable("Redis credit store is unavailable; top-up was not applied"))
 			return
 		}
 		key.SetBalanceMicros(newMicros)

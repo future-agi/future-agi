@@ -61,7 +61,7 @@ var (
 	}
 
 	// embedded are texts that become a chat request each for the checks.
-	embedded = [3]int64{500, 1095, 1575}
+	embedded = [3]int64{525, 1095, 1575}
 	// readTexts are the same on a route whose body a limit of tokens per minute reads.
 	readTexts = [3]int64{720, 720, 1575}
 	// partTexts are the texts in a content part of a type that the gateway does not know.
@@ -115,10 +115,13 @@ var (
 			{name: "tools", object: [3]int64{460, 460, 480}},
 		},
 		"/v1/rerank": {
-			{name: "documents", object: [3]int64{500, 500, 1180}, str: [3]int64{500, 500, 1180}},
+			{name: "documents", object: [3]int64{525, 525, 1180}, str: [3]int64{525, 525, 1180}},
 		},
 		"/v1/search": {
 			{name: "query", object: readTexts, str: readTexts},
+		},
+		"/a2a": {
+			{name: "parts", object: always(595)},
 		},
 		// They go to the provider as they came, and are decoded only to be read.
 		assistantsAPI: {
@@ -148,6 +151,9 @@ func EntryLists(path string) string {
 			}
 		}
 		return ""
+	}
+	if path == "/a2a" || path == "/v1/a2a" {
+		return "/a2a"
 	}
 	if _, ok := entryLists[path]; ok && strings.HasPrefix(path, "/v1/") {
 		return path

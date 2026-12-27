@@ -13,6 +13,7 @@ from typing import Any
 import structlog
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.paginator import EmptyPage, InvalidPage
 from django.db import (
     DatabaseError,
     IntegrityError,
@@ -37,6 +38,7 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -3678,6 +3680,43 @@ class AnnotationQueuePagination(ExtendedPageNumberPagination):
 
         return super().get_page_size(request)
 
+    def paginate_queryset(self, queryset, request, view=None):
+        page_size = self.get_page_size(request)
+        if not page_size:
+            return None
+
+        paginator = self.django_paginator_class(queryset, page_size)
+        page_number = self.get_page_number(request, paginator)
+
+        try:
+            self.page = paginator.page(page_number)
+        except InvalidPage as exc:
+            # Clamp stale positive out-of-range pages (e.g. after the last row
+            # on the final page is archived or changes status) to the last
+            # valid page instead of failing with 404 "Invalid page.".
+            if isinstance(exc, EmptyPage) and self._is_positive_page_number(
+                page_number
+            ):
+                self.page = paginator.page(paginator.num_pages)
+            else:
+                msg = self.invalid_page_message.format(
+                    page_number=page_number, message=str(exc)
+                )
+                raise NotFound(msg) from exc
+
+        if paginator.num_pages > 1 and self.template is not None:
+            self.display_page_controls = True
+
+        self.request = request
+        return list(self.page)
+
+    @staticmethod
+    def _is_positive_page_number(page_number) -> bool:
+        try:
+            return int(page_number) >= 1
+        except (TypeError, ValueError):
+            return False
+
 
 QUEUE_EXPORT_CSV_HEADER = [
     "item_id",
@@ -4670,9 +4709,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         queue = self.get_object()
         items_qs = QueueItem.objects.filter(queue=queue, deleted=False)
 
-        # Status breakdown uses the same exposed workflow statuses as the item list.
-        # The DB-level in_progress state is internal and should not leak as a
-        # separate queue filter/analytics bucket.
+        # Status breakdown mirrors the workflow statuses exposed by the item
+        # list and progress endpoint so partly annotated items are counted as
+        # in_progress rather than in_review.
         addressed_review_items = set(
             QueueItemReviewThread.objects.filter(
                 queue_item__queue=queue,
@@ -4683,6 +4722,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         )
         status_counts = {
             "pending": 0,
+            "in_progress": 0,
             "in_review": 0,
             "needs_changes": 0,
             "resubmitted": 0,
@@ -4697,8 +4737,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     status_counts["in_review"] += 1
             elif item.review_status == "rejected":
                 status_counts["needs_changes"] += 1
-            elif item.status == QueueItemStatus.IN_PROGRESS.value:
-                status_counts["in_review"] += 1
             elif item.status in status_counts:
                 status_counts[item.status] += 1
             else:
@@ -7709,10 +7747,29 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                         )
                     )
                 else:
-                    # Score.save() writes value_history and bulk_update bypasses
+                    needs_trace_backfill = bool(span_trace_id and not score.trace_id)
+                    needs_project_update = bool(
+                        tracer_project_id
+                        and str(score.tracer_project_id or "") != str(tracer_project_id)
+                    )
+                    value_changed = score.value != value or type(
+                        score.value
+                    ) is not type(value)
+                    unchanged = (
+                        not value_changed
+                        and (score.notes or "") == (per_label_notes or "")
+                        and score.source_type == item.source_type
+                        and score.score_source == "human"
+                        and score.organization_id == request.organization.pk
+                        and not needs_trace_backfill
+                        and not needs_project_update
+                    )
+                    if unchanged:
+                        continue
+                    # Score.save() writes value_history and bulk_update skips
                     # it. The row just read IS the previous version, so the entry
                     # is built here rather than re-reading it as save() must.
-                    if score.value != value:
+                    if value_changed:
                         score.value_history = Score.appended_value_history(
                             score.value,
                             score.value_history,

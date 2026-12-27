@@ -203,7 +203,7 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(rc.DecisionResponse.Body)
+	sendAnswer(ctx, w, rc.DecisionResponse.Body)
 }
 
 // errDecisionRewriteUnsent refuses a decision whose rewrite by a check

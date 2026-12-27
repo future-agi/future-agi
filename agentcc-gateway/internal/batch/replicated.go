@@ -281,11 +281,26 @@ func (a runAs) itemContext(ctx context.Context) context.Context {
 // its unstarted items with callerUnavailableMessage instead of running them
 // without one.
 func (p *Processor) SubmitWithKeyAs(ctx context.Context, caller Caller, key, traceID string, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
-	owner := caller.OrgID
-	if owner == "" {
-		owner = p.KeyName(auth.Identity{KeyID: caller.KeyID, KeyPrint: caller.keyPrint})
+	return p.submitWithKey(ctx, p.ownerOf(caller), key, runAs{caller: caller, traceID: traceID}, requests, maxConc)
+}
+
+func (p *Processor) ownerOf(caller Caller) string {
+	return cmp.Or(caller.OrgID, p.KeyName(auth.Identity{KeyID: caller.KeyID, KeyPrint: caller.keyPrint}))
+}
+
+// Repeats reports whether this gateway has, or had, the batch that caller submitted under
+// key. A submit under it then starts none. It does not ask Redis.
+func (p *Processor) Repeats(caller Caller, key string) bool {
+	if key == "" {
+		return false
 	}
-	return p.submitWithKey(ctx, owner, key, runAs{caller: caller, traceID: traceID}, requests, maxConc)
+	id := keyedBatchID(p.ownerOf(caller), key)
+	_, has := p.batches.Load(id)
+	_, had := p.expiredKeys.Load(id)
+	if !has && !had && p.disk != nil {
+		_, has, _ = p.disk.Record(id)
+	}
+	return has || had
 }
 
 // ResumeAs attaches the verified submitter's caller to an unfinished replicated
@@ -1271,6 +1286,7 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		requestHash: hash,
 		cancel:      cancel,
 		keyPrint:    as.caller.keyPrint,
+		room:        p.roomForResults(as.caller),
 	}
 
 	// Pre-initialize results.
@@ -1300,7 +1316,7 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		existing := prev.(*Batch)
 		if ct := existing.GetCompletedAt(); ct != nil && time.Since(*ct) > p.retention {
 			p.expiredKeys.Store(existing.ID, time.Now())
-			p.batches.Delete(existing.ID)
+			p.forget(existing)
 			return nil, ErrIdempotencyKeyExpired
 		}
 		if existing.Owner != owner || existing.requestHash != hash {
@@ -1310,7 +1326,7 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 	}
 
 	if p.disk == nil && p.refuses(b.OrgID) {
-		p.batches.CompareAndDelete(b.ID, b)
+		p.forget(b)
 		cancel()
 		return nil, errOrgRemoved
 	}
@@ -1320,7 +1336,7 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 	// between our initial Load and LoadOrStore.
 	if key != "" {
 		if _, expired := p.expiredKeys.Load(id); expired {
-			p.batches.CompareAndDelete(b.ID, b)
+			p.forget(b)
 			cancel()
 			return nil, ErrIdempotencyKeyExpired
 		}

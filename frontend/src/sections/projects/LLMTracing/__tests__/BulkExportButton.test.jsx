@@ -157,6 +157,47 @@ describe("BulkExportButton projection", () => {
       }),
     );
   });
+
+  it("includes topic in export filters for traces and omits it for spans", async () => {
+    post.mockResolvedValue({ data: { id: "job", status: "failed" } });
+    const topic = "intent:11111111-1111-4111-8111-111111111111";
+    const { rerender } = render(
+      <BulkExportButton
+        projectId="project"
+        rowType="traces"
+        filters={[]}
+        topic={topic}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Export all rows" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/tracer/bulk-exports/", {
+        project_id: "project",
+        row_type: "traces",
+        format: "csv",
+        filters: { filters: [], attribute_keys: [], topic },
+      }),
+    );
+
+    post.mockClear();
+    rerender(
+      <BulkExportButton
+        projectId="project"
+        rowType="spans"
+        filters={[]}
+        topic={topic}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Export all rows" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/tracer/bulk-exports/", {
+        project_id: "project",
+        row_type: "spans",
+        format: "csv",
+        filters: { filters: [] },
+      }),
+    );
+  });
 });
 
 describe("stale export fields", () => {

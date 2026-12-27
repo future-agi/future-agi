@@ -122,7 +122,7 @@ func TestNoNumberOfTheUSIsLost(t *testing.T) {
 	find := func(text string) [][]int {
 		for _, d := range pattern.detectors {
 			if d.entityType == "phone" {
-				return validPhoneMatches(text, d.pattern.FindAllStringIndex(text, -1))
+				return validPhoneMatches(text, d.find(text))
 			}
 		}
 		t.Fatal("no pattern for phone numbers")

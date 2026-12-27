@@ -384,7 +384,7 @@ stopped_note() {
 finish() {
   say "next: start the app on this release (./bin/update apply, ./bin/install, or docker compose up -d once .env selects it)."
   say "to undo before you rely on it: $0 --restore-legacy, then start the release you came from."
-  say "once this release has proven itself: $0 --remove-legacy frees the space MinIO's tree takes."
+  say "once this release has proven itself: $0 --remove-legacy frees the space MinIO's tree takes. Older versions of a file, if there were any, are only in that tree and are deleted with it."
 }
 
 # The read-only preflight: status, and the numbers of a copy.

@@ -400,6 +400,8 @@ func TestOnlyRoutesWithAKeyHaveEntryLists(t *testing.T) {
 	for path, want := range map[string]string{
 		"/v1/chat/completions":                     "/v1/chat/completions",
 		"/v1/search":                               "/v1/search",
+		"/a2a":                                     "/a2a",
+		"/v1/a2a":                                  "/a2a",
 		"/v1beta/models/m:generateContent":         GenAIRoot,
 		"/v1beta/models/p/m:streamGenerateContent": GenAIRoot,
 		"/v1beta/models/m:CountTokens":             GenAIRoot,

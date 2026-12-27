@@ -850,7 +850,7 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
         'fi-collector/pkg/ingestbench/integration_test.go':
             ('ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d', 'CREATE TABLE', 159),
         'futureagi/tfc/utils/error_codes.py':
-            ('f75c0ce2f7a8e1b8d99d74249353990e40590d5b35cd02cec10f3e81f550c42b', 'CREATE USER', 375),
+            ('7e1efc817e93e1949ab26b76c8ac119c9f873b363a6b10f7895c15174437e38b', 'CREATE USER', 379),
         'futureagi/tracer/services/instant_eval_answers.py':
             ('e5f82a3c2f4d4b334fdd4b26020705bf41f4ec89e6d2ac3a8f072353eee1e6fd', 'DELETE FROM', 218),
     }
@@ -1226,6 +1226,17 @@ class WorkflowWiringTests(unittest.TestCase):
         job = text.split("  safety:\n", 1)[1].split("\n  unit:", 1)[0]
         self.assertIn("--static --base", job)
         self.assertNotIn("up -d", job)
+
+    def test_both_gate_jobs_have_room_for_a_release_comparison(self):
+        # A release compares every file and migration since the last release, so
+        # these limits are sized for that, not for a push to dev.
+        for workflow, start, end, minutes in (
+                ("update-ci.yml", "  safety:\n", "\n  unit:", 15),
+                ("backend-ci.yml", "  update-safety:\n", "\n  plan:", 30)):
+            with self.subTest(workflow=workflow):
+                text = (ROOT / ".github/workflows" / workflow).read_text()
+                job = text.split(start, 1)[1].split(end, 1)[0]
+                self.assertIn(f"\n    timeout-minutes: {minutes}\n", job)
 
 
 class GitComparisonTests(unittest.TestCase):
