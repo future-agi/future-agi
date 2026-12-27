@@ -1332,7 +1332,7 @@ To decode, check and encode a large answer is work for the CPU too. The gateway 
 - The gateway refuses no answer because others wait, and an answer takes none of the places of `server.max_waiting_bodies`. That setting does not turn these turns off. The wait counts toward the time limit of the call, as the work on the answer does.
 - Bodies and answers of an organization count together, and organizations take turns. Within one organization, the oldest gets about three quarters of the work. The rest goes to a request body that has waited for half of its time, and then to the smallest.
 - The gateway gives the turn back while it waits for a guardrail, for the provider or for the caller that reads the answer.
-- Streamed answers do not wait.
+- In a streamed answer, only an event of more than 64 KiB takes a turn, to be decoded.
 - Large answers of MCP tools and A2A agents take turns too, also when one comes or goes as an event of a stream.
 
 ### Large answers in memory
@@ -1343,7 +1343,8 @@ The gateway also limits the memory that large answers of models, and of A2A agen
 - While the gateway still reads the answer, the wait counts toward the time limit of the call. When this ends first, the call ends as it does when the provider is too slow, for a model with a `504`. If the wait was a good part of that time, the call does not count against the provider in its circuit breaker and its health.
 - An answer that has arrived in full keeps its place in the line until there is room, also past the time limit, and the caller still gets it. It no longer takes one of the calls that its provider may get at once (`max_concurrent`). A call to Deepgram or TwelveLabs takes one until it ends.
 - When a caller with several large answers and one with none wait, the one with none goes first.
-- Answers up to 64 KiB do not wait, and streamed answers neither.
+- Answers up to 64 KiB do not wait.
+- In a streamed answer, each event of more than 64 KiB counts, from its arrival until the client has read it. One that finds no room waits, and the gateway reads no more of that stream meanwhile. The events before it have gone to the client. Smaller events do not wait for room.
 - When there is no room, the answers use part of the memory for request bodies, as long as no body waits for it. A body waits at most 10 seconds for it to come back.
 
 This memory follows the Go memory limit and has no setting. With no Go memory limit, there is no limit for answers either.

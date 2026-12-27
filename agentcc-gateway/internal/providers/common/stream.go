@@ -2,7 +2,6 @@ package common
 
 import (
 	"context"
-	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -52,13 +51,6 @@ func eventsOf(resp *http.Response) string {
 	}
 	kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	return kind
-}
-
-// StreamFailed reports whether err, which ended the stream of ctx, is for the caller of the
-// adapter. When ctx has ended, the server knows it, but not that the stream has waited for
-// memory until then.
-func StreamFailed(ctx context.Context, err error) bool {
-	return ctx.Err() == nil || errors.Is(ctx.Err(), context.DeadlineExceeded) && answer.HasWaited(err)
 }
 
 // anyByte is the begin of a stream that is not one of server-sent events.

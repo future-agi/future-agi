@@ -2216,7 +2216,8 @@ Proof: `TestTheStepsOfALargeToolAnswer`, `TestLargeToolAnswersWaitForTheirTurn`,
   time limit of the call, as the work on the answer does.
 - Within one organization, a small body or answer no longer waits for all the larger
   ones that came before it.
-- Streamed answers do not wait. `server.max_waiting_bodies` does not change this.
+- In a streamed answer, only an event of more than 64 KiB takes a turn.
+  `server.max_waiting_bodies` does not change this.
 
 Proof: `TestLargeAnswersWaitForTheirTurnOnEveryRoute`,
 `TestNoPlaceIsHeldWhileTheGatewayWaits`,
@@ -2260,8 +2261,8 @@ a time limit, raise the memory limit of the gateway, or both
 - The default of `server.max_in_flight_body_bytes` leaves room for the answers, so it is
   lower on a gateway with less than 4 GiB, or less than 5 GiB with a response cache in
   memory.
-- Streamed answers and small answers do not wait. Without a Go memory limit nothing
-  changes.
+- Small answers do not wait. For streamed answers, see the next section. Without a Go
+  memory limit nothing changes.
 
 Proof: `TestAnswersBorrowWhatNoBodyNeeds`,
 `TestALargeAnswerOfKnownLengthIsNotPassedForEver`,
@@ -2278,6 +2279,31 @@ for some of them.
 **What to do:** nothing in most cases. If such calls now end at a time limit, or large
 request bodies get more `503 server_overloaded` than before, give the gateway more
 memory.
+
+### A large event of a streamed answer shares that memory
+
+- An event of more than 64 KiB in a streamed answer now counts in the memory for large
+  answers, from its arrival until the client has read it. When there is no room, the
+  stream waits and then goes on. The events before it have gone to the client.
+- The gateway ends no stream because of this. The wait counts toward the time limit of
+  the call, and says nothing about the provider in its circuit breaker, its health and
+  its latency.
+- A client that reads slowly has at most one large event of its stream waiting in the
+  gateway. The gateway reads the next one from the provider after that.
+- Smaller events go on as before. Without a Go memory limit no event waits for memory.
+
+Proof: `TestAStreamThatWaitsForMemoryIsNoFailureOfTheProvider`,
+`TestAStreamThatWaitsForMemoryEndsWithItsCaller`,
+`TestStreamsThatGrowTogetherAllEnd`,
+`TestALargeEventKeepsItsPartUntilTheClientHasIt`,
+`TestOneLargeEventWaitsForTheClient`,
+`TestSmallEventsTakeNothing`,
+`TestAStreamGivesBackItsLastEvent`.
+
+**Who notices:** callers that stream pictures or other large parts, when many do so at the
+same moment. Such a stream can take longer.
+**What to do:** nothing in most cases. If such streams now end at a time limit, give the
+gateway more memory.
 
 ### Long lists count for the memory they use
 
@@ -3586,7 +3612,7 @@ Proof: `TestDeepSeekGetsTheReasoningOfEveryTurn`,
 - A `/v1/responses` request with `background: true` to Groq is answered at once with the
   completed response, because Groq has no work in the background.
   `X-AgentCC-Background-Fallback: synchronous` says so, on a stream too. `GET
-  /v1/responses/{id}` finds it completed, and it is charged once.
+/v1/responses/{id}` finds it completed, and it is charged once.
 - The same header is there when another provider answers a background request at once and
   says nothing of `background`.
 - OpenRouter answers 400 `background_not_supported`, as before. Failover skips it for a

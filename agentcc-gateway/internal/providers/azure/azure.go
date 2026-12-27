@@ -363,7 +363,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 	}
 
 	if err := scanner.Err(); err != nil {
-		if common.StreamFailed(ctx, err) {
+		if ctx.Err() == nil {
 			return common.ReadError(err, 0, "stream read")
 		}
 		return nil

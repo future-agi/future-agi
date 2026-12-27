@@ -742,7 +742,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 
 		if err := scanner.Err(); err != nil {
-			if common.StreamFailed(ctx, err) {
+			if ctx.Err() == nil {
 				if errors.Is(err, bufio.ErrTooLong) {
 					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("stream read: %v", err))
 				} else {

@@ -337,7 +337,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 			msg, err := readEventStreamMessage(resp.Body)
 			if err != nil {
-				if common.StreamFailed(ctx, err) {
+				if ctx.Err() == nil {
 					errs <- common.ReadError(err, 0, "bedrock: stream read")
 				}
 				return

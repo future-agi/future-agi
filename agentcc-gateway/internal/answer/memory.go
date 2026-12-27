@@ -81,7 +81,8 @@ type holder struct {
 	done    providerDoneStamp // when the last answer was here
 	places  []place           // of the provider calls that have not ended
 
-	passesOn atomic.Bool // the reader of a stream gives its events to a channel (Taken)
+	passes atomic.Bool  // a large event of a stream has gone into a channel (Taken)
+	passed map[any]bool // by channel: whether the last event in it was large
 
 	late     time.Duration // the waits of the answers that were here
 	lateNow  int           // answers that are here and wait

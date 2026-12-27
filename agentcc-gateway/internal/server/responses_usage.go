@@ -146,7 +146,7 @@ func (u *responsesStreamUsage) Write(p []byte) {
 		if !u.skip {
 			u.readLine(u.line)
 		}
-		u.line, u.skip = u.line[:0], false
+		u.line, u.skip = emptied(u.line), false
 		p = p[end+1:]
 	}
 }

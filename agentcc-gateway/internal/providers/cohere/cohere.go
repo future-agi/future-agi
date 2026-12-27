@@ -289,7 +289,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 
 		if err := scanner.Err(); err != nil {
-			if common.StreamFailed(ctx, err) {
+			if ctx.Err() == nil {
 				errs <- common.ReadError(err, 0, "cohere: stream read")
 			}
 			return

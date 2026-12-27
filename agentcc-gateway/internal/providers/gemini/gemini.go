@@ -725,7 +725,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				if err == io.EOF && ctx.Err() == nil && sent {
 					errs <- models.ErrStreamEnded("upstream stream ended before completing")
 				}
-				if err != io.EOF && common.StreamFailed(ctx, err) {
+				if err != io.EOF && ctx.Err() == nil {
 					if errors.Is(err, errStreamDataTooLarge) || errors.Is(err, bufio.ErrTooLong) {
 						errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: stream read: %v", err))
 					} else {

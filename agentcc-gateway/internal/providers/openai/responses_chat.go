@@ -226,7 +226,7 @@ func (o OverResponses) Stream(ctx context.Context, req *models.ChatCompletionReq
 			defer time.AfterFunc(refusedUsageWait, stop).Stop()
 		}
 	}
-	if !common.StreamFailed(ctx, scanner.Err()) {
+	if ctx.Err() != nil {
 		return nil
 	}
 	if conv.refused != nil {

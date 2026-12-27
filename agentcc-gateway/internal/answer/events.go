@@ -23,14 +23,13 @@ const eventWeight = 7
 type Events struct {
 	ends   func(p []byte) (ended, open int)
 	holder *holder
-	after  bool // small events have ended since the last large one
-	holds  bool
-	open   int // what has arrived of the event that has not ended
+	small  bool // a small event has ended, and no large one has begun since
+	holds  bool // a large event has taken memory since the last give-back of Next
 	begun  time.Time
 	waited time.Duration
 
 	mu    sync.Mutex // for Close, which can come at any time
-	text  *room.Text
+	text  *room.Text // of the event that arrives; share is nil then
 	share *room.Share
 	reads bool // see holder.begin
 }
@@ -51,13 +50,14 @@ func NewEvents(ctx context.Context, kind string) *Events {
 	return nil
 }
 
-// Next says that the reader comes for more: it has passed on every event that has ended.
+// Next says that the reader comes for more. It has passed on the events that have ended,
+// and when a small one was among them, the client has the large one before it (Taken). The
+// part of that one stays while more large ones follow.
 func (e *Events) Next() {
-	// What it has put in a channel (Taken) can still be with the writer, until that one
-	// has taken a later event.
-	if e == nil || !e.holds || e.holder.passesOn.Load() && (!e.after || e.open > SmallText) {
+	if e == nil || !e.small || !e.holds {
 		return
 	}
+	e.holds = false
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.giveBack()
@@ -70,16 +70,10 @@ func (e *Events) Arrived(ctx context.Context, p []byte) error {
 		return nil
 	}
 	ended, open := e.ends(p)
-	e.open = open
-	switch {
-	case ended > SmallText:
-		e.after = false
-		return e.take(ctx, int64(ended), true)
-	case ended > 0:
-		e.after = true
-	}
-	if open > SmallText {
-		return e.take(ctx, int64(open), false)
+	e.small = e.small || ended > 0
+	if size := max(ended, open); size > SmallText {
+		e.small, e.holds = false, true
+		return e.take(ctx, int64(size), size == ended)
 	}
 	return nil
 }
@@ -94,16 +88,19 @@ func (e *Events) take(ctx context.Context, size int64, whole bool) error {
 		e.reads = true
 	}
 	work := min(eventWeight*size, h.memory.most)
-	if e.share != nil && e.share.Grow(work) {
-		return nil
+	if e.share != nil {
+		if e.share.Held() >= work || e.share.Grow(work) {
+			return nil
+		}
+		e.giveBack()
 	}
-	e.giveBack()
 	if e.text == nil {
 		e.text = h.memory.texts.Text(h.caller, usualText)
 	}
-	e.holds = true
-	start := time.Now()
-	waited, err := e.text.Take(ctx, size-e.text.Held())
+	start, waited, err := time.Now(), false, error(nil)
+	if held := e.text.Held(); held < size {
+		waited, err = e.text.Take(ctx, 2*size-held) // the buffers of the readers double too
+	}
 	if err == nil && whole {
 		e.text.Arrived(size)
 		e.share = h.memory.work.Share(h.caller)
@@ -137,7 +134,7 @@ func (e *Events) giveBack() {
 	if e.share != nil {
 		e.share.Close()
 	}
-	e.text, e.share, e.holds = nil, nil, false
+	e.text, e.share = nil, nil
 }
 
 // Close ends the stream. The client can still read the last events, so what they hold
@@ -165,15 +162,24 @@ func (e *Events) Close() {
 // longestLook is the longest time between two looks of Taken.
 const longestLook = 50 * time.Millisecond
 
-// Taken waits, when an event of more than SmallText bytes has just gone into events, until
-// events is empty or ctx ends. So no more than one large event waits there for the client.
+// Taken is for an event of size bytes that has just gone into events. After a large one, and
+// after the small one that follows it, it waits until events is empty or ctx ends. So one
+// large event at most waits there for the client, and the small one tells that the client
+// has it.
 func Taken[T any](ctx context.Context, events chan<- T, size int) {
 	h, ok := ctx.Value(holderKey{}).(*holder)
-	if size <= SmallText || !ok {
+	if !ok || size <= SmallText && !h.passes.Load() {
 		return
 	}
-	h.passesOn.Store(true)
-	for look := time.Millisecond; len(events) > 0; look = min(2*look, longestLook) {
+	h.passes.Store(true)
+	h.mu.Lock()
+	last := h.passed[events]
+	if h.passed == nil {
+		h.passed = make(map[any]bool)
+	}
+	h.passed[events] = size > SmallText
+	h.mu.Unlock()
+	for look := time.Millisecond; (last || size > SmallText) && len(events) > 0; look = min(2*look, longestLook) {
 		select {
 		case <-time.After(look):
 		case <-ctx.Done():
