@@ -1,3 +1,4 @@
+import { AxiosError } from "axios";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import axios from "src/utils/axios";
 import { errorMessage, sqlApi } from "./api";
@@ -66,5 +67,38 @@ describe("SQL shared HTTP boundary", () => {
         responseType: "blob",
       },
     );
+  });
+
+  it("surfaces the server detail from a 410 JSON Blob download failure", async () => {
+    const originalAdapter = axios.defaults.adapter;
+    const detail = "This result has expired. Run the query again.";
+    axios.defaults.adapter = async (config) => {
+      const response = {
+        status: 410,
+        statusText: "Gone",
+        headers: { "content-type": "application/json" },
+        config,
+        data: new Blob([JSON.stringify({ detail })], {
+          type: "application/json",
+        }),
+      };
+      throw new AxiosError(
+        "Request failed with status code 410",
+        "ERR_BAD_REQUEST",
+        config,
+        null,
+        response,
+      );
+    };
+
+    try {
+      const failure = await sqlApi
+        .download("project", "execution", "csv")
+        .catch((err) => err);
+      expect(failure).toMatchObject({ statusCode: 410, detail });
+      expect(errorMessage(failure)).toBe(detail);
+    } finally {
+      axios.defaults.adapter = originalAdapter;
+    }
   });
 });
