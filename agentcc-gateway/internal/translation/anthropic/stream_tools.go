@@ -25,6 +25,9 @@ func toolDelta(ctx context.Context, state *streamState, tc models.ToolCallDelta,
 	if tc.Index < 0 {
 		return fmt.Errorf("negative tool index")
 	}
+	if tc.Custom {
+		return errCustomCall()
+	}
 	if state.tools == nil {
 		state.tools = make(map[int]*streamTool)
 	}

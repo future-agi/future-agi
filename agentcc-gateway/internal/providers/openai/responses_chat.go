@@ -47,10 +47,13 @@ func NeedsResponses(req *models.ChatCompletionRequest) bool {
 	return req != nil && toolRouteOf(resolveModelName(req.Model)).Refuses(req)
 }
 
-// HasFunctionTool reports whether req has a plain function tool, the kind the
-// Responses route carries.
-func HasFunctionTool(req *models.ChatCompletionRequest) bool {
-	return req != nil && slices.ContainsFunc(req.Tools, isFunctionTool)
+// HasOwnTool reports whether req has a tool of the caller, a function or a custom
+// tool: the kinds that the Responses route carries.
+func HasOwnTool(req *models.ChatCompletionRequest) bool {
+	return req != nil && slices.ContainsFunc(req.Tools, func(t models.Tool) bool {
+		_, custom := t.Custom()
+		return custom || isFunctionTool(t)
+	})
 }
 
 // isFunctionTool reports whether t is a plain function tool. Any other entry
@@ -354,6 +357,18 @@ type responsesFunctionCall struct {
 	Arguments string `json:"arguments"`
 }
 
+// customCallItem is the type of a custom tool's call among the items of the
+// Responses API, in its input and in its output.
+const customCallItem = "custom_tool_call"
+
+type responsesCustomCall struct {
+	Type   string `json:"type"`
+	CallID string `json:"call_id"`
+	Name   string `json:"name"`
+	Input  string `json:"input"`
+}
+
+// responsesFunctionCallOutput is a call's result, of a custom tool's call too.
 type responsesFunctionCallOutput struct {
 	Type   string `json:"type"`
 	CallID string `json:"call_id"`
@@ -430,10 +445,11 @@ func responsesRequestFor(req *models.ChatCompletionRequest, stream bool, model s
 	// Tool refusals are terminal even when the same request also has a
 	// content error that would ordinarily be eligible for failover.
 	for _, t := range req.Tools {
-		if !isFunctionTool(t) {
-			return nil, unsupportedToolOverResponses("a non-function tool")
+		tool, ok := responsesChatTool(t)
+		if !ok {
+			return nil, unsupportedToolOverResponses("a tool that is neither a function nor a custom tool")
 		}
-		out.Tools = append(out.Tools, responsesChatTool(t))
+		out.Tools = append(out.Tools, tool)
 	}
 	// Without tools a request comes here for its model alone. Its older functions field is
 	// no less a set of tools, and must not get lost.
@@ -446,17 +462,19 @@ func responsesRequestFor(req *models.ChatCompletionRequest, stream bool, model s
 	}
 	out.ToolChoice = choice
 	messages := models.MessagesFor(models.RouteResponses, req)
+	// The result of a custom call is an item of its own kind, and a tool message does
+	// not say of which kind its call was. Hosts use an id again: the latest call counts.
+	customCalls := map[string]bool{}
 	for _, m := range messages {
 		if m.Role == "assistant" {
 			for _, tc := range m.ToolCalls {
-				if tc.Type != "" && tc.Type != "function" {
-					return nil, unsupportedToolOverResponses("a non-function tool call")
+				if !tc.IsCustom() && tc.Type != "" && tc.Type != "function" {
+					return nil, unsupportedToolOverResponses("a tool call that is neither a function's nor a custom tool's")
 				}
+				customCalls[tc.ID] = tc.IsCustom()
 			}
 		}
-	}
-	for _, m := range messages {
-		items, err := responsesInput(m)
+		items, err := responsesInput(m, customCalls)
 		if err != nil {
 			return nil, err
 		}
@@ -496,7 +514,7 @@ func overResponsesReason(route ToolRoute) string {
 	if route == NotOnChat {
 		return "This model is served "
 	}
-	reason := "This request has function tools for a model that takes them "
+	reason := "This request has tools for a model that takes them "
 	switch route {
 	case ToolsWithoutEffort:
 		return reason + "beside a reasoning effort "
@@ -516,7 +534,7 @@ func overResponsesRemedy(req *models.ChatCompletionRequest, route ToolRoute) str
 		return " Remove it from the request."
 	}
 	if req.TranslatedFrom != "" || route == ToolsOnResponses || reasoningEffort(req) == effortNone {
-		return " Remove it from the request, or send it without function tools."
+		return " Remove it from the request, or send it without tools."
 	}
 	return ` Remove it, or set reasoning_effort to "none" to keep the request on chat completions.`
 }
@@ -580,16 +598,21 @@ func responsesTextFormat(rf *models.ResponseFormat) json.RawMessage {
 	return nil
 }
 
-// responsesInput translates one chat message into Responses input items.
-func responsesInput(m models.Message) ([]any, *models.APIError) {
+// responsesInput translates one chat message into Responses input items. customCalls
+// says of the ids of the calls before m which are custom tools'.
+func responsesInput(m models.Message, customCalls map[string]bool) ([]any, *models.APIError) {
 	switch m.Role {
 	case "tool":
 		output, err := toolOutput(m)
 		if err != nil {
 			return nil, err
 		}
+		kind := "function_call_output"
+		if customCalls[m.ToolCallID] {
+			kind = "custom_tool_call_output"
+		}
 		return []any{responsesFunctionCallOutput{
-			Type:   "function_call_output",
+			Type:   kind,
 			CallID: m.ToolCallID,
 			Output: output,
 		}}, nil
@@ -603,8 +626,14 @@ func responsesInput(m models.Message) ([]any, *models.APIError) {
 			items = append(items, responsesMessage{Type: "message", Role: "assistant", Content: content})
 		}
 		for _, tc := range m.ToolCalls {
-			if tc.Type != "" && tc.Type != "function" {
-				return nil, unsupportedOverResponses(fmt.Sprintf("a %q tool call", tc.Type))
+			if tc.IsCustom() {
+				items = append(items, responsesCustomCall{
+					Type:   customCallItem,
+					CallID: tc.ID,
+					Name:   tc.Function.Name,
+					Input:  tc.Function.Arguments,
+				})
+				continue
 			}
 			items = append(items, responsesFunctionCall{
 				Type:      "function_call",
@@ -763,9 +792,44 @@ func toolOutputText(raw json.RawMessage) (string, *models.APIError) {
 	return sb.String(), nil
 }
 
-// responsesChatTool translates a chat function tool; toResponsesRequest refuses
+// responsesCustomTool is a custom tool as the Responses API takes it: what chat
+// completions have in custom, and in format.grammar, stands a level higher.
+type responsesCustomTool struct {
+	Type        string          `json:"type"`
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Format      json.RawMessage `json:"format,omitempty"`
+}
+
+func responsesToolOfCustom(custom models.CustomTool) json.RawMessage {
+	tool := responsesCustomTool{Type: models.ToolTypeCustom, Name: custom.Name, Description: custom.Description, Format: custom.Format}
+	var format struct {
+		Type    string `json:"type"`
+		Grammar *struct {
+			Syntax     string `json:"syntax"`
+			Definition string `json:"definition"`
+		} `json:"grammar"`
+	}
+	if json.Unmarshal(custom.Format, &format) == nil && format.Grammar != nil {
+		tool.Format, _ = json.Marshal(struct {
+			Type       string `json:"type"`
+			Syntax     string `json:"syntax"`
+			Definition string `json:"definition"`
+		}{format.Type, format.Grammar.Syntax, format.Grammar.Definition})
+	}
+	b, _ := json.Marshal(tool)
+	return b
+}
+
+// responsesChatTool translates a chat function tool or custom tool; ok is false for
 // any other kind. (Not responsesTool: servertool_usage.go declares that type.)
-func responsesChatTool(t models.Tool) json.RawMessage {
+func responsesChatTool(t models.Tool) (_ json.RawMessage, ok bool) {
+	if custom, ok := t.Custom(); ok {
+		return responsesToolOfCustom(custom), true
+	}
+	if !isFunctionTool(t) {
+		return nil, false
+	}
 	params := t.Function.Parameters
 	if len(params) == 0 || string(params) == "null" {
 		params = json.RawMessage(`{"type":"object","properties":{}}`)
@@ -778,12 +842,12 @@ func responsesChatTool(t models.Tool) json.RawMessage {
 		Strict:      t.Function.Strict != nil && *t.Function.Strict,
 	}
 	b, _ := json.Marshal(tool)
-	return b
+	return b, true
 }
 
 // responsesToolChoice translates a chat tool_choice. The modes are the same
-// strings; a named function moves its name up a level. Any other object (a
-// custom tool, allowed_tools) is refused rather than sent in chat shape.
+// strings; a named function or custom tool moves its name up a level, and so do
+// allowed_tools. Any other object is refused rather than sent in chat shape.
 func responsesToolChoice(raw json.RawMessage) (json.RawMessage, *models.APIError) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
@@ -802,9 +866,19 @@ func responsesToolChoice(raw json.RawMessage) (json.RawMessage, *models.APIError
 		Function struct {
 			Name string `json:"name"`
 		} `json:"function"`
+		Custom struct {
+			Name string `json:"name"`
+		} `json:"custom"`
 	}
 	if err := json.Unmarshal(raw, &named); err != nil {
 		return nil, unsupportedToolOverResponses("this tool_choice")
+	}
+	if named.Type == models.ToolTypeCustom && named.Custom.Name != "" {
+		b, _ := json.Marshal(struct {
+			Type string `json:"type"`
+			Name string `json:"name"`
+		}{named.Type, named.Custom.Name})
+		return b, nil
 	}
 	if named.Type == "function" {
 		if named.Name != "" && named.Function.Name != "" && named.Name != named.Function.Name {
@@ -825,8 +899,8 @@ func responsesToolChoice(raw json.RawMessage) (json.RawMessage, *models.APIError
 }
 
 // responsesAllowedTools translates an allowed_tools tool_choice that lists
-// function tools: the mode and the tools move up a level, and each function's
-// name with them. Any other entry is refused.
+// functions and custom tools: the mode and the tools move up a level, and each
+// tool's name with them. Any other entry is refused.
 func responsesAllowedTools(raw json.RawMessage) (json.RawMessage, *models.APIError) {
 	var chat struct {
 		AllowedTools struct {
@@ -837,6 +911,9 @@ func responsesAllowedTools(raw json.RawMessage) (json.RawMessage, *models.APIErr
 				Function struct {
 					Name string `json:"name"`
 				} `json:"function"`
+				Custom struct {
+					Name string `json:"name"`
+				} `json:"custom"`
 			} `json:"tools"`
 		} `json:"allowed_tools"`
 	}
@@ -853,6 +930,10 @@ func responsesAllowedTools(raw json.RawMessage) (json.RawMessage, *models.APIErr
 		Tools []tool `json:"tools"`
 	}{Type: "allowed_tools", Mode: chat.AllowedTools.Mode, Tools: []tool{}}
 	for _, t := range chat.AllowedTools.Tools {
+		if t.Type == models.ToolTypeCustom && t.Custom.Name != "" {
+			out.Tools = append(out.Tools, tool{Type: t.Type, Name: t.Custom.Name})
+			continue
+		}
 		if t.Name != "" && t.Function.Name != "" && t.Name != t.Function.Name {
 			return nil, models.ErrToolRefusal("invalid_tool_choice", "unsupported tool_choice")
 		}
@@ -861,7 +942,7 @@ func responsesAllowedTools(raw json.RawMessage) (json.RawMessage, *models.APIErr
 			name = t.Name
 		}
 		if t.Type != "function" || name == "" {
-			return nil, unsupportedToolOverResponses("a non-function tool in allowed_tools")
+			return nil, unsupportedToolOverResponses("a tool in allowed_tools that is neither a function nor a custom tool")
 		}
 		out.Tools = append(out.Tools, tool{Type: "function", Name: name})
 	}
@@ -927,11 +1008,25 @@ type responsesOutputItem struct {
 	CallID    string `json:"call_id"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
-	Content   []struct {
+	// Input is the free text of a custom tool's call.
+	Input   json.RawMessage `json:"input"`
+	Content []struct {
 		Type    string `json:"type"`
 		Text    string `json:"text"`
 		Refusal string `json:"refusal"`
 	} `json:"content"`
+}
+
+// call is the call that the item holds; ok is false when it is another item.
+func (i responsesOutputItem) call() (call models.ToolCall, ok bool) {
+	call = models.ToolCall{ID: i.CallID, Type: "function", Function: models.FunctionCall{Name: i.Name, Arguments: i.Arguments}}
+	if i.Type == customCallItem {
+		call.Type = models.ToolTypeCustom
+		if json.Unmarshal(i.Input, &call.Function.Arguments) != nil {
+			call.Function.Arguments = string(i.Input) // not a text: as it came
+		}
+	}
+	return call, i.Type == customCallItem || i.Type == "function_call"
 }
 
 type responsesUsage struct {
@@ -963,8 +1058,8 @@ func (u *responsesUsage) UnmarshalJSON(data []byte) error {
 }
 
 // toChat translates a Responses API response into a chat completion. An output
-// item that is a call of another kind than a function cannot be answered in
-// chat shape; it fails the call rather than being dropped.
+// item that is a call of another kind than a function's or a custom tool's cannot be
+// answered in chat shape; it fails the call rather than being dropped.
 func (r *responsesResponse) toChat() (*models.ChatCompletionResponse, error) {
 	msg := models.Message{Role: "assistant"}
 	var text strings.Builder
@@ -972,18 +1067,13 @@ func (r *responsesResponse) toChat() (*models.ChatCompletionResponse, error) {
 		if err := checkOutputItem(item.Type); err != nil {
 			return nil, err
 		}
-		switch item.Type {
-		case "message":
+		if call, ok := item.call(); ok {
+			msg.ToolCalls = append(msg.ToolCalls, call)
+		} else if item.Type == "message" {
 			for _, c := range item.Content {
 				text.WriteString(c.Text)
 				text.WriteString(c.Refusal)
 			}
-		case "function_call":
-			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{
-				ID:       item.CallID,
-				Type:     "function",
-				Function: models.FunctionCall{Name: item.Name, Arguments: item.Arguments},
-			})
 		}
 	}
 	if text.Len() > 0 || len(msg.ToolCalls) == 0 {
@@ -1004,10 +1094,10 @@ func (r *responsesResponse) toChat() (*models.ChatCompletionResponse, error) {
 }
 
 // checkOutputItem fails an output item the chat answer cannot carry: a call of
-// another kind than a function (a custom tool, web search, ...). Reasoning and
+// another kind than a function's or a custom tool's (web search, ...). Reasoning and
 // messages are carried or have nothing to carry.
 func checkOutputItem(itemType string) *models.APIError {
-	if itemType != "function_call" && strings.HasSuffix(itemType, "_call") {
+	if itemType != "function_call" && itemType != customCallItem && strings.HasSuffix(itemType, "_call") {
 		return models.ErrUpstreamProvider(http.StatusBadGateway, fmt.Sprintf(
 			"the Responses API answered with a %q item, which a chat completion cannot carry", itemType))
 	}
@@ -1088,8 +1178,8 @@ type responsesStreamConverter struct {
 	model   string
 	created int64
 	id      string
-	// toolIndex numbers function calls in the order they start, as chat
-	// tool_calls deltas are numbered; keyed by output item ID.
+	// toolIndex numbers calls in the order they start, as chat tool_calls deltas
+	// are numbered; keyed by output item ID.
 	toolIndex map[string]int
 	done      bool
 	answered  bool // a part of the answer went out
@@ -1123,6 +1213,22 @@ func (c *responsesStreamConverter) withUse(err *models.APIError, resp *responses
 		return err
 	}
 	return err.WithUsage(resp.ID, resp.Usage.toChat())
+}
+
+// callChunk starts the call of an output item, of which the stream had said nothing.
+func (c *responsesStreamConverter) callChunk(item *responsesOutputItem, call models.ToolCall) models.StreamChunk {
+	if c.toolIndex == nil {
+		c.toolIndex = map[string]int{}
+	}
+	index := len(c.toolIndex)
+	c.toolIndex[item.ID] = index
+	return c.chunk(models.Delta{ToolCalls: []models.ToolCallDelta{{
+		Index:    index,
+		ID:       call.ID,
+		Type:     call.Type,
+		Custom:   call.IsCustom(),
+		Function: &models.FunctionCallDelta{Name: call.Function.Name, Arguments: call.Function.Arguments},
+	}}}, nil)
 }
 
 // convert translates one event. It returns the error a failed response ends
@@ -1162,28 +1268,20 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 			c.done = true
 			return nil, err
 		}
-		if ev.Item.Type != "function_call" {
+		call, ok := ev.Item.call()
+		if !ok {
 			return nil, nil
 		}
-		if c.toolIndex == nil {
-			c.toolIndex = map[string]int{}
-		}
-		index := len(c.toolIndex)
-		c.toolIndex[ev.Item.ID] = index
-		return []models.StreamChunk{c.chunk(models.Delta{ToolCalls: []models.ToolCallDelta{{
-			Index:    index,
-			ID:       ev.Item.CallID,
-			Type:     "function",
-			Function: &models.FunctionCallDelta{Name: ev.Item.Name, Arguments: ev.Item.Arguments},
-		}}}, nil)}, nil
+		return []models.StreamChunk{c.callChunk(ev.Item, call)}, nil
 
-	case "response.function_call_arguments.delta":
+	case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
 		index, ok := c.toolIndex[ev.ItemID]
 		if !ok {
 			return nil, nil
 		}
 		return []models.StreamChunk{c.chunk(models.Delta{ToolCalls: []models.ToolCallDelta{{
 			Index:    index,
+			Custom:   ev.Type == "response.custom_tool_call_input.delta",
 			Function: &models.FunctionCallDelta{Arguments: ev.Delta},
 		}}}, nil)}, nil
 
@@ -1203,20 +1301,11 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 			if err := checkOutputItem(item.Type); err != nil {
 				return nil, c.withUse(err, resp)
 			}
-			// A function call the stream never announced is carried here,
-			// as the non-streaming answer carries it.
-			if _, seen := c.toolIndex[item.ID]; item.Type == "function_call" && !seen {
-				if c.toolIndex == nil {
-					c.toolIndex = map[string]int{}
-				}
-				index := len(c.toolIndex)
-				c.toolIndex[item.ID] = index
-				out = append(out, c.chunk(models.Delta{ToolCalls: []models.ToolCallDelta{{
-					Index:    index,
-					ID:       item.CallID,
-					Type:     "function",
-					Function: &models.FunctionCallDelta{Name: item.Name, Arguments: item.Arguments},
-				}}}, nil))
+			// A call the stream never announced is carried here, as the
+			// non-streaming answer carries it.
+			call, ok := item.call()
+			if _, seen := c.toolIndex[item.ID]; ok && !seen {
+				out = append(out, c.callChunk(&item, call))
 			}
 		}
 		finish := resp.finishReason(len(c.toolIndex) > 0)

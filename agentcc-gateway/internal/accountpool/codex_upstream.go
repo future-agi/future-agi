@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -182,6 +183,9 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 		if strings.EqualFold(strings.TrimSpace(m), "audio") {
 			return CodexResponsesRequest{}, codexUnsupported("unsupported_parameter", "modalities", "modalities=audio")
 		}
+	}
+	if lacks := lackedTool(req); lacks != nil {
+		return CodexResponsesRequest{}, lacks
 	}
 	// 1 is the backend's own default, so dropping it changes nothing.
 	if req.Temperature != nil && *req.Temperature != 1 {
@@ -479,6 +483,33 @@ func extractReasoningEffort(extra map[string]json.RawMessage) string {
 		}
 	}
 	return ""
+}
+
+// LackedTool is the refusal of a request with a call of a custom tool in its history, for
+// which an account has no form.
+func (p *CodexUpstreamProvider) LackedTool(req *models.ChatCompletionRequest) error {
+	if lacks := lackedTool(req); lacks != nil {
+		return lacks
+	}
+	return nil
+}
+
+func lackedTool(req *models.ChatCompletionRequest) *models.APIError {
+	for i, m := range req.Messages {
+		if slices.ContainsFunc(m.ToolCalls, models.ToolCall.IsCustom) {
+			lacks := models.ErrProviderLacksTool("unsupported_tool", "a call of a custom tool is not supported for Codex subscription accounts")
+			param := fmt.Sprintf("messages[%d].tool_calls", i)
+			lacks.Param = &param
+			return lacks
+		}
+	}
+	return nil
+}
+
+// ChatRouteDrops names what the translation leaves out, for the answer's
+// x-agentcc-translation-drops header and the log.
+func (p *CodexUpstreamProvider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
+	return models.RouteAccount, models.OmittedParams(models.RouteAccount, req)
 }
 
 func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatCompletionRequest) (*http.Response, string, error) {

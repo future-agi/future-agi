@@ -119,6 +119,9 @@ func stripModelVariantSuffix(model string) (base, variant string, ok bool) {
 // through; provider unavailability, model-not-found (404), upstream 403,
 // rate limits (429), 5xx, and timeouts do.
 func callerFallbackEligible(err error) bool {
+	if routing.LacksTool(err) {
+		return true
+	}
 	if err == nil || routing.DispatchRejection(err) != nil || isGatewayToolRequestError(err) {
 		return false
 	}
