@@ -302,6 +302,9 @@ export function lensOptions(lenses, config) {
   const countOf = (l) => {
     if (sorting.has(l.id)) return "Sorting";
     if (failed.has(l.id)) return "Couldn't sort";
+    // Its page draws the requests by feeling, not its own few topics: their
+    // number would not be the number of rows.
+    if (l.id === "feel") return null;
     return Number.isFinite(l.count)
       ? `${l.count} ${l.count === 1 ? "topic" : "topics"}`
       : null;
@@ -905,7 +908,7 @@ export const CHIP_LABELS = {
   from_review: "From review",
   from_ask: "From Ask",
   // What to fix first's kinds of fix.
-  always_low: "Always low",
+  always_low: "Below average",
   high_volume: "High volume",
   // A step or row where handing over to a person is by design.
   expected_here: "Expected here",
@@ -929,7 +932,7 @@ export const CHIP_TIPS = {
   grew: "More than in the period before, by 30% or more compared with the other sessions",
   fewer:
     "Fewer than in the period before, by 30% or more compared with the other sessions",
-  always_low: "Below the project average every week: not a new drop",
+  always_low: "Worse than the project average in this period",
   high_volume: "Served about as well as average; it is here because it is big",
   expected_here: "Handing over to a person is expected here",
   overspend: "Its share of spend is 1.5 times its share of sessions or more",

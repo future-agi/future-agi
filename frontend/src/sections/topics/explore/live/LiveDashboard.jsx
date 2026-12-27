@@ -319,22 +319,27 @@ function unreadCount(config) {
 // same total its table counts ("182k sessions"; before that read, the
 // sessions sorted in the last 7 days), and beside it how many of that week
 // are not read, which no count on the page holds ("· 2 not read"). A project
-// that reads a share of its sessions says the share there ("· 70% read"): its
-// counts and costs are of those. Filters count how many of them match
-// ("Filtered · 0 of 184k sessions") once the page has read them, and say they
-// are being counted until then. Another period still unread says the 7-day
-// count is one.
+// that reads a share of its sessions says how many of how many are read ("685
+// of 985 sessions read"), or the share where the whole is not known ("· 70% of
+// sessions read"): its counts and costs are of those.
+// Filters count how many of them match ("Filtered · 0 of 184k sessions") once
+// the page has read them, and say they are being counted until then. Another
+// period still unread says the 7-day count is one.
 function countText(config, view) {
   const words = unitWords(config);
   const units = (n) => `${compactCount(n)} ${n === 1 ? words.one : words.many}`;
-  const { sessions_sorted: sorted } = config.coverage ?? {};
+  const { sessions_sorted: sorted, sessions_total: total } =
+    config.coverage ?? {};
   const week = Number.isFinite(sorted) ? units(sorted) : null;
   const { all, matched } = view ?? {};
   const share = sampled(config)
-    ? ` · ${formatPercent(config.coverage_rate)} read`
+    ? ` · ${formatPercent(config.coverage_rate)} of ${words.many} read`
     : "";
   if (defaultScope(view)) {
-    const read = Number.isFinite(all) ? units(all) : week;
+    const count = Number.isFinite(all) ? all : sorted;
+    const read = Number.isFinite(count) ? units(count) : null;
+    if (share && read && Number.isFinite(total) && total >= count)
+      return `${compactCount(count)} of ${units(total)} read`;
     const unread = resortProgress(config) == null ? unreadCount(config) : 0;
     if (read && unread) return `${read} · ${compactCount(unread)} not read`;
     return read && `${read}${share}`;
@@ -460,7 +465,7 @@ function statusDetail(config, view) {
     scopeDetail(config, view),
     at ? `Last sorted ${formatWhen(at)}` : "No completed batch yet",
     config.coverage_rate < 1 &&
-      `${formatPercent(config.coverage_rate)} coverage`,
+      `Topics reads ${formatPercent(config.coverage_rate)} of ${words.many}`,
     config.reading_mode === "basic" && "Basic: grouping without model calls",
   ]
     .filter(Boolean)

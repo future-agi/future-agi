@@ -1923,7 +1923,7 @@ const FIX_WHY = {
   new: "First seen in this period",
   no_tool: "Users ask for it, but the agent has no tool that can do it",
   got_worse: "Its measure got worse than in the period before",
-  always_low: "Below the project average every week: not a new drop",
+  always_low: "Worse than the project average in this period",
   high_volume: "Served about as well as average; it is here because it is big",
 };
 
@@ -1951,7 +1951,7 @@ function FixRow({ item, peak, worse, open, ask, sessionsOf, units }) {
       <RowTip
         lines={[
           item.name,
-          `${formatCount(item.lost)} not served of ${formatCount(item.sessions)}${item.no_tool_escalated ? ` (${formatCount(item.no_tool_escalated)} escalated with no tool)` : ""}`,
+          `${formatCount(item.lost)} of ${formatCount(item.sessions)} unresolved${item.no_tool_escalated ? `, ${formatCount(item.no_tool_escalated)} of them escalated with no tool` : ""}`,
           kind ? FIX_WHY[kind] : null,
         ]}
         go={unresolved ? fixListGo(item, units) : openGo(item.name)}
