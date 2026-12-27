@@ -87,7 +87,7 @@ func (b *streamBody) Read(p []byte) (int, error) {
 		models.StreamStarted(b.ctx)
 	}
 	if noRoom := b.events.Arrived(b.ctx, p[:n]); noRoom != nil {
-		return n, noRoom
+		return 0, noRoom // the reader decodes what it gets, also beside an error
 	}
 	return n, b.events.Failed(err)
 }

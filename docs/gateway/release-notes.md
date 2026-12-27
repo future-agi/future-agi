@@ -2464,12 +2464,14 @@ memory.
   circuit breaker, its health and its latency.
 - The gateway reads the next large event from the provider when the client has taken the
   one before.
+- A stream that ends while a large event waits for memory no longer decodes that event.
 - Smaller events go on as before. Without a Go memory limit no event waits for memory.
 
 Proof: `TestAStreamThatWaitsForMemoryIsNoFailureOfTheProvider`,
 `TestAnAnswerThatBeginsWithALargeEventWaitsForMemory`,
 `TestALargeEventHoldsUpNoneBeforeIt`,
 `TestAStreamThatWaitsForMemoryEndsWithItsCaller`,
+`TestAnEventThatGotNoMemoryIsNotPassedOn`,
 `TestStreamsThatGrowTogetherAllEnd`,
 `TestALargeEventKeepsItsPartUntilTheClientHasIt`,
 `TestOneLargeEventWaitsForTheClient`,
