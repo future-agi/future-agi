@@ -14,6 +14,8 @@ from rest_framework.exceptions import PermissionDenied
 
 _NO_ROW = object()
 _NO_DATASET = object()
+# Distinct from None: an experiment without a creator is not an unchecked one.
+_NO_PERSON = object()
 ERROR_CODE = "tx1b_not_qualified"
 MESSAGE = "Experiment target or execution context not found or unavailable."
 
@@ -102,8 +104,11 @@ def _live_agent_configs(experiment_ids):
     )
 
 
-def update_entries_admitted(experiment, entries, *, graph_versions):
-    """Validate before any update write; removals require no agent execution."""
+def update_entries_admitted(experiment, entries, *, graph_versions, user):
+    """Validate before any update write; removals require no agent execution.
+
+    ``user`` is the person editing, who need not be the experiment's creator.
+    """
     stored_ids = {
         str(x)
         for x in _live_agent_configs([experiment.id]).values_list("id", flat=True)
@@ -116,22 +121,26 @@ def update_entries_admitted(experiment, entries, *, graph_versions):
         entries,
         graph_versions=graph_versions,
         dataset=experiment.dataset,
-        user=experiment.user,
+        user=user,
     )
 
 
-def _execution_context(source, user):
+def _execution_context(source, user=_NO_PERSON):
     """Reconstruct execution scope without ambient scope or workspace creation.
 
     Only an explicit NULL source workspace uses the organization's live default.
     A non-NULL workspace that has been revoked/deleted must never fall back.
     Membership and default-workspace NULL-row semantics remain canonical.
+    Without ``user`` no person is checked, only that the workspace is live and
+    belongs to the source's organization.
     """
     from accounts.models.workspace import Workspace
     from model_hub.models.develop_dataset import Dataset
     from tfc.utils.tenant_scope import scope_to_caller
 
-    if not getattr(user, "is_active", False) or getattr(user, "deleted", False):
+    if user is not _NO_PERSON and (
+        not getattr(user, "is_active", False) or getattr(user, "deleted", False)
+    ):
         raise AgentTargetNotQualified()
     workspace = source.workspace
     if source.workspace_id is None:
@@ -145,6 +154,17 @@ def _execution_context(source, user):
     context = SimpleNamespace(
         user=user, organization=source.organization, workspace=workspace
     )
+    if user is _NO_PERSON:
+        if (
+            workspace is None
+            or not Workspace.no_workspace_objects.filter(
+                pk=workspace.pk,
+                organization_id=source.organization_id,
+                is_active=True,
+            ).exists()
+        ):
+            raise AgentTargetNotQualified()
+        return context
     if not scope_to_caller(
         Dataset.no_workspace_objects.filter(pk=source.pk), context
     ).exists():
@@ -152,15 +172,22 @@ def _execution_context(source, user):
     return context
 
 
-def _experiment_context(experiment_id, *, request=None, dataset_id=_NO_DATASET):
-    """Workers use the persisted execution owner, not a client-supplied actor.
+def _experiment_context(
+    experiment_id, *, request=None, dataset_id=_NO_DATASET, check_creator=True
+):
+    """The experiment and the scope its targets must resolve in.
 
-    API callers additionally supply their request. Dataset and snapshot must
-    remain live and bound to the same tenant: the same organization and the
-    same workspace scope, where a source with no workspace is in the
-    organization's default workspace (older snapshots of such a source carry
-    that default workspace). Current workspace access is rechecked by the
-    canonical scope helper.
+    API callers supply their request. Dataset and snapshot must remain live and
+    bound to the same tenant: the same organization and the same workspace
+    scope, where a source with no workspace is in the organization's default
+    workspace (older snapshots of such a source carry that default workspace).
+    Current workspace access is rechecked by the canonical scope helper.
+
+    By default the scope is the experiment creator's: HTTP targets read saved
+    secrets through it. Agent runs pass ``check_creator=False``, because they
+    outlive their creator's membership. The person who makes the request is
+    then checked instead, and a worker, which has no request, checks the tenant
+    of a run that was admitted for a person earlier.
     """
     from model_hub.models.experiments import ExperimentsTable
     from model_hub.utils.snapshot_scope import same_workspace_scope
@@ -197,17 +224,27 @@ def _experiment_context(experiment_id, *, request=None, dataset_id=_NO_DATASET):
         or getattr(request.user, "deleted", False)
     ):
         raise AgentTargetNotQualified()
-    # API preflight must enforce the same current stored owner as dispatch,
-    # in addition to (never instead of) the requesting operator's scope.
-    return experiment, _execution_context(source, experiment.user)
+    if check_creator:
+        person = experiment.user
+    elif request is not None:
+        person = request.user
+    else:
+        person = _NO_PERSON
+    return experiment, _execution_context(source, person)
 
 
 def _graph_versions(context):
     from agent_playground.models import GraphVersion
-    from tfc.utils.tenant_scope import scope_to_caller
+    from tfc.utils.tenant_scope import scope_to_caller, workspace_scope_q
 
+    versions = GraphVersion.no_workspace_objects.select_related("graph")
+    if getattr(context, "user", None) is _NO_PERSON:
+        return versions.filter(
+            workspace_scope_q(context.workspace, "graph__workspace"),
+            graph__organization=context.organization,
+        )
     return scope_to_caller(
-        GraphVersion.no_workspace_objects.select_related("graph"),
+        versions,
         context,
         organization_field="graph__organization",
         workspace_field="graph__workspace",
@@ -259,6 +296,7 @@ def ensure_agent_configs_admitted(
     row_ids=None,
     request=None,
     eval_only=False,
+    check_creator=False,
 ):
     """Eval-only and prompt-only work execute no agent and need no agent gate."""
     if eval_only or not agent_config_ids:
@@ -267,6 +305,7 @@ def ensure_agent_configs_admitted(
         experiment_id,
         request=request,
         dataset_id=dataset_id,
+        check_creator=check_creator,
     )
     if request is not None:
         _validated_configs(experiment, request, agent_config_ids)
@@ -280,8 +319,13 @@ def agent_configs_admitted(agent_config_ids, **context):
 
 
 def experiments_admitted(experiment_ids, *, request):
+    """Admit whole runs. A run nobody asked for (a schedule) has only the
+    experiment's creator to answer for it, so their access is still required.
+    """
     for experiment_id in experiment_ids:
-        ensure_v2_run_admitted(experiment_id, request=request)
+        ensure_v2_run_admitted(
+            experiment_id, request=request, check_creator=request is None
+        )
     return True
 
 
@@ -304,11 +348,14 @@ def v2_run_agent_config_ids(
     return list(_live_agent_configs([experiment_id]).values_list("id", flat=True))
 
 
-def ensure_v2_run_admitted(experiment_id, *, request=None, **selectors):
+def ensure_v2_run_admitted(
+    experiment_id, *, request=None, check_creator=False, **selectors
+):
     ensure_agent_configs_admitted(
         v2_run_agent_config_ids(experiment_id, **selectors),
         experiment_id=experiment_id,
         request=request,
+        check_creator=check_creator,
     )
 
 
@@ -357,7 +404,9 @@ def ensure_agent_worker_admitted(
 
     if getattr(settings, "DSX_CONSOLE_AGENT_EXPERIMENTS_ENABLED", True) is False:
         raise AgentTargetNotQualified()
-    experiment, context = _experiment_context(experiment_id, dataset_id=dataset_id)
+    experiment, context = _experiment_context(
+        experiment_id, dataset_id=dataset_id, check_creator=False
+    )
     if experiment_agent_config_id:
         ids = [_uuid(experiment_agent_config_id)]
     elif graph_version_id:

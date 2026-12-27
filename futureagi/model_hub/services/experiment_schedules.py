@@ -123,6 +123,7 @@ def start_scheduled_run(experiment, version, execution_key):
     ).exists():
         from tfc.temporal.experiments import start_experiment_v2_workflow
 
+        target_admission.experiments_admitted([str(experiment.id)], request=None)
         ExperimentsTable.no_workspace_objects.filter(pk=experiment.pk).update(
             status=StatusType.QUEUED.value
         )
