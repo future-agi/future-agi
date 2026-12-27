@@ -2208,9 +2208,9 @@ const (
 // what they borrow from the request bodies: the memory that no other limit plans for, and
 // never less than least. most is the limit of both: a quarter of what requests and results
 // share beside the answers of models stays free for calls. whole is the limit of one batch
-// that is alone with its results: what fits beside its running calls, and never so much
-// that the garbage collector takes the processor. All are 0 without a Go memory limit: then
-// nothing limits the results.
+// that is alone with its results: what fits beside its running calls, and never more than
+// nine tenths of the limit. All are 0 without a Go memory limit: then nothing limits the
+// results.
 func (c *Config) BatchResultsBytes() (room, least, most, whole int64) {
 	caches := c.Cache.memoryBytes()
 	free, ok := freeMemory(caches)
@@ -2224,8 +2224,8 @@ func (c *Config) BatchResultsBytes() (room, least, most, whole int64) {
 	return roomForBatchResults(free-memoryPerBodyByte*c.Server.MaxInFlightBodyBytes, least), least, free - free/4, whole
 }
 
-// besideResults is what a gateway needs beside the results of one large batch. Measured
-// with 100 items at once and answers of 1 MB in 1 GiB.
+// besideResults is what a gateway needs beside the results of one large batch, as
+// measured.
 const besideResults = 185 << 20
 
 // maxBatchResults: a gateway that keeps more than this for an hour needs Redis.
