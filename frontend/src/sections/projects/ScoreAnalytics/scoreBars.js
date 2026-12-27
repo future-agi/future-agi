@@ -256,11 +256,11 @@ const BACK = {
 };
 
 /** The picker's local "yyyy-MM-dd HH:mm:ss" window as ISO instants; null for
- * one that cannot be read. */
+ * one that cannot be read, or ends before it starts. */
 export function toApiWindow(dateFilter, dateOption) {
   const start = toDate(dateFilter?.[0]);
   const end = toDate(dateFilter?.[1]);
-  if (!start || !end) return null;
+  if (!start || !end || start >= end) return null;
   // Counted from today: the picker's own start is rounded down to an hour of
   // the clock in Greenwich, which soon after midnight is in the day before.
   const from = BACK[dateOption]

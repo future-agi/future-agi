@@ -45,6 +45,7 @@ import ScoresOverview, {
   OverviewTitle,
 } from "./ScoresOverview";
 import { isTooLong, toApiWindow } from "./scoreBars";
+import { SOURCE_LABELS } from "./scoreText";
 
 // The Annotation scores tab: all scores of the project, or the one named in
 // the address (?score=, with ?compare= set against another). Who gave them and
@@ -155,7 +156,9 @@ function useGiver() {
     },
     [setSource, clearSource, setPerson, clearPerson],
   );
-  return { source: person ? "human" : source, person, setGiver };
+  // A giver nobody knows is none, as in a link that was typed.
+  const known = Object.keys(SOURCE_LABELS).includes(source) ? source : "";
+  return { source: person ? "human" : known, person, setGiver };
 }
 
 function ScoresPage({ observeId }) {

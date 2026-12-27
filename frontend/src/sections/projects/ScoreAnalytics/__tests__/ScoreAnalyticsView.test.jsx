@@ -175,6 +175,22 @@ describe("Annotation scores", () => {
     expect(screen.getByText(/Evals are not among them/)).toBeInTheDocument();
   });
 
+  it("falls back to everyone and the last month for an address that says neither", () => {
+    const dates = JSON.stringify({
+      dateFilter: ["2026-11-08 00:00:00", "2026-11-01 00:00:00"],
+      dateOption: "Custom",
+    });
+    renderView(
+      `${PAGE}?source=robots&scoreDateFilter=${encodeURIComponent(dates)}`,
+    );
+    expect(lastAll().params).not.toHaveProperty("score_source");
+    expect(days(lastAll())).toBeGreaterThanOrEqual(29);
+    expect(
+      screen.getByRole("combobox", { name: "Given by: Everyone" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("30D")).toBeInTheDocument();
+  });
+
   it("moves the focus to the title of the score that was opened", () => {
     renderView();
     fireEvent.click(screen.getAllByTestId("score-row")[0]);

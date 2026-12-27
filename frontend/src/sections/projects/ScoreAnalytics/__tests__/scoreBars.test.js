@@ -219,6 +219,10 @@ describe("the asked range", () => {
     );
     expect(toApiWindow(null)).toBeNull();
     expect(toApiWindow(["yesterday", "2026-11-08 00:00:00"])).toBeNull();
+    // One that ends before it starts holds nothing to ask for.
+    expect(
+      toApiWindow(["2026-11-08 00:00:00", "2026-11-01 00:00:00"]),
+    ).toBeNull();
     expect(WINDOW.start).toBe("2026-11-01T00:00:00Z");
   });
 
