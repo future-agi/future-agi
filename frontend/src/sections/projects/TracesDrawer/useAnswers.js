@@ -1,5 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  useMutation,
+  useMutationState,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
 import { useGetOrCreateDefaultQueue } from "src/api/annotation-queues/annotation-queues";
 import { scoreKeys, useScoresForSource } from "src/api/scores/scores";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
@@ -19,6 +31,9 @@ import {
 // completed by it stays completed.
 
 const SOURCE = "trace_session";
+// An answer on its way, from the press until the stored ones are read again,
+// also after the screen it was given in was closed.
+const ON_ITS_WAY = ["session-answers", "on their way"];
 const resultOf = (response) =>
   response?.data?.result ?? response?.result ?? response?.data ?? response;
 const keyOf = (sessionId, labelId) => `${sessionId}:${labelId}`;
@@ -86,7 +101,16 @@ export default function useAnswers({
   });
   // What stands in for them while they are read is another session's.
   const scores = stored.isPlaceholderData ? undefined : stored.data;
-  const isHere = scores !== undefined;
+  // Nor are they the newest while a screen that was closed still saves one.
+  const screen = useId();
+  const onTheirWay = useMutationState({
+    filters: { mutationKey: ON_ITS_WAY, status: "pending" },
+    select: (one) => one.state.variables,
+  });
+  const isLeft = onTheirWay.some(
+    (one) => one?.source === sessionId && one.screen !== screen,
+  );
+  const isHere = scores !== undefined && !isLeft;
   let state = "loading";
   if (isHere) state = "ready";
   else if (stored.isError) state = "failed";
@@ -130,6 +154,13 @@ export default function useAnswers({
     mutationFn: ({ scoreId }) => modelHubScoresDelete(scoreId),
     meta: { errorHandled: true },
   });
+  const isThere = useRef(true);
+  useEffect(() => {
+    isThere.current = true;
+    return () => {
+      isThere.current = false;
+    };
+  }, []);
   const jobs = useRef(new Map());
   const run = useCallback(
     async (key) => {
@@ -162,6 +193,12 @@ export default function useAnswers({
       job.running = false;
       if (failed) {
         draft(key, (was) => was && { ...was, state: "failed" });
+        // Its card is gone, which would say so.
+        if (!isThere.current) {
+          enqueueSnackbar("Your answer could not be saved.", {
+            variant: "error",
+          });
+        }
         return;
       }
       // Also where the screen was closed meanwhile: whoever opens it again finds
@@ -183,6 +220,11 @@ export default function useAnswers({
     },
     [client, draft, remove, save],
   );
+  const { mutate: tell } = useMutation({
+    mutationKey: ON_ITS_WAY,
+    mutationFn: ({ done }) => done,
+    meta: { errorHandled: true },
+  });
 
   const answerOf = useCallback(
     (labelId) => {
@@ -206,9 +248,9 @@ export default function useAnswers({
       job.scoreId ??= mine[label.id]?.id ?? null;
       job.next = { source: sessionId, labelId: label.id, value, notes };
       draft(key, () => ({ value, notes, state: "saving" }));
-      run(key);
+      tell({ source: sessionId, screen, done: run(key) });
     },
-    [draft, isHere, mine, run, sessionId],
+    [draft, isHere, mine, run, screen, sessionId, tell],
   );
 
   /** An answer given: the same one again takes it back. */

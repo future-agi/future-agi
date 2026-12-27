@@ -1,5 +1,6 @@
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enqueueSnackbar } from "notistack";
 import {
   app,
   label,
@@ -22,6 +23,11 @@ import {
 } from "src/utils/test-utils";
 import { useScreenChoices } from "../screenChoices";
 import TracesDrawer from "../TracesDrawer";
+
+vi.mock("notistack", async (original) => ({
+  ...(await original()),
+  enqueueSnackbar: vi.fn(),
+}));
 
 const A = SESSION(1);
 const B = SESSION(2);
@@ -332,7 +338,7 @@ describe("The answers that are stored", () => {
   });
 
   it("are read again on Retry where they could not be loaded", async () => {
-    const { release } = await opens({ scores: [friendly()] }, (one) =>
+    const { server, release } = await opens({ scores: [friendly()] }, (one) =>
       one.refuse(isStored, 400),
     );
     await waitFor(() =>
@@ -340,9 +346,88 @@ describe("The answers that are stored", () => {
     );
     expect(fields()).toBeDisabled();
     release();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    const retry = screen.getByRole("button", { name: "Retry" });
+    retry.focus();
+    fireEvent.click(retry);
     await waitFor(() => expect(fields()).toBeEnabled());
     expect(star(4)).toHaveAttribute("aria-pressed", "true");
+    // The button is gone, and the keys are still the form's.
+    expect(card("Rating")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement, { key: "2" });
+    await waitFor(() => expect(server.scores[0].value).toEqual({ rating: 2 }));
+  });
+
+  it("are read, and can be changed, where the words could not be loaded", async () => {
+    const { server } = await opens({ scores: [friendly()] }, (one) => {
+      one.refuse(({ path }) => path.endsWith("/query/"), 400);
+    });
+    await waitFor(() => expect(fields()).toBeEnabled());
+    expect(star(4)).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(star(2));
+    await waitFor(() => expect(kept()).toBe("1 of 2 answered, saved"));
+    expect(server.scores[0].value).toEqual({ rating: 2 });
+  });
+
+  /** An answer given while what is kept back is on its way, and the drawer
+   * closed before that. */
+  const leaves = async (keep, scores = [friendly()]) => {
+    const drawer = (isOpen) => (
+      <TracesDrawer
+        open={isOpen}
+        onClose={() => {}}
+        projectId={PROJECT}
+        rowData={{ session_id: A }}
+        navigationContext={LIST}
+      />
+    );
+    useScreenChoices.setState({ annotating: true });
+    const server = serve({
+      sessions: { [A]: traceRows(2) },
+      labels: [STARS],
+      scores,
+    });
+    const { rerender } = render(drawer(true));
+    await form();
+    const release = keep(server);
+    press("Rating", "2 of 5");
+    await waitFor(() => expect(saves(server)).toHaveLength(1));
+    rerender(drawer(false));
+    await waitFor(() =>
+      expect(screen.queryByTestId("session-screen")).toBeNull(),
+    );
+    return { server, release, comesBack: () => rerender(drawer(true)) };
+  };
+  const isSaving = ({ path }) => path.endsWith("/scores/bulk/");
+
+  it("are waited for where the screen is opened again while one is still being saved", async () => {
+    const { release, comesBack } = await leaves((one) => one.hold(isSaving));
+    comesBack();
+    await screen.findByTestId("session-annotate-form");
+    expect(kept()).toBe("Loading your answers");
+    expect(fields()).toBeDisabled();
+    await release();
+    await form();
+    expect(star(2)).toHaveAttribute("aria-pressed", "true");
+    expect(kept()).toBe("1 of 1 answered, saved");
+  });
+
+  it("are said to be without one that could not be saved after the screen was closed", async () => {
+    const told = vi.mocked(enqueueSnackbar).mockClear();
+    const { server, release } = await leaves((one) => {
+      const letGo = one.hold(isSaving);
+      return () => {
+        one.refuse(isSaving);
+        return letGo();
+      };
+    }, []);
+    expect(told).not.toHaveBeenCalled();
+    await release();
+    await waitFor(() =>
+      expect(told).toHaveBeenCalledWith("Your answer could not be saved.", {
+        variant: "error",
+      }),
+    );
+    expect(server.scores).toEqual([]);
   });
 
   it.each([

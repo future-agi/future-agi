@@ -424,7 +424,8 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     sessionId,
     projectId,
     canEdit: canAnswer,
-    ready: drawn,
+    // Without its words a session can be answered all the same.
+    ready: drawn || words.status === "failed",
     resting: isResting,
     wanted: labelling,
   });
@@ -473,7 +474,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   const { data: evalPages } = useSessionEvals(sessionId, {
     enabled: isSession && drawn && asksEvals,
   });
-  // Until they are here the reading says nothing of evals.
+  // Until they are here the reading does not say how the evals ended.
   const evalsUnread = isSession && said !== 0 && !evalPages;
   const evalTotal = (asksEvals ? evalPages?.pages[0]?.total : null) ?? said;
   const evalCount =

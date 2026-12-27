@@ -380,7 +380,14 @@ export function AnnotationForm({
     kept = (
       <>
         {"Your answers could not be loaded. "}
-        <Press className="ref" onClick={() => answers.readAgain()}>
+        <Press
+          className="ref"
+          onClick={() => {
+            // The button goes, and the keys stay the form's.
+            fields()[0]?.focus({ preventScroll: true });
+            answers.readAgain();
+          }}
+        >
           Retry
         </Press>
       </>
