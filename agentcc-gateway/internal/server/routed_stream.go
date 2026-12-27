@@ -133,9 +133,17 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		}
 
 		// Once waitForManagedStreamStart returns err == nil, real model output
-		// has already arrived. Do not race a non-blocking check on candidateErrCh
-		// here: any error that arrived after the first chunk belongs to the
-		// started stream and is delivered by the stream relay after headers.
+		// has already arrived. Preserve any already-queued terminal error on a
+		// saved channel so the stream commits HTTP 200 deterministically and
+		// relays buffered output before delivering the error mid-stream.
+		if err == nil {
+			if queued := pendingStreamOutcome(candidateErrCh); queued != nil {
+				saved := make(chan error, 1)
+				saved <- queued
+				close(saved)
+				candidateErrCh = saved
+			}
+		}
 		stampProvider(rc, err, providerID)
 		if known == nil {
 			h.goneModels.note(rc.Ended.At, h.deprecationNow(), err)
