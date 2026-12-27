@@ -55,7 +55,6 @@ import {
 import GuardrailConfigTab from "./GuardrailConfigTab";
 import RoutingConfigTab from "./RoutingConfigTab";
 import CacheConfigTab from "./CacheConfigTab";
-import { cacheSemanticThresholdInvalid } from "./semanticThreshold";
 import RateLimitingConfigTab from "./RateLimitingConfigTab";
 import BudgetsConfigTab from "./BudgetsConfigTab";
 import SecurityConfigTab from "./SecurityConfigTab";
@@ -271,7 +270,6 @@ const ScopedOrgConfigEditor = ({
   const [alertEntry, setAlertEntry] = useState(null);
   const latestAlertEntry = useRef(alertEntry);
   latestAlertEntry.current = alertEntry;
-  const [cacheThresholdEntry, setCacheThresholdEntry] = useState(null);
   const [typed, setTyped] = useState(NOTHING_TYPED);
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
@@ -309,7 +307,6 @@ const ScopedOrgConfigEditor = ({
       setSaved(sections);
       setDraft(sections);
       setAlertEntry(null);
-      setCacheThresholdEntry(null);
       setStartsLogDeletion(false);
       setTyped(NOTHING_TYPED);
       setChangeNote("");
@@ -372,10 +369,6 @@ const ScopedOrgConfigEditor = ({
       ? { ...draft.budgets, enabled: saved.budgets.enabled }
       : draft.budgets;
   const budgetAlert = orgBudgetAlert(budgetsForSave, alertEntry);
-  const cacheThresholdInvalid = cacheSemanticThresholdInvalid(
-    draft.cache,
-    cacheThresholdEntry,
-  );
   const admissionBlocked =
     budgetAlert.invalidEntry ||
     saveConfig.isPending ||
@@ -419,7 +412,6 @@ const ScopedOrgConfigEditor = ({
     setSaved(read);
     setDraft((current) => ({ ...current, ...changed }));
     if (changed.budgets) setAlertEntry(null);
-    if (changed.cache) setCacheThresholdEntry(null);
     setSavedVersion(config.version ?? null);
     setOlderBases({});
     savedSnapshot.current = null;
@@ -507,7 +499,6 @@ const ScopedOrgConfigEditor = ({
     if (
       !canEdit ||
       budgetAlert.blocksSave ||
-      cacheThresholdInvalid ||
       guardrailCredentialsInvalid ||
       unfinished ||
       admissionBusy ||
@@ -632,11 +623,7 @@ const ScopedOrgConfigEditor = ({
   const focusDraftNotice = () =>
     document.getElementById(draftNoticeId)?.focus();
   const hasEdits =
-    canEdit &&
-    (dirty ||
-      Boolean(unfinished) ||
-      budgetAlert.invalidEntry ||
-      cacheThresholdInvalid);
+    canEdit && (dirty || Boolean(unfinished) || budgetAlert.invalidEntry);
   const handleClose = () => {
     if (closeBlocked) return;
     if (draftOpen) focusDraftNotice();
@@ -730,7 +717,7 @@ const ScopedOrgConfigEditor = ({
                   : `Last save: version ${receipt.version}.`}
               </Typography>
               <Typography variant="body2">
-                {dirty || budgetAlert.invalidEntry || cacheThresholdInvalid
+                {dirty || budgetAlert.invalidEntry
                   ? "This receipt describes the stored configuration. Unsaved changes are not applied."
                   : "All edits stored."}
               </Typography>
@@ -848,8 +835,6 @@ const ScopedOrgConfigEditor = ({
                 gatewayCacheEnabled={
                   gatewayCacheEnabled ?? gatewayCacheOn(gatewayConfigQuery)
                 }
-                thresholdEntry={cacheThresholdEntry}
-                onThresholdEntryChange={setCacheThresholdEntry}
               />
             </Stack>
           )}
@@ -995,11 +980,6 @@ const ScopedOrgConfigEditor = ({
                 : "Turn budgets back on to fix the alert threshold."}
             </Typography>
           )}
-          {canEdit && !budgetAlert.blocksSave && cacheThresholdInvalid && (
-            <Typography variant="caption" color="error.main">
-              Fix the similarity threshold in Cache.
-            </Typography>
-          )}
           {canEdit && unfinished && (
             <Typography id={unfinishedId} variant="caption" color="error.main">
               {unfinished}
@@ -1049,7 +1029,6 @@ const ScopedOrgConfigEditor = ({
             sx={{ flexShrink: 0 }}
             disabled={
               budgetAlert.blocksSave ||
-              cacheThresholdInvalid ||
               guardrailCredentialsInvalid ||
               Boolean(unfinished) ||
               isSaving ||

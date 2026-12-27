@@ -57,6 +57,9 @@ func toolWithSchema(tool []byte) []byte {
 	if json.Unmarshal(tool, &fields) != nil {
 		return nil
 	}
+	if kind := fields["type"]; kind != nil && string(kind) != `"custom"` {
+		return nil // the key was written in another way
+	}
 	var strict *bool
 	_ = json.Unmarshal(fields["strict"], &strict)
 	fields["input_schema"] = models.FunctionSchema(fields["input_schema"], strict)

@@ -100,7 +100,8 @@ Grip.propTypes = {
  * The session screen (SessionScreenProps in screenTypes) in its drawer.
  * `width="narrow"`: beside a panel, 480 px. `addressed`: the opener has the
  * session in its own address or in its own step of the history, and closes it
- * itself when somebody goes back.
+ * itself when somebody goes back. `ariaLabel`: what a screen reader calls it,
+ * for an opener that says why it is open (`notice`).
  */
 const TracesDrawer = ({
   open,
@@ -108,6 +109,7 @@ const TracesDrawer = ({
   rowData,
   width = "wide",
   addressed = false,
+  ariaLabel = "Session",
   ...props
 }) => {
   // The screen, once it is there: it comes a moment after the drawer.
@@ -165,7 +167,7 @@ const TracesDrawer = ({
         SlideProps={{ mountOnEnter: true, unmountOnExit: true }}
         PaperProps={{
           role: "dialog",
-          "aria-label": "Session",
+          "aria-label": ariaLabel,
           "aria-modal": covers || undefined,
           sx: {
             width: px,
@@ -222,6 +224,7 @@ TracesDrawer.propTypes = {
   rowData: PropTypes.object,
   width: PropTypes.oneOf(["wide", "narrow"]),
   addressed: PropTypes.bool,
+  ariaLabel: PropTypes.string,
 };
 
 export default TracesDrawer;

@@ -1396,6 +1396,8 @@ From an install made with a git checkout of this chart:
   (`Unconfined` seccomp and `unconfined` AppArmor while staying non-privileged). Ensure
   nodes permit unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1`
   is handled by the loaded `fa-code-executor` / `-relaxed` profile).
+  The pod gets ready only when an evaluation can run in it and it has its token. Until then
+  the old pod goes on serving, and `helm upgrade --wait` ends with a time-out.
 - `secrets.eeLicenseKey` is deprecated in favour of `license.*`.
 
 ## Backup and restore
@@ -1588,6 +1590,7 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
 | The load balancer marks the API or collector unhealthy (`no healthy upstream`, 502, 503) | its own health checks, which skip the readiness probes: GKE `gatewayApi.gke.healthChecks`, EKS the `alb.ingress.kubernetes.io/healthcheck-*` Service annotations ([Gateway API](#gateway-api-recommended)) |
 | WebSockets drop, or long uploads fail after 15 to 60 s | [Timeouts and WebSockets](#timeouts-and-websockets) |
 | Code evals, including built-in function evals such as `is_json`, fail with "Code executor unavailable: the code-executor service could not be reached" | The workers cannot reach `code-executor`. With `codeExecutor.enabled=false` (the default) there is none and every code eval fails closed (`codeExecutor.localFallback` is ignored and never falls back to worker pods). Set `codeExecutor.enabled=true` (non-privileged; prepare node seccomp/AppArmor profiles or set `codeExecutor.confinement=relaxed`, see [Security](#security) and [Upgrading](#upgrading)), then check `kubectl get pods` and the `code-executor` pod's logs |
+| The `code-executor` pod runs and does not get ready, and `helm upgrade --wait` times out | `kubectl logs deploy/<release>-code-executor`: `sandbox_unavailable` names what the node refuses (see [Upgrading](#upgrading)); `CODE_EXECUTOR_API_TOKEN` in the line means that the Secret lacks that key ([Secrets](#secrets)). To upgrade without code evals, set `codeExecutor.enabled=false` |
 | The first-run setup screen marks a service down | `kubectl get pods`, then that service's logs |
 | Filters and widgets suggest no attributes, fi-collector logs `observed catalog replay failed` | the observed-attribute index and its `observed_catalog_writer` user (created by the bootstrap job unless `bootstrap.propertyCatalog=false`) |
 

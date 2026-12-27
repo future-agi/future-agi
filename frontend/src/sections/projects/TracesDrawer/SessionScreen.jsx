@@ -91,7 +91,10 @@ const hasDialog = () =>
 // Parts one stays in after a button of theirs was pressed: also the reading,
 // for whoever judges one after the other.
 const KEEPS_FOCUS =
-  ".ann, .search, .tabs2, .turns, .rail, .bar .fline, .bar .nth, .claimed, .stuck, .list";
+  ".ann, .search, .tabs2, .turns, .rail, .bar .fline, .bar .nth, .claimed, .stuck, .list, .notice";
+// Where Escape leads from a field: to the label it answers, or to what the
+// opener's notice is about.
+const FIELD_OF = "[data-field], .notice [tabindex='-1']";
 
 const NO_ACTIONS = [];
 // Opened counts what was in sight for so long, not what one ran past.
@@ -113,6 +116,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     removal = null,
     navigationContext,
     walk = null,
+    notice = null,
     onShow,
     onSeen,
     userIdForUserMode,
@@ -350,7 +354,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   // The next one is read ahead: where the opener has the list, and for
   // whoever has gone to another one already. A run or a call is no session to
   // query: its opener reads the next one.
-  const nextId = isSession ? near?.nextId : null;
+  const nextId = isSession && !walk?.nextIsOther ? near?.nextId : null;
   useEffect(() => {
     if (drawn && nextId && (walk || walked.current)) readAhead(nextId);
   }, [drawn, nextId, walk, readAhead]);
@@ -590,7 +594,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
         take();
         return;
       } else if (tab === "words" && finding) closeFind();
-      else if (typing(target)) target.closest("[data-field]")?.focus();
+      else if (typing(target)) target.closest(FIELD_OF)?.focus();
       else if (showsForm) label(false);
       // A page of its own is left with the browser, not by one key too many.
       else if (onClose && width !== "page") onClose();
@@ -901,6 +905,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
         onShare={setSharing}
         onClose={onClose}
       />
+      {notice && <div className="notice">{notice}</div>}
       {missing ? (
         <div className="sheet nothing">
           <div className="main">
@@ -1135,6 +1140,8 @@ SessionScreen.propTypes = {
   removal: PropTypes.object,
   navigationContext: PropTypes.object,
   walk: PropTypes.object,
+  // Why it is open, under the bar.
+  notice: PropTypes.node,
   // Told which session is shown, also after Prev and Next.
   onShow: PropTypes.func,
   // Told which one stood in sight long enough to count as opened.

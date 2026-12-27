@@ -160,8 +160,11 @@ func TestAWaitForMemoryIsNoFailureOfTheProvider(t *testing.T) {
 	leave := fillWork(t, memory)
 	defer leave()
 	time.AfterFunc(3*timeLimit, leave)
+	// The client of probeRequest gives up after 3 s, which is short for this answer.
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"primary","messages":[{"role":"user","content":"probe"}]}`))
+	r.Header.Set("Content-Type", "application/json")
 	start := time.Now()
-	probeRequest(t, gateway, "primary", "", false)
+	gateway.Config.Handler.ServeHTTP(httptest.NewRecorder(), r)
 	if took := time.Since(start); took < 2*timeLimit {
 		t.Fatalf("the answer did not wait: %v", took)
 	}

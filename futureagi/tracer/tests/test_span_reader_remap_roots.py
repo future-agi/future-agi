@@ -348,6 +348,33 @@ def test_session_root_ids_read_the_same_roots_and_stop_at_the_limit(world):
 
 
 @pytest.mark.integration
+def test_the_earliest_start_of_traces_and_sessions(world):
+    """A list that looks from there on holds all of them: a session's traces
+    under any id of its group count, another project's never do."""
+    from tracer.services.clickhouse.v2 import get_reader
+
+    t, project = world["t"], world["project"]
+    s_old, s_new = world["s"]
+    client = _client()
+    early, foreign = _ids(2)
+    _root(client, project, early, session=s_old, start_time=START - timedelta(days=2))
+    _root(client, project, t["g"], start_time=START - timedelta(hours=3))
+
+    with get_reader() as reader:
+
+        def began(**ids):
+            return reader.earliest_start(project_id=project, **ids)
+
+        assert began(trace_ids=[t["plain"], t["late"]]) == START
+        assert began(trace_ids=[t["late"]]) == START + timedelta(days=3)
+        assert began(trace_ids=[t["plain"], t["g"]]) == START - timedelta(hours=3)
+        assert began(session_ids=[s_new]) == START - timedelta(days=2)
+        assert began(trace_ids=[t["late"]], session_ids=[world["clean"]]) == START
+        assert began(trace_ids=[t["other"], foreign]) is None
+        assert began() is None
+
+
+@pytest.mark.integration
 def test_user_roots_read_through_the_remap(world):
     from tracer.services.clickhouse.v2 import get_reader
 

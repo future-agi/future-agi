@@ -42,10 +42,13 @@ from agentcc.guardrail_settings import (
     without_client_policy_refs,
 )
 from agentcc.mcp_features import (
+    K2_APPS,
+    UPSTREAM_OAUTH,
     client_oauth_enabled,
     tool_call_download_enabled,
     tool_call_explorer_enabled,
 )
+from agentcc.mcp_features import enabled as mcp_feature_enabled
 from agentcc.mcp_release_gates import route_unavailable
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
@@ -170,7 +173,9 @@ from agentcc.services.approval_store import (
     approval_store,
     refused_switch_on,
 )
+from agentcc.services.budget_periods import effective_budget_periods
 from agentcc.services.budget_validation import (
+    budget_keys_note,
     budget_keys_validation_error,
     budget_limits_error,
 )
@@ -246,6 +251,7 @@ from agentcc.services.mcp_credentials import (
     without_kept_secret,
 )
 from agentcc.services.mcp_server_health import server_status
+from agentcc.services.org_budget import ORG_BUDGET_LEVELS, settle_org_budget
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     contains_plaintext_guardrail_secret,
@@ -469,7 +475,8 @@ def _set_budget_level_config(budgets, level, budget_config):
 
     The gateway enforces an org's budgets only while budgets.enabled is true,
     so setting a limit also turns enforcement on: the first limit an org sets
-    applies from then on, even when its budgets started out disabled.
+    applies from then on, even when its budgets started out disabled. Which
+    organization-wide budget is in force: org_budget.settle_org_budget.
     """
     if not isinstance(budgets, dict):
         budgets = {}
@@ -1815,7 +1822,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         # stored does not block another change.
                         reason = budget_limits_error(
                             submitted
-                        ) or budget_keys_validation_error(org, value)
+                        ) or budget_keys_validation_error(org, value, existing)
                     elif field == "cache":
                         # Also as sent, for the same reason.
                         reason = cache_default_ttl_error(
@@ -1901,6 +1908,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 create_ui_guardrails=bool(edited_guardrail_names),
                 expected_version=expected_version,
                 expected_sections=tuple(config_patch),
+                sent_budgets=config_patch.get("budgets"),
                 lock_credentials=bool(mcp_servers),
                 on_saved=_saved,
             )
@@ -1908,6 +1916,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             data |= older_gateway_note(org.id)
             if "guardrails" in config_patch:
                 data |= _guardrail_notes_of(new_config)
+            if "budgets" in config_patch:
+                data |= budget_keys_note(org, new_config.budgets)
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
@@ -3190,7 +3200,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 )
                 reason = budget_limits_error(
                     _set_budget_level_config({}, level, budget_config)
-                ) or budget_keys_validation_error(org, updated_budgets)
+                ) or budget_keys_validation_error(org, updated_budgets, cfg.budgets)
                 if reason:
                     raise SettingsRefused(reason)
                 cfg.budgets = updated_budgets
@@ -3200,6 +3210,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 updater,
                 user=request.user,
                 desc=f"Set budget {level}",
+                set_budget_level=_normalize_budget_level_key(level),
             )
             data = {
                 "budget": level,
@@ -3207,6 +3218,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 "version": new_config.version,
                 "gateway_synced": synced,
             }
+            if _normalize_budget_level_key(level) in ORG_BUDGET_LEVELS:
+                periods = effective_budget_periods(new_config.budgets)
+                data["period"] = periods[("org", "")]
+            data |= budget_keys_note(org, new_config.budgets)
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
@@ -3713,6 +3728,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
                 ),
                 "client_oauth": client_oauth_enabled(),
+                # What the sign-in routes and the catalogue check, so the console
+                # offers a sign-in exactly when one can start.
+                "upstream_oauth": mcp_feature_enabled(UPSTREAM_OAUTH),
+                "k2_apps": mcp_feature_enabled(K2_APPS),
+                "connector_oauth_callback_v2": True,
                 # The switch the tool-call API checks, so the console opens the
                 # Call log exactly when the API answers it.
                 "tool_call_explorer": tool_call_explorer_enabled(),
@@ -4247,6 +4267,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         create_ui_guardrails=False,
         expected_version=None,
         expected_sections=(),
+        set_budget_level=None,
+        sent_budgets=None,
         lock_credentials=False,
         on_saved: Callable[[AgentccOrgConfig], None] | None = None,
     ):
@@ -4315,8 +4337,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             stored_routing = copy.deepcopy(new_config.routing)
             stored_budgets = copy.deepcopy(new_config.budgets)
             updater_fn(new_config)
-            new_config.budgets = save_tag_budgets(
-                org, new_config.budgets, stored_budgets
+            new_config.budgets = settle_org_budget(
+                save_tag_budgets(org, new_config.budgets, stored_budgets),
+                stored_budgets,
+                set_level=set_budget_level,
+                sent=sent_budgets,
             )
             refuse_new_routing_secrets(new_config.routing, stored_routing)
             if ui_policy_created and ui_policy is not None:

@@ -142,6 +142,9 @@ const bar = {
   "&:not([data-wide]) .far": { display: "none" },
   "&[data-tight] .bar": { gap: "4px" },
   "&[data-tight] .walk .MuiButton-root": { px: "8px" },
+  // What the opener says of it. A long one scrolls: the words keep most of the
+  // screen.
+  "& .notice": { flex: "none", maxHeight: "40%", overflow: "auto" },
 };
 
 const head = {

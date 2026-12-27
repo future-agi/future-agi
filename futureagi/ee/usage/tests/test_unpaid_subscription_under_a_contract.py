@@ -104,3 +104,5 @@ def test_what_the_plan_includes_is_published_the_same_way(unpaid, under_contract
         metering.publish_quotas_for_org(str(unpaid.id), plan="free")
 
     assert (published["gateway_requests"] == -1) is under_contract
+    # The free amounts of the stored plan are no limit under a contract.
+    assert (set(published.values()) == {-1}) is under_contract

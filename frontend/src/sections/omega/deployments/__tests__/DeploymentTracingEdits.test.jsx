@@ -161,6 +161,25 @@ describe("Tracing nobody touched", () => {
   });
 });
 
+describe("Texts that the server keeps out of the traces", () => {
+  it("are not promised for a new version, and what was saved is not changed", async () => {
+    const contentRule = { content: false, masked: true };
+    const engine = engineWith(named("greeter", { ...ON, contentRule }));
+    await openSettings(engine, link);
+    expect(await traced()).toBeChecked();
+    expect(content()).not.toBeChecked();
+    expect(content()).toBeDisabled();
+    expect(screen.getByTestId("tracing-rule")).toHaveTextContent(
+      "What was asked and answered is kept out of this workspace's traces",
+    );
+    await next();
+    expect(review()).toHaveTextContent(
+      "On → deploy/greeter · without inputs and outputs, which this server keeps out · stays as it is",
+    );
+    expect(await deploy(engine)).not.toHaveProperty("observe");
+  });
+});
+
 describe("Tracing the person changed", () => {
   it("does not switch content capture on in a deployment that has it off", async () => {
     const engine = engineWith(named("private-bot", NO_CONTENT));

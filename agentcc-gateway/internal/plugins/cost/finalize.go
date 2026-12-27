@@ -368,7 +368,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 // priceBYOKTokens is priceBYOKModelDBOrOrg for these token counts. The price before a
 // call comes from it too (Admission.Written), so the two cannot differ.
 func (p *Plugin) priceBYOKTokens(rc *models.RequestContext, a *models.Attempt, prompt, completion int, opts modeldb.CostOptions, card models.PriceCard, source models.CostSource) (usd float64, priced bool, handled bool) {
-	db := p.modelDB()
+	db := p.listFor(rc, a, p.modelDB())
 	if db == nil || card.Request > 0 || (card.Image > 0 && !card.InputImage) || card.WebSearch > 0 || card.Reasoning > 0 {
 		return 0, false, false
 	}
@@ -411,7 +411,7 @@ func (p *Plugin) priceBYOKTokens(rc *models.RequestContext, a *models.Attempt, p
 }
 
 func (p *Plugin) isStatedFree(rc *models.RequestContext, a *models.Attempt, orgPricing *tenant.CostTrackingConfig) bool {
-	db := p.modelDB()
+	db := p.listFor(rc, a, p.modelDB())
 	if db == nil {
 		return false
 	}

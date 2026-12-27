@@ -14,7 +14,7 @@ import { MemoryRouter, useLocation, useRoutes } from "react-router-dom";
 
 // The app's own route of the sign-up page, with the guards in front of it, and
 // what the server says in deployment-info.
-const server = vi.hoisted(() => ({ info: {} }));
+const server = vi.hoisted(() => ({ info: {}, register: vi.fn() }));
 
 vi.mock("src/utils/axios", () => ({
   default: {
@@ -35,7 +35,7 @@ vi.mock("src/auth/hooks", () => ({
     authenticated: false,
     loading: false,
     login: vi.fn(),
-    register: vi.fn(),
+    register: server.register,
     marketplaceRegister: vi.fn(),
   }),
 }));
@@ -43,6 +43,7 @@ vi.mock("src/layouts/auth/classic", () => ({
   default: ({ children }) => children,
 }));
 vi.mock("src/components/snackbar", () => ({
+  enqueueSnackbar: vi.fn(),
   useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
 }));
 vi.mock("src/utils/Mixpanel", () => ({
@@ -138,6 +139,35 @@ describe("the sign-up page behind its guard", () => {
     fireEvent.click(link);
     expect(await form()).toBeInTheDocument();
     expect(address()).toBe("/auth/jwt/register");
+  });
+
+  it("open, an account exists: after the form, sign-in says only what is true for a known address too", async () => {
+    server.info = {
+      mode: "oss",
+      account_exists: true,
+      public_signup_open: true,
+    };
+    server.register.mockResolvedValue({
+      result: { message: "The same words for a new and a known address" },
+    });
+    open("/auth/jwt/register");
+    const submit = await form();
+    for (const [label, value] of [
+      ["Full name", "Sam Example"],
+      ["Email address", "sam@example.test"],
+      ["Set password", "Example123"],
+      ["Confirm password", "Example123"],
+    ]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(submit);
+    expect(
+      await screen.findByText(
+        "If this address is new, your account is ready. Sign in with the password you chose. If you already had an account or an invitation, use that.",
+      ),
+    ).toBeInTheDocument();
+    expect(address()).toBe("/auth/jwt/login");
+    expect(screen.queryByText(/Account created/i)).toBeNull();
   });
 
   it.each([true, false])(

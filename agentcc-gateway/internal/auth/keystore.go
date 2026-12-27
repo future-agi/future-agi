@@ -150,28 +150,18 @@ func (k *APIKey) IsManaged() bool {
 
 // CanAccessModel checks if this key is allowed to use the given model.
 func (k *APIKey) CanAccessModel(model string) bool {
-	if len(k.AllowedModels) == 0 {
-		return true
-	}
-	for _, m := range k.AllowedModels {
-		if m == model {
-			return true
-		}
-	}
-	return false
+	return MatchesPatternList(k.AllowedModels, model)
+}
+
+// IsModelExcluded reports whether an explicit exclude rule in AllowedModels
+// matches model.
+func (k *APIKey) IsModelExcluded(model string) bool {
+	return IsPatternExcluded(k.AllowedModels, model)
 }
 
 // CanAccessProvider checks if this key is allowed to use the given provider.
 func (k *APIKey) CanAccessProvider(provider string) bool {
-	if len(k.AllowedProviders) == 0 {
-		return true
-	}
-	for _, p := range k.AllowedProviders {
-		if p == provider {
-			return true
-		}
-	}
-	return false
+	return MatchesPatternList(k.AllowedProviders, provider)
 }
 
 // IsExpired checks if the key has expired.
@@ -208,6 +198,8 @@ type KeyStore struct {
 	delegation    delegatedEligibility
 	revocation    *keyRevocationCheck                                     // guarded by mu; nil only in single-instance mode
 	sharedLookup  func(ctx context.Context, hash string) (*APIKey, error) // guarded by mu; nil in single-instance mode
+	// revocationTurn is what SetRevocationCheckTurn set. Guarded by mu.
+	revocationTurn func(context.Context) (done func(), err error)
 	// orgsMet are the organizations whose keys were ever here, listMet whether a
 	// control-plane list was, and onNewOrg what SetOnNewOrg set. Guarded by mu.
 	orgsMet  map[string]struct{}

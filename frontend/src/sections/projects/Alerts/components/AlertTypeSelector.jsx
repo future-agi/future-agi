@@ -34,7 +34,9 @@ export default function AlertTypeSelector({ onChange, selectedAlert }) {
                 mb: 3,
               }}
             >
-              {group.options.map((option) => (
+              {group.options
+                .filter((option) => !option.unsupported)
+                .map((option) => (
                 <FormControlLabel
                   key={option.value}
                   value={option.value}

@@ -775,6 +775,7 @@ func main() {
 			cfg.Managed.MarkupPercent, cfg.Managed.ReserveDefaultOutputTokens))
 	}
 	costPlugin.SetPriceTables(srv.PriceTableName)
+	costPlugin.SetVendors(srv.ProviderVendor)
 	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)
 	costPlugin.SetStatedCostProviders(srv.AcceptsStatedCost)
 	// A cluster keeps delegated envelopes' nonces in Redis, so every replica
@@ -839,8 +840,7 @@ func main() {
 	// Bind before serving, including an unavailable initial Redis connection.
 	// Historical ID markers stay authoritative during and after hash migration.
 	if cfg.Redis.Enabled && keyStore != nil {
-		broadcaster := redisstate.NewKeyRevocationBroadcaster(redisClient)
-		keyStore.SetRevocationIdentityCheck(broadcaster.CheckCredentialRevocation)
+		broadcaster := checkRevokedKeys(keyStore, redisClient)
 		srv.SetKeyRevocationPublisher(broadcaster)
 		if redisClient != nil {
 			go broadcaster.Subscribe(syncCtxBg, func(message string) {

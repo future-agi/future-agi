@@ -962,6 +962,10 @@ class TestTraceSessionGraphAPI:
         assert graph["query_exact"] is False
         assert graph["query_provenance"] == "materialized_rollup"
         exact_read.assert_not_called()
+        assert analytics.execute_ch_query.call_count == 2
+        candidate_call = analytics.execute_ch_query.call_args_list[0]
+        assert "FROM spans" in candidate_call.args[0]
+        assert "is_deleted = 1" in candidate_call.args[0]
         query_call = analytics.execute_ch_query.call_args
         assert "FROM spans_per_session AS sps" in query_call.args[0]
         assert "FROM spans\n" not in query_call.args[0]
@@ -1327,7 +1331,12 @@ class TestTraceSessionGraphAPI:
         assert graph["query_provenance"] == "materialized_rollup"
         exact_read.assert_not_called()
         candidate_read.assert_not_called()
-        analytics.execute_ch_query.assert_called_once()
+        assert analytics.execute_ch_query.call_count == 2
+        exclusion_sql = analytics.execute_ch_query.call_args_list[0].args[0]
+        rollup_sql = analytics.execute_ch_query.call_args_list[1].args[0]
+        assert "FROM spans" in exclusion_sql
+        assert "is_deleted = 1" in exclusion_sql
+        assert "FROM spans_per_session" in rollup_sql
 
     def test_session_system_graph_forwards_explicit_refresh(self):
         analytics = mock.Mock()

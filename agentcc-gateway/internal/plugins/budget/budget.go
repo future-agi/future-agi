@@ -256,14 +256,15 @@ func (p *Plugin) PostPriority() int { return 511 }
 
 // orgBudgetCounter tracks spend within a period for a single budget level.
 type orgBudgetCounter struct {
-	mu          sync.Mutex
-	totalSpend  float64
-	modelSpend  map[string]float64
-	heldSpend   int64 // micro-dollars, as the shared ledger holds them: a sum of floats need not return to 0
-	modelHeld   map[string]int64
-	largest     int64 // the most one call was recorded at since the start, in micro-dollars; a new period keeps it (unpricedHold)
-	periodStart time.Time
-	doubts      budgetpkg.Doubts // SeedDoubt
+	mu               sync.Mutex
+	totalSpend       float64
+	modelSpend       map[string]float64
+	heldSpend        int64 // micro-dollars, as the shared ledger holds them: a sum of floats need not return to 0
+	modelHeld        map[string]int64
+	largest          int64 // the most one call was recorded at since the start, in micro-dollars; a new period keeps it (unpricedHold)
+	periodStart      time.Time
+	doubts           budgetpkg.Doubts // SeedDoubt
+	warnedThresholds map[string]struct{}
 
 	// The level's throttle (K9): the wall-clock minute and the requests
 	// admitted in it past the limit. Guarded by orgHierarchyCounters.throttleMu.
@@ -461,12 +462,13 @@ type levelThrottle struct {
 type orgLevelCheck struct {
 	orgID, level, key, period string
 	// counted is the counter it is held to, when that is not named as the level.
-	counted  string
-	limit    float64
-	action   string
-	rpm      int
-	warn     float64
-	perModel map[string]float64
+	counted    string
+	limit      float64
+	action     string
+	rpm        int
+	warn       float64
+	thresholds []float64
+	perModel   map[string]float64
 
 	// admit is budgets.admission_estimate: the level reads the ledger fail
 	// closed and a block level counts an estimated worst case against what
@@ -515,7 +517,8 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 		checks = append(checks, orgLevelCheck{
 			orgID: orgID, level: "org", period: orgBudgetPeriod(budgets), limit: budgets.OrgLimit,
 			action: budgets.OrgBudgetAction(), rpm: budgets.OrgThrottleRPM(), warn: warnThreshold,
-			admit: budgets.AdmissionEstimate,
+			thresholds: budgets.WarnFractions(),
+			admit:      budgets.AdmissionEstimate,
 		})
 	}
 	level := func(name, counted, key string, lc *tenant.BudgetLevelConfig) {
@@ -529,8 +532,9 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 		checks = append(checks, orgLevelCheck{
 			orgID: orgID, level: name, counted: counted, key: key, period: period, limit: lc.Limit,
 			action: lc.LevelAction(), rpm: lc.LevelThrottleRPM(),
-			warn: lc.LevelWarnFraction(warnThreshold), perModel: lc.PerModel,
-			admit: budgets.AdmissionEstimate,
+			warn: lc.LevelWarnFraction(warnThreshold), thresholds: lc.LevelWarnFractions(warnThreshold),
+			perModel: lc.PerModel,
+			admit:    budgets.AdmissionEstimate,
 		})
 	}
 	if id.team != "" {
@@ -681,6 +685,9 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 		if spend >= c.limit*c.warn {
 			rc.Metadata["org_budget_warning"] = "true"
+		}
+		if crossed := bc.claimWarningThresholds(c.level, c.key, period, now, spend, c.limit, c.thresholds); len(crossed) > 0 {
+			appendBudgetWarnings(rc, crossed)
 		}
 		switch judgeHold(c.limit, spend, held, holdAmt, strict) {
 		case limitSpent:
@@ -992,6 +999,9 @@ func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, orgID
 			remaining = 0
 		}
 		rc.Metadata["org_budget_remaining"] = fmt.Sprintf("%.2f", remaining)
+	}
+	if budgets.Enabled {
+		p.evaluateOrgSpendWarnings(budgets, orgID, rc, p.clock())
 	}
 }
 

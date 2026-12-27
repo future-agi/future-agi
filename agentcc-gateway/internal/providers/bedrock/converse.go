@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -317,6 +318,9 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 
 	switch {
 	case cr.ToolConfig == nil:
+		if slices.ContainsFunc(cr.Messages, hasToolBlock) {
+			cr.leftOut = append(cr.leftOut, "tool_history") // it goes out as text
+		}
 		cr.Messages = withoutToolBlocks(cr.Messages)
 	case takesClaudesNone(modelID, req):
 		if cr.AdditionalModelRequestFields == nil {
@@ -654,6 +658,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 		models.MarkStreamAccepted(ctx)
 
 		state := newConverseStreamState(modelID, p.errorSecrets()...)
+		var end common.StreamEnd
 		for {
 			select {
 			case <-ctx.Done():
@@ -668,7 +673,10 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 				}
 				return
 			}
-			if msg == nil {
+			if msg == nil { // EOF.
+				if broken := end.Err(ctx); broken != nil {
+					errs <- broken
+				}
 				return
 			}
 
@@ -687,6 +695,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			}
 
 			if chunk != nil {
+				end.Sees(chunk)
 				select {
 				case chunks <- *chunk:
 				case <-ctx.Done():
