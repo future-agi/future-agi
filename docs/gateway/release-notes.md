@@ -6058,6 +6058,26 @@ Proof: `agentcc/tests/test_api_key_gateway_errors.py`.
 **Who notices:** a script that creates keys right after a deploy and reads the
 status. **What to do:** try again on a 503.
 
+### A function without parameters reaches Claude
+
+- Claude refuses a whole request with `400` when one of its functions has no schema. The
+  formats of OpenAI and Google allow that for a function without parameters, and Google's SDK
+  for Python leaves the field out by itself. The gateway sent `null` for it. A function whose
+  parameters are missing, `null` or `{}` gets the schema of one that has none now:
+  `{"type":"object","properties":{}}`, and `"additionalProperties":false` beside it when the
+  function is `strict`. So for Claude at Anthropic, on Amazon Bedrock and on Vertex AI, and for
+  the other models on Bedrock.
+- That holds for `/v1/messages` and its `count_tokens` too, where the field is `input_schema`.
+  Anthropic's own tools have a type and no schema: they go on as they are.
+- A schema with anything in it stays as it is. One without a `type` at its top is refused by
+  Claude, as before.
+
+Proof: `TestAFunctionWithoutParametersReachesClaude`, `TestAFunctionWithoutParametersHasASchema`,
+`TestAPassedOnFunctionWithoutASchemaGetsOne`.
+
+**Who notices:** applications that offer Claude a function without parameters. **What to do:**
+nothing.
+
 ### A stream that broke off ends with an error
 
 - When Gemini, Vertex or Cohere broke off a stream, the gateway ended it as a complete
