@@ -487,10 +487,11 @@ class PromptConfigSerializer(serializers.Serializer):
 
         from agentic_eval.core_evals.run_prompt.available_models import (
             AVAILABLE_MODELS,
+            RETIRED_MODELS,
         )
 
         bare_name = model_name.rsplit("/", 1)[-1]
-        for entry in AVAILABLE_MODELS:
+        for entry in (*AVAILABLE_MODELS, *RETIRED_MODELS):
             if not isinstance(entry, dict):
                 continue
             entry_name = entry.get("model_name")

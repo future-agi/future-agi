@@ -50,7 +50,10 @@ from agentic_eval.core.utils.jinja_utils import (
     render_variables,
     replace_placeholders_literally,
 )
-from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+from agentic_eval.core_evals.run_prompt.available_models import (
+    AVAILABLE_MODELS,
+    RETIRED_MODELS,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
@@ -284,7 +287,7 @@ def _request_run_prompter_queryset(request):
 
 _CATALOGUE_BY_NAME = {
     model["model_name"]: model
-    for model in AVAILABLE_MODELS
+    for model in (*RETIRED_MODELS, *AVAILABLE_MODELS)
     if isinstance(model, dict) and isinstance(model.get("model_name"), str)
 }
 
