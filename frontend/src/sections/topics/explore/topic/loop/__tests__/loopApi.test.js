@@ -1,3 +1,6 @@
+import React from "react";
+import { renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const http = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
@@ -21,6 +24,7 @@ import {
   fetchCases,
   loopPoll,
   replaceEvalTask,
+  useTopicLoop,
 } from "../loopApi";
 
 const ID = "11111111-1111-4111-8111-111111111111";
@@ -67,6 +71,31 @@ describe("what the loop made", () => {
     expect(
       loopPoll({ error: new Error("x"), data: { dataset: { filling: true } } }),
     ).toBe(false);
+  });
+
+  it("is read again whenever somebody comes back to the page", async () => {
+    // The steps lead to pages where it is changed: sessions become tests in
+    // an environment, an eval is paused in Tasks.
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const open = () =>
+      renderHook(() => useTopicLoop({ projectId: "p1", topicId: ID }), {
+        wrapper: ({ children }) =>
+          React.createElement(QueryClientProvider, { client }, children),
+      });
+    http.get.mockResolvedValueOnce({ data: { result: { tests: [] } } });
+    const before = open();
+    await waitFor(() => expect(before.result.current.data?.tests).toEqual([]));
+    before.unmount();
+
+    const sent = [{ drafting: 3 }];
+    http.get.mockResolvedValueOnce({ data: { result: { tests: sent } } });
+    const after = open();
+    // What was there shows until the new answer is in.
+    expect(after.result.current.data.tests).toEqual([]);
+    await waitFor(() => expect(after.result.current.data.tests).toEqual(sent));
+    after.unmount();
   });
 });
 

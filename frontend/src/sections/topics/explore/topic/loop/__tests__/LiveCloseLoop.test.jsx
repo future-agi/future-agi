@@ -40,6 +40,7 @@ const h = vi.hoisted(() => ({
   runner: {},
   project: {},
   agent: {},
+  agentRead: null,
   agents: {},
   build: vi.fn(),
   link: vi.fn(),
@@ -126,7 +127,10 @@ vi.mock("src/api/agents/agentConnect", () => ({
   useConnectAvailability: () => h.runner,
 }));
 vi.mock("src/api/agents/agentDetail", () => ({
-  useAgentDetail: (id, { enabled }) => (enabled ? h.agent : {}),
+  useAgentDetail: (id, options) => {
+    h.agentRead = options;
+    return options.enabled ? h.agent : {};
+  },
 }));
 vi.mock("src/api/agents/connectedAgents", () => ({
   useConnectedAgents: (_, { enabled }) => (enabled ? h.agents : {}),
@@ -1706,6 +1710,13 @@ describe("Build tests", () => {
       click(panel, "Build environment");
       expect(panel).toHaveTextContent(words);
       expect(h.build).not.toHaveBeenCalled();
+      // It is looked at again until then, and the build that was asked for
+      // opens.
+      expect(h.agentRead).toMatchObject({ enabled: true, pollCheck: true });
+      h.agent = { data: { id: "ag1", name: "Support agent" } };
+      fireEvent.click(choice(panel, "Dataset"));
+      fireEvent.click(choice(panel, "Environment"));
+      expect(await screen.findByTestId("build-dialog")).toBeInTheDocument();
     });
 
     it("asks which agent has the sessions where none is linked", async () => {

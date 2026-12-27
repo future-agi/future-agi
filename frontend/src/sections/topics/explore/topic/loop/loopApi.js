@@ -62,6 +62,9 @@ export function useTopicLoop({ projectId, topicId, enabled = true }) {
       return data.result;
     },
     staleTime: 15_000,
+    // Its steps lead to pages where what they made is changed, and back: the
+    // page looks again however soon somebody returns.
+    refetchOnMount: "always",
     retry: 1,
     refetchInterval: (query) => loopPoll(query.state),
     meta: { errorHandled: true },

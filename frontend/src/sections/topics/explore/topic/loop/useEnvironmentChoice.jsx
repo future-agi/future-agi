@@ -198,8 +198,12 @@ export function useEnvironmentChoice({
   const [dialog, setDialog] = useState(null);
   const made = (tests ?? []).filter((one) => testTotals([one]).inside > 0);
   const agent = situation?.agent ?? null;
-  // The dialog builds from the agent's own page's read of it.
-  const detail = useAgentDetail(agent?.id, { enabled: dialog === "build" });
+  // The dialog builds from the agent's own page's read of it, and opens by
+  // itself once an agent that was just connected has been read.
+  const detail = useAgentDetail(agent?.id, {
+    enabled: dialog === "build",
+    pollCheck: true,
+  });
   // With no agent to choose from, the person is sent to connect one at once.
   const agents = useConnectedAgents(AGENTS_READ, {
     enabled: situation?.kind === "link",
