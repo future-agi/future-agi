@@ -7,6 +7,17 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A reached spend limit also stops calls to an organization's own tools
+
+- When an organization has reached the monthly limit for everything it spends, its calls to
+  models are refused. Its calls to tools on its own MCP servers are refused too now, with the
+  code `managed_spend_paused` and the same words. v1.68 still served them.
+- While the gateway cannot read that state, these calls go on, unless this gateway has seen
+  the limit reached in the same month: then they get `503` and can be tried again.
+
+**Who notices:** organizations at their limit whose agents use their own tools, on a gateway
+with `AGENTCC_QUOTA_REDIS_URL`. **What to do:** raise the limit.
+
 ### A stopping gateway lets the running items of a batch end
 
 - When a gateway stopped, it cut the running items of its batches at once. Without an
