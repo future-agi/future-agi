@@ -2048,6 +2048,9 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 				// every other hop is. A model no provider serves has no mode.
 				setChainMode(rc, models.CredentialBYOK)
 			}
+			// refused is the first refusal of a skipped entry of the caller's own
+			// list: the answer when no entry is left, as on the global route below.
+			var refused *models.APIError
 			refusedProviders := make(map[string]bool)
 			for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
 				for ctx.Err() == nil {
@@ -2080,6 +2083,9 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 						apiErr = h.hopPolicyRefusal(rc, fbProviderID, fbModel, routed)
 					})
 					if apiErr != nil {
+						if refused == nil {
+							refused = apiErr
+						}
 						before.restore(rc)
 						if refusedProviders[fbProviderID] {
 							continue
@@ -2094,6 +2100,14 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					rc.Metadata["fallback_model"] = fbModel
 					return fbP, upstreamModel, nil
 				}
+			}
+			if refused != nil && orgErr == nil {
+				// No provider serves the model, so accounts for it that rest still
+				// answer in place of the refusal, also when only its name without
+				// the suffix finds them.
+				answer := *refused
+				answer.NotServed = true
+				return nil, "", &answer
 			}
 		}
 		return nil, "", primaryErr

@@ -275,6 +275,27 @@ Proof: `TestAProvidersRateLimitKeepsItsStatus`, `TestIsRateLimited`.
 **Who notices:** callers of Mistral and of such providers, whose client can now tell a rate
 limit from an outage, and monitors that count 502 answers. **What to do:** nothing.
 
+### A refused list of models gives the same error with every key
+
+- A call can send its own list of models to try (`models` or `fallbacks`). When no provider
+  serves the first model, and a budget or a rule refuses the models of the list, the call
+  gets the first of these refusals, for example `429 budget_exceeded` or
+  `403 model_not_permitted`. A key that may use only the providers of its organization got
+  `404 model_not_found` instead. Now it gets the same error as every other key.
+- When accounts that are connected for the first model have reached their limit for now, the
+  call still gets their `429` with `Retry-After`.
+- A fallback that is set in the configuration of the gateway or of the organization is as
+  before: when it is refused too, the call gets its original error.
+
+**Who notices:** callers that send such a list with a key that may use only the providers
+of its organization.
+
+**What to do:** nothing.
+
+Proof: `TestARefusedListAnswersTheSameOnTheOrganizationsOwnProviders`,
+`TestARefusedListLeavesTheErrorOfAProviderThatCannotBeSetUp`,
+`TestARefusedListLeavesTheAnswerOfAccountsThatRest`.
+
 ### A long tool call that comes in one piece reaches a Messages client that streams
 
 - A tool call of more than 64 KiB ended a streamed answer on `/v1/messages` with an error when
