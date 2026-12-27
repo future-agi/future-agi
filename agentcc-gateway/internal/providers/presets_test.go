@@ -82,6 +82,25 @@ func TestPreset_GreenPT(t *testing.T) {
 	}
 }
 
+func TestPreset_Ainestra(t *testing.T) {
+	cfg := &config.ProviderConfig{Type: "ainestra"}
+	applyProviderPreset(cfg)
+
+	if cfg.BaseURL != "https://api.ainestracloud.com" {
+		t.Errorf("BaseURL = %q, want %q", cfg.BaseURL, "https://api.ainestracloud.com")
+	}
+	if cfg.APIFormat != "openai" {
+		t.Errorf("APIFormat = %q, want %q", cfg.APIFormat, "openai")
+	}
+	if cfg.APIPathPrefix == nil || *cfg.APIPathPrefix != "/v1" {
+		t.Errorf("APIPathPrefix = %v, want /v1", cfg.APIPathPrefix)
+	}
+	wantChat := "https://api.ainestracloud.com/v1/chat/completions"
+	if got := cfg.EndpointURL("/v1/chat/completions"); got != wantChat {
+		t.Errorf("EndpointURL(/v1/chat/completions) = %q, want %q", got, wantChat)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // 4. applyProviderPreset — "azure" fills only APIFormat (no BaseURL in preset)
 // ---------------------------------------------------------------------------
@@ -273,6 +292,7 @@ func TestPreset_KnownProvidersComplete(t *testing.T) {
 		"atlascloud":  {BaseURL: "https://api.atlascloud.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"nodecode":    {BaseURL: "https://api.nodecode.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"greenpt":     {BaseURL: "https://api.greenpt.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"ainestra":    {BaseURL: "https://api.ainestracloud.com", APIFormat: "openai", PathPrefix: "/v1"},
 		"azure":       {BaseURL: "", APIFormat: "azure", PathPrefix: ""},
 		"twelvelabs":  {BaseURL: "https://api.twelvelabs.io/v1.3", APIFormat: "twelvelabs", PathPrefix: ""},
 	}

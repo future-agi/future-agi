@@ -552,6 +552,20 @@ providers:
   #   #   - glm-5.3
   #   #   - green-embedding
 
+  # Ainestra Cloud (https://docs.ainestracloud.com/en/getting-started/overview/):
+  # OpenAI-compatible multi-model gateway at https://api.ainestracloud.com/v1.
+  # Supports authenticated model discovery (GET /v1/models) and multi-group
+  # <route_slug>/<model> aliases. Set explicit prices under
+  # model_database.overrides before relying on budgets/credits.
+  # ainestra:
+  #   api_key: "${AINESTRA_API_KEY}"
+  #   type: "ainestra"               # auto-sets base_url, api_format, api_path_prefix
+  #   auto_discover: true            # authenticated GET /v1/models
+  #   # Or set auto_discover: false and list models explicitly, e.g.:
+  #   # models:
+  #   #   - deepseek-v4-pro
+  #   #   - gpt-5.6-sol
+
   # A managed provider: FutureAGI's own OpenRouter account, offered to orgs
   # that opt in (org config managed_models.enabled). Its whole live catalog is
   # routable without listing models, and every request it serves is billed to
