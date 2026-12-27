@@ -15,6 +15,7 @@ from tracer.tests.test_recording_value_surfaces_gate import (
     PROJECT_ID,
     RECORDING_URL_KEPT,
     RECORDING_URL_WITHHELD,
+    WORKSPACE_ID,
     _standard_store,
     _stub_recording_visibility,
 )
@@ -24,10 +25,14 @@ pytestmark = pytest.mark.unit
 
 def _custom_attr_config(breakdowns: list[dict]) -> dict:
     return {
-        "project_id": PROJECT_ID,
+        "project_ids": [PROJECT_ID],
+        "organization_id": ORG_ID,
+        "workspace_id": WORKSPACE_ID,
+        "granularity": "day",
         "time_range": {
-            "start": "2026-04-01T00:00:00Z",
-            "end": "2026-04-02T00:00:00Z",
+            "preset": "custom",
+            "custom_start": "2026-04-01T00:00:00Z",
+            "custom_end": "2026-04-02T00:00:00Z",
         },
         "metrics": [
             {
