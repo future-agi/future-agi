@@ -438,6 +438,8 @@ function subtopicLabels(group, measure) {
       r: group.radius,
       ring: true,
       line: true,
+      // The circle may fill the map, with no room left beside it.
+      keep: true,
       w: labelWidth(sub.name, formatCount(count), measure),
       h: 16,
       priority: 70,
