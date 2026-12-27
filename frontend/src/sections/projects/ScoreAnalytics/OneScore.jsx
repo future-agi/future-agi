@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import { Box, MenuItem, TextField, Typography } from "@mui/material";
 import { dsRadius } from "src/theme/ds-tokens";
 import Agreement from "./Agreement";
-import { Answers, SaidMost } from "./AnswerBars";
+import { Answers, BeforeKey, SaidMost } from "./AnswerBars";
 import CompareScores from "./CompareScores";
 import Givers from "./Givers";
 import OpenedItem from "./OpenedItem";
@@ -253,6 +253,7 @@ export default function OneScore({
             {!isText && (
               <Part
                 title={distribution.kind === "numeric" ? "Spread" : "Answers"}
+                aside={<BeforeKey details={details} />}
               >
                 <Answers
                   report={report}

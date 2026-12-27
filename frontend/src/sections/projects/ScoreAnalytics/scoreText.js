@@ -153,13 +153,16 @@ export function lengthText(window) {
   return plural(Math.max(1, Math.round(ms / 3600000)), "hour");
 }
 
-/** The period before, by the length of the range it ends at: it is as long,
- * to the hour, and begins at no round one. */
-export function beforeText({ start, end }) {
+/** The period before as a heading, by the length of the range it ends at: it
+ * is as long, to the hour, and begins at no round one. */
+export function beforeName({ start, end }) {
   const from = new Date(end);
   const range = { start: from, end: new Date(2 * from - new Date(start)) };
-  return `the ${lengthText(range)} before`;
+  return `${lengthText(range)} before`;
 }
+
+/** The same in a sentence: "the 30 days before". */
+export const beforeText = (window) => `the ${beforeName(window)}`;
 
 const points = (delta) => Math.round(Math.abs(delta) * 100);
 

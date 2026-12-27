@@ -7,7 +7,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import { Box, Link, Menu, MenuItem } from "@mui/material";
+import { Box, Link, Menu, MenuItem, Typography } from "@mui/material";
 import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -388,24 +388,48 @@ export const hasLine = ({ kind }, scale) =>
   kind === "categorical" ||
   (kind === "numeric" && scale?.min != null && scale?.max != null);
 
+const placeOn = (value, isShare, scale) => {
+  const from = isShare ? 0 : scale.min;
+  const to = isShare ? 1 : scale.max;
+  return `${clamp((value - from) / (to - from || 1))}%`;
+};
+
+/** Over a column of ResultLines: what the line down through them is, where it
+ * stands. */
+export function AllLabel({ value, isShare, scale, children }) {
+  return (
+    <Box sx={{ position: "relative", height: 16 }}>
+      <Typography
+        variant="caption"
+        sx={{
+          position: "absolute",
+          // Inside the column at its ends too.
+          left: `clamp(24px, ${placeOn(value, isShare, scale)}, calc(100% - 24px))`,
+          transform: "translateX(-50%)",
+          color: "text.tertiary",
+          whiteSpace: "nowrap",
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
+        {children}
+      </Typography>
+    </Box>
+  );
+}
+AllLabel.propTypes = {
+  value: PropTypes.number.isRequired,
+  isShare: PropTypes.bool,
+  scale: PropTypes.object,
+  children: PropTypes.node,
+};
+
 /**
  * One result on the line of all it can be: a share as a bar of two parts, a
  * number as a dot on its scale. `all` is the result of everybody, a line down
- * through the rows; `before` what this one was in the period before, a short
- * one. As tall as its row.
+ * through the rows. As tall as its row.
  */
-export function ResultLine({ value, all, before, isShare, scale }) {
+export function ResultLine({ value, all, isShare, scale }) {
   if (value == null) return null;
-  const from = isShare ? 0 : scale.min;
-  const to = isShare ? 1 : scale.max;
-  const at = (number) => `${clamp((number - from) / (to - from || 1))}%`;
-  const mark = (number, sx) => ({
-    position: "absolute",
-    left: at(number),
-    ml: "-1px",
-    width: 2,
-    ...sx,
-  });
   return (
     <Box
       aria-hidden
@@ -414,12 +438,14 @@ export function ResultLine({ value, all, before, isShare, scale }) {
     >
       {all != null && (
         <Box
-          sx={mark(all, {
+          sx={{
+            position: "absolute",
+            left: placeOn(all, isShare, scale),
             top: 0,
             bottom: 0,
             width: "1px",
             bgcolor: "text.disabled",
-          })}
+          }}
         />
       )}
       <Box sx={{ position: "absolute", left: 0, right: 0, top: 11 }}>
@@ -433,7 +459,7 @@ export function ResultLine({ value, all, before, isShare, scale }) {
         <Box
           sx={{
             position: "absolute",
-            left: at(value),
+            left: placeOn(value, isShare, scale),
             top: 9,
             width: 10,
             height: 10,
@@ -444,24 +470,12 @@ export function ResultLine({ value, all, before, isShare, scale }) {
           }}
         />
       )}
-      {before != null && (
-        <Box
-          data-testid="score-line-before"
-          sx={mark(before, {
-            top: 7,
-            height: 14,
-            bgcolor: "text.primary",
-            boxShadow: (theme) => `0 0 0 1px ${theme.palette.background.paper}`,
-          })}
-        />
-      )}
     </Box>
   );
 }
 ResultLine.propTypes = {
   value: PropTypes.number,
   all: PropTypes.number,
-  before: PropTypes.number,
   isShare: PropTypes.bool,
   scale: PropTypes.object,
 };

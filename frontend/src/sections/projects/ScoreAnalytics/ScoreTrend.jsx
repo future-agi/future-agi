@@ -6,9 +6,8 @@ import { format, isSameYear } from "date-fns";
 import { FEW_ANSWERS, barHeights, trendModel } from "./scoreBars";
 import { faintMarkColor, markColor, quietMarkColor } from "./scoreColors";
 import { ItemsInText, OpensItems, useOneTabStop } from "./scoreParts";
-import { NUM, text12 } from "./ScorePart";
+import { text12 } from "./ScorePart";
 import {
-  beforeText,
   list,
   measureName,
   measureValue,
@@ -20,7 +19,8 @@ import {
 // had under it, and the period before as a dashed line. Single days of few
 // answers swing by chance: they are drawn faint, the line holds the week up to
 // each and says at its end what the last one says, and only a day that chance
-// does not explain is marked.
+// does not explain is marked. What a line is stands at its end, and not below
+// the chart.
 // Each day is a link as tall as the chart, to what was scored that day; with
 // a finger, sliding along the chart names the day and its link below it. The
 // chart is as tall as its place, within reason.
@@ -29,8 +29,13 @@ const PLOT = { min: 132, max: 260 };
 const VOLUME = 26;
 const GAP = 8;
 const AXIS = 44;
-/** Room at the right for what the line says at its end. */
-const END = 40;
+/** Room at the right for what the lines say at their ends: "last 7 days",
+ * "67% before". */
+const END = 72;
+/** Closer than this, of the height of the chart, the two ends would lie over
+ * each other: each moves away from the other by so many pixels. */
+const CLOSE = 0.2;
+const APART = { end: 12, before: 14 };
 
 /** Which days carry a date under the chart: all of a few, else the ends and
  * one between. */
@@ -138,6 +143,32 @@ function Dot({ point, isFaint }) {
 }
 Dot.propTypes = { point: PropTypes.object.isRequired, isFaint: PropTypes.bool };
 
+/** What a line says, at its right end. `away` is by how many pixels it stands
+ * below its line, above it where negative. */
+function LineEnd({ height, away, children, ...other }) {
+  return (
+    <Box
+      sx={{
+        position: "absolute",
+        left: "100%",
+        top: fromTop(height),
+        transform: `translateY(calc(-50% + ${away}px))`,
+        pl: 0.5,
+        whiteSpace: "nowrap",
+        fontVariantNumeric: "tabular-nums",
+      }}
+      {...other}
+    >
+      {children}
+    </Box>
+  );
+}
+LineEnd.propTypes = {
+  height: PropTypes.number.isRequired,
+  away: PropTypes.number.isRequired,
+  children: PropTypes.node,
+};
+
 export default function ScoreTrend({ report, linksOf }) {
   const theme = useTheme();
   const { distribution, trend_step: step, window } = report;
@@ -162,7 +193,16 @@ export default function ScoreTrend({ report, linksOf }) {
       [[]],
     )
     .filter((part) => part.length);
-  const right = line.end ? `${END}px` : 0;
+  const { before } = model;
+  const right = line.end || before ? `${END}px` : 0;
+  const isEndAbove = line.end?.height >= before?.height;
+  const away =
+    line.end && before && Math.abs(line.end.height - before.height) < CLOSE
+      ? {
+          end: isEndAbove ? -APART.end : APART.end,
+          before: isEndAbove ? APART.before : -APART.before,
+        }
+      : { end: 0, before: 0 };
   // The values of the axis are round ones, not averages.
   const ticks = [model.max, (model.max + model.min) / 2, model.min].map(
     (value) =>
@@ -192,47 +232,29 @@ export default function ScoreTrend({ report, linksOf }) {
   const linksOfDay = (point) =>
     linksOf(point.items, { from: point.start, to: point.end });
 
-  // What the marks mean, only for the ones that are there.
-  const unusual = points.filter((point) => point.unusual).length;
-  const one = step === "week" ? "week" : "day";
+  // The marks that are not there every time, only where they are.
   const cut = points.filter((point) => point.days && point.n);
-  const hatched =
+  const notes = [
+    !isText &&
+      points.some((point) => point.unusual) &&
+      `Large dot: a ${step} further off than chance explains.`,
+    !isText &&
+      !isFaint &&
+      points.some(
+        (point) => point.n && point.n < FEW_ANSWERS && !point.unusual,
+      ) &&
+      `Hollow dot: fewer than ${FEW_ANSWERS} answers.`,
     cut.length > 0 &&
-    `Hatched: only part of the week is in the range, ${list(
-      cut.map(
-        (point) =>
-          `${plural(point.days, "day")} from ${format(
-            new Date(point.start),
-            "d MMM",
-          )}`,
-      ),
-    )}.`;
-  const key = isText
-    ? [hatched].filter(Boolean)
-    : [
-        isFaint &&
-          `Line: the ${line.over} days up to each day${
-            line.end ? `, ${say(line.end.value)} at its end` : ""
-          }. Dots: single days,`,
-        isFaint &&
-          (unusual
-            ? "large where chance does not explain the day."
-            : "none further off than chance explains."),
-        !isFaint &&
-          unusual > 0 &&
-          `Large: a ${one} further off than chance explains.`,
-        model.before &&
-          `Dashed: ${say(model.before.value)} in ${beforeText(
-            report.details.before_window,
-          )}.`,
-        !isFaint &&
-          points.some(
-            (point) => point.n && point.n < FEW_ANSWERS && !point.unusual,
-          ) &&
-          `Hollow: fewer than ${FEW_ANSWERS} answers.`,
-        "Grey bars: how many answers.",
-        hatched,
-      ].filter(Boolean);
+      `Hatched: only part of the week is in the range, ${list(
+        cut.map(
+          (point) =>
+            `${plural(point.days, "day")} from ${format(
+              new Date(point.start),
+              "d MMM",
+            )}`,
+        ),
+      )}.`,
+  ].filter(Boolean);
 
   const stops = useOneTabStop();
   // A finger is wider than a day: it picks the day under it, and the line
@@ -277,17 +299,32 @@ export default function ScoreTrend({ report, linksOf }) {
         {!isText && (
           <Box sx={{ position: "relative", flex: 1 }}>
             <Ticks ticks={ticks} />
-            {model.before && (
-              <Box
-                sx={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  top: fromTop(model.before.height),
-                  borderTop: "1px dashed",
-                  borderColor: "text.disabled",
-                }}
-              />
+            {before && (
+              <>
+                <Box
+                  sx={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    top: fromTop(before.height),
+                    borderTop: "1px dashed",
+                    borderColor: "text.disabled",
+                  }}
+                />
+                <LineEnd
+                  height={before.height}
+                  away={away.before}
+                  data-testid="score-before-end"
+                >
+                  <Typography
+                    variant="caption"
+                    component="div"
+                    sx={{ color: "text.tertiary" }}
+                  >
+                    {say(before.value)} before
+                  </Typography>
+                </LineEnd>
+              </>
             )}
             <Box
               component="svg"
@@ -316,23 +353,22 @@ export default function ScoreTrend({ report, linksOf }) {
               ))}
             </Box>
             {line.end && (
-              <Typography
-                aria-hidden
+              <LineEnd
+                height={line.end.height}
+                away={away.end}
                 data-testid="score-line-end"
-                sx={{
-                  ...text12,
-                  ...NUM,
-                  position: "absolute",
-                  left: "100%",
-                  top: fromTop(line.end.height),
-                  transform: "translateY(-50%)",
-                  pl: 0.5,
-                  fontWeight: 600,
-                  whiteSpace: "nowrap",
-                }}
               >
-                {say(line.end.value)}
-              </Typography>
+                <Typography sx={{ ...text12, fontWeight: 600 }}>
+                  {say(line.end.value)}
+                </Typography>
+                <Typography
+                  variant="caption"
+                  component="div"
+                  sx={{ color: "text.tertiary" }}
+                >
+                  last {line.over} days
+                </Typography>
+              </LineEnd>
             )}
           </Box>
         )}
@@ -344,7 +380,22 @@ export default function ScoreTrend({ report, linksOf }) {
             alignItems: "flex-end",
           }}
         >
-          {isText && <Ticks ticks={[model.max.toLocaleString(), "0"]} />}
+          {isText ? (
+            <Ticks ticks={[model.max.toLocaleString(), "0"]} />
+          ) : (
+            <Typography
+              variant="caption"
+              sx={{
+                position: "absolute",
+                right: "100%",
+                bottom: 0,
+                pr: 0.5,
+                color: "text.tertiary",
+              }}
+            >
+              answers
+            </Typography>
+          )}
           {volumes.map((height, index) => (
             <Box
               key={points[index].date}
@@ -459,13 +510,13 @@ export default function ScoreTrend({ report, linksOf }) {
           )}
         </Typography>
       )}
-      {key.length > 0 && (
+      {notes.length > 0 && (
         <Typography
           variant="caption"
           component="p"
           sx={{ color: "text.tertiary", mt: 0.5, ml: `${AXIS}px` }}
         >
-          {key.join(" ")}
+          {notes.join(" ")}
         </Typography>
       )}
     </Box>

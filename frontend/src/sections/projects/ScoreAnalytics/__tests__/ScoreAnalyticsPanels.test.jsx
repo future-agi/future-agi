@@ -363,14 +363,14 @@ describe("one score", () => {
     expect(screen.getAllByTestId("score-day").length).toBeGreaterThan(15);
     // Days of three answers and one say little: the line holds seven together,
     // and no day is said to stand out. The last seven have no answer, so there
-    // is nothing to write at its end.
-    expect(
-      screen.getByText(
-        "Line: the 7 days up to each day. Dots: single days, none further off than chance explains. Dashed: 70% in the 30 days before. Grey bars: how many answers.",
-      ),
-    ).toBeInTheDocument();
+    // is nothing to write at its end; the dashed line says what it is.
+    expect(screen.getByTestId("score-before-end")).toHaveTextContent(
+      "70% before",
+    );
     expect(screen.queryByTestId("score-line-end")).toBeNull();
     expect(screen.queryByTestId("score-day-unusual")).toBeNull();
+    // Every mark is one of those that are there every time.
+    expect(screen.queryByText(/dot:|Hatched:/)).toBeNull();
     const days = screen
       .getAllByTestId("score-day")
       .filter((day) => day.tagName === "A");
@@ -421,10 +421,18 @@ describe("one score", () => {
     });
     report.trend = [last("2026-11-15", 2, 0), last("2026-11-19", 6, 1)];
     one(report);
-    expect(screen.getByTestId("score-line-end")).toHaveTextContent("75%");
-    expect(
-      screen.getByText(/^Line: the 7 days up to each day, 75% at its end\./),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId("score-line-end")).toHaveTextContent(
+      "75%last 7 days",
+    );
+    // 75% and 70% are close: the two stand apart, the higher one above.
+    const away = (id) =>
+      Number(
+        getComputedStyle(screen.getByTestId(id)).transform.match(
+          /\+ (-?\d+)px/,
+        )[1],
+      );
+    expect(away("score-line-end")).toBeLessThan(0);
+    expect(away("score-before-end")).toBeGreaterThan(0);
   });
 
   it("opens what a person scored, and what end users did", () => {
@@ -992,7 +1000,7 @@ describe("one score", () => {
     one(report);
     expect(screen.getAllByTestId("score-day-unusual")).toHaveLength(1);
     expect(
-      screen.getByText(/large where chance does not explain the day/),
+      screen.getByText("Large dot: a day further off than chance explains."),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: /Further off than chance explains/ }),
@@ -1060,7 +1068,9 @@ describe("one score", () => {
     expect(onFollow).toHaveBeenCalledWith("Wrong");
     expect(screen.getAllByTestId("score-bar-before")).toHaveLength(2);
     expect(
-      screen.getByText("Thin lines: the shares in the 30 days before."),
+      within(screen.getByRole("region", { name: "Answers" })).getByText(
+        "30 days before",
+      ),
     ).toBeInTheDocument();
     unmount();
     // Thumbs are always about the thumbs up.
@@ -1098,9 +1108,7 @@ describe("one score", () => {
     });
     one(report);
     expect(screen.getAllByTestId("score-line")).toHaveLength(2);
-    expect(
-      screen.getByText("Vertical line: all together, 3.9."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("All 3.9")).toBeInTheDocument();
     expect(screen.getAllByTestId("score-apart")).toHaveLength(1);
     const [ben] = screen.getAllByTestId("score-giver");
     expect(ben).toHaveAccessibleName(
@@ -1198,14 +1206,19 @@ describe("one score", () => {
     const { unmount } = one(many());
     expect(await screen.findAllByTestId("score-group")).toHaveLength(2);
     expect(screen.queryByTestId("score-stands-out")).toBeNull();
-    expect(
-      screen.getByText(/^What is said beside a group is more than chance/),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Vertical line: all together, 65%. Thin lines: the same group in the 30 days before.",
-      ),
-    ).toBeInTheDocument();
+    const where = () =>
+      within(screen.getByRole("region", { name: "Where it is high and low" }));
+    // The line down through the rows and the period before are named above
+    // them; what is left out, on the title.
+    expect(where().getByText("All 65%")).toBeInTheDocument();
+    expect(where().getByText("30 days before")).toBeInTheDocument();
+    expect(screen.getAllByTestId("score-group")[0]).toHaveTextContent(
+      "Delivery47%66%17727 points below the rest",
+    );
+    fireEvent.mouseOver(where().getByText("Where it is high and low"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "What is said beside a group is more than chance explains. Groups of fewer than 20 answers are left out.",
+    );
     unmount();
     // No group named, and none with a past: neither is explained.
     const quiet = sorted({
@@ -1224,14 +1237,10 @@ describe("one score", () => {
     const { unmount: leave } = one(many());
     expect(
       await screen.findByText(
-        "No group is further from the rest than chance explains. Groups of fewer than 20 answers are left out.",
+        "No group is further from the rest than chance explains.",
       ),
     ).toBeInTheDocument();
-    expect(
-      within(
-        screen.getByRole("region", { name: "Where it is high and low" }),
-      ).getByText("Vertical line: all together, 65%."),
-    ).toBeInTheDocument();
+    expect(where().queryByText("30 days before")).toBeNull();
     leave();
     get.mockResolvedValue({
       data: { result: { status: "too_many", tried: 0, top: null, keys: [] } },

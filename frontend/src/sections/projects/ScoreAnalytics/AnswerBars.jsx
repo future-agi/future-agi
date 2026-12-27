@@ -9,7 +9,7 @@ import { markColor, quietMarkColor } from "./scoreColors";
 import { barAnswer } from "./scoreLinks";
 import { FOCUS_SX, OpensItems } from "./scoreParts";
 import { COUNT_SX, LIST_SX, NUM, Notes, ROW_SX, text12 } from "./ScorePart";
-import { beforeText, percent, plural } from "./scoreText";
+import { beforeName, percent, plural } from "./scoreText";
 
 // How the answers of a score spread: a bar for each, with what it was in the
 // period before as a thin line across it. Of several categories one is
@@ -159,6 +159,31 @@ Bars.propTypes = {
   onFollow: PropTypes.func,
 };
 
+/** What the thin line across each bar is, beside the title of the bars; null
+ * where there is none. */
+export function BeforeKey({ details }) {
+  if (!details.before_shares?.length) return null;
+  return (
+    <Typography
+      variant="caption"
+      sx={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 0.75,
+        color: "text.tertiary",
+      }}
+    >
+      <Box
+        component="span"
+        aria-hidden
+        sx={{ width: 2, height: 12, bgcolor: "text.primary" }}
+      />
+      {beforeName(details.before_window)}
+    </Typography>
+  );
+}
+BeforeKey.propTypes = { details: PropTypes.object.isRequired };
+
 /** `onFollow(category)` makes the page about another one of several. */
 export function Answers({ report, linksOf, onFollow }) {
   const { distribution, details } = report;
@@ -179,10 +204,6 @@ export function Answers({ report, linksOf, onFollow }) {
       />
       <Notes
         notes={[
-          details.before_shares?.length > 0 &&
-            `Thin lines: the shares in ${beforeText(details.before_window)}.`,
-          canFollow &&
-            "The marked answer is the one in the title, the trend and who scored.",
           // Several choices in one answer: the shares are of the answers.
           given > distribution.n &&
             "One answer can name several, so these add up to more than 100%.",

@@ -2,12 +2,11 @@ import React from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
-import { OpensItems, ResultLine, hasLine } from "./scoreParts";
+import { AllLabel, OpensItems, ResultLine, hasLine } from "./scoreParts";
 import {
   COUNT_SX,
   LIST_SX,
   NUM,
-  Notes,
   ROW_SX,
   ShowMore,
   text12,
@@ -40,6 +39,7 @@ export default function Givers({ report, linksOf }) {
   const measured = distribution.kind !== "text";
   const isShare = distribution.kind === "categorical";
   const drawn = measured && hasLine(distribution, scale);
+  const isSeveral = people.length > 1;
   const shown = all ? people : people.slice(0, SHOWN_PEOPLE);
   const columns = !measured
     ? "minmax(0, 1fr) 56px"
@@ -64,7 +64,13 @@ export default function Givers({ report, linksOf }) {
           </Typography>
         )}
         {drawn && (
-          <Box component="span" sx={{ display: { xs: "none", sm: "block" } }} />
+          <Box sx={{ display: { xs: "none", sm: "block" } }}>
+            {isSeveral && (
+              <AllLabel value={headline.value} isShare={isShare} scale={scale}>
+                All {say(headline.value)}
+              </AllLabel>
+            )}
+          </Box>
         )}
         <Typography
           variant="caption"
@@ -114,7 +120,7 @@ export default function Givers({ report, linksOf }) {
                   <Box sx={{ display: { xs: "none", sm: "block" } }}>
                     <ResultLine
                       value={entry.value}
-                      all={people.length > 1 ? headline.value : null}
+                      all={isSeveral ? headline.value : null}
                       isShare={isShare}
                       scale={scale}
                     />
@@ -148,16 +154,6 @@ export default function Givers({ report, linksOf }) {
             ? "Show fewer"
             : `Show ${total > people.length ? `the first ${people.length} of ${total}` : `all ${total}`}`}
         </ShowMore>
-      )}
-      {drawn && people.length > 1 && (
-        <Notes
-          notes={[
-            {
-              text: `Vertical line: all together, ${say(headline.value)}.`,
-              display: { xs: "none", sm: "block" },
-            },
-          ]}
-        />
       )}
     </>
   );

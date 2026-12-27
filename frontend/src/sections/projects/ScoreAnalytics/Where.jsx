@@ -12,7 +12,13 @@ import { Link as RouterLink } from "react-router-dom";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { useScoreWhere } from "src/api/project/score-analytics";
 import { groupLinks } from "./scoreLinks";
-import { OpensItems, ResultLine, TEXT_LINK_SX, hasLine } from "./scoreParts";
+import {
+  AllLabel,
+  OpensItems,
+  ResultLine,
+  TEXT_LINK_SX,
+  hasLine,
+} from "./scoreParts";
 import {
   COUNT_SX,
   LIST_SX,
@@ -23,6 +29,7 @@ import {
   text12,
 } from "./ScorePart";
 import {
+  beforeName,
   beforeText,
   measureName,
   measureValue,
@@ -114,9 +121,11 @@ WhereLead.propTypes = {
 
 const COLUMNS = {
   xs: "minmax(0, 1fr) 72px 56px",
-  md: "minmax(120px, 1.1fr) 72px minmax(120px, 1.4fr) 56px minmax(0, 1.4fr)",
+  md: "minmax(120px, 1.1fr) 72px 88px minmax(120px, 1.4fr) 56px minmax(0, 1.4fr)",
 };
 const WIDE = { display: { xs: "none", md: "block" } };
+const LEFT_OUT =
+  "What is said beside a group is more than chance explains. Groups of fewer than 20 answers are left out.";
 
 function Groups({ entry, report, linksOfGroup }) {
   const { distribution, details } = report;
@@ -124,26 +133,40 @@ function Groups({ entry, report, linksOfGroup }) {
   const say = (value) => measureValue(distribution, value, scale);
   const measure = measureName(distribution, headline.category);
   const drawn = hasLine(distribution, scale);
+  const isShare = distribution.kind === "categorical";
   const isNamed = entry.values.some(
     (one) => whereNote(one, distribution, scale).text,
   );
+  const past = entry.values.some((one) => one.before)
+    ? beforeName(details.before_window)
+    : "";
   return (
     <>
       <Box
         aria-hidden
         sx={{ ...ROW_SX, minHeight: 20, gridTemplateColumns: COLUMNS }}
       >
-        {[entry.key, measure].map((text) => (
+        {[
+          [entry.key],
+          [measure],
+          [past, WIDE],
+        ].map(([text, sx]) => (
           <Typography
             key={text}
             noWrap
             variant="caption"
-            sx={{ color: "text.tertiary" }}
+            sx={{ color: "text.tertiary", ...sx }}
           >
             {text}
           </Typography>
         ))}
-        <Box component="span" sx={WIDE} />
+        <Box sx={WIDE}>
+          {drawn && (
+            <AllLabel value={headline.value} isShare={isShare} scale={scale}>
+              All {say(headline.value)}
+            </AllLabel>
+          )}
+        </Box>
         <Typography
           variant="caption"
           sx={{ color: "text.tertiary", textAlign: "right" }}
@@ -188,13 +211,17 @@ function Groups({ entry, report, linksOfGroup }) {
                 <Typography sx={{ ...text12, ...NUM }}>
                   {say(one.now.value)}
                 </Typography>
+                <Typography
+                  sx={{ ...text12, ...NUM, ...WIDE, color: "text.tertiary" }}
+                >
+                  {one.before && say(one.before.value)}
+                </Typography>
                 <Box sx={WIDE}>
                   {drawn && (
                     <ResultLine
                       value={one.now.value}
-                      before={one.before?.value}
                       all={headline.value}
-                      isShare={distribution.kind === "categorical"}
+                      isShare={isShare}
                       scale={scale}
                     />
                   )}
@@ -221,23 +248,7 @@ function Groups({ entry, report, linksOfGroup }) {
       </Box>
       <Notes
         notes={[
-          drawn && {
-            text: [
-              `Vertical line: all together, ${say(headline.value)}.`,
-              entry.values.some((one) => one.before) &&
-                `Thin lines: the same group in ${beforeText(
-                  details.before_window,
-                )}.`,
-            ]
-              .filter(Boolean)
-              .join(" "),
-            ...WIDE,
-          },
-          `${
-            isNamed
-              ? "What is said beside a group is more than chance explains."
-              : "No group is further from the rest than chance explains."
-          } Groups of fewer than 20 answers are left out.`,
+          !isNamed && "No group is further from the rest than chance explains.",
         ]}
       />
     </>
@@ -259,6 +270,7 @@ export default function Where({ found, report, linksOfGroup }) {
   return (
     <Part
       title="Where it is high and low"
+      hint={entry && LEFT_OUT}
       aside={
         keys.length > 1 && (
           <TextField

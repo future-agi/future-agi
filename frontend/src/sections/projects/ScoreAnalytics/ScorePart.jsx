@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { Box, Button, Typography } from "@mui/material";
 import { format } from "date-fns";
 import { useUrlState } from "src/routes/hooks/use-url-state";
+import { Hint } from "./scoreParts";
 
 // The frame of a part of one score's page, and its lists that show a few and
 // then all.
@@ -24,25 +25,23 @@ export const ROW_SX = {
 export const LIST_SX = { m: 0, p: 0, listStyle: "none" };
 export const COUNT_SX = { ...text12, ...NUM, textAlign: "right" };
 
-/** What has to be known to read the drawing above; empty ones are left out.
- * One may be `{ text, display }`: about lines that only a wide page has. */
+/** What is unusual about the drawing above; empty ones are left out. What a
+ * mark means is written at the mark. */
 export const Notes = ({ notes }) =>
-  notes
-    .filter(Boolean)
-    .map((note) => (note.text ? note : { text: note }))
-    .map(({ text, display }) => (
-      <Typography
-        key={text}
-        variant="caption"
-        component="p"
-        sx={{ color: "text.tertiary", mt: 0.5, display }}
-      >
-        {text}
-      </Typography>
-    ));
+  notes.filter(Boolean).map((text) => (
+    <Typography
+      key={text}
+      variant="caption"
+      component="p"
+      sx={{ color: "text.tertiary", mt: 0.5 }}
+    >
+      {text}
+    </Typography>
+  ));
 
-/** `id` is for a part that a link leads to. */
-export function Part({ id, title, aside, children, sx }) {
+/** `id` is for a part that a link leads to; `hint` says what the part leaves
+ * out, on its title. */
+export function Part({ id, title, hint, aside, children, sx }) {
   return (
     <Box
       component="section"
@@ -65,7 +64,7 @@ export function Part({ id, title, aside, children, sx }) {
           component="h2"
           sx={{ fontSize: 13, lineHeight: "18px", fontWeight: 600 }}
         >
-          {title}
+          {hint ? <Hint title={hint}>{title}</Hint> : title}
         </Typography>
         {aside}
       </Box>
@@ -76,6 +75,7 @@ export function Part({ id, title, aside, children, sx }) {
 Part.propTypes = {
   id: PropTypes.string,
   title: PropTypes.node,
+  hint: PropTypes.string,
   aside: PropTypes.node,
   children: PropTypes.node,
   sx: PropTypes.object,
