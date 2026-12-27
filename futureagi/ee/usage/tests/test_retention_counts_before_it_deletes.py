@@ -369,12 +369,18 @@ def test_the_report_goes_by_the_shorter_days_of_the_job_of_cloud(
 
 @pytest.mark.parametrize("days", [30, 730])
 def test_the_report_marks_a_line_with_fewer_days_than_the_contract_promises(
-    cloud, days
+    billing,  # noqa: F811
+    cloud,
+    without_the_job_of_cloud,
+    days,
 ):
     """Also when nothing is past the days yet: the next night there may be."""
     today = timezone.now().date()
     with_contract = _company("contract")[0]
     ended = _company("ended")[0]
+    # Only the lines below, and no days that the companies saved themselves.
+    rp.OrganizationRetentionPolicy.objects.all().delete()
+    PlanEntitlement.objects.all().delete()
     for org, last_day in ((with_contract, None), (ended, today - timedelta(days=1))):
         OrganizationBillingContract.objects.create(
             organization=org,
@@ -486,7 +492,9 @@ def test_a_count_that_takes_too_long_is_given_up():
 
 @pytest.mark.parametrize("slow", ["one statement", "many short ones"])
 def test_what_was_written_about_traces_is_given_up_kind_by_kind(
-    slow, without_the_job_of_cloud
+    billing,  # noqa: F811
+    slow,
+    without_the_job_of_cloud,
 ):
     """A kind that was not counted must not read as nothing."""
     org_id = str(_company("slow")[0].pk)
