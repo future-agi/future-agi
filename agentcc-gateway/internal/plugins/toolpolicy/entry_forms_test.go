@@ -3,6 +3,7 @@ package toolpolicy
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,11 @@ func TestAnEntryWithVeryManyMembers(t *testing.T) {
 	started := time.Now()
 	if got := plugin.ProcessRequest(context.Background(), rc); got.Error == nil || got.Error.Code != "contradictory_tool" || time.Since(started) > 20*time.Second {
 		t.Errorf("%+v after %s", got.Error, time.Since(started))
+	}
+	many := requestWithTools(t, "["+strings.Repeat(`{"type":"custom","custom":{"name":"get_weather"}},`, 41_000)+`{"type":"function","function":{"name":"get_weather"}}]`)
+	defer many.Release()
+	if got := plugin.ProcessRequest(context.Background(), many); got.Error == nil || got.Error.Code != "contradictory_tool" {
+		t.Errorf("41,000 custom tools: %+v", got.Error)
 	}
 	ended, end := context.WithCancel(context.Background())
 	end()

@@ -41,3 +41,17 @@ func TestASecretInEachFormOfATool(t *testing.T) {
 		}
 	}
 }
+
+// The secrets of the messages and those of a custom tool count together.
+func TestSecretsInAMessageAndInATool(t *testing.T) {
+	const one, two = "AKIA" + "QYLPMN5HFIQR7BBC", "AKIA" + "QYLPMN5HFIQR7BBD"
+	for description, want := range map[string]float64{"what it does": 0.5, "uses " + one: 0.5, "uses " + two: 1} {
+		req := &models.ChatCompletionRequest{}
+		if err := json.Unmarshal([]byte(`{"model":"m","messages":[{"role":"user","content":"`+one+`"}],"tools":[{"type":"custom","custom":{"name":"f","description":"`+description+`"}}]}`), req); err != nil {
+			t.Fatal(err)
+		}
+		if got := New(map[string]any{"max_secrets": 2}).Check(context.Background(), &guardrails.CheckInput{Request: req}); got.Pass || got.Score != want {
+			t.Errorf("%s: %+v, want a score of %v", description, got, want)
+		}
+	}
+}

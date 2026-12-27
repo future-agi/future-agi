@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net"
 	"net/http"
 	"slices"
@@ -117,47 +116,38 @@ type jsonMember struct {
 // objectMembers returns a JSON object's members in order. It fails on
 // anything but a single, valid object.
 func objectMembers(data []byte) ([]jsonMember, error) {
-	members, _, err := firstMembers(data, math.MaxInt)
-	return members, err
-}
-
-// firstMembers is objectMembers for an object of up to most members. more is true when it has
-// another one, which is not read, nor is anything behind it.
-func firstMembers(data []byte, most int) (members []jsonMember, more bool, err error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	tok, err := dec.Token()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
-		return nil, false, errors.New("not a JSON object")
+		return nil, errors.New("not a JSON object")
 	}
+	var members []jsonMember
 	for dec.More() {
-		if len(members) == most {
-			return members, true, nil
-		}
 		tok, err := dec.Token()
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		key, ok := tok.(string)
 		if !ok {
-			return nil, false, errors.New("object key is not a string")
+			return nil, errors.New("object key is not a string")
 		}
 		var value json.RawMessage
 		if err := dec.Decode(&value); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		end := int(dec.InputOffset())
 		members = append(members, jsonMember{key: key, value: value, start: end - len(value), end: end})
 	}
 	if _, err := dec.Token(); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, false, errors.New("trailing data after the JSON object")
+		return nil, errors.New("trailing data after the JSON object")
 	}
-	return members, false, nil
+	return members, nil
 }
 
 // rawJSONKind returns the first byte of a JSON value: '{', '[', '"', 'n' and so on.

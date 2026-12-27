@@ -150,35 +150,42 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 			}
 		}
 	} else {
-		text := extractAllText(ctx, input)
-		if err := ctx.Err(); err != nil {
+		seenMatch := make(map[string]struct{})
+		search := func(text string) error {
+			if ctx.Err() != nil || text == "" {
+				return ctx.Err()
+			}
+			rawDetections := g.detectSpans(ctx.Done(), text, rem)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			for _, d := range rawDetections {
+				key := d.SecretType + "\x00" + text[d.Start:d.End]
+				if _, dup := seenMatch[key]; dup {
+					continue
+				}
+				seenMatch[key] = struct{}{}
+				detections = append(detections, d)
+			}
+			return nil
+		}
+		err := search(extractAllText(ctx, input))
+		if err == nil {
+			rest := entryText(input)
+			reader, done := halfTime(ctx)
+			defer done()
+			// What is found already counts: a rest that could take too long is not begun then.
+			if len(detections) == 0 || reader.fits(len(rest)) {
+				err = search(rest)
+			}
+		}
+		if err != nil {
 			return &guardrails.CheckResult{
 				Pass:    false,
 				Score:   1.0,
 				Message: fmt.Sprintf("secrets check interrupted: %v", err),
 				Err:     err,
 			}
-		}
-		if text == "" {
-			return &guardrails.CheckResult{Pass: true}
-		}
-		rawDetections := g.detectSpans(ctx.Done(), text, rem)
-		if err := ctx.Err(); err != nil {
-			return &guardrails.CheckResult{
-				Pass:    false,
-				Score:   1.0,
-				Message: fmt.Sprintf("secrets check interrupted: %v", err),
-				Err:     err,
-			}
-		}
-		seenMatch := make(map[string]struct{}, len(rawDetections))
-		for _, d := range rawDetections {
-			key := d.SecretType + "\x00" + text[d.Start:d.End]
-			if _, dup := seenMatch[key]; dup {
-				continue
-			}
-			seenMatch[key] = struct{}{}
-			detections = append(detections, d)
 		}
 	}
 
@@ -302,16 +309,6 @@ func appendRequestText(ctx context.Context, parts *[]string, req *models.ChatCom
 		appendMessageText(parts, req.Messages[i])
 	}
 	for _, t := range req.Tools {
-		readings, _ := t.Readings()
-		for _, read := range readings { // a provider can read any of them
-			if custom, ok := read.Custom(); ok {
-				*parts = append(*parts, custom.Name, custom.Description)
-				appendTextOrJSONStrings(parts, string(custom.Format))
-			}
-			if len(readings) > 1 {
-				appendFunctionText(parts, read.Function)
-			}
-		}
 		appendFunctionText(parts, t.Function)
 	}
 	if len(req.Stop) > 0 {
@@ -333,6 +330,35 @@ func appendRequestText(ctx context.Context, parts *[]string, req *models.ChatCom
 			appendTextOrJSONStrings(parts, string(req.Extra[k]))
 		}
 	}
+}
+
+// entryText is what a provider can read in the tools entries beside the function: a custom
+// tool, and an entry whose members are written in other letters.
+func entryText(input *guardrails.CheckInput) string {
+	requests := []*models.ChatCompletionRequest{input.Request}
+	if input.InspectionRequest != input.Request {
+		requests = append(requests, input.InspectionRequest)
+	}
+	var parts []string
+	for _, req := range requests {
+		if req == nil {
+			continue
+		}
+		var reader models.ToolReader
+		for _, t := range req.Tools {
+			readings, _ := reader.Read(t)
+			for _, read := range readings { // a provider can read any of them
+				if custom, ok := read.Custom(); ok {
+					parts = append(parts, custom.Name, custom.Description)
+					appendTextOrJSONStrings(&parts, string(custom.Format))
+				}
+				if len(readings) > 1 {
+					appendFunctionText(&parts, read.Function)
+				}
+			}
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 func appendFunctionText(parts *[]string, function models.ToolFunction) {

@@ -808,7 +808,7 @@ func CanonicalCapabilities(names []string) []string {
 //
 // A declared type that is not "function" wins, because that is what a provider
 // forwards. ContradictsItsType reports the entry that declares both.
-func (t Tool) Capability() string {
+func (t ToolReading) Capability() string {
 	if t.Type == ToolTypeCustom {
 		if name := t.OwnName(); name != "" {
 			return name // the application's own, as a function's
@@ -824,8 +824,11 @@ func (t Tool) Capability() string {
 		// and a policy naming either would then cover both.
 		return t.Function.Name
 	}
-	return CanonicalCapability(t.rawKey())
+	return CanonicalCapability(t.only)
 }
+
+// Capability is that of the entry under the exact names of its members.
+func (t Tool) Capability() string { return t.reading().Capability() }
 
 // NamesBuiltinCapability reports whether this entry asks for a tool the
 // provider runs itself, rather than an application function.
@@ -833,17 +836,20 @@ func (t Tool) Capability() string {
 // Alias equivalence applies to those and only to those: two spellings of
 // google_search are one capability, while two spellings of a function name are
 // two different functions.
-func (t Tool) NamesBuiltinCapability() bool {
+func (t ToolReading) NamesBuiltinCapability() bool {
 	if t.IsFunction() {
 		return false
 	}
 	name := t.Type
 	if name == "" || name == "function" {
-		name = t.rawKey()
+		name = t.only
 	}
 	_, known := builtinCapabilityAliases[name]
 	return known
 }
+
+// NamesBuiltinCapability is that of the entry under the exact names of its members.
+func (t Tool) NamesBuiltinCapability() bool { return t.reading().NamesBuiltinCapability() }
 
 // IsBuiltinCapability reports whether a name is a recognized spelling of a
 // tool the provider runs itself.
@@ -858,31 +864,10 @@ func (t Tool) IsFunction() bool {
 	return (t.Type == "function" || t.Type == "") && t.Function.Name != ""
 }
 
-// rawKey reads the capability out of an entry that names it as its only key,
-// which is how Gemini's own tools are written.
-func (t Tool) rawKey() string {
-	if len(t.Raw) == 0 {
-		return ""
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(t.Raw, &fields) != nil {
-		return ""
-	}
-	// A single-key object names its capability. More than one key, and there
-	// is nothing to pick, so the entry has no identity to enforce against.
-	if len(fields) != 1 {
-		return ""
-	}
-	for name := range fields {
-		return name
-	}
-	return ""
-}
-
 // ContradictsItsType reports an entry that declares a non-function capability
 // and a function name at the same time, or two names for one custom tool. Such an entry asks for two different
 // things, and whichever one a reader picks, the other is silently ignored.
-func (t Tool) ContradictsItsType() bool {
+func (t ToolReading) ContradictsItsType() bool {
 	return t.Type != "" && t.Type != "function" && t.Function.Name != "" || t.twoNames()
 }
 

@@ -127,27 +127,25 @@ func (g *ToolPermGuardrail) Check(ctx context.Context, input *guardrails.CheckIn
 
 	// Collect tools from the request (pre-stage).
 	if (g.applyTo == "request" || g.applyTo == "both") && input.Request != nil {
-		offered, readable := input.Request.OfferedTools()
+		var reader models.ToolReader
+		offered, readable := reader.Offered(input.Request)
 		if !readable && g.mode != "audit" {
 			return &guardrails.CheckResult{
 				Pass:    false,
 				Score:   1.0,
-				Message: "tool permission cannot read the functions this request offers: each needs a name",
+				Message: fmt.Sprintf("tool permission cannot read the functions this request offers: each needs a name, and all of them can have up to %d members", models.MaxToolsMembers),
 			}
 		}
 		// Each way in which a provider can read an entry: a list of allowed tools has to
 		// allow all of them, and a list of denied ones denies any.
 		for _, tool := range offered {
-			if err := ctx.Err(); err != nil {
-				return &guardrails.CheckResult{Pass: false, Score: 1.0, Message: fmt.Sprintf("tool permission check interrupted: %v", err), Err: err}
-			}
-			readings, clear := tool.Readings()
+			readings, clear := reader.Read(tool)
 			for _, tool := range readings {
 				if g.mode != "audit" && (!clear || tool.Type == models.ToolTypeCustom && tool.ContradictsItsType()) {
 					return &guardrails.CheckResult{
 						Pass:    false,
 						Score:   1.0,
-						Message: fmt.Sprintf("tool permission cannot tell which tool an entry in tools means: it has two types or two names, a member twice, or more than %d members", models.MaxToolMembers),
+						Message: fmt.Sprintf("tool permission cannot tell which tool an entry in tools means: it has two types or two names, a member twice, or more than %d members, or all entries have more than %d", models.MaxToolMembers, models.MaxToolsMembers),
 					}
 				}
 				// The capability the provider will forward, not the function name

@@ -59,8 +59,8 @@ func TestAListHoldsForEachFormOfAnEntry(t *testing.T) {
 			if !got.Pass {
 				// What was sent before and harms nothing goes on, but for an entry that says two
 				// things or, under a list of allowed ones, has its type in other letters.
-				readings, clear := req.Tools[0].Readings()
-				if listed(rule.names, known) == allow && clear && !slices.ContainsFunc(readings, func(tool models.Tool) bool {
+				readings, clear := new(models.ToolReader).Read(req.Tools[0])
+				if listed(rule.names, known) == allow && clear && !slices.ContainsFunc(readings, func(tool models.ToolReading) bool {
 					return tool.ContradictsItsType() || listed(rule.names, tool.Capability()) != allow || !allow && listed(rule.names, tool.OwnName())
 				}) {
 					t.Errorf("%s %v refuses %s: %s", rule.mode, rule.names, entry, got.Message)
@@ -93,8 +93,7 @@ func TestAnAuditOfAnEntryWithAMemberTwice(t *testing.T) {
 	}
 }
 
-// An entry with very many members is refused at once, and a request that has ended is not
-// read on.
+// An entry with very many members is refused at once.
 func TestAnEntryWithVeryManyMembers(t *testing.T) {
 	check := New("tools", map[string]any{"mode": "denylist", "tools": "delete_all"})
 	input := &guardrails.CheckInput{Request: requestWithTools(t, "["+toolentries.Large(200_000)+"]")}
@@ -105,10 +104,5 @@ func TestAnEntryWithVeryManyMembers(t *testing.T) {
 	audit := New("tools", map[string]any{"mode": "audit", "tools": "delete_all"})
 	if got := audit.Check(context.Background(), input); !got.Pass || time.Since(started) > 40*time.Second {
 		t.Errorf("an audit: %+v after %s", got, time.Since(started))
-	}
-	ended, end := context.WithCancel(context.Background())
-	end()
-	if got := check.Check(ended, &guardrails.CheckInput{Request: requestWithTools(t, `[{"type":"custom","custom":{"name":"a"}}]`)}); got.Pass || got.Err == nil {
-		t.Errorf("after the end of the request: %+v", got)
 	}
 }

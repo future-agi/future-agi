@@ -106,8 +106,8 @@ func TestACustomToolIsKnownByItsOwnName(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, custom := tool.Custom()
-		if tool.OwnName() != tc.own || tool.Capability() != tc.capability || custom != tc.custom || tool.ContradictsItsType() != tc.contradicts || tc.custom && tool.NamesBuiltinCapability() {
-			t.Errorf("%s: own name %q, capability %q, custom %v, contradicts %v, built-in %v", name, tool.OwnName(), tool.Capability(), custom, tool.ContradictsItsType(), tool.NamesBuiltinCapability())
+		if tool.OwnName() != tc.own || tool.Capability() != tc.capability || custom != tc.custom || tool.reading().ContradictsItsType() != tc.contradicts || tc.custom && tool.NamesBuiltinCapability() {
+			t.Errorf("%s: own name %q, capability %q, custom %v, contradicts %v, built-in %v", name, tool.OwnName(), tool.Capability(), custom, tool.reading().ContradictsItsType(), tool.NamesBuiltinCapability())
 		}
 		if got, _ := json.Marshal(tool); string(got) != tc.tool {
 			t.Errorf("%s: written as %s, want the caller's bytes", name, got)

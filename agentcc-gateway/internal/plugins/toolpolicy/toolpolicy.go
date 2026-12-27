@@ -198,15 +198,16 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	// Filter tools: global deny → org deny → per-key deny → global allow → org allow → per-key allow.
 	filtered := make([]models.Tool, 0, len(rc.Request.Tools))
 	removedNames := 0 // of tools on servers
+	var reader models.ToolReader
 nextTool:
 	for _, tool := range rc.Request.Tools {
 		if err := nativeContextError(ctx, rc); err != nil {
 			return pipeline.ResultError(err)
 		}
-		readings, clear := tool.Readings()
+		readings, clear := reader.Read(tool)
 		if !clear {
 			return pipeline.ResultError(models.ErrBadRequest("contradictory_tool", fmt.Sprintf(
-				"a tools entry has a member twice, or more than %d members; it may name only one tool", models.MaxToolMembers)))
+				"a tools entry has a member twice, or more than %d members, or all entries have more than %d; an entry may name only one tool", models.MaxToolMembers, models.MaxToolsMembers)))
 		}
 		kept := tool
 		// Each way in which a provider can read the entry has to pass.
@@ -230,7 +231,7 @@ nextTool:
 			// equivalence applies to it. Reading Function.Name here instead let a
 			// policy approve one capability while the provider sent another.
 			ref := toolRef{name: tool.Capability(), builtin: tool.NamesBuiltinCapability()}
-			entry, named, readable := toolview.ReadChatTool(ctx, tool)
+			entry, named, readable := toolview.ReadChatTool(ctx, tool.Tool)
 			if readable {
 				ref = toolRef{name: entry.Name, builtin: entry.Group == "mcp", group: entry.Group}
 			}
@@ -247,8 +248,8 @@ nextTool:
 				}
 				raw, offers := entry.Without(ctx, func(name string) bool { return p.namedDenied(effective, name) })
 				if offers > 0 && raw != nil && effectiveAction != "reject" {
-					tool.Raw = raw
-					kept = tool
+					kept = tool.Tool
+					kept.Raw = raw
 					removedNames += offers
 				} else if offers > 0 {
 					reason, denied = "a tool of "+strconv.Quote(entry.Name)+" is not allowed by policy", true

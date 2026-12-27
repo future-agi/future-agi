@@ -139,21 +139,19 @@ func (g *MCPSecGuardrail) Check(ctx context.Context, input *guardrails.CheckInpu
 	// Check request tools and tool calls.
 	if input.Request != nil {
 		// Check tool definitions in the request.
-		offered, readable := input.Request.OfferedTools()
+		var reader models.ToolReader
+		offered, readable := reader.Offered(input.Request)
 		if !readable && len(g.blockedTools) > 0 {
-			violations = append(violations, "the functions this request offers cannot be read: each needs a name")
+			violations = append(violations, fmt.Sprintf("the functions this request offers cannot be read: each needs a name, and all of them can have up to %d members", models.MaxToolsMembers))
 		}
 		for _, tool := range offered {
 			if len(g.blockedTools) == 0 {
 				break
 			}
-			if err := ctx.Err(); err != nil {
-				return &guardrails.CheckResult{Pass: false, Score: 1.0, Message: fmt.Sprintf("mcp security check interrupted: %v", err), Err: err}
-			}
-			readings, clear := tool.Readings()
+			readings, clear := reader.Read(tool)
 			if !clear {
-				violations = append(violations, fmt.Sprintf("a tool that this request offers cannot be read: it has a member twice, or more than %d", models.MaxToolMembers))
-				continue
+				violations = append(violations, fmt.Sprintf("a tool that this request offers cannot be read: it has a member twice, or more than %d, or all tools have more than %d", models.MaxToolMembers, models.MaxToolsMembers))
+				break
 			}
 			var names []string
 			for _, read := range readings {

@@ -42,6 +42,16 @@ type placeReader struct {
 	unread bool            // a place was not read, or not completely
 }
 
+// halfTime is a reader for half of the time that ctx has left.
+func halfTime(ctx context.Context) (*placeReader, context.CancelFunc) {
+	end, limited := ctx.Deadline()
+	if !limited {
+		return &placeReader{ctx: ctx}, func() {}
+	}
+	half, cancel := context.WithTimeout(ctx, time.Until(end)/2)
+	return &placeReader{ctx: half}, cancel
+}
+
 // fits says whether there is time to search n bytes. If not, they are unread.
 func (r *placeReader) fits(n int) bool {
 	until, limited := r.ctx.Deadline()
@@ -119,12 +129,8 @@ func (g *SecretsGuardrail) search(stop <-chan struct{}, text string, rem Remedia
 // the time ran out (placeReader). What it rewrote until then stays.
 func (g *SecretsGuardrail) rewriteDefinitions(ctx context.Context, input *guardrails.CheckInput, rem Remediation) (all []placeMatch, unread bool) {
 	req, inspected := input.Request, input.InspectionRequest
-	reader := &placeReader{ctx: ctx}
-	if end, limited := ctx.Deadline(); limited {
-		half, cancel := context.WithTimeout(ctx, time.Until(end)/2)
-		defer cancel()
-		reader.ctx = half
-	}
+	reader, done := halfTime(ctx)
+	defer done()
 	search := func(text string, rem Remediation) (f finding) {
 		if text != "" && reader.fits(len(text)) {
 			f = g.find(reader.ctx.Done(), text, rem)
@@ -220,6 +226,7 @@ func (g *SecretsGuardrail) rewriteDefinitions(ctx context.Context, input *guardr
 	for _, format := range input.SentFields.ResponseSchemas {
 		rewrite(guardrails.RewriteResponseSchema, format, scan(response, "", true))
 	}
+	var tools models.ToolReader
 	for i := range req.Tools {
 		t, tool := &req.Tools[i], fmt.Sprintf("tool %d, ", i+1)
 		if t.Type == "custom" && reader.walks(t.Raw) {
@@ -235,7 +242,10 @@ func (g *SecretsGuardrail) rewriteDefinitions(ctx context.Context, input *guardr
 		leave(t.Function.Name, tool+"name")
 		t.Function.Description = scan(tool, "", kept)(t.Function.Description, guardrails.SchemaDescription)
 		t.Function.Parameters = rewrite(guardrails.RewriteSchema, t.Function.Parameters, scan(tool, "parameter ", kept))
-		if readings, _ := t.Readings(); len(readings) > 1 { // providers can read it in two ways
+		if !kept || !reader.walks(t.Raw) {
+			continue
+		}
+		if readings, _ := tools.Read(*t); len(readings) > 1 { // providers can read it in two ways
 			for _, read := range readings {
 				leave(read.OwnName(), tool+"name")
 				if custom, ok := read.Custom(); ok {

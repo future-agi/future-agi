@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
-	"strings"
 )
 
 // ToolTypeCustom is the type of a custom tool of OpenAI, which takes free text
@@ -150,51 +149,35 @@ type CustomTool struct {
 // for every other entry. The entry goes to the provider with the caller's bytes,
 // so its members are read as the provider reads them: under their exact names, the
 // last one of a name that repeats.
-func (t Tool) Custom() (tool CustomTool, ok bool) {
-	if t.Type != ToolTypeCustom {
+func (t ToolReading) Custom() (tool CustomTool, ok bool) {
+	if t.custom == nil {
 		return CustomTool{}, false
 	}
-	var entry, custom map[string]json.RawMessage
-	if json.Unmarshal(t.Raw, &entry) != nil || json.Unmarshal(entry["custom"], &custom) != nil || custom == nil {
-		return CustomTool{}, false
-	}
-	return CustomTool{Name: memberText(custom, "name"), Description: memberText(custom, "description"), Format: custom["format"]}, true
+	return CustomTool{Name: t.custom.name, Description: nameText(t.custom.description), Format: t.custom.format}, true
 }
+
+// Custom is that of the entry under the exact names of its members.
+func (t Tool) Custom() (tool CustomTool, ok bool) { return t.reading().Custom() }
 
 // OwnName is the name that the application gave the tool: a function's, or that of
 // a custom tool in OpenAI's form or in Anthropic's ({"type":"custom","name":...}).
 // It is "" for a tool that the provider runs itself. Of an entry with several names it is
 // the one that goes with its type (ContradictsItsType).
-func (t Tool) OwnName() string {
-	if t.Type != ToolTypeCustom {
+func (t ToolReading) OwnName() string {
+	switch {
+	case t.Type != ToolTypeCustom:
 		return t.Function.Name
+	case t.custom != nil:
+		return t.custom.name
 	}
-	if custom, ok := t.Custom(); ok {
-		return custom.Name
-	}
-	return t.memberName()
+	return t.name
 }
 
-// memberName is the entry's own member "name", which Anthropic's form has.
-func (t Tool) memberName() string {
-	var entry map[string]json.RawMessage
-	_ = json.Unmarshal(t.Raw, &entry)
-	return memberText(entry, "name")
-}
+// OwnName is that of the entry under the exact names of its members.
+func (t Tool) OwnName() string { return t.reading().OwnName() }
 
 // twoNames reports a custom tool that has a name in both forms, and not the same:
 // which of them counts is for the provider to say.
-func (t Tool) twoNames() bool {
-	custom, ok := t.Custom()
-	name := t.memberName()
-	return ok && custom.Name != "" && name != "" && custom.Name != name
-}
-
-// memberText is the text of a member, "" when it is missing or no text.
-func memberText(object map[string]json.RawMessage, name string) string {
-	var text string
-	if json.Unmarshal(object[name], &text) != nil || strings.TrimSpace(text) == "" {
-		return ""
-	}
-	return text
+func (t ToolReading) twoNames() bool {
+	return t.custom != nil && t.custom.name != "" && t.name != "" && t.custom.name != t.name
 }

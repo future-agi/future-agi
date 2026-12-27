@@ -49,9 +49,4 @@ func TestAnEntryWithVeryManyMembers(t *testing.T) {
 	if got := check.Check(context.Background(), &guardrails.CheckInput{Request: req}); got.Pass || time.Since(started) > 20*time.Second {
 		t.Errorf("%+v after %s", got, time.Since(started))
 	}
-	ended, end := context.WithCancel(context.Background())
-	end()
-	if got := check.Check(ended, &guardrails.CheckInput{Request: req}); got.Pass || got.Err == nil {
-		t.Errorf("after the end of the request: %+v", got)
-	}
 }
