@@ -2709,7 +2709,7 @@ describe("live topic conversations", () => {
       ).getByText("Where is my refund?");
     fireEvent.click(card());
     fireEvent.keyDown(document.body, { key: "j" });
-    expect(open()).toBe("u2");
+    await waitFor(() => expect(open()).toBe("u2"));
     act(() => goBy(-1));
     expect(open()).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -3015,7 +3015,7 @@ describe("live topic conversations", () => {
     );
   });
 
-  it("keeps the turn of a link only for the conversation it names", () => {
+  it("keeps the turn of a link only for the conversation it names", async () => {
     h.walk.mockImplementation(({ id }) => ({
       ...alone(id),
       ids: ["u1", "u2"],
@@ -3034,8 +3034,37 @@ describe("live topic conversations", () => {
     mount({ example: "u1", turn: 6 });
     expect(search().get("turn")).toBe("6");
     fireEvent.keyDown(document.body, { key: "j" });
-    expect(search().get("example")).toBe("u2");
+    await waitFor(() => expect(search().get("example")).toBe("u2"));
     expect(search().has("turn")).toBe(false);
+  });
+
+  it("shows the next conversation at once, its address when one rests on it", async () => {
+    const ids = ["u1", "u2", "u3"];
+    h.walk.mockImplementation(({ id }) => ({
+      ...alone(id),
+      ids,
+      total: 3,
+      index: ids.indexOf(id),
+      nextId: ids[ids.indexOf(id) + 1] ?? null,
+    }));
+    mount({ example: "u1" });
+    const seen = [];
+    const press = () => {
+      fireEvent.keyDown(document.body, { key: "j" });
+      seen.push([h.walk.mock.calls.at(-1)[0].id, search().get("example")]);
+    };
+    press();
+    press();
+    expect(seen).toEqual([
+      ["u2", "u1"],
+      ["u3", "u1"],
+    ]);
+    await waitFor(() => expect(search().get("example")).toBe("u3"));
+    // An address that changes by itself opens what it names.
+    const other = search();
+    other.set("example", "u1");
+    act(() => goBy({ search: `?${other}` }, { replace: true }));
+    expect(h.walk.mock.calls.at(-1)[0].id).toBe("u1");
   });
 
   // The chart of those that ended badly each day is the page's; the reader

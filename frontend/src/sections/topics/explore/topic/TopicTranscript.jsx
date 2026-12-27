@@ -27,6 +27,35 @@ const statusOf = (error) =>
   Number(error?.statusCode ?? error?.response?.status);
 
 /**
+ * The conversation in the reader, one step ahead of the address:
+ * `[shown, show(id)]`. The whole page behind the drawer is drawn again when
+ * the address changes, so the next conversation is on the screen first, and
+ * the address follows once whoever goes through them rests on one.
+ */
+const REST_MS = 400;
+function useAhead(id, open) {
+  const [shown, show] = useState(id);
+  const told = useRef(id);
+  const tell = useRef(open);
+  tell.current = open;
+  // Back, Forward or a link changed it, not this.
+  useEffect(() => {
+    if (id === told.current) return;
+    told.current = id;
+    show(id);
+  }, [id]);
+  useEffect(() => {
+    if (shown === told.current) return undefined;
+    const timer = setTimeout(() => {
+      told.current = shown;
+      tell.current(shown);
+    }, REST_MS);
+    return () => clearTimeout(timer);
+  }, [shown]);
+  return [shown, show];
+}
+
+/**
  * `open(id)` changes the conversation, `known` is its row where it was
  * opened from, `turn` the turn a link names. `listName` is the list the
  * topic's sessions open in ("Sessions" or "Trace") and `openAll` that list's
@@ -37,14 +66,14 @@ const statusOf = (error) =>
 export default function TopicTranscript({
   projectId,
   lens,
-  id,
+  id: addressed,
   open,
   close,
   topicId,
   topicName,
   range,
-  known = null,
-  turn = null,
+  known: from = null,
+  turn: named = null,
   endedBadlyOnly = false,
   unitOne = "session",
   labels,
@@ -56,6 +85,10 @@ export default function TopicTranscript({
   openAll,
   fixPlan,
 }) {
+  const [id, show] = useAhead(addressed, open);
+  // Both are the opened one's, not the next one's.
+  const known = id === addressed ? from : null;
+  const turn = id === addressed ? named : null;
   const query = useTranscript(projectId, id, lens);
   const [removing, setRemoving] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -175,7 +208,7 @@ export default function TopicTranscript({
         walk={{ ...walk, badly, onBadly: setBadly }}
         opened={opened}
         onOpened={onOpened}
-        onOpen={open}
+        onOpen={show}
         actions={actions}
         more={
           openAll
