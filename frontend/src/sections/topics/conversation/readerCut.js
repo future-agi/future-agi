@@ -16,7 +16,8 @@ const bottomOf = (el) => el.getBoundingClientRect().bottom;
 
 /**
  * Where a cut message begins, in pixels from its top: `{from, off}`, `off`
- * when its first line stands above the part. `full` is how high all of it is,
+ * when its first line stands above the part, and `more`, by how much it is
+ * higher than its lines. `full` is how high all of it is,
  * `rows` how many lines may show, `eye` ({top, bottom}) the words that
  * matter, `line` how high the lines around them are; without them the end
  * matters, or where that is code (`head`) the beginning.
@@ -34,7 +35,13 @@ export function partOf({ full, rows, eye = null, line = LINE, head = false }) {
   // A line after the words, then up to two before them.
   const before = Math.max(0, Math.min(2, spare - 1));
   const from = eye.top - before * line;
-  return { from: Math.max(0, Math.min(last, from)), off: true };
+  if (from <= last) return { from: Math.max(0, from), off: true };
+  // At the message's end it begins with a whole line too, though a letter
+  // makes the last line a little higher than the others.
+  const whole = from - Math.ceil((from - last) / line) * line;
+  const more = Math.ceil(last - whole);
+  if (whole < 0 || more > line / 2) return { from: last, off: true };
+  return { from: whole, off: true, more };
 }
 
 const quotesIn = (win) => [
@@ -93,8 +100,13 @@ export function cutMessages(list, { heights, stamp }) {
     const code = win.querySelector(".mono")?.textContent.trimEnd();
     const head = Boolean(code) && win.textContent.trimEnd().endsWith(code);
     const full = win.scrollHeight;
-    const { from, off } = partOf({ full, rows, eye, line, head });
+    const {
+      from,
+      off,
+      more = 0,
+    } = partOf({ full, rows, eye, line, head });
     ask.toggleAttribute("data-off", off);
+    ask.style.setProperty("--more", `${more}px`);
     win.scrollTop = from;
     const shown = win.scrollTop + win.clientHeight;
     // The fade must not lie on the words one came for.

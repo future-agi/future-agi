@@ -719,7 +719,7 @@ const words = {
       color: "text.secondary",
     },
     "&[data-off] .win": {
-      maxHeight: "calc((var(--rows) - 1) * 22px)",
+      maxHeight: "calc((var(--rows) - 1) * 22px + var(--more, 0px))",
       ...faded("6px", "0px"),
     },
     "&[data-goes-on] .win": faded("0px", "26px"),

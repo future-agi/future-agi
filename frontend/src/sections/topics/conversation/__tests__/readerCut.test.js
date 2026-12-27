@@ -26,6 +26,13 @@ describe("the part a cut message shows", () => {
     // At the end nothing is left empty under them.
     const last = { top: 19 * LINE, bottom: 20 * LINE };
     expect(partOf({ full: 20 * LINE, rows, eye: last }).from).toBe(16 * LINE);
+    // Where the last line is higher than the others it begins with a whole
+    // one all the same.
+    expect(partOf({ full: 20 * LINE + 5, rows, eye: last })).toEqual({
+      from: 16 * LINE,
+      off: true,
+      more: 5,
+    });
   });
 
   it("is its end without any, for there one asks; of code its beginning", () => {
