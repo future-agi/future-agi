@@ -60,7 +60,13 @@ from agentcc.models.email_alert import AgentccEmailAlert
 
 logger = structlog.get_logger(__name__)
 
-REQUEST_EVENTS = ("error.occurred", "guardrail.triggered", "budget.exceeded")
+REQUEST_EVENTS = (
+    "error.occurred",
+    "guardrail.triggered",
+    "budget.exceeded",
+    "budget.warning",
+)
+BUDGET_EVENTS = ("budget.exceeded", "budget.warning")
 THRESHOLD_EVENTS = ("error.rate_spike", "latency.spike", "cost.threshold")
 
 # The thresholds an alert is evaluated against when it stores none (the console
@@ -277,29 +283,29 @@ def _merge(pending, event_type, count, first_at, last_at, context):
     }
 
 
-def _add_budget(pending, key, budget):
-    """Keep one budget that was used up among those that wait. False: it waits already,
+def _add_budget(pending, key, budget, event_type="budget.exceeded"):
+    """Keep one budget entry among those that wait. False: it waits already,
     or there is no place."""
-    budgets = pending.get("budget.exceeded", {}).get("budgets") or {}
+    budgets = pending.get(event_type, {}).get("budgets") or {}
     if key in budgets or len(budgets) >= MAX_WAITING_BUDGETS:
         return False
-    _merge(pending, "budget.exceeded", 1, budget["at"], budget["at"], budget["context"])
-    pending["budget.exceeded"]["budgets"] = budgets | {key: budget}
+    _merge(pending, event_type, 1, budget["at"], budget["at"], budget["context"])
+    pending[event_type]["budgets"] = budgets | {key: budget}
     return True
 
 
-def _drop_budget(pending, key):
-    item = pending.get("budget.exceeded") or {}
+def _drop_budget(pending, key, event_type="budget.exceeded"):
+    item = pending.get(event_type) or {}
     if key not in (item.get("budgets") or {}):
         return
     budgets = {name: b for name, b in item["budgets"].items() if name != key}
     if budgets:
-        pending["budget.exceeded"] = item | {
+        pending[event_type] = item | {
             "budgets": budgets,
             "count": len(budgets),
         }
     else:
-        del pending["budget.exceeded"]
+        del pending[event_type]
 
 
 def wanted_pending(alert, pending):
@@ -344,7 +350,9 @@ def _record(alert_ids, events):
                             "at": event["at"],
                             "expires": expires.isoformat() if expires else None,
                             "context": context,
+                            "event": event["event"],
                         },
+                        event_type=event["event"],
                     )
                     continue
                 _merge(
@@ -439,39 +447,50 @@ def _retry_wait(failures):
 def _take_budgets(state, pending, now):
     """Leave in ``pending`` the budgets that one email names, and keep them as on their
     way; what is over stays for the next one and is returned."""
-    item = pending.get("budget.exceeded") or {}
-    budgets = item.get("budgets") or {}
-    if not budgets:
-        return {}
-    order = sorted(budgets, key=lambda key: budgets[key].get("at") or "")
-    named, rest = order[:BUDGETS_PER_EMAIL], order[BUDGETS_PER_EMAIL:]
-    for key in named:
-        state["sending"][key] = budgets[key] | {"since": now.isoformat()}
-    pending["budget.exceeded"] = item | {
-        "budgets": {key: budgets[key] for key in named},
-        "more": len(rest),
-    }
     waiting: dict = {}
-    for key in rest:
-        _add_budget(waiting, key, budgets[key])
+    for event_type in BUDGET_EVENTS:
+        item = pending.get(event_type) or {}
+        budgets = item.get("budgets") or {}
+        if not budgets:
+            continue
+        order = sorted(budgets, key=lambda key: budgets[key].get("at") or "")
+        named, rest = order[:BUDGETS_PER_EMAIL], order[BUDGETS_PER_EMAIL:]
+        for key in named:
+            state["sending"][key] = budgets[key] | {
+                "since": now.isoformat(),
+                "event": event_type,
+            }
+        pending[event_type] = item | {
+            "budgets": {key: budgets[key] for key in named},
+            "more": len(rest),
+        }
+        for key in rest:
+            _add_budget(waiting, key, budgets[key], event_type=event_type)
     return waiting
 
 
 def _budgets_of(pending):
-    return (pending.get("budget.exceeded") or {}).get("budgets") or {}
+    combined: dict = {}
+    for event_type in BUDGET_EVENTS:
+        budgets = (pending.get(event_type) or {}).get("budgets") or {}
+        for key, budget in budgets.items():
+            combined[key] = budget | {"event": budget.get("event") or event_type}
+    return combined
 
 
 def _put_back(alert, state, budgets):
     """Budgets that no email named wait again, if the alert still asks for them. If not,
-    their next refusal brings them: they do not count as told."""
-    wanted = wanted_pending(alert, {"budget.exceeded": budgets})
+    their next occurrence brings them: they do not count as told."""
+    wanted = set(wanted_pending(alert, dict.fromkeys(BUDGET_EVENTS, True)))
     for key, budget in budgets.items():
         state["sending"].pop(key, None)
-        if wanted and key not in state["budget_keys"]:
+        event_type = budget.get("event") or "budget.exceeded"
+        if event_type in wanted and key not in state["budget_keys"]:
             _add_budget(
                 state["pending"],
                 key,
                 {name: v for name, v in budget.items() if name != "since"},
+                event_type=event_type,
             )
 
 
@@ -538,7 +557,10 @@ def _finish(alert, pending, now, result):
         state["unconfirmed"] = bool(result.get("unconfirmed"))
         if not state["unconfirmed"]:
             for key, budget in budgets.items():
-                _drop_budget(state["pending"], key)  # there when the send took too long
+                event_type = budget.get("event") or "budget.exceeded"
+                _drop_budget(
+                    state["pending"], key, event_type=event_type
+                )  # there when the send took too long
                 state["budget_keys"], _ = claim_budget_key(
                     state["budget_keys"], key, _expiry(budget.get("expires")), now
                 )

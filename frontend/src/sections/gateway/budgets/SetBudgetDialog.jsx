@@ -352,7 +352,7 @@ const SetBudgetDialog = ({
                 ? ALERT_PERCENT_ERROR
                 : alertPercent < 1
                   ? `Alerts at ${alertPercent}% of the limit, not ${percentFromFraction(alertPercent)}%.`
-                  : "80 means 80% of the limit, 0.8 means 0.8%; past it, each request log carries a budget warning."
+                  : "80 means 80% of the limit, 0.8 means 0.8%; crossing it triggers budget.warning alerts and webhooks once per period."
             }
             inputProps={{ min: 0, max: 100, step: "any" }}
           />
