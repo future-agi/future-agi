@@ -1315,6 +1315,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
 	s.bodyBudget = middleware.NewBodyBudget(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight)
+	s.bodyBudget.ResultsMayUse(cfg.BatchResultsBytes())
 	handler = s.bodyBudget.Limit(cfg.Server.ReadTimeout, sessionStreams.match)(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the
@@ -2139,7 +2140,7 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	caller, requests, refusal := s.roomForBatch(r.Context(), caller, auth.Identity{OrgID: caller.OrgID, KeyID: caller.KeyID}, body.Requests, body.MaxConcurrency)
+	caller, requests, refusal := s.roomForBatch(r.Context(), caller, auth.Identity{OrgID: caller.OrgID, KeyID: caller.KeyID}, idempotencyKey, body.Requests, body.MaxConcurrency)
 	if refusal != nil {
 		models.WriteError(w, refusal)
 		return
@@ -2254,8 +2255,9 @@ const batchOwnerLostText = "The gateway that ran this batch stopped before the b
 // (completed, cancelled, or failed when its owner was lost) its results and
 // summary. The results go out as they are read, in the JSON that is stored.
 // refuse answers an error before the first of them; after it the connection
-// ends, so that a part never looks like the whole answer.
-func writeBatch(w http.ResponseWriter, r *http.Request, b *batch.Batch, extra map[string]interface{}, refuse func(http.ResponseWriter, error) bool) {
+// ends, so that a part never looks like the whole answer. all is true when the last item
+// had ended and every result went out.
+func writeBatch(w http.ResponseWriter, r *http.Request, b *batch.Batch, extra map[string]interface{}, refuse func(http.ResponseWriter, error) bool) (all bool) {
 	snapshot := b.Snapshot()
 	resp := map[string]interface{}{
 		"batch_id":        snapshot.ID,
@@ -2280,13 +2282,13 @@ func writeBatch(w http.ResponseWriter, r *http.Request, b *batch.Batch, extra ma
 	if snapshot.Status != "completed" && snapshot.Status != "cancelled" && snapshot.Status != "failed" {
 		resp["status"], resp["total"], resp["counts"] = snapshot.Status, snapshot.Total, b.Counts()
 		writeBatchJSON(w, resp)
-		return
+		return false
 	}
 
 	head, err := json.Marshal(resp) // its keys sort before "results"
 	if err != nil {
 		refuse(w, err)
-		return
+		return false
 	}
 	head = append(head[:len(head)-1], `,"results":[`...)
 	begun := false
@@ -2322,13 +2324,15 @@ func writeBatch(w http.ResponseWriter, r *http.Request, b *batch.Batch, extra ma
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(head)
 		}
-		_, _ = w.Write(append(append([]byte("],"), tail[1:]...), '\n'))
+		_, err = w.Write(append(append([]byte("],"), tail[1:]...), '\n'))
+		return err == nil && snapshot.CompletedAt != nil
 	case !begun:
 		refuse(w, err)
 	default:
 		slog.Warn("the results of a batch were not sent to the end", "batch_id", snapshot.ID, "error", err)
 		panic(http.ErrAbortHandler)
 	}
+	return false
 }
 
 func writeBatchJSON(w http.ResponseWriter, resp map[string]interface{}) {

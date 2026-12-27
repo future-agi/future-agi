@@ -905,7 +905,7 @@ func (p *Processor) ownBatch(b *Batch, leased time.Time) {
 				}
 				if !b.losing.IsZero() && p.clock.Now().Sub(b.losing) >= unstoredLimit {
 					slog.Error("batch given up: the shared store goes on losing its results", "batch_id", b.ID)
-					p.batches.CompareAndDelete(b.ID, b)
+					p.forget(b)
 					return // once the lease has run out, b reads as lost, or as cancelled if it was
 				}
 			}
