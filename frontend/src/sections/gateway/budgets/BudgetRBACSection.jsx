@@ -994,7 +994,7 @@ export default function BudgetRBACSection() {
             // Budget column is redrawn when its in-force notice changes.
             onRowDataUpdated={(event) => {
               event.api.resetRowHeights();
-              event.api.refreshCells({ force: true, columns: ["label"] });
+              event.api?.refreshCells?.({ force: true, columns: ["label"] });
             }}
             scrollCue
             context={{

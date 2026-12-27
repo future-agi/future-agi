@@ -54,15 +54,27 @@ def match_budget_keys(
     if not entries:
         return {}
     keys = keys_of(org)
+    live_keys = [
+        key
+        for key in keys
+        if getattr(key, "status", AgentccAPIKey.ACTIVE) == AgentccAPIKey.ACTIVE
+    ]
+    other_keys = [
+        key
+        for key in keys
+        if getattr(key, "status", AgentccAPIKey.ACTIVE) != AgentccAPIKey.ACTIVE
+    ]
     by_token: dict[str, AgentccAPIKey] = {}
-    for key in keys:
-        gw_id = (key.gateway_key_id or "").strip()
-        if gw_id and gw_id not in by_token:
-            by_token[gw_id] = key
-    for key in keys:
-        name = (key.name or "").strip()
-        if name and name not in by_token:
-            by_token[name] = key
+    for group in (live_keys, other_keys):
+        for key in group:
+            gw_id = (key.gateway_key_id or "").strip()
+            if gw_id and gw_id not in by_token:
+                by_token[gw_id] = key
+    for group in (live_keys, other_keys):
+        for key in group:
+            name = (key.name or "").strip()
+            if name and name not in by_token:
+                by_token[name] = key
 
     result: dict[str, dict[str, Any]] = {}
     for raw_ident in entries:
@@ -109,6 +121,12 @@ def budget_user_identifiers(budgets: Any) -> set[str]:
     }
 
 
+def _same_hard_limit_value(a: Any, b: Any) -> bool:
+    if isinstance(a, bool) is not isinstance(b, bool):
+        return False
+    return bool(a == b)
+
+
 def budget_hard_limit_error(budgets: Any, stored: Any = None) -> str | None:
     """Return an error when a save writes ``hardLimit`` as a non-boolean or
     ``hard_limit`` as a value that is neither a boolean nor a budget object.
@@ -122,7 +140,9 @@ def budget_hard_limit_error(budgets: Any, stored: Any = None) -> str | None:
     prior = stored if isinstance(stored, dict) else {}
     if "hardLimit" in budgets:
         val = budgets["hardLimit"]
-        unchanged = "hardLimit" in prior and prior["hardLimit"] == val
+        unchanged = "hardLimit" in prior and _same_hard_limit_value(
+            prior["hardLimit"], val
+        )
         if not unchanged and val is not None and not isinstance(val, bool):
             return (
                 "Use 'hard_limit' (not 'hardLimit') for a hard limit budget "
@@ -130,7 +150,9 @@ def budget_hard_limit_error(budgets: Any, stored: Any = None) -> str | None:
             )
     if "hard_limit" in budgets:
         val = budgets["hard_limit"]
-        unchanged = "hard_limit" in prior and prior["hard_limit"] == val
+        unchanged = "hard_limit" in prior and _same_hard_limit_value(
+            prior["hard_limit"], val
+        )
         if not unchanged and val is not None and not isinstance(val, (bool, dict)):
             return (
                 "budgets.hard_limit must be a boolean or an object with a limit "
@@ -174,6 +196,8 @@ def budget_keys_validation_error(org, budgets: Any, stored: Any = None) -> str |
     }
     name_counts: dict[str, int] = {}
     for k in keys:
+        if getattr(k, "status", AgentccAPIKey.ACTIVE) != AgentccAPIKey.ACTIVE:
+            continue
         name = (k.name or "").strip()
         if name:
             name_counts[name] = name_counts.get(name, 0) + 1

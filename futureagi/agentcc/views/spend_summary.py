@@ -458,6 +458,7 @@ class SpendSummaryView(APIView):
                     for qs in (logs, buckets, ledger):
                         for row in (
                             qs.filter(organization_id__in=budgeted_org_ids)
+                            .exclude(api_key_id__isnull=True)
                             .exclude(api_key_id="")
                             .values("organization_id", "api_key_id")
                             .annotate(total=cost_sum)

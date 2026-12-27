@@ -11,7 +11,12 @@ from rest_framework.test import APIClient
 
 from agentcc.models import AgentccAPIKey, AgentccOrgConfig, AgentccRequestLog
 from agentcc.services import config_push, org_config_writer
-from agentcc.services.budget_validation import budget_keys_validation_error
+from agentcc.services.budget_validation import (
+    budget_hard_limit_error,
+    budget_keys_validation_error,
+    match_budget_keys,
+)
+from agentcc.services.key_budget_follow import follow_key_budget_on_rotation
 from agentcc.services.org_budget import IN_FORCE, marked_org_budget, settle_org_budget
 from agentcc.tests.mcp_upstream_oauth_helpers import member as make_member
 
@@ -31,7 +36,16 @@ def _active_budgets(org):
     ).budgets
 
 
-def _make_key(org, user, *, name, gw_id, owner="", prefix="pk-1"):
+def _make_key(
+    org,
+    user,
+    *,
+    name,
+    gw_id,
+    owner="",
+    prefix="pk-1",
+    status=AgentccAPIKey.ACTIVE,
+):
     return AgentccAPIKey.no_workspace_objects.create(
         organization=org,
         user=user,
@@ -40,7 +54,7 @@ def _make_key(org, user, *, name, gw_id, owner="", prefix="pk-1"):
         gateway_key_id=gw_id,
         key_prefix=prefix,
         key_hash=f"hash-{gw_id}",
-        status=AgentccAPIKey.ACTIVE,
+        status=status,
     )
 
 
@@ -181,13 +195,90 @@ def test_budget_hard_limit_error_allows_released_client_shapes(ok_budgets):
 
 
 def test_budget_hard_limit_error_allows_untouched_legacy_value():
-    from agentcc.services.budget_validation import budget_hard_limit_error
-
     stored = {"hardLimit": {"limit": 5000}, "org_limit": 100}
     assert (
         budget_hard_limit_error({**stored, "teams": {"a": {"limit": 5}}}, stored)
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "field, stored_bool, incoming_num",
+    [
+        ("hard_limit", True, 1),
+        ("hard_limit", True, 1.0),
+        ("hard_limit", False, 0),
+        ("hard_limit", False, 0.0),
+        ("hardLimit", True, 1),
+        ("hardLimit", True, 1.0),
+        ("hardLimit", False, 0),
+        ("hardLimit", False, 0.0),
+    ],
+)
+def test_budget_hard_limit_error_rejects_numeric_values_over_stored_booleans(
+    field, stored_bool, incoming_num
+):
+    stored = {"enabled": True, "org_limit": 100, field: stored_bool}
+    incoming = {"enabled": True, "org_limit": 100, field: incoming_num}
+    assert budget_hard_limit_error(incoming, stored) is not None
+
+
+def test_budget_hard_limit_error_keeps_boolean_identity_and_legacy_migration():
+    assert budget_hard_limit_error({"hard_limit": True}, {"hard_limit": True}) is None
+    assert budget_hard_limit_error({"hard_limit": False}, {"hard_limit": False}) is None
+    assert budget_hard_limit_error({"hard_limit": True}, {"hard_limit": 1}) is None
+    assert budget_hard_limit_error({"hard_limit": False}, {"hard_limit": 0}) is None
+    assert budget_hard_limit_error({"hard_limit": 1}, {"hard_limit": 1}) is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "field, stored_bool, incoming_num",
+    [
+        ("hard_limit", True, 1),
+        ("hard_limit", True, 1.0),
+        ("hard_limit", False, 0),
+        ("hard_limit", False, 0.0),
+        ("hardLimit", True, 1),
+        ("hardLimit", False, 0),
+    ],
+)
+def test_views_and_writer_reject_numeric_values_over_stored_booleans(
+    auth_client, user, push, field, stored_bool, incoming_num
+):
+    org = user.organization
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=1,
+        is_active=True,
+        budgets={"enabled": True, "org_limit": 100, field: stored_bool},
+    )
+
+    patch_reply = auth_client.post(
+        UPDATE_CONFIG, {"budgets": {field: incoming_num}}, format="json"
+    )
+    assert patch_reply.status_code == 400, patch_reply.json()
+    stored_after_patch = _active_budgets(org)[field]
+    assert type(stored_after_patch) is bool
+    assert stored_after_patch is stored_bool
+
+    whole_reply = auth_client.post(
+        ORG_CONFIGS,
+        {"budgets": {"enabled": True, "org_limit": 100, field: incoming_num}},
+        format="json",
+    )
+    assert whole_reply.status_code == 400, whole_reply.json()
+    stored_after_whole = _active_budgets(org)[field]
+    assert type(stored_after_whole) is bool
+    assert stored_after_whole is stored_bool
+
+    with pytest.raises(config_push.OrgConfigRejected):
+        org_config_writer.write_config_version(
+            org, {"budgets": {field: incoming_num}}, user=user
+        )
+    stored_after_writer = _active_budgets(org)[field]
+    assert type(stored_after_writer) is bool
+    assert stored_after_writer is stored_bool
 
 
 @pytest.mark.django_db
@@ -599,3 +690,257 @@ class TestKeyBudgetFollowsTheKey:
             "gk-1": {"limit": 20, "hard": True},
             "k1-next": {"limit": 10, "hard": True},
         }
+
+    def test_same_name_rotation_keeps_budget_editable_and_matches_active_key(
+        self, auth_client, user, workspace, push
+    ):
+        org = user.organization
+        old_key = _make_key(org, user, name="svc-k1", gw_id="gk-1", prefix="pk-1")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={
+                "enabled": True,
+                "keys": {"svc-k1": {"limit": 10, "hard": True}},
+            },
+        )
+
+        gw = MagicMock()
+        gw.return_value.create_key.return_value = {
+            "id": "gk-2",
+            "key": "sk-rotated-value",
+            "key_prefix": "pk-2",
+        }
+        with patch("agentcc.services.auth_bridge.get_gateway_client", gw):
+            rotate_reply = auth_client.post(
+                API_KEYS,
+                {
+                    "name": "svc-k1",
+                    "rotates_key_id": str(old_key.id),
+                    "revoke_rotated_key": True,
+                },
+                format="json",
+            )
+        assert rotate_reply.status_code == 201, rotate_reply.json()
+        old_key.refresh_from_db()
+        assert old_key.status == AgentccAPIKey.REVOKED
+        new_key = AgentccAPIKey.no_workspace_objects.get(
+            organization=org, gateway_key_id="gk-2"
+        )
+        assert new_key.status == AgentccAPIKey.ACTIVE
+
+        # Active key wins over the revoked key even if revoked comes first.
+        matched = match_budget_keys(
+            org,
+            _active_budgets(org),
+            keys_of=lambda _org: [old_key, new_key],
+        )["svc-k1"]
+        assert matched["matched"] is True
+        assert matched["key_id"] == str(new_key.id)
+        assert matched["gateway_key_id"] == "gk-2"
+
+        # Editing the budget under the rotated key's name succeeds on every save route.
+        patch_reply = auth_client.post(
+            UPDATE_CONFIG,
+            {"budgets": {"keys": {"svc-k1": {"limit": 25, "hard": True}}}},
+            format="json",
+        )
+        assert patch_reply.status_code == 200, patch_reply.json()
+        assert _active_budgets(org)["keys"]["svc-k1"]["limit"] == 25
+
+        set_reply = auth_client.post(
+            SET_BUDGET,
+            {"level": "keys", "config": {"svc-k1": {"limit": 30, "hard": True}}},
+            format="json",
+        )
+        assert set_reply.status_code == 200, set_reply.json()
+        assert _active_budgets(org)["keys"]["svc-k1"]["limit"] == 30
+
+        whole_reply = auth_client.post(
+            ORG_CONFIGS,
+            {
+                "budgets": {
+                    "enabled": True,
+                    "keys": {"svc-k1": {"limit": 35, "hard": True}},
+                }
+            },
+            format="json",
+        )
+        assert whole_reply.status_code in (200, 201), whole_reply.json()
+        assert _active_budgets(org)["keys"]["svc-k1"]["limit"] == 35
+
+    def test_revoked_and_recreated_same_name_key_allows_set_budget(
+        self, auth_client, user, workspace, push
+    ):
+        org = user.organization
+        old_key = _make_key(
+            org,
+            user,
+            name="prod-k1",
+            gw_id="gk-old",
+            prefix="pk-old",
+            status=AgentccAPIKey.REVOKED,
+        )
+        new_key = _make_key(
+            org,
+            user,
+            name="prod-k1",
+            gw_id="gk-new",
+            prefix="pk-new",
+            status=AgentccAPIKey.ACTIVE,
+        )
+
+        reply = auth_client.post(
+            SET_BUDGET,
+            {"level": "keys", "config": {"prod-k1": {"limit": 15, "hard": True}}},
+            format="json",
+        )
+        assert reply.status_code == 200, reply.json()
+        assert _active_budgets(org)["keys"]["prod-k1"]["limit"] == 15
+
+        matched = match_budget_keys(
+            org,
+            _active_budgets(org),
+            keys_of=lambda _org: [old_key, new_key],
+        )["prod-k1"]
+        assert matched["key_id"] == str(new_key.id)
+        assert matched["gateway_key_id"] == "gk-new"
+
+    def test_rotation_to_new_name_follows_key_budget_preserving_fields(
+        self, auth_client, user, workspace, push
+    ):
+        org = user.organization
+        full_entry = {
+            "limit": 42,
+            "on_exceed": "block",
+            "period": "daily",
+            "per_model": {"gpt-4o": 15},
+        }
+        k_revoke = _make_key(
+            org, user, name="svc-rot", gw_id="gk-rot-1", prefix="pk-r1"
+        )
+        k_keep = _make_key(
+            org, user, name="svc-keep", gw_id="gk-keep-1", prefix="pk-k1"
+        )
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={
+                "enabled": True,
+                "keys": {
+                    "svc-rot": full_entry,
+                    "svc-keep": full_entry,
+                },
+            },
+        )
+
+        gw = MagicMock()
+        gw.return_value.create_key.side_effect = [
+            {"id": "gk-rot-2", "key": "sk-rot-2", "key_prefix": "pk-r2"},
+            {"id": "gk-keep-2", "key": "sk-keep-2", "key_prefix": "pk-k2"},
+        ]
+        with patch("agentcc.services.auth_bridge.get_gateway_client", gw):
+            r_revoke = auth_client.post(
+                API_KEYS,
+                {
+                    "name": "svc-rot-v2",
+                    "rotates_key_id": str(k_revoke.id),
+                    "revoke_rotated_key": True,
+                },
+                format="json",
+            )
+            r_keep = auth_client.post(
+                API_KEYS,
+                {
+                    "name": "svc-keep-v2",
+                    "rotates_key_id": str(k_keep.id),
+                    "revoke_rotated_key": False,
+                },
+                format="json",
+            )
+
+        assert r_revoke.status_code == 201, r_revoke.json()
+        assert r_keep.status_code == 201, r_keep.json()
+        keys_map = _active_budgets(org)["keys"]
+        assert "svc-rot" not in keys_map
+        assert keys_map["gk-rot-2"] == full_entry
+        assert keys_map["svc-keep"] == full_entry
+        assert keys_map["gk-keep-2"] == full_entry
+
+    def test_rotate_secret_keeps_gateway_key_id_budget(
+        self, auth_client, user, workspace, push
+    ):
+        org = user.organization
+        entry = {
+            "limit": 60,
+            "on_exceed": "block",
+            "period": "monthly",
+            "per_model": {"gpt-4o-mini": 10},
+        }
+        key = _make_key(org, user, name="sec-k1", gw_id="gk-sec-1", prefix="pk-s1")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={"enabled": True, "keys": {"gk-sec-1": entry}},
+        )
+
+        gw = MagicMock()
+        gw.return_value.import_keys.return_value = {"received": 1, "loaded": 1}
+        with patch("agentcc.services.auth_bridge.get_gateway_client", gw):
+            reply = auth_client.post(
+                f"{API_KEYS}{key.id}/rotate-secret/",
+                {"grace_period": "24h"},
+                format="json",
+            )
+        assert reply.status_code == 200, reply.json()
+        assert _active_budgets(org)["keys"] == {"gk-sec-1": entry}
+        matched = match_budget_keys(org, _active_budgets(org))["gk-sec-1"]
+        assert matched["matched"] is True
+        assert matched["key_id"] == str(key.id)
+
+    def test_follow_key_budget_on_rotation_rekeys_gateway_key_id(self, user, push):
+        org = user.organization
+        entry = {
+            "limit": 75,
+            "on_exceed": "block",
+            "period": "weekly",
+            "per_model": {"gpt-4o-mini": 25},
+        }
+        old_key = _make_key(org, user, name="gw-k1", gw_id="gk-old-id", prefix="pk-o")
+        new_key = _make_key(org, user, name="gw-k1", gw_id="gk-new-id", prefix="pk-n")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={"enabled": True, "keys": {"gk-old-id": entry}},
+        )
+
+        # revoke_rotated_key=False copies the budget and keeps old_gw_id.
+        assert (
+            follow_key_budget_on_rotation(
+                org, old_key, new_key, revoke_rotated_key=False, user=user
+            )
+            is True
+        )
+        assert _active_budgets(org)["keys"] == {
+            "gk-old-id": entry,
+            "gk-new-id": entry,
+        }
+
+        # revoke_rotated_key=True moves the budget and removes old_gw_id.
+        third_key = _make_key(
+            org, user, name="gw-k1-v3", gw_id="gk-third-id", prefix="pk-t"
+        )
+        assert (
+            follow_key_budget_on_rotation(
+                org, new_key, third_key, revoke_rotated_key=True, user=user
+            )
+            is True
+        )
+        keys_map = _active_budgets(org)["keys"]
+        assert "gk-new-id" not in keys_map
+        assert keys_map["gk-third-id"] == entry
+        assert keys_map["gk-old-id"] == entry
