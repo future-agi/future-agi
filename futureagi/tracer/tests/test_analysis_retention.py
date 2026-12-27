@@ -724,8 +724,10 @@ def test_ch_only_session_delete_retires_copies_without_a_pg_source(
 
 @pytest.mark.django_db(transaction=True)
 def test_cloud_scheduler_uses_trace_entitlement_not_report_creation_time(
-    observe_project, monkeypatch, cutoff, settings
+    observe_project, monkeypatch, settings, cutoff
 ):
+    # This test is about what goes once deletion is turned on.
+    settings.RETENTION_DELETES_DATA = True
     # The Cloud scheduler lives in the private ee/cloud tree, which fork CI
     # does not check out; this test runs wherever that tree exists.
     cloud_retention = pytest.importorskip(

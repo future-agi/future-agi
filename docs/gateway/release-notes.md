@@ -7,6 +7,22 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A company's settings arrive when one of its apps has left the list
+
+- An app can leave the connector list with an update, or change so much that its stored key
+  no longer fits (another major version). Only that server is not served then. The
+  company's other servers stay, also where the app changed: there they were all gone.
+- All other settings of the company count: a push of them (`PUT /-/orgs/{org_id}/config` and
+  `POST /-/orgs/configs/bulk`) is taken and was refused as a whole. The answer names the
+  server in `mcp_servers_not_served`; its status and the log say why. Every other reason to
+  refuse a push is as before.
+
+**Who notices:** companies with a server of such an app: a changed limit or budget counts at
+once. **What to do:** remove the server, or add the app again from the current list.
+
+Proof: `TestAPushWithAnAppThatIsGoneCounts`,
+`TestAServerWhoseAppChangedTakesNoOtherAway`.
+
 ### A call on an own key keeps its cost where only the model's vendor has a price
 
 - Some hosts serve models of another vendor: Grok or Claude on Azure, Claude or DeepSeek
@@ -89,6 +105,23 @@ Proof: `TestTheCallersOwnToolsAreFoundFirst`, `TestTheCatalogIsStillSearched`,
 **Who notices:** agents and programs that search for a tool there. A search still answers
 with at most `top_k` tools, so entries of the catalogue that no key can call may give way.
 **What to do:** nothing. To see only what a key can call, keep the entries with `callable`.
+
+### Streamed answers take less processor time
+
+- Events that a provider sends together leave the gateway together. Events with a pause
+  between them leave one by one, each before the gateway waits for the next.
+- The first event leaves at once. The last text leaves before the work at the end of the
+  call, and before an error that waits for its charge.
+- After it has sent such a group, a stream lets other work of the gateway run.
+
+**Who notices:** the people who run the gateway, by a lower processor load of long streams.
+The events, their order and their content are the same.
+**What to do:** nothing.
+
+Proof: `TestEventsThatArriveTogetherLeaveTogether`,
+`TestEventsOfAStreamLeaveBeforeTheGatewayWaits`, `TestEventsOfAStreamLeaveBeforeACheckOfItsText`,
+`TestATimeLimitSendsTheTextBeforeTheWorkAtTheEnd`, `TestAStreamEndsWithItsClient`,
+`TestStreamsThatNeverWaitLetOtherWorkRun`.
 
 ### An answer that is cut in the middle of a tool call reaches a Messages client
 
@@ -379,6 +412,9 @@ Proof: `TestStartWarnsOfPrepaidKeysWithoutRedis`.
 - A gateway without Redis keeps the results of batches in memory. When that memory is
   full, a new batch gets 503 with `Retry-After`, and open ones can wait. With Redis, or
   with a shorter time for results, it holds more.
+- When that memory stays full, the last requests of a batch can end with an error that asks
+  for smaller batches. They are not sent to a model and cost nothing. The results that are
+  there stay. Redis keeps the results outside the gateway's memory.
 - Without Redis, a gateway that is short of memory can remove a finished batch one
   minute after its results were read, also before its `expires_at`. Use Redis or a state
   folder (`state_dir.path`, or `AGENTCC_STATE_DIR`) to keep them for the full time.
@@ -1329,10 +1365,11 @@ to do:** turn request logging on if you need these webhooks.
   `o3-pro` on Azure too, and OpenAI's image models in the same way. A day now holds
   only at the host whose page gives it. At OpenAI's own API its image models are refused
   from their day on, as before; the others are sent, like every other model of the list.
-- The GPT-5 family on Azure (9 February and 7 April 2027) and `codestral-2508` at
-  OpenRouter (31 December 2026) are sent after their day as well. When Azure or OpenRouter
-  answers that the model is gone, a fallback takes over, or the client gets the 410 with
-  the replacement.
+- The GPT-5 family on Azure (9 February, 7 April and, for GPT-5 Mini, 13 July 2027) and
+  `codestral-2508` at OpenRouter (31 December 2026) are sent after their day as well. When
+  Azure or OpenRouter answers that the model is gone, a fallback takes over, or the client
+  gets the 410 with the replacement.
+- `gpt-image-1.5` on Azure is answered again, until Azure's day for it, 1 March 2027.
 - No price is taken away: the cost of past requests stays as it was.
 
 Proof: `TestAModelPastItsDayIsStillAskedFor`, `TestAModelPastItsDayInRouting`,
@@ -1510,11 +1547,17 @@ in the gateway's settings.
   vendor, such as OpenAI's newest models on Azure or Claude on OpenRouter. The model is a
   candidate again, as in 1.68, and is compared at its vendor's list price.
 - What is chosen on credits does not change.
+- The newest models, such as `claude-opus-5-6` and `gpt-6.3-astra`, have a price in the
+  gateway's own list now. Where only that list prices such a model, `auto` chooses it on own
+  keys only when the organization names it in `routing.auto.candidates` or has a price of its
+  own for it, or when no other connected model fits the request. A model that the fetched
+  price list prices is a candidate as before. Calls that name the model are not affected.
 
-Proof: `TestR7AutoOwnKeyModelWithoutAProviderPrice`, `TestR7AutoOrgPricingManagedUnchanged`.
+Proof: `TestR7AutoOwnKeyModelWithoutAProviderPrice`, `TestR7AutoOrgPricingManagedUnchanged`,
+`TestAutoTakesANewModelOnlyWhenItIsNamed`, `TestAutoKeepsANewModelThatTheFetchedListPrices`.
 
 **Who notices:** organizations that send `model: "auto"` on their own keys. **What to do:**
-nothing.
+nothing. To let `auto` choose one of the newest models, name your candidates.
 
 ### A model named with its provider in front reaches every provider
 
@@ -3618,7 +3661,7 @@ Proof: `TestDeepSeekGetsTheReasoningOfEveryTurn`,
 - A `/v1/responses` request with `background: true` to Groq is answered at once with the
   completed response, because Groq has no work in the background.
   `X-AgentCC-Background-Fallback: synchronous` says so, on a stream too. `GET
-  /v1/responses/{id}` finds it completed, and it is charged once.
+/v1/responses/{id}` finds it completed, and it is charged once.
 - The same header is there when another provider answers a background request at once and
   says nothing of `background`.
 - OpenRouter answers 400 `background_not_supported`, as before. Failover skips it for a
@@ -5594,7 +5637,7 @@ period stays unread, as before.
 Versions v1.68.0 and v1.68.1 are affected, and no version before them: one
 call in flight could hold an organization's whole limit, so other calls were
 refused with a budget error although little was spent, most often right after
-a start or at a new budget period.
+a start.
 
 - Every call counts against a blocking budget while it runs, at an estimate
   of its cost, on every replica that shares Redis. The estimate uses the
@@ -5615,17 +5658,25 @@ a start or at a new budget period.
 - With no room left beside the calls in flight, a call answers 429
   `budget_throttled` with `Retry-After: 1`. The budget is not spent. A call
   that runs alone is accepted while there is money left.
-- Any other call to a model with no price holds nothing, also when the
-  provider's answer states a cost, and also an embedding or image call to
-  OpenRouter, Perplexity or xAI. A stated cost is counted when the call ends;
-  with none, the call adds $0 and is marked `unpriced`. Before, it was charged
-  up to the whole limit. A price of 0 is a price.
+- A model without a price fills or closes a hard budget as in v1.68, when its
+  answer states tokens of text: chat, Messages, Responses and text completions.
+  Nobody can say what such a call costs, so a budget that blocks holds it at the
+  dearest call that this gateway has counted there since its start, and at its
+  whole limit before the first. That is also what it counts when the answer
+  states no cost, and the call is marked `unpriced`. A cost that the answer
+  states is counted instead. With Redis the call is refused when that amount
+  does not fit in what is left, and nothing is counted. A price of your own for
+  the model cures it. The request log never shows the amount as the call's cost.
+- Embeddings, images, audio and Responses in the background on a model without a
+  price count $0, as in v1.68: they do not stop at the limit. Any budget that only
+  warns or throttles counts $0 for a model without a price. A price of 0 is a price.
 - When a call had a price before it was sent and its answer is recorded with no
   cost, the budget counts the estimate of the attempt that answered, and the
   call is marked `unpriced`. An example is a text call to
   `gemini-3.1-pro-preview` on Vertex. Before, it was charged what it held. The
-  default hold is never charged. A call paid with Future AGI credits adds $0 in
-  that case, because the credits charge nothing for it.
+  default hold is never charged: such a call whose answer states no cost counts
+  as one to a model without a price. A call paid with Future AGI credits adds $0
+  in these cases, because the credits charge nothing for it.
 - A chat model that is listed with a price for an image it makes, such as that
   one, holds the price of its tokens.
 - Before a fallback or failover target is called, the hold is raised to what
@@ -5677,19 +5728,15 @@ An estimate that is counted because the answer has no cost includes the
 request's output limit up to 4,096 tokens, so a short answer is counted too
 high, and a longer one too low. In strict mode it includes the full limit.
 
-When a provider other than OpenRouter, Perplexity or xAI states the cost of a
-model that has no price here, the call holds nothing, so calls at the same time
-can pass the limit by their cost. An organization that wants a hold sets its
-own price for the model.
-
 Proof: `internal/plugins/budget` `TestHoldAttempt*`, `TestThreeReplicas*`,
-`TestUnpricedCallHoldsAndBooksNothing`, `TestUnpricedAnswer*`;
+`TestCallsWithNoPriceCloseEachLevel`,
+`TestReplicasShareTheHoldOfACallWithNoPrice`, `TestUnpricedAnswer*`;
 `internal/plugins/cost` `TestAdmissionPrice*`; `cmd/agentcc`
 `TestABurstStopsAtTheLimit`, `TestAListedModelRecordedWithNoCostClosesTheBudget`,
 `TestACallOnCreditsRecordedWithNoCostAddsNothingToTheBudget`,
 `TestParallelCallsWithAHighOutputLimitAreAdmitted`,
 `TestStrictAdmissionCountsTheWholeOutputLimit`,
-`TestCallsWithNoPriceLeaveRoomForPaidOnes`; `internal/server`
+`TestCallsWithNoPriceDoNotPassAHardBudgetTogether`; `internal/server`
 `TestModelFallbackWaitsForBudgetRoom`,
 `TestResponsesFailoverWaitsForBudgetRoom`,
 `TestNoBudgetRoomForAnyTargetIsTheAnswer`,
@@ -5697,10 +5744,10 @@ Proof: `internal/plugins/budget` `TestHoldAttempt*`, `TestThreeReplicas*`,
 `TestAsyncJobThatSentNothingFailsWithTheCallsError`.
 
 **Who notices:** an organization with a hard budget: parallel calls stop near
-the limit and not before it, and calls to a model with no price no longer
-spend the budget. **What to do:** retry `budget_throttled` after its
-`Retry-After`. Set a price for each model that must count. To keep chat at its
-full output limit, turn on `budgets.admission_estimate`.
+the limit and not before it. **What to do:** retry `budget_throttled` after its
+`Retry-After`. Set a price for each model without one, or its calls close the
+budget early. To keep chat at its full output limit, turn on
+`budgets.admission_estimate`.
 
 ### Rules on an answer read the tool calls of a stream
 

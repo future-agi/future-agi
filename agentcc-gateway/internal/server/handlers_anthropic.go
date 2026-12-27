@@ -872,8 +872,10 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		held = newHeldStream(w)
 		answer.holdAll()
 	}
-	var errs *passedOnErrors // the client's writer, once the stream has started
+	var errs *passedOnErrors       // the client's writer, once the stream has started
+	var flushes *streaming.Flusher // its flusher, from then on
 	finalize := func(detach bool) {
+		flushes.Rest()
 		closeStream()
 		if errs != nil {
 			holdTail(held, errs.ended())
@@ -933,7 +935,8 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	flusher.Flush()
 	errs = newPassedOnErrors(w, flusher, rc)
 	defer errs.ended()
-	w, flusher = errs, errs
+	flushes = streaming.NewFlusher(errs)
+	w, flusher = errs, flushes
 
 	// Relay the stream one event at a time, each as it arrived. The
 	// boundaries let the relay act on message_stop and on an error event the
@@ -941,7 +944,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// The request's own provider credentials, removed exactly from every
 	// upstream error text the relay passes on.
 	providerSecrets := rc.ProviderSecrets()
-	events := streaming.NewEventReader(stream)
+	events := streaming.NewEventReader(flushes.Before(stream))
 	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()
@@ -1027,7 +1030,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 				finalize(true)
 				return
 			}
-			flusher.Flush()
+			flushes.Sent()
 		}
 		if readErr == io.EOF {
 			// A stream the request's deadline cut, or that closed cleanly
@@ -1412,7 +1415,9 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	// records it: never for a caller that stopped the stream.
 	var upstreamErr error
 	settled := false
+	var flushes *streaming.Flusher // the client's, once the stream has started
 	settle := func() {
+		flushes.Rest()
 		if settled {
 			return
 		}
@@ -1476,6 +1481,8 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		finalize(true)
 		return
 	}
+	flushes = streaming.NewFlusher(flusher)
+	flusher = flushes
 	flusher.Flush()
 
 	// A provider failure is terminal, but it cannot overtake output already
@@ -1545,6 +1552,9 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	// translatorErrCh closes last; eventCh closes before or with it.
 	translatorFailed := false
 	for {
+		if len(eventCh) == 0 {
+			flushes.Rest()
+		}
 		select {
 		case <-ctx.Done():
 			// A server-side timeout counts against the provider; a client that
@@ -1640,7 +1650,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				finalize(true)
 				return
 			}
-			flusher.Flush()
+			flushes.Sent()
 			if isStop {
 				// The canonical translator emits message_stop only after chunks
 				// close, so the usage tee has all trailing evidence. Do not wait

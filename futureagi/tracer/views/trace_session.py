@@ -170,6 +170,7 @@ from tracer.services.clickhouse.v2.query_builders.session_list import (
     SessionListQueryBuilderV2,
 )
 from tracer.services.clickhouse.v2.query_builders.session_trace_evidence import (
+    MAX_PAGE_SESSIONS,
     hydration_window,
     session_evidence_key,
     session_trace_evidence_query,
@@ -192,7 +193,10 @@ from tracer.services.filter_principal_context import (
 from tracer.services.postgres_read_policy import application_postgres_reads
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
+    SpanEvidence,
+    TraceEvidence,
     TraceEvidenceUnavailable,
+    TraceKey,
     TracePageRecordingGate,
     read_trace_evidence,
     request_organization,
@@ -702,6 +706,40 @@ def _session_evidence_execute(
     )
 
 
+_MAX_EVIDENCE_PAGE_SESSIONS = 500
+
+
+def _merge_trace_evidence(parts: list[TraceEvidence]) -> TraceEvidence:
+    """Merge chunked session-page evidence reads, keeping strict verdicts dominant."""
+    elements: dict[TraceKey, tuple[SpanEvidence, ...]] = {}
+    strict: dict[TraceKey, str] = {}
+    session_traces: dict[str, frozenset[TraceKey]] = {}
+    strict_sessions: set[str] = set()
+    for part in parts:
+        for key, reason in part.strict.items():
+            strict[key] = reason
+            elements.pop(key, None)
+        for key, spans in part.elements.items():
+            if key in strict:
+                continue
+            existing = elements.get(key)
+            elements[key] = (
+                spans if existing is None else tuple(dict.fromkeys((*existing, *spans)))
+            )
+        for session_id, traces in part.session_traces.items():
+            existing_traces = session_traces.get(session_id)
+            session_traces[session_id] = (
+                traces if existing_traces is None else existing_traces | traces
+            )
+        strict_sessions.update(part.strict_sessions)
+    return TraceEvidence(
+        elements=elements,
+        strict=strict,
+        session_traces=session_traces,
+        strict_sessions=frozenset(strict_sessions),
+    )
+
+
 def _withheld_page_sessions(
     request: Any,
     *,
@@ -752,22 +790,45 @@ def _withheld_page_sessions(
         )
     ):
         return set()
-    scope = session_trace_evidence_query(
-        project_id=project_id,
-        project_ids=project_ids,
-        filters=filters,
-        candidates=candidates,
-        window=window,
-    )
+    if len(candidates) > _MAX_EVIDENCE_PAGE_SESSIONS:
+        raise TraceEvidenceUnavailable("session evidence scope out of bounds")
+    chunks = [
+        candidates[i : i + MAX_PAGE_SESSIONS]
+        for i in range(0, len(candidates), MAX_PAGE_SESSIONS)
+    ] or [candidates]
+    scopes = [
+        session_trace_evidence_query(
+            project_id=project_id,
+            project_ids=project_ids,
+            filters=filters,
+            candidates=chunk,
+            window=window,
+        )
+        for chunk in chunks
+    ]
+
+    def _read_all_scopes():
+        if len(scopes) == 1:
+            return read_trace_evidence(
+                scopes[0],
+                execute=_session_evidence_execute,
+                deadline=read_deadline,
+            )
+        return _merge_trace_evidence(
+            [
+                read_trace_evidence(
+                    scope,
+                    execute=_session_evidence_execute,
+                    deadline=read_deadline,
+                )
+                for scope in scopes
+            ]
+        )
+
     # Statements only: no Postgres lookup runs in the worker.
     pool = ThreadPoolExecutor(max_workers=1)
     try:
-        future = pool.submit(
-            read_trace_evidence,
-            scope,
-            execute=_session_evidence_execute,
-            deadline=read_deadline,
-        )
+        future = pool.submit(_read_all_scopes)
         evidence = future.result(timeout=read_deadline.remaining_ms() / 1000)
     finally:
         pool.shutdown(wait=False, cancel_futures=True)

@@ -220,17 +220,26 @@ func TestCatalogGoldenThroughThePool(t *testing.T) {
 		}
 	})
 
-	t.Run("another major version is refused", func(t *testing.T) {
+	t.Run("another major version is not served, and takes no other server away", func(t *testing.T) {
 		cat := testCatalog{
 			"exa/vendor-mcp":         {"3.0.0", []credtemplate.Declared{{In: credtemplate.InHeader, Name: "x-api-key", Secret: true}}},
 			"browserbase/vendor-mcp": {"1.0.3", []credtemplate.Declared{{In: credtemplate.InQuery, Name: "browserbaseApiKey", Secret: true}}},
 			"hooks/vendor-mcp":       {"1.1.0", []credtemplate.Declared{{In: credtemplate.InURLVariable, Name: "token", Secret: true}}},
+			"gmail/futureagi-rest":   {"1.2.0", nil},
+			"snowflake/vendor-mcp":   {"1.0.0", nil},
 		}
 		r := newRig(t, Options{Catalog: cat, MCP: config.MCPConfig{CatalogEnabled: true}})
 		register(r)
 		r.push("org-g", 1, string(golden.MCP))
-		if _, _, err := r.m.Resolve("org-g"); !errors.Is(err, ErrNoLastKnownGood) || !strings.Contains(err.Error(), "catalog_ref") {
-			t.Fatalf("Resolve: err %v; want ErrNoLastKnownGood naming catalog_ref", err)
+		_, pool := r.resolve("org-g")
+		for id := range shared {
+			if id == "exa" {
+				continue
+			}
+			eventually(t, id+" connected", func() bool { s, _ := pool.Server(id); return s.Healthy })
+		}
+		if n := r.factory.buildsOf("exa"); n != 0 {
+			t.Errorf("a server of another major version was built %d times", n)
 		}
 	})
 
