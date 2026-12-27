@@ -855,6 +855,9 @@ const tools = {
   "&[data-tight]": {
     "& .args": { display: "none" },
     "& .got": { flex: "1 1 40%", minWidth: "40%", maxWidth: "none" },
+    // On a phone every line of pasted code wraps at the width one sees, also
+    // one that an arrow points into: no word of a quote stands out of sight.
+    "& .mono > div": { minWidth: "0 !important" },
   },
 };
 
