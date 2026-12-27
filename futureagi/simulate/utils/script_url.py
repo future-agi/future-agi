@@ -80,7 +80,9 @@ def _own_upload_key(url: str, organization_id: Any) -> str | None:
     The URL must be exactly what ``get_object_url`` builds for the upload
     bucket and a key ``tempcust/<organization_id>/<uuid>.<ext>``: our storage
     origin as configured (scheme, host and port), no user name, no other
-    bucket or prefix, nothing encoded, no query or fragment.
+    bucket or prefix, nothing encoded, no query or fragment. A script saved
+    before uploads moved between S3 and GCS keeps its old form of that URL
+    (``cloud_object_key``); it too is read by its key, never fetched.
     """
     bucket = _upload_bucket()
     organization = str(organization_id) if organization_id else ""
@@ -92,7 +94,11 @@ def _own_upload_key(url: str, organization_id: Any) -> str | None:
     except ValueError:
         return None
     if not url.startswith(base):
-        return None
+        moved_key = storage_client.cloud_object_key(url, bucket) or ""
+        moved_name = moved_key.removeprefix(prefix)
+        if moved_name == moved_key or not _UPLOAD_NAME.fullmatch(moved_name):
+            return None
+        return moved_key
     name = url[len(base) :]
     if not _UPLOAD_NAME.fullmatch(name):
         return None

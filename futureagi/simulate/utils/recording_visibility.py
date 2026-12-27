@@ -73,8 +73,11 @@ import re
 import uuid
 from collections.abc import Iterable
 from contextlib import contextmanager
+from functools import lru_cache
 from typing import Any, cast
 from urllib.parse import unquote, urlsplit
+
+from django.conf import settings
 
 from simulate.utils.recording_sources import RECORDING_URL_FIELDS
 
@@ -733,6 +736,14 @@ _MAX_TEXT_DEPTH = 16
 _UNPARSABLE = object()
 
 
+@lru_cache(maxsize=8)
+def _upload_bucket_on_s3(bucket: str) -> re.Pattern[str]:
+    """The S3 host of the upload bucket's files, up to the slash before a key."""
+    return re.compile(
+        rf"{re.escape(bucket)}\.s3(?:\.[a-z0-9\-]+)?\.amazonaws\.com((?::\d+)?)/"
+    )
+
+
 def normalised_text(text: str) -> str:
     """``text`` as recording URLs are matched in it.
 
@@ -740,7 +751,9 @@ def normalised_text(text: str) -> str:
     a few rounds until the text stops changing so a doubly encoded URL reads
     as a plain one, and the whole text is casefolded. Casefolding all of it,
     not only the scheme and host, is the stricter choice: a path that differs
-    only in case is taken for the same recording.
+    only in case is taken for the same recording. A file of the upload bucket
+    on S3 is written as it is on GCS, so a recording is recognised under the
+    URL it was saved with and the one it has after uploads moved.
     """
     for _ in range(4):
         decoded = text
@@ -750,7 +763,13 @@ def normalised_text(text: str) -> str:
         if decoded == text:
             break
         text = decoded
-    return text.casefold()
+    text = text.casefold()
+    bucket = str(getattr(settings, "UPLOAD_BUCKET_NAME", "") or "").casefold()
+    if not bucket or ".amazonaws.com" not in text:
+        return text
+    return _upload_bucket_on_s3(bucket).sub(
+        lambda host: f"storage.googleapis.com{host[1]}/{bucket}/", text
+    )
 
 
 def recording_url_key(url: str) -> str:

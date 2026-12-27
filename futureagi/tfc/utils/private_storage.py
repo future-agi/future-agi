@@ -36,6 +36,7 @@ from minio.error import S3Error
 from urllib3.response import BaseHTTPResponse
 
 from tfc.utils import storage_client
+from tfc.utils.storage_config import resolve_legacy_storage
 
 logger = structlog.get_logger(__name__)
 
@@ -436,7 +437,16 @@ def check_private_storage_on_startup() -> None:
     Enforces fail-closed GCS configuration when ``PRIVATE_STORAGE_BUCKET`` is
     unset, emits the deprecation error once on external S3/MinIO when unset,
     and ensures the bundled MinIO private bucket exists with no anonymous access.
+    While uploads are on two stores, a STORAGE_LEGACY_* setting that cannot be
+    used, or that leaves out one of the two upload buckets, stops the start:
+    its files on the second store would otherwise go unread and undeleted.
     """
+    legacy = resolve_legacy_storage(storage_client.STORAGE_BACKEND)
     bucket = resolve_private_bucket(log_deprecation=True)
+    if legacy and not {bucket, upload_bucket_name()} <= legacy.buckets.keys():
+        raise PrivateStorageConfigurationError(
+            "STORAGE_LEGACY_BUCKETS must name UPLOAD_BUCKET_NAME and "
+            "PRIVATE_STORAGE_BUCKET on the left of a pair"
+        )
     if storage_client.STORAGE_BUNDLED and storage_client.STORAGE_BACKEND == "minio":
         storage_client.ensure_bundled_private_bucket_on_startup(bucket)

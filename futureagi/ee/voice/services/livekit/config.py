@@ -75,9 +75,13 @@ class LiveKitConfig:
     # Backend callback URL — included in agent dispatch metadata so the
     # agent worker knows where to send transcripts/signals back to.
     backend_callback_url: str
+    # Whether egress_bucket is on the app's own object storage (STORAGE_BACKEND)
+    # and is read with its client, instead of on AWS with the keys above.
+    egress_in_app_storage: bool = False
 
     @classmethod
     def from_env(cls) -> LiveKitConfig:
+        app_storage_bucket = os.environ.get("LIVEKIT_EGRESS_BUCKET", "").strip()
         config = cls(
             url=os.environ.get("LIVEKIT_URL", ""),
             api_key=os.environ.get("LIVEKIT_API_KEY", ""),
@@ -88,13 +92,14 @@ class LiveKitConfig:
             sip_outbound_trunk_id=_resolve_config(
                 "SIP_OUTBOUND_TRUNK_ID", CACHE_KEY_OUTBOUND_TRUNK
             ),
-            egress_bucket=os.environ.get("AWS_BUCKET_NAME", ""),
+            egress_bucket=app_storage_bucket or os.environ.get("AWS_BUCKET_NAME", ""),
             s3_access_key=os.environ.get("AWS_ACCESS_KEY_ID", ""),
             s3_secret_key=os.environ.get("AWS_SECRET_ACCESS_KEY", ""),
             s3_region=os.environ.get("AWS_DEFAULT_REGION", ""),
             backend_callback_url=os.environ.get(
                 "LIVEKIT_BACKEND_CALLBACK_URL", "http://localhost:8000"
             ),
+            egress_in_app_storage=bool(app_storage_bucket),
         )
         if not config.api_key or not config.api_secret:
             logger.warning(

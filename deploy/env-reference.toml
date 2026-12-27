@@ -1236,6 +1236,13 @@ Distributed's `backend` read them too.
     text = "Optional secondary LiveKit API key and secret accepted alongside `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` when verifying inbound LiveKit webhooks during key rotation."
 
     [[part.section.row]]
+    keys = ["LIVEKIT_EGRESS_BUCKET"]
+    default = "empty: raw recordings are read from `AWS_BUCKET_NAME` on AWS"
+    setups = ["S", "D", "H"]
+    audience = "internal"
+    text = "Bucket of the app's own object storage (`STORAGE_BACKEND`) that the LiveKit agent worker uploads raw call recordings to. The app reads each one from there, saves its tracks and deletes it. Set it together with the worker's own upload settings. While uploads are on two stores, name it in `STORAGE_LEGACY_BUCKETS` too, with the same name on both."
+
+    [[part.section.row]]
     keys = ["INTERNAL_API_SECRET"]
     default = "empty"
     setups = ["S", "D", "H"]
@@ -2681,6 +2688,20 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`true`"
     setups = ["S", "D", "H"]
     text = "When `true`, private-object reads check `PRIVATE_STORAGE_BUCKET` first and fall back to `UPLOAD_BUCKET_NAME` on missing objects while backfilling existing data. Set `false` once backfill completes."
+
+    [[part.section.row]]
+    keys = ["STORAGE_LEGACY_BACKEND"]
+    default = "empty: uploads are on one store"
+    setups = ["D", "H"]
+    audience = "internal"
+    text = "`s3` or `gcs`: the second store that holds uploads while they move between the two; `STORAGE_BACKEND` names the other one. New files are written to `STORAGE_BACKEND` only; a file that is only on the second store is read from there, and a delete removes the file from both. Needs that store's own keys (`S3_ACCESS_KEY` and `S3_SECRET_KEY`, or `GCS_HMAC_ACCESS_KEY` and `GCS_HMAC_SECRET_KEY`) with the right to list its buckets, on the backend and on every worker. Not for `minio`. Set `STORAGE_LEGACY_BUCKETS` with it, and clear both only when the second store's copy is gone."
+
+    [[part.section.row]]
+    keys = ["STORAGE_LEGACY_BUCKETS"]
+    default = "empty"
+    setups = ["D", "H"]
+    audience = "internal"
+    text = "The buckets that are moving, as `current=other` pairs separated by commas, where `current` is the name on `STORAGE_BACKEND`. Must name `UPLOAD_BUCKET_NAME` and `PRIVATE_STORAGE_BUCKET`, or the app does not start. Swap the names of each pair when `STORAGE_BACKEND` and `STORAGE_LEGACY_BACKEND` are swapped. Give the upload bucket the same name on both stores: saved links are recognised by it. Buckets not named here are never looked for on the second store, though `STORAGE_BACKEND` moves every bucket the app uses. Not for a bucket whose file versions the app manages (Omega Hub)."
 
     [[part.section.row]]
     keys = ["ALLOW_INSECURE_GCS_SINGLE_BUCKET"]

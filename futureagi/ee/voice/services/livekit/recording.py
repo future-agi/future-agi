@@ -10,18 +10,24 @@ from __future__ import annotations
 import asyncio
 import subprocess
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import boto3
 import structlog
 from livekit.api import ListEgressRequest, LiveKitAPI
 from livekit.protocol.egress import EgressStatus
+from minio.error import S3Error
 
 from tfc.utils.media_tools import require_ffmpeg
 from tfc.utils.storage import upload_stream_to_s3
+from tfc.utils.storage_client import get_storage_client
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from io import RawIOBase
+
     from livekit.protocol.egress import EgressInfo
+    from urllib3.response import BaseHTTPResponse
 
     from ee.voice.services.livekit.config import LiveKitConfig
 
@@ -96,12 +102,12 @@ async def poll_egress_completion(
 
 
 # ---------------------------------------------------------------------------
-# S3 egress bucket helpers
+# Egress bucket helpers
 # ---------------------------------------------------------------------------
 
 
 def _create_s3_client(config: LiveKitConfig):
-    """Create a boto3 S3 client for the egress bucket."""
+    """Create a boto3 S3 client for an egress bucket on AWS."""
     return boto3.client(
         "s3",
         aws_access_key_id=config.s3_access_key,
@@ -111,9 +117,20 @@ def _create_s3_client(config: LiveKitConfig):
 
 
 def delete_egress_recording(config: LiveKitConfig, object_key: str) -> None:
-    """Delete a recording file from the S3 egress bucket."""
-    client = _create_s3_client(config)
-    client.delete_object(Bucket=config.egress_bucket, Key=object_key)
+    """Delete a recording file from the egress bucket.
+
+    A file that is already gone is a finished delete on every store.
+    """
+    if config.egress_in_app_storage:
+        try:
+            get_storage_client().remove_object(config.egress_bucket, object_key)
+        except S3Error as exc:
+            # GCS reports a file that is not there; S3 does not.
+            if exc.code not in ("NoSuchKey", "NoSuchObject"):
+                raise
+    else:
+        client = _create_s3_client(config)
+        client.delete_object(Bucket=config.egress_bucket, Key=object_key)
     logger.info(
         "livekit_egress_deleted",
         bucket=config.egress_bucket,
@@ -153,8 +170,21 @@ def _drain_pipe(pipe, max_bytes: int = 8192) -> bytes:
     return b"".join(chunks)
 
 
+def _response_chunks(response: BaseHTTPResponse) -> Iterator[bytes]:
+    """The body of an app storage response, which is closed at the end."""
+    try:
+        yield from response.stream(_STREAM_CHUNK_SIZE)
+    finally:
+        response.close()
+        response.release_conn()
+
+
 def _s3_stream_iter(config: LiveKitConfig, object_key: str):
-    """Yield chunks from an S3 object as a streaming iterator."""
+    """Chunks of an egress file. A file that cannot be opened raises here."""
+    if config.egress_in_app_storage:
+        return _response_chunks(
+            get_storage_client().get_object(config.egress_bucket, object_key)
+        )
     client = _create_s3_client(config)
     response = client.get_object(Bucket=config.egress_bucket, Key=object_key)
     return response["Body"].iter_chunks(chunk_size=_STREAM_CHUNK_SIZE)
@@ -183,6 +213,13 @@ def stream_egress_to_s3(
     if ffmpeg_args is None:
         # Direct stream copy: S3 Body → S3 destination (no processing).
         # Body has .read() as required by minio; the chunk iterator does not.
+        if config.egress_in_app_storage:
+            stored = get_storage_client().get_object(config.egress_bucket, object_key)
+            try:
+                return upload_stream_to_s3(cast("RawIOBase", stored), s3_key)
+            finally:
+                stored.close()
+                stored.release_conn()
         client = _create_s3_client(config)
         response = client.get_object(Bucket=config.egress_bucket, Key=object_key)
         return upload_stream_to_s3(response["Body"], s3_key)

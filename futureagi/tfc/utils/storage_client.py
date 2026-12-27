@@ -20,7 +20,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from urllib.parse import SplitResult, unquote, urlparse, urlsplit
 from xml.etree import ElementTree as ET
 
@@ -37,12 +37,14 @@ from tfc.utils.storage_config import (
     _split_endpoint as _split_endpoint,
 )
 from tfc.utils.storage_config import (
+    resolve_legacy_storage,
     resolve_media_credentials,
     resolve_storage_config,
 )
 from tfc.utils.storage_config import (
     storage_http_client as _storage_http_client,
 )
+from tfc.utils.storage_fallback import FallbackStorage
 
 logger = structlog.get_logger(__name__)
 
@@ -145,9 +147,23 @@ def build_storage_client(http_client: urllib3.PoolManager) -> Minio:
 
     Same endpoint, credentials and region as get_storage_client(); only the
     transport is the caller's. Never use it for private attachments.
+
+    With STORAGE_LEGACY_BACKEND set, the client also reads and deletes on that
+    second store (tfc.utils.storage_fallback).
     """
-    config = resolve_storage_config(backend=STORAGE_BACKEND)
-    credentials = resolve_media_credentials(STORAGE_BACKEND)
+    primary = _backend_client(STORAGE_BACKEND, http_client)
+    legacy = resolve_legacy_storage(STORAGE_BACKEND)
+    if legacy is None:
+        return primary
+    return cast(
+        Minio,
+        FallbackStorage(primary, _backend_client(legacy.backend, http_client), legacy),
+    )
+
+
+def _backend_client(backend: str, http_client: urllib3.PoolManager) -> Minio:
+    config = resolve_storage_config(backend=backend)
+    credentials = resolve_media_credentials(backend)
     return Minio(
         config.endpoint,
         access_key=credentials.access_key,
@@ -228,6 +244,43 @@ def get_object_url(bucket_name: str, object_key: str) -> str:
 
     region = os.getenv("AWS_DEFAULT_REGION", "us-east-2")
     return f"https://{bucket_name}.s3.{region}.amazonaws.com/{object_key}"
+
+
+def cloud_object_key(url: str, bucket_name: str) -> str | None:
+    """The rest of ``url`` after ``bucket_name``, when it is written exactly as
+    get_object_url writes one on S3 or on GCS, else None.
+
+    Saved URLs keep the store they were made on, so after a move both forms
+    name files of the same bucket. A MinIO deployment never wrote either.
+    """
+    if STORAGE_BACKEND == "minio" or not bucket_name:
+        return None
+    gcs_base = f"https://storage.googleapis.com/{bucket_name}/"
+    if url.startswith(gcs_base):
+        return url[len(gcs_base) :]
+    s3_base = re.match(
+        rf"https://{re.escape(bucket_name)}\.s3\.[a-z0-9-]+\.amazonaws\.com/", url
+    )
+    return url[s3_base.end() :] if s3_base else None
+
+
+def relink_object(text: str, bucket_name: str, key: str, new_key: str) -> str:
+    """``text`` with the file ``key`` replaced by its copy ``new_key``.
+
+    The copy is on the current store. A saved URL of ``key`` may name the
+    store it was made on, so a URL in either form (cloud_object_key) is
+    replaced whole; any other mention keeps what surrounds the key.
+    """
+    if STORAGE_BACKEND != "minio":
+        new_url = get_object_url(bucket_name, new_key)
+        bucket, old = re.escape(bucket_name), re.escape(key)
+        text = re.sub(
+            rf"https://(?:storage\.googleapis\.com/{bucket}"
+            rf"|{bucket}\.s3\.[a-z0-9-]+\.amazonaws\.com)/{old}",
+            lambda _: new_url,
+            text,
+        )
+    return text.replace(key, new_key)
 
 
 def server_reachable_url(file_url: str) -> str:
