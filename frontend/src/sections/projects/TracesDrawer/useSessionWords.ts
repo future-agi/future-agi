@@ -130,8 +130,17 @@ export function readAhead(
 ): void {
   const { sessionId, navigationContext } = asked;
   if (!sessionId || !isInScope(navigationContext, workspaceId)) return;
+  const queryKey = keyOf(asked, workspaceId);
+  // What has just failed is asked for again once it is opened, not before.
+  const state = client.getQueryState(queryKey);
+  if (
+    state?.status === "error" &&
+    Date.now() - state.errorUpdatedAt < FRESH_MS
+  ) {
+    return;
+  }
   client.prefetchInfiniteQuery({
-    queryKey: keyOf(asked, workspaceId),
+    queryKey,
     queryFn: ({ pageParam }) => readPage(sessionId, pageParam),
     initialPageParam: 0,
     getNextPageParam: nextPage,
