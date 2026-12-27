@@ -2943,3 +2943,291 @@ def test_eval_metric_filter_ids_extracts_ordered_unique_ids():
     ]
 
     assert eval_metric_filter_ids(rows) == ("eval-1", "eval-2")
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestUpdateEvalTaskConfigUpdates:
+    """Tests for eval_config_updates handled atomically in update_eval_task."""
+
+    def _make_task(self, project, config, *, task_status=EvalTaskStatus.PAUSED):
+        task = EvalTask.objects.create(
+            project=project,
+            name=f"Task {uuid.uuid4().hex[:6]}",
+            run_type=RunType.CONTINUOUS,
+            sampling_rate=100,
+            status=task_status,
+            continuous_cursor={"ts": "2026-01-01T00:00:00Z"},
+            start_time=timezone.now() - timedelta(days=1),
+            filters={"filters": []},
+        )
+        task.evals.add(config)
+        return task
+
+    def test_running_task_rejects_eval_config_updates(
+        self, auth_client, project, custom_eval_config
+    ):
+        original_mapping = dict(custom_eval_config.mapping or {})
+        task = self._make_task(
+            project, custom_eval_config, task_status=EvalTaskStatus.RUNNING
+        )
+        resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "mapping": {"input": "output.value"},
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "pause it first" in str(get_result(resp))
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.mapping == original_mapping
+
+    def test_paused_continuous_task_updates_config_and_resets_cursor(
+        self, auth_client, project, custom_eval_config, monkeypatch
+    ):
+        monkeypatch.setattr(
+            eval_task_views, "start_eval_task_workflow_sync", lambda *a, **kw: None
+        )
+        task = self._make_task(project, custom_eval_config)
+        resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "mapping": {"input": "output.value"},
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        custom_eval_config.refresh_from_db()
+        task.refresh_from_db()
+        assert custom_eval_config.mapping == {"input": "output.value"}
+        assert task.continuous_cursor is None
+        assert task.start_time == task.last_run
+
+    def test_shared_config_refused_with_no_partial_write(
+        self, auth_client, project, custom_eval_config
+    ):
+        original_mapping = dict(custom_eval_config.mapping or {})
+        task_a = self._make_task(project, custom_eval_config)
+        self._make_task(project, custom_eval_config)
+        original_name = task_a.name
+
+        resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task_a.id),
+                "name": "Should Roll Back",
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "mapping": {"input": "output.value"},
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "different name" in str(get_result(resp))
+        custom_eval_config.refresh_from_db()
+        task_a.refresh_from_db()
+        assert custom_eval_config.mapping == original_mapping
+        assert task_a.name == original_name
+
+    def test_unchanged_resend_on_shared_config_is_allowed(
+        self, auth_client, project, custom_eval_config, monkeypatch
+    ):
+        monkeypatch.setattr(
+            eval_task_views, "start_eval_task_workflow_sync", lambda *a, **kw: None
+        )
+        task_a = self._make_task(project, custom_eval_config)
+        self._make_task(project, custom_eval_config)
+        resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task_a.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "name": custom_eval_config.name,
+                        "mapping": custom_eval_config.mapping or {},
+                        "config": custom_eval_config.config or {},
+                        "model": custom_eval_config.model,
+                        "error_localizer": custom_eval_config.error_localizer,
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK
+
+    def test_eval_edit_plus_filters_change_requires_fresh_run(
+        self, auth_client, project, custom_eval_config, monkeypatch
+    ):
+        monkeypatch.setattr(
+            eval_task_views, "start_eval_task_workflow_sync", lambda *a, **kw: None
+        )
+        task = self._make_task(project, custom_eval_config)
+        new_filters = {
+            "filters": [
+                {
+                    "column_id": "model",
+                    "filter_config": {
+                        "filter_type": "text",
+                        "filter_op": "equals",
+                        "filter_value": "gpt-4o",
+                    },
+                }
+            ]
+        }
+        payload = {
+            "eval_task_id": str(task.id),
+            "evals": [str(custom_eval_config.id)],
+            "filters": new_filters,
+            "eval_config_updates": [
+                {
+                    "id": str(custom_eval_config.id),
+                    "mapping": {"input": "output.value"},
+                }
+            ],
+            "edit_type": "edit_rerun",
+        }
+        resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/", payload, format="json"
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+        payload["edit_type"] = "fresh_run"
+        resp_fresh = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/", payload, format="json"
+        )
+        assert resp_fresh.status_code == status.HTTP_200_OK
+
+    def test_rename_only_persists_name_without_evals_changed(
+        self, auth_client, project, custom_eval_config, monkeypatch
+    ):
+        monkeypatch.setattr(
+            eval_task_views, "start_eval_task_workflow_sync", lambda *a, **kw: None
+        )
+        task = self._make_task(project, custom_eval_config)
+        original_cursor = dict(task.continuous_cursor)
+
+        resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "name": "Renamed Eval Only",
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        custom_eval_config.refresh_from_db()
+        task.refresh_from_db()
+        assert custom_eval_config.name == "Renamed Eval Only"
+        assert task.continuous_cursor == original_cursor
+
+    def test_update_id_not_in_evals_and_duplicate_name_refused(
+        self, auth_client, project, custom_eval_config
+    ):
+        other = make_custom_eval_config_for_project(
+            project, custom_eval_config, "Existing Sibling Eval"
+        )
+        task = self._make_task(project, custom_eval_config)
+
+        resp_missing = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {"id": str(other.id), "name": "New Name"},
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp_missing.status_code == status.HTTP_400_BAD_REQUEST
+
+        resp_dup = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "name": "Task Should Not Change",
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "name": other.name,
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp_dup.status_code == status.HTTP_400_BAD_REQUEST
+        assert "already exists in this project" in str(get_result(resp_dup))
+        task.refresh_from_db()
+        assert task.name != "Task Should Not Change"
+
+    def test_eval_template_change_counts_as_evals_changed(
+        self, auth_client, project, custom_eval_config, monkeypatch
+    ):
+        from model_hub.models.evals_metric import EvalTemplate
+
+        monkeypatch.setattr(
+            eval_task_views, "start_eval_task_workflow_sync", lambda *a, **kw: None
+        )
+        alt_template = EvalTemplate.objects.create(
+            name=f"alt_template_{uuid.uuid4().hex[:6]}",
+            organization=project.organization,
+            workspace=project.workspace,
+            config={},
+        )
+        task = self._make_task(project, custom_eval_config)
+
+        resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "eval_template": str(alt_template.id),
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        custom_eval_config.refresh_from_db()
+        task.refresh_from_db()
+        assert custom_eval_config.eval_template_id == alt_template.id
+        assert task.continuous_cursor is None

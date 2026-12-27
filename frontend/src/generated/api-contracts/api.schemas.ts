@@ -76346,6 +76346,21 @@ export interface SamplingPreviewResponseApi {
   result: SamplingPreviewResultApi;
 }
 
+export type EvalConfigUpdateItemApiMapping = { [key: string]: unknown };
+
+export type EvalConfigUpdateItemApiConfig = { [key: string]: unknown };
+
+export interface EvalConfigUpdateItemApi {
+  id: string;
+  eval_template?: string;
+  /** @minLength 1 */
+  name?: string;
+  model?: string;
+  mapping?: EvalConfigUpdateItemApiMapping;
+  config?: EvalConfigUpdateItemApiConfig;
+  error_localizer?: boolean;
+}
+
 export type EvalTaskUpdateRequestApiFilters = {
   /** Project scope for the evaluation task. */
   project_id?: string | null;
@@ -76501,6 +76516,7 @@ export interface EvalTaskUpdateRequestApi {
   row_type?: EvalTaskUpdateRequestApiRowType;
   status?: EvalTaskUpdateRequestApiStatus;
   evals?: string[];
+  eval_config_updates?: EvalConfigUpdateItemApi[];
   edit_type: EvalTaskUpdateRequestApiEditType;
   eval_task_id: string;
 }

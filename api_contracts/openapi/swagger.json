@@ -372738,6 +372738,46 @@
                 }
             }
         },
+        "EvalConfigUpdateItem": {
+            "required": [
+                "id"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "eval_template": {
+                    "title": "Eval template",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object"
+                },
+                "config": {
+                    "title": "Config",
+                    "type": "object"
+                },
+                "error_localizer": {
+                    "title": "Error localizer",
+                    "type": "boolean"
+                }
+            }
+        },
         "EvalTaskUpdateRequest": {
             "required": [
                 "edit_type",
@@ -373034,6 +373074,12 @@
                     "items": {
                         "type": "string",
                         "format": "uuid"
+                    }
+                },
+                "eval_config_updates": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalConfigUpdateItem"
                     }
                 },
                 "edit_type": {
