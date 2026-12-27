@@ -121,13 +121,13 @@ def _endpoint_key(
         if fold_path:
             path = path.lower()
         return host, path
-    parts = _parse_lenient(url)
-    if parts is None or not parts.hostname:
+    lenient = _parse_lenient(url)
+    if lenient is None or not lenient.hostname:
         return None
-    host = _normalize_host(parts.hostname)
+    host = _normalize_host(lenient.hostname)
     if not host:
         return None
-    path = _normalize_path(parts.path)
+    path = _normalize_path(lenient.path)
     if fold_path:
         path = path.lower()
     return host, path
