@@ -654,6 +654,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 		models.MarkStreamAccepted(ctx)
 
 		state := newConverseStreamState(modelID, p.errorSecrets()...)
+		var end common.StreamEnd
 		for {
 			select {
 			case <-ctx.Done():
@@ -668,7 +669,10 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 				}
 				return
 			}
-			if msg == nil {
+			if msg == nil { // EOF.
+				if broken := end.Err(ctx); broken != nil {
+					errs <- broken
+				}
 				return
 			}
 
@@ -685,6 +689,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			}
 
 			if chunk != nil {
+				end.Sees(chunk)
 				select {
 				case chunks <- *chunk:
 				case <-ctx.Done():

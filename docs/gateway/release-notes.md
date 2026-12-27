@@ -6193,6 +6193,23 @@ Proof: `TestAFunctionWithoutParametersReachesClaude`, `TestAFunctionWithoutParam
 **Who notices:** applications that offer Claude a function without parameters. **What to do:**
 nothing.
 
+### A stream that Anthropic or Bedrock broke off ends with an error
+
+- When the connection to Anthropic, or to Amazon Bedrock, closed in the middle of a streamed
+  answer, the gateway ended the answer as a complete one. The client gets an error now, after
+  the part that came, as with the other providers. So on `/v1/chat/completions`, in Google's
+  format, and on `/v1/messages` when the gateway translates the answer. A Messages answer that
+  goes through as Anthropic wrote it had the error before.
+- An answer that has its reason to stop is complete, also when the last event after it is
+  missing. A stream that brought nothing of the answer is an error before it starts, as before.
+- What such a call costs does not change.
+
+Proof: `TestAStreamThatBrokeDoesNotEndAsComplete`, `TestABrokenStreamCostsWhatItDid`,
+`TestAStreamIsBrokenWhenItBroughtOutputAndNoEnd`.
+
+**Who notices:** callers who took a half answer for a whole one. **What to do:** nothing, or
+send the request again on this error.
+
 ### A stream that broke off ends with an error
 
 - When Gemini, Vertex or Cohere broke off a stream, the gateway ended it as a complete
