@@ -45,7 +45,8 @@ vi.mock("src/sections/projects/TracesDrawer/TracesDrawer", () => ({
     return <div role="dialog" aria-label="Conversation" />;
   },
 }));
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
   closeSnackbar: vi.fn(),
 }));
