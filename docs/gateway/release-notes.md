@@ -18,12 +18,16 @@ no test is not listed here as a feature.
   host states in its answer all still come first. Calls on credits are priced as before.
 
 **Who notices:** organizations that call another vendor's model on their own key. The
-request log, budgets and spend limits show its cost.
+request log, budgets and spend limits show its cost. A key with a prepaid balance is debited
+for such a call, as in v1.68.
 **What to do:** nothing. To use another price, set an own price for the model.
 
 Proof: `TestOwnKeyCallWithoutAProviderPriceKeepsTheListPrice`,
 `TestOwnKeyCallWithoutAProviderPriceCountsTheTokensItUsed`, `TestCostSourceOrder`,
-`TestOrgPriceWithoutAProviderPriceKeepsTheCacheDiscount`.
+`TestOrgPriceWithoutAProviderPriceKeepsTheCacheDiscount`,
+`TestAnOwnProviderWithAVendorsNameHasPrices`,
+`TestABudgetHoldsForAnOwnProviderWithAVendorsName`,
+`TestABudgetHoldsAndGivesBackAtTheListPrice`, `TestAPrepaidKeyIsDebitedTheListPrice`.
 
 ### The tool search finds the tools that a key can call
 

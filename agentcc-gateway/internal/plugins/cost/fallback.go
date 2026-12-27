@@ -26,7 +26,8 @@ func (p *Plugin) SetStatedCostProviders(f func(rc *models.RequestContext) bool) 
 
 // prepaidKey reports whether rc's key is a managed key with its own prepaid
 // balance, told apart as credits managedKey does. Credits debits it the
-// request's cost in any billing mode, so the fallbacks never price its calls.
+// request's cost in any billing mode, so neither the second price list nor a cost
+// that a response states prices its calls. The list price does (priceAtListPrice).
 func prepaidKey(rc *models.RequestContext) bool {
 	return rc.Metadata["key_type"] == "managed" && rc.Metadata["auth_key_id"] != ""
 }
