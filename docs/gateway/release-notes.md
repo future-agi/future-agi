@@ -1322,6 +1322,23 @@ Proof: `TestGeminiGetsALevelThatItsModelHas`.
 **Who notices:** programs that send `reasoning_effort` to a Gemini model without that level,
 and programs on Anthropic's SDK that turn thinking off. **What to do:** nothing.
 
+### More Gemini names get a level that they have, and a changed setting is named
+
+- Gemini 3.7 Flash, 3.5 Flash and the models for cyber security (`-cyber`) get the nearest
+  level of reasoning that they have. So do `gemini-2.5-pro` and `gemini-2.5-flash` on the
+  Gemini API, where Google answers them with 3.8 Flash and 3.5 Flash-Lite. Google answered
+  400 to a level that these do not have.
+- When the model thinks less or more than `reasoning_effort` asked for, the header
+  `x-agentcc-translation-drops` names `reasoning_effort_unsupported`, or `thinking` for a
+  client of `/v1/messages`. A budget in place of a level is no change.
+- On Amazon Bedrock, a history of tool calls that goes to the model as text, because the
+  request has no tools, is named `tool_history_unsupported`.
+
+Proof: `TestGeminiGetsALevelThatItsModelHas`, `TestTheAnswerNamesWhatWasChangedForTheModel`.
+
+**Who notices:** programs that send `reasoning_effort` to one of these models, and readers of
+the header. **What to do:** nothing.
+
 ### A stored MCP credential shows its last use
 
 - "Last used" under Connectors & MCP > Security & approvals > Credentials stayed empty for

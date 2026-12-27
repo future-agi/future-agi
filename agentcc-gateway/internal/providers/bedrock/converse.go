@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -317,6 +318,9 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 
 	switch {
 	case cr.ToolConfig == nil:
+		if slices.ContainsFunc(cr.Messages, hasToolBlock) {
+			cr.leftOut = append(cr.leftOut, "tool_history") // it goes out as text
+		}
 		cr.Messages = withoutToolBlocks(cr.Messages)
 	case takesClaudesNone(modelID, req):
 		if cr.AdditionalModelRequestFields == nil {
