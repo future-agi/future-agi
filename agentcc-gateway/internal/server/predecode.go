@@ -49,7 +49,7 @@ func preDecodeRefusal(engine *pipeline.Engine, keyStore *auth.KeyStore, tenants 
 				// keeps precedence over 429 rate_limit_exceeded.
 				return nil
 			}
-			if preDecodeCacheActive(engine, tenants, orgID) {
+			if preDecodeCacheActive(engine, tenants, orgID) || preDecodeKeyPolicyActive(engine, tenants, orgID, key) {
 				return nil
 			}
 			return rl.CheckPreDecodeRPM(r.Context(), key)
@@ -78,7 +78,7 @@ func preDecodeRefusal(engine *pipeline.Engine, keyStore *auth.KeyStore, tenants 
 					}
 				}
 			}
-			if rl == nil || preDecodeCacheActive(engine, tenants, orgID) {
+			if rl == nil || preDecodeCacheActive(engine, tenants, orgID) || preDecodeKeyPolicyActive(engine, tenants, orgID, key) {
 				return nil
 			}
 			return rl.CheckPreDecodeRPM(r.Context(), key)
@@ -95,6 +95,27 @@ func preDecodeCacheActive(engine *pipeline.Engine, tenants *tenant.Store, orgID 
 	}
 	cfg := tenants.Get(orgID)
 	return cfg == nil || cfg.Cache == nil || cfg.Cache.Enabled
+}
+
+func preDecodeKeyPolicyActive(engine *pipeline.Engine, tenants *tenant.Store, orgID string, key *auth.APIKey) bool {
+	if engine == nil || engine.Plugin("guardrails") == nil || tenants == nil || orgID == "" || key == nil || key.ID == "" {
+		return false
+	}
+	cfg := tenants.Get(orgID)
+	if cfg == nil || cfg.Guardrails == nil || len(cfg.Guardrails.KeyPolicies) == 0 {
+		return false
+	}
+	for _, pol := range cfg.Guardrails.KeyPolicies {
+		if pol == nil || strings.EqualFold(pol.Mode, "monitor") {
+			continue
+		}
+		for _, kid := range pol.KeyIDs {
+			if kid == key.ID {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func writePreDecodeError(w http.ResponseWriter, r *http.Request, apiErr *models.APIError) {

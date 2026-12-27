@@ -131,7 +131,16 @@ func (p *Plugin) CheckPreDecodeRPM(ctx context.Context, key *auth.APIKey) *model
 		return nil
 	}
 
-	counts, err := reader.ReadCounters(ctx, queries)
+	var (
+		counts []int64
+		resets []int
+		err    error
+	)
+	if rr, ok := reader.(redisstate.CounterResetReader); ok {
+		counts, resets, err = rr.ReadCountersWithReset(ctx, queries, limits)
+	} else {
+		counts, err = reader.ReadCounters(ctx, queries)
+	}
 	if err != nil || len(counts) != len(queries) {
 		return nil
 	}
@@ -141,11 +150,16 @@ func (p *Plugin) CheckPreDecodeRPM(ctx context.Context, key *auth.APIKey) *model
 		if count < limits[i] {
 			continue
 		}
-		w := queries[i].WindowSeconds
-		if w <= 0 {
-			w = redisstate.RPMWindowSeconds
+		var resetSeconds int
+		if i < len(resets) && resets[i] > 0 {
+			resetSeconds = resets[i]
+		} else {
+			w := queries[i].WindowSeconds
+			if w <= 0 {
+				w = redisstate.RPMWindowSeconds
+			}
+			resetSeconds = int(w - (nowSec % w))
 		}
-		resetSeconds := int(w - (nowSec % w))
 		if resetSeconds < 1 {
 			resetSeconds = 1
 		}
