@@ -58,6 +58,9 @@ vi.mock("src/sections/project-detail/CompareDrawer/NoRowsOverlay", () => ({
   default: (content) => content,
 }));
 vi.mock("../UsersEmptyScreen", () => ({ default: () => null }));
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ user: { id: "u-1" } }),
+}));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "test-workspace" }),
 }));
