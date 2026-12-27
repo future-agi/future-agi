@@ -472,11 +472,11 @@ Eval code can import any module installed in the `code-executor` image; there is
 no separate import allowlist, and the jail described below is the boundary. To
 make sure the modules your evals depend on are present, set
 `CODE_EVAL_EXTRA_MODULES` (comma-separated module names, for example
-`yaml,bs4`) in the `code-executor` service's environment. It does not add or
+`numpy,nltk`) in the `code-executor` service's environment. It does not add or
 allow anything: at start the server checks each listed module, logs any that are
 missing, and `/health` returns `503` until they are installed in the image, which
-also marks the container unhealthy (and fails the Helm readiness and liveness
-probes).
+also marks the container unhealthy. Evals that do not need them run all the same;
+the Helm chart's pod gets ready and is not started again for it.
 
 `code-executor` runs **without** `privileged: true`: it starts as UID/GID
 `65534` with a read-only root filesystem, `cap_drop: [ALL]`, only init-time
@@ -491,6 +491,11 @@ namespaces, plus an empty network namespace (`network: "none"`) by default unles
 nftables egress policy allowing only `CODE_EXECUTOR_EGRESS_PORTS` (default
 `80,443`) and blocking loopback, RFC1918, link-local, cloud metadata and any
 `CODE_EXECUTOR_INTERNAL_CIDRS`.
+
+When the log of `code-executor` says at its start that it was started by the files of
+a release up to v1.68, the images are newer than the Compose files or the chart: run
+`git pull`, then `./bin/install`, or upgrade the chart. Until then code evals fail on
+a host that restricts user namespaces, such as Ubuntu 23.10 and later.
 
 Distributed (`docker-compose.distributed.yml`) places `code-executor` on the
 dedicated `executor` network alongside only the backend and worker services
