@@ -27,6 +27,27 @@ export const namedOf = (exchanges) =>
       traceUrl: one.trace_url ?? null,
     }));
 
+/** Whether what a reading laid over the words (`over`, a ReadingOver) is of
+ * these turns: one that came before the words was laid over none of them. */
+export const isLaid = (over, exchanges) =>
+  Boolean(over) && over.lookedIn === exchanges.length;
+
+/**
+ * The place of the turn that broke, where a session begins that was opened
+ * from its topic; null for its beginning. While what draws the reading is on
+ * its way its answer alone says which trace broke; of a recorded call, which
+ * is one trace of many turns, that is not enough.
+ */
+export function breakOf({ exchanges, reading, over = null }) {
+  if (isLaid(over, exchanges)) return over.broke?.index ?? null;
+  const { failure_present: failed, broke_turn: broke } =
+    reading?.diagnosis ?? {};
+  const trace =
+    failed && reading.named.find((one) => one.turn === broke)?.traceId;
+  const turns = exchanges.filter((one) => one.traceId === trace);
+  return turns.length === 1 ? turns[0].index : null;
+}
+
 /** An answer of the transcript endpoint, with or without words, as a Reading
  * (screenTypes); null where no model read the conversation. */
 export function readingOf(answer, lens = DEFAULT_LENS) {

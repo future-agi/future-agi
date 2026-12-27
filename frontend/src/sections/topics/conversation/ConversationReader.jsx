@@ -45,7 +45,10 @@ import ReadingPlace, {
   useLaid,
   useWelcome,
 } from "src/sections/projects/TracesDrawer/ReadingPlace";
-import useSessionReading from "src/sections/projects/TracesDrawer/useSessionReading";
+import useSessionReading, {
+  breakOf,
+  isLaid,
+} from "src/sections/projects/TracesDrawer/useSessionReading";
 import useUnitWords from "src/sections/projects/TracesDrawer/useUnitWords";
 import WordsGone from "src/sections/projects/TracesDrawer/WordsGone";
 import { hostSx } from "./hostStyles";
@@ -301,12 +304,9 @@ function Body({
   const place = useRef(null);
   const { over, soft, meet, lay } = useLaid({
     id,
-    drawn: ready && wordsDrawn.current,
+    drawn: wordsDrawn.current,
     inSight: () => place.current?.inSight() ?? [],
     keep: (change) => place.current?.keep(change),
-  });
-  useEffect(() => {
-    wordsDrawn.current = ready;
   });
 
   // Where it opens: at the turn a link names, from a topic at the one that
@@ -319,7 +319,10 @@ function Body({
     return () => clearTimeout(timer);
   }, [ready]);
   const waits =
-    fromTopic && patient && !over && Boolean(reading || session.waiting);
+    fromTopic &&
+    patient &&
+    !isLaid(over, exchanges) &&
+    Boolean(reading || session.waiting);
   const home = useMemo(() => {
     if (kept.home !== undefined) return kept.home;
     if (!ready || waits) return null;
@@ -327,14 +330,19 @@ function Body({
       ? exchanges.find((item) => item.traceId === startTrace)
       : exchanges.find((item) => item.index + 1 === startTurn);
     if (linked) return linked.index + 1;
-    return fromTopic && over?.broke && over.broke.index !== null
-      ? over.broke.index + 1
+    const broke = fromTopic
+      ? breakOf({ exchanges, reading: session.reading, over })
       : null;
+    return broke === null ? null : broke + 1;
     // Where it opened stays, whatever is laid over the words later.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, waits, Boolean(over), exchanges]);
+  }, [ready, waits, exchanges]);
   const opens = ready && !waits;
   if (opens && kept.home === undefined) kept.home = home;
+  // Only words that are on the screen can be moved by what is laid over them.
+  useEffect(() => {
+    wordsDrawn.current = opens;
+  });
 
   const [shown, setShown] = useState(() => kept.shown ?? null);
   const [open, setOpen] = useState(() => kept.open ?? null);
