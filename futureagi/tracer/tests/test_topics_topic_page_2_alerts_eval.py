@@ -753,7 +753,8 @@ def test_an_alert_leads_to_its_topic_and_good_news_is_no_alarm(
     assert "Open monitor" not in html
     [message] = slack
     header = message["blocks"][0]["text"]["text"]
-    assert page in message["blocks"][1]["text"]["text"]
+    # Slack takes its text escaped, and gives the address back as it is.
+    assert page.replace("&", "&amp;") in message["blocks"][1]["text"]["text"]
     log = UserAlertMonitorLog.objects.get(alert=watch)
     if good:
         said = "Refund status: resolution rate is back above 45%"
