@@ -443,6 +443,16 @@ def test_chips_put_system_dimensions_first_and_stop_at_the_limit():
     assert transcript.chips_for(None) == []
 
 
+def test_whose_and_which_a_unit_is_is_no_chip():
+    """A trace's reading keeps its session under ``session_id``, a session's
+    under the name its spans have."""
+    ids = dict.fromkeys(("user_id", "user.id", "session.id", "session_id"), "8f3a51c2")
+
+    assert transcript.chips_for({**ids, "plan": "free"}) == [
+        {"key": "plan", "label": "Plan", "value": "free"}
+    ]
+
+
 def test_chips_never_show_skill_file_read_evidence():
     attrs = {
         "model": "gpt-5.1-mini",

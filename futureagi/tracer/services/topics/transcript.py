@@ -109,7 +109,7 @@ CHIP_LABELS = {
 }
 # Whose it is and which it is are shown elsewhere, or not at all; and what a
 # tracing library says of its own spans says nothing of the conversation.
-_SKIPPED_KEYS = frozenset({"user_id", "user.id", "session.id"})
+_SKIPPED_KEYS = frozenset({"user_id", "user.id", "session.id", "session_id"})
 _SKIPPED_PREFIX = "gen_ai."
 
 # What the user did, as a reading notes it, in the order a person reads it.
