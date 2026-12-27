@@ -275,10 +275,11 @@ const failedForGood = (message) => message.bad && !message.later;
 
 // The same tool that failed again and again for the same reason says so in
 // one row, that of the last time: how often, by message.
+const kindOf = (message) => `${message.tool?.name}\n${failureOf(message)}`;
 function repeatedFailures(tools) {
   const groups = new Map();
   tools.filter(failedForGood).forEach((message) => {
-    const key = `${message.tool?.name}\n${failureOf(message)}`;
+    const key = kindOf(message);
     groups.set(key, [...(groups.get(key) ?? []), message]);
   });
   const times = new Map();
@@ -349,6 +350,12 @@ function ToolCalls({ messages, x, open, all, opened }) {
     : toolRows(model, tools, { broke: x.n === model.brokeAt, proof, times });
   // Only where the others of its kind are folded away.
   const folds = rows.some((run) => run.length > 1);
+  // The kinds of failure a row of its own counts: a fold leaves them to it.
+  const told = new Set(
+    rows
+      .filter(([message, next]) => !next && times.get(message) > 1)
+      .map(([message]) => kindOf(message)),
+  );
   const isOpen = (message) =>
     opened.has(message.index) !== quoted(model, message);
   return (
@@ -369,14 +376,17 @@ function ToolCalls({ messages, x, open, all, opened }) {
               );
             }
             const again = run.filter((message) => message.later).length;
-            const bad = run.filter(failedForGood).length;
+            const failures = run.filter(failedForGood);
+            const bad = failures.filter((m) => !told.has(kindOf(m))).length;
             const how = [
+              count(run.length, "more call"),
               bad && `${bad} failed`,
               again && `${again} failed and worked later`,
+              !again && !failures.length && "none failed",
             ].filter(Boolean);
             return (
               <Fold key={run[0].index} onClick={() => act.showSteps(x.n)}>
-                {`${count(run.length, "more call")}, ${how.join(", ") || "none failed"}`}
+                {how.join(", ")}
               </Fold>
             );
           })}

@@ -285,9 +285,9 @@ describe("a conversation that broke", () => {
         .getAllByRole("button")
         .map((one) => says(one).replace(/^Tool: /, ""));
     // Four rows at most, so that the question stays above them: what failed
-    // first is folded with the others.
+    // first is folded with the others, and no failure is counted twice.
     expect(rows()).toEqual([
-      "17 more calls, 5 failed",
+      "17 more calls, 1 failed",
       "orders.lookupid 17Failed 5 times: HTTP 503",
       "orders.lookupid 18ok",
       "orders.lookupid 19ok",
