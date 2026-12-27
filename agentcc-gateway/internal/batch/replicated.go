@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -883,8 +884,11 @@ func (p *Processor) runShared(l Lease) {
 		}
 		items = append(items, i)
 	}
+	requests = slices.Clone(requests)
 	free.runAll(ctx, p.stopCh, items, func(idx int) {
-		p.runItem(ctx, cancel, l, idx, requests[idx], free, limits, &lost, &halted, halt)
+		r := requests[idx]
+		requests[idx] = nil // as in processBatch
+		p.runItem(ctx, cancel, l, idx, r, free, limits, &lost, &halted, halt)
 	})
 	free.logTries(l.ID)
 	close(stopHB)

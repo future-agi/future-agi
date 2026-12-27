@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -526,7 +527,11 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 		items[i] = i
 	}
 
+	requests = slices.Clone(requests)
 	free.runAll(ctx, nil, items, func(idx int) {
+		r := requests[idx]
+		requests[idx] = nil // its text goes when the item ends, not with the batch
+
 		row := &itemLog{}
 		defer row.end()
 		itemCtx := models.WithLogRowTaker(models.WithLogSecretBag(withItem(ctx, b.ID, idx)), row.take)
@@ -559,7 +564,7 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 				break // the gateway stops: the refusal is the result
 			}
 			row.drop()
-			resp, metadata, err = p.handler(itemCtx, requests[idx])
+			resp, metadata, err = p.handler(itemCtx, r)
 			if metadata[metaCreditHeld] == "" || !free.refused() {
 				// Held until the write of the result ends, so the places also limit the
 				// answers that wait for it.

@@ -30,7 +30,7 @@ type creditWait struct{ first, longest, end time.Duration }
 
 var defaultCreditWait = creditWait{first: 2 * time.Second, longest: 30 * time.Second, end: 20 * time.Minute}
 
-// places are the calls a batch runs at once, given out in the order asked. A
+// places are the calls a batch runs at once; next tells who gets a free one. A
 // refusal for held credit leaves only the places of the calls that still run, so
 // the batch tries again when one of them ends and not before. Answered items open
 // the others again, one at a time.
@@ -153,8 +153,8 @@ func (p *places) mayRun(ctx context.Context, stop <-chan struct{}, ready chan st
 	return false
 }
 
-// next gives the free places to the items that wait, to those that were refused last.
-// p.mu is held.
+// next gives the free places to the items that wait: first to those that were not sent
+// yet, then to those that were refused. p.mu is held.
 func (p *places) next() {
 	for !p.paused && p.running < p.open {
 		switch {

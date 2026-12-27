@@ -332,12 +332,13 @@ Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps
 
 - Requests of a batch that wait for their turn take less memory.
 
-**Who notices:** nobody. The order of the requests and their results are as before.
+**Who notices:** nobody. The results of a batch are as before.
 
 **What to do:** nothing.
 
 Proof: `TestAnItemHasNoGoroutineBeforeItHasItsPlace`,
-`TestARefusedItemGoesAfterTheItemsThatWereNotSent`.
+`TestARefusedItemGoesAfterTheItemsThatWereNotSent`,
+`TestARequestLeavesTheMemoryWhenItsItemEnds`.
 
 ### A gateway without Redis warns about prepaid keys
 
