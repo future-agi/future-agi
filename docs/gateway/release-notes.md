@@ -1432,6 +1432,19 @@ Proof: `test_an_unknown_cost_is_null`,
 price. **What to do:** treat `null` as "not known", or set a price for the model
 in the gateway's settings.
 
+### `auto` chooses a model of your own key when only its vendor has a price
+
+- An organization that has only its own key of Azure, OpenRouter or another host got
+  `400 no_auto_candidate` for `model: "auto"` when the price list has the model only for its
+  vendor, such as OpenAI's newest models on Azure or Claude on OpenRouter. The model is a
+  candidate again, as in 1.68, and is compared at its vendor's list price.
+- What is chosen on credits does not change.
+
+Proof: `TestR7AutoOwnKeyModelWithoutAProviderPrice`, `TestR7AutoOrgPricingManagedUnchanged`.
+
+**Who notices:** organizations that send `model: "auto"` on their own keys. **What to do:**
+nothing.
+
 ### A model named with its provider in front reaches every provider
 
 - `openai/gpt-5.2`, `groq/llama-3.3-70b-versatile` and the like, the form that
