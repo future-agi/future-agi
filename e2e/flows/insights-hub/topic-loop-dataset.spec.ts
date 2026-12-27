@@ -1,7 +1,6 @@
 import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { POLL, type StateProbe } from '../../lib/state-probe';
-import { topicsLive } from '../../lib/topics-live';
 import { answersNewSession, createEval, drawer, ensureTypesafeKey, EVAL_DONE, expectCard, NOTHING_DONE, onTopic,
   openTopic, rowOf, seedLoopProject, seeAlertInAlerts, seeEvalInTasks, SESSIONS, stopLoop, tile, track, TRACK_DONE,
   ui, UI_READY, undoEval, undoIn, undoTrack, WENT_RIGHT, WENT_WRONG, type LoopProject, type SessionKey,
@@ -106,8 +105,6 @@ test('INSIGHTSHUB-E2E-026: close a topic\'s loop with an eval, a dataset and an 
   const loop = await test.step('seed: 9 sessions, sorted into topics', () =>
     seedLoopProject(actor, probe, testInfo, 'hub26', suffix));
   started = loop;
-  // The card is live Topics', which the Standalone stack leaves off (lib/topics-live.ts).
-  test.skip(!(await topicsLive(actor, loop.projectId)), 'live Topics is off on this stack');
   await ensureTypesafeKey(actor);
 
   await test.step('UI: sign in and open the topic', async () => {

@@ -4,7 +4,6 @@ import { finishStoppedBuild } from '../../lib/environment-seed';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';
 import { POLL, type StateProbe } from '../../lib/state-probe';
-import { topicsLive } from '../../lib/topics-live';
 import { topicPath } from './hub-seed';
 import { importsOf, sendCases } from './loop-environment';
 import { drawer, expectCard, idsOf, NOTHING_DONE, openTopic, rowOf, seedLoopProject, tile, ui, UI_READY, WENT_WRONG,
@@ -82,7 +81,6 @@ test('INSIGHTSHUB-E2E-028: get to a new environment from a topic, connecting the
   const environmentName = `e2e-hub28-env-${suffix}`;
   const loop = await test.step('seed: 9 sessions, sorted into topics', () =>
     seedLoopProject(actor, probe, testInfo, 'hub28', suffix));
-  test.skip(!(await topicsLive(actor, loop.projectId)), 'live Topics is off on this stack');
   const atTopic = (url: URL) => url.pathname === topicPath(loop.projectId, 'want', loop.topicId);
   const step = drawer(page, 'Build tests');
   const banner = page.getByTestId('return-to-topic-banner');

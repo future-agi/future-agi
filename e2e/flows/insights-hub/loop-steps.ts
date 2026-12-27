@@ -6,7 +6,8 @@ import { seedLiveTopics, type SessionOutcome } from '../../lib/live-topics-seed'
 import { sendTrace } from '../../lib/otlp';
 import type { TestActor } from '../../lib/provisioning';
 import { POLL, type StateProbe } from '../../lib/state-probe';
-import { openLicensedTopics, topicPath } from './hub-seed';
+import { topicsLive } from '../../lib/topics-live';
+import { openLicensedTopics, seedProject, topicPath } from './hub-seed';
 
 // Close the loop, the card on a live topic's page: what INSIGHTSHUB-E2E-026, -027 and -028 share. A
 // project with real sessions in two topics, the way to the topic's page, and the two steps every path
@@ -92,10 +93,14 @@ export interface LoopProject {
 export const idsOf = (loop: LoopProject, keys: readonly SessionKey[]) =>
   keys.map((key) => loop.sessions[key].id).sort();
 
-/** `label` names the flow; `suffix` is minted by it. */
+/**
+ * `label` names the flow, and `suffix`, which it mints, is in the name of every topic and session. Skips the
+ * flow where live Topics is off: the card is live Topics', which the Standalone stack leaves off.
+ */
 export async function seedLoopProject(actor: TestActor, probe: StateProbe, testInfo: TestInfo,
   label: string, suffix: string): Promise<LoopProject> {
-  const projectName = `e2e-${label}-${suffix}`;
+  const { id: projectId, name: projectName } = await seedProject(actor, probe, testInfo, label);
+  testInfo.skip(!(await topicsLive(actor, projectId)), 'live Topics is off on this stack');
   const externalId = (name: string) => `e2e-${label}-${name}-${suffix}`;
   const sendTurns = async (name: string, startedAt: number, turns: readonly [string, string][]) => {
     const req = await request.newContext();
@@ -114,7 +119,7 @@ export async function seedLoopProject(actor: TestActor, probe: StateProbe, testI
       return traceIds;
     } finally { await req.dispose(); }
   };
-  const storedIds = async (projectId: string, names: readonly string[]) => {
+  const storedIds = async (names: readonly string[]) => {
     const found = new Map<string, string>();
     await expect.poll(async () => {
       const rows = await probe.ch<{ id: string; external_session_id: string }>(
@@ -129,19 +134,14 @@ export async function seedLoopProject(actor: TestActor, probe: StateProbe, testI
   const now = Date.now();
   const startedAt = (key: SessionKey) => now - SESSIONS[key].hoursAgo * 3_600_000;
   const traceIds = {} as Record<SessionKey, string[]>;
-  // The first trace creates the project, so it goes first and alone.
-  const [first, ...rest] = KEYS;
-  const send = async (key: SessionKey) => {
+  await Promise.all(KEYS.map(async (key) => {
     traceIds[key] = await sendTurns(key, startedAt(key), SESSIONS[key].turns);
-  };
-  await send(first);
-  await Promise.all(rest.map(send));
-  const projects = await probe.pg<{ id: string }>(
-    'SELECT id::text AS id FROM tracer_project WHERE name = $1 AND organization_id = $2',
-    [projectName, actor.organizationId]);
-  expect(projects).toHaveLength(1);
-  const projectId = projects[0].id;
-  const ids = await storedIds(projectId, KEYS);
+  }));
+  const ids = await storedIds(KEYS);
+  // A session is there with its first turn, so its other turns are waited for too.
+  await expect.poll(async () => (await probe.ch<{ id: string }>(
+    'SELECT DISTINCT trace_id AS id FROM spans FINAL WHERE project_id = {p:UUID}', { p: projectId }))
+    .map((row) => row.id).sort(), POLL.SPAN_VISIBLE).toEqual(Object.values(traceIds).flat().sort());
   const sessions = Object.fromEntries(KEYS.map((key) => [key, {
     id: ids.get(externalId(key))!, externalId: externalId(key), traceIds: traceIds[key],
   }])) as Record<SessionKey, StoredSession>;
@@ -164,7 +164,7 @@ export async function seedLoopProject(actor: TestActor, probe: StateProbe, testI
     projectId, projectName, topicId: refunds.id, topicName: refunds.name, otherTopicId: orders.id, sessions,
     sendSession: async (name, turn) => {
       const sent = await sendTurns(name, Date.now(), [turn]);
-      const stored = await storedIds(projectId, [name]);
+      const stored = await storedIds([name]);
       return { id: stored.get(externalId(name))!, externalId: externalId(name), traceIds: sent };
     },
   };

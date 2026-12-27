@@ -3,7 +3,6 @@ import { seedEnvironment } from '../../lib/environment-seed';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';
 import { landEvidenceBatch } from '../../lib/simulate-seed';
-import { topicsLive } from '../../lib/topics-live';
 import { createEval, drawer, ensureTypesafeKey, EVAL_DONE, expectCard, idsOf, NOTHING_DONE, onTopic, openTopic,
   rowOf, seedLoopProject, stopLoop, tile, track, TRACK_DONE, ui, UI_READY, undoEval, undoTrack, WENT_WRONG,
   type LoopProject,
@@ -74,8 +73,6 @@ test('INSIGHTSHUB-E2E-027: close a topic\'s loop with an eval, tests in a linked
   const loop = await test.step('seed: 9 sessions, sorted into topics', () =>
     seedLoopProject(actor, probe, testInfo, 'hub27', suffix));
   started = loop;
-  // The card is live Topics', which the Standalone stack leaves off (lib/topics-live.ts).
-  test.skip(!(await topicsLive(actor, loop.projectId)), 'live Topics is off on this stack');
   await ensureTypesafeKey(actor);
   const environment = await test.step('seed: a built environment of the project\'s agent', async () => {
     const seeded = seedEnvironment({
