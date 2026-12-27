@@ -137,25 +137,37 @@ def _call_trace_or_span_graph(
     simulation_filter: str | None = None,
     fetch_side_effect=None,
 ):
-    if view_kind == "trace":
-        from tracer.views import trace as graph_view
-
-        view_cls = graph_view.TraceView
-    else:
-        from tracer.views import observation_span as graph_view
-
-        view_cls = graph_view.ObservationSpanView
-
     project = SimpleNamespace(
         id=PROJECT_ID,
         organization_id=ORG_ID,
         trace_type="observe",
     )
-    project_scope = MagicMock()
-    project_scope.get.return_value = project
-    monkeypatch.setattr(
-        graph_view, "_project_queryset_for_request", lambda _request: project_scope
-    )
+    if view_kind == "trace":
+        from tracer.views import trace as graph_view
+
+        project_scope = MagicMock()
+        project_scope.filter.return_value.first.return_value = project
+        monkeypatch.setattr(
+            graph_view, "_project_queryset_for_request", lambda _request: project_scope
+        )
+        view_cls = graph_view.TraceView
+    else:
+        from tracer.views import observation_span as graph_view
+
+        monkeypatch.setattr(
+            graph_view.Project.objects, "get", lambda *_args, **_kwargs: project
+        )
+        monkeypatch.setattr(
+            graph_view,
+            "_project_workspace_scope_q",
+            lambda *_args, **_kwargs: object(),
+        )
+        monkeypatch.setattr(
+            graph_view,
+            "_get_request_organization",
+            lambda _request: object(),
+        )
+        view_cls = graph_view.ObservationSpanView
     monkeypatch.setattr(
         graph_view,
         "graph_action_postgres_budget",
