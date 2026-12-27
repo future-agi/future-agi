@@ -62,17 +62,26 @@ Proof: `TestCallIsMarkedWhileItsProviderWorks`, `TestAnsweredCallWithoutASettlem
   runners of Anthropic's SDKs ran the call without the parameter that was cut. It gets
   `max_tokens` now when the arguments of a call end in the middle.
 - A client in Google's format gets `finishReason` `MAX_TOKENS` instead of `STOP`, streamed or
-  not. Google's own SDK does not look at it when it runs functions by itself: it runs a cut
-  call, whose `args` are empty, as before.
+  not.
+- **An answer changes:** a client in Google's format does not get the cut call any more, also
+  when the provider says `length`. It got it with empty `args`, which the model did not
+  write, and Google's own SDK ran it. The text and the whole calls beside it stay. When
+  nothing else is left, the answer has an empty text, so that the chats of Google's SDKs keep
+  the question in their history.
+- A call whose arguments cannot be read, and that was not cut, is left out there too, with
+  `finishReason` `MALFORMED_FUNCTION_CALL`, as Google names it. It had empty `args` as well. A
+  call that has no parameters keeps its empty `args`.
 - Nothing else of these answers changes. Chat and Responses clients get the provider's own
   words, as before.
 
-Proof: `TestAStreamSaysWhenACallWasCut`, `TestTheEndSaysWhenACallWasCut`,
+Proof: `TestAStreamSaysWhenACallWasCut`, `TestACallThatCannotBeReadIsLeftOut`,
 `TestAClientHearsThatAToolCallWasCut`, `TestCallArgumentsSayWhatTheDecoderSays`.
 
 **Who notices:** applications on the SDKs of Anthropic or Google that use tools with a model of
-another provider. **What to do:** nothing for this. An application that runs functions by
-itself looks at the reason first.
+another provider. **What to do:** an application that looks for a function call in each answer
+in Google's format looks at `finishReason` when there is none: with `MAX_TOKENS` it asks again
+with a higher limit, with `MALFORMED_FUNCTION_CALL` it asks again. One that runs the calls of
+a Messages answer by itself looks at `stop_reason` first.
 
 ### A budget counts a stopped stream once, also after a restart
 

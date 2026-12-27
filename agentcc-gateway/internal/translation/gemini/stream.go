@@ -243,14 +243,13 @@ func (a *streamAccumulator) addCalls(deltas []models.ToolCallDelta) {
 	}
 }
 
-// calls returns the calls so far as parts, in their order, and forgets them. The end of
-// the answer says when one of them was cut off.
+// calls returns the calls so far as parts, in their order, and forgets them. One that
+// cannot be read is left out, and the end of the answer says why.
 func (a *streamAccumulator) calls() []geminiPart {
 	var parts []geminiPart
 	for i := 0; i < len(a.toolArgs); i++ {
 		if acc, ok := a.toolArgs[i]; ok {
-			parts = append(parts, functionCallPart(acc.id, acc.name, acc.args.String()))
-			a.last.FinishReason = finishBesideCall(a.last.FinishReason, acc.args.String())
+			parts, a.last.FinishReason = addCall(parts, a.last.FinishReason, acc.id, acc.name, acc.args.String())
 		}
 	}
 	a.toolArgs = make(map[int]*toolCallAccum)
@@ -263,8 +262,8 @@ func (a *streamAccumulator) calls() []geminiPart {
 func (a *streamAccumulator) finish(text string) ([]byte, error) {
 	a.ended = true
 	a.last.Content.Parts = append(textParts(text), a.calls()...)
-	if reason := a.last.FinishReason; len(a.last.Content.Parts) == 0 && (reason == "STOP" || reason == "MAX_TOKENS") {
-		a.last.Content.Parts = []geminiPart{{}}
+	if len(a.last.Content.Parts) == 0 {
+		a.last.Content.Parts = nothingLeft(a.last.FinishReason)
 	}
 	return a.event(a.last, true)
 }
@@ -281,11 +280,15 @@ func (a *streamAccumulator) end() []byte {
 	case a.last != nil && !a.ended:
 		ev, err = a.finish(a.held)
 	case a.ended && (a.unsent || a.held != "" || len(a.toolArgs) > 0):
-		parts := append(textParts(a.held), a.calls()...)
-		if len(parts) == 0 {
-			parts = []geminiPart{{}}
+		said := a.last.FinishReason
+		late := &geminiCandidate{Content: geminiContent{Role: "model", Parts: append(textParts(a.held), a.calls()...)}}
+		if len(late.Content.Parts) == 0 {
+			late.Content.Parts = []geminiPart{{}}
 		}
-		ev, err = a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: parts}}, true)
+		if a.last.FinishReason != said {
+			late.FinishReason = a.last.FinishReason // a late call was left out
+		}
+		ev, err = a.event(late, true)
 	case a.unsent:
 		ev, err = a.event(nil, true)
 	}
