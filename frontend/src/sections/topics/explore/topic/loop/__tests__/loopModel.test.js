@@ -437,19 +437,25 @@ describe("the Build tests tile", () => {
     );
   });
 
-  it("counts tests that another topic made of its sessions, and says so", () => {
-    const there = (sessions, tests) => ({
+  it("counts tests that were made of its sessions elsewhere, and says so", () => {
+    const there = (sessions, tests, covers = tests > 0) => ({
       shared: [
         {
           environment_id: "e1",
           session_ids: Array.from({ length: sessions }, (_, n) => `s${n}`),
           tests,
+          covers,
         },
       ],
     });
     expect(testsState(there(43, 40))).toEqual({
       done: true,
-      text: "Environment · 40 tests through another topic",
+      text: "Environment · 40 tests there already",
+    });
+    // One of its 102 sessions, as a test, leaves the step to do.
+    expect(testsState(there(1, 1, false))).toEqual({
+      done: false,
+      text: "1 already in an environment",
     });
     // Drafts are no tests yet, whoever sent them.
     expect(testsState(there(41, 0))).toEqual({

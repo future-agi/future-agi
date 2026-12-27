@@ -507,14 +507,16 @@ export function nextTests(failing, one = null, others = null) {
 }
 
 /**
- * The most of the topic's sessions one environment has through another topic
- * or a pick in Observe: `{sessions, tests}`, `tests` those that are tests.
+ * The most of the topic's sessions one environment has that were sent from
+ * elsewhere (another topic, a report, Observe): `{sessions, tests}`, `tests`
+ * those that are tests, where they are enough to stand for the topic's own
+ * (`covers`, as the server says it): one test of a hundred is none.
  */
 export function sharedMost(shared) {
   const most = (read) => Math.max(0, ...(shared ?? []).map(read));
   return {
     sessions: most((one) => one.session_ids.length),
-    tests: most((one) => one.tests),
+    tests: most((one) => (one.covers ? one.tests : 0)),
   };
 }
 
@@ -731,10 +733,10 @@ const HOLLOW_NEWS = Object.freeze({
 /**
  * The Build tests tile: `{done, text}`. Done once a dataset has rows or a
  * session is a test in an environment that a run takes; what waits there is
- * said beside it, or alone when nothing is done yet. A session that is a test
- * through another topic (`shared`) counts as one of its own does, whatever
- * days the page shows, and the tile says that it came from there. Null text:
- * nothing was started.
+ * said beside it, or alone when nothing is done yet. Tests sent from elsewhere
+ * (`shared`) count as its own do where they stand for them, whatever days the
+ * page shows, and the tile says that they were there already; too few of them
+ * are said, and leave the step to do. Null text: nothing was started.
  */
 export function testsState({ dataset, tests, shared, situation }) {
   const totals = testTotals(tests);
@@ -754,7 +756,7 @@ export function testsState({ dataset, tests, shared, situation }) {
           : totals.waiting > 0
             ? `${formatCount(totals.waiting)} not drafted yet`
             : others > 0
-              ? `${counted(others, TEST)} through another topic`
+              ? `${counted(others, TEST)} there already`
               : HOLLOW_NEWS[hollow(dataset)] ??
                 (totals.added > 0 ? null : environmentNews(situation));
   if (made.length)

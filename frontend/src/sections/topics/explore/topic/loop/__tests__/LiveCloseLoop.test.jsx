@@ -1417,16 +1417,19 @@ describe("Build tests", () => {
           environment_name: "Support env",
           session_ids: ids,
           tests: ids.length,
+          covers: false,
         },
       ];
 
       it("offers the rest, and says how many are there", async () => {
+        // Two of its 47: the topic is not tested by them.
         h.made = { shared: others(uuid(1), uuid(2)) };
         const panel = await openTests();
-        expect(tile("Build tests")).toHaveAttribute("data-step-done", "true");
+        expect(tile("Build tests")).toHaveAttribute("data-step-done", "false");
         expect(tile("Build tests")).toHaveTextContent(
-          "Environment · 2 tests through another topic",
+          "2 already in an environment",
         );
+        expect(within(card()).getByText("0/3 done")).toBeVisible();
         expect(choice(panel, "Environment")).toBeChecked();
         expect(panel).toHaveTextContent("1 more of 45 that went wrong");
         expect(panel).toHaveTextContent("2 sessions, through another topic");
@@ -1449,18 +1452,33 @@ describe("Build tests", () => {
       });
 
       it("says so when they are all there, and leads to them", async () => {
-        h.made = { shared: others(uuid(1), uuid(2), uuid(3)) };
-        const panel = await openTests({
+        const [all] = others(uuid(1), uuid(2), uuid(3));
+        h.made = { shared: [{ ...all, covers: true }] };
+        const props = {
           topic: { ...topic, outcomes: { resolved: 73, unresolved: 3 } },
-        });
+        };
+        const panel = await openTests(props);
         expect(tile("Build tests")).toHaveAttribute("data-step-done", "true");
+        expect(tile("Build tests")).toHaveTextContent(
+          "Environment · 3 tests there already",
+        );
         expect(panel).toHaveTextContent(
           "is in “Support env” already, through another topic",
         );
+        expect(panel).not.toHaveTextContent("Choose more days");
         click(panel, "Open environment");
         expect(where()).toBe(
           "/dashboard/simulate/environments/env-1?tab=scenarios",
         );
+      });
+
+      it("leads to more days where they are all there, but few of the topic's", async () => {
+        h.made = { shared: others(uuid(1), uuid(2), uuid(3)) };
+        const panel = await openTests({
+          topic: { ...topic, outcomes: { resolved: 73, unresolved: 3 } },
+        });
+        expect(tile("Build tests")).toHaveAttribute("data-step-done", "false");
+        expect(panel).toHaveTextContent("Choose more days to add others.");
       });
     });
 

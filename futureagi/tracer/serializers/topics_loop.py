@@ -111,6 +111,9 @@ class TopicLoopSharedSerializer(serializers.Serializer):
     # or a pick in Observe, and how many of them are tests rather than drafts.
     session_ids = serializers.ListField(child=serializers.CharField())
     tests = serializers.IntegerField()
+    # Whether those tests stand for the topic's own: as many as its step sends
+    # at once, or half of all its sessions that went wrong.
+    covers = serializers.BooleanField()
 
 
 class TopicLoopSerializer(serializers.Serializer):

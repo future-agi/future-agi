@@ -367,6 +367,41 @@ class TestTopicTests:
             )
         ) == set(shared["session_ids"])
 
+    @pytest.mark.parametrize(
+        ("lens", "there", "missing", "covers"),
+        [
+            # Half of all that went wrong, and one fewer.
+            ("want", 3, 3, True),
+            ("want", 2, 3, False),
+            ("short", 3, 3, True),
+            # One of a hundred covers nothing; as many as the step sends do.
+            ("short", 1, 99, False),
+            ("short", loop.HAND_OVER, 60, True),
+        ],
+    )
+    def test_tests_sent_from_elsewhere_stand_for_its_own_where_they_are_enough(
+        self, environment, project, lens, there, missing, covers
+    ):
+        sources = [str(uuid.uuid4()) for _ in range(there)]
+        _sent(
+            environment,
+            project,
+            _topic(project, "Billing"),
+            [Status.ADDED] * there,
+            sources=sources,
+        )
+        refunds = _topic(project, lens=lens)
+        for session_id in (*sources, *(str(uuid.uuid4()) for _ in range(missing))):
+            _sorted_into(refunds, session_id)
+        if lens == "want":
+            # What went right needs no test.
+            for _ in range(8):
+                _sorted_into(refunds, str(uuid.uuid4()), FactOutcome.RESOLVED)
+
+        [shared] = loop.loop_of(project, refunds.id)["shared"]
+
+        assert (shared["tests"], shared["covers"]) == (there, covers)
+
     def test_sessions_the_topic_sent_itself_are_not_shared(self, environment, project):
         refunds = _topic(project)
         made = _sent(environment, project, refunds, [Status.ADDED, Status.DRAFTED])

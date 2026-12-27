@@ -71,6 +71,8 @@ TOPIC_FIELDS = frozenset({RESULT_FIELD, OUTCOME_FIELD, FAILURE_FIELD})
 FILLING_FOR = timedelta(minutes=30)
 # The newest evidence imports of a topic that are read.
 MAX_IMPORTS = 50
+# As many sessions as the step hands to an environment at once.
+HAND_OVER = 50
 # What a sent session is by the status of its case (``EvidenceImportCase``),
 # furthest along first: a test there now, waiting for a review, being drafted
 # or not drafted yet. Any other was left out. An added case is a test once the
@@ -560,11 +562,24 @@ def topic_tests(project, ids: list[str]) -> list[dict]:
     return tests
 
 
+def _covers(project, lens, ids: list[str], tests: int) -> bool:
+    """Whether so many tests of the topic's sessions, sent from elsewhere, stand
+    for its own: as many as its step hands over at once, or half of all its
+    sessions that went wrong. One test of a hundred covers nothing."""
+    if not tests or tests >= HAND_OVER:
+        return bool(tests)
+    wrong = store.assignments(project, lens, topic_ids=ids)
+    if lens != SHORT_LENS:
+        wrong = wrong.filter(fact__outcome__in=WRONG_OUTCOMES)
+    return bool(wrong.order_by()[: 2 * tests + 1].count() <= 2 * tests)
+
+
 def topic_shared(project, ids: list[str], tests: list[dict]) -> list[dict]:
     """For each environment, newest hand-over first, the topic's sessions that
     went wrong and are there through another topic or a pick in Observe: their
-    ``session_ids``, and how many of them are ``tests`` a run takes, not drafts
-    or tests nobody saved. Simulate takes none of them a second time
+    ``session_ids``, how many of them are ``tests`` a run takes, not drafts or
+    tests nobody saved, and whether those stand for the topic's own
+    (``covers``). Simulate takes none of them a second time
     (``imported_observe_sources``), so the topic can't send them. What it sent
     itself is in ``tests`` (``topic_tests``) alone."""
     try:
@@ -628,12 +643,14 @@ def topic_shared(project, ids: list[str], tests: list[dict]) -> list[dict]:
             scenario_key__in=saved.values("scenario_key"),
             variant=0,
         )
+        n_tests = tests_there.values("source_id").distinct().count()
         shared.append(
             {
                 "environment_id": str(one.environment_id),
                 "environment_name": environment_name(one.environment),
                 "session_ids": sorted(states),
-                "tests": tests_there.values("source_id").distinct().count(),
+                "tests": n_tests,
+                "covers": _covers(project, lens, ids, n_tests),
             }
         )
     return shared

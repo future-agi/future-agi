@@ -623,7 +623,7 @@ export function useEnvironmentChoice({
       </>
     ),
     notice: covered
-      ? `Every ${units.one} of this topic that went wrong in this window is in “${nameOf(target)}” already, through another topic. It takes none of them twice.`
+      ? `Every ${units.one} of this topic that went wrong in this window is in “${nameOf(target)}” already, through another topic. It takes none of them twice.${entryOf(shared, target.id)?.covers ? "" : " Choose more days to add others."}`
       : cases.data && !ids.length
         ? none
         : null,
