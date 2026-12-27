@@ -1059,7 +1059,10 @@ export default function HubFrame({
           sx={{
             display: "flex",
             flexDirection: "column",
-            height: "100vh",
+            // As tall as the page's area, which on a phone is the window less
+            // the bar above it; a notice above the hub scrolls away.
+            height: "100%",
+            flexShrink: 0,
             backgroundColor: "background.paper",
           }}
         >
