@@ -15,7 +15,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { keyframes, useTheme } from "@mui/material/styles";
+import { keyframes } from "@mui/material/styles";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
@@ -23,8 +23,8 @@ import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnav
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { answerText, isFailure } from "../instantEvalAnswers";
 import { formatWhen, unitMeta } from "../instantEvalUnits";
-import { answerColor } from "../results/answerColors";
 import { answerState } from "./viz";
+import { useAnswerColor } from "./viz/vizParts";
 import {
   HUB_FIRST_ROWS,
   HUB_MORE_ROWS,
@@ -70,7 +70,7 @@ function sessionsBehind(entry, answer) {
 }
 
 function AnswerCell({ record, question, isUser, showReason = false }) {
-  const theme = useTheme();
+  const colorOf = useAnswerColor();
   const { state, answer, unsure, confidence } = answerState(
     record,
     question.configId,
@@ -116,7 +116,7 @@ function AnswerCell({ record, question, isUser, showReason = false }) {
           height: 8,
           borderRadius: "2px",
           flexShrink: 0,
-          bgcolor: answerColor(question, answer, theme),
+          bgcolor: colorOf(question, answer),
           opacity: unsure ? 0.5 : 1,
         }}
       />

@@ -325,6 +325,9 @@ describe("a sample's estimate for the whole view", () => {
       "≈ 38% No (95% CI 35–41%)",
     );
     expect(sampleEstimate(run, question, "Yes").label).toBe("Yes");
+    // Where Yes is the bad answer, that leads.
+    const refund = { ...question, problemAnswer: "Yes" };
+    expect(sampleEstimate(run, refund, null).label).toBe("Yes");
     expect(
       sampleEstimate({ ...run, sample: { is_sample: false } }, question),
     ).toBeNull();

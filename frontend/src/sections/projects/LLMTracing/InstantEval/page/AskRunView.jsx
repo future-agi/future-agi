@@ -82,7 +82,7 @@ import KeepAnswering from "../results/KeepAnswering";
 import { keepAnswering, stopAnswering } from "../results/liveAnswering";
 import { useJevAvailability } from "../useJevAvailability";
 import { AgreementChip, HubRunMenu, SplitCard } from "./AskOriginParts";
-import { runBack } from "./askOrigin";
+import { askedFromWords, runBack } from "./askOrigin";
 import {
   agreement,
   useAskSplit,
@@ -93,6 +93,7 @@ import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
 import {
   formatShares,
   problemAnswer as namedProblemAnswer,
+  withUnwanted,
 } from "./viz/askAnswers";
 import { InfoTip } from "./viz/vizParts";
 import AskWhyLink from "src/sections/topics/why/AskWhyLink";
@@ -1088,7 +1089,22 @@ export default function AskRunView({
   const rowNoun = unit === "users" ? "sessions" : meta.plural;
   // Its users' sessions are the most it can read, not a count.
   const upTo = unit === "users" ? "up to " : "";
-  const { questions, records, summary } = run;
+  const { questions: runQuestions, records, summary } = run;
+  // The answer you want less of, where the run names one: what its origin
+  // names ("Yes" to "Did this trace fail …?"), "No" for a "did it resolve?"
+  // check.
+  const runProblem =
+    summary?.scope?.origin?.problem ||
+    (summary?.scope?.origin?.check === "resolution" ? "No" : null);
+  // In the hub each question carries it, else the one it names itself, so the
+  // page's colours, estimate and links all speak of one answer.
+  const questions = useMemo(
+    () =>
+      inHub
+        ? runQuestions.map((item) => withUnwanted(item, runProblem))
+        : runQuestions,
+    [inHub, runQuestions, runProblem],
+  );
   const [focus, setFocus] = useState({
     configId: initialQuestion || null,
     answer: null,
@@ -1257,16 +1273,17 @@ export default function AskRunView({
   const origin = summary?.scope?.origin || null;
   // A topic's run that kept no origin (seeded, or from before origins were
   // kept) still goes back to its topic.
-  const back = inHub
+  const cameFrom = inHub
     ? runBack(origin, askedTopic, (lens, topicId) =>
         paths.dashboard.insightsHub.topic(projectId, lens, topicId),
       )
     : null;
-  // The answer you want less of, for the charts' red ring and tones: what
-  // the origin names ("Yes" to "Did this trace fail …?"), "No" for a "did it
-  // resolve?" check, else none (a question typed here is neutral).
-  const problem =
-    origin?.problem || (origin?.check === "resolution" ? "No" : null);
+  // A change explanation is named apart, beside the way back to Ask.
+  const explanation = origin?.kind === "why" ? cameFrom : null;
+  const back = explanation ? null : cameFrom;
+  // The answer you want less of, for the charts' colours, red ring and tones,
+  // or none (a neutral question).
+  const problem = inHub ? question?.problemAnswer || null : runProblem;
   const runDone = run.status === "done";
   const versionSplit = useAskSplit({
     projectId,
@@ -1771,7 +1788,7 @@ export default function AskRunView({
     queryFn: async () =>
       (await findContinuousTask({
         projectId,
-        items: questions,
+        items: runQuestions,
         scopeFilters: liveFilters,
         unit,
         userId: startedBy,
@@ -1815,7 +1832,7 @@ export default function AskRunView({
       const taskId = await keepAnswering({
         projectId,
         unit,
-        items: questions,
+        items: runQuestions,
         scopeFilters: liveFilters,
         userId: startedBy,
         signedInId: user?.id,
@@ -1956,7 +1973,7 @@ export default function AskRunView({
     filters: splitWindow(summary?.scope?.filters).filters,
     dateOption: summary?.scope?.date_preset || "Custom",
     window: run.window,
-    questions: questions.map((item) => ({
+    questions: runQuestions.map((item) => ({
       ...item,
       question: item.fullQuestion || item.question,
     })),
@@ -2068,16 +2085,6 @@ export default function AskRunView({
                   ? hubAskLink(projectId, unit)
                   : sourceViewLink(projectId, unit)
             }
-            // Back on the change explanation this run came from, its first
-            // crumb reads Ask and comes back to this run.
-            state={
-              back && origin?.kind === "why"
-                ? {
-                    from: "ask",
-                    back: `${runPlace.pathname}${runPlace.search}`,
-                  }
-                : undefined
-            }
             title={
               back
                 ? `Back to ${back.label}`
@@ -2093,6 +2100,25 @@ export default function AskRunView({
             <Iconify icon="solar:arrow-left-linear" width={14} />
             {back ? back.label : inHub ? "Ask" : sourceViewTitle(unit)}
           </Link>
+          {/* Somebody opening this run from the list never saw the explanation
+              it was asked from: the line says what it is. There, the first
+              crumb reads Ask and comes back to this run. */}
+          {explanation && (
+            <Link
+              component={RouterLink}
+              to={explanation.href}
+              state={{
+                from: "ask",
+                back: `${runPlace.pathname}${runPlace.search}`,
+              }}
+              underline="hover"
+              color="text.secondary"
+              variant="body2"
+              sx={{ ml: 1.5 }}
+            >
+              {askedFromWords(explanation.label)}
+            </Link>
+          )}
           <Stack
             direction="row"
             spacing={1.5}
@@ -2275,7 +2301,7 @@ export default function AskRunView({
                   // composer, or in the hub's Ask.
                   onEditAsNew={() =>
                     onEditAsNew
-                      ? onEditAsNew(questions, unit, hubSeed({}))
+                      ? onEditAsNew(runQuestions, unit, hubSeed({}))
                       : navigate(
                           askLink(projectId, hubSeed({}), {
                             target: HUB_TARGET,

@@ -1,6 +1,6 @@
 import { answerText, summarizeCounts } from "../instantEvalAnswers";
 import { ANSWER_TYPES } from "../instantEvalPayloads";
-import { formatShare } from "./viz/askAnswers";
+import { formatShare, unwantedAnswer } from "./viz/askAnswers";
 
 // What the charts select, as the filter the rows and export endpoints read:
 //   {time_from, time_to}                   a time range (ISO or epoch ms)
@@ -228,7 +228,10 @@ export function sampleEstimate(run, question, focusAnswer) {
     focusAnswer && !focusAnswer.startsWith("__") ? focusAnswer : null;
   const yesNo = question.answerType === ANSWER_TYPES.YES_NO;
   if (focused || yesNo) {
-    const label = focused || ("No" in counts ? "No" : null);
+    // Without one in focus, the answer you want less of, else "No".
+    const label =
+      focused ||
+      [question.problemAnswer, "No"].find((answer) => answer in counts);
     if (!label) return null;
     const words = estimateWords(answerText(label), share(label));
     return { label, labels: [label], words, parts: [words] };
@@ -325,15 +328,17 @@ export function answeredSplit(item, counts) {
 }
 
 /**
- * The answer a rail card leads with: a Yes/No question's Yes count ("25
- * Yes"); a category question's top answer, as its share in the hub
- * ("Refunds 34%") and as its count on Observe.
+ * The answer a rail card leads with: a Yes/No question's count of the answer
+ * its bar draws red ("24 No"), else of Yes ("25 Yes"); a category question's
+ * top answer, as its share in the hub ("Refunds 34%") and as its count on
+ * Observe.
  */
 export function topAnswer(item, counts, inHub = false) {
   const split = answeredSplit(item, counts);
   if (inHub && item.answerType !== ANSWER_TYPES.CATEGORY) {
-    const yes = split.labels.find((entry) => entry.label === "Yes");
-    if (yes) return `${yes.count.toLocaleString()} Yes`;
+    const label = unwantedAnswer(item) || "Yes";
+    const led = split.labels.find((entry) => entry.label === label);
+    if (led) return `${led.count.toLocaleString()} ${answerText(label)}`;
   }
   const top = [...split.labels].sort((a, b) => b.count - a.count)[0];
   if (!top?.count) return "";

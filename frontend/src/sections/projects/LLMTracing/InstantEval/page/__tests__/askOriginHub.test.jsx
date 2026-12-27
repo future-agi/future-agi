@@ -196,8 +196,15 @@ describe("a run seeded from a change explanation, in the hub", () => {
       },
     });
     renderRun(runOf({ origin, counts: { Yes: 190, No: 810 } }));
-    const back = screen.getByRole("link", { name: "The explanation" });
-    expect(back).toHaveAttribute("href", WHY_PAGE);
+    // The way back is Ask's; the explanation is named for what it is.
+    expect(screen.getByRole("link", { name: "Ask" })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/\/ask/),
+    );
+    const from = screen.getByRole("link", {
+      name: "Asked from: the explanation of a change",
+    });
+    expect(from).toHaveAttribute("href", WHY_PAGE);
     const card = await screen.findByRole("region", { name: "Split" });
     expect(
       within(card).getByRole("heading", { name: "Split by prompt version" }),
@@ -210,6 +217,16 @@ describe("a run seeded from a change explanation, in the hub", () => {
     expect(
       within(card).getByRole("group", { name: "Earlier versions: 15.0% Yes" }),
     ).toBeInTheDocument();
+    // Each bar is as long as its number says, and Yes is as red here as on
+    // the rest of the page.
+    const fills = [...card.querySelectorAll("[aria-hidden] > div")];
+    expect(fills.map((fill) => getComputedStyle(fill).width)).toEqual([
+      "25%",
+      "15%",
+    ]);
+    expect(fills[0]).toHaveStyle({
+      backgroundColor: theme.palette.status.danger.solid,
+    });
     // "Yes" is the problem answer here, and the newer version has more.
     expect(card.querySelector('[data-worse="newer"]')).not.toBeNull();
     // Its ⓘ names the days both sides were read, as the design does.
@@ -231,8 +248,9 @@ describe("a run seeded from a change explanation, in the hub", () => {
   it("hands the explanation its way back to this run (its Ask crumb)", async () => {
     serve({ split: { by: "prompt_version", available: false } });
     const here = "/dashboard/insights/project-1/ask?run=task-1";
-    renderRun(runOf({ origin }), here);
-    fireEvent.click(screen.getByRole("link", { name: "The explanation" }));
+    const label = "Why did error rate rise?";
+    renderRun(runOf({ origin: { ...origin, label } }), here);
+    fireEvent.click(screen.getByRole("link", { name: `Asked from: ${label}` }));
     expect(placed.current.pathname).toBe(WHY_PAGE);
     expect(placed.current.state).toEqual({ from: "ask", back: here });
   });
@@ -246,6 +264,35 @@ describe("a run seeded from a change explanation, in the hub", () => {
       ),
     );
     expect(screen.queryByRole("region", { name: "Split" })).toBeNull();
+  });
+});
+
+describe("a question whose bad answer is Yes", () => {
+  const swatch = (name) =>
+    within(screen.getByRole("region", { name: "Timeline of answers" }))
+      .getByRole("button", { name })
+      .querySelector("[aria-hidden]");
+  const questions = [
+    {
+      ...QUESTION,
+      question:
+        "Did the agent say the refund was done while the tool said pending?",
+    },
+  ];
+
+  it("leads its estimate with Yes and draws it in the card's red", async () => {
+    serve();
+    renderRun(
+      runOf({ questions, sample: SAMPLE, counts: { Yes: 350, No: 650 } }),
+    );
+    expect(screen.getByText(/^≈ 35% Yes/)).toBeInTheDocument();
+    expect(screen.queryByText(/^≈ 65% No/)).toBeNull();
+    expect(swatch(/^Yes/)).toHaveStyle({
+      backgroundColor: theme.palette.status.danger.solid,
+    });
+    expect(swatch(/^No/)).toHaveStyle({
+      backgroundColor: theme.palette.text.disabled,
+    });
   });
 });
 
