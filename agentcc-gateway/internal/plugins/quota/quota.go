@@ -22,6 +22,12 @@ import (
 // Redis hangs.
 const redisCmdTimeout = 1 * time.Second
 
+// What a refused caller is told, on the model routes and for a tool call.
+const (
+	TotalSpendPausedMessage = "Gateway requests paused — monthly total spend cap reached. Adjust your spend limit or contact support."
+	StateUnavailableMessage = "Unable to verify organization quota and spend-cap state. Retry shortly."
+)
+
 type RedisClient interface {
 	redis.Scripter
 	Get(ctx context.Context, key string) *redis.StringCmd
@@ -81,6 +87,19 @@ func (p *Plugin) SpendPaused(ctx context.Context, orgID string) (bool, error) {
 		return false, err
 	}
 	return credits.Val() != "" || total.Val() != "", nil
+}
+
+// TotalSpendPaused reports whether the platform has paused everything the org
+// spends. A pause of its model credits alone is not one.
+func (p *Plugin) TotalSpendPaused(ctx context.Context, orgID string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, redisCmdTimeout)
+	defer cancel()
+
+	total, err := p.rdb.Get(ctx, fmt.Sprintf("pause:%s:total_spend", orgID)).Result()
+	if err == redis.Nil {
+		return false, nil
+	}
+	return total != "", err
 }
 
 // readPauses runs pipe and fails when one of the pauses in it was not read. Another
@@ -153,7 +172,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 			Status:     http.StatusServiceUnavailable,
 			Type:       models.ErrTypeServer,
 			Code:       "budget_state_unavailable",
-			Message:    "Unable to verify organization quota and spend-cap state. Retry shortly.",
+			Message:    StateUnavailableMessage,
 			RetryAfter: "1",
 		})
 	}
@@ -166,7 +185,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 			Status:  http.StatusTooManyRequests,
 			Type:    models.ErrTypeRateLimit,
 			Code:    "usage_paused",
-			Message: "Gateway requests paused — monthly total spend cap reached. Adjust your spend limit or contact support.",
+			Message: TotalSpendPausedMessage,
 		}).MarkLimitRefusal())
 	}
 
