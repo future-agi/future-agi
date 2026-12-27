@@ -68,6 +68,10 @@ from model_hub.models.evals_metric import Feedback
 from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel
 from model_hub.models.run_prompt import PromptVersion
 from model_hub.models.score import Score
+from model_hub.services.annotation_label_archive import (
+    LabelInUseError,
+    archive_label,
+)
 from model_hub.utils.eval_playground_span_context import (
     TraceSpansUnavailable,
     build_span_context,
@@ -6581,18 +6585,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 id=label_id,
                 organization=_get_request_organization(request),
             )
-            # Check if label is in use by active annotation tasks
-            if Annotations.objects.filter(labels=label_id, deleted=False).exists():
-                return self._gm.bad_request(
-                    "Cannot delete label: it is in use by active annotation tasks"
-                )
-            label.delete()
-            Score.objects.filter(
-                label_id=label_id, organization=_get_request_organization(request)
-            ).update(deleted=True)
+            archive_label(label, refuse_if_in_use=True)
 
             return self._gm.success_response(
                 {"message": "Annotation label deleted successfully"}
+            )
+        except LabelInUseError:
+            return self._gm.bad_request(
+                "Cannot delete label: it is in use by active annotation tasks"
             )
         except AnnotationsLabels.DoesNotExist:
             return self._gm.bad_request("Annotation label not found")
