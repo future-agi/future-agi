@@ -674,6 +674,8 @@ const SpanGrid = React.forwardRef(
       const annotationColumns = generateAnnotationColumnsForTracing(
         grouping["Annotation Metrics"] || [],
         showMetricsIds,
+        // A row of this list holds one value of a score, not one per person.
+        { perAnnotator: false },
       );
       delete grouping["Annotation Metrics"];
       const columnDefsResult = Object.entries(grouping).flatMap(
