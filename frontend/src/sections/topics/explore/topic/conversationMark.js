@@ -18,11 +18,12 @@ export function focusConversation(id) {
 /** The address of a conversation at a turn, which its trace names, its list
  * fixed to the dates it was read in: the page takes the last days for an
  * address without them, so a link opened later would show another list behind
- * it. A turn's number is only in links sent before, and goes. */
-export function conversationLink(href, { id, trace, start, end }) {
+ * it. `turn`, its number, is for one far down: it says which page to read. */
+export function conversationLink(href, { id, trace, turn, start, end }) {
   const url = new URL(href);
   url.searchParams.set("example", id);
-  url.searchParams.delete("turn");
+  if (turn) url.searchParams.set("turn", turn);
+  else url.searchParams.delete("turn");
   if (trace) url.searchParams.set("trace", trace);
   else url.searchParams.delete("trace");
   if (start && end) {

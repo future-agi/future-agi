@@ -97,6 +97,15 @@ export default function TopicTranscript({
   const [id, show] = useAhead(addressed, open);
   // What a link says is of the opened one, not of the next one.
   const linked = id === addressed;
+  // The same object while the page is drawn again, for the screen looks for
+  // the turn only once.
+  const at = useMemo(
+    () =>
+      linked && (trace || named)
+        ? { traceId: trace ?? undefined, turn: named ?? undefined }
+        : undefined,
+    [linked, trace, named],
+  );
   const one = unitOf(unitOne);
   const [opened, onOpened] = useOpened(topicId);
   // Which part Next goes through: at first as the list it was opened from,
@@ -158,12 +167,13 @@ export default function TopicTranscript({
     [],
   );
   // The topic's address, for it brings the list along.
-  const copyLink = (traceId) => {
+  const copyLink = (traceId, turn) => {
     const { start: since, end } = range;
     copyToClipboard(
       conversationLink(window.location.href, {
         id,
         trace: traceId,
+        turn,
         start: since,
         end,
       }),
@@ -199,11 +209,7 @@ export default function TopicTranscript({
         projectId={projectId}
         unit={one}
         rowData={{ session_id: String(id) }}
-        at={
-          linked && (trace || named)
-            ? { traceId: trace ?? undefined, turn: named ?? undefined }
-            : undefined
-        }
+        at={at}
         topic={topic}
         known={row}
         labels={labels}

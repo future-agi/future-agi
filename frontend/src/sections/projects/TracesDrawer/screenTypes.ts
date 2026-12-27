@@ -141,9 +141,10 @@ export interface SessionScreenProps {
   /** In the menu only. */
   more?: ScreenAction[];
   removal?: Removal | null;
-  /** `at`: the trace of the turn one is on. Left out: the session's own
-   * address. */
-  copyLink?(at: string | null): void;
+  /** `at`: the trace of the turn one is on, `turn` its number below the first
+   * page, which finds it without reading all that stands before it. Left out:
+   * the session's own address. */
+  copyLink?(at: string | null, turn: number | null): void;
   /** "narrow": beside the map's panel. "page": the session's own address. */
   width?: "wide" | "narrow" | "page";
 }

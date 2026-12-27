@@ -1077,8 +1077,8 @@ function ScopedTopic({
     data.metrics?.find((m) => m.id === measure);
   const unit = value?.unit ?? "pct";
   const example = params.get("example");
-  // A link to a conversation can name one of its turns: by its trace, or by a
-  // number in links that were sent before.
+  // A link to a conversation can name one of its turns: by its trace, with its
+  // number where it is far down, or by that alone in links sent before.
   const exampleTrace = params.get("trace");
   const exampleTurn = Number(params.get("turn")) || null;
   // `row`: what the card or list it is opened from knows of it. From a list

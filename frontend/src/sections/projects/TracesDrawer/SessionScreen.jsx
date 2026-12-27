@@ -414,13 +414,14 @@ const SessionScreen = React.forwardRef(function SessionScreen(
       index === null
         ? null
         : exchanges.find((one) => one.index === index) ?? null;
-    if (copyLink) copyLink(turn?.traceId ?? null);
+    // Below the first page its number finds the turn without reading all that
+    // stands before it.
+    const number = turn && turn.index >= 10 ? turn.index + 1 : null;
+    if (copyLink) copyLink(turn?.traceId ?? null, number);
     else {
       const address = paths.dashboard.observeSession(projectId, sessionId, {
         traceId: turn?.traceId,
-        // Below the first page its number finds the turn without reading all
-        // that stands before it.
-        turn: turn && turn.index >= 10 ? turn.index + 1 : null,
+        turn: number,
       });
       copyToClipboard(`${window.location.origin}${address}`);
     }
