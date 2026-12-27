@@ -17,6 +17,50 @@ export function remarkHtmlAsText() {
 
 // ---- The reading size: a whole message, not a remark ----
 
+// The HTML a model writes into its Markdown: line breaks, bold and slanted
+// words, lists and tables.
+const SIMPLE_TAG =
+  /<(\/?)(br|b|strong|i|em|s|sub|sup|p|ul|ol|li|table|thead|tbody|tr|th|td)(?=[\s/>])[^<>]*>/gi;
+const ANY_TAG = /<[!?/a-z]/i;
+const UNPAIRED = new Set(["br"]);
+
+/** A text without that HTML. */
+export const withoutSimpleHtml = (text) => text.replace(SIMPLE_TAG, " ");
+
+/** Whether a text may hold such HTML. */
+export const hasSimpleHtml = (text) => text.search(SIMPLE_TAG) >= 0;
+
+/**
+ * remark plugin: such HTML stays markup, for the sanitizer that runs after it.
+ * All other HTML becomes text, and so does a tag nobody closed: "put it in a
+ * <b> tag" is a sentence about HTML.
+ */
+export function remarkSimpleHtml() {
+  return (tree) => {
+    const nodes = [];
+    const collect = (node) => {
+      if (node.type === "html") nodes.push(node);
+      node.children?.forEach(collect);
+    };
+    collect(tree);
+    const tagsOf = (node) =>
+      [...node.value.matchAll(SIMPLE_TAG)].map(([, closes, name]) => ({
+        name: name.toLowerCase(),
+        by: closes ? -1 : 1,
+      }));
+    const isSimple = (node) => !ANY_TAG.test(withoutSimpleHtml(node.value));
+    const open = new Map();
+    nodes
+      .filter(isSimple)
+      .flatMap(tagsOf)
+      .forEach(({ name, by }) => open.set(name, (open.get(name) ?? 0) + by));
+    const isPaired = ({ name }) => UNPAIRED.has(name) || open.get(name) === 0;
+    nodes.forEach((node) => {
+      if (!isSimple(node) || !tagsOf(node).every(isPaired)) node.type = "text";
+    });
+  };
+}
+
 const FLOW = new Set(["root", "blockquote", "listItem"]);
 
 /**

@@ -3,8 +3,8 @@
 // numbers from five lines up that are neither copied nor searched; code and
 // tables scroll in themselves and fade where they go on; headings keep under
 // those of the page they stand in; every block runs the way its first letter
-// does. The rules of the body stay: no raw HTML, no remote image.
-import React, { useMemo } from "react";
+// does. The rules of the body stay: no HTML but the simplest, no remote image.
+import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Markdown from "react-markdown";
 import { Box, ButtonBase } from "@mui/material";
@@ -39,7 +39,8 @@ const HIDE = "data-hide";
 
 /** A piece of code with its head. */
 function ReadingCode({ node, children, [HIDE]: hide }) {
-  const [ref, look] = useGoesOn();
+  const [wraps, setWraps] = useState(false);
+  const [ref, look] = useGoesOn(wraps);
   const { dataLang, dataLines, dataNote } = node?.properties ?? {};
   const name = dataLang && dataLang !== "Code" ? dataLang : "";
   return (
@@ -49,6 +50,14 @@ function ReadingCode({ node, children, [HIDE]: hide }) {
           {name || "Code"}
           {dataNote}
         </span>
+        {/* Only beside code that is wider than its box. */}
+        <ButtonBase
+          className="md-wrap"
+          aria-pressed={wraps}
+          onClick={() => setWraps((was) => !was)}
+        >
+          Wrap lines
+        </ButtonBase>
         <ButtonBase
           className="md-copy"
           aria-label={name ? `Copy the ${name} code` : "Copy the code"}
@@ -67,6 +76,7 @@ function ReadingCode({ node, children, [HIDE]: hide }) {
         tabIndex={0}
         aria-label={name ? `${name} code` : "Code"}
         data-numbered={dataLines >= NUMBERED_FROM ? "" : undefined}
+        data-wraps={wraps ? "" : undefined}
         style={{ "--n": `${String(dataLines || 1).length}ch` }}
       >
         {children}
@@ -161,10 +171,10 @@ const READING_SX = {
   },
   "& .md-h": { font: "inherit", fontWeight: 600 },
   "& > * + .md-h": { mt: "18px" },
-  "& strong": { fontWeight: 600 },
+  "& strong, & b": { fontWeight: 600 },
   // Emphasis by weight, between the text and what is strong: the letters have
   // no italics of their own, and Chinese and Arabic have none at all.
-  "& em": { fontStyle: "normal", fontWeight: 500 },
+  "& em, & i": { fontStyle: "normal", fontWeight: 500 },
   "& hr": {
     border: 0,
     borderTop: "1px solid",
@@ -195,7 +205,6 @@ const READING_SX = {
   "& .md-codehead": {
     display: "flex",
     alignItems: "center",
-    justifyContent: "space-between",
     height: 30,
     pl: "12px",
     pr: "4px",
@@ -203,8 +212,23 @@ const READING_SX = {
     color: "text.tertiary",
     borderBottom: "1px solid",
     borderBottomColor: "border.subtle",
+    "& > span": {
+      flex: 1,
+      minWidth: 0,
+      overflow: "hidden",
+      whiteSpace: "nowrap",
+      textOverflow: "ellipsis",
+    },
   },
-  "& .md-copy": {
+  "& .md-code:not(:has(pre[data-wide], pre[data-wraps])) .md-wrap": {
+    display: "none",
+  },
+  "& .md-wrap[aria-pressed='true']": {
+    bgcolor: "action.selected",
+    color: "text.primary",
+  },
+  "& .md-copy, & .md-wrap": {
+    flex: "none",
     height: 24,
     px: "6px",
     borderRadius: "4px",
@@ -231,6 +255,16 @@ const READING_SX = {
     minWidth: "100%",
   },
   "& .ln": { display: "block" },
+  // Lines that wrap go on under their first letter, not under their number.
+  "& .md-code pre[data-wraps]": {
+    whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
+    "& code": { width: "auto" },
+    "&[data-numbered] .ln": {
+      pl: "calc(var(--n) + 24px)",
+      textIndent: "calc(-1 * (var(--n) + 24px))",
+    },
+  },
   "& pre[data-numbered] .ln::before": {
     content: "attr(data-n)",
     display: "inline-block",
