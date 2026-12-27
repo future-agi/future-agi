@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
+from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import (
     ClusterSource,
@@ -88,7 +89,13 @@ def _make_project_and_cluster(
 ) -> tuple[Organization, Project]:
     org = Organization.objects.create(name=f"Org {uuid.uuid4().hex[:6]}")
     ws = Workspace.objects.create(name="WS", organization=org)
-    project = Project.objects.create(name=f"Proj {uuid.uuid4().hex[:6]}", workspace=ws)
+    project = Project.objects.create(
+        name=f"Proj {uuid.uuid4().hex[:6]}",
+        organization=org,
+        workspace=ws,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
     group = TraceErrorGroup.objects.create(
         cluster_id=cluster_id,
         project=project,
