@@ -76346,21 +76346,6 @@ export interface SamplingPreviewResponseApi {
   result: SamplingPreviewResultApi;
 }
 
-export type EvalConfigUpdateItemApiMapping = { [key: string]: string };
-
-export type EvalConfigUpdateItemApiConfig = { [key: string]: string };
-
-export interface EvalConfigUpdateItemApi {
-  id: string;
-  eval_template?: string;
-  /** @minLength 1 */
-  name?: string;
-  model?: string;
-  mapping?: EvalConfigUpdateItemApiMapping;
-  config?: EvalConfigUpdateItemApiConfig;
-  error_localizer?: boolean;
-}
-
 export type EvalTaskUpdateRequestApiFilters = {
   /** Project scope for the evaluation task. */
   project_id?: string | null;
@@ -76491,6 +76476,21 @@ export const EvalTaskUpdateRequestApiEditType = {
   edit_rerun: "edit_rerun",
   fresh_run: "fresh_run",
 } as const;
+
+export type EvalConfigUpdateItemApiMapping = { [key: string]: string };
+
+export type EvalConfigUpdateItemApiConfig = { [key: string]: string };
+
+export interface EvalConfigUpdateItemApi {
+  id: string;
+  eval_template?: string;
+  /** @minLength 1 */
+  name?: string;
+  model?: string;
+  mapping?: EvalConfigUpdateItemApiMapping;
+  config?: EvalConfigUpdateItemApiConfig;
+  error_localizer?: boolean;
+}
 
 export interface EvalTaskUpdateRequestApi {
   sampling_policy?: SamplingPolicyApi;
