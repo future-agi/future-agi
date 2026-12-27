@@ -750,6 +750,8 @@ class TestSimulationEvalMetricParity:
         organization,
         workspace,
     ):
+        import clickhouse_connect
+
         from simulate.models import CallExecution
         from simulate.services.run_results_v3_expressions import MAX_SCORE_TEXT_LENGTH
         from simulate.services.run_results_v3_queries import build_run_analytics
@@ -758,7 +760,11 @@ class TestSimulationEvalMetricParity:
         )
 
         execution, scenario = run
-        client = ch_schema
+        client = clickhouse_connect.get_client(
+            host=os.environ.get("CH_TEST_HOST", "localhost"),
+            port=int(os.environ.get("CH_TEST_PORT", "18123")),
+            database=_TEST_DATABASE,
+        )
         now = datetime.now(UTC)
         now_str = now.strftime("%Y-%m-%d %H:%M:%S")
         agent_version_id = str(uuid.uuid4())
@@ -1069,6 +1075,7 @@ class TestSimulationEvalMetricParity:
                 "simulate_agent_version",
             ):
                 client.command(f"TRUNCATE TABLE {_TEST_DATABASE}.{tbl}")
+            client.close()
 
 
 # ===========================================================================
