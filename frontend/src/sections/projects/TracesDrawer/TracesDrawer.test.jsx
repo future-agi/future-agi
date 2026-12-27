@@ -30,6 +30,7 @@ import {
   fireEvent,
   render,
   screen,
+  userEvent,
   waitFor,
   within,
 } from "src/utils/test-utils";
@@ -621,6 +622,49 @@ describe("Where it is open", () => {
     expect(screen.queryByTestId("trace-detail-drawer")).toBeNull();
     expect(turnsShown()).toEqual([1, 2, 3]);
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("keeps Tab in itself where it covers the page, and only there", async () => {
+    serve(three());
+    const width = window.innerWidth;
+    try {
+      window.innerWidth = 720;
+      render(
+        <>
+          <button type="button">In the page behind</button>
+          {drawer()}
+        </>,
+      );
+      await showsTurns([1, 2, 3]);
+      const box = screen.getByTestId("session-screen");
+      expect(screen.getByRole("dialog", { name: "Session" })).toHaveAttribute(
+        "aria-modal",
+        "true",
+      );
+      const stops = () =>
+        [
+          ...box.querySelectorAll(
+            "a[href], button, input, summary, [tabindex]",
+          ),
+        ].filter((el) => el.tabIndex >= 0 && !el.disabled);
+      act(() => stops().at(-1).focus());
+      await userEvent.tab();
+      expect(stops()[0]).toHaveFocus();
+      await userEvent.tab({ shift: true });
+      expect(stops().at(-1)).toHaveFocus();
+
+      act(() => {
+        window.innerWidth = 1440;
+        window.dispatchEvent(new Event("resize"));
+      });
+      const dialog = screen.getByRole("dialog", { name: "Session" });
+      expect(dialog).not.toHaveAttribute("aria-modal");
+      act(() => stops().at(-1).focus());
+      await userEvent.tab();
+      expect(box).not.toContainElement(document.activeElement);
+    } finally {
+      window.innerWidth = width;
+    }
   });
 
   it("asks for nothing while it is closed, and begins anew after it was", async () => {

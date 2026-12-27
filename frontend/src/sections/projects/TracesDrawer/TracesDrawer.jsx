@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Portal } from "@mui/material";
+import FocusTrap from "@mui/material/Unstable_TrapFocus";
 import SideDrawer from "src/components/side-drawer";
 import FalconAISidebar from "src/sections/falcon-ai/FalconAISidebar";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
@@ -25,6 +26,19 @@ const NARROW = 480;
 const usualIn = (room) =>
   Math.max(LEAST, Math.min(MOST, Math.round(room * SHARE)));
 const mostIn = (room) => Math.round(room * PULLED_SHARE);
+
+/** What Tab stops at in the screen, in its order: only what one sees. */
+const stopsIn = (root) =>
+  [
+    ...root.querySelectorAll(
+      "a[href], button, input, select, textarea, summary, [tabindex]",
+    ),
+  ].filter(
+    (el) =>
+      el.tabIndex >= 0 &&
+      !el.disabled &&
+      (el.checkVisibility?.({ visibilityProperty: true }) ?? true),
+  );
 
 function useRoom(taken) {
   const [room, setRoom] = useState(() => window.innerWidth);
@@ -118,6 +132,10 @@ const TracesDrawer = ({ open, onClose, rowData, width = "wide", ...props }) => {
   };
 
   const canPull = width === "wide" && !whole;
+  // Where nothing of the page is left in sight, as on a phone or with much
+  // zoom, Tab goes round in the screen. Beside a page one sees, or beside the
+  // assistant, it goes on to that.
+  const covers = open && px >= room && !assistant;
   return (
     // A persistent drawer renders in place, not in a portal: inside another
     // drawer it would be hidden with that one.
@@ -132,6 +150,7 @@ const TracesDrawer = ({ open, onClose, rowData, width = "wide", ...props }) => {
         PaperProps={{
           role: "dialog",
           "aria-label": "Session",
+          "aria-modal": covers || undefined,
           sx: {
             width: px,
             height: "100vh",
@@ -143,27 +162,39 @@ const TracesDrawer = ({ open, onClose, rowData, width = "wide", ...props }) => {
           },
         }}
       >
-        <SessionScreen
-          {...props}
-          ref={setScreen}
-          open={open}
-          memory={memory.current}
-          onClose={close}
-          rowData={rowData}
-          width={width}
-          fullWidth={
-            canPull
-              ? {
-                  on: isFull,
-                  toggle: () => setWidth(isFull ? null : most),
-                }
-              : null
-          }
+        <FocusTrap
+          open={covers}
+          getTabbable={stopsIn}
+          // The drawer and the screen look after the focus themselves, and what
+          // lies over them, as an open trace or a menu, may take it.
+          disableAutoFocus
+          disableEnforceFocus
+          disableRestoreFocus
         >
-          {canPull && (
-            <Grip width={px} onPull={pull} onUsual={() => setWidth(null)} />
-          )}
-        </SessionScreen>
+          <div tabIndex={-1} style={{ display: "contents" }}>
+            <SessionScreen
+              {...props}
+              ref={setScreen}
+              open={open}
+              memory={memory.current}
+              onClose={close}
+              rowData={rowData}
+              width={width}
+              fullWidth={
+                canPull
+                  ? {
+                      on: isFull,
+                      toggle: () => setWidth(isFull ? null : most),
+                    }
+                  : null
+              }
+            >
+              {canPull && (
+                <Grip width={px} onPull={pull} onUsual={() => setWidth(null)} />
+              )}
+            </SessionScreen>
+          </div>
+        </FocusTrap>
       </SideDrawer>
     </Portal>
   );
