@@ -148,7 +148,7 @@ describe("what the page counts of a claim", () => {
   it("goes on where the numbers of a list start again", () => {
     const list = (n) =>
       Array.from({ length: n }, (_, k) => `${k + 1}. name`).join("\n");
-    const claim = "Agent gave only 15 when asked for 20.";
+    const claim = "Agent gave only 15 when asked for 20 names.";
     const reply = `Girls:\n${list(10)}\n\nBoys:\n${list(5)}`;
     expect(line(read("Give me 20 names", reply, "Short", claim))).toBe(
       "15 items in its lists, the user asked for “20”.",
@@ -161,7 +161,7 @@ describe("what the page counts of a claim", () => {
         "Give me 50 ideas",
         lines.join("\n"),
         "Short",
-        "Agent gave few when asked for 50.",
+        "Agent gave few when asked for 50 ideas.",
       ).counted;
     const ten = Array.from({ length: 10 }, (_, k) => k + 1);
     expect(counted(ten.map(() => "- idea"))).toMatchObject({
