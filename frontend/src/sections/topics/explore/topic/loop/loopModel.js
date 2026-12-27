@@ -786,7 +786,15 @@ export function errorStart(now) {
 
 // The alert a count goal saves: back under N units a day.
 export const COUNT_KIND = "volume_below";
-const LEVEL_KINDS = new Set(["measure_below", "measure_above"]);
+// The alerts that set a measure against a line; any other watches something
+// else than a rate.
+export const LEVEL_KINDS = new Set(["measure_below", "measure_above"]);
+
+/** Units a day, as an average gives them: "4.3", "12", "1,268". */
+export const dailyCount = (value) =>
+  value >= 10
+    ? formatCount(Math.round(value))
+    : String(Number(value.toFixed(1)));
 
 /**
  * What a falls-short topic counts, `{now, goal}` units a day: the server's

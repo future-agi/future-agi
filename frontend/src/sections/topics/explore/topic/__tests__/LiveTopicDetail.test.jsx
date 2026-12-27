@@ -1321,6 +1321,37 @@ describe("live topic facts", () => {
     expect(search().get("action")).toBe("watch");
   });
 
+  it.each([
+    [
+      { kind: "volume_below", threshold: 560, last_value: 393.86 },
+      "Now394 sessions a day · alert under 560",
+    ],
+    [
+      { kind: "volume_below", threshold: 4, last_value: 5.29 },
+      "Now5.3 sessions a day · alert under 4",
+    ],
+    // How much it grew is no rate either; its line says it.
+    [{ kind: "volume_jump", threshold: 50, last_value: 35 }, null],
+  ])("reads a count as a count, not as a rate: %j", (watched, now) => {
+    const alert = {
+      id: "a1",
+      measure: "topic_volume",
+      status: "on",
+      frequency_min: 60,
+      level: { judged: true, units: 5514, needed: 30, days: 14 },
+      ...watched,
+    };
+    h.detail.mockReturnValue({ data: detail({ alert }) });
+    h.alerts.mockReturnValue({ data: { alerts: [alert] } });
+    mount();
+    fireEvent.click(screen.getByText("Alert on"));
+    const view = screen.getByRole("dialog", { name: "Alert: Refund status" });
+    expect(within(view).queryByTestId("alert-bullet")).toBeNull();
+    expect(view).not.toHaveTextContent(/now\d+%/);
+    if (now)
+      expect(within(view).getByTestId("alert-count")).toHaveTextContent(now);
+  });
+
   it("names and reads an alert by its own measure, not the page's", () => {
     h.detail.mockReturnValue({
       data: detail({

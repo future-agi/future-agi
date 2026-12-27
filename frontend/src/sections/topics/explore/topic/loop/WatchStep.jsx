@@ -6,10 +6,7 @@ import { Button, Link, Stack, TextField, Typography } from "@mui/material";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { useDebounce } from "src/hooks/use-debounce";
 import { paths } from "src/routes/paths";
-import {
-  formatCount,
-  formatPercent,
-} from "src/sections/projects/Insights/insightsFormat";
+import { formatPercent } from "src/sections/projects/Insights/insightsFormat";
 import {
   useAlertLevel,
   useDeleteTopicAlert,
@@ -22,6 +19,7 @@ import {
   VIEW_MS,
   capital,
   counted,
+  dailyCount,
   daysWords,
   emailsOf,
   errorStart,
@@ -68,12 +66,6 @@ function saveError(failure) {
     ? `The alert wasn't saved: ${said.trim().replace(/\.?$/, ".")}`
     : "The alert wasn't saved. Try again.";
 }
-
-/** Units a day, as an average gives them: "4.3", "12", "1,268". */
-const daily = (value) =>
-  value >= 10
-    ? formatCount(Math.round(value))
-    : String(Number(value.toFixed(1)));
 
 export default function WatchStep({
   n,
@@ -272,7 +264,7 @@ export default function WatchStep({
       ? `from ${past.percent}% ${above ? "on" : "down"}`
       : null;
   const lineNote = quiet
-    ? `All ${units.many} are down, so the line counts as ${daily(quiet)} now.`
+    ? `All ${units.many} are down, so the line counts as ${dailyCount(quiet)} now.`
     : tellsAt
       ? `It tells you ${tellsAt}: with ${counted(level.units, units)} over ${daysWords(level.days)}, a rate closer to ${lineOf}% could be chance.`
       : over
@@ -294,7 +286,7 @@ export default function WatchStep({
   const nowText = !hasNow
     ? null
     : counts
-      ? `${daily(reads)} a day ${when}.`
+      ? `${dailyCount(reads)} a day ${when}.`
       : `${formatPercent(reads)} ${errors ? "had an error" : "resolved"} ${when}.`;
   const watchHelp =
     problem ?? crossed ?? [nowText, watchNote].filter(Boolean).join(" ");
