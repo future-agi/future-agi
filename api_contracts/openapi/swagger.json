@@ -372766,11 +372766,19 @@
                 },
                 "mapping": {
                     "title": "Mapping",
-                    "type": "object"
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
                 },
                 "config": {
                     "title": "Config",
-                    "type": "object"
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
                 },
                 "error_localizer": {
                     "title": "Error localizer",

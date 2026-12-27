@@ -3947,9 +3947,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     candidate = copy.copy(cfg)
                     candidate._state = copy.copy(cfg._state)
                     candidate._state.fields_cache = dict(cfg._state.fields_cache)
-                    for field_name, field_value in (
-                        cfg_serializer.validated_data.items()
-                    ):
+                    for (
+                        field_name,
+                        field_value,
+                    ) in cfg_serializer.validated_data.items():
                         setattr(candidate, field_name, field_value)
 
                     row_changed = any(

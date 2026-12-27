@@ -76346,9 +76346,9 @@ export interface SamplingPreviewResponseApi {
   result: SamplingPreviewResultApi;
 }
 
-export type EvalConfigUpdateItemApiMapping = { [key: string]: unknown };
+export type EvalConfigUpdateItemApiMapping = { [key: string]: string };
 
-export type EvalConfigUpdateItemApiConfig = { [key: string]: unknown };
+export type EvalConfigUpdateItemApiConfig = { [key: string]: string };
 
 export interface EvalConfigUpdateItemApi {
   id: string;

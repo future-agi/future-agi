@@ -177978,8 +177978,8 @@ export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
         eval_template: zod.guid().optional(),
         name: zod.string().min(1).optional(),
         model: zod.string().optional(),
-        mapping: zod.looseObject({}).optional(),
-        config: zod.looseObject({}).optional(),
+        mapping: zod.record(zod.string(), zod.string()).optional(),
+        config: zod.record(zod.string(), zod.string()).optional(),
         error_localizer: zod.boolean().optional(),
       }),
     )
