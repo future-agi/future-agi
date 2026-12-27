@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -36,7 +37,8 @@ var defaultCreditWait = creditWait{first: 2 * time.Second, longest: 30 * time.Se
 // the others again, one at a time.
 type places struct {
 	wait creditWait
-	room Room // see Room.WaitToStart; nil when nothing is counted
+	room Room        // see Room.Start; nil when nothing is counted
+	full atomic.Bool // the room is: no other item of the batch starts
 	// gate has the places of all batches. A place here comes with one there.
 	gate   *sharedPlaces
 	tenant string
@@ -99,8 +101,7 @@ func (p *places) runAll(ctx context.Context, stop <-chan struct{}, items []int, 
 	<-ended
 }
 
-// take waits for a place, for an item that was refused. It reports false, and holds
-// none, once ctx or stop ends.
+// take waits for a place, for an item that was refused, and then as mayRun.
 func (p *places) take(ctx context.Context, stop <-chan struct{}) bool {
 	ready := make(chan struct{})
 	p.mu.Lock()
@@ -120,11 +121,18 @@ func (p *places) first(ctx context.Context, stop <-chan struct{}) bool {
 	return p.mayRun(ctx, stop, nil)
 }
 
-// mayRun waits for what an item needs besides its place here.
+// mayRun waits for what an item needs besides its place here: the memory of a result, and
+// a place among all batches. It reports false, and holds none, once ctx or stop ends, or
+// the memory is full.
 func (p *places) mayRun(ctx context.Context, stop <-chan struct{}, ready chan struct{}) bool {
 	for {
-		if p.room != nil {
-			p.room.WaitToStart(ctx, stop)
+		// Memory first: an item that waits for it keeps no place from the batches that may go on.
+		ok := !p.full.Load()
+		if ok && p.room != nil {
+			var full bool
+			if ok, full = p.room.Start(ctx, stop); full {
+				p.full.Store(true)
+			}
 		}
 		ended := ctx.Err() != nil
 		select {
@@ -132,12 +140,15 @@ func (p *places) mayRun(ctx context.Context, stop <-chan struct{}, ready chan st
 			ended = true
 		default:
 		}
-		if ended || !p.gate.take(ctx, stop, p) {
+		if !ok {
 			break
 		}
-		// Results that came while it waited for the place can have filled the memory. An
-		// item that waits for memory keeps no place from the batches that may go on.
-		if p.room == nil || p.room.MayStart() {
+		if ended || !p.gate.take(ctx, stop, p) {
+			p.noResult()
+			break
+		}
+		// Results that came while it waited for the place can have filled the memory.
+		if p.room == nil || p.room.StillFits() {
 			return true
 		}
 		p.gate.leave(p)
@@ -151,6 +162,13 @@ func (p *places) mayRun(ctx context.Context, stop <-chan struct{}, ready chan st
 		p.next()
 	}
 	return false
+}
+
+// noResult gives back the memory that take got for an item that has no result.
+func (p *places) noResult() {
+	if p.room != nil {
+		p.room.Ended(0)
+	}
 }
 
 // next gives the free places to the items that wait: first to those that were not sent
@@ -207,6 +225,7 @@ func (p *places) refused() bool {
 		return false
 	}
 	p.gate.leave(p)
+	p.noResult()
 	p.triedAgain++
 	p.running--
 	if p.opened { // too early: open the next one later

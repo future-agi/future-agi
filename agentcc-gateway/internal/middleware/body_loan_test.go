@@ -180,7 +180,7 @@ func TestTheLoanAndTheResultsShareTheBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const mib, body = 1 << 20, plannedPerByte << 20
 		budget := NewBodyBudget(100*mib, 50*mib, 0, 0)
-		budget.ResultsMayUse(0, 0, 1<<40)
+		budget.ResultsMayUse(0, 0, 1<<40, 0)
 		loan, results := budget.Loan(1<<40, 7), &BatchRoom{budget: budget.tracker, org: bodyTenant{key: "b"}}
 		var told atomic.Int32
 		loan.Notify(func() { told.Add(1) })

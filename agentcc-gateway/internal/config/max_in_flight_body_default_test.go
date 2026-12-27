@@ -211,8 +211,31 @@ func TestBatchResultsGetTheMemoryThatIsLeft(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if room, least, most := cfg.BatchResultsBytes(); room != tc.want || least != tc.least || most != tc.most {
+		if room, least, most, _ := cfg.BatchResultsBytes(); room != tc.want || least != tc.least || most != tc.most {
 			t.Errorf("%s: %d bytes, at least %d, at most %d; want %d, %d, %d", name, room, least, most, tc.want, tc.least, tc.most)
+		}
+	}
+}
+
+// One batch alone may fill the memory up to 185 MiB below the limit, or nine tenths of it.
+func TestTheMostOfOneBatch(t *testing.T) {
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(-1))
+	const mib = 1 << 20
+	for name, tc := range map[string]struct {
+		cache        bool
+		memory, want int64
+	}{
+		"1 GiB":                     {memory: 819 * mib, want: 634 * mib},
+		"2 GiB":                     {memory: 1638 * mib, want: 1453 * mib},
+		"4 GiB":                     {memory: 3280 * mib, want: 2952 * mib},
+		"1 GiB with a cache":        {cache: true, memory: 819 * mib, want: 534 * mib},
+		"no memory limit to follow": {memory: math.MaxInt64},
+	} {
+		debug.SetMemoryLimit(tc.memory)
+		cfg := DefaultConfig()
+		cfg.Cache.Enabled, cfg.Cache.MaxSizeBytes = tc.cache, 100*mib
+		if _, _, _, whole := cfg.BatchResultsBytes(); whole != tc.want {
+			t.Errorf("%s: %d MiB, want %d", name, whole/mib, tc.want/mib)
 		}
 	}
 }
@@ -233,7 +256,7 @@ func TestTheDefaultPartsFitTheMemory(t *testing.T) {
 				continue // the least of the bodies
 			}
 			answers, _ := cfg.AnswerBytes()
-			results, least, _ := cfg.BatchResultsBytes()
+			results, least, _, _ := cfg.BatchResultsBytes()
 			all := 240*mib + caches + 7*cfg.Server.MaxInFlightBodyBytes + answers/4*5
 			if results > least && all+results > limit || all > limit {
 				t.Errorf("limit of %d MiB, cache %t: %d MiB and %d MiB for results", limit/mib, cache, all/mib, results/mib)
