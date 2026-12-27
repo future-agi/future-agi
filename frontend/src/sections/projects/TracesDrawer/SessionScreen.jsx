@@ -769,14 +769,21 @@ const SessionScreen = React.forwardRef(function SessionScreen(
           moreRef.current
         }
         onClose={closeNoLabels}
-        anchorOrigin={{ vertical: "top", horizontal: "left" }}
-        transformOrigin={{ vertical: "bottom", horizontal: "left" }}
+        // Over the button at the foot of the column, or under the menu.
+        anchorOrigin={{
+          vertical: wide ? "top" : "bottom",
+          horizontal: wide ? "left" : "right",
+        }}
+        transformOrigin={{
+          vertical: wide ? "bottom" : "top",
+          horizontal: wide ? "left" : "right",
+        }}
         slotProps={{
           paper: {
             role: "dialog",
             "aria-label": "Annotations",
             sx: {
-              mt: "-8px",
+              mt: wide ? "-8px" : "4px",
               width: 336,
               maxWidth: "calc(100vw - 32px)",
               display: "grid",
