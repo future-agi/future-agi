@@ -20,7 +20,10 @@ import {
   RIGHT,
   WRONG,
 } from "src/sections/projects/TracesDrawer/reading/verdictModel";
-import { sessionsParams } from "../../explore/api/topicSessionsApi";
+import {
+  fetchReading,
+  sessionsParams,
+} from "../../explore/api/topicSessionsApi";
 import { saveVerdict } from "../../explore/api/verdictsApi";
 
 const transcript = (result) =>
@@ -51,6 +54,11 @@ describe("what the reader's list asks for", () => {
   it.each([
     ["every id", { kind: "ids", limit: 5000 }],
     ["the ids of those that ended badly", { kind: "ids", ended_badly: true }],
+    [
+      "the ids of those that ended one way",
+      { kind: "ids", outcome: "partial" },
+    ],
+    ["how many ended each way", { kind: "ids", limit: 1, outcomes: true }],
     ["the first page", { kind: "all", page_size: 20, offset: 0 }],
     [
       "a later page with its words",
@@ -69,6 +77,26 @@ describe("what the reader's list asks for", () => {
   it("would be refused for a parameter that is not", () => {
     const params = { ...sessionsParams(PROJECT, { kind: "all" }), wrods: true };
     expect(checked(params).ok).toBe(false);
+  });
+});
+
+describe("what the session screen asks of a reading", () => {
+  const asked = async (options) => {
+    http.get.mockClear();
+    http.get.mockResolvedValue({ data: { status: true, result: refund() } });
+    await fetchReading(
+      "8f3a51c2-0000-4000-8000-0000000000aa",
+      "u1",
+      "want",
+      options,
+    );
+    const [[url, config]] = http.get.mock.calls;
+    return validateContractedRequestConfig({ method: "get", url, ...config });
+  };
+
+  it("is known to the contract, with every trace or with those it names", async () => {
+    expect(await asked()).toMatchObject({ ok: true });
+    expect(await asked({ everyTrace: true })).toMatchObject({ ok: true });
   });
 });
 

@@ -154797,7 +154797,7 @@
         "/tracer/topics/transcript/": {
             "get": {
                 "operationId": "tracer_topics_transcript_list",
-                "description": "One unit's conversation: its messages, a timeline marking where it\nbroke, its topic in the lens, and where it opens in Observe.",
+                "description": "One unit's conversation: its messages, a timeline marking where it\nbroke, its topic in the lens, and where it opens in Observe. Without\n``words`` only its reading, with the traces of the turns that names.",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -154822,6 +154822,20 @@
                         "default": "want",
                         "maxLength": 64,
                         "minLength": 1
+                    },
+                    {
+                        "name": "words",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": true
+                    },
+                    {
+                        "name": "all_traces",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -155574,6 +155588,13 @@
                     },
                     {
                         "name": "ended_badly",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "outcomes",
                         "in": "query",
                         "required": false,
                         "type": "boolean",
@@ -156788,6 +156809,19 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "navigation",
+                        "in": "query",
+                        "description": "What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "list",
+                            "none",
+                            "only"
+                        ],
+                        "default": "list"
                     },
                     {
                         "name": "user_id",
@@ -404399,6 +404433,39 @@
             },
             "x-nullable": true
         },
+        "TopicSessionsOutcomes": {
+            "required": [
+                "resolved",
+                "partial",
+                "escalated",
+                "unresolved",
+                "unclear"
+            ],
+            "type": "object",
+            "properties": {
+                "resolved": {
+                    "title": "Resolved",
+                    "type": "integer"
+                },
+                "partial": {
+                    "title": "Partial",
+                    "type": "integer"
+                },
+                "escalated": {
+                    "title": "Escalated",
+                    "type": "integer"
+                },
+                "unresolved": {
+                    "title": "Unresolved",
+                    "type": "integer"
+                },
+                "unclear": {
+                    "title": "Unclear",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
         "TopicSessions": {
             "required": [
                 "total",
@@ -404440,6 +404507,9 @@
                 },
                 "checked": {
                     "$ref": "#/definitions/TopicSessionsChecked"
+                },
+                "outcomes": {
+                    "$ref": "#/definitions/TopicSessionsOutcomes"
                 }
             }
         },
@@ -405914,6 +405984,17 @@
                     "title": "Navigation context",
                     "type": "string",
                     "description": "JSON-encoded object."
+                },
+                "navigation": {
+                    "title": "Navigation",
+                    "description": "What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.",
+                    "type": "string",
+                    "enum": [
+                        "list",
+                        "none",
+                        "only"
+                    ],
+                    "default": "list"
                 },
                 "user_id": {
                     "title": "User id",

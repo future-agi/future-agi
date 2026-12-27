@@ -89095,6 +89095,14 @@ export interface TopicSessionsCheckedApi {
   right: number;
 }
 
+export interface TopicSessionsOutcomesApi {
+  resolved: number;
+  partial: number;
+  escalated: number;
+  unresolved: number;
+  unclear: number;
+}
+
 export interface TopicSessionsApi {
   total: number;
   rows: TopicExampleCardApi[];
@@ -89102,6 +89110,7 @@ export interface TopicSessionsApi {
   daily: TopicSessionsDayApi[] | null;
   ids?: string[];
   checked?: TopicSessionsCheckedApi | null;
+  outcomes?: TopicSessionsOutcomesApi;
 }
 
 export interface TopicSessionsResponseApi {
@@ -89780,9 +89789,23 @@ export interface TraceSessionDetailResponseApi {
   result: TraceSessionDetailResultApi;
 }
 
+/**
+ * What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.
+ */
+export type TraceSessionRetrieveQueryApiNavigation =
+  (typeof TraceSessionRetrieveQueryApiNavigation)[keyof typeof TraceSessionRetrieveQueryApiNavigation];
+
+export const TraceSessionRetrieveQueryApiNavigation = {
+  list: "list",
+  none: "none",
+  only: "only",
+} as const;
+
 export interface TraceSessionRetrieveQueryApi {
   /** JSON-encoded object. */
   navigation_context?: string;
+  /** What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces. */
+  navigation?: TraceSessionRetrieveQueryApiNavigation;
   user_id?: string;
   /**
    * JSON-encoded canonical filter list.
@@ -109024,6 +109047,8 @@ export type TracerTopicsTranscriptListParams = {
    * @maxLength 64
    */
   lens?: string;
+  words?: boolean;
+  all_traces?: boolean;
 };
 
 export type TracerTopicsVerdictsListParams = {
@@ -109143,6 +109168,7 @@ export type TracerTopicsSessionsListParams = {
    */
   limit?: number;
   ended_badly?: boolean;
+  outcomes?: boolean;
   /**
    * @minimum 0
    * @maximum 5000
@@ -109350,6 +109376,10 @@ export type TracerTraceSessionListSessionsParams = {
 
 export type TracerTraceSessionQueryParams = {
   navigation_context?: string;
+  /**
+   * What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.
+   */
+  navigation?: TracerTraceSessionQueryNavigation;
   user_id?: string;
   /**
    * @minLength 1
@@ -109369,6 +109399,15 @@ export type TracerTraceSessionQueryParams = {
    */
   page_size?: number;
 };
+
+export type TracerTraceSessionQueryNavigation =
+  (typeof TracerTraceSessionQueryNavigation)[keyof typeof TracerTraceSessionQueryNavigation];
+
+export const TracerTraceSessionQueryNavigation = {
+  list: "list",
+  none: "none",
+  only: "only",
+} as const;
 
 export type TracerTraceListParams = {
   /**

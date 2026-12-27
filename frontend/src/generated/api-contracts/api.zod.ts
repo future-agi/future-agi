@@ -202285,12 +202285,16 @@ export const TracerTopicsTrackCreateResponse = zod.object({
 
 /**
  * One unit's conversation: its messages, a timeline marking where it
-broke, its topic in the lens, and where it opens in Observe.
+broke, its topic in the lens, and where it opens in Observe. Without
+``words`` only its reading, with the traces of the turns that names.
  */
 export const tracerTopicsTranscriptListQueryUnitIdMax = 128;
 
 export const tracerTopicsTranscriptListQueryLensDefault = `want`;
 export const tracerTopicsTranscriptListQueryLensMax = 64;
+
+export const tracerTopicsTranscriptListQueryWordsDefault = true;
+export const tracerTopicsTranscriptListQueryAllTracesDefault = false;
 
 export const TracerTopicsTranscriptListQueryParams = zod.object({
   project_id: zod.guid(),
@@ -202300,6 +202304,10 @@ export const TracerTopicsTranscriptListQueryParams = zod.object({
     .min(1)
     .max(tracerTopicsTranscriptListQueryLensMax)
     .default(tracerTopicsTranscriptListQueryLensDefault),
+  words: zod.boolean().default(tracerTopicsTranscriptListQueryWordsDefault),
+  all_traces: zod
+    .boolean()
+    .default(tracerTopicsTranscriptListQueryAllTracesDefault),
 });
 
 export const tracerTopicsTranscriptListResponseStatusDefault = true;
@@ -203011,6 +203019,7 @@ export const tracerTopicsSessionsListQueryLimitDefault = 1000;
 export const tracerTopicsSessionsListQueryLimitMax = 5000;
 
 export const tracerTopicsSessionsListQueryEndedBadlyDefault = false;
+export const tracerTopicsSessionsListQueryOutcomesDefault = false;
 export const tracerTopicsSessionsListQueryOffsetMin = 0;
 export const tracerTopicsSessionsListQueryOffsetMax = 5000;
 
@@ -203042,6 +203051,7 @@ export const TracerTopicsSessionsListQueryParams = zod.object({
   ended_badly: zod
     .boolean()
     .default(tracerTopicsSessionsListQueryEndedBadlyDefault),
+  outcomes: zod.boolean().default(tracerTopicsSessionsListQueryOutcomesDefault),
   offset: zod
     .number()
     .min(tracerTopicsSessionsListQueryOffsetMin)
@@ -203166,6 +203176,15 @@ export const TracerTopicsSessionsListResponse = zod.object({
         }),
         zod.null(),
       ])
+      .optional(),
+    outcomes: zod
+      .object({
+        resolved: zod.number(),
+        partial: zod.number(),
+        escalated: zod.number(),
+        unresolved: zod.number(),
+        unclear: zod.number(),
+      })
       .optional(),
   }),
 });
@@ -204387,6 +204406,7 @@ export const TracerTraceSessionQueryParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerTraceSessionQueryQueryNavigationDefault = `list`;
 export const tracerTraceSessionQueryQueryFiltersDefault = `[]`;
 
 export const tracerTraceSessionQueryQuerySortParamsDefault = `[]`;
@@ -204399,6 +204419,12 @@ export const tracerTraceSessionQueryQueryPageSizeMax = 500;
 
 export const TracerTraceSessionQueryQueryParams = zod.object({
   navigation_context: zod.string().optional(),
+  navigation: zod
+    .enum(["list", "none", "only"])
+    .default(tracerTraceSessionQueryQueryNavigationDefault)
+    .describe(
+      "What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.",
+    ),
   user_id: zod.string().optional(),
   filters: zod
     .string()
@@ -204491,6 +204517,7 @@ export const TracerTraceSessionQueryCreateParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerTraceSessionQueryCreateBodyNavigationDefault = `list`;
 export const tracerTraceSessionQueryCreateBodyFiltersDefault = `[]`;
 
 export const tracerTraceSessionQueryCreateBodySortParamsDefault = `[]`;
@@ -204503,6 +204530,12 @@ export const tracerTraceSessionQueryCreateBodyPageSizeMax = 500;
 
 export const TracerTraceSessionQueryCreateBody = zod.object({
   navigation_context: zod.string().optional().describe("JSON-encoded object."),
+  navigation: zod
+    .enum(["list", "none", "only"])
+    .default(tracerTraceSessionQueryCreateBodyNavigationDefault)
+    .describe(
+      "What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.",
+    ),
   user_id: zod.string().optional(),
   filters: zod
     .string()

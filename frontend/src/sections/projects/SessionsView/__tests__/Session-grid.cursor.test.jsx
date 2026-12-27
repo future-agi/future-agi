@@ -1598,3 +1598,107 @@ describe("SessionGrid opened from a topic", () => {
     expect(useTopicFilterMeta.getState().sessions).toBeNull();
   });
 });
+
+describe("SessionGrid opening a session", () => {
+  const known = {
+    ...row(1),
+    project_id: "project-9",
+    start_time: "2026-12-01T10:00:00Z",
+    duration: 12,
+    total_cost: 0.5,
+    total_tokens: 40,
+    total_traces_count: 3,
+    user_id: "user-1",
+  };
+  // The row as the grid holds it: its list is known by that very object.
+  let held;
+  const press = (event = {}) =>
+    act(async () => gridState.props.onRowClicked({ data: held, event }));
+  const loaded = async (props) => {
+    getMock.mockResolvedValueOnce(
+      sessionResponse({ rows: [known], hasMore: false, nextCursor: null }),
+    );
+    renderGrid(props);
+    const params = makeParams();
+    await getRows(params);
+    [held] = params.success.mock.calls[0][0].rowData;
+  };
+
+  beforeEach(() => {
+    getMock.mockReset();
+    gridState.drawer = null;
+  });
+
+  it("hands over what the row knows and the list it stands in", async () => {
+    await loaded();
+    await press();
+    expect(gridState.drawer).toMatchObject({
+      open: true,
+      projectId: "project-1",
+      rowData: { session_id: "session-1" },
+      facts: {
+        startedAt: "2026-12-01T10:00:00Z",
+        durationMs: 12_000,
+        traces: 3,
+        cost: 0.5,
+        tokens: 40,
+        userId: "user-1",
+        observed: false,
+      },
+      navigationContext: { workspace_id: "workspace-1" },
+    });
+  });
+
+  it("counts every press, for the same row opens again after Next", async () => {
+    await loaded();
+    await press();
+    const first = gridState.drawer.rowData.opened;
+    await press();
+    expect(gridState.drawer.rowData.opened).toBe(first + 1);
+  });
+
+  it("marks the row of the session that is shown, for as long as it is", async () => {
+    await loaded();
+    const box = screen.getByTestId("session-grid").parentElement.parentElement;
+    const marks = () =>
+      [...document.styleSheets]
+        .flatMap((sheet) => [...sheet.cssRules])
+        .map((rule) => rule.selectorText ?? "")
+        .filter(
+          (rule) =>
+            rule.includes("row-id") &&
+            [...box.classList].some((name) => rule.includes(`.${name} `)),
+        );
+    const row1 = expect.stringContaining('.ag-row[row-id="session-1"]');
+    const row2 = expect.stringContaining('.ag-row[row-id="session-2"]');
+    expect(marks()).toEqual([]);
+    await press();
+    expect(marks()).toEqual([row1]);
+    act(() => gridState.drawer.onShow("session-2"));
+    expect(marks()).toEqual([row2]);
+    act(() => gridState.drawer.onClose());
+    expect(marks()).toEqual([]);
+  });
+
+  it("opens the row's own project where the list holds several", async () => {
+    await loaded({ projectId: undefined });
+    await press();
+    expect(gridState.drawer.projectId).toBe("project-9");
+  });
+
+  it.each(["metaKey", "ctrlKey"])(
+    "opens the session's address beside with %s",
+    async (key) => {
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      await loaded();
+      await press({ [key]: true });
+      expect(open).toHaveBeenCalledWith(
+        "/dashboard/observe/project-1/session/session-1",
+        "_blank",
+        "noopener",
+      );
+      expect(gridState.drawer).toBeNull();
+      open.mockRestore();
+    },
+  );
+});

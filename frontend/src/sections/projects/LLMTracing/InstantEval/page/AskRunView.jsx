@@ -1421,6 +1421,18 @@ export default function AskRunView({
     const record = tableRows[openedAt + offset];
     if (record) setOpened(record);
   };
+  // A session's screen goes through them itself: "3 of 40".
+  const besideOpened = (offset) =>
+    openedAt >= 0 ? tableRows[openedAt + offset] : undefined;
+  const sessionWalk = {
+    index: openedAt,
+    total: Math.max(tableTotal ?? 0, tableRows.length),
+    prevId: besideOpened(-1)?.id ?? null,
+    nextId: besideOpened(1)?.id ?? null,
+    nameAt: (offset) =>
+      String(besideOpened(offset)?.excerpt || "").slice(0, 80),
+    onOpen: openRow,
+  };
 
   const control = async (action, options = {}) => {
     setActing(true);
@@ -2722,11 +2734,12 @@ export default function AskRunView({
       {opened && unit === "sessions" && (
         <Suspense fallback={null}>
           <TracesDrawer
-            key={opened.id}
             open
             onClose={() => setOpened(null)}
+            projectId={projectId}
             rowData={{ session_id: opened.id }}
             topic={openedTopicChip}
+            walk={sessionWalk}
           />
         </Suspense>
       )}

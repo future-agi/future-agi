@@ -366,6 +366,81 @@ class TestTraceSessionRetrieveAPI:
         assert metadata["previous_session_id"] == str(s2.id)
         assert metadata["next_session_id"] is None
 
+    def test_a_reader_with_neighbours_of_its_own_gets_the_words_alone(
+        self, auth_client, trace_session
+    ):
+        """'none' neither looks for the neighbours nor says there are none."""
+        with mock.patch("tracer.views.trace_session.get_session_navigation") as search:
+            response = auth_client.post(
+                f"/tracer/trace-session/{trace_session.id}/query/",
+                {"page_number": 0, "page_size": 10, "navigation": "none"},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        search.assert_not_called()
+        metadata = get_result(response)["session_metadata"]
+        assert metadata["session_id"] == str(trace_session.id)
+        assert "total_traces" in metadata
+        assert "next_session_id" not in metadata
+        assert "previous_session_id" not in metadata
+
+    def test_the_neighbours_alone_read_no_words(self, auth_client, trace_session):
+        """'only' looks for the neighbours in the same context and reads no trace."""
+        before, after = str(uuid.uuid4()), str(uuid.uuid4())
+        context = {"project_id": None, "filters": []}
+        with (
+            mock.patch(
+                "tracer.views.trace_session.get_session_navigation",
+                return_value=(after, before),
+            ) as search,
+            mock.patch(
+                "tracer.views.trace_session.build_session_detail_aggregate_query"
+            ) as totals,
+            mock.patch(
+                "tracer.views.trace_session.build_session_detail_traces_query"
+            ) as words,
+        ):
+            response = auth_client.post(
+                f"/tracer/trace-session/{trace_session.id}/query/",
+                {"navigation": "only", "navigation_context": json.dumps(context)},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response) == {
+            "session_metadata": {
+                "session_id": str(trace_session.id),
+                "next_session_id": after,
+                "previous_session_id": before,
+            },
+            "response": [],
+            "next": False,
+        }
+        totals.assert_not_called()
+        words.assert_not_called()
+        assert search.call_args.args[3]["navigation_context"] == context
+
+    def test_a_session_of_another_organization_has_no_neighbours(
+        self, auth_client, trace_session
+    ):
+        with mock.patch("tracer.views.trace_session.get_session_navigation") as search:
+            response = auth_client.post(
+                f"/tracer/trace-session/{uuid.uuid4()}/query/",
+                {"navigation": "only"},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        search.assert_not_called()
+
+    def test_retrieve_session_rejects_an_unknown_navigation(
+        self, auth_client, trace_session
+    ):
+        response = auth_client.post(
+            f"/tracer/trace-session/{trace_session.id}/query/",
+            {"navigation": "all"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
     def test_retrieve_session_rejects_legacy_navigation_aliases(
         self, auth_client, trace_session
     ):

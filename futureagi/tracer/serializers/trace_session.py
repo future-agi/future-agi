@@ -148,6 +148,16 @@ class SessionNavigationContextSerializer(StrictInputSerializer):
 
 class TraceSessionRetrieveQuerySerializer(StrictInputSerializer):
     navigation_context = json_object_query_param_field(required=False)
+    navigation = serializers.ChoiceField(
+        choices=("list", "none", "only"),
+        required=False,
+        default="list",
+        help_text=(
+            "What to say of the sessions before and after this one. 'list' "
+            "adds them to the first page, 'none' leaves them out and does not "
+            "look for them, 'only' returns the two and no traces."
+        ),
+    )
     user_id = serializers.CharField(required=False, allow_blank=True)
     filters = session_filter_list_query_param_field(required=False, default=list)
     sort_params = SortParamListQueryParamField(required=False, default=list)

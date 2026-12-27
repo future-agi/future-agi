@@ -2446,10 +2446,12 @@ class CHSpanReader:
         project_id: str,
         limit: int,
         deadline: ReadDeadline | None = None,
+        every: bool = False,
     ) -> list[SessionRootId]:
         """The earliest live root of each trace in the given sessions of one
         project, as ids only (no span content), ordered by the id asked for,
-        then oldest first.
+        then oldest first. ``every``: all live roots of each trace, the very
+        ones ``roots_by_session_ids`` reads; ``limit`` then counts roots.
 
         Remap-aware like ``roots_by_session_ids``: a root comes back under
         every id asked for that resolves to its session's survivor, and its
@@ -2480,12 +2482,13 @@ class CHSpanReader:
             " GROUP BY trace_id, id"
             ") WHERE root_deleted = 0 AND root_session IN %(raw)s"
             " ORDER BY trace_id, root_start, id"
-            " LIMIT 1 BY trace_id"
+            f"{'' if every else ' LIMIT 1 BY trace_id'}"
             " LIMIT %(limit)s"
         )
         raw_ids = sorted(aliases)
         out: list[SessionRootId] = []
-        traces: set[str] = set()
+        # What was read: a trace or, of ``every`` root, that root.
+        seen: set[tuple[str, ...]] = set()
         for start in range(0, len(raw_ids), _REMAP_ID_BATCH):
             rows = self._client.query(
                 sql,
@@ -2498,9 +2501,10 @@ class CHSpanReader:
             ).result_rows
             for trace_id, span_id, session, started in rows:
                 survivor = aliases.get(str(session))
-                if survivor is None or str(trace_id) in traces:
+                key = (str(trace_id), str(span_id)) if every else (str(trace_id),)
+                if survivor is None or key in seen:
                     continue
-                traces.add(str(trace_id))
+                seen.add(key)
                 out.extend(
                     SessionRootId(
                         trace_session_id=caller,
@@ -2510,7 +2514,7 @@ class CHSpanReader:
                     )
                     for caller in askers[survivor]
                 )
-            if len(traces) >= limit:
+            if len(seen) >= limit:
                 break
         out.sort(key=lambda r: (r.trace_session_id, r.start_time, r.id))
         return out

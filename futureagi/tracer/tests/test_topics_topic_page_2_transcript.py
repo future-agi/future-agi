@@ -12,8 +12,7 @@ stubbed; the store's readings are real rows.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
-from urllib.parse import parse_qs, urlsplit
+from datetime import timedelta
 
 import pytest
 from django.utils import timezone
@@ -530,41 +529,24 @@ def test_outcome_buckets(outcome, expected):
     assert transcript.bucket(outcome) == expected
 
 
-def test_session_links_filter_the_traces_list_to_the_session():
-    at = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
-    now = datetime(2026, 12, 9, 0, 0, tzinfo=UTC)
+def test_session_links_are_the_sessions_own_address():
+    links = transcript.links("p1", "sessions", "s-1", ["t-1", "t-2"])
 
-    links = transcript.links("p1", "sessions", "s-1", at, ["t-1", "t-2"], now=now)
-
-    assert links["trace_url"] == "/dashboard/observe/p1/trace/t-2"
-    url = urlsplit(links["session_url"])
-    assert url.path == "/dashboard/observe/p1/llm-tracing"
-    query = parse_qs(url.query)
-    assert query["tab"] == ["traces"]
-    assert query["selectedTab"] == ["trace"]
-    assert json.loads(query["observeLinkFilter"][0]) == [
-        {
-            "column_id": "session_id",
-            "filter_config": {
-                "filter_type": "text",
-                "filter_op": "equals",
-                "filter_value": "s-1",
-            },
-        }
-    ]
-    assert json.loads(query["primaryTraceDateFilter"][0]) == {
-        "dateFilter": ["2026-11-30 10:00:00", "2026-12-03 10:00:00"],
-        "dateOption": "Custom",
+    assert links == {
+        "session_url": "/dashboard/observe/p1/session/s-1",
+        "trace_url": "/dashboard/observe/p1/trace/t-2",
     }
+    # An id a sender made up stays one part of the address.
+    odd = transcript.links("p1", "sessions", "a/b?c", [])
+    assert odd["session_url"] == "/dashboard/observe/p1/session/a%2Fb%3Fc"
+    assert odd["trace_url"] is None
 
 
 def test_trace_links_open_the_trace():
-    links = transcript.links("p1", "traces", "abc123", None, [])
-    assert links == {
+    assert transcript.links("p1", "traces", "abc123", []) == {
         "session_url": None,
         "trace_url": "/dashboard/observe/p1/trace/abc123",
     }
-    assert transcript.links("p1", "sessions", "s-1", None, [])["trace_url"] is None
 
 
 def test_session_ids_are_canonical():

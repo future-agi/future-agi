@@ -2,7 +2,9 @@
 // Markdown. react-markdown + remark-gfm + rehype-sanitize (all already
 // dependencies):
 // - raw HTML never renders: every HTML node becomes plain text, so a
-//   `<script>` in a reason is shown as the characters `<script>`;
+//   `<script>` in a reason is shown as the characters `<script>`; only a whole
+//   message (`size="reading"`) keeps the line breaks, bold words, lists and
+//   tables a model writes as HTML, which go through the same sanitizer;
 // - links open in a new tab with rel="noopener noreferrer nofollow"; unsafe
 //   protocols are dropped by react-markdown's URL transform;
 // - remote images are never loaded: an image shows as its alt text;
@@ -11,9 +13,14 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import { Box, ToggleButton, Typography } from "@mui/material";
-import { remarkHtmlAsText } from "./markdownModel";
+import {
+  hasSimpleHtml,
+  remarkHtmlAsText,
+  remarkSimpleHtml,
+} from "./markdownModel";
 import ReadingBody from "./reading";
 
 const components = {
@@ -40,7 +47,10 @@ components.a.propTypes = {
 components.img.propTypes = { node: PropTypes.any, alt: PropTypes.string };
 
 const REMARK = [remarkGfm, remarkHtmlAsText];
+const REMARK_READING = [remarkGfm, remarkSimpleHtml];
 const REHYPE = [rehypeSanitize];
+// The sanitizer runs last, so nothing that is read as HTML gets past it.
+const REHYPE_HTML = [rehypeRaw, rehypeSanitize];
 const NONE = [];
 
 /**
@@ -58,12 +68,13 @@ export function MarkdownBody({
   extra,
 }) {
   if (size === "reading") {
+    const words = String(text ?? "");
     return (
       <ReadingBody
-        text={String(text ?? "")}
+        text={words}
         lang={lang}
-        remark={REMARK}
-        rehype={REHYPE}
+        remark={REMARK_READING}
+        rehype={hasSimpleHtml(words) ? REHYPE_HTML : REHYPE}
         components={components}
         plugins={plugins}
         extra={extra}

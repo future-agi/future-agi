@@ -23,10 +23,11 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from datetime import UTC, datetime, timedelta
-from urllib.parse import urlencode
+from datetime import UTC, datetime
+from urllib.parse import quote as in_path
 
 import structlog
+from django.conf import settings
 
 from tracer.utils.skill_files_read import nonspan_attributes, reserved_value_key
 
@@ -60,6 +61,8 @@ WHOLE_CHARS = 40_000
 CONVERSATION_CHARS = 400_000
 # How many exchanges the reading left out the drawer is sent (``_put_back``).
 WHOLE_TURNS = 500
+# How many exchanges of a session are counted by their ids (``load_exchanges``).
+MOST_EXCHANGES = 10_000
 CHIP_CHARS = 60
 UNREAD_NOTE = "[tool calls and other steps could not be read for this analysis]"
 CALL_NOTE = (
@@ -120,8 +123,9 @@ _SKIPPED_PREFIX = "gen_ai."
 # What the user did, as a reading notes it, in the order a person reads it.
 SIGNALS = ("reasked", "corrected", "asked_human", "left_mid")
 
-LINK_FILTER_PARAM = "observeLinkFilter"
-DAY = timedelta(days=1)
+
+class TooManyExchanges(Exception):
+    """A session of more exchanges than are counted (MOST_EXCHANGES)."""
 
 
 def bucket(outcome: str | None) -> str:
@@ -620,6 +624,59 @@ def load_turns(
     return out
 
 
+def load_exchanges(project_id, unit: str, unit_id: str) -> dict:
+    """What ``load_turns`` says of a unit beside its words, ``{trace_ids, time,
+    exchanges}``, from ids alone: no text is read. The exchanges are numbered
+    as ``units.load_sessions`` numbers them: a trace stands where its newest
+    root began. ``{}`` for a session that has no live trace any more. A failed
+    read raises, and so does a session of more than MOST_EXCHANGES roots
+    (TooManyExchanges)."""
+    if unit == "traces":
+        return {
+            "trace_ids": [unit_id],
+            "time": None,
+            "exchanges": [{"trace_id": unit_id}],
+        }
+    from tracer.services.analysis_retention import retained_spans
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.v2 import get_reader
+
+    wall_ms = getattr(settings, "INTERACTIVE_READ_DEFAULT_WALL_MS", 30_000)
+    with get_reader() as reader:
+        roots = reader.root_ids_by_session_ids(
+            [unit_id],
+            project_id=str(project_id),
+            limit=MOST_EXCHANGES + 1,
+            deadline=ReadDeadline.start(wall_ms),
+            every=True,
+        )
+    if len(roots) > MOST_EXCHANGES:
+        raise TooManyExchanges
+    # Oldest first: of a trace with several roots the last one stands.
+    newest = {root.trace_id: root for root in retained_spans(project_id, roots)}
+    if not newest:
+        return {}
+    ordered = sorted(newest.values(), key=lambda root: root.start_time)
+    return {
+        "trace_ids": [root.trace_id for root in ordered],
+        "time": ordered[0].start_time,
+        "exchanges": [
+            {"trace_id": root.trace_id, "time": root.start_time} for root in ordered
+        ],
+    }
+
+
+def named_turns(found: dict | None, said: list[dict]) -> set[int]:
+    """The exchanges a reading (``diagnosis``) or a person (``said``:
+    ``verdicts.of_reading``) names: where it broke and where its quotes were
+    noted."""
+    found = found or {}
+    named = [found.get("broke_turn")]
+    named += [quote["turn"] for quote in found.get("quotes") or []]
+    named += [word.get("turn") for word in said]
+    return {turn for turn in named if turn}
+
+
 def exchanges(project_id, loaded) -> list[dict]:
     """Each exchange's number, when it began (ISO), how long it took (ms) and
     its trace with where that opens in Observe, oldest first."""
@@ -845,10 +902,6 @@ def marked_deleted(project_id, unit: str, unit_ids) -> set[str]:
         return ids
 
 
-def _stamp(value: datetime) -> str:
-    return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
-
-
 def _aware(value) -> datetime | None:
     if isinstance(value, str):
         try:
@@ -865,37 +918,13 @@ def trace_url(project_id, trace_id: str) -> str:
     return f"/dashboard/observe/{project_id}/trace/{trace_id}"
 
 
-def session_url(project_id, session_id: str, started_at=None, *, now=None) -> str:
-    """The Traces list filtered to one session, on days that hold it (the
-    shape ``insightsLinks.sessionTracesLink`` builds)."""
-    params = {"tab": "traces", "selectedTab": "trace"}
-    at = _aware(started_at)
-    if at is not None:
-        current = _aware(now) or datetime.now(UTC)
-        end = min(current, at + 2 * DAY)
-        params["primaryTraceDateFilter"] = json.dumps(
-            {"dateFilter": [_stamp(at - DAY), _stamp(end)], "dateOption": "Custom"},
-            separators=(",", ":"),
-        )
-    params[LINK_FILTER_PARAM] = json.dumps(
-        [
-            {
-                "column_id": "session_id",
-                "filter_config": {
-                    "filter_type": "text",
-                    "filter_op": "equals",
-                    "filter_value": session_id,
-                },
-            }
-        ],
-        separators=(",", ":"),
-    )
-    return f"/dashboard/observe/{project_id}/llm-tracing?{urlencode(params)}"
+def session_url(project_id, session_id: str) -> str:
+    """One session in Observe: its own address, which holds no list, no dates
+    and no filters."""
+    return f"/dashboard/observe/{project_id}/session/{in_path(session_id, safe='')}"
 
 
-def links(
-    project_id, unit: str, unit_id: str, started_at=None, trace_ids=None, *, now=None
-) -> dict:
+def links(project_id, unit: str, unit_id: str, trace_ids=None) -> dict:
     """Where the unit opens in Observe: ``session_url`` (sessions only) and
     ``trace_url`` (the trace, or the session's last trace; null without
     one)."""
@@ -906,6 +935,6 @@ def links(
     else:
         ids = [t for t in trace_ids or [] if t]
         trace_id = ids[-1] if ids else None
-        session = session_url(project_id, unit_id, started_at, now=now)
+        session = session_url(project_id, unit_id)
     trace = trace_url(project_id, trace_id) if trace_id else None
     return {"session_url": session, "trace_url": trace}

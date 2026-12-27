@@ -1,17 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { misfits } from "../claimModel";
 import { lengthsIn } from "../readerCounts";
-import {
-  isBorneOut,
-  misfits,
-  readConversation,
-} from "../../reader/conversationModel";
-import { answer, found, said } from "./conversations";
+import { readingOver } from "../readingModel";
+import { answer, found, said, talkOf } from "./conversations";
 
 const words = (n) => Array.from({ length: n }, () => "word").join(" ");
 
-const read = (ask, reply, title, sentence) =>
-  readConversation(
-    answer([said(1, "user", ask), said(1, "agent", reply, { broke: true })], {
+const read = (ask, reply, title, sentence) => {
+  const { exchanges, reading } = talkOf(
+    answer([said(1, "user", ask), said(1, "agent", reply)], {
       diagnosis: found({
         title,
         sentence,
@@ -19,8 +16,18 @@ const read = (ask, reply, title, sentence) =>
       }),
     }),
   );
-const line = ({ counted }) =>
-  counted && `${counted.text}${counted.rest ?? ""} / ${counted.q}`;
+  const over = readingOver(exchanges, reading);
+  return {
+    ...over,
+    here: over.turns.get(0).here,
+    notes: misfits({ over, reading, exchanges, total: 1 }),
+  };
+};
+// What stands under "Broke here", up to what the user asked for.
+const line = ({ here }) =>
+  here.notes.map(
+    ({ text, to, rest = "" }) => `${text}${to?.text ?? ""}${rest}`,
+  )[0];
 
 describe("the lengths a user asks for", () => {
   it.each([
@@ -65,21 +72,23 @@ describe("what the page counts of a claim", () => {
 
   it("sets the length of the reply beside the one asked for", () => {
     const model = read("Write it in 250 to 300 words", words(368), long, over);
-    expect(line(model)).toBe("368 words / 250 to 300 words");
+    expect(line(model)).toBe(
+      "368 words, the user asked for “250 to 300 words”.",
+    );
     expect(model.counted.bears).toBe(true);
     // The fault is the length, not the words quoted of the reply.
-    expect(model.ev[0].red).toBe(false);
-    expect(isBorneOut(model)).toBe(true);
-    expect(misfits(model)).toEqual([]);
+    expect(model.quotes[0].red).toBe(false);
+    expect(model.here.red).toBe(true);
+    expect(model.notes).toEqual([]);
   });
 
   it("says so where the numbers speak against the claim", () => {
     const model = read("Write it in 250 to 300 words", words(280), long, over);
     expect(model.counted.bears).toBe(false);
-    expect(model.ev[0].red).toBe(true);
-    expect(misfits(model)[0]).toMatchObject({
+    expect(model.quotes[0].red).toBe(true);
+    expect(model.notes[0]).toMatchObject({
       text: "The reading finds the length wrong: the reply has 280 words, the user asked for ",
-      ref: { n: 1, text: "“250 to 300 words”" },
+      to: { index: 0, at: "ask", text: "“250 to 300 words”" },
     });
   });
 
@@ -97,8 +106,9 @@ describe("what the page counts of a claim", () => {
     const claim = "Agent left out the code blocks the user asked for.";
     const bare = read(ask, "one, two", "Ignored code blocks", claim);
     expect(line(bare)).toBe(
-      "there is none of the code blocks in this reply. / code block",
+      "There is none of the code blocks the user asked for in this reply.",
     );
+    expect(bare.counted.asked).toBe("code block");
     const fenced = read(ask, "```\none\n```", "Ignored code blocks", claim);
     expect(fenced.counted).toBeNull();
   });
@@ -110,8 +120,9 @@ describe("what the page counts of a claim", () => {
     const reply = "Things occur when they perform.";
     const model = read(spaced, reply, "Omitted required words", claim);
     expect(line(model)).toBe(
-      "2 of the 4 words are not in it as written: quit, object. / Use all these words in a story",
+      "2 of the 4 words the user asked for are not in it as written: quit, object.",
     );
+    expect(model.counted.asked).toBe("Use all these words in a story");
     const all = read(spaced, "occur quit object perform", "Omitted", claim);
     expect(all.counted).toBeNull();
   });
@@ -120,6 +131,6 @@ describe("what the page counts of a claim", () => {
     const list = Array.from({ length: 59 }, (_, k) => `${k + 1}. formula`);
     const claim = "Agent gave about 59 when asked for 100 different ones.";
     const model = read("i need 100 formulas", list.join("\n"), "Short", claim);
-    expect(line(model)).toBe("59 items in its list / 100");
+    expect(line(model)).toBe("59 items in its list, the user asked for “100”.");
   });
 });

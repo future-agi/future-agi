@@ -171376,7 +171376,8 @@ export const getTracerTopicsTranscriptListUrl = (
 
 /**
  * One unit's conversation: its messages, a timeline marking where it
-broke, its topic in the lens, and where it opens in Observe.
+broke, its topic in the lens, and where it opens in Observe. Without
+``words`` only its reading, with the traces of the turns that names.
  */
 export const tracerTopicsTranscriptList = async (
   params: TracerTopicsTranscriptListParams,

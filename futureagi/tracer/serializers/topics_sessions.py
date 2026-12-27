@@ -86,6 +86,9 @@ class TopicSessionsQuerySerializer(serializers.Serializer):
     )
     # kind=ids and kind=all: only the units that ended badly.
     ended_badly = serializers.BooleanField(default=False)
+    # kind=ids: how many ended each way, of the whole list whatever `outcome`
+    # and `ended_badly` keep of it.
+    outcomes = serializers.BooleanField(default=False)
     # kind=all: the page that starts at this place, in the order of kind=ids.
     offset = serializers.IntegerField(required=False, min_value=0, max_value=MAX_IDS)
     # kind=all: read the text of the page's units, so each row says which of
@@ -213,6 +216,16 @@ class TopicSessionsCheckedSerializer(serializers.Serializer):
     right = serializers.IntegerField()
 
 
+class TopicSessionsOutcomesSerializer(serializers.Serializer):
+    """How many units ended each way."""
+
+    resolved = serializers.IntegerField()
+    partial = serializers.IntegerField()  # type: ignore[assignment]  # the API field is named partial, as BaseSerializer's own
+    escalated = serializers.IntegerField()
+    unresolved = serializers.IntegerField()
+    unclear = serializers.IntegerField()
+
+
 class TopicSessionsSerializer(serializers.Serializer):
     total = serializers.IntegerField()
     rows = TopicExampleCardSerializer(many=True)
@@ -222,6 +235,8 @@ class TopicSessionsSerializer(serializers.Serializer):
     # kind=ids only.
     ids = serializers.ListField(child=serializers.CharField(), required=False)
     checked = TopicSessionsCheckedSerializer(required=False, allow_null=True)
+    # kind=ids with `outcomes` only.
+    outcomes = TopicSessionsOutcomesSerializer(required=False, allow_null=True)
 
 
 class TopicSessionsResponseSerializer(serializers.Serializer):
@@ -234,6 +249,13 @@ class TopicTranscriptQuerySerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     unit_id = serializers.CharField(max_length=128)
     lens = serializers.CharField(max_length=64, default="want")
+    # False: only what its reading found. No text is read or sent (`turns` and
+    # `timeline` are empty), and `exchanges` holds the turns that the reading
+    # and what people say of it name. `text_missing` then says only that no
+    # trace of the conversation is left.
+    words = serializers.BooleanField(default=True)
+    # With words=false: every turn's trace, not only the named ones'.
+    all_traces = serializers.BooleanField(default=False)
 
 
 class TopicTranscriptToolSerializer(serializers.Serializer):

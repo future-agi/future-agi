@@ -46,14 +46,26 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   useFeatureDenied: () => false,
 }));
 vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
-// The session drawer says which topic it was handed.
+// The session drawer says which topic it was handed, and where it stands.
 vi.mock("../../../../TracesDrawer/TracesDrawer", () => ({
-  // eslint-disable-next-line react/prop-types
-  default: ({ topic }) => (
+  /* eslint-disable react/prop-types -- a stand-in */
+  default: ({ topic, projectId, rowData, walk }) => (
     <div role="dialog" aria-label="Session">
       {topic ? `Topic: ${topic.name} at ${topic.href}` : "No topic"}
+      <p>
+        {`${rowData.session_id} of ${projectId}, ${walk.index + 1} of ${walk.total}`}
+      </p>
+      <button
+        type="button"
+        disabled={!walk.nextId}
+        title={walk.nameAt(1)}
+        onClick={() => walk.onOpen(walk.nextId)}
+      >
+        Next
+      </button>
     </div>
   ),
+  /* eslint-enable react/prop-types */
 }));
 // Topics off, as on a deployment without it: no Track as topic to read.
 vi.mock("src/sections/topics/topicsTabFlag", async (importOriginal) => ({
@@ -327,6 +339,39 @@ describe("a session opened from its answer, in the hub", () => {
       { project_id: "project-1", unit_ids: ["s1"], lenses: ["want"] },
       expect.anything(),
     );
+  });
+
+  it("goes on through the answer's rows, in their order", async () => {
+    const rowOf = (id, excerpt) => ({
+      id,
+      time: "2026-11-30T10:00:00Z",
+      excerpt,
+      answers: { [CONFIG]: { answer: "No", confidence: 0.9, status: "done" } },
+    });
+    http.get.mockImplementation((url) =>
+      url.includes("instant-eval/rows")
+        ? ok({
+            rows: [
+              rowOf("s1", "Where is my refund?"),
+              rowOf("s2", "Cancel my plan"),
+            ],
+            total: 2,
+            next_cursor: null,
+          })
+        : ok({}),
+    );
+    http.post.mockImplementation(() => ok({}));
+    renderRun(runOf());
+    fireEvent.click(await screen.findByText("Where is my refund?"));
+    const drawer = await screen.findByRole("dialog", { name: "Session" });
+    expect(drawer).toHaveTextContent("s1 of project-1, 1 of 2");
+    const next = screen.getByRole("button", { name: "Next" });
+    expect(next).toHaveAttribute("title", "Cancel my plan");
+    fireEvent.click(next);
+    await waitFor(() =>
+      expect(drawer).toHaveTextContent("s2 of project-1, 2 of 2"),
+    );
+    expect(next).toBeDisabled();
   });
 });
 
