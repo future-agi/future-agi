@@ -208,7 +208,17 @@ func TestResellerBareGeminiBillsItsOwnEntry(t *testing.T) {
 // for. An own-key call to one keeps a cost, which key limits and budgets
 // count, as before the release; a managed call stays unpriced.
 func TestOwnKeyCallWithoutAProviderPriceKeepsTheListPrice(t *testing.T) {
-	db := modeldb.New(modeldb.BundledModels, nil)
+	// A list with these models at their own vendors only: the bundled one gets Azure's
+	// prices for them with time.
+	bundled, own := modeldb.New(modeldb.BundledModels, nil), map[string]*modeldb.ModelInfo{}
+	for _, id := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "grok-4.7", "claude-sonnet-4-5"} {
+		info, ok := bundled.Get(id)
+		if !ok {
+			t.Fatalf("%s is not in the list", id)
+		}
+		own[id] = info
+	}
+	db := modeldb.New(own, nil)
 	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
 	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "grok-4.7", "claude-sonnet-4.5"} {
 		if _, ok := db.ProviderPricing(model, "azure", ""); ok {
