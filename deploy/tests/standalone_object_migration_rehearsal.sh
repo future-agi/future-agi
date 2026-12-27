@@ -47,6 +47,9 @@
 #       MinIO, and the migration runs again: after the swap the new object
 #       reads back, the deleted one is not listed, and every other seeded
 #       object reads back as in (b).
+#   (h) a bucket with older versions of its files and a deleted file: refused
+#       (exit 3) with both counted, nothing changed; with --latest-only the
+#       current files are moved and MinIO's tree keeps the older versions.
 #
 # Needs docker, jq and openssl. Prints no credentials.
 set -euo pipefail
@@ -63,8 +66,10 @@ GUARD_MESSAGE="object storage: /data/objects holds data written by the previous 
 ID="objmig$$"
 PROJECT="fagi-rehearsal-$ID"
 SMALL_PROJECT="$PROJECT-small"
+VERSIONS_PROJECT="$PROJECT-versions"
 VOLUME="${PROJECT}_app-data"
 SMALL_VOLUME="${SMALL_PROJECT}_app-data"
+VERSIONS_VOLUME="${VERSIONS_PROJECT}_app-data"
 NET="$PROJECT-net"
 LABEL=ai.futureagi.object-migration-rehearsal
 MIGRATION_LABEL=ai.futureagi.object-migration
@@ -89,13 +94,13 @@ fail() {
 cleanup() {
   local ids volume
   ids=$(docker ps -aq --filter "label=$LABEL=$ID") || true
-  for volume in "$VOLUME" "$SMALL_VOLUME"; do
+  for volume in "$VOLUME" "$SMALL_VOLUME" "$VERSIONS_VOLUME"; do
     ids="$ids $(docker ps -aq --filter "label=$MIGRATION_LABEL.volume=$volume" || true)"
   done
   # shellcheck disable=SC2086 # one container ID per word
   [ -z "${ids// /}" ] || docker rm -f $ids >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
-  docker volume rm -f "$VOLUME" "$SMALL_VOLUME" >/dev/null 2>&1 || true
+  docker volume rm -f "$VOLUME" "$SMALL_VOLUME" "$VERSIONS_VOLUME" >/dev/null 2>&1 || true
   [ -z "$pulled_from" ] || docker image rm "$FROM_IMAGE" >/dev/null 2>&1 || true
   rm -rf "$WORK" 2>/dev/null || true
 }
@@ -483,3 +488,32 @@ on_volume "$VOLUME" 'test -f /data/objects-migration/DONE &&
   || fail "(g) the swapped-in tree does not hold the new object without the deleted one"
 check_to_store g /work/seed-g.json --policy equivalent
 pass "(g) after a run stopped at the swap, an object written and one deleted through the old MinIO: the next run copies the new one, drops the deleted one, and swaps in a tree with exactly the old store's objects"
+
+# ---- (h) older versions of files --------------------------------------------
+docker volume create --label "$LABEL=$ID" --label "com.docker.compose.project=$VERSIONS_PROJECT" \
+  --label com.docker.compose.volume=app-data "$VERSIONS_VOLUME" >/dev/null
+make_project "$WORK/versions" "$VERSIONS_PROJECT"
+start_from_minio "$VERSIONS_VOLUME" "$PROJECT-from-versions"
+helper "$NET" "$FROM_IMAGE" versions --endpoint minio:9000 --out /work/seed-versions.json \
+  || fail "(h) writing files with older versions"
+stop_container "$PROJECT-from-versions"
+tree "$VERSIONS_VOLUME" objects --skip .minio.sys > "$WORK/versions-before.txt"
+rc=0
+migrate_in "$WORK/versions" "$VERSIONS_PROJECT" --to-image "$TO_IMAGE" --from-image "$FROM_IMAGE" \
+  > "$WORK/migrate-h1.log" 2>&1 || rc=$?
+cat "$WORK/migrate-h1.log" >&2
+[ "$rc" -eq 3 ] || fail "(h) migrate-object-store exited $rc on a bucket with older versions, not 3"
+grep -q "holds 3 older versions and 1 delete marker that --latest-only would drop" "$WORK/migrate-h1.log" \
+  || fail "(h) the refusal does not count the 3 older versions and the delete marker"
+on_volume "$VERSIONS_VOLUME" '! test -e /data/objects.minio-legacy && ! test -e /data/objects-migration/DONE' \
+  || fail "(h) a refused migration swapped the trees"
+rc=0
+migrate_in "$WORK/versions" "$VERSIONS_PROJECT" --to-image "$TO_IMAGE" --from-image "$FROM_IMAGE" --latest-only \
+  > "$WORK/migrate-h2.log" 2>&1 || rc=$?
+cat "$WORK/migrate-h2.log" >&2
+[ "$rc" -eq 0 ] || fail "(h) migrate-object-store --latest-only exited $rc"
+tree "$VERSIONS_VOLUME" objects.minio-legacy --skip .minio.sys > "$WORK/versions-after.txt"
+cmp -s "$WORK/versions-before.txt" "$WORK/versions-after.txt" \
+  || fail "(h) MinIO's tree does not keep every version after the migration"
+VOLUME="$VERSIONS_VOLUME" check_to_store h /work/seed-versions.json --policy same-or-absent
+pass "(h) older versions and a delete marker are counted and refused; --latest-only moves the current files and leaves every version in MinIO's tree"

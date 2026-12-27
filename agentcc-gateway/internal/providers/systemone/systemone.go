@@ -80,14 +80,14 @@ func NewForDialect(id string, cfg config.ProviderConfig, dialect Dialect) (*Prov
 		models:   append([]string(nil), cfg.Models...),
 		timeout:  timeout,
 		httpClient: &http.Client{
-			Transport: &http.Transport{
+			Transport: answer.Transport(&http.Transport{
 				MaxIdleConns:        poolSize,
 				MaxIdleConnsPerHost: poolSize,
 				IdleConnTimeout:     90 * time.Second,
 				ForceAttemptHTTP2:   true,
 				DialContext:         cfg.DialContext,
 				Proxy:               cfg.Proxy,
-			},
+			}),
 			// A redirect must not carry the key or the request content anywhere
 			// the provider was not configured to send them.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -207,7 +207,7 @@ func (p *Provider) SystemOne(ctx context.Context, req *models.DecisionRequest) (
 		return nil, models.DecisionTransportError(ctx, err, vendor)
 	}
 	defer resp.Body.Close()
-	data, err := answer.Read(ctx, resp.Body, models.MaxDecisionResponseBytes+1)
+	data, err := answer.Read(ctx, resp, models.MaxDecisionResponseBytes+1)
 	if err != nil {
 		if errors.Is(err, answer.ErrTooManyEntries) {
 			return nil, models.DecisionInvalidResponse(vendor)

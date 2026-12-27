@@ -26,6 +26,10 @@ import {
 import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
+import {
+  getTraceDetailErrorMessage,
+  isSpanLimitTraceError,
+} from "src/api/project/trace-detail-error";
 import { endActionTimer, startActionTimer } from "src/utils/actionTimer";
 import { useSharedIssueTrace } from "src/api/shared-links";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -84,6 +88,11 @@ import {
   PromptSeedUnavailableError,
 } from "./promptFromSpan";
 import { getSummaryRootSpanId } from "./traceUsageTotals";
+import {
+  resolveSpanField,
+  spanMatchesFilter,
+  splitSpanFilters,
+} from "./spanFilterMatch";
 import { useNavigate } from "react-router";
 import { paths } from "src/routes/paths";
 import TraceFilterPanel from "src/sections/projects/LLMTracing/TraceFilterPanel";
@@ -141,6 +150,7 @@ export function TraceDetailSpanFilterPanel({
       propertyNamespace="traces"
       attributeSource="spans"
       isSpansView
+      excludeFieldIds={["service_name", "environment", "release"]}
       // The drawer filters spans on the client; SKILL items are list filters.
       skillFields={false}
     />
@@ -612,6 +622,7 @@ const TraceDetailDrawerV2 = ({
   const canDeleteTraces = useCanDeleteTraces();
   const { canEdit } = useObserveProjectPermissions();
   const canWrite = !readOnly && canEdit;
+  const viewsReadOnly = !canWrite;
   const [deleteTraceOpen, setDeleteTraceOpen] = useState(false);
   const deletable = Boolean(allowDelete && !readOnly && traceId && projectId);
 
@@ -769,6 +780,8 @@ const TraceDetailDrawerV2 = ({
           config: v.config,
           visibility: v.visibility,
           tabType: "imagine",
+          canClose: !viewsReadOnly && v.can_delete !== false,
+          canDelete: !viewsReadOnly && v.can_delete !== false,
         });
       });
     // Include the unsaved Imagine tab so it appears in the toolbar with a close button
@@ -843,7 +856,9 @@ const TraceDetailDrawerV2 = ({
       return;
     }
     // Skip auto-save for imagine tabs (they save via their own Save View button)
-    if (isImagineActive) return;
+    if (isImagineActive || viewsReadOnly) return;
+    const activeView = customViews.find((v) => v.id === activeDrawerTab);
+    if (activeView && activeView.can_edit === false) return;
     // For custom tabs, auto-save to backend (debounced)
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
@@ -1050,6 +1065,8 @@ const TraceDetailDrawerV2 = ({
   // drawer that does not pin (Observe) keeps one spans identity when only the
   // opened span changes, and the Agent Graph keeps its node positions.
   const pinnedSpanId = keepInitialSpanVisible ? initialSpanId : null;
+  const { applied: appliedSpanFilters, notApplied: notAppliedSpanFilters } =
+    useMemo(() => splitSpanFilters(spanFilters), [spanFilters]);
   const spans = useMemo(() => {
     if (!rawSpans?.length) return rawSpans;
 
@@ -1059,36 +1076,7 @@ const TraceDetailDrawerV2 = ({
       Array.isArray(spanTypeFilter) &&
       spanTypeFilter.length > 0;
 
-    // Then apply span filters from Filter panel
-    const activeFilters = (spanFilters || []).filter(
-      (f) => f.field && Array.isArray(f.value) && f.value.length > 0,
-    );
-
-    if (!hasTypeFilter && activeFilters.length === 0) return rawSpans;
-
-    // Map filter field names to span property accessors
-    function getSpanValue(span, field) {
-      const attrs = span.span_attributes || {};
-      switch (field) {
-        case "traceName":
-          return span.name;
-        case "status":
-          return span.status;
-        case "model":
-          return span.model;
-        case "nodeType":
-          return span.observation_type;
-        case "provider":
-          return span.provider;
-        case "service_name":
-          return span.name;
-        case "userId":
-          return span.user_id;
-        default:
-          // Check span attributes for custom fields
-          return attrs[field] ?? span[field];
-      }
-    }
+    if (!hasTypeFilter && appliedSpanFilters.length === 0) return rawSpans;
 
     function matchesSpan(entry) {
       const span = getSpan(entry);
@@ -1101,27 +1089,8 @@ const TraceDetailDrawerV2 = ({
       }
 
       // Span filters from Filter panel
-      if (activeFilters.length === 0) return true;
-      return activeFilters.every((f) => {
-        const spanVal = getSpanValue(span, f.field);
-        if (spanVal === undefined || spanVal === null) return false;
-
-        const sVal = String(spanVal).toLowerCase();
-        const matchValues = f.value.map((v) => String(v).toLowerCase());
-
-        switch (f.operator) {
-          case "is":
-            return matchValues.some((v) => sVal === v);
-          case "is_not":
-            return matchValues.every((v) => sVal !== v);
-          case "contains":
-            return matchValues.some((v) => sVal.includes(v));
-          case "not_contains":
-            return matchValues.every((v) => !sVal.includes(v));
-          default:
-            return matchValues.some((v) => sVal === v);
-        }
-      });
+      if (appliedSpanFilters.length === 0) return true;
+      return appliedSpanFilters.every((f) => spanMatchesFilter(span, f));
     }
 
     function filterTree(entries) {
@@ -1144,7 +1113,7 @@ const TraceDetailDrawerV2 = ({
     }
 
     return filterTree(rawSpans);
-  }, [rawSpans, spanFilters, spanTypeFilter, pinnedSpanId]);
+  }, [rawSpans, appliedSpanFilters, spanTypeFilter, pinnedSpanId]);
 
   // Auto-select root span when trace data loads (or when trace changes).
   // If caller passed ``initialSpanId`` (e.g. opened from span-grid), prefer
@@ -1539,28 +1508,35 @@ const TraceDetailDrawerV2 = ({
           tabs={toolbarTabs}
           activeTabId={inCall ? CALL_TAB.id : activeDrawerTab}
           readOnly={readOnly}
+          canManageViews={!viewsReadOnly}
           onTabChange={handleToolbarTabChange}
           onCloseTab={handleCloseTab}
           onCreateTab={handleCreateView}
           onCreateImagineTab={handleCreateImagineTab}
-          onReorderTabs={(orderedIds) => {
-            // orderedIds are the new order for imagine tabs only. Merge with the
-            // other saved views (non-imagine) so their positions are preserved.
-            const imagineIdSet = new Set(orderedIds);
-            const imaginePosById = Object.fromEntries(
-              orderedIds.map((id, i) => [id, i]),
-            );
-            const allViews = customViews;
-            const nonImagine = allViews.filter((v) => !imagineIdSet.has(v.id));
-            const merged = [
-              ...nonImagine.map((v, i) => ({ id: v.id, position: i })),
-              ...orderedIds.map((id) => ({
-                id,
-                position: nonImagine.length + imaginePosById[id],
-              })),
-            ];
-            reorderSavedViews({ project_id: projectId, order: merged });
-          }}
+          onReorderTabs={
+            viewsReadOnly
+              ? undefined
+              : (orderedIds) => {
+                  // orderedIds are the new order for imagine tabs only. Merge with the
+                  // other saved views (non-imagine) so their positions are preserved.
+                  const imagineIdSet = new Set(orderedIds);
+                  const imaginePosById = Object.fromEntries(
+                    orderedIds.map((id, i) => [id, i]),
+                  );
+                  const allViews = customViews;
+                  const nonImagine = allViews.filter(
+                    (v) => !imagineIdSet.has(v.id),
+                  );
+                  const merged = [
+                    ...nonImagine.map((v, i) => ({ id: v.id, position: i })),
+                    ...orderedIds.map((id) => ({
+                      id,
+                      position: nonImagine.length + imaginePosById[id],
+                    })),
+                  ];
+                  reorderSavedViews({ project_id: projectId, order: merged });
+                }
+          }
           onFilterOpen={(e) => setFilterAnchorEl(e?.currentTarget || e)}
           onDisplayOpen={(el) => setDisplayAnchorEl(el)}
           hasActiveFilter={spanFilters.length > 0}
@@ -1588,7 +1564,7 @@ const TraceDetailDrawerV2 = ({
             showAgentGraph={showAgentGraph}
             onToggleAgentGraph={() => setShowAgentGraph((prev) => !prev)}
             onResetView={handleResetView}
-            hideSetDefault={readOnly}
+            hideSetDefault={viewsReadOnly}
           />
         )}
 
@@ -1631,53 +1607,61 @@ const TraceDetailDrawerV2 = ({
                 overflow: "hidden",
               }}
             >
-              {spanFilters.map((f, idx) => (
-                <Box
-                  key={idx}
-                  sx={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "4px",
-                    px: 0.75,
-                    py: 0.25,
-                    bgcolor: "background.paper",
-                    border: "1px solid",
-                    borderColor: "divider",
-                    borderRadius: "4px",
-                    fontSize: 11,
-                    color: "text.primary",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  <Iconify
-                    icon="solar:filter-linear"
-                    width={11}
-                    color="text.disabled"
-                  />
-                  <span style={{ fontWeight: 500 }}>{f.field}</span>
-                  <span style={{ color: "var(--text-secondary)" }}>
-                    {f.operator || "is"}
-                  </span>
-                  <span style={{ fontWeight: 600 }}>
-                    {Array.isArray(f.value) ? f.value.join(", ") : f.value}
-                  </span>
-                  <Iconify
-                    icon="solar:close-linear"
-                    width={11}
+              {spanFilters.map((f, idx) => {
+                const isIgnored = resolveSpanField(f) === null;
+                return (
+                  <Box
+                    key={idx}
+                    title={
+                      isIgnored
+                        ? "Can't be applied inside a trace; ignored"
+                        : undefined
+                    }
                     sx={{
-                      cursor: "pointer",
-                      color: "text.disabled",
-                      "&:hover": { color: "text.primary" },
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "4px",
+                      px: 0.75,
+                      py: 0.25,
+                      bgcolor: "background.paper",
+                      border: isIgnored ? "1px dashed" : "1px solid",
+                      borderColor: "divider",
+                      borderRadius: "4px",
+                      fontSize: 11,
+                      color: isIgnored ? "text.disabled" : "text.primary",
+                      whiteSpace: "nowrap",
                     }}
-                    onClick={() => {
-                      setSpanFilters((prev) => {
-                        const next = prev.filter((_, i) => i !== idx);
-                        return next;
-                      });
-                    }}
-                  />
-                </Box>
-              ))}
+                  >
+                    <Iconify
+                      icon="solar:filter-linear"
+                      width={11}
+                      color="text.disabled"
+                    />
+                    <span style={{ fontWeight: 500 }}>{f.field}</span>
+                    <span style={{ color: "var(--text-secondary)" }}>
+                      {f.operator || "is"}
+                    </span>
+                    <span style={{ fontWeight: 600 }}>
+                      {Array.isArray(f.value) ? f.value.join(", ") : f.value}
+                    </span>
+                    <Iconify
+                      icon="solar:close-linear"
+                      width={11}
+                      sx={{
+                        cursor: "pointer",
+                        color: "text.disabled",
+                        "&:hover": { color: "text.primary" },
+                      }}
+                      onClick={() => {
+                        setSpanFilters((prev) => {
+                          const next = prev.filter((_, i) => i !== idx);
+                          return next;
+                        });
+                      }}
+                    />
+                  </Box>
+                );
+              })}
 
               {/* + button to add more filters */}
               <Box
@@ -1701,6 +1685,19 @@ const TraceDetailDrawerV2 = ({
               >
                 <Iconify icon="solar:add-linear" width={13} />
               </Box>
+              {notAppliedSpanFilters.length > 0 && (
+                <Typography
+                  sx={{
+                    fontSize: 11,
+                    color: "text.disabled",
+                    ml: 0.5,
+                  }}
+                >
+                  {notAppliedSpanFilters.length === 1
+                    ? "1 filter can't be applied inside a trace and is ignored"
+                    : `${notAppliedSpanFilters.length} filters can't be applied inside a trace and are ignored`}
+                </Typography>
+              )}
             </Box>
 
             {/* Clear + Save */}
@@ -1768,8 +1765,13 @@ const TraceDetailDrawerV2 = ({
             <Box sx={{ p: 3, width: "100%" }}>
               {(() => {
                 const statusCode = error?.statusCode;
+                const isSpanLimit = isSpanLimitTraceError(error);
+                const spanLimitMessage = isSpanLimit
+                  ? getTraceDetailErrorMessage(error)
+                  : "";
                 const isRetryableError =
                   !accessDenied &&
+                  !isSpanLimit &&
                   statusCode !== 400 &&
                   statusCode !== 401 &&
                   statusCode !== 403 &&
@@ -1791,15 +1793,18 @@ const TraceDetailDrawerV2 = ({
                     }
                   >
                     <AlertTitle>Unable to load trace</AlertTitle>
-                    {statusCode === 401
-                      ? "Sign in again to view this trace."
-                      : statusCode === 403
-                        ? "You do not have permission to view this trace. Ask your workspace administrator for access."
-                        : statusCode === 404
-                          ? "This trace is no longer available or cannot be accessed from this view. Return to the trace list and select another trace."
-                          : statusCode === 503
-                            ? "The trace service is unavailable. Try again. If this continues, ask your administrator to check service availability and trace size limits."
-                            : "The trace could not be loaded. Try again, or contact your administrator if the problem continues."}
+                    {isSpanLimit
+                      ? spanLimitMessage ||
+                        "This trace has more than 1,000 spans and cannot be opened in trace details. Filter the span list by this trace ID to view its spans."
+                      : statusCode === 401
+                        ? "Sign in again to view this trace."
+                        : statusCode === 403
+                          ? "You do not have permission to view this trace. Ask your workspace administrator for access."
+                          : statusCode === 404
+                            ? "This trace is no longer available or cannot be accessed from this view. Return to the trace list and select another trace."
+                            : statusCode === 503
+                              ? "The trace service is unavailable. Try again. If this continues, ask your administrator to check service availability and trace size limits."
+                              : "The trace could not be loaded. Try again, or contact your administrator if the problem continues."}
                   </Alert>
                 );
               })()}
@@ -1810,6 +1815,7 @@ const TraceDetailDrawerV2 = ({
               projectId={projectId}
               traceData={{ trace: data?.trace, spans: rawSpans, summary, graph }}
               readOnly={activeDrawerTab !== "__new_imagine__"}
+              canSave={!viewsReadOnly}
               savedViewId={
                 activeDrawerTab !== "__new_imagine__" ? activeDrawerTab : null
               }

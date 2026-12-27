@@ -69,7 +69,7 @@ func TestPicturesThatAProviderWouldRefuseStayBehind(t *testing.T) {
 			second := *req
 			second.AsBefore = true
 			sentBefore := strings.Contains(string(marshalled(t, MessagesFor(tc.route, &second))), "image_url\":")
-			if adds := AddsParts(tc.route, req); adds != (tc.sent > 0 && !sentBefore) {
+			if adds := AddsParts(tc.route, req) != AddsNothing; adds != (tc.sent > 0 && !sentBefore) {
 				t.Errorf("adds parts = %t", adds)
 			}
 		})
@@ -93,7 +93,7 @@ func TestPicturesOfAnOldFunctionResult(t *testing.T) {
 		{Role: "function", Name: "look", Content: json.RawMessage(`[{"type":"text","text":"a cat"},{"type":"image_url","image_url":{"url":"` + pngOf(t, 8, 8) + `"}}]`)},
 	}}
 	before := WithoutAddedParts(req)
-	if !AddsParts(RouteMessages, req) || AddsParts(RouteChat, req) || AddsParts(RouteMessages, before) {
+	if AddsParts(RouteMessages, req) != AddsPart || AddsParts(RouteChat, req) != AddsNothing || AddsParts(RouteMessages, before) != AddsNothing {
 		t.Error("the picture does not count as one that was left out before")
 	}
 	if m := MessagesFor(RouteMessages, before)[1]; m.Role != "tool" || m.ToolCallID == "" || string(m.Content) != `[{"type":"text","text":"a cat"}]` {

@@ -189319,6 +189319,16 @@
                     "type": "string",
                     "readOnly": true
                 },
+                "certificate_unverified": {
+                    "title": "Certificate unverified",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "delivery_unconfirmed": {
+                    "title": "Delivery unconfirmed",
+                    "type": "string",
+                    "readOnly": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -190271,6 +190281,11 @@
                     "title": "Conn pool size",
                     "type": "integer",
                     "x-nullable": true
+                },
+                "pass_unknown_options": {
+                    "title": "Pass unknown options",
+                    "description": "Every field of a picture, speech or transcription request goes to this provider as it came. Left out when this is off.",
+                    "type": "boolean"
                 },
                 "has_api_key": {
                     "title": "Has api key",
@@ -242999,6 +243014,12 @@
                 },
                 "run_test_id": {
                     "title": "Run test id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "project_id": {
+                    "title": "Project id",
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
@@ -375656,11 +375677,13 @@
                 },
                 "current": {
                     "title": "Current",
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "prev": {
                     "title": "Prev",
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "sparkline": {
                     "type": "array",

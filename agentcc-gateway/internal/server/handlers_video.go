@@ -171,7 +171,7 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 	// The checks on the request read its prompt (rc.PassThrough), as on every
 	// other API, and a check's rewrite of it goes into the job the provider
 	// gets.
-	rc.PassThrough = requestview.VideoPrompt(req.Model, &req.Prompt)
+	rc.PassThrough = requestview.VideoPrompt(&req.Model, &req.Prompt)
 	// A submit has no answer: the job is stored and the provider runs it
 	// later, so no check on the answer runs here (the request's checks do).
 	rc.Flags.NoAnswerToCheck = true

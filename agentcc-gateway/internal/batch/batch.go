@@ -127,6 +127,7 @@ type Batch struct {
 	// stored reads the results that Results does not have, for EachResult; nil
 	// when no store has the batch.
 	stored *resultSteps
+	room   Room // counts the results that memory keeps; nil when nothing is counted
 }
 
 // Result is the outcome of a single sub-request.
@@ -255,14 +256,10 @@ func (p *Processor) evictExpiredLocal(now time.Time) {
 	if p.shared != nil {
 		keep = min(keep, maxLocalCopyAge)
 	}
-	p.batches.Range(func(key, val any) bool {
+	p.batches.Range(func(_, val any) bool {
 		b := val.(*Batch)
 		if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > keep {
-			defer p.lockKeyed(b.ID)()
-			if stored := p.onDisk(b); !stored && b.requestHash != "" {
-				p.expiredKeys.Store(b.ID, now)
-			}
-			p.batches.Delete(key)
+			p.expire(b, now)
 		}
 		return true
 	})
@@ -289,6 +286,50 @@ func (p *Processor) evictExpiredLocal(now time.Time) {
 		kept++
 		return true
 	})
+}
+
+// expire removes b, which has ended, from memory. Its idempotency key stays used.
+func (p *Processor) expire(b *Batch, now time.Time) {
+	defer p.lockKeyed(b.ID)()
+	if stored := p.onDisk(b); !stored && b.requestHash != "" {
+		p.expiredKeys.Store(b.ID, now)
+	}
+	p.forget(b)
+}
+
+// forget takes b out of memory, and what its results count for out of its room.
+func (p *Processor) forget(b *Batch) {
+	p.batches.CompareAndDelete(b.ID, b)
+	if b.room != nil {
+		b.room.Forget()
+	}
+}
+
+// resultMemory is what each result of a batch takes on top of its JSON, for which memory
+// needs a tenth more than its length.
+const resultMemory = 512
+
+// roomForResults is the room of caller's batch, nil when Redis keeps the results.
+func (p *Processor) roomForResults(caller Caller) Room {
+	if p.shared != nil && p.disk == nil {
+		return nil
+	}
+	return caller.room
+}
+
+func (b *Batch) keep(bytes int) {
+	if b.room != nil {
+		b.room.Keep(int64(bytes))
+	}
+}
+
+// WasRead says that the client that submitted b has got all of its results, or, when all
+// is false, asks for them. On a gateway that has them in memory alone, b can go some time
+// after that, before its retention ends.
+func (p *Processor) WasRead(b *Batch, all bool) {
+	if b.room != nil && p.shared == nil {
+		b.room.WasRead(all, func() { p.expire(b, time.Now()) })
+	}
 }
 
 // Submit creates and starts processing a batch. Returns immediately.
@@ -347,6 +388,7 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 		CreatedAt: time.Now(),
 		cancel:    cancel,
 		keyPrint:  caller.keyPrint,
+		room:      p.roomForResults(caller),
 	}
 
 	// Pre-initialize results.
@@ -363,7 +405,7 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 	if p.disk == nil { // admitToDisk has done it
 		p.batches.Store(b.ID, b)
 		if p.refuses(b.OrgID) {
-			p.batches.Delete(b.ID)
+			p.forget(b)
 			cancel()
 			return nil, errOrgRemoved
 		}
@@ -398,6 +440,7 @@ func (p *Processor) admit(b *Batch) error {
 
 // launch runs b, which admit has accepted.
 func (p *Processor) launch(ctx context.Context, b *Batch, requests []*models.ChatCompletionRequest, leased time.Time) {
+	b.keep(b.Total * resultMemory)
 	go p.processBatch(ctx, b, requests)
 	if b.finished == nil {
 		return
@@ -477,7 +520,7 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 		defer caller.giveRoomBack()
 	}
 	free := newPlaces(b.MaxConc, p.creditWait)
-	free.gate, free.tenant = p.items, cmp.Or(b.OrgID, b.KeyID)
+	free.room, free.gate, free.tenant = b.room, p.items, cmp.Or(b.OrgID, b.KeyID)
 	var wg sync.WaitGroup
 
 	for i, req := range requests {
@@ -552,6 +595,7 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 				}
 			}
 			result.keepJSON()
+			b.keep(len(result.text) + len(result.text)/10)
 			if result.Status == "error" {
 				b.failed.Add(1)
 			} else {

@@ -18,10 +18,19 @@ import (
 
 // WithoutAddedParts is req in the earlier form. req is not changed.
 func WithoutAddedParts(req *ChatCompletionRequest) *ChatCompletionRequest {
-	return WithoutOtherParts(WithEarlierSchema(req))
+	return WithoutSettings(WithoutOtherParts(WithEarlierTools(WithEarlierSchema(req))), AddsSettings)
 }
 
-// WithoutOtherParts is req without any part that the gateway adds, but for its schema.
+// WithoutSettings is req without these of the settings that the gateway adds: the marks
+// for a prompt cache, and an effort.
+func WithoutSettings(req *ChatCompletionRequest, settings Added) *ChatCompletionRequest {
+	before := *req
+	before.SettingsAsBefore |= settings & AddsSettings
+	return &before
+}
+
+// WithoutOtherParts is req without the parts that the gateway adds to its messages, and
+// without a seed that it used to leave out.
 func WithoutOtherParts(req *ChatCompletionRequest) *ChatCompletionRequest {
 	before := *req
 	before.AsBefore = true
@@ -39,6 +48,13 @@ func WithEarlierSchema(req *ChatCompletionRequest) *ChatCompletionRequest {
 	if req.TranslatedFrom != "" {
 		before.ResponseFormat = req.FormatBefore
 	}
+	return &before
+}
+
+// WithEarlierTools is req with the schemas of its functions as they went out before.
+func WithEarlierTools(req *ChatCompletionRequest) *ChatCompletionRequest {
+	before := *req
+	before.ToolsAsBefore = true
 	return &before
 }
 
@@ -119,10 +135,17 @@ func (rc *RequestContext) SentRequest() *ChatCompletionRequest {
 // FirstForm is the request as it goes out first to a model of a provider, for a hold or
 // an estimate of what it costs: a part that is left out there at once is not paid.
 func (rc *RequestContext) FirstForm(providerID, model string) *ChatCompletionRequest {
-	if rc.FormAt == nil || rc.Request == nil {
-		return rc.Request
+	if rc.Request == nil {
+		return nil
 	}
-	return rc.FormAt(providerID, model)
+	form := rc.Request
+	if rc.FormAt != nil {
+		form = rc.FormAt(providerID, model)
+	}
+	if rc.ToolsAt != nil && len(form.Tools) > 0 {
+		form = rc.ToolsAt(providerID, model, form)
+	}
+	return form
 }
 
 // Get is the latest form, or nil when nothing was sent.

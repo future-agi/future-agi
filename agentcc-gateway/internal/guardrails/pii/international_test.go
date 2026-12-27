@@ -122,7 +122,7 @@ func TestNoNumberOfTheUSIsLost(t *testing.T) {
 	find := func(text string) [][]int {
 		for _, d := range pattern.detectors {
 			if d.entityType == "phone" {
-				return validPhoneMatches(text, d.pattern.FindAllStringIndex(text, -1))
+				return validPhoneMatches(text, d.find(text))
 			}
 		}
 		t.Fatal("no pattern for phone numbers")
@@ -159,14 +159,20 @@ func TestNumbersOfOtherCountriesNeedTheirType(t *testing.T) {
 	}
 }
 
-// The time grows with the text and no faster.
+// The time grows with the text and no faster. The race detector makes each step many times
+// slower, so there a tenth of the text has the same limit.
 func TestManyNumbersTakeNoLongerEach(t *testing.T) {
+	part := 1
+	if raceEnabled {
+		part = 10
+	}
 	g := New(map[string]interface{}{"entities": []interface{}{"phone", "iban"}, "international_formats": true})
 	for name, text := range map[string]string{
 		"numbers": strings.Repeat("+34 612 345 678 555-123-4567 ", 200_000), "plus signs": strings.Repeat("+", 1<<20), "digits": "+" + strings.Repeat("1 ", 1<<19),
 		"changes": strings.Repeat("+1 ", 1<<20), "amounts": strings.Repeat("+234 567 890 ", 80_000), "groups": strings.Repeat("AB12 ", 1<<18),
 		"almost IBANs": strings.Repeat("ES91 2100 0418 4502 0005 1333 ", 40_000),
 	} {
+		text = text[:len(text)/part]
 		start := time.Now()
 		g.detect(context.Background(), text)
 		if took := time.Since(start); took > 10*time.Second {

@@ -1,12 +1,16 @@
 package tenancy
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/wire"
 )
 
 // A token that an admin stored is no account of the person who calls. The answer
@@ -102,6 +106,85 @@ func TestAServerThatIsSwitchedOffIsNamedAsThat(t *testing.T) {
 			}
 			if len(u.called()) != 0 {
 				t.Error("the call reached the server")
+			}
+		})
+	}
+}
+
+type answeringClient struct {
+	*fakeClient
+	answer *error
+}
+
+func (c *answeringClient) CallTool(ctx context.Context, name string, args json.RawMessage, o mcp.CallOptions) (json.RawMessage, error) {
+	if *c.answer != nil {
+		return nil, *c.answer
+	}
+	return c.fakeClient.CallTool(ctx, name, args, o)
+}
+
+// A server that took the stored credential when the gateway connected and refuses
+// it in a call. The connection stays, so the next call runs once it is taken again.
+func TestAStoredCredentialRefusedInACallIsNamedAsThat(t *testing.T) {
+	const (
+		stored = `"credential":{"mode":"shared","credential_id":"credential-one","state":"active","secret":{"type":"bearer","value":"synthetic"}}`
+		says   = "This server refused its stored credential. An Owner or Admin can replace it in Connectors & MCP > Security & approvals > Credentials."
+	)
+	for name, tc := range map[string]struct {
+		server string
+		answer error
+		named  bool
+	}{
+		"401":                      {stored, &mcp.HTTPStatusError{Status: 401, Body: "the server's own words"}, true},
+		"401 on an SSE connection": {stored, fmt.Errorf("HTTP+SSE message endpoint: %w", &wire.StatusError{Status: 401}), true},
+		"403":                      {stored, &mcp.HTTPStatusError{Status: 403}, false},
+		"500":                      {stored, &mcp.HTTPStatusError{Status: 500}, false},
+		"401 without a credential": {`"timeout_ms":5000`, &mcp.HTTPStatusError{Status: 401}, false},
+		"401, made for each call":  {`"credential":{"mode":"exchange"}`, &mcp.HTTPStatusError{Status: 401}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, Options{})
+			r.factory.upstream(urlA, "search")
+			var answer error
+			d := *r.deps.Load()
+			build := d.ClientFactory
+			d.ClientFactory = func(cfg mcp.ClientConfig) (mcp.UpstreamClient, error) {
+				c, err := build(cfg)
+				if err != nil {
+					return nil, err
+				}
+				return &answeringClient{c.(*fakeClient), &answer}, nil
+			}
+			r.deps.Store(&d)
+			r.push("org-a", 1, `{"enabled":true,"servers":{"github":{"url":"`+urlA+`",`+tc.server+`}}}`)
+			_, pool := r.resolve("org-a")
+			c, err := pool.Client("github", "", mcp.AuthOverride{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := credentialCall(c); err != nil {
+				t.Fatal(err)
+			}
+			answer = tc.answer
+			err = credentialCall(c)
+			var denial *mcp.Denial
+			switch named := errors.As(err, &denial); {
+			case named != tc.named:
+				t.Fatalf("the call answered %v, want the credential named: %v", err, tc.named)
+			case named:
+				requireCredentialRefusal(t, err)
+				if denial.Message != says {
+					t.Errorf("message = %q", denial.Message)
+				}
+			case !errors.Is(err, tc.answer):
+				t.Errorf("the call answered %v, want the server's own answer", err)
+			}
+			answer = nil
+			if err := credentialCall(c); err != nil {
+				t.Errorf("the next call failed: %v", err)
+			}
+			if builds := r.factory.totalBuilds(); builds != 1 {
+				t.Errorf("%d connections, want the first one kept", builds)
 			}
 		})
 	}

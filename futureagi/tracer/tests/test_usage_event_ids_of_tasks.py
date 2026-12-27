@@ -11,7 +11,8 @@ import pytest
 # Break the tracer.utils.eval / model_hub.tasks import cycle for test-time
 # imports, as in test_eval_credits_emit.py.
 import model_hub.tasks  # noqa: F401
-from evaluations.tests.activity_usage_support import ids_by_run, in_activity
+from evaluations.tests.activity_usage_support import given_ids, ids_by_run, in_activity
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.external_eval_config import ExternalEvalConfig, StatusChoices
 from tracer.models.observation_span import EvalLogger
 from tracer.utils.external_eval import _emit_external_eval_usage
@@ -48,8 +49,8 @@ def evaluate(
 
     params = {"input": "hello", "output": "world"}
 
-    def run(target, feedback_id=None):
-        EvalLogger.objects.filter(custom_eval_config=custom_eval_config).delete()
+    def run(target, feedback_id=None, evaluation=custom_eval_config):
+        EvalLogger.objects.filter(custom_eval_config=evaluation).delete()
         common = {
             "eval_task_id": None,
             "run_params": params,
@@ -58,7 +59,7 @@ def evaluate(
         if target == "span":
             tracer_eval._execute_evaluation(
                 observation_span_id=observation_span.id,
-                custom_eval_config_id=custom_eval_config.id,
+                custom_eval_config_id=evaluation.id,
                 type=tracer_eval.OBSERVE,
                 project_id=observation_span.project_id,
                 **common,
@@ -67,13 +68,13 @@ def evaluate(
             tracer_eval._execute_evaluation_for_trace(
                 trace=trace,
                 anchor_span=observation_span,
-                custom_eval_config=custom_eval_config,
+                custom_eval_config=evaluation,
                 **common,
             )
         else:
             tracer_eval._execute_evaluation_for_session(
                 trace_session=trace_session,
-                custom_eval_config=custom_eval_config,
+                custom_eval_config=evaluation,
                 **common,
             )
 
@@ -89,14 +90,29 @@ def test_an_evaluation(evaluate, events, target):
     assert ids.outside == {None}
 
 
-def test_evaluations_of_other_things_in_one_activity(evaluate, events):
+def test_other_evaluations_of_one_activity_never_share_an_id(
+    evaluate, custom_eval_config, events
+):
+    """A shared id would bill several evaluations as one."""
+    another = CustomEvalConfig.objects.create(
+        name="Another evaluation",
+        project=custom_eval_config.project,
+        eval_template=custom_eval_config.eval_template,
+        config=custom_eval_config.config,
+        mapping=custom_eval_config.mapping,
+        filters={},
+    )
+
     def several():
         for target in ("span", "trace", "session"):
             evaluate(target)
+            evaluate(target, evaluation=another)
         evaluate("span", feedback_id="5b5b3f0e-6d5b-4bb7-9b57-5a3f4d9f2f10")
 
     in_activity(several)
-    assert len({event.event_id for event in events}) == len(events) == 4
+    ids = given_ids(events)
+    assert None not in ids
+    assert len(ids) == len(events) == 7
 
 
 def _scan(project, *trace_ids):

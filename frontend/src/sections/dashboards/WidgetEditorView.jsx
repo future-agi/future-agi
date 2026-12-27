@@ -138,6 +138,7 @@ import {
   formatValueWithConfig,
   fromAxisConfigPayload,
   getAggColumnLabel,
+  getBucketDateFormat,
   getAutoDecimals,
   getDistributionConfigError,
   getExactDashboardResult,
@@ -162,7 +163,6 @@ import {
   resolveWidgetAxisPlan,
   resolveSavedSelection,
   toAxisConfigPayload,
-  getTableDateFormat,
 } from "./widgetUtils";
 import {
   AGGREGATION_PREPARING_MESSAGE,
@@ -4912,7 +4912,11 @@ function WidgetEditorBody() {
             theme: theme.palette.mode,
             style: { fontSize: "11px" },
             x: {
-              format: "MMM dd, yyyy",
+              formatter: (val) =>
+                formatUtcBucketTimestamp(
+                  val,
+                  getBucketDateFormat(previewResult?.granularity),
+                ),
             },
             y: {
               formatter: (val, { seriesIndex, dataPointIndex, w } = {}) =>
@@ -4941,7 +4945,10 @@ function WidgetEditorBody() {
                   : null;
               const ts = w.globals.seriesX[seriesIndex]?.[dataPointIndex];
               const dateStr = ts
-                ? formatUtcBucketTimestamp(ts, "MMM dd, yyyy")
+                ? formatUtcBucketTimestamp(
+                    ts,
+                    getBucketDateFormat(previewResult?.granularity),
+                  )
                 : "";
               const fmtVal = formatVal(val);
               const bg = theme.palette.background.paper;
@@ -4988,6 +4995,7 @@ function WidgetEditorBody() {
     autoDecimals,
     isDark,
     leftAxisFormatConfig,
+    previewResult?.granularity,
   ]);
 
   // Horizontal bar / stacked bar: shared row builder
@@ -5304,6 +5312,7 @@ function WidgetEditorBody() {
             size="small"
             variant="outlined"
             placeholder="Untitled widget"
+            inputProps={{ maxLength: 255 }}
             sx={{
               minWidth: 200,
               maxWidth: 350,
@@ -5484,7 +5493,7 @@ function WidgetEditorBody() {
                   (w) => w.id === widgetId,
                 );
                 const dupData = {
-                  name: `${chartName || "Untitled widget"} (copy)`,
+                  name: `${(chartName || "Untitled widget").slice(0, 255 - " (copy)".length)} (copy)`,
                   description: trimmedDescription,
                   // Carry the source widget's own layout and sit the copy next
                   // to it, as the backend's duplicate endpoint does. The
@@ -5532,7 +5541,12 @@ function WidgetEditorBody() {
                 ...(previewSeries[0]?.data || []).map((pt) =>
                   isDistributionChart
                     ? pt.x
-                    : formatUtcBucketTimestamp(pt.x, "yyyy-MM-dd"),
+                    : formatUtcBucketTimestamp(
+                        pt.x,
+                        getBucketDateFormat(previewResult?.granularity, {
+                          variant: "export",
+                        }),
+                      ),
                 ),
               ];
               const rows = previewSeries.map((s) => {
@@ -5573,7 +5587,12 @@ function WidgetEditorBody() {
                 ...(previewSeries[0]?.data || []).map((pt) =>
                   isDistributionChart
                     ? pt.x
-                    : formatUtcBucketTimestamp(pt.x, "yyyy-MM-dd"),
+                    : formatUtcBucketTimestamp(
+                        pt.x,
+                        getBucketDateFormat(previewResult?.granularity, {
+                          variant: "export",
+                        }),
+                      ),
                 ),
               ];
               const rows = previewSeries.map((s) => {
@@ -6388,8 +6407,9 @@ function WidgetEditorBody() {
                         // minute granularity, so empty buckets are dropped and
                         // the remainder capped (TH-7757).
                         const bucketPlan = getTableBucketPlan(chartSeries);
-                        const dateFmt = getTableDateFormat(
+                        const dateFmt = getBucketDateFormat(
                           previewResult?.granularity || granularity,
+                          { variant: "compact" },
                         );
                         return (
                           <Box
@@ -7027,11 +7047,12 @@ function WidgetEditorBody() {
                               >
                                 {isDistributionChart
                                   ? pt.x
-                                  : format(
-                                      new Date(pt.x),
-                                      getTableDateFormat(
+                                  : formatUtcBucketTimestamp(
+                                      pt.x,
+                                      getBucketDateFormat(
                                         previewResult?.granularity ||
                                           granularity,
+                                        { variant: "compact" },
                                       ),
                                     )}
                               </th>

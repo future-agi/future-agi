@@ -3,10 +3,12 @@ package middleware
 import (
 	"context"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -67,8 +69,19 @@ func batchCharge(items []BatchItemSize, checks CallerChecks, atOnce int) (n, byt
 	return min(max(bytes, entries/plannedPerByte), kept/plannedPerByte+running), bytes
 }
 
-// BatchRoom is what an open batch holds of the budget.
-type BatchRoom struct{ giveBack func() }
+// BatchRoom is what a batch holds of the budget: the room for its requests while it is
+// open, and that of its results for as long as the gateway's memory has them.
+type BatchRoom struct {
+	giveBack func()
+	budget   *bodyBudgetTracker
+	org      bodyTenant
+	// budget.mu is held for the rest.
+	kept        int64 // see Keep
+	ended, gone bool
+	waited      bool
+	readAt      time.Time // see WasRead
+	drop        func()
+}
 
 // GiveBack ends what the batch holds. A second call does nothing.
 func (b *BatchRoom) GiveBack() { b.giveBack() }
@@ -103,79 +116,279 @@ func (b *BodyBudget) RoomForBatch(ctx context.Context, id auth.Identity, checks 
 	}
 	n = min(n, b.tracker.totalLimit)
 	if !b.tracker.addBatch(call.org, n, &call.charged) {
-		return nil, errTooManyBatches()
+		return nil, b.tracker.errTooManyBatches(call.org)
 	}
-	return &BatchRoom{giveBack: sync.OnceFunc(func() { b.tracker.releaseBatch(call.org, n) })}, nil
+	room := &BatchRoom{budget: b.tracker, org: call.org}
+	room.giveBack = sync.OnceFunc(func() { b.tracker.releaseBatch(room, n) })
+	b.tracker.mu.Lock()
+	b.tracker.kept.open = append(b.tracker.kept.open, room)
+	b.tracker.mu.Unlock()
+	return room, nil
 }
 
 // RefusedBatch answers the submit of a batch that gets no room whatever its requests
 // are, before its body is read, and reports whether it did. The length of the body
 // tells the least that the batch would hold. The organization's own part counts only
-// when r names it already.
+// when r names it already. A batch with an idempotency key can be one that the gateway
+// has, which needs no room.
 func (b *BodyBudget) RefusedBatch(w http.ResponseWriter, r *http.Request) bool {
-	if b == nil || b.tracker.totalLimit <= 0 || r.ContentLength <= 0 {
+	if b == nil || b.tracker.totalLimit <= 0 || r.ContentLength <= 0 || r.Header.Get("Idempotency-Key") != "" {
 		return false
 	}
+	org, n := bodyTenantOf(r), int64(keptPerByte*float64(r.ContentLength))/plannedPerByte
 	b.tracker.mu.Lock()
-	fits := b.tracker.batchFits(bodyTenantOf(r), int64(keptPerByte*float64(r.ContentLength))/plannedPerByte)
+	_, fits := b.tracker.canGo(org, func() (all, ofOrg bool) { return b.tracker.batchFits(org, n) })
 	b.tracker.mu.Unlock()
 	if !fits {
-		writeGateError(w, r, errTooManyBatches())
+		writeGateError(w, r, b.tracker.errTooManyBatches(org))
 	}
 	return !fits
 }
 
 const tooManyEntriesOfBatch = "The requests of this batch have too many list entries; please send them as several smaller batches"
 
-func errTooManyBatches() *models.APIError {
-	return &models.APIError{
+func (b *bodyBudgetTracker) errTooManyBatches(org bodyTenant) *models.APIError {
+	refusal := &models.APIError{
 		Status:     http.StatusServiceUnavailable,
 		Type:       models.ErrTypeServer,
 		Code:       "server_overloaded",
 		Message:    "Too many batches are still running; please send this one again later",
 		RetryAfter: "30",
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.kept.borrowed() > 0 || b.kept.byOrg[org.key] > b.kept.ofOrg {
+		refusal.Message = "The gateway still keeps the results of earlier batches and has no room for this one. Read those results, or send this batch again later."
+	}
+	return refusal
 }
 
-// batchFits says whether the open batches leave n for one more of org; b.mu is held. A
-// batch larger than the part of its org, or a text larger than the part of all, runs when
-// no other batch has something of that part.
-func (b *bodyBudgetTracker) batchFits(org bodyTenant, n int64) bool {
-	all := partForBatches(b.totalLimit)
-	if b.batches > 0 && n > all-b.batches {
-		return false
+// batchFits says whether the open batches and the results in memory leave n for one more
+// of org; b.mu is held. A batch larger than the part of its org, or a text larger than the
+// part of all, runs when no other batch has something of that part.
+func (b *bodyBudgetTracker) batchFits(org bodyTenant, n int64) (all, ofOrg bool) {
+	most := partForBatches(b.totalLimit)
+	held := b.batches + b.kept.borrowed()
+	all = held <= 0 || n <= most-held
+	if b.kept.byOrg[org.key] > b.kept.ofOrg {
+		return all, false
 	}
-	held := b.batchesByOrg[org.key]
-	if held <= 0 || b.orgMax <= 0 || !org.hasKey {
-		return true
+	if held = b.batchesByOrg[org.key]; held <= 0 || b.orgMax <= 0 || !org.hasKey {
+		return all, true
 	}
-	return n <= min(partForBatches(b.mostOfOrg(org)), partForBatches(all))-held
+	return all, n <= min(partForBatches(b.mostOfOrg(org)), partForBatches(most))-held
 }
 
 // addBatch charges n to a batch of org, and reports whether it fits. What its call holds
-// already, charged, becomes a part of n in the same step.
+// already, charged, becomes a part of n in the same step. When it is short of room, batches
+// whose results were read go for it.
 func (b *bodyBudgetTracker) addBatch(org bodyTenant, n int64, charged *atomic.Int64) bool {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	own := charged.Load()
 	more := max(n-own, 0)
-	if !b.batchFits(org, n) || more > 0 && !b.fits(&waitingBody{org: org, n: more, own: own}) {
-		return false
+	gone, ok := b.canGo(org, func() (all, ofOrg bool) {
+		all, ofOrg = b.batchFits(org, n)
+		return all && (more <= 0 || b.fits(&waitingBody{org: org, n: more, own: own})), ofOrg
+	})
+	if ok {
+		b.hold(org, more)
+		charged.Add(more - n)
+		b.batches += n
+		b.batchesByOrg[org.key] += n
 	}
-	b.hold(org, more)
-	charged.Add(more - n)
-	b.batches += n
-	b.batchesByOrg[org.key] += n
-	return true
+	b.unlockAndDrop(gone)
+	return ok
 }
 
-// releaseBatch gives back the n that a batch of org holds.
-func (b *bodyBudgetTracker) releaseBatch(org bodyTenant, n int64) {
+// releaseBatch gives back the n that the requests of room's batch hold.
+func (b *bodyBudgetTracker) releaseBatch(room *BatchRoom, n int64) {
+	org := room.org
 	b.mu.Lock()
+	b.kept.open = slices.DeleteFunc(b.kept.open, func(o *BatchRoom) bool { return o == room })
+	room.ended = true
+	b.kept.ended += room.kept
 	b.batches -= n
 	if b.batchesByOrg[org.key] -= n; b.batchesByOrg[org.key] <= 0 {
 		delete(b.batchesByOrg, org.key)
 	}
 	b.mu.Unlock()
 	b.release(org, n)
+}
+
+// keptResults counts the memory of the results that batches keep, in bytes. They fill
+// room, which no other limit plans for, and then borrow what the open batches leave of
+// their part of the budget. A new batch needs them below that, and so do the open ones:
+// see mayStart.
+type keptResults struct {
+	room  int64
+	most  int64 // room, and all that they can borrow
+	ofOrg int64 // the most of one organization
+	all   int64
+	ended int64 // the part of all that batches which have ended keep
+	byOrg map[string]int64
+	open  []*BatchRoom // the oldest first
+	read  []*BatchRoom // see WasRead; the first read first
+}
+
+func newKeptResults() keptResults {
+	const unlimited = math.MaxInt64
+	return keptResults{room: unlimited, most: unlimited, ofOrg: unlimited, byOrg: make(map[string]int64)}
+}
+
+// borrowed is what the results take of the budget.
+func (k *keptResults) borrowed() int64 { return max(k.all-k.room, 0) / plannedPerByte }
+
+func (k *keptResults) add(b *BatchRoom, n int64) {
+	k.all += n
+	if b.ended {
+		k.ended += n
+	}
+	if k.byOrg[b.org.key] += n; k.byOrg[b.org.key] <= 0 {
+		delete(k.byOrg, b.org.key)
+	}
+}
+
+// ResultsMayUse gives the results that batches keep room bytes on top of the batches'
+// part of the budget, and no more than most in all. Those of one organization leave an
+// eighth to the others, unless all is no more than two times least. Without most, results
+// have no limit.
+func (b *BodyBudget) ResultsMayUse(room, least, most int64) {
+	if b == nil || most == 0 {
+		return
+	}
+	k := &b.tracker.kept
+	k.room = room
+	k.most = max(room, min(room+partForBatches(b.tracker.totalLimit)*plannedPerByte, most))
+	if k.most > 2*least {
+		k.ofOrg = k.most - k.most/8
+	}
+}
+
+// partOfResults is what the results take of the budget, never more than the batches'
+// part: the rest stays free for calls. b.mu is held.
+func (b *bodyBudgetTracker) partOfResults() int64 {
+	return min(b.kept.borrowed(), max(partForBatches(b.totalLimit)-b.batches, 0))
+}
+
+// Keep counts n more bytes for results of the batch. It never refuses: they are in memory
+// already, and paid for.
+func (b *BatchRoom) Keep(n int64) {
+	b.budget.mu.Lock()
+	if !b.gone {
+		b.count(n)
+	}
+	b.budget.mu.Unlock()
+	b.budget.tellBorrowers() // the loan can be wanted back now
+}
+
+// Forget ends what the results count for: the gateway no longer has the batch.
+func (b *BatchRoom) Forget() {
+	b.budget.mu.Lock()
+	b.forget()
+	b.budget.wakeWaiters(time.Now())
+	b.budget.mu.Unlock()
+	b.budget.tellBorrowers()
+}
+
+func (b *BatchRoom) forget() {
+	k := &b.budget.kept
+	k.read = slices.DeleteFunc(k.read, func(r *BatchRoom) bool { return r == b })
+	b.count(-b.kept)
+	b.gone = true
+}
+
+// count adds n to what the results count for. budget.mu is held.
+func (b *BatchRoom) count(n int64) {
+	b.kept += n
+	b.budget.kept.add(b, n)
+}
+
+// WaitToStart waits until one more item of the batch may start, or ctx or stop ends.
+func (b *BatchRoom) WaitToStart(ctx context.Context, stop <-chan struct{}) {
+	for ctx.Err() == nil && !b.MayStart() {
+		select {
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+		case <-stop:
+			return
+		}
+	}
+}
+
+// MayStart reports whether one more item may start, after results that were read have gone
+// for it when that helps.
+func (b *BatchRoom) MayStart() bool {
+	t := b.budget
+	t.mu.Lock()
+	gone, ok := t.canGo(b.org, func() (all, ofOrg bool) { return b.mayStart(), true })
+	waits := !ok && !b.waited
+	b.waited = b.waited || waits
+	all, ended := t.kept.all, t.kept.ended
+	t.unlockAndDrop(gone)
+	if waits {
+		slog.Warn("the results of batches fill the memory they may use: an open batch waits until older ones end, or until results expire or were read. Redis keeps all results outside the memory, a folder in state_dir.path those of ended batches", "result_bytes", all, "ended_result_bytes", ended)
+	}
+	return ok
+}
+
+// mayStart keeps half of the room to finish batches: past that, only the oldest open one
+// goes on. When no batch has ended, nothing that waits for a reader takes room, so the
+// oldest gets to its end whatever it needs. budget.mu is held.
+func (b *BatchRoom) mayStart() bool {
+	k := &b.budget.kept
+	return k.all <= k.most/2 || slices.Index(k.open, b) == 0 && (k.all <= k.most || k.ended == 0)
+}
+
+// keptAfterRead is how long the results of a batch stay at least once they were read: the
+// caller can still ask for them again.
+const keptAfterRead = time.Minute
+
+// WasRead starts keptAfterRead: the caller has got all results of the batch, or, when all
+// is false, asks for them. The latter counts only after a read of all. When memory is
+// short, the batch can go after that, and drop removes it.
+func (b *BatchRoom) WasRead(all bool, drop func()) {
+	b.budget.mu.Lock()
+	defer b.budget.mu.Unlock()
+	k := &b.budget.kept
+	if !b.gone && (all || slices.Contains(k.read, b)) {
+		k.read = append(slices.DeleteFunc(k.read, func(r *BatchRoom) bool { return r == b }), b)
+		b.readAt, b.drop = time.Now(), drop
+	}
+}
+
+// canGo finds the batches that can go after a read, so that there is enough for all and
+// for org: the first read first, and no more than it needs. When they are not enough, or
+// one was read less than keptAfterRead ago, none goes. b.mu is held.
+func (b *bodyBudgetTracker) canGo(org bodyTenant, enough func() (all, ofOrg bool)) (rooms []*BatchRoom, ok bool) {
+	all, ofOrg := enough()
+	for _, room := range b.kept.read {
+		if all && ofOrg || time.Since(room.readAt) < keptAfterRead {
+			break
+		}
+		if !all || room.org.key == org.key {
+			b.kept.add(room, -room.kept)
+			rooms = append(rooms, room)
+			all, ofOrg = enough()
+		}
+	}
+	for _, room := range rooms {
+		b.kept.add(room, room.kept)
+	}
+	if !all || !ofOrg {
+		return nil, false
+	}
+	return rooms, true
+}
+
+// unlockAndDrop takes rooms out of the count, unlocks b.mu and removes their batches. It
+// is the end of each change to what batches hold, so those that borrow hear of it.
+func (b *bodyBudgetTracker) unlockAndDrop(rooms []*BatchRoom) {
+	for _, room := range rooms {
+		room.forget()
+	}
+	b.mu.Unlock()
+	b.tellBorrowers()
+	for _, room := range rooms {
+		room.drop()
+	}
 }

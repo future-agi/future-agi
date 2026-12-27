@@ -243,12 +243,20 @@ func (r *RateLimiter) AllowN(checks []redisstate.LimitCheck) redisstate.LimitDec
 
 // ReadCounters returns the current count for each query without mutating any
 // window state (redisstate.UsageReader).
-func (r *RateLimiter) ReadCounters(_ context.Context, queries []redisstate.CounterQuery) ([]int64, error) {
+func (r *RateLimiter) ReadCounters(ctx context.Context, queries []redisstate.CounterQuery) ([]int64, error) {
+	counts, _, err := r.ReadCountersWithReset(ctx, queries, nil)
+	return counts, err
+}
+
+// ReadCountersWithReset returns the current count and remaining window seconds
+// for each query without mutating any window state (redisstate.CounterResetReader).
+func (r *RateLimiter) ReadCountersWithReset(_ context.Context, queries []redisstate.CounterQuery, _ []int64) ([]int64, []int, error) {
 	if len(queries) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	now := time.Now()
 	out := make([]int64, len(queries))
+	resets := make([]int, len(queries))
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -262,11 +270,17 @@ func (r *RateLimiter) ReadCounters(_ context.Context, queries []redisstate.Count
 		if !ok {
 			continue
 		}
-		if now.Sub(w.windowStart) < dur {
+		elapsed := now.Sub(w.windowStart)
+		if elapsed < dur {
 			out[i] = w.count
+			resetSec := int(math.Ceil((dur - elapsed).Seconds()))
+			if resetSec < 1 {
+				resetSec = 1
+			}
+			resets[i] = resetSec
 		}
 	}
-	return out, nil
+	return out, resets, nil
 }
 
 // Settle adds delta to each key's counter, never below 0, when the key's

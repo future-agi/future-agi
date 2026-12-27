@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -121,6 +122,14 @@ func New(entry string, maxConcurrent int, queueTimeout time.Duration) *Limiter {
 // ctx ends first (the request's deadline, or the caller left) it returns the
 // gateway timeout the adapters always answered a cut-short wait with.
 func (l *Limiter) Acquire(ctx context.Context) error {
+	if err := l.acquire(ctx); err != nil {
+		return err
+	}
+	answer.HoldsPlace(ctx, l, func() { l.release(Caller(ctx)) })
+	return nil
+}
+
+func (l *Limiter) acquire(ctx context.Context) error {
 	name := Caller(ctx)
 	w := l.enter(name)
 	if w == nil {
@@ -185,9 +194,12 @@ func (l *Limiter) leave(name string, w *waiter) bool {
 	return true
 }
 
-// Release returns the slot that Acquire took for a call of ctx.
+// Release returns the slot that Acquire took for a call of ctx, if the call's answer has
+// not returned it while it waited for memory.
 func (l *Limiter) Release(ctx context.Context) {
-	l.release(Caller(ctx))
+	if !answer.LeavesPlace(ctx, l) {
+		l.release(Caller(ctx))
+	}
 }
 
 func (l *Limiter) release(name string) {

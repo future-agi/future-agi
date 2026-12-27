@@ -2966,39 +2966,62 @@ class CHSpanReader:
     def totals_by_trace_ids(
         self, trace_ids: list[str], project_ids: list[str] | None = None
     ) -> dict[str, tuple[int | None, int | None, int | None]]:
-        """{trace_id: (latency_ms, prompt_tokens, completion_tokens)} summed
-        in CH — replaces materializing every span just to add three ints.
+        """{trace_id: (latency_ms, prompt_tokens, completion_tokens)} computed
+        in CH — replaces materializing every span just to read three ints.
 
-        No FINAL: analytics-aggregate convention (matches the dashboard query
-        builders) — an unmerged duplicate inflates a sum until the merge runs,
-        acceptable for summary stats and far cheaper on fat-row tables.
+        Latency comes from the trace's root span, deduplicated by taking the
+        newest version of each root candidate (``argMax`` by ``_version``) and
+        skipping roots whose newest version is deleted or has a parent,
+        matching the trace list query. Prompt and completion tokens are summed
+        across live rows of all spans without FINAL, so only token sums can be
+        inflated by an unmerged duplicate until the merge runs.
 
         ``project_ids`` (optional) scopes the read to known tenants so the
         primary-key prefix prunes the scan — pass whenever the caller knows the
         traces' project(s); omit for prior (cross-project) behavior."""
         if not trace_ids:
             return {}
-        where = ["trace_id IN %(trace_ids)s", "is_deleted = 0"]
-        params: dict[str, Any] = {"trace_ids": tuple(trace_ids)}
+        unique_ids = list(dict.fromkeys(trace_ids))
+        where = ["trace_id IN %(trace_ids)s"]
+        base_params: dict[str, Any] = {}
         if project_ids:
             where.append("project_id IN %(project_ids)s")
-            params["project_ids"] = tuple(project_ids)
-        rows = self._client.query(
-            "SELECT trace_id, sum(latency_ms) AS lat, "
-            "sum(prompt_tokens) AS pt, sum(completion_tokens) AS ct "
-            "FROM spans "
-            f"WHERE {' AND '.join(where)} "
-            "GROUP BY trace_id",
-            parameters=params,
-        ).result_rows
-        return {
-            str(tid): (
-                int(lat) if lat else None,
-                int(pt) if pt else None,
-                int(ct) if ct else None,
-            )
-            for tid, lat, pt, ct in rows
-        }
+            base_params["project_ids"] = tuple(project_ids)
+        scope = " AND ".join(where)
+        sql = (
+            "SELECT t.trace_id, r.lat, t.pt, t.ct FROM ("
+            " SELECT trace_id, sum(prompt_tokens) AS pt, "
+            " sum(completion_tokens) AS ct "
+            f" FROM spans WHERE {scope} AND is_deleted = 0 "
+            " GROUP BY trace_id"
+            ") AS t LEFT JOIN ("
+            " SELECT trace_id, max(latest_lat) AS lat FROM ("
+            "  SELECT project_id, trace_id, id, "
+            "  argMax(latency_ms, _version) AS latest_lat, "
+            "  argMax(parent_span_id, _version) AS latest_parent, "
+            "  argMax(is_deleted, _version) AS latest_is_deleted "
+            f"  FROM spans WHERE {scope} AND id IN ("
+            f"   SELECT id FROM spans WHERE {scope} AND parent_span_id = ''"
+            "  ) "
+            "  GROUP BY project_id, trace_id, id "
+            "  HAVING latest_is_deleted = 0 AND latest_parent = ''"
+            " ) GROUP BY trace_id"
+            ") AS r ON r.trace_id = t.trace_id"
+        )
+        result: dict[str, tuple[int | None, int | None, int | None]] = {}
+        for start in range(0, len(unique_ids), _FEED_TRACE_BATCH_SIZE):
+            batch = unique_ids[start : start + _FEED_TRACE_BATCH_SIZE]
+            rows = self._client.query(
+                sql,
+                parameters={**base_params, "trace_ids": tuple(batch)},
+            ).result_rows
+            for tid, lat, pt, ct in rows:
+                result[str(tid)] = (
+                    int(lat) if lat else None,
+                    int(pt) if pt else None,
+                    int(ct) if ct else None,
+                )
+        return result
 
     def cost_by_trace_ids(
         self, trace_ids: list[str], project_ids: list[str] | None = None

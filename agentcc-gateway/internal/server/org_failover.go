@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -279,14 +280,14 @@ func (of *orgFailover) target(h *Handlers, targetID, model string) (providers.Pr
 // attempt's latency and success, or a failure. An attempt its caller ended
 // (ctx) records nothing.
 func (of *orgFailover) record(ctx context.Context, targetID string, started time.Time, err error) {
-	if models.CallEndedByCaller(ctx, err) {
+	if models.CallEndedByCaller(ctx, err) || models.NotTheProviders(err) {
 		return
 	}
 	if err != nil {
 		of.health.RecordError(targetID, err)
 		return
 	}
-	of.latency.Record(targetID, time.Since(started))
+	of.latency.Record(targetID, answer.Elapsed(ctx, started))
 	of.health.RecordSuccess(targetID)
 }
 

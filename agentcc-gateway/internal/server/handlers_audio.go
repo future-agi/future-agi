@@ -164,7 +164,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 		}
 		defer audioStream.Close()
 
-		data, err := io.ReadAll(io.LimitReader(audioStream, maxSpeechAnswerBytes+1))
+		data, err := answer.ReadSound(ctx, audioStream, maxSpeechAnswerBytes+1)
 		if err == nil && len(data) > maxSpeechAnswerBytes {
 			err = answer.ErrTooLarge
 		}
@@ -175,7 +175,9 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 			case errors.Is(err, context.Canceled):
 				return models.ErrInternal("speech response read canceled")
 			case common.ReadTimedOut(err):
-				return models.ErrGatewayTimeout("speech response read timed out")
+				apiErr := models.ErrGatewayTimeout("speech response read timed out")
+				apiErr.WaitedForMemory = answer.HasWaited(err)
+				return apiErr
 			default:
 				return models.ErrUpstreamProvider(http.StatusBadGateway, "failed to read speech response")
 			}
@@ -201,7 +203,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(audioData)
+	sendAnswer(ctx, w, audioData)
 }
 
 // CreateTranslation handles POST /v1/audio/translations.
@@ -378,7 +380,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.writeTranscript(w, rc, rc.TranslationResp)
+	h.writeTranscript(ctx, w, rc, rc.TranslationResp)
 }
 
 // CreateTranscription handles POST /v1/audio/transcriptions.
@@ -572,7 +574,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		}
 		nameLeftOut(rc, append(left, "stream"))
 	}
-	h.writeTranscript(w, rc, rc.TranscriptionResp)
+	h.writeTranscript(ctx, w, rc, rc.TranscriptionResp)
 }
 
 // recordAudioSeconds records the upload's length, which the cost plugin
@@ -604,7 +606,7 @@ func formTemperature(r *http.Request) (*float64, error) {
 
 // writeTranscript returns the upstream transcription body as received, so
 // verbose_json keeps its segments and text, srt and vtt keep their format.
-func (h *Handlers) writeTranscript(w http.ResponseWriter, rc *models.RequestContext, resp *models.TranscriptionResponse) {
+func (h *Handlers) writeTranscript(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, resp *models.TranscriptionResponse) {
 	contentType := resp.ContentType
 	if contentType == "" {
 		contentType = "application/json"
@@ -612,7 +614,7 @@ func (h *Handlers) writeTranscript(w http.ResponseWriter, rc *models.RequestCont
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
-	w.Write(resp.Body)
+	sendAnswer(ctx, w, resp.Body)
 }
 
 func setAudioSecondsMetadata(rc *models.RequestContext, providerSeconds float64, fileData []byte) {

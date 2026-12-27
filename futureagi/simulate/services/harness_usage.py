@@ -796,6 +796,46 @@ def pending_eval_hold_usd(
     per_eval_usd = Decimal(
         str(getattr(settings, "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"))
     )
+    payload = getattr(job, "payload", None)
+    if isinstance(payload, dict):
+        turn_candidates: list[int] = []
+        raw_turns = payload.get("max_turns")
+        if isinstance(raw_turns, int) and not isinstance(raw_turns, bool):
+            turn_candidates.append(raw_turns)
+        cfg = payload.get("config")
+        if isinstance(cfg, dict):
+            cfg_turns = cfg.get("max_turns")
+            if isinstance(cfg_turns, int) and not isinstance(cfg_turns, bool):
+                turn_candidates.append(cfg_turns)
+        scenarios = payload.get("scenarios")
+        if isinstance(scenarios, list):
+            for sc in scenarios:
+                if isinstance(sc, dict):
+                    sc_turns = sc.get("max_turns")
+                    if isinstance(sc_turns, int) and not isinstance(sc_turns, bool):
+                        turn_candidates.append(sc_turns)
+        max_turns = max(turn_candidates, default=0)
+        if max_turns > 20:
+            # Cap at harness_call_context.MAX_TURNS (200) so hold scales with
+            # the judge's transcript budget (20-turn baseline, up to 10x).
+            capped_turns = min(max_turns, 200)
+            turn_scale = (capped_turns + 19) // 20
+            per_eval_usd = per_eval_usd * Decimal(turn_scale)
+    eval_cost = getattr(job, "fix_eval_cost_usd", None)
+    completed_count = getattr(job, "completed_count", 0)
+    if (
+        eval_cost is not None
+        and isinstance(completed_count, int)
+        and not isinstance(completed_count, bool)
+    ):
+        eval_cost_dec = Decimal(str(eval_cost))
+        graded_calls = completed_count - pending_count
+        if eval_cost_dec > 0 and graded_calls > 0:
+            observed_per_eval = eval_cost_dec / Decimal(
+                graded_calls * runnable_eval_count
+            )
+            if observed_per_eval > per_eval_usd:
+                per_eval_usd = observed_per_eval
     return (Decimal(pending) * Decimal(runnable_eval_count) * per_eval_usd).quantize(
         Decimal("0.0001")
     )

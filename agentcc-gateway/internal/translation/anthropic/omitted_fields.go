@@ -10,7 +10,7 @@ import (
 // from this list, never from the request. fallbacks is not here: the gateway's
 // own routing reads it.
 var omittedFields = []string{
-	"billing_policy", "cache_control", "compaction", "container", "context_management", "diagnostics",
+	"billing_policy", "compaction", "container", "context_management", "diagnostics",
 	"fallback_credit_token", "inference_geo", "mcp_servers", "resumption", "server_timeout_minutes",
 	"service_tier", "speed", "thread",
 }
@@ -30,5 +30,26 @@ func omittedFieldDrops(body []byte) []string {
 			drops = append(drops, name+"_unsupported")
 		}
 	}
+	if someToolHasExamples(request["tools"]) {
+		drops = append(drops, "input_examples_unsupported")
+	}
 	return drops
+}
+
+// someToolHasExamples reports whether a tool shows the model examples of its input, for
+// which only Anthropic's own API has a place:
+// https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools
+func someToolHasExamples(raw json.RawMessage) bool {
+	var tools []struct {
+		InputExamples []json.RawMessage `json:"input_examples"`
+	}
+	if !bytes.Contains(raw, []byte(`"input_examples"`)) || json.Unmarshal(raw, &tools) != nil {
+		return false
+	}
+	for _, tool := range tools {
+		if len(tool.InputExamples) > 0 {
+			return true
+		}
+	}
+	return false
 }
