@@ -281,6 +281,11 @@
       "license": "CC0-1.0",
       "light": "/assets/icons/apps/backstage-spotify.svg"
     },
+    "bamboohr": {
+      "source": "nango-providers:bamboohr.svg",
+      "license": "Official vendor mark (BambooHR)",
+      "light": "/assets/icons/apps/bamboohr.svg"
+    },
     "bannerbear": {
       "source": "nango-providers:bannerbear.svg (vectorized official mark)",
       "license": "Official vendor mark (Bannerbear)",
@@ -900,6 +905,11 @@
       "license": "CC-BY-SA-4.0 (Dune Analytics)",
       "light": "/assets/icons/apps/dune.svg"
     },
+    "dynatrace": {
+      "source": "bundled-vendor-svg:dynatrace.svg",
+      "license": "Official vendor mark (Dynatrace)",
+      "light": "/assets/icons/apps/dynatrace.svg"
+    },
     "easypost": {
       "source": "nango-providers:easypost.svg",
       "license": "Official vendor mark (EasyPost via Nango)",
@@ -1127,11 +1137,78 @@
       "light": "/assets/icons/apps/gep-smart.svg",
       "dark": "/assets/icons/apps/gep-smart-dark.svg"
     },
+    "ghost-cms": {
+      "source": "bundled-vendor-svg:ghost-cms.svg",
+      "license": "Official vendor mark (Ghost CMS)",
+      "light": "/assets/icons/apps/ghost-cms.svg",
+      "dark": "/assets/icons/apps/ghost-cms-dark.svg"
+    },
+    "gimp-mcp": {
+      "source": "bundled-vendor-svg:gimp-mcp.svg",
+      "license": "Official vendor mark (GIMP Team)",
+      "light": "/assets/icons/apps/gimp-mcp.svg"
+    },
+    "gitbook": {
+      "source": "simple-icons:gitbook.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/gitbook.svg"
+    },
+    "gitguardian": {
+      "source": "GitGuardian/gitguardian-vscode:images/gitguardian-icon-primary700-background.svg",
+      "license": "Official vendor mark (GitGuardian)",
+      "light": "/assets/icons/apps/gitguardian.svg"
+    },
+    "github": {
+      "source": "simple-icons:github.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/github.svg",
+      "dark": "/assets/icons/apps/github-dark.svg"
+    },
+    "gitlab": {
+      "source": "simple-icons:gitlab.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/gitlab.svg"
+    },
+    "gmail": {
+      "source": "simple-icons:gmail.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/gmail.svg"
+    },
+    "gnucash-mcp": {
+      "source": "Gnucash/gnucash:art/tango/32x32/gnucash.svg",
+      "license": "GPL-2.0-or-later (GnuCash project mark)",
+      "light": "/assets/icons/apps/gnucash-mcp.svg"
+    },
+    "gocardless": {
+      "source": "gocardless.com:site-icon.svg",
+      "license": "Official vendor mark (GoCardless)",
+      "light": "/assets/icons/apps/gocardless.svg"
+    },
+    "gong": {
+      "source": "nango-providers:gong.svg",
+      "license": "Official vendor mark (Gong)",
+      "light": "/assets/icons/apps/gong.svg"
+    },
     "google-admin": {
       "source": "homarr-labs/dashboard-icons:google-admin.svg",
       "license": "Apache-2.0 (Google Admin)",
       "light": "/assets/icons/apps/google-admin.svg",
       "dark": "/assets/icons/apps/google-admin-dark.svg"
+    },
+    "google-analytics": {
+      "source": "simple-icons:googleanalytics.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/google-analytics.svg"
+    },
+    "google-bigquery": {
+      "source": "simple-icons:googlebigquery.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/google-bigquery.svg"
+    },
+    "google-calendar": {
+      "source": "simple-icons:googlecalendar.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/google-calendar.svg"
     },
     "google-compute-engine": {
       "source": "gcp-architecture-icons:compute_engine.svg",
@@ -1143,15 +1220,76 @@
       "license": "Apache-2.0 (Google Contacts)",
       "light": "/assets/icons/apps/google-contacts.svg"
     },
+    "google-docs": {
+      "source": "simple-icons:googledocs.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/google-docs.svg"
+    },
+    "google-drive": {
+      "source": "simple-icons:googledrive.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/google-drive.svg",
+      "dark": "/assets/icons/apps/google-drive-dark.svg"
+    },
     "google-gke": {
       "source": "gcp-architecture-icons:google_kubernetes_engine.svg",
       "license": "Official Google Cloud architecture icon",
       "light": "/assets/icons/apps/google-gke.svg"
     },
+    "google-maps": {
+      "source": "simple-icons:googlemaps.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/google-maps.svg"
+    },
+    "google-meet": {
+      "source": "simple-icons:googlemeet.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/google-meet.svg"
+    },
     "google-secops": {
       "source": "gcp-architecture-icons:security_command_center.svg",
       "license": "Official Google Cloud architecture icon",
       "light": "/assets/icons/apps/google-secops.svg"
+    },
+    "google-sheets": {
+      "source": "simple-icons:googlesheets.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/google-sheets.svg"
+    },
+    "google-slides": {
+      "source": "simple-icons:googleslides.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/google-slides.svg"
+    },
+    "google-tasks": {
+      "source": "simple-icons:googletasks.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/google-tasks.svg"
+    },
+    "gorgias": {
+      "source": "nango-providers:gorgias.svg",
+      "license": "Official vendor mark (Gorgias)",
+      "light": "/assets/icons/apps/gorgias.svg"
+    },
+    "grafana": {
+      "source": "simple-icons:grafana.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/grafana.svg"
+    },
+    "granola": {
+      "source": "@iconify:thesvg-color/granola-light.svg",
+      "license": "Official vendor mark (Granola via theSVG)",
+      "light": "/assets/icons/apps/granola.svg"
+    },
+    "greenhouse": {
+      "source": "simple-icons:greenhouse.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/greenhouse.svg"
+    },
+    "gumroad": {
+      "source": "simple-icons:gumroad.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/gumroad.svg"
     },
     "ibm-cloud-vpc": {
       "source": "@carbon/icons:ibm-cloud--virtual-server-vpc.svg",
@@ -1199,6 +1337,21 @@
       "license": "MIT (Model Context Protocol)",
       "light": "/assets/icons/apps/local-filesystem-mcp.svg",
       "dark": "/assets/icons/apps/local-filesystem-mcp-dark.svg"
+    },
+    "local-git-mcp": {
+      "source": "simple-icons:git.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/local-git-mcp.svg"
+    },
+    "local-k6-mcp": {
+      "source": "simple-icons:k6.svg@16.38.1",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/local-k6-mcp.svg"
+    },
+    "marketo": {
+      "source": "bundled-vendor-svg:marketo.svg",
+      "license": "Official vendor mark (Adobe)",
+      "light": "/assets/icons/apps/marketo.svg"
     },
     "matrix-element": {
       "source": "simple-icons:element",
