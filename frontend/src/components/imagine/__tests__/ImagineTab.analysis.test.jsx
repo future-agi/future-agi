@@ -587,12 +587,12 @@ describe("ImagineTab analysis", () => {
     it("waits for a slow rerun POST before polling so stale completed rows are not written back", async () => {
       const ids = {
         saved_view_id: VIEW_1,
-        trace_id: TRACE_1,
-        project_id: PROJECT_A,
+        trace_id: TRACE_A,
+        project_id: PROJECT_1,
       };
       useImagineStore
         .getState()
-        .setAnalysis(VIEW_1, TRACE_1, "summary", "Old completed answer.");
+        .setAnalysis(VIEW_1, TRACE_A, "summary", "Old completed answer.");
 
       let resolveRerun;
       axios.post.mockImplementationOnce(
@@ -637,7 +637,7 @@ describe("ImagineTab analysis", () => {
         endpoints.imagineAnalysis.trigger,
         expect.objectContaining({
           saved_view_id: VIEW_1,
-          trace_id: TRACE_1,
+          trace_id: TRACE_A,
           rerun: true,
         }),
       );
