@@ -506,11 +506,11 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		if err != nil {
 			hold.Rollback()
 			lease.Complete(ctx, err)
-			h.recordProviderOutcome(ctx, provider, answer.Elapsed(ctx, upstreamStart), err)
+			h.recordProviderOutcome(ctx, provider, time.Since(upstreamStart)-answer.Waited(ctx, upstreamStart), err)
 			return err
 		}
 		hold.Attach(rc)
-		firstChunkLatency = answer.Elapsed(ctx, upstreamStart)
+		firstChunkLatency = time.Since(upstreamStart)-answer.Waited(ctx, upstreamStart)
 		return nil
 	}
 

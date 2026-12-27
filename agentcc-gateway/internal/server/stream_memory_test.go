@@ -87,11 +87,15 @@ func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
 		return `data: {"id":"c","object":"chat.completion.chunk","model":"primary","choices":[{"index":0,"delta":` + delta + `}]}` + "\n\n"
 	}
 	for name, tc := range map[string]struct {
-		set func(cfg *config.Config)
-		cut bool
+		set   func(cfg *config.Config)
+		cut   bool
+		short bool // the wait ends before the limit, and the event arrives after it
 	}{
 		"limit of the request": {set: func(cfg *config.Config) { cfg.Server.DefaultRequestTimeout = timeLimit }},
 		"limit of the model": {set: func(cfg *config.Config) {
+			cfg.Routing.ModelTimeouts = map[string]time.Duration{"primary": timeLimit}
+		}},
+		"limit of the model, after a short wait": {short: true, set: func(cfg *config.Config) {
 			cfg.Routing.ModelTimeouts = map[string]time.Duration{"primary": timeLimit}
 		}},
 		"limit of the provider": {set: func(cfg *config.Config) {
@@ -112,7 +116,13 @@ func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				_, _ = io.WriteString(w, chunk(`{"role":"assistant"}`))
 				w.(http.Flusher).Flush()
-				_, _ = io.WriteString(w, chunk(fmt.Sprintf(`{"content":%q}`, largeAnswer))+chunk(`{"content":"last"}`)+
+				large := chunk(fmt.Sprintf(`{"content":%q}`, largeAnswer))
+				_, _ = io.WriteString(w, large[:len(large)-100])
+				w.(http.Flusher).Flush()
+				if tc.short {
+					time.Sleep(timeLimit * 4 / 3)
+				}
+				_, _ = io.WriteString(w, large[len(large)-100:]+chunk(`{"content":"last"}`)+
 					`data: {"id":"c","object":"chat.completion.chunk","model":"primary","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
 			}))
 			t.Cleanup(upstream.Close)
@@ -123,11 +133,17 @@ func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
 			cfg.Routing.ModelFallbacks = map[string][]string{"primary": {"other"}}
 			tc.set(cfg)
 			srv, _ := newProbeServer(t, cfg, nil)
+			health := routing.NewModelHealth()
+			srv.handlers.SetInjectedDeps(InjectedDeps{ModelHealth: health})
 			memory := answer.NewMemory(1)
 			gateway := httptest.NewServer(answersTakeMemory(memory)(srv.httpServer.Handler))
 			t.Cleanup(gateway.Close)
 			free := fillTexts(t, memory)
-			time.AfterFunc(3*timeLimit, free)
+			wait := 3 * timeLimit
+			if tc.short {
+				wait = timeLimit * 9 / 10
+			}
+			time.AfterFunc(wait, free)
 			req, _ := http.NewRequest(http.MethodPost, gateway.URL+"/v1/chat/completions", strings.NewReader(`{"model":"primary","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
 			req.Header.Set("Content-Type", "application/json")
 			start := time.Now()
@@ -139,10 +155,10 @@ func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
 			body, _ := io.ReadAll(resp.Body)
 			took := time.Since(start)
 			if tc.cut {
-				if resp.StatusCode != http.StatusGatewayTimeout || took >= 3*timeLimit {
+				if resp.StatusCode != http.StatusGatewayTimeout || took >= wait {
 					t.Errorf("status %d after %v: %.300s", resp.StatusCode, took, body)
 				}
-			} else if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "last") || !strings.Contains(string(body), "assistant") || took < 3*timeLimit {
+			} else if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "last") || !strings.Contains(string(body), "assistant") || took < wait {
 				t.Errorf("status %d after %v: %.300s", resp.StatusCode, took, body)
 			}
 			if n := calls.Load(); n != 1 {
@@ -152,6 +168,9 @@ func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
 			if state := srv.handlers.healthMonitor.CircuitBreakerRegistry().Get("probe").State(); state != routing.StateClosed || got.ErrorCount != 0 {
 				t.Errorf("the circuit is %v after %d errors of the provider", state, got.ErrorCount)
 			}
+			if snap := health.Snapshot("probe", "primary"); tc.cut && snap.N != 0 {
+				t.Errorf("the model has %+v", snap)
+			}
 			if got.LatencyEWMAMs >= timeLimit.Milliseconds() {
 				t.Errorf("the wait counts as time of the provider: %d ms", got.LatencyEWMAMs)
 			}
@@ -159,6 +178,26 @@ func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
 			fillTexts(t, memory)()
 			fillWork(t, memory)()
 		})
+	}
+}
+
+// The error of a stream that a limit cuts says whether it waited for memory then, for every
+// reader that asks whose failure it was, like the account of a pool.
+func TestAStreamCutWhileItWaitsForMemoryIsNoFailureOfTheProvider(t *testing.T) {
+	for _, waits := range []bool{true, false} {
+		hard, end := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		ctx, cancel := models.WithStreamLimit(hard, time.Minute)
+		if waits {
+			goOn := models.StreamPaused(ctx)
+			time.AfterFunc(40*time.Millisecond, goOn)
+		}
+		<-ctx.Done()
+		time.Sleep(40 * time.Millisecond)
+		if cut := streamCutError(ctx, &models.RequestContext{}); models.NotTheProviders(cut) != waits {
+			t.Errorf("waits %t: %+v", waits, cut)
+		}
+		cancel()
+		end()
 	}
 }
 

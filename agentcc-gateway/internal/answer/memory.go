@@ -175,6 +175,20 @@ func Elapsed(ctx context.Context, start time.Time) time.Duration {
 	return max(elapsed, 0) // two answers can wait at once
 }
 
+// Waited is how long the answers to the request of ctx have waited for memory in the waits
+// that began after start and have ended.
+func Waited(ctx context.Context, start time.Time) (sum time.Duration) {
+	h := holderOf(ctx)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, w := range h.waits {
+		if !w.from.Before(start) {
+			sum += w.time
+		}
+	}
+	return sum
+}
+
 // waitedError is the error of an answer that has waited for memory before it ended.
 type waitedError struct{ error }
 

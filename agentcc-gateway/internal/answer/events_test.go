@@ -172,6 +172,8 @@ func TestALargeEventKeepsItsPartUntilTheClientHasIt(t *testing.T) {
 			e.Close()
 			next(large)
 			next(large[:200_000]) // Close can come from elsewhere, before the last read
+			next(large[200_000:210_000])
+			check("after Close", false, false)
 			done()
 			allFree(t, m)
 		})

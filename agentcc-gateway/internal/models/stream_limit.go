@@ -60,6 +60,7 @@ type streamLimit struct {
 	read    bool          // the stream's reader reports its waits
 	resting bool          // the timer is off: nothing waits for the provider
 	paused  int           // streams that the gateway lets wait now (StreamPaused)
+	cut     bool          // the time of the call ended while its stream waited so
 }
 
 func (l *streamLimit) Done() <-chan struct{} { return l.done }
@@ -270,12 +271,11 @@ func StreamPaused(ctx context.Context) (goOn func()) {
 		l.mu.Unlock()
 	}
 	return func() {
-		if ctx.Err() == context.DeadlineExceeded { // see StreamIsPaused
-			return
-		}
+		cut := ctx.Err() == context.DeadlineExceeded
 		for l := streamLimitOf(ctx); l != nil; l = l.outer {
 			l.mu.Lock()
 			l.paused--
+			l.cut = cut
 			l.until = l.until.Add(time.Since(from))
 			if l.resting && l.err == nil {
 				l.resting = false
@@ -295,7 +295,7 @@ func StreamIsPaused(ctx context.Context) bool {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.paused > 0
+	return l.paused > 0 || l.cut
 }
 
 // StreamStartDeadline is the time by which ctx's stream has to start, and
@@ -329,5 +329,5 @@ func StreamCutWhileArriving(ctx context.Context) bool {
 	if l.waits > 0 {
 		silence = time.Since(l.since)
 	}
-	return l.paused > 0 || l.started && l.read && silence < patience
+	return l.paused > 0 || l.cut || l.started && l.read && silence < patience
 }

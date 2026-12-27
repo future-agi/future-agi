@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -27,6 +29,34 @@ func retryConsumesHold(rc *models.RequestContext) bool {
 	return false
 }
 
+// waitForStreamStart is waitForManagedStreamStart for a call that began at started, whose
+// stream runs in live. Limits that only begin has, like that of the model, do not count
+// the time for which the gateway let the stream wait for memory. longer reports that
+// begin had ended before the stream began or failed.
+func waitForStreamStart(begin, live context.Context, started time.Time, chunks <-chan models.StreamChunk, errs <-chan error, managed bool) (chunk *models.StreamChunk, prefixes []models.StreamChunk, longer bool, err error) {
+	chunk, prefixes, err = waitForManagedStreamStart(begin, chunks, errs, managed)
+	until, limited := begin.Deadline()
+	for limited && err == context.DeadlineExceeded && live.Err() == nil {
+		left := time.Until(until) + answer.Waited(live, started)
+		if models.StreamIsPaused(live) {
+			left = max(left, 50*time.Millisecond) // then it looks again
+		}
+		if left <= 0 {
+			break
+		}
+		longer = true
+		more, end := context.WithTimeout(live, left)
+		chunk, prefixes, err = waitForManagedStreamStart(more, chunks, errs, managed, prefixes...)
+		end()
+	}
+	if err == context.DeadlineExceeded && models.StreamIsPaused(live) {
+		waited := models.ErrGatewayTimeout("upstream provider request timed out")
+		waited.WaitedForMemory = true
+		err = waited
+	}
+	return chunk, prefixes, longer, err
+}
+
 // waitForManagedStreamStart does not confuse HTTP acceptance or role-only
 // metadata with model output. Keep reported usage even if an upstream fails
 // before output: a real usage report is billable, an invented empty one is not.
@@ -43,15 +73,6 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 	var prefixes []models.StreamChunk
 	requiredChunks, requiredBytes := 0, 0
 	metadataChunks, metadataBytes := 0, 0
-	ended := func() error {
-		err := closedStreamOutcome(ctx, errs).err
-		if err == context.DeadlineExceeded && models.StreamIsPaused(ctx) {
-			waited := models.ErrGatewayTimeout("upstream provider request timed out")
-			waited.WaitedForMemory = true
-			return waited
-		}
-		return err
-	}
 	for {
 		var chunk models.StreamChunk
 		var ok bool
@@ -77,7 +98,7 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 				default:
 				}
 				if !queued {
-					return &pending, prefixes, ended()
+					return &pending, prefixes, closedStreamOutcome(ctx, errs).err
 				}
 			}
 		}
@@ -86,7 +107,7 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 			// adapter stops on it): answer it exactly as the ctx.Done case
 			// does, whichever of the two the select above saw first.
 			if ctx.Err() != nil {
-				return &pending, nil, ended()
+				return &pending, nil, closedStreamOutcome(ctx, errs).err
 			}
 			select {
 			case err := <-errs:
