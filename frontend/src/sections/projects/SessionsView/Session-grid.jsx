@@ -68,6 +68,7 @@ import {
   OBSERVE_GRID_MAX_CONCURRENT_REQUESTS,
 } from "src/config/runtime_limits";
 import { endObserveListTimers } from "../LLMTracing/observeActionTimers";
+import { fromControl } from "src/sections/gateway/components/frame/grid-events";
 import {
   setTopicFilterMeta,
   topicParamOf,
@@ -936,6 +937,12 @@ const SessionGrid = React.forwardRef(
       setOpen(true);
       trackEvent(Events.observeSessionidClicked);
     };
+    // Enter on a cell opens its row, as a click does; on a control inside the
+    // cell the key is the control's, and Space ticks the row.
+    const onCellKeyDown = (event) => {
+      if (event.event?.key !== "Enter" || fromControl(event)) return;
+      onRowClicked(event);
+    };
 
     return (
       <>
@@ -1006,6 +1013,7 @@ const SessionGrid = React.forwardRef(
                 defaultColDef={defaultColDef}
                 rowStyle={{ cursor: "pointer" }}
                 onRowClicked={onRowClicked}
+                onCellKeyDown={onCellKeyDown}
                 onColumnMoved={onColumnMoved}
                 onSortChanged={onSortChanged}
                 onSelectionChanged={onSelectionChanged}

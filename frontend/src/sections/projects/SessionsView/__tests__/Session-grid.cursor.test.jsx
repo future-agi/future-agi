@@ -1649,6 +1649,26 @@ describe("SessionGrid opening a session", () => {
     });
   });
 
+  it("opens with Enter on a cell as with a click, and leaves every other key and a control's own Enter alone", async () => {
+    await loaded();
+    const cell = document.createElement("div");
+    const chip = cell.appendChild(document.createElement("a"));
+    const type = (key, target = cell) =>
+      act(async () =>
+        gridState.props.onCellKeyDown?.({ data: held, event: { key, target } }),
+      );
+    await type(" ");
+    await type("ArrowDown");
+    await type("Enter", chip);
+    expect(gridState.drawer).toBeNull();
+    await type("Enter");
+    expect(gridState.drawer).toMatchObject({
+      open: true,
+      rowData: { session_id: "session-1" },
+      navigationContext: { workspace_id: "workspace-1" },
+    });
+  });
+
   it("counts every press, for the same row opens again after Next", async () => {
     await loaded();
     await press();
