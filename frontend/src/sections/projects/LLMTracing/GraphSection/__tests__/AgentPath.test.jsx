@@ -1,6 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import { describe, expect, it, vi } from "vitest";
+import { AGGREGATION_POLLING_PAUSED_MESSAGE } from "src/utils/queryReadState";
 import AgentPath from "../AgentPath";
 
 describe("AgentPath failure state", () => {
@@ -91,6 +92,53 @@ describe("AgentPath failure state", () => {
         "We couldn't load the agent path. Please retry in a moment.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("shows the paused-polling status message instead of empty state when data is absent", () => {
+    render(
+      <AgentPath
+        data={undefined}
+        isLoading={false}
+        isError={false}
+        pollingPaused
+      />,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      AGGREGATION_POLLING_PAUSED_MESSAGE,
+    );
+    expect(
+      screen.queryByText("No agent path data available for this time range"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps rendering the agent path flow when polling is paused with existing data", () => {
+    const { container } = render(
+      <AgentPath
+        data={{
+          nodes: [
+            { id: "agent:root", name: "root", type: "agent", span_count: 2 },
+            { id: "tool:lookup", name: "lookup", type: "tool", span_count: 1 },
+          ],
+          edges: [
+            {
+              source: "agent:root",
+              target: "tool:lookup",
+              transition_count: 1,
+            },
+          ],
+          path_edges: [],
+        }}
+        isLoading={false}
+        isError={false}
+        pollingPaused
+      />,
+    );
+
+    expect(container.querySelector("svg")).toBeInTheDocument();
+    expect(
+      screen.queryByText(AGGREGATION_POLLING_PAUSED_MESSAGE),
+    ).not.toBeInTheDocument();
   });
 });
 
