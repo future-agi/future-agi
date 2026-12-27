@@ -198,8 +198,7 @@ def _eval_cell_sql(spec: EvalScoringSpec | None) -> tuple[str, str, str]:
         "OR JSONExtractRaw(out, 'failure') = 'false')"
     )
     final_fail = (
-        f"(ifNull({out_norm} = 'failed', 0) "
-        "OR JSONExtractRaw(out, 'failure') = 'true')"
+        f"(ifNull({out_norm} = 'failed', 0) OR JSONExtractRaw(out, 'failure') = 'true')"
     )
     if spec.output_type != "pass_fail":
         stored_verdict = (

@@ -24,7 +24,7 @@ import json
 import os
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -759,7 +759,7 @@ class TestSimulationEvalMetricParity:
 
         execution, scenario = run
         client = ch_schema
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         now_str = now.strftime("%Y-%m-%d %H:%M:%S")
         agent_version_id = str(uuid.uuid4())
         agent_def_id = str(uuid.uuid4())
