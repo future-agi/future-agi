@@ -177,16 +177,13 @@ vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => h.canRun,
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock(
-  "src/components/traceDetailDrawer/addToDataset/add-dataset",
-  () => ({
-    default: ({ overlay, about, selectedTraces }) => (
-      <output data-testid="dataset">
-        {JSON.stringify({ overlay, about, selectedTraces })}
-      </output>
-    ),
-  }),
-);
+vi.mock("src/components/traceDetailDrawer/addToDataset/add-dataset", () => ({
+  default: ({ overlay, about, selectedTraces }) => (
+    <output data-testid="dataset">
+      {JSON.stringify({ overlay, about, selectedTraces })}
+    </output>
+  ),
+}));
 // The rest of notistack stays real: the breakdown's Split by loads lazily
 // with the filter panel, whose imports reach the app's snackbar styles.
 vi.mock("notistack", async (importOriginal) => ({

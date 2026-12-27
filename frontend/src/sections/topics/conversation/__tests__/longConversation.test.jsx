@@ -26,8 +26,7 @@ const heightOf = (el) => (el.classList.contains("turn") ? 300 : 30);
 const sum = (rows) => rows.reduce((all, el) => all + heightOf(el), 0);
 // What scrolls: the words beside the claim, or all of it in one column.
 let width = 960;
-const isTalk = (el) =>
-  Boolean(el.matches?.(width < 900 ? ".sheet" : ".talk"));
+const isTalk = (el) => Boolean(el.matches?.(width < 900 ? ".sheet" : ".talk"));
 let scrolled = 0;
 
 function rectOf(el) {

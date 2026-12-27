@@ -117,7 +117,8 @@ function codeOf(claim, text, asks) {
 // "Use all these words: occur official performance": a list after a colon.
 const LISTED =
   /\b(?:use|using|include|including|contain|containing|with)\b[^\n:：]{0,60}\bwords?\b[^\n:：]{0,90}[:：]\s*([^\n]+(?:\n(?!\s*\n)[^\n]+)*)/i;
-const LEFT_OUT = /\b(left out|omit\w*|missing|without|dropped|skipped|not use)\b/i;
+const LEFT_OUT =
+  /\b(left out|omit\w*|missing|without|dropped|skipped|not use)\b/i;
 const MOST_NAMED = 8;
 function listedOf(claim, text, asks) {
   if (!LEFT_OUT.test(claim) || !/\bwords?\b/i.test(claim)) return null;
@@ -135,7 +136,10 @@ function listedOf(claim, text, asks) {
         const gone = [...new Set(listed)].filter(
           (one) =>
             !has.includes(
-              ` ${one.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `,
+              ` ${one
+                .toLowerCase()
+                .replace(/[^\p{L}\p{N}]+/gu, " ")
+                .trim()} `,
             ),
         );
         if (!gone.length) return null;

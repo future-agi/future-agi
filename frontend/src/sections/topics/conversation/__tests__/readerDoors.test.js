@@ -7,11 +7,23 @@ const names = (sentence) => namesIn(sentence).map(({ words }) => words);
 
 describe("the names and numbers of a sentence", () => {
   it.each([
-    ["Agent gave $839,018.60 as the total of order E20", ["$839,018.60", "E20"]],
+    [
+      "Agent gave $839,018.60 as the total of order E20",
+      ["$839,018.60", "E20"],
+    ],
     ["Agent wrote well past the 250 to 300 words", ["250 to 300"]],
-    ["Agent said NetLogo Web and DALL-E need no login", ["NetLogo Web", "DALL-E"]],
-    ["Agent calls ngx.escape_uri and push() twice", ["ngx.escape_uri", "push()"]],
-    ["Agent called it 'having done' and “your kids”", ["having done", "your kids"]],
+    [
+      "Agent said NetLogo Web and DALL-E need no login",
+      ["NetLogo Web", "DALL-E"],
+    ],
+    [
+      "Agent calls ngx.escape_uri and push() twice",
+      ["ngx.escape_uri", "push()"],
+    ],
+    [
+      "Agent called it 'having done' and “your kids”",
+      ["having done", "your kids"],
+    ],
     ["Agent denied that ChatGPT3.5 exists", ["ChatGPT3.5"]],
     ["Agent misread Table 14 in turn 3", ["Table 14", "turn 3"]],
   ])("are found in: %s", (sentence, expected) => {
@@ -23,9 +35,9 @@ describe("the names and numbers of a sentence", () => {
       names("Agent refused. The user asked for 3 of them when He was done."),
     ).toEqual([]);
     // An apostrophe is no quotation mark.
-    expect(names("Agent ignored the user's order and the shop's rules")).toEqual(
-      [],
-    );
+    expect(
+      names("Agent ignored the user's order and the shop's rules"),
+    ).toEqual([]);
   });
 });
 

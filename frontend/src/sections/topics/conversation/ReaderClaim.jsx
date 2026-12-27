@@ -141,7 +141,10 @@ export function Unfounded() {
   const { model } = useReader();
   if (!model.unfounded) return null;
   const n = model.ev.length;
-  const quotes = { 1: "Its one quote is not", 2: "Neither of its two quotes is" };
+  const quotes = {
+    1: "Its one quote is not",
+    2: "Neither of its two quotes is",
+  };
   return (
     <p className="none">
       <Iconify icon="solar:danger-circle-linear" width={14} />

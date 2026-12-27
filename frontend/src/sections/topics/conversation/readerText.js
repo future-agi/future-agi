@@ -444,8 +444,7 @@ export function wordsIn(text) {
 export const charactersIn = (text) =>
   isCounted(text) ? text.replace(/\s/g, "").length : text.trim().length;
 
-const SIGNS_ALONE =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
+const SIGNS_ALONE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 /** Whether a text is counted in characters: mostly Chinese or Japanese. */
 const isCounted = (text) =>
   (text.match(SIGNS_ALONE) || []).length > text.length / 4;

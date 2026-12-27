@@ -828,9 +828,12 @@ function Waiting({
                 <h3>{count(turns, "turn")}</h3>
               </div>
               <div className="wait" aria-hidden="true">
-                {Array.from({ length: Math.min(turns + quotes, 12) }, (_, k) => (
-                  <Grey key={k} width={WIDTHS[k % WIDTHS.length]} />
-                ))}
+                {Array.from(
+                  { length: Math.min(turns + quotes, 12) },
+                  (_, k) => (
+                    <Grey key={k} width={WIDTHS[k % WIDTHS.length]} />
+                  ),
+                )}
               </div>
             </div>
           )}
@@ -1036,9 +1039,7 @@ export default function ConversationReader({
     first.current = null;
     // In the list its row has the focus and says as much.
     if (!passing.current) {
-      setLive(
-        `${placeOf(index, total)}${model.title}. ${model.why}${missing}`,
-      );
+      setLive(`${placeOf(index, total)}${model.title}. ${model.why}${missing}`);
     }
   }, [model, id, index, total]);
   // One that can't be read says so, also the first, for the dialog has no

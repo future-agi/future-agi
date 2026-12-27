@@ -235,12 +235,10 @@ const marks = {
     textDecoration: "none",
     backgroundImage: under(icon, 1),
     "&.red": {
-      backgroundImage: (theme) =>
-        under(theme.palette.status.danger.solid, 1.5),
+      backgroundImage: (theme) => under(theme.palette.status.danger.solid, 1.5),
     },
     "&.red[data-lit]": {
-      backgroundImage: (theme) =>
-        under(theme.palette.status.danger.solid, 2.5),
+      backgroundImage: (theme) => under(theme.palette.status.danger.solid, 2.5),
     },
   },
   "& .glue": { whiteSpace: "nowrap" },
@@ -1034,7 +1032,7 @@ const list = {
       maskImage: "linear-gradient(black, transparent)",
       pointerEvents: "none",
     },
-    "& .row":{ scrollMarginBlock: "84px 8px" },
+    "& .row": { scrollMarginBlock: "84px 8px" },
     "& .edge": { display: "flex", justifyContent: "center", py: 0.5 },
   },
   "&[data-wide] .list": {

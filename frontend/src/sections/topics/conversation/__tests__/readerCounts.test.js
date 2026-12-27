@@ -7,16 +7,13 @@ const words = (n) => Array.from({ length: n }, () => "word").join(" ");
 
 const read = (ask, reply, title, sentence) =>
   readConversation(
-    answer(
-      [said(1, "user", ask), said(1, "agent", reply, { broke: true })],
-      {
-        diagnosis: found({
-          title,
-          sentence,
-          quotes: [{ text: reply.slice(0, 20), turn: 1 }],
-        }),
-      },
-    ),
+    answer([said(1, "user", ask), said(1, "agent", reply, { broke: true })], {
+      diagnosis: found({
+        title,
+        sentence,
+        quotes: [{ text: reply.slice(0, 20), turn: 1 }],
+      }),
+    }),
   );
 const line = ({ counted }) =>
   counted && `${counted.text}${counted.rest ?? ""} / ${counted.q}`;
@@ -24,8 +21,20 @@ const line = ({ counted }) =>
 describe("the lengths a user asks for", () => {
   it.each([
     ["an essay in 250 to 300 words", "word", 250, 300, "250 to 300 words"],
-    ["no less than 1500 words please", "word", 1500, Infinity, "no less than 1500 words"],
-    ["should not be less than 2,000 words", "word", 2000, Infinity, "not be less than 2,000 words"],
+    [
+      "no less than 1500 words please",
+      "word",
+      1500,
+      Infinity,
+      "no less than 1500 words",
+    ],
+    [
+      "should not be less than 2,000 words",
+      "word",
+      2000,
+      Infinity,
+      "not be less than 2,000 words",
+    ],
     ["at most 300 characters", "character", 0, 300, "at most 300 characters"],
     ["напиши статью 1000 слов на тему", "word", 900, 1100, "1000 слов"],
     ["con 2000 palabras", "word", 1800, 2200, "2000 palabras"],

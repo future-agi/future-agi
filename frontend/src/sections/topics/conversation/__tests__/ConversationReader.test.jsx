@@ -114,7 +114,9 @@ describe("a conversation that broke", () => {
     const { container, unmount } = mount(
       refund({ diagnosis: found({ quotes }) }),
     );
-    const none = screen.getByText("Neither of its two quotes is in this session.");
+    const none = screen.getByText(
+      "Neither of its two quotes is in this session.",
+    );
     const why = container.querySelector(".claim .why");
     expect(
       none.compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -567,7 +569,9 @@ describe("going through a list", () => {
     });
     expect(next).toHaveLength(2);
     expect(
-      screen.getByRole("button", { name: "Prev: Unchanged code claimed fixed" }),
+      screen.getByRole("button", {
+        name: "Prev: Unchanged code claimed fixed",
+      }),
     ).toBeEnabled();
     key("j");
     expect(onOpen).toHaveBeenLastCalledWith("b");
@@ -578,7 +582,10 @@ describe("going through a list", () => {
   });
 
   it("tells the next one by what was asked where both have one name", () => {
-    const named = { ...row("b", "Refund claimed too early"), ask: "**Where** is it?" };
+    const named = {
+      ...row("b", "Refund claimed too early"),
+      ask: "**Where** is it?",
+    };
     mount(refund(), { walk: walkOf(ids, ID, { ...rows, b: named }) });
     expect(
       screen.getAllByRole("button", { name: "Next: Where is it?" }),

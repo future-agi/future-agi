@@ -100,11 +100,7 @@ export function cutMessages(list, { heights, stamp }) {
     const code = win.querySelector(".mono")?.textContent.trimEnd();
     const head = Boolean(code) && win.textContent.trimEnd().endsWith(code);
     const full = win.scrollHeight;
-    const {
-      from,
-      off,
-      more = 0,
-    } = partOf({ full, rows, eye, line, head });
+    const { from, off, more = 0 } = partOf({ full, rows, eye, line, head });
     ask.toggleAttribute("data-off", off);
     ask.style.setProperty("--more", `${more}px`);
     win.scrollTop = from;
