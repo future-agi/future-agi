@@ -86,8 +86,9 @@ func (ks *KeyStore) SetRevocationCheckTurn(take func(context.Context) (done func
 	ks.revocationTurn = take
 }
 
-// ask waits for a turn and asks the authority once. A good answer (no error and not
-// revoked) may be used until freshUntil.
+// ask waits for a turn and asks the authority. A good answer (no error and not revoked)
+// may be used until freshUntil. One that comes after that is not used: a busy gateway can
+// read it late although the store is well, so ask then asks once more, in the same turn.
 func (b *keyRevocationCheck) ask(ctx context.Context, take func(context.Context) (func(), error), id, identity string) (revoked bool, freshUntil time.Time, err error) {
 	if take != nil {
 		done, err := take(ctx)
@@ -96,6 +97,18 @@ func (b *keyRevocationCheck) ask(ctx context.Context, take func(context.Context)
 		}
 		defer done()
 	}
+	revoked, freshUntil, err = b.askOnce(ctx, id, identity)
+	if errors.Is(err, errLateRevocationAnswer) && ctx.Err() == nil {
+		revoked, freshUntil, err = b.askOnce(ctx, id, identity)
+	}
+	return revoked, freshUntil, err
+}
+
+// errLateRevocationAnswer is a good answer that came after the time limit of its check.
+// It is not a revocation: the caller retries (503).
+var errLateRevocationAnswer = errors.New("revocation check deadline exceeded")
+
+func (b *keyRevocationCheck) askOnce(ctx context.Context, id, identity string) (revoked bool, freshUntil time.Time, err error) {
 	// The check's own timeout, not the request's: a caller's short deadline
 	// says nothing about the store and must not open its circuit breaker.
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
@@ -103,8 +116,7 @@ func (b *keyRevocationCheck) ask(ctx context.Context, take func(context.Context)
 	freshUntil, _ = checkCtx.Deadline()
 	revoked, err = b.check(checkCtx, id, identity)
 	if err == nil && !revoked && checkCtx.Err() != nil {
-		// No answer in time is not a revocation: the caller retries (503).
-		err = errors.New("revocation check deadline exceeded")
+		err = errLateRevocationAnswer
 	}
 	return revoked, freshUntil, err
 }
