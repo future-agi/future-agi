@@ -113,7 +113,8 @@ func mayEnd(prog *syntax.Prog, reads []uint32) bool {
 // MustCompileToken is MustCompile for a token: before a match is the start of the text, a
 // character that no token has, or a JSON escape (a backslash and a letter, or a backslash, u
 // and four hex digits), whose last character would otherwise read as part of the token. The
-// match does not include it, and it is not a part of the match before.
+// match does not include it, and it is not a part of the match before. expr must not begin
+// with ^ or \b: it runs as if the text began at the token.
 func MustCompileToken(expr string) *Regexp {
 	re := MustCompile(expr)
 	re.token = true

@@ -6,7 +6,6 @@ import (
 	"math"
 	"math/rand/v2"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -79,7 +78,7 @@ func InProportion(t *testing.T, starts []string, find func(text string)) {
 		t.Error("give it a text")
 	}
 	for _, start := range starts {
-		const size = 32 << 10
+		const size = 8 << 10 // small, so that work that grows with the square still ends
 		short, long := strings.Repeat(start, size/len(start)), strings.Repeat(start, 8*size/len(start))
 		once := max(processorTime(func() { find(short) }), time.Millisecond)
 		if took := processorTime(func() { find(long) }); took > 24*once {
@@ -92,11 +91,9 @@ func InProportion(t *testing.T, starts []string, find func(text string)) {
 func processorTime(work func()) time.Duration {
 	fastest := time.Duration(math.MaxInt64)
 	for range 3 {
-		var start, end syscall.Rusage
-		_ = syscall.Getrusage(syscall.RUSAGE_SELF, &start)
+		start := userTime()
 		work()
-		_ = syscall.Getrusage(syscall.RUSAGE_SELF, &end)
-		fastest = min(fastest, time.Duration(end.Utime.Nano()-start.Utime.Nano()))
+		fastest = min(fastest, userTime()-start)
 	}
 	return fastest
 }

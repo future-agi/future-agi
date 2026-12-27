@@ -620,10 +620,12 @@ func emailFinder(pattern string) func(text string) [][]int {
 			for start > from && (isASCIIAlphaNum(text[start-1]) || strings.IndexByte("._%+-", text[start-1]) >= 0) {
 				start--
 			}
+			if start == i {
+				continue // no name
+			}
 			if at := re.FindStringIndex(text[start:]); at != nil {
 				from = start + at[1]
 				found = append(found, []int{start, from})
-				i = from - 1
 			}
 		}
 		return found
