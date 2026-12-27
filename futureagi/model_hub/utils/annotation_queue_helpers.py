@@ -597,7 +597,7 @@ def create_default_queue_atomic(
     lookup: dict[str, Any],
     organization: Any,
     workspace: Any,
-    scope_name: str,
+    scope_name: str | None,
     created_by: Any,
 ) -> tuple[Any, bool]:
     """Create the default queue for *lookup* inside a savepoint, or fetch the winner.
