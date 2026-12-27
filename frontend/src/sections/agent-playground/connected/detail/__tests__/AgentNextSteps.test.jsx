@@ -369,6 +369,38 @@ describe("AgentNextSteps", () => {
     expect(currentLocation.search).toBe("");
   });
 
+  it.each([
+    ["none", null],
+    ["another project", PRODUCTION],
+  ])(
+    "opens on the project the page was asked to link, for an agent that has %s",
+    async (_, linked) => {
+      axios.put.mockResolvedValue({ data: { message: "ok" } });
+      renderCard(
+        codeAgent({ observe_project: linked }),
+        "?setup=project&projectId=p-support&projectName=support-agent",
+      );
+      const panel = screen.getByTestId("link-tracing-project-panel");
+      expect(
+        within(panel).getByRole("radio", { name: /Use an existing project/ }),
+      ).toBeChecked();
+      expect(
+        within(panel).getByPlaceholderText("Choose a tracing project"),
+      ).toHaveValue("support-agent");
+      expect(currentLocation.search).toBe("");
+
+      fireEvent.click(
+        within(panel).getByRole("button", { name: "Save project" }),
+      );
+      await waitFor(() =>
+        expect(axios.put).toHaveBeenCalledWith(
+          `/simulate/agent-definitions/${CODE_AGENT_DETAIL.id}/edit/`,
+          expect.objectContaining({ production_project_id: "p-support" }),
+        ),
+      );
+    },
+  );
+
   it("can be hidden in localStorage once linked and restored with Show next steps", () => {
     renderCard(codeAgent({ observe_project: PRODUCTION }));
     fireEvent.click(screen.getByRole("button", { name: "Hide" }));

@@ -174,11 +174,16 @@ export function LinkAgentPickerDialog({
   };
 
   // One that is no code agent is linked on its own page, whose choice of a
-  // project is open there, also where it has one.
+  // project is open there with this one picked, also where it has another.
   const openAgent = (agentId: string) => {
     onClose();
     onConnect?.();
-    navigate(`${agentDetailPath(agentId)}?setup=project`);
+    const asked = new URLSearchParams({
+      setup: "project",
+      projectId,
+      ...(rawProjectName ? { projectName: rawProjectName } : {}),
+    });
+    navigate(`${agentDetailPath(agentId)}?${asked.toString()}`);
   };
 
   const handleConfirmLink = () => {

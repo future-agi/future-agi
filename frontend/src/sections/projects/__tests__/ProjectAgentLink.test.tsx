@@ -364,7 +364,9 @@ describe("ProjectAgentLink", () => {
     fireEvent.click(open);
     expect(currentLocation).toEqual({
       pathname: "/dashboard/agents/connected/agent-hosted/overview",
-      search: "?setup=project",
+      // That page opens on this project.
+      search:
+        "?setup=project&projectId=proj-billing&projectName=billing-assistant",
     });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onConnect).toHaveBeenCalledTimes(1);
