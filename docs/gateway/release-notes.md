@@ -106,6 +106,23 @@ Proof: `TestTheCallersOwnToolsAreFoundFirst`, `TestTheCatalogIsStillSearched`,
 with at most `top_k` tools, so entries of the catalogue that no key can call may give way.
 **What to do:** nothing. To see only what a key can call, keep the entries with `callable`.
 
+### Streamed answers take less processor time
+
+- Events that a provider sends together leave the gateway together. Events with a pause
+  between them leave one by one, each before the gateway waits for the next.
+- The first event leaves at once. The last text leaves before the work at the end of the
+  call, and before an error that waits for its charge.
+- After it has sent such a group, a stream lets other work of the gateway run.
+
+**Who notices:** the people who run the gateway, by a lower processor load of long streams.
+The events, their order and their content are the same.
+**What to do:** nothing.
+
+Proof: `TestEventsThatArriveTogetherLeaveTogether`,
+`TestEventsOfAStreamLeaveBeforeTheGatewayWaits`, `TestEventsOfAStreamLeaveBeforeACheckOfItsText`,
+`TestATimeLimitSendsTheTextBeforeTheWorkAtTheEnd`, `TestAStreamEndsWithItsClient`,
+`TestStreamsThatNeverWaitLetOtherWorkRun`.
+
 ### An answer that is cut in the middle of a tool call reaches a Messages client
 
 - A Messages client (`/v1/messages`, not streamed) with a model of a provider in OpenAI's
@@ -415,6 +432,9 @@ Proof: `TestStartWarnsOfPrepaidKeysWithoutRedis`.
 - A gateway without Redis keeps the results of batches in memory. When that memory is
   full, a new batch gets 503 with `Retry-After`, and open ones can wait. With Redis, or
   with a shorter time for results, it holds more.
+- When that memory stays full, the last requests of a batch can end with an error that asks
+  for smaller batches. They are not sent to a model and cost nothing. The results that are
+  there stay. Redis keeps the results outside the gateway's memory.
 - Without Redis, a gateway that is short of memory can remove a finished batch one
   minute after its results were read, also before its `expires_at`. Use Redis or a state
   folder (`state_dir.path`, or `AGENTCC_STATE_DIR`) to keep them for the full time.
@@ -2287,7 +2307,8 @@ Proof: `TestTheStepsOfALargeToolAnswer`, `TestLargeToolAnswersWaitForTheirTurn`,
   time limit of the call, as the work on the answer does.
 - Within one organization, a small body or answer no longer waits for all the larger
   ones that came before it.
-- Streamed answers do not wait. `server.max_waiting_bodies` does not change this.
+- In a streamed answer, only an event of more than 64 KiB takes a turn.
+  `server.max_waiting_bodies` does not change this.
 
 Proof: `TestLargeAnswersWaitForTheirTurnOnEveryRoute`,
 `TestNoPlaceIsHeldWhileTheGatewayWaits`,
@@ -2331,8 +2352,8 @@ a time limit, raise the memory limit of the gateway, or both
 - The default of `server.max_in_flight_body_bytes` leaves room for the answers, so it is
   lower on a gateway with less than 4 GiB, or less than 5 GiB with a response cache in
   memory.
-- Streamed answers and small answers do not wait. Without a Go memory limit nothing
-  changes.
+- Small answers do not wait. For streamed answers, see the next section. Without a Go
+  memory limit nothing changes.
 
 Proof: `TestAnswersBorrowWhatNoBodyNeeds`,
 `TestALargeAnswerOfKnownLengthIsNotPassedForEver`,
@@ -2349,6 +2370,33 @@ for some of them.
 **What to do:** nothing in most cases. If such calls now end at a time limit, or large
 request bodies get more `503 server_overloaded` than before, give the gateway more
 memory.
+
+### A large event of a streamed answer shares that memory
+
+- An event of more than 64 KiB in a streamed answer now counts in the memory for large
+  answers, from its arrival until it has gone to the client. When there is no room, the
+  stream waits and then goes on. Events that arrive together with it can wait too.
+- The stream waits as long as its call may last. When that time ends first, the stream
+  ends as it does for a slow provider. The wait says nothing about the provider in its
+  circuit breaker, its health and its latency.
+- The gateway reads the next large event from the provider when the client has taken the
+  one before.
+- Smaller events go on as before. Without a Go memory limit no event waits for memory.
+
+Proof: `TestAStreamThatWaitsForMemoryIsNoFailureOfTheProvider`,
+`TestAnAnswerThatBeginsWithALargeEventWaitsForMemory`,
+`TestALargeEventHoldsUpNoneBeforeIt`,
+`TestAStreamThatWaitsForMemoryEndsWithItsCaller`,
+`TestStreamsThatGrowTogetherAllEnd`,
+`TestALargeEventKeepsItsPartUntilTheClientHasIt`,
+`TestOneLargeEventWaitsForTheClient`,
+`TestSmallEventsTakeNothing`,
+`TestAStreamGivesBackItsLastEvent`.
+
+**Who notices:** callers that stream pictures or other large parts, when many do so at the
+same moment. Such a stream can take longer.
+**What to do:** nothing in most cases. If such streams now end at a time limit, give the
+gateway more memory.
 
 ### Long lists count for the memory they use
 

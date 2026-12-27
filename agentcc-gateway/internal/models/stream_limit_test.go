@@ -231,3 +231,26 @@ func TestContextsOfAStreamLimitEndWithIt(t *testing.T) {
 		}
 	})
 }
+
+// A call that ended while its stream waited for memory leaves nothing for the next one under
+// the same limit.
+func TestStreamAgainForgetsThatTheCallBeforeWaited(t *testing.T) {
+	outer, stop := WithStreamLimit(t.Context(), time.Hour)
+	defer stop()
+	call, end := context.WithTimeout(outer, 10*time.Millisecond)
+	defer end()
+	inner, stopInner := WithStreamLimit(call, time.Hour)
+	defer stopInner()
+	goOn := StreamPaused(inner)
+	<-inner.Done()
+	goOn()
+	if !StreamIsPaused(inner) {
+		t.Error("the call does not say that it waited when it ended")
+	}
+	if !CallEndedByCaller(inner, inner.Err()) {
+		t.Error("the end of the wait counts as a failure of the provider")
+	}
+	if StreamAgain(outer); StreamIsPaused(outer) {
+		t.Error("the next call counts as one that waits")
+	}
+}
