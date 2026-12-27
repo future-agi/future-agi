@@ -5605,7 +5605,7 @@ period stays unread, as before.
 Versions v1.68.0 and v1.68.1 are affected, and no version before them: one
 call in flight could hold an organization's whole limit, so other calls were
 refused with a budget error although little was spent, most often right after
-a start or at a new budget period.
+a start.
 
 - Every call counts against a blocking budget while it runs, at an estimate
   of its cost, on every replica that shares Redis. The estimate uses the
@@ -5626,15 +5626,18 @@ a start or at a new budget period.
 - With no room left beside the calls in flight, a call answers 429
   `budget_throttled` with `Retry-After: 1`. The budget is not spent. A call
   that runs alone is accepted while there is money left.
-- A model without a price fills or closes a hard budget as in v1.68: nobody
-  can say what such a call costs, so a budget that blocks holds it at the
-  dearest call it has counted in the period, and at its whole limit before the
-  first. That is also what it counts when the answer states no cost, and the
-  call is marked `unpriced`. A cost that the answer states is counted instead.
-  With Redis the call is refused when that amount does not fit in what is left,
-  and nothing is counted. A price of your own for the model cures it. Usage and
-  logs never show the amount as the call's cost. A budget that only warns or
-  throttles counts $0. A price of 0 is a price.
+- A model without a price fills or closes a hard budget as in v1.68, when its
+  answer states tokens of text: chat, Messages, Responses and text completions.
+  Nobody can say what such a call costs, so a budget that blocks holds it at the
+  dearest call that this gateway has counted there since its start, and at its
+  whole limit before the first. That is also what it counts when the answer
+  states no cost, and the call is marked `unpriced`. A cost that the answer
+  states is counted instead. With Redis the call is refused when that amount
+  does not fit in what is left, and nothing is counted. A price of your own for
+  the model cures it. The request log never shows the amount as the call's cost.
+- Embeddings, images, audio and Responses in the background on a model without a
+  price count $0, as in v1.68: they do not stop at the limit. Any budget that only
+  warns or throttles counts $0 for a model without a price. A price of 0 is a price.
 - When a call had a price before it was sent and its answer is recorded with no
   cost, the budget counts the estimate of the attempt that answered, and the
   call is marked `unpriced`. An example is a text call to

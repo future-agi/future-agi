@@ -261,7 +261,7 @@ type orgBudgetCounter struct {
 	modelSpend  map[string]float64
 	heldSpend   int64 // micro-dollars, as the shared ledger holds them: a sum of floats need not return to 0
 	modelHeld   map[string]int64
-	largest     int64 // the most one call was recorded at in the period, in micro-dollars (unpricedHold)
+	largest     int64 // the most one call was recorded at since the start, in micro-dollars; a new period keeps it (unpricedHold)
 	periodStart time.Time
 	doubts      budgetpkg.Doubts // SeedDoubt
 

@@ -132,20 +132,42 @@ func TestACallWithNoPriceOnCreditsHoldsNothing(t *testing.T) {
 	wantSpend(t, p, 0)
 }
 
-// The dearest call of a period says nothing about the next one.
-func TestTheDearestCallIsForgottenWithItsPeriod(t *testing.T) {
-	p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, keyBudget(&tenant.BudgetLevelConfig{Limit: 5})))
-	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	p.now = func() time.Time { return now }
-	p.SetAdmissionEstimator(fixedEstimate(1))
-	settle(p, admit(t, p, holdRulesRC("priced")), "1")
-	p.SetAdmissionEstimator(stateEstimate(Unpriced))
-	rc := admit(t, p, holdRulesRC("in-house"))
-	wantHeld(t, p, 1, nil)
-	settle(p, rc, "0")
-	now = now.Add(24 * time.Hour)
-	admit(t, p, holdRulesRC("in-house"))
-	wantHeld(t, p, 5, nil)
+// The dearest call is known after its period too: when a new day begins, when the
+// budget's period is changed, and when a budget is switched on later. Else the
+// first call with no price would close the whole budget again.
+func TestTheDearestCallIsKeptOverAPeriod(t *testing.T) {
+	limits := func(period string) *tenant.OrgConfig {
+		return &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{Enabled: true, OrgLimit: 5, OrgPeriod: period, HardLimit: true}}
+	}
+	for name, tc := range map[string]struct {
+		before, after *tenant.OrgConfig
+		later         time.Duration
+	}{
+		"a new day":                 {limits("daily"), limits("daily"), 24 * time.Hour},
+		"a new month":               {limits("monthly"), limits("monthly"), 31 * 24 * time.Hour},
+		"another period":            {limits("monthly"), limits("daily"), time.Hour},
+		"a budget switched on late": {&tenant.OrgConfig{}, limits("monthly"), time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := tenant.NewStore()
+			store.Set(holdRulesOrg, tc.before)
+			p := New(nil, testPricing(), false, store)
+			now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+			p.now = func() time.Time { return now }
+			p.SetAdmissionEstimator(fixedEstimate(1))
+			settle(p, admit(t, p, holdRulesRC("priced")), "1")
+			now = now.Add(tc.later)
+			store.Set(holdRulesOrg, tc.after)
+			p.SetAdmissionEstimator(stateEstimate(Unpriced))
+			for n := range 3 {
+				rc := holdRulesRC("in-house")
+				if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+					t.Fatalf("call %d is refused: %s", n+1, res.Error.Message)
+				}
+				settle(p, rc, "")
+			}
+		})
+	}
 }
 
 // Two replicas on one Redis let one such call through between them. One that does

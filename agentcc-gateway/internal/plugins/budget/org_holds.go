@@ -187,10 +187,12 @@ func (p *Plugin) unpricedSpend(rc *models.RequestContext) float64 {
 
 // unpricedHold is what a blocking level with limit holds a call with no price
 // at, and what such a call is booked at, in micro-dollars: what the attempts
-// before it were quoted, or the most that one call of the level has cost in this
-// period, if that is more; the whole limit when neither is known. Nobody can
-// say what the call costs, so a hard budget stops soon rather than never. A
-// level that limits single models only holds it at nothing.
+// before it were quoted, or the most that one call of the level has cost since
+// the gateway began to count, if that is more; the whole limit when neither is
+// known. Nobody can say what the call costs, so a hard budget stops soon rather
+// than never. A new period keeps what is known, or its first such call would
+// close the budget for every other. A level that limits single models only
+// holds it at nothing.
 func unpricedHold(bc *orgBudgetCounter, limit float64, quoted int64) int64 {
 	if limit <= 0 {
 		return 0
@@ -238,7 +240,6 @@ func (bc *orgBudgetCounter) roll(period string, now time.Time) {
 	bc.totalSpend = 0
 	bc.modelSpend = make(map[string]float64)
 	bc.doubts = budgetpkg.Doubts{}
-	bc.largest = 0
 	bc.periodStart = start
 }
 
