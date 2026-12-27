@@ -13,7 +13,7 @@ import (
 const (
 	// BundledPricingAuditedDate is the ISO date (UTC) when litellm.json and
 	// frontierModelSpecs were last audited against vendor price cards.
-	BundledPricingAuditedDate = "2026-12-10"
+	BundledPricingAuditedDate = "2026-12-27"
 	// BundledPricingMaxAge is the maximum age allowed in CI before bundled
 	// model pricing data must be refreshed via scripts/update-litellm-pricing.sh.
 	BundledPricingMaxAge = 90 * 24 * time.Hour
@@ -32,6 +32,20 @@ func CheckBundledPricingFreshness(now time.Time) error {
 			BundledPricingAuditedDate, int(age/(24*time.Hour)), int(BundledPricingMaxAge/(24*time.Hour)))
 	}
 	return nil
+}
+
+// editionDate is the day the catalogue in data was refreshed, as
+// scripts/merge_pricing.py writes it, or "" when data does not say.
+func editionDate(data []byte) string {
+	var file struct {
+		Spec struct {
+			Audited string `json:"audited"`
+		} `json:"sample_spec"`
+	}
+	if json.Unmarshal(data, &file) != nil {
+		return ""
+	}
+	return file.Spec.Audited
 }
 
 type liteLLMEntry struct {

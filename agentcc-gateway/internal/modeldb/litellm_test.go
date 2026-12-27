@@ -434,7 +434,7 @@ func TestBundledModels_PriceModelsDevEntries(t *testing.T) {
 		model              string
 		input, output, hit float64
 	}{
-		{"perplexity/google/gemini-4-argon", 2e-6, 1e-5, 1e-7},
+		{"perplexity/google/gemini-4-argon", 4e-6, 2e-5, 2e-7},
 		{"perplexity/perplexity/nemotron-3.5-super-120b-a12b", 2e-7, 5e-7, 4e-8},
 	}
 	for _, c := range checks {

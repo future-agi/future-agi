@@ -111,10 +111,11 @@ func TestShutdownModelRejected(t *testing.T) {
 func TestShutdownCalendarRefreshedDates(t *testing.T) {
 	cal := loadCalendar(t)
 	for _, tc := range []struct{ host, model, date, replacement string }{
-		{"azure", "gpt-image-1.5", "2026-12-16", "gpt-image-2"},
-		{"azure", "gpt-image-1.5-2025-12-16", "2026-12-16", "gpt-image-2"},
-		{"", "azure/gpt-image-1.5", "2026-12-16", "gpt-image-2"},
-		{"", "azure/gpt-image-1.5-2025-12-16", "2026-12-16", "gpt-image-2"},
+		{"azure", "gpt-image-1.5", "2027-03-01", "gpt-image-2.6-flare"},
+		{"azure", "gpt-image-1.5-2025-12-16", "2027-03-01", "gpt-image-2.6-flare"},
+		{"azure", "gpt-image-1-mini", "2027-03-01", "gpt-image-2.6-flare"},
+		{"", "azure/gpt-image-1.5", "2027-03-01", "gpt-image-2.6-flare"},
+		{"", "azure/gpt-image-1.5-2025-12-16", "2027-03-01", "gpt-image-2.6-flare"},
 		{"gemini", "gemini-2.5-flash-image", "2027-03-15", "gemini-3.1-flash-image"},
 		{"vertex", "gemini/gemini-2.5-flash-image", "2027-03-15", "gemini-3.1-flash-image"},
 	} {
@@ -133,7 +134,7 @@ func TestShutdownCalendarRefreshedDates(t *testing.T) {
 		})
 	}
 
-	// The vendor's December 1 date must not shadow Azure's December 16 date.
+	// The vendor's December 1 date must not shadow Azure's, which is in March.
 	for _, model := range []string{"gpt-image-1.5", "gpt-image-1.5-2025-12-16"} {
 		now := day("2026-12-01T00:00:00Z")
 		if _, gone := cal.ShutDown(OpenAIAPI, model, now); !gone {
@@ -326,6 +327,7 @@ func TestADayHoldsAtTheHostThatGivesIt(t *testing.T) {
 		"https://developers.openai.com/api/docs/deprecations":                            OpenAIAPI,
 		"https://openrouter.ai/models":                                                   OpenRouterAPI,
 		"https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements": "azure",
+		"https://learn.microsoft.com/azure/foundry/concepts/model-lifecycle-retirement":  "azure",
 		"https://ai.google.dev/gemini-api/docs/deprecations":                             "gemini",
 	}
 	for key, d := range cal.byKey {
@@ -413,8 +415,8 @@ func TestShutdownOpenAIRetiredTextModels(t *testing.T) {
 	for _, tc := range []struct{ model, shutdownDate, replacement string }{
 		{"gpt-5", "2027-02-09", "gpt-6.2-sol"},
 		{"gpt-5-2025-08-07", "2027-02-09", "gpt-6.2-sol"},
-		{"gpt-5-mini", "2027-02-09", "gpt-6.1-terra"},
-		{"gpt-5-mini-2025-08-07", "2027-02-09", "gpt-6.1-terra"},
+		{"gpt-5-mini", "2027-07-13", "gpt-6.1-terra"},
+		{"gpt-5-mini-2025-08-07", "2027-07-13", "gpt-6.1-terra"},
 		{"gpt-5-nano", "2027-02-09", "gpt-6-luna"},
 		{"gpt-5-nano-2025-08-07", "2027-02-09", "gpt-6-luna"},
 		{"gpt-5-pro", "2027-04-07", "gpt-6.2-sol"},
