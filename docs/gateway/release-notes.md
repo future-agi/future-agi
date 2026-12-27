@@ -415,6 +415,19 @@ to start, tick "When I save, start deleting logs older than … days" beside the
 save, or send `privacy.retention.request_log_days` once more through `update-config`. To
 keep all logs, do nothing or clear the field.
 
+### The cache page says what the second match does
+
+- Providers > Cache called it "semantic cache", promised answers for similar prompts and asked
+  for a similarity threshold. The gateway compares no meanings since the change of the
+  response cache below, and reads no threshold. The switch is now called "Match the same
+  words written another way". It says that other words with the same meaning do not match,
+  and that the gateway's config file has to turn on `cache.semantic` too.
+- The field for the threshold is gone. A stored value stays, and has no effect. One outside
+  0.5 to 1, which the server refuses, becomes 0.95 with the next change of the cache.
+- It is off until somebody turns it on, as before. What the gateway does is not changed.
+
+**Who notices:** owners and admins who look at Providers > Cache. **What to do:** nothing.
+
 ### A tag budget counts every request that carries its tag
 
 - A budget for the tag `season:winter` counts a request that sends it in the header
