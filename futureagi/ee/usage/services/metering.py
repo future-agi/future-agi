@@ -679,17 +679,16 @@ def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
             logger.warning("plan_cache_write_failed", org_id=org_id)
     plan_config = config.get_plan(plan)
     included = _included_on_cloud_plans()
-    # check_usage admits an organization by its contract, so the gateway and the
-    # collector must not refuse it by the free amounts of its stored plan.
-    is_hard_cap = plan_config.usage_caps == "hard" and not (
-        included and _pays_by_contract(org_id)
-    )
-    kept_amounts: dict[str, Any] = {}
-    if is_hard_cap:
-        if included and _is_blocked_by_an_invoice(org_id):
+    is_hard_cap = plan_config.usage_caps == "hard"
+    kept_amounts = _kept_monthly_amounts(org_id) if is_hard_cap else {}
+    if is_hard_cap and included:
+        if not kept_amounts and _pays_by_contract(org_id):
+            # check_usage admits it by its contract, so the gateway and the collector
+            # must not refuse it by the free amounts of its stored plan.
+            is_hard_cap = False
+        elif _is_blocked_by_an_invoice(org_id):
             # Nothing is included while an invoice is unpaid, as in check_usage.
             included = frozenset()
-        kept_amounts = _kept_monthly_amounts(org_id)
         # Counted for these organizations under names that have an amount.
         included -= kept_amounts.keys()
 

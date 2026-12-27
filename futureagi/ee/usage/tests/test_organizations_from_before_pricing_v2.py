@@ -12,6 +12,7 @@ import pytest
 from django.apps import apps
 
 from accounts.models import Organization
+from ee.usage.models.custom_billing import OrganizationBillingContract
 from ee.usage.models.usage import PlanEntitlement
 from ee.usage.services import metering
 from ee.usage.services.config import BillingConfig
@@ -65,6 +66,24 @@ class TestTheMark:
             [False],
             [True],
         ]
+
+    def test_it_says_where_a_contract_is_active_at_the_update(self):
+        active, draft, none = (_org(f"existing {n}") for n in range(3))
+        for org, status in ((active, "active"), (draft, "pending_payment")):
+            OrganizationBillingContract.objects.create(
+                organization=org, plan_key="enterprise", status=status
+            )
+            PlanEntitlement._base_manager.filter(organization=org).delete()
+
+        migration.mark_organizations(apps, None)
+        draft.billing_contract.status = "active"
+        draft.billing_contract.save()
+        migration.mark_organizations(apps, None)
+
+        marks = PlanEntitlement.objects.filter(feature=migration.FEATURE)
+        assert [
+            marks.get(organization=org).value_int for org in (active, draft, none)
+        ] == [1, None, None]
 
     def test_a_mark_that_was_removed_by_hand_is_not_turned_round(self):
         new = _org("created under the new prices", mark=False)
