@@ -190,6 +190,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if effectiveUsage == nil && provisionalUsage != nil {
 			effectiveUsage = provisionalUsage
 		}
+		effectiveUsage = streamed.atTier(effectiveUsage)
 		bindStreamEvidence(rc, streamAttemptID, streamed.generation, effectiveUsage)
 		markStreamCallEnd(rc, upstreamEnded, ctx, upstreamStreamCtx, clientWriteFailed, streamFailure)
 		if callerStoppedStream(ctx, clientWriteFailed) {
@@ -313,6 +314,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if apiErr.BillingEvidence != nil {
 			streamed.generation.Observe(apiErr.BillingEvidence.Generation)
 			lastUsage = models.MergeUsage(lastUsage, apiErr.BillingEvidence.Usage)
+			streamed.nameTier(apiErr.BillingEvidence.Usage)
 			if provider := apiErr.BillingEvidence.Generation.Provider; provider != "" {
 				streamed.provider = provider
 			}
@@ -762,9 +764,30 @@ type streamedOutput struct {
 	chars      int
 	provider   string
 	generation models.GenerationEvidence
+	tier       string // the service tier that the last chunk to name one named
+}
+
+// atTier is u with the service tier that the stream named.
+func (o *streamedOutput) atTier(u *models.Usage) *models.Usage {
+	if u == nil || o.tier == "" {
+		return u
+	}
+	named := *u // the provider may still hold u
+	named.ServiceTier = o.tier
+	return &named
+}
+
+// nameTier takes the service tier of u, the usage of the error that ended the stream.
+func (o *streamedOutput) nameTier(u *models.Usage) {
+	if u != nil && u.ServiceTier != "" {
+		o.tier = u.ServiceTier
+	}
 }
 
 func (o *streamedOutput) observe(chunk models.StreamChunk) {
+	if tier := chunk.AnsweredTier(); tier != "" {
+		o.tier = tier
+	}
 	o.generation.Observe(models.GenerationFromResponse(&chunk))
 	if chunk.UpstreamProvider != "" {
 		o.provider = chunk.UpstreamProvider
@@ -829,7 +852,7 @@ func estimatedStreamUsage(rc *models.RequestContext, o *streamedOutput, budgeted
 	if (rc.Metadata["billing_mode"] != billingManaged && !budgetedKey) || rc.Request == nil {
 		return nil
 	}
-	return billing.EstimateUsage(rc.SentRequest(), o.chars)
+	return o.atTier(billing.EstimateUsage(rc.SentRequest(), o.chars))
 }
 
 // relayedStreamUsage is the estimate a stream that ended without the
@@ -857,7 +880,7 @@ func relayedStreamUsage(rc *models.RequestContext, reported *models.Usage, o *st
 	if reported != nil && !usageOnlyCarriesMedia(reported) && !reported.OutputPending() {
 		return nil
 	}
-	return billing.EstimateUsage(rc.SentRequest(), o.chars)
+	return o.atTier(billing.EstimateUsage(rc.SentRequest(), o.chars))
 }
 
 // usageOnlyCarriesMedia reports a usage object that exists only to carry

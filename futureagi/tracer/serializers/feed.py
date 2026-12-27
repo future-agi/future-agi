@@ -474,8 +474,8 @@ class TrendMetricSerializer(serializers.Serializer):
 
 class ScoreTrendSerializer(serializers.Serializer):
     label = serializers.CharField()
-    current = serializers.FloatField()
-    prev = serializers.FloatField()
+    current = serializers.FloatField(allow_null=True)
+    prev = serializers.FloatField(allow_null=True)
     sparkline = serializers.ListField(child=serializers.FloatField())
 
 

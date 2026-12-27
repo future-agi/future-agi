@@ -91,6 +91,31 @@ func guardrailHeaders(h http.Header) (found []string) {
 	return found
 }
 
+// routedNameRules are sets of rules on the model, with the status of a call that asks for
+// fast, which stands for first: where the rules read the name that is sent, as on chat, and
+// where they read the asked one, as on /v1/responses. There an allow list that has fast and
+// not first leaves a note.
+var routedNameRules = []struct {
+	name            string
+	rules           []string
+	chat, responses int
+	note            bool
+}{
+	{"denies the asked name", []string{`request.model == "fast"`}, 200, 403, false},
+	{"denies the routed name", []string{`request.model == "first"`}, 403, 403, false},
+	{"allows the asked name alone", []string{`request.model != "fast"`}, 403, 200, true},
+	{"allows the routed name alone", []string{`request.model != "first"`}, 200, 403, false},
+	{"allows both", []string{`!(request.model in ["fast", "first"])`}, 200, 200, false},
+	{"denies by a pattern", []string{`request.model matches "^fir"`}, 403, 403, false},
+	{"allows by a pattern", []string{`!(request.model matches "^fa")`}, 403, 200, true},
+	{"allows by a pattern and denies the routed name by another", []string{`!(request.model matches "^fa")`, `request.model matches "^fir"`}, 403, 403, false},
+	{"allows by a pattern and denies a third name by another", []string{`!(request.model matches "^fa")`, `request.model matches "^sec"`}, 403, 200, true},
+	{"both patterns in one rule, the routed name denied", []string{`!(request.model matches "^fa") || request.model matches "^fir"`}, 403, 403, false},
+	{"both patterns in one rule, a third name denied", []string{`!(request.model matches "^fa") || request.model matches "^sec"`}, 403, 200, true},
+	{"does not read the model", []string{`len(request.messages) > 9`}, 200, 200, false},
+	{"denies the routed name of a longer request", []string{`request.model == "first" && len(request.messages) > 9`}, 200, 200, false},
+}
+
 // The caller asks for fast, which stands for first. On /v1/responses a policy of the key
 // reads both names. A rule that refuses one of them by its name refuses the call. A rule
 // that lists fast among the models that it allows, and not first, lets it pass, and the
@@ -112,26 +137,7 @@ func TestKeyPolicy_ResponsesReadsTheRoutedModelToo(t *testing.T) {
 		{"a conditional route", conditional, false, "one:first"},
 		{"a second provider", aliasOf(config.RoutingTargetConfig{Provider: "one", ModelOverride: "first"}, config.RoutingTargetConfig{Provider: "two", ModelOverride: "first"}), true, "one:first two:first"},
 	}
-	for _, tc := range []struct {
-		name            string
-		rules           []string
-		chat, responses int
-		note            bool
-	}{
-		{"denies the asked name", []string{`request.model == "fast"`}, 200, 403, false},
-		{"denies the routed name", []string{`request.model == "first"`}, 403, 403, false},
-		{"allows the asked name alone", []string{`request.model != "fast"`}, 403, 200, true},
-		{"allows the routed name alone", []string{`request.model != "first"`}, 200, 403, false},
-		{"allows both", []string{`!(request.model in ["fast", "first"])`}, 200, 200, false},
-		{"denies by a pattern", []string{`request.model matches "^fir"`}, 403, 403, false},
-		{"allows by a pattern", []string{`!(request.model matches "^fa")`}, 403, 200, true},
-		{"allows by a pattern and denies the routed name by another", []string{`!(request.model matches "^fa")`, `request.model matches "^fir"`}, 403, 403, false},
-		{"allows by a pattern and denies a third name by another", []string{`!(request.model matches "^fa")`, `request.model matches "^sec"`}, 403, 200, true},
-		{"both patterns in one rule, the routed name denied", []string{`!(request.model matches "^fa") || request.model matches "^fir"`}, 403, 403, false},
-		{"both patterns in one rule, a third name denied", []string{`!(request.model matches "^fa") || request.model matches "^sec"`}, 403, 200, true},
-		{"does not read the model", []string{`len(request.messages) > 9`}, 200, 200, false},
-		{"denies the routed name of a longer request", []string{`request.model == "first" && len(request.messages) > 9`}, 200, 200, false},
-	} {
+	for _, tc := range routedNameRules {
 		for i, way := range ways {
 			for _, run := range []struct{ mode, pipeline string }{{"enforce", ""}, {"enforce", "sequential"}, {"monitor", ""}} {
 				if i > 0 && (run.mode == "monitor" || run.pipeline != "") {

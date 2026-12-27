@@ -21,6 +21,7 @@ from tracer.services.clickhouse.bounded_graph_reads import (
 )
 from tracer.services.clickhouse.exact_graph_reads import (
     ExactGraphReadError,
+    _effective_graph_interval,
     read_exact_session_system_graph,
     session_graph_reads_lean_roots,
     session_graph_root_estimate_sql,
@@ -941,6 +942,11 @@ def _requested_session_system_metric(call: dict[str, Any]) -> str | None:
     return str(config.get("id") or "session_count")
 
 
+def _windowed_interval(filters: list[dict[str, Any]], interval: str) -> str:
+    window = BaseQueryBuilder.analyze_bounded_datetime_filters(filters, strict=True)
+    return _effective_graph_interval(interval, window.start, window.end)
+
+
 @stamps_metric_statistic("session", _requested_session_system_metric)
 def fetch_session_graph_ch(
     *,
@@ -999,7 +1005,7 @@ def fetch_session_graph_ch(
                 analytics=_DeadlineBoundAnalytics(analytics, deadline),
                 project_id=str(project_id),
                 filters=filters,
-                interval=interval,
+                interval=_windowed_interval(filters, interval),
                 metric_id=metric_id,
                 started=started,
                 excluded_session_ids=_rollup_excluded_session_ids(str(project_id)),
@@ -1016,7 +1022,7 @@ def fetch_session_graph_ch(
                 ),
                 project_id=str(project_id),
                 filters=filters,
-                interval=interval,
+                interval=_windowed_interval(filters, interval),
                 metric_id=metric_id,
                 started=started,
                 deadline_ms=deadline_ms,

@@ -64,6 +64,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		if chain := messagesChainFrom(hopCtx); chain != nil && !chain.takes(rc, callProvider) {
 			return routing.SkipHop(prev, models.ReasonPolicy)
 		}
+		if err := h.passesOverLackedTool(rc, callProvider, kind, providerID, prev); err != nil {
+			return err
+		}
 		models.StreamAgain(hopCtx)
 		callCtx, cancelModelTimeout, _ := h.withModelAttemptTimeout(hopCtx, rc, orgCfg, asked, rc.Request.Model)
 		defer cancelModelTimeout()

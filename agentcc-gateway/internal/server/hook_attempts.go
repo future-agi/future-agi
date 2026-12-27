@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -448,6 +449,9 @@ func (r *attemptRun) finish(resp any, usage *models.Usage, err error) {
 					charge := *usage.Cost
 					copyUsage.Cost = &charge
 				}
+				if copyUsage.ServiceTier == "" {
+					copyUsage.ServiceTier = models.AnsweredTierOf(resp)
+				}
 				a.Usage = &copyUsage
 			}
 		})
@@ -460,12 +464,12 @@ func (r *attemptRun) finish(resp any, usage *models.Usage, err error) {
 	if busy {
 		r.rc.Billing.BusyCredential = r.cred
 	}
-	if busy || models.NotSent(err) || !r.feedsHealth(outcome, class, origin) {
+	if busy || models.NotTheProviders(err) || !r.feedsHealth(outcome, class, origin) {
 		return
 	}
 	// A stream's latency sample is its time to first chunk.
 	if rec, ok := r.h.Deps().ModelHealth.(routing.ModelHealthRecorder); ok {
-		rec.Record(r.providerID, r.model, elapsed, class)
+		rec.Record(r.providerID, r.model, answer.Elapsed(r.ctx, r.started), class)
 	}
 }
 

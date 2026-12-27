@@ -46,6 +46,7 @@ from tracer.serializers.topics_review_extra import (
     TopicReviewDecisionV2ResponseSerializer,
     TopicReviewListV2ResponseSerializer,
 )
+from tracer.services.topics import night
 from tracer.services.topics.erasure import example_text
 from tracer.services.topics.gate import topics_gated
 from tracer.services.topics.store import lock_project
@@ -260,9 +261,11 @@ class TopicReviewListView(TopicsLicenseRequired, APIView):
         project = scoped_project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        items = TopicReviewItem.objects.filter(
+        opened = TopicReviewItem.objects.filter(
             project=project, state=TopicReviewState.OPEN
-        ).exclude(lens=MAP_ONLY_LENS)
+        )
+        # Those a nightly run under way has found are listed at its end.
+        items = night.from_before(project, opened).exclude(lens=MAP_ONLY_LENS)
         if data.get("lens"):
             items = items.filter(lens=data["lens"])
         items = items.select_related("merge_suggestion").order_by(
@@ -351,7 +354,6 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
         if not target_id or not merge_version:
             return 0
         try:
-            from tracer.services.topics import night
             from tracer.services.topics.store import assignments
         except ImportError:
             # Without the store nothing was ever moved.
@@ -367,7 +369,7 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
         if not ids:
             return 0
         return moved.model._base_manager.filter(id__in=ids).update(
-            topic=None, distance=None
+            topic=None, sub_topic=None, distance=None
         )
 
     def _reopen(self, request, item: TopicReviewItem):

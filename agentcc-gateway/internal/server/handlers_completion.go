@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -301,11 +302,12 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		var resp *models.CompletionResponse
-		err := h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
+		callCtx, _ := answer.NewProviderDoneClock(ctx)
+		err := h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
 			start := time.Now()
 			var callErr error
-			resp, callErr = provider.TextCompletion(ctx, req)
-			h.recordProviderOutcome(ctx, provider, time.Since(start), callErr)
+			resp, callErr = provider.TextCompletion(callCtx, req)
+			h.recordProviderOutcome(callCtx, provider, answer.Elapsed(callCtx, start), callErr)
 			return callErr
 		})
 		if err != nil {
@@ -400,9 +402,10 @@ func chatAnswerFromCompletion(resp *models.CompletionResponse) *models.ChatCompl
 func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider) {
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		var resp *models.ChatCompletionResponse
-		err := h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
+		callCtx, _ := answer.NewProviderDoneClock(ctx)
+		err := h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
 			var callErr error
-			resp, callErr = h.callChatProvider(ctx, provider, rc.Request)
+			resp, callErr = h.callChatProvider(callCtx, provider, rc.Request)
 			return callErr
 		})
 		if err != nil {
@@ -576,10 +579,12 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// before any output is no started one on chat: it is billed on what the
 	// upstream reported, and never on an estimate of its prompt.
 	finalizeStream := func(detach bool) *models.Usage {
+		lastUsage = streamed.atTier(lastUsage)
 		reported := lastUsage
 		if reported == nil {
 			reported = provisionalUsage
 		}
+		rc.Flags.NoUsageReported = reported == nil
 		bindStreamEvidence(rc, streamAttemptID, streamed.generation, reported)
 		metered = lastUsage
 		if begun {
@@ -718,6 +723,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		if apiErr != nil && apiErr.BillingEvidence != nil {
 			streamed.generation.Observe(apiErr.BillingEvidence.Generation)
 			lastUsage = models.MergeUsage(lastUsage, apiErr.BillingEvidence.Usage)
+			streamed.nameTier(apiErr.BillingEvidence.Usage)
 		}
 		if apiErr == nil {
 			finalizeStream(ctx.Err() != nil)

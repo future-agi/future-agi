@@ -663,6 +663,7 @@ def _claim_due_investigations(
             sampling_rate__gt=0,
             scan_version=engine_version,
             project__trace_type="observe",
+            project__deleted=False,
         )
         .filter(Exists(due_jobs))
         .exclude(project_id__in=saturated_observe_projects)
@@ -803,6 +804,15 @@ def _claim_due_investigations(
         if probe_failures:
             break
         with transaction.atomic(using="default"):
+            # Lock Project (no_key) before TraceScanConfig / TraceInvestigationJob
+            # to match soft_delete_projects lock order and skip deleted projects.
+            live_project = (
+                projects.select_for_update(skip_locked=True, no_key=True)
+                .filter(id=candidate_project_id, deleted=False)
+                .first()
+            )
+            if live_project is None:
+                continue
             config = (
                 scan_configs.select_for_update(skip_locked=True)
                 .filter(id=config_id)

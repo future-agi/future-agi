@@ -134,7 +134,8 @@ func TestCallersThatHoldTheSameTakeTurns(t *testing.T) {
 	})
 }
 
-func TestACallerThatGrowsLetsTheNextOneIn(t *testing.T) {
+// The next call does not fit, also not without those that pass it.
+func TestACallThatFitsPassesOneThatDoesNot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := New(100, 0)
 		a, b, a2, b2 := r.Share("a"), r.Share("b"), r.Share("a"), r.Share("b")
@@ -142,11 +143,8 @@ func TestACallerThatGrowsLetsTheNextOneIn(t *testing.T) {
 		b.Grow(20)
 		second := wait(t, a2, 80)
 		third := wait(t, b2, 30)
-		if second() || third() {
-			t.Fatal("a call did not wait")
-		}
-		if !a.Grow(25) || !third() || second() {
-			t.Error("the call that fits still waits")
+		if second() || !third() || !a.Grow(25) {
+			t.Error("the call that fits waits, or the other one does not")
 		}
 		a.Close()
 		b.Close()
@@ -156,6 +154,51 @@ func TestACallerThatGrowsLetsTheNextOneIn(t *testing.T) {
 		}
 		a2.Close()
 		empty(t, r)
+	})
+}
+
+// Small calls come all the time. They pass a large one only until those before it have
+// ended.
+func TestCallsThatPassDoNotKeepALargeOneWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := New(100, 0)
+		old, large := r.Share("a"), r.Share("b")
+		old.Grow(50)
+		served := wait(t, large, 80)
+		var passed []*Share
+		for i := range 3 {
+			s := r.Share(string(rune('c' + i)))
+			if passed = append(passed, s); !wait(t, s, 10)() {
+				t.Errorf("small call %d waits behind one that cannot get in", i)
+			}
+		}
+		old.Close()
+		late := wait(t, r.Share("f"), 10)
+		if served() || late() {
+			t.Error("a small call goes before the large one, which now waits only for small ones")
+		}
+		passed[0].Close()
+		passed[1].Close()
+		if !served() || !late() {
+			t.Error("the large call still waits, or the small one after it")
+		}
+	})
+}
+
+func TestTheLastPartIsForCallersThatHoldNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := New(100, 0).KeepLast(20)
+		for range 4 {
+			r.Share("a").Grow(20) // for long
+		}
+		more := wait(t, r.Share("a"), 10)
+		other := r.Share("b")
+		if more() || !wait(t, other, 20)() {
+			t.Error("the last part is not left for the other caller")
+		}
+		if other.Close(); more() {
+			t.Error("a caller that holds something got the last part")
+		}
 	})
 }
 
@@ -233,4 +276,84 @@ func TestACallThatEndsWhenItIsServedHoldsNothing(t *testing.T) {
 		s.Close()
 	}
 	empty(t, r)
+}
+
+func TestARoomBorrowsForThoseThatWaitBehindSlowOnes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lender := &bank{free: 60}
+		r := New(80, 0).KeepLast(10).Borrow(lender, 10)
+		wait := func(n int64) (s *Share, served bool) {
+			s = r.Share("a")
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			return s, s.Wait(ctx, n) == nil
+		}
+
+		// Calls that still work end soon: nothing is lent for those behind them.
+		working, _ := wait(60)
+		if _, served := wait(40); served || lender.lent != 0 {
+			t.Fatalf("served: %t, %d are lent", served, lender.lent)
+		}
+		working.Close()
+
+		var slow []*Share
+		for range 6 {
+			s, served := wait(43)
+			if !served {
+				break
+			}
+			s.Keep(17) // two of them hold less than half of the room, and a third does not fit
+			slow = append(slow, s)
+		}
+		if len(slow) != 6 || lender.lent == 0 {
+			t.Fatalf("%d slow calls were served, and %d are lent", len(slow), lender.lent)
+		}
+
+		lender.wanted = true
+		before := lender.lent
+		slow[0].Close()
+		slow[1].Close()
+		if lender.lent >= before {
+			t.Error("two calls ended, and the owner that waits got nothing back")
+		}
+		for _, s := range slow[2:] {
+			s.Close()
+		}
+		if lender.lent != 0 || r.limit != 80 || r.used != 0 {
+			t.Errorf("at the end %d are lent, the room is %d and holds %d", lender.lent, r.limit, r.used)
+		}
+	})
+}
+
+// Slow calls keep a part of the room, and smaller calls pass the next one in line. It gets
+// a loan, although it would not fit in place of the slow ones alone.
+func TestARoomBorrowsForOneThatOthersPass(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lender := &bank{free: 130}
+		r := New(80, 0).KeepLast(10).Borrow(lender, 10)
+		wait := func(caller string, n int64) *Share {
+			s := r.Share(caller)
+			go s.Wait(t.Context(), n)
+			synctest.Wait()
+			return s
+		}
+		slow := wait("a", 45)
+		slow.Keep(45)
+		small := wait("b", 25)
+		large, passes := wait("c", 70), wait("d", 25)
+		if large.Held() != 0 || passes.Held() != 0 || lender.lent != 0 {
+			t.Fatalf("%d and %d are held, %d lent", large.Held(), passes.Held(), lender.lent)
+		}
+		small.Close()
+		synctest.Wait()
+		if passes.Held() != 25 || large.Held() != 70 {
+			t.Errorf("the small call holds %d and the large one %d", passes.Held(), large.Held())
+		}
+		for _, s := range []*Share{slow, large, passes} {
+			s.Close()
+		}
+		if lender.lent != 0 || r.used != 0 {
+			t.Errorf("at the end %d are lent and %d used", lender.lent, r.used)
+		}
+	})
 }

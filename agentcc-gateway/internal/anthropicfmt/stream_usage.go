@@ -104,6 +104,8 @@ type usageFields struct {
 	CacheReadInputTokens     *int                  `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens *int                  `json:"cache_creation_input_tokens"`
 	CacheCreation            *models.CacheCreation `json:"cache_creation"`
+	Speed                    json.RawMessage       `json:"speed"`
+	InferenceGeo             json.RawMessage       `json:"inference_geo"`
 }
 
 type usageEvent struct {

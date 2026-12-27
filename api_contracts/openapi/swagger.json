@@ -189540,6 +189540,16 @@
                     "type": "string",
                     "readOnly": true
                 },
+                "certificate_unverified": {
+                    "title": "Certificate unverified",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "delivery_unconfirmed": {
+                    "title": "Delivery unconfirmed",
+                    "type": "string",
+                    "readOnly": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -243225,6 +243235,12 @@
                 },
                 "run_test_id": {
                     "title": "Run test id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "project_id": {
+                    "title": "Project id",
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
@@ -366265,7 +366281,8 @@
                         "TTS",
                         "STT",
                         "MultiModal"
-                    ]
+                    ],
+                    "readOnly": true
                 },
                 "source": {
                     "title": "Source",
@@ -366279,7 +366296,8 @@
                         "scenario",
                         "experiment_snapshot",
                         "graph"
-                    ]
+                    ],
+                    "readOnly": true
                 },
                 "user": {
                     "title": "User",
@@ -375882,11 +375900,13 @@
                 },
                 "current": {
                     "title": "Current",
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "prev": {
                     "title": "Prev",
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "sparkline": {
                     "type": "array",

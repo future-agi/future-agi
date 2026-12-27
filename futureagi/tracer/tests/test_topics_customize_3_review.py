@@ -446,9 +446,13 @@ def test_reopening_a_merge_during_the_nightly_run_sends_its_sessions_back(
     version = merged.json()["result"]["taxonomy_version"]
     absorbed = _fact(observe_project, "s-absorbed", timezone.now() - timedelta(days=1))
     night.begin(observe_project)
-    place, _ = night.place(observe_project, "want", target.id)
-    assert place != str(target.id)
-    placed = {"assigned_by": "refit", "taxonomy_version": version}
+    place, waits_at = night.place(observe_project, "want", target.id)
+    assert place is None and waits_at != str(target.id)
+    placed = {
+        "sub_topic_id": waits_at,
+        "assigned_by": "refit",
+        "taxonomy_version": version,
+    }
     store.assign(observe_project, "want", absorbed, place, **placed)
 
     response = decide(auth_client, item, "reopen")
@@ -457,7 +461,7 @@ def test_reopening_a_merge_during_the_nightly_run_sends_its_sessions_back(
     night.settle(observe_project)
     night.end(observe_project)
     row = store.assignments(observe_project, "want", include_other=True).get()
-    assert row.topic_id is None
+    assert (row.topic_id, row.sub_topic_id) == (None, None)
 
 
 def test_reopening_after_a_day_is_refused(auth_client, observe_project):

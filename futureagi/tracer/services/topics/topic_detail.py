@@ -3392,7 +3392,9 @@ def detail(
                 _FAILED_PARTS.reset(token)
             # A page with a part that could not be read is not kept: a later
             # read tries that part again, and the last build has it meanwhile.
-            if not failed and (last is None or not analytics.short_of_last(last)):
+            if not failed and (
+                last is None or not analytics.short_of_last(last, project)
+            ):
                 _keep(key, parts["body"])
             made.update(result=parts["body"], markers=parts["markers"])
             return parts["body"], not failed

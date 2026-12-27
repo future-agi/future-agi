@@ -233,6 +233,7 @@ func (r *RateLimiter) AllowN(checks []redisstate.LimitCheck) redisstate.LimitDec
 		dur := time.Duration(checks[i].EffectiveWindowSeconds()) * time.Second
 		w := r.windows[localWindowKey(checks[i].Key, dur)]
 		w.count += checks[i].Cost
+		checks[i].Used = w.count
 		checks[i].Remaining = checks[i].Limit - w.count
 		if checks[i].Remaining < 0 {
 			checks[i].Remaining = 0

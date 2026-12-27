@@ -699,12 +699,15 @@ def tried_lately(page: str) -> bool:
     return isinstance(at, int | float) and time.time() - at < REBUILD_EVERY_S
 
 
-def short_of_last(last: str | None) -> bool:
+def short_of_last(last: str | None, project=None) -> bool:
     """Whether the build under way is short of a part (``mark_degraded``)
-    while the page's last build, which never is, may still be shown. It is
-    then not kept as the page's own copy either: that is found before the last
-    build (``serve_last``), and every read would lose the part."""
-    return last is not None and freshness.short() and _last_build(last) is not None
+    while the page's last build, which never is, may still be shown: for longer
+    after a nightly run of the ``project`` the page is of (``serve_last``). It
+    is then not kept as the page's own copy either: that is found before the
+    last build, and every read would lose the part."""
+    if last is None or not freshness.short():
+        return False
+    return _last_build(last, night.standing(project)) is not None
 
 
 def _rebuild_later(lock: str, rebuild: Callable[[], object]) -> bool:
@@ -3204,7 +3207,7 @@ def overview(
             stamp=data_stamp(last_sorted_at, version, topics),
         )
         built = freshness.entry(result=result, order=order)
-        if short_of_last(last):
+        if short_of_last(last, project):
             return built, True
         try:
             cache.set(key, built, freshness.life(OVERVIEW_CACHE_S))

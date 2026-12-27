@@ -5,13 +5,15 @@ from rest_framework import serializers
 from tracer.models.bulk_export import BulkExportJob
 from tracer.serializers.filters import JsonObjectQueryParamField, StrictInputSerializer
 from tracer.serializers.observation_span import SpanObserveListQuerySerializer
-from tracer.serializers.trace import TraceObserveListQuerySerializer
-from tracer.serializers.trace_session import TraceSessionListQuerySerializer
+from tracer.serializers.topics_assignments import (
+    TraceObserveListTopicQuerySerializer,
+    TraceSessionListTopicQuerySerializer,
+)
 
 QUERY_SERIALIZERS = {
-    "traces": TraceObserveListQuerySerializer,
+    "traces": TraceObserveListTopicQuerySerializer,
     "spans": SpanObserveListQuerySerializer,
-    "sessions": TraceSessionListQuerySerializer,
+    "sessions": TraceSessionListTopicQuerySerializer,
 }
 
 

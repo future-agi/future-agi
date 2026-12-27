@@ -242,15 +242,23 @@ redis.call("EXPIRE", resvKey, ttlSeconds)
 return 1
 `)
 
+// The reservation cannot tell a repeat from a call that outlived it, so the script
+// has the marker of a booking (see booking.go).
 var settleMonthlyUsageScript = redis.NewScript(`
 local usageKey = KEYS[1]
 local resvKey = KEYS[2]
+local sentKey = KEYS[3]
 local token = ARGV[1]
 local ttlSeconds = tonumber(ARGV[2])
+local sentSeconds = tonumber(ARGV[3])
 
 redis.call("ZREM", resvKey, token)
+if redis.call("EXISTS", sentKey) == 1 then
+	return 0
+end
 redis.call("INCR", usageKey)
 redis.call("EXPIRE", usageKey, ttlSeconds)
+redis.call("SET", sentKey, "1", "EX", sentSeconds)
 return 1
 `)
 
@@ -310,7 +318,7 @@ func (s *LicenseStore) ReserveMonthlyUsage(licenseID string, limit int, ttl time
 }
 
 // SettleMonthlyUsage converts an admitted reservation into a settled monthly
-// usage charge after a 2xx response.
+// usage charge after a 2xx response. It counts once, also when the client sends it again.
 func (s *LicenseStore) SettleMonthlyUsage(resv *MonthlyUsageReservation) error {
 	if resv == nil {
 		return nil
@@ -320,13 +328,14 @@ func (s *LicenseStore) SettleMonthlyUsage(resv *MonthlyUsageReservation) error {
 	}
 	usageKey := "license_usage:" + resv.LicenseID + ":" + resv.Month
 	resvKey := "license_usage_resv:" + resv.LicenseID + ":" + resv.Month
+	sentKey := "license_usage_sent:{" + usageKey + "}:" + resv.Token
 	ttlSeconds := int64((45 * 24 * time.Hour).Seconds())
 	return s.client.Do(func(rdb redis.UniversalClient) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		defer cancel()
 		return settleMonthlyUsageScript.Run(
-			ctx, rdb, []string{usageKey, resvKey},
-			resv.Token, ttlSeconds,
+			ctx, rdb, []string{usageKey, resvKey, sentKey},
+			resv.Token, ttlSeconds, s.client.bookingLife(),
 		).Err()
 	})
 }

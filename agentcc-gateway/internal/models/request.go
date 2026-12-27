@@ -61,16 +61,16 @@ type ChatCompletionRequest struct {
 	// FormatBefore is the response format that a translated request went out with
 	// before the gateway carried the schema of its answer over (added_parts.go).
 	FormatBefore *ResponseFormat `json:"-"`
-	// SchemaAsBefore and AsBefore mark the earlier form of an attempt: every adapter
-	// sends the schema of its answer, and everything else, as it did before the gateway
-	// added anything to a client's request (added_parts.go).
-	// ToolsAsBefore is the same for the schemas of its functions alone.
-	SchemaAsBefore bool `json:"-"`
-	ToolsAsBefore  bool `json:"-"`
+	// These mark the earlier form of an attempt: every adapter sends the schema of its
+	// answer, those of its functions, its messages, and these of its settings as it did
+	// before the gateway added anything to a client's request (added_parts.go).
+	SchemaAsBefore   bool  `json:"-"`
+	ToolsAsBefore    bool  `json:"-"`
+	AsBefore         bool  `json:"-"`
+	SettingsAsBefore Added `json:"-"`
 	// ToolWords keeps how the functions go to Gemini, so that a hold, a note and an
 	// attempt ask it once (gemini_tool_schema.go). nil works, too.
 	ToolWords *ToolWords `json:"-"`
-	AsBefore  bool       `json:"-"`
 
 	Model               string          `json:"model"`
 	Messages            []Message       `json:"messages"`
@@ -615,6 +615,9 @@ type Message struct {
 	// IsError marks the result of a tool that failed. The chat completions API
 	// has no field for it, so an OpenAI-compatible upstream is not sent it.
 	IsError bool `json:"is_error,omitempty"`
+	// CacheMarks are the marks of a Messages client on blocks of this message
+	// (cache_marks.go).
+	CacheMarks []CacheMark `json:"-"`
 	// FunctionCall is the legacy form of one call. Read calls with
 	// FunctionCalls, which lists both forms.
 	FunctionCall *FunctionCall `json:"function_call,omitempty"`
@@ -668,8 +671,10 @@ type MessageAudio struct {
 }
 
 type ToolCall struct {
-	ID       string       `json:"id"`
-	Type     string       `json:"type"`
+	ID   string `json:"id"`
+	Type string `json:"type"`
+	// Function has the name and the input of a custom tool's call as well
+	// (ToolTypeCustom).
 	Function FunctionCall `json:"function"`
 	// Native Gemini uses the ID marker; OpenRouter keeps signatures here.
 	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
@@ -702,6 +707,8 @@ type Tool struct {
 	// as it was written, and lets a provider that does not support it answer
 	// with its own error instead of the gateway inventing one.
 	Raw json.RawMessage `json:"-"`
+	// CacheMark is the mark of a Messages client on this tool (cache_marks.go).
+	CacheMark *CacheMark `json:"-"`
 }
 
 // UnmarshalJSON keeps the original bytes of a non-function tool.  New server
@@ -794,7 +801,7 @@ func CanonicalCapabilities(names []string) []string {
 }
 
 // Capability reports the one thing a tools entry asks the provider to do: the
-// function it declares, or the provider-executed tool it names.
+// function or the custom tool it declares, or the provider-executed tool it names.
 //
 // Policy and provider must read a tool's identity from here, and only from
 // here. They used to disagree: the tool-policy plugin read Function.Name while
@@ -806,7 +813,12 @@ func CanonicalCapabilities(names []string) []string {
 //
 // A declared type that is not "function" wins, because that is what a provider
 // forwards. ContradictsItsType reports the entry that declares both.
-func (t Tool) Capability() string {
+func (t ToolReading) Capability() string {
+	if t.Type == ToolTypeCustom {
+		if name := t.OwnName(); name != "" {
+			return name // the application's own, as a function's
+		}
+	}
 	if t.Type != "" && t.Type != "function" {
 		return CanonicalCapability(t.Type)
 	}
@@ -817,8 +829,11 @@ func (t Tool) Capability() string {
 		// and a policy naming either would then cover both.
 		return t.Function.Name
 	}
-	return CanonicalCapability(t.rawKey())
+	return CanonicalCapability(t.only)
 }
+
+// Capability is that of the entry under the exact names of its members.
+func (t Tool) Capability() string { return t.reading().Capability() }
 
 // NamesBuiltinCapability reports whether this entry asks for a tool the
 // provider runs itself, rather than an application function.
@@ -826,17 +841,20 @@ func (t Tool) Capability() string {
 // Alias equivalence applies to those and only to those: two spellings of
 // google_search are one capability, while two spellings of a function name are
 // two different functions.
-func (t Tool) NamesBuiltinCapability() bool {
+func (t ToolReading) NamesBuiltinCapability() bool {
 	if t.IsFunction() {
 		return false
 	}
 	name := t.Type
 	if name == "" || name == "function" {
-		name = t.rawKey()
+		name = t.only
 	}
 	_, known := builtinCapabilityAliases[name]
 	return known
 }
+
+// NamesBuiltinCapability is that of the entry under the exact names of its members.
+func (t Tool) NamesBuiltinCapability() bool { return t.reading().NamesBuiltinCapability() }
 
 // IsBuiltinCapability reports whether a name is a recognized spelling of a
 // tool the provider runs itself.
@@ -851,32 +869,11 @@ func (t Tool) IsFunction() bool {
 	return (t.Type == "function" || t.Type == "") && t.Function.Name != ""
 }
 
-// rawKey reads the capability out of an entry that names it as its only key,
-// which is how Gemini's own tools are written.
-func (t Tool) rawKey() string {
-	if len(t.Raw) == 0 {
-		return ""
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(t.Raw, &fields) != nil {
-		return ""
-	}
-	// A single-key object names its capability. More than one key, and there
-	// is nothing to pick, so the entry has no identity to enforce against.
-	if len(fields) != 1 {
-		return ""
-	}
-	for name := range fields {
-		return name
-	}
-	return ""
-}
-
 // ContradictsItsType reports an entry that declares a non-function capability
-// and a function name at the same time. Such an entry asks for two different
+// and a function name at the same time, or two names for one custom tool. Such an entry asks for two different
 // things, and whichever one a reader picks, the other is silently ignored.
-func (t Tool) ContradictsItsType() bool {
-	return t.Type != "" && t.Type != "function" && t.Function.Name != ""
+func (t ToolReading) ContradictsItsType() bool {
+	return t.Type != "" && t.Type != "function" && t.Function.Name != "" || t.twoNames()
 }
 
 // MarshalJSON replays those bytes, so a server tool survives the round trip

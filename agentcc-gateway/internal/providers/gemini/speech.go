@@ -97,7 +97,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 50*1024*1024) // 50MB — audio can be large
+	respBody, err := answer.Read(ctx, resp, 50*1024*1024) // 50MB — audio can be large
 	if err != nil {
 		return nil, "", common.ReadError(err, resp.StatusCode, "gemini: reading speech response")
 	}

@@ -5075,8 +5075,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             "skipped_reason": skipped_reason,
                             "source": "eval_task",
                             "created_at": (
-                                created.isoformat()
-                                if hasattr(created, "isoformat")
+                                format_datetime_to_iso(created)
+                                if hasattr(created, "strftime")
                                 else str(created or "")
                             ),
                             "session_id": session_id,

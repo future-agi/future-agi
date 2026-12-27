@@ -2660,14 +2660,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "children included"
             ),
         ),
-        "CHSpanReader.totals_by_trace_ids": filed(
-            BY_ID_ALONE,
-            CHILDREN_ERROR_FEED_LATENCY,
-            why=(
-                "error-feed latency sums every span of the given traces, children "
-                "included"
-            ),
-        ),
+        "CHSpanReader.totals_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_aggregate_with_stddev": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_ids_for_span_ids": _READS_THE_IDS_IT_IS_GIVEN,
@@ -3908,6 +3901,9 @@ TOKEN_FILES = {
     "tracer/utils/pii_settings.py": "resolves name-wide PII redaction across all live projects including hidden simulation projects",
     "simulate/temporal/utils/rehost_admission.py": "resolves a recording's organization for the storage admission check, simulation projects included",
     "tfc/temporal/backfill/minimal_backfill.py": "the operator Vapi recording backfill resolves a recording's organization, simulation projects included",
+    "tracer/utils/workspace_scope.py": (
+        "checks soft-deleted non-simulation projects in a stored workspace"
+    ),
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"

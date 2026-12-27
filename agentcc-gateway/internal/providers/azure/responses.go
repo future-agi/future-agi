@@ -112,7 +112,7 @@ func (p *Provider) responsesURL() string { return p.baseURL + "/openai/v1/respon
 
 // readResponse reads an answer of the Responses API that is not streamed.
 func (p *Provider) readResponse(ctx context.Context, resp *http.Response) ([]byte, int, error) {
-	body, err := answer.Read(ctx, resp.Body, maxResponseBytes+1)
+	body, err := answer.Read(ctx, resp, maxResponseBytes+1)
 	if err != nil {
 		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading responses body")
 	}

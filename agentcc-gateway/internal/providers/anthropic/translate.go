@@ -76,6 +76,7 @@ type anthropicTool struct {
 	InputSchema    json.RawMessage `json:"input_schema"`
 	AllowedCallers []string        `json:"allowed_callers,omitempty"`
 	Strict         *bool           `json:"strict,omitempty"`
+	CacheControl   json.RawMessage `json:"cache_control,omitempty"`
 }
 
 type anthropicToolChoice struct {
@@ -105,6 +106,9 @@ type anthropicUsage struct {
 	CacheCreation json.RawMessage      `json:"cache_creation,omitempty"`
 	OutputTokens  *int                 `json:"output_tokens"`
 	ServerToolUse *anthropicServerTool `json:"server_tool_use,omitempty"`
+	// Speed and InferenceGeo have prices of their own (models.AnthropicServiceTier).
+	Speed        json.RawMessage `json:"speed,omitempty"`
+	InferenceGeo json.RawMessage `json:"inference_geo,omitempty"`
 }
 
 // cacheSplit is the split of u's cache writes by lifetime: a 1-hour write
@@ -132,6 +136,7 @@ func (u *anthropicUsage) toUsage() *models.Usage {
 	usage.PromptDetails.CachedTokens = u.CacheReadInputTokens
 	usage.PromptDetails.CacheWriteTokens = u.CacheCreationInputTokens
 	usage.CacheCreation = u.cacheSplit()
+	usage.ServiceTier = models.AnthropicServiceTier(u.Speed, u.InferenceGeo)
 	usage.MergeDetails()
 	return usage
 }
@@ -255,12 +260,17 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 			return nil, models.ErrToolRefusal("invalid_tool_policy", "allowed_callers must not be empty")
 		}
 		if t.Type == "function" {
+			var mark json.RawMessage
+			if models.TakesCacheMarks(models.RouteMessages, req) {
+				mark = t.CacheMark.Control()
+			}
 			encoded, err := json.Marshal(anthropicTool{
 				Name:           t.Function.Name,
 				Description:    t.Function.Description,
-				InputSchema:    t.Function.Parameters,
+				InputSchema:    models.FunctionSchema(t.Function.Parameters, t.Function.Strict),
 				AllowedCallers: t.AllowedCallers,
 				Strict:         t.Function.Strict,
+				CacheControl:   mark,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("encoding tool %q: %w", t.Function.Name, err)
@@ -302,6 +312,12 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 			},
 		}
 	}
+	if effort := models.ClaudeEffort(req); effort != "" {
+		if ar.OutputConfig == nil {
+			ar.OutputConfig = &anthropicOutputConfig{}
+		}
+		ar.OutputConfig.Effort = effort
+	}
 
 	return ar, nil
 }
@@ -315,8 +331,9 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 	if msg.Role == "tool" {
 		am.Role = "user"
 		block := anthropicContentBlock{
-			Type:      "tool_result",
-			ToolUseID: msg.ToolCallID,
+			Type:         "tool_result",
+			ToolUseID:    msg.ToolCallID,
+			CacheControl: msg.BlockMark(0).Control(),
 		}
 		blocks := slices.DeleteFunc(translateVisionContent(msg.Content), func(b anthropicContentBlock) bool { return b.Type == "text" && b.Text == "" })
 		if len(blocks) == 0 {
@@ -348,7 +365,7 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 		}
 
 		// Add tool use blocks.
-		for _, tc := range msg.ToolCalls {
+		for i, tc := range msg.ToolCalls {
 			input := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
 			// Empty or malformed arguments must not discard the assistant's
 			// content when the tool use blocks are marshaled below.
@@ -361,6 +378,8 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 				ID:    tc.ID,
 				Name:  tc.Function.Name,
 				Input: input,
+
+				CacheControl: msg.BlockMark(i + 1).Control(),
 			})
 		}
 

@@ -14,6 +14,7 @@ import sys
 import time
 import types
 import uuid
+from datetime import timedelta
 
 import pytest
 from django.core.cache import cache
@@ -298,6 +299,42 @@ def test_a_step_that_waited_long_for_its_turn_begins_the_night_anew(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("which", ["a lens's", "the last"])
+def test_a_step_that_hangs_says_no_longer_that_the_night_goes_on(
+    observe_project, a_night, monkeypatch, which
+):
+    """Its workflow was ended from outside: with somebody saying that the night
+    is under way, nobody else ended it."""
+    held, pid = a_night.held, str(observe_project.id)
+    monkeypatch.setattr(held, "RENEW_S", 0.02)
+    monkeypatch.setattr(night, "LENS_TIMEOUT", timedelta(seconds=0.5))
+    monkeypatch.setattr(night, "END_TIMEOUT", timedelta(seconds=0.5))
+    said, say = [], held._say_going_on
+
+    def saying(*args):
+        said.append(time.monotonic())
+        say(*args)
+
+    monkeypatch.setattr(held, "_say_going_on", saying)
+
+    def hangs(*args, **kwargs):
+        time.sleep(1)
+        said_until = len(said)
+        assert said_until > 5
+        time.sleep(0.5)
+        assert len(said) == said_until
+
+    if which == "the last":
+        night.run_refit_lens(pid, "want")
+        said.clear()
+        monkeypatch.setattr(held, "settle", hangs)
+        night.end_night(pid)
+    else:
+        with night._step_of_the_night(pid):
+            hangs()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_the_sessions_that_wait_are_moved_before_their_hours_are_counted(
     observe_project, a_night, monkeypatch
 ):
@@ -307,16 +344,22 @@ def test_the_sessions_that_wait_are_moved_before_their_hours_are_counted(
     orders = topic(observe_project, "Orders")
     fact = store.upsert_fact(observe_project, "sessions", "s1")
     night.run_refit_lens(pid, "want")
-    place, _ = held.place(observe_project, "want", orders.pk)
+    place, waits_at = held.place(observe_project, "want", orders.pk)
     store.assign(
-        observe_project, "want", fact, place, assigned_by="centroid", taxonomy_version=1
+        observe_project,
+        "want",
+        fact,
+        place,
+        sub_topic_id=waits_at,
+        assigned_by="centroid",
+        taxonomy_version=1,
     )
     counted = []
 
     def roll_up(project_id, *, seconds):
         counted.append(store.assignments(observe_project, "want").get().topic_id)
         # The pages say that the next ones are on their way.
-        assert held.standing(pid).ending and _statuses(a_night) == ["hidden"]
+        assert held.standing(pid).ending and _statuses(a_night) == ["active"]
         return {"hours": 1, "left": None}
 
     monkeypatch.setattr(hour_counts, "roll_up", roll_up)

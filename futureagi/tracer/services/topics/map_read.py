@@ -1782,11 +1782,16 @@ def _hour_build(
         # key: a build from before its end has lapsed by that.
         if fresh and _built_at(result) >= stands.since:
             return result
-        if result.get(BUILT_TO) == end.isoformat() and (storing or _may_rebuild()):
+        if (
+            result.get(BUILT_TO) == end.isoformat()
+            and not stands.shows_removed(_built_at(result))
+            and (storing or _may_rebuild())
+        ):
             # Lapsed. The same key holds the same hour, topics and
             # suggestions, so only units read or removed since are wrong in
             # it: served as it is while one rebuild runs, or while the build
-            # that replaces it is being stored.
+            # that replaces it is being stored. Not with a unit removed for
+            # longer than any page shows it.
             if not storing:
                 _revalidate(project, config, lens, unit, layout, end, key)
             return {**result, "meta": {**result["meta"], "refreshing": True}}
@@ -1796,6 +1801,8 @@ def _hour_build(
         result = None
     elif not (warm or rebuild):
         older = _from_before_the_night(project, lens, layout, end)
+        if older is not None and stands.shows_removed(_built_at(older)):
+            older = None
         if older is not None and _may_rebuild():
             _revalidate(project, config, lens, unit, layout, end, key)
             return {**older, "meta": {**older["meta"], "refreshing": True}}
@@ -2774,7 +2781,8 @@ def _build(
         dots = dots_of[(key, week)] or 1
         unit_id = str(row["unit_id"])
         own_topic = None if key == OTHER or key.startswith("sug:") else key
-        sub = row.get("sub_topic_id")
+        # One in no topic may name the one it waits for (``night.spot``).
+        sub = row.get("sub_topic_id") if own_topic else None
         sub = str(sub) if sub else None
         if sub and getattr(by_id.get(sub), "parent_id", None) is not None:
             if str(by_id[sub].parent_id) not in members.get(own_topic or "", []):
@@ -3268,22 +3276,34 @@ def _emerging(item, day0, days) -> dict:
     """A suggestion's island facts: its review item, sessions this week, its
     14 days of counts lined up with the map's days, the day it was first
     seen, and the topic it would merge into."""
-    suggestion = (
-        getattr(item, "merge_suggestion", None)
-        if getattr(item, "merge_suggestion_id", None)
-        else None
-    )
     return {
         "review_id": str(item.id),
         "first_seen": _seen_day(item, day0, days),
         "sessions": int(item.sessions or 0),
         "daily": _padded_daily(item, days),
-        "merge_into": (
-            {"topic_id": str(suggestion.id), "name": suggestion.name}
-            if suggestion
-            else None
-        ),
+        "merge_into": _merge_into(item),
     }
+
+
+def _merge_into(item) -> dict | None:
+    """The topic a suggestion would merge into, by Review's rule
+    (``views.topics.review._merge_suggestion``): the one stored, or what that
+    was merged into since, while it is an open topic of the lens. None for any
+    other, as nobody can choose it: one a person hid, or one that a nightly run
+    under way has made (``night``)."""
+    from tracer.services.topics import store
+
+    suggested = getattr(item, "merge_suggestion", None)
+    target = store.resolve_topic(suggested) if suggested is not None else None
+    if (
+        target is None
+        or target.deleted
+        or target.lens != item.lens
+        or target.project_id != item.project_id
+        or target.status not in night.OPEN_STATUSES
+    ):
+        return None
+    return {"topic_id": str(target.id), "name": target.name}
 
 
 def _island_since(item, day0, days) -> str | None:

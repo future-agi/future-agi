@@ -39,7 +39,7 @@ from tracer.models.topics import (
     TopicReviewState,
     TopicStatus,
 )
-from tracer.services.topics import growth
+from tracer.services.topics import growth, night
 
 logger = structlog.get_logger(__name__)
 
@@ -1012,7 +1012,12 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
 
     # new_topic: topics and suggestions that appeared since the last look.
     # What the first sort found was asked before: it is not named, also where
-    # the project was erased and sorted again since the last look.
+    # the project was erased and sorted again since the last look. While a
+    # nightly run is under way only what there was when it began is looked at:
+    # the first look after it goes on from there, and names all it found once.
+    # Whether one is, is asked before its topics are read: they come in sight
+    # before it is over.
+    until = night.began_at(monitor.project_id) or now
     cursor = _cursor(monitor)
     if config.enabled_at and (cursor is None or cursor < config.enabled_at):
         cursor = config.enabled_at
@@ -1021,9 +1026,13 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         lens=lens,
         status__in=(TopicStatus.ACTIVE, TopicStatus.CANDIDATE),
         origin__in=("discovered", "review"),
+        created_at__lte=until,
     )
     items = TopicReviewItem.objects.filter(
-        project_id=monitor.project_id, lens=lens, state=TopicReviewState.OPEN
+        project_id=monitor.project_id,
+        lens=lens,
+        state=TopicReviewState.OPEN,
+        created_at__lte=until,
     )
     if cursor is not None:
         topics = topics.filter(created_at__gt=cursor)
@@ -1031,7 +1040,8 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
     names = [t.name for t in topics.order_by("created_at")] + [
         r.proposed_name for r in items.order_by("created_at")
     ]
-    _append(monitor, {"cursor": now.isoformat()})
+    looked = until if cursor is None else max(cursor, until)
+    _append(monitor, {"cursor": looked.isoformat()})
     if not names:
         return None
     shown = ", ".join(names[:NEW_NAMED])

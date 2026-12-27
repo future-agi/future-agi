@@ -91,6 +91,13 @@ if [[ $ROLE == zero ]]; then say zero; exit 0; fi
 saved=$("${tool[@]}" verify "$RECORD" "$dump_key") || fall_back "the downloaded dump does not verify"
 # Postgres alone, empty: what the boot would start first.
 bin/e2e compose up -d --wait postgres > /dev/null 2>&1 || fall_back "Postgres did not start"
+# On an empty volume the image first runs a server of its own for the set-up and
+# stops it again. That one listens on the socket only, and `--wait` can end on
+# it. The server that stays also answers over TCP.
+for try in {1..30}; do
+  "${pg[@]}" pg_isready -q -h 127.0.0.1 -U "$user" && break
+  sleep 1
+done
 version=$("${pg[@]}" psql -X -U "$user" -d postgres -At -c 'SHOW server_version_num') ||
   fall_back "could not read the Postgres version"
 recipe=$("${tool[@]}" recipe "$dump_key" "$version") || fall_back "could not read the Postgres version"

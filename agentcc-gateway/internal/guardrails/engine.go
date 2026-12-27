@@ -181,6 +181,9 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 		if checkResult == nil {
 			continue
 		}
+		if checkResult.Unlisted {
+			result.Unlisted = append(result.Unlisted, rule.guardrail.Name())
+		}
 
 		// Failure policy precedes scoring; admission remains an auditable outcome.
 		failedAction := effectiveAction

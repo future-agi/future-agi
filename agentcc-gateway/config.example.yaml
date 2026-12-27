@@ -15,11 +15,12 @@ server:
   # then gets 503 server_overloaded with Retry-After: 1. A larger single body
   # runs when no other large one does. A long list of short entries counts for
   # more than its bytes. Unset, it follows the Go memory limit
-  # (80% of the container's memory unless GOMEMLIMIT is set): (limit - 240 MiB)
-  # / 7, at most 256 MiB, so 75 MiB with GOMEMLIMIT=768MiB. The limit of a
+  # (80% of the container's memory unless GOMEMLIMIT is set): limit - 240 MiB,
+  # less a quarter of that (at least 150 MiB) for answers, and then a seventh of
+  # the rest, at most 256 MiB, so 54 MiB with GOMEMLIMIT=768MiB. The limit of a
   # memory cache that is on is subtracted first. 0 = no limit, also none per
   # organization unless the next setting is set.
-  # max_in_flight_body_bytes: 79092589
+  # max_in_flight_body_bytes: 56623104
   # The most that one organization holds. Unset, it is three eighths of the limit
   # above, at least 64 MiB. When that limit is full, all organizations share a
   # quarter more, and one uses it only up to five sixteenths of the limit in
@@ -963,8 +964,9 @@ guardrails:
 #         alice@example.com: {}
 
 # How long a finished batch and its results can be read. Its expires_at says
-# until when. In memory (no Redis and no state_dir), a longer time takes more of
-# the gateway's memory. A change needs a restart of the gateway.
+# until when. In memory (no Redis and no state_dir.path), a longer time takes more
+# of the gateway's memory, and a gateway that is short of it can remove a batch
+# sooner, after its results were read. A change needs a restart of the gateway.
 # batches:
 #   result_retention: 72h    # 1m to 720h (env: AGENTCC_BATCH_RESULT_RETENTION); default 24h in Redis or state_dir, 1h in memory
 

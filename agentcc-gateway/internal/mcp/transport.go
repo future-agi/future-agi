@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentbounds"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
@@ -320,7 +321,7 @@ func (t *HTTPTransport) sendWith(ctx context.Context, msg *Message, opts sendOpt
 		return nil, nil
 	}
 	var result Message
-	if err := json.Unmarshal(rep.Message, &result); err != nil {
+	if err := answer.Unmarshal(ctx, rep.Message, &result); err != nil {
 		return nil, fmt.Errorf("%w: %w", errUndecodable, err)
 	}
 	if result.Error != nil {
@@ -526,12 +527,16 @@ func (t *SSETransport) sendWith(ctx context.Context, msg *Message, opts sendOpti
 	if err != nil || id == nil {
 		return nil, err
 	}
-	if err := contentpolicy.Envelope(raw, contentpolicy.ByteLimit(t.maxBytes, opts.maxBytes)); err != nil {
-		return nil, contentTransportError(err)
-	}
 	var result Message
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, fmt.Errorf("%w: %w", errUndecodable, err)
+	answer.InTurn(ctx, len(raw), func() {
+		if err = contentpolicy.Envelope(raw, contentpolicy.ByteLimit(t.maxBytes, opts.maxBytes)); err != nil {
+			err = contentTransportError(err)
+		} else if err = json.Unmarshal(raw, &result); err != nil {
+			err = fmt.Errorf("%w: %w", errUndecodable, err)
+		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	return &result, nil
 }
