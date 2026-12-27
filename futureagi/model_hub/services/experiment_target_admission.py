@@ -225,7 +225,7 @@ def _experiment_context(
     ):
         raise AgentTargetNotQualified()
     if check_creator:
-        person = experiment.user
+        person: object = experiment.user  # or _NO_PERSON
     elif request is not None:
         person = request.user
     else:
