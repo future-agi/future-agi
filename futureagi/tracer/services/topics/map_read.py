@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import math
+import re
 import threading
 import time
 import uuid
@@ -188,6 +189,11 @@ FULL_POINTS = 6000
 FOCUS_NEIGHBOURS = 3
 KICK_SECONDS = 3600
 SUMMARY_CHARS = 160
+# A longer summary may run on to here to end with a sentence, one of at least
+# SENTENCE_MIN. A full stop within a number or a name ends none.
+SENTENCES_CHARS = 240
+SENTENCE_MIN = 40
+SENTENCE_END = re.compile(r"[.!?][\"'”’)]*(?=\s)|[。！？]")
 EDGE_RMS = 1.6
 RADIUS_RMS = 1.25
 RADIUS_MIN, RADIUS_MAX = 0.6, 4.0
@@ -281,6 +287,24 @@ def short_summary(text: str | None, chars: int = SUMMARY_CHARS) -> str:
     room = text[:chars]
     at_word = room.rsplit(None, 1)[0].rstrip(" ,·:;-")
     return f"{at_word if 2 * len(at_word) > chars else room}…"
+
+
+def dot_summary(text: str | None) -> str:
+    """What a dot's card says of its unit: the whole summary when it is short,
+    else its sentences that end within ``SENTENCES_CHARS``, so that it does not
+    stop in the middle of one; cut at a word (``short_summary``) where no
+    sentence ends in time."""
+    text = (text or "").strip()
+    if len(text) <= SUMMARY_CHARS:
+        return text
+    ends = [
+        found.end()
+        for found in SENTENCE_END.finditer(text[: SENTENCES_CHARS + 1])
+        if found.end() <= SENTENCES_CHARS
+    ]
+    if ends and ends[-1] >= SENTENCE_MIN:
+        return text[: ends[-1]]
+    return short_summary(text)
 
 
 def _day(at: datetime) -> str:
@@ -2842,7 +2866,7 @@ def _build(
             "placed": _recent(position, row.get("fact__read_at"), layout),
             # Without skill file-read evidence (nonspan_attributes).
             "attrs": dict(nonspan_attributes(row.get("fact__attrs") or {})),
-            "summary": short_summary(row.get("fact__summary")),
+            "summary": dot_summary(row.get("fact__summary")),
             "sessions": round(size / dots, 1),
             "lobe_id": None,
             "sub_topic_id": sub,

@@ -122,6 +122,23 @@ def test_a_long_summary_ends_at_a_word_and_says_it_was_cut():
     assert map_read.short_summary(written) == f"{written[: map_read.SUMMARY_CHARS]}…"
 
 
+def test_a_dots_summary_ends_with_a_sentence():
+    first = (
+        "The user asked for a script that renames 3.5 thousand photos by the day "
+        "they were taken and keeps the originals."
+    )
+    second = "The agent wrote one and said it had run it, which it cannot do."
+    third = "The user thanked it and left without trying the script."
+    told = f"{first} {second} {third}"
+    assert len(first) < map_read.SUMMARY_CHARS < len(f"{first} {second}")
+    assert map_read.dot_summary(told) == f"{first} {second}"
+    # A short one is whole, and one that ends no sentence in time is cut.
+    assert map_read.dot_summary(first) == first
+    endless = "The user asked for one thing and then for another, and " * 6
+    assert map_read.dot_summary(endless) == map_read.short_summary(endless)
+    assert map_read.dot_summary(endless).endswith("…")
+
+
 def test_neighbours_get_different_colours():
     clusters = [
         _c("a", 100, neighbors=["b", "c", "d"]),
