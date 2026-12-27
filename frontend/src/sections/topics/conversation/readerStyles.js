@@ -1000,13 +1000,14 @@ const list = {
     bgcolor: "background.overlay",
     boxShadow: floating,
     // Its head stays while the rows scroll under it; a row that is brought
-    // into sight stops below it.
+    // into sight stops below it. It begins two pixels above the list's edge,
+    // or a row shows through between them at a zoom of 125 %.
     "& .lh": {
       position: "sticky",
       zIndex: 1,
-      top: "-8px",
-      m: "-8px -8px 0",
-      p: "8px 8px 4px 16px",
+      top: "-10px",
+      m: "-10px -8px 0",
+      p: "10px 8px 4px 16px",
       bgcolor: "inherit",
       color: "text.secondary",
       typography: "label_md",
@@ -1015,15 +1016,25 @@ const list = {
     "& .which": {
       position: "sticky",
       zIndex: 1,
-      top: "-8px",
-      m: "-8px -8px 0",
-      p: "10px 8px 0 14px",
-      minHeight: 38,
+      top: "-10px",
+      m: "-10px -8px 0",
+      p: "12px 8px 0 14px",
+      minHeight: 40,
       bgcolor: "inherit",
     },
     // A pixel over each other: at a zoom of 125 % the two leave a gap.
     "& .which + .lh": { top: "29px", m: "-1px -8px 0", pt: "5px" },
-    "& .row": { scrollMarginBlock: "84px 8px" },
+    // The rows fade out under it, as the words do under the bar.
+    "& .lh::after": {
+      content: '""',
+      position: "absolute",
+      inset: "100% 0 auto",
+      height: 12,
+      bgcolor: "inherit",
+      maskImage: "linear-gradient(black, transparent)",
+      pointerEvents: "none",
+    },
+    "& .row":{ scrollMarginBlock: "84px 8px" },
     "& .edge": { display: "flex", justifyContent: "center", py: 0.5 },
   },
   "&[data-wide] .list": {
@@ -1039,8 +1050,8 @@ const list = {
     bgcolor: "background.paper",
     borderRight: "1px solid",
     borderRightColor: "border.subtle",
-    "& .lh": { top: "-12px", m: "-12px -12px 0", p: "12px 12px 4px 20px" },
-    "& .which": { top: "-12px", m: "-12px -12px 0", p: "12px 12px 0 18px" },
+    "& .lh": { top: "-14px", m: "-14px -12px 0", p: "14px 12px 4px 20px" },
+    "& .which": { top: "-14px", m: "-14px -12px 0", p: "14px 12px 0 18px" },
     "& .which + .lh": { top: "25px", m: "-1px -12px 0", pt: "5px" },
   },
 };
@@ -1147,11 +1158,11 @@ const twoColumns = {
       display: "block",
       position: "sticky",
       zIndex: 3,
-      top: 0,
-      height: 28,
-      mb: "-28px",
+      top: "-2px",
+      height: 30,
+      mb: "-30px",
       background: (theme) =>
-        `linear-gradient(${theme.palette.background.paper} 6px, transparent)`,
+        `linear-gradient(${theme.palette.background.paper} 8px, transparent)`,
       pointerEvents: "none",
     },
     "& .col": { maxWidth: 592, p: "20px 56px 32px" },
