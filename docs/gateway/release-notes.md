@@ -923,12 +923,13 @@ Proof: `catalog.test.js`, `SiemExportDrawer.test.jsx`, `GeneralTab.siem.test.jsx
 - Gemini 2.5 has no levels. Gemini 2.5 Flash-Lite, and 2.5 Flash and Pro on Vertex AI, get
   the budget that Google's page names for the level: 1,024 for `low`, 8,192 for `medium`,
   24,576 for `high`. `none` turns thinking off where the model allows it.
+- The same holds for a `/v1/messages` client that turns thinking off for a Gemini 4 model.
 - A level that the model has, and a `thinking_budget`, go out as before.
 
 Proof: `TestGeminiGetsALevelThatItsModelHas`.
 
-**Who notices:** chat programs that send `reasoning_effort` to a Gemini model without that
-level. **What to do:** nothing.
+**Who notices:** programs that send `reasoning_effort` to a Gemini model without that level,
+and programs on Anthropic's SDK that turn thinking off. **What to do:** nothing.
 
 ### A stored MCP credential shows its last use
 
