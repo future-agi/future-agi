@@ -632,8 +632,8 @@ export default function LiveTopicDetail() {
   if (missing)
     return (
       <Alert severity="warning" sx={{ m: 3 }}>
-        This selection is unavailable. Filters are not kept once you leave
-        Insights.{" "}
+        This selection is unavailable. Filters stay in the tab they were set in,
+        until it is reloaded.{" "}
         <Link component={RouterLink} to={{ search: withoutCohort(params) }}>
           Open the whole topic
         </Link>

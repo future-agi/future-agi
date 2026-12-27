@@ -1,10 +1,10 @@
 import { useOutletContext } from "react-router-dom";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
 
-// Scoped to one mounted workspace and project. Neither filter values nor panel
-// rows are placed in links, history.state, localStorage or sessionStorage.
-// A copied link, reload, workspace change or eviction must never silently
-// broaden an investigation to every session.
+// Scoped to one viewer, workspace and project, in this tab's memory. Neither
+// filter values nor panel rows are placed in links, history.state, localStorage
+// or sessionStorage. A copied link, reload, workspace change or eviction must
+// never silently broaden an investigation to every session.
 const EMPTY = Object.freeze([]);
 const NONE = Object.freeze({ rows: EMPTY, filters: EMPTY });
 const KEEP = 12;
@@ -64,10 +64,34 @@ export function createLiveCohorts(
   };
 }
 
+// The store of the hub page shown last, so browser Back to it from Datasets or
+// Tasks finds the selection its address names. One alone: another project's,
+// workspace's or viewer's takes its place.
+let kept = null;
+export function keepLiveCohorts(store) {
+  kept = store;
+}
+
+/**
+ * The selections of a hub page: those it had when it was left, where it is
+ * opened again, else none but the rows `carried` from another project.
+ */
+export function liveCohortsFor(projectId, workspaceId, userId, carried = null) {
+  const again =
+    !carried &&
+    userId != null &&
+    kept?.projectId === projectId &&
+    kept.workspaceId === workspaceId &&
+    kept.userId === userId;
+  return again
+    ? kept
+    : createLiveCohorts(projectId, workspaceId, userId, carried);
+}
+
 /**
  * An address's query without its selection: "?period=7", or "". For a way
- * back that is followed after Insights was left, when the selection is gone:
- * it opens everything, which the page that leads there has to say.
+ * back that may be followed after a reload, when the selection is gone: it
+ * opens everything, which the page that leads there has to say.
  */
 export function withoutCohort(search) {
   const params = new URLSearchParams(search);
