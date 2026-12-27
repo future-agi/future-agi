@@ -321,9 +321,14 @@ values first, while this release's compose files are still checked out and
    instead of its list of evaluators. The command prints the ids it hides.
    Keep them, and after the next upgrade show these evaluators again with
    `UPDATE model_hub_evaltemplate SET visible_ui = true WHERE id IN ('<id>', ...);`.
+6. Going back to v1.68, turn off the API keys whose access is not "Full access",
+   between steps 1 and 2. The command prints the ids it turns off. Keep them, and
+   after the next upgrade turn these keys on again with
+   `UPDATE accounts_orgapikey SET enabled = true WHERE id IN ('<id>', ...);`.
 
-If you already went back without steps 4 and 5, run them on v1.68 now; they
-work there too.
+If you already went back without steps 4 to 6, run them on v1.68 now; they
+work there too. Only step 6 does not when you also reversed the `accounts`
+migrations (below): turn those keys off on the page Keys instead.
 
 With the built-in object store, or with `PRIVATE_STORAGE_BUCKET` set, v1.68
 does not find the knowledge base files, agent source code, Falcon attachments
@@ -341,6 +346,12 @@ Distributed. For production, use the same commands with `$COMPOSE` from
 docker compose stop backend fi-collector worker worker-exact-aggregation worker-sql-workbench \
   worker-default worker-tasks-s worker-tasks-l worker-tasks-xl worker-trace-ingestion \
   worker-agent-compass worker-simulation-runner
+# Step 6, before step 2
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE accounts_orgapikey SET enabled = false
+WHERE scope <> 'full' AND enabled AND NOT deleted
+RETURNING id;
+SQL
 docker compose run --rm --no-deps \
   -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
   -e FI_UPGRADE_RECONCILE_PHASE=expand \
@@ -384,6 +395,12 @@ for id in call-dispatcher-singleton phone-number-dispatcher-singleton; do
     --namespace default --workflow-id "$id" --reason "rollback" </dev/null
 done
 docker compose stop app
+# Step 6, before step 2
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE accounts_orgapikey SET enabled = false
+WHERE scope <> 'full' AND enabled AND NOT deleted
+RETURNING id;
+SQL
 docker compose run --rm -w /app/backend \
   -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
   -e FI_UPGRADE_RECONCILE_PHASE=expand \
