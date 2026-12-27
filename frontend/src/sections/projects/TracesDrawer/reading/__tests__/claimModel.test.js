@@ -151,6 +151,25 @@ describe("what does not fit", () => {
     ]);
   });
 
+  it("does not call the turn of a recorded call lost that nothing names", () => {
+    const quotes = [{ text: "I have told you my number twice.", turn: 1 }];
+    const laid = lay(
+      answer(
+        [
+          said(1, "user", "Where is my order?"),
+          said(1, "agent", "What is your number?"),
+          said(1, "user", "I have told you my number twice."),
+          said(1, "agent", "Thank you."),
+        ],
+        { diagnosis: found({ quotes }) },
+      ),
+    );
+    expect(laid.over.broke).toBeNull();
+    expect(notes(laid)).toEqual([
+      "The reading does not say in which turn it broke.",
+    ]);
+  });
+
   it("never says that words are not there while turns are not loaded", () => {
     const quotes = [{ text: "All of these need a paid account.", turn: 1 }];
     const laid = lay(refund({ diagnosis: found({ quotes }) }));

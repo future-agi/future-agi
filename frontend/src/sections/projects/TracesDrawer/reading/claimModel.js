@@ -108,9 +108,15 @@ export function misfits({ over, reading, exchanges, total, asksAll = false }) {
   }
   if (!partial && loaded && over.failed && !over.broke) {
     const turn = diagnosis.broke_turn;
+    // A recorded call is one trace of many turns: that trace is here, but none
+    // of the agent's words are quoted that would tell the turn.
+    const traces = named.filter((item) => item.turn === turn);
+    const here = traces.some(({ traceId }) =>
+      exchanges.some((item) => item.traceId === traceId),
+    );
     out.push({
       text:
-        turn === null || !named.length
+        turn === null || !named.length || here
           ? "The reading does not say in which turn it broke."
           : "The turn in which the reading says it broke is not stored any more.",
     });
