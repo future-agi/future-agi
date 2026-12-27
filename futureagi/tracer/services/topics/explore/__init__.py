@@ -34,7 +34,8 @@ logger = structlog.get_logger(__name__)
 # sweep worked out ahead (``explore.ahead``), is served without reading the
 # rows again. New reads, an edit or a new taxonomy give a new stamp. As every
 # Topics copy, it shows nothing read longer ago than ``freshness`` allows.
-RESULT_PREFIX = "topics-explore-result:v1"
+# v2: the copy says when the oldest of the answer was read.
+RESULT_PREFIX = "topics-explore-result:v2"
 RESULT_TTL_S = freshness.MAX_AGE_S
 KEPT_STATES = ("ok", "weak")
 # The request's own parameters that change a view's answer.
@@ -354,7 +355,8 @@ def result_key(
 def kept(key: str | None, project=None) -> dict | None:
     """The answer kept under ``key``; None when there is none (or the cache
     is down). While the nightly run of its ``project`` is under way it is kept
-    until that ends, and one it kept on is not found after it (``night``)."""
+    until that ends, unless it is short of a part; once that is over, no longer
+    than any other (``night.left_over``)."""
     if not key:
         return None
     from django.core.cache import cache
@@ -364,11 +366,15 @@ def kept(key: str | None, project=None) -> dict | None:
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
         logger.warning("topics_explore_result_unreadable", exc_info=True)
         return None
-    if not isinstance(found, dict):
+    if not isinstance(found, dict) or "answer" not in found:
         return None
-    if project is None or night.hold(project, key):
-        return found
-    return None if night.left_over(key) else found
+    held = 0 if project is None else night.holds(project)
+    if held and not found.get("degraded"):
+        night.keep_on(key, held)
+    elif night.left_over(key, found["at"], RESULT_TTL_S):
+        return None
+    answer: dict = found["answer"]
+    return answer
 
 
 def storable(out: dict) -> bool:
@@ -392,10 +398,8 @@ def keep(key: str | None, out: dict, made_of: freshness.Build) -> bool:
         return False
     from django.core.cache import cache
 
-    if made_of.degraded:
-        night.never_hold(key, ttl)
     try:
-        cache.set(key, out, ttl)
+        cache.set(key, made_of.entry(answer=out), ttl)
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
         logger.warning("topics_explore_result_unwritable", exc_info=True)
         return False

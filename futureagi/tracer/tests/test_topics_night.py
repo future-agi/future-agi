@@ -13,6 +13,7 @@ how the run sorts into the topics it made is tested beside ``grow``.
 from __future__ import annotations
 
 import time
+import types
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -549,8 +550,8 @@ def test_a_copy_the_run_kept_on_is_not_found_after_it(world, clock, found):
     dated = scope.UnitIds({"a", "b"})
     dated.tiles, dated.read_at = True, time.time()
     scope._keep("dated", dated)
-    # Few ids are kept as a list, which does not say when they were read.
-    scope._keep("undated", scope.UnitIds({"c"}))
+    # As few ids were kept before they said when they were read.
+    cache.set("undated", ["c"], scope.CACHE_SECONDS)
     answer = {"state": "ok", "extra": {}}
     with freshness.building() as made_of:
         assert explore.keep("answer", answer, made_of)
@@ -585,6 +586,125 @@ def test_a_copy_the_run_kept_on_is_not_found_after_it(world, clock, found):
     scope._keep("dated", dated)
     clock(4 * 60)
     assert copies() == [{"a", "b"}, None, None, 2]
+
+
+@pytest.fixture
+def picked(world, monkeypatch):
+    """A filter whose units the test decides: those ``matching`` now, read at
+    ``windows``. ``ask`` asks for them as every page does."""
+    by_model = {"filter_type": "text", "filter_op": "in", "filter_value": ["gpt-4o"]}
+    filters = [{"column_id": "model", "filter_config": by_model}]
+    project = str(world["project"].pk)
+    reads = types.SimpleNamespace(matching={"s1"}, windows=[], filters=filters)
+
+    def read(project_id, unit, narrowing, window, limit, key, **more):
+        reads.windows.append(window)
+        ids = scope.UnitIds(reads.matching)
+        ids.tiles, ids.read_at = reads.tile, time.time()
+        scope._keep(key, ids)
+        return ids
+
+    def ask(window):
+        return scope.matching_unit_ids(project, "sessions", filters, window)
+
+    reads.tile, reads.ask = True, ask
+    monkeypatch.setattr(scope, "reads_tile", lambda *asked: reads.tile)
+    monkeypatch.setattr(scope, "_read_unit_ids", read)
+    return reads
+
+
+HOUR = NOW.replace(minute=0, second=0)
+WEEK = (HOUR - timedelta(days=7), HOUR)
+BEFORE = (HOUR - timedelta(days=14), HOUR - timedelta(days=7))
+BOTH = (BEFORE[0], HOUR)
+
+
+@pytest.mark.parametrize("found", [True, False], ids=["topics", "nothing"])
+@pytest.mark.parametrize("tile", [True, False], ids=["counted", "listed"])
+def test_the_units_of_a_filter_are_read_again_after_the_run(
+    world, picked, clock, tile, found
+):
+    """Asked for in the run, they were found again until the latest it might
+    have ended, without the sessions read since. Those of two weeks, joined of
+    what the run held, counted as read when they were joined."""
+    picked.tile = tile
+    project = world["project"]
+    windows = [WEEK, BEFORE, *([BOTH] if tile else [])]
+    # Few ids or many: each copy says when it was read.
+    picked.ask(WEEK)
+    assert scope._unpacked(cache.get(_ids_key(project, picked, WEEK))).read_at
+
+    night.begin(project)
+    for minutes in (0, 4, 9, 9):
+        clock(minutes * 60)
+        for window in windows[: 3 if minutes == 9 else 2]:
+            assert picked.ask(window) == {"s1"}
+    assert picked.windows == [WEEK, BEFORE]
+    if found:
+        _add_a_topic(world)
+    assert night.end(project) == int(found)
+
+    for more, minutes in (("s2", 0), ("s3", 6), ("s4", 20)):
+        clock(minutes * 60)
+        picked.matching = {*picked.matching, more}
+        for window in reversed(windows):
+            assert picked.ask(window) == picked.matching, (more, window)
+
+
+def _ids_key(project, picked, window) -> str:
+    asked = str(project.pk), "sessions", picked.filters
+    return scope._cache_key(*asked, *window, None)
+
+
+def test_what_is_built_of_a_filter_late_in_the_run_is_kept(
+    world, rebuilds, picked, monkeypatch, clock
+):
+    """Its units may have been read long before: a build is of the moment the
+    run began, whenever it is made, and none is made twice."""
+    from tracer.services.topics.explore import moved
+
+    project = world["project"]
+    facts = TopicSessionFact.no_workspace_objects.filter(project=project)
+    picked.matching = {str(unit) for unit in facts.values_list("unit_id", flat=True)}
+    built = []
+
+    def counted(module, name):
+        made = getattr(module, name)
+
+        def build(*args, **kwargs):
+            built.append(name)
+            return made(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, build)
+
+    counted(analytics, "_overview_body")
+    counted(moved, "compute")
+    asked = {
+        "lens": "want",
+        "window": WEEK,
+        "compare": "prev7",
+        "measure_id": "resolution_rate",
+        "topic_id": None,
+        "params": {"filters": picked.filters, "unit": "sessions"},
+    }
+
+    def card():
+        key = explore.result_key("moved", project, **asked)
+        live = {"source": explore.SOURCE_LIVE, "keep_as": key}
+        return explore.kept(key, project) or explore.run(
+            "moved", project, **asked, **live, unit_ids=picked.ask(WEEK)
+        )
+
+    picked.ask(WEEK)
+    night.begin(project)
+    for minutes in (4, 16, 1, 9):
+        clock(minutes * 60)
+        ids = picked.ask(WEEK)
+        if minutes == 4:
+            continue
+        assert _list(world, window=WEEK, unit_ids=ids, filters=picked.filters)
+        assert card()["state"] in explore.KEPT_STATES
+    assert sorted(built) == ["_overview_body", "compute"] and rebuilds == []
 
 
 def test_a_filtered_page_is_built_once_after_the_run(

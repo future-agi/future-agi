@@ -108,18 +108,21 @@ def test_explores_copy_lives_as_the_numbers_in_it_and_as_whole_as_they_are(
 
     module.compute = compute
     kept = []
-    monkeypatch.setattr(cache, "set", lambda key, out, ttl: kept.append((key, ttl)))
+    monkeypatch.setattr(cache, "set", lambda *entry: kept.append(entry))
     unit_ids = None
     if units_age:
         unit_ids = UnitIds({"s1"})
         unit_ids.read_at = now - units_age
     found = run(observe_project, "moved", keep_as="a-card", unit_ids=unit_ids)
     assert found["state"] == "ok"
-    # One short of a part says so, so that a nightly run does not hold it.
-    said = [("a-card:short", freshness.DEGRADED_CACHE_S)] if short else []
-    assert kept == said + (
-        [] if kept_for is None else [("a-card", pytest.approx(kept_for, abs=2))]
-    )
+    if kept_for is None:
+        assert kept == []
+        return
+    [(key, copy, ttl)] = kept
+    assert (key, ttl) == ("a-card", pytest.approx(kept_for, abs=2))
+    # It says when the oldest of it was read, and that it is short of a part.
+    assert copy["at"] == pytest.approx(now - max(age, units_age), abs=2)
+    assert copy["answer"] == found and ("degraded" in copy) is short
 
 
 def test_views_are_exactly_the_contract_tuple():

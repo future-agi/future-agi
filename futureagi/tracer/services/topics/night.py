@@ -16,9 +16,11 @@ While the mark stands:
 - the newest read and the taxonomy versions a copy is kept under are the ones
   the night began with (``mark_of``), and what the night moved is told at its
   end (``note_moved``): a copy made before it is found all through it;
-- a copy that is found is kept until the mark goes (``hold``), and no other is
-  built in its place (``analytics.serve_last``, ``analytics.shared_read``).
-  Once the mark is gone, one that outlived its own time is too (``left_over``);
+- a copy that is found is kept until the mark goes (``keep_on``), and no other
+  is built in its place (``analytics.serve_last``, ``analytics.shared_read``).
+  Every copy says when it was read, and how long it was held changes nothing of
+  that: once the mark is gone, one that outlived its own time is gone too
+  (``left_over``);
 - a topic the night makes is out of sight (OUT_OF_SIGHT): hidden and removed,
   whose sessions every read counts as Other. A page nobody had kept is built
   then, and shows the topics the others show.
@@ -179,15 +181,6 @@ def holds(*projects) -> int:
     return max(0, int(max(ends, default=0)))
 
 
-def hold(project, key: str) -> bool:
-    """Keeps the copy under ``key`` until the project's night ends, if one is
-    under way: whether one is."""
-    left = holds(project)
-    if left and not _cache_call("get", f"{key}:short"):
-        keep_on(key, left)
-    return left > 0
-
-
 def keep_on(key: str, left: int) -> None:
     """Keeps the copy under ``key`` for the ``left`` seconds a night has
     (``holds``), and notes that it did, for ``left_over``."""
@@ -195,7 +188,7 @@ def keep_on(key: str, left: int) -> None:
     _cache_call("set", f"{key}:{KEPT_ON}", True, left)
 
 
-def left_over(key: str, read_at: float | None = None, seconds: float = 0) -> bool:
+def left_over(key: str, read_at: float | None, seconds: float) -> bool:
     """Whether the copy found under ``key``, with no night under way, is there
     only because one kept it on (``keep_on``): of what was read at ``read_at``
     (None when it does not say), and kept for ``seconds`` by itself. It is
@@ -208,12 +201,6 @@ def left_over(key: str, read_at: float | None = None, seconds: float = 0) -> boo
         return False
     _cache_call("delete_many", [key, f"{key}:{KEPT_ON}"])
     return True
-
-
-def never_hold(key: str, seconds: int) -> None:
-    """The copy kept under ``key`` for ``seconds`` is short of a part another
-    read may find: ``hold`` leaves it to go."""
-    _cache_call("set", f"{key}:short", True, seconds)
 
 
 def behind_since(*projects) -> float:
