@@ -13,11 +13,16 @@ from uuid import NAMESPACE_URL, uuid5
 import pytest
 from rest_framework import serializers
 
+from tracer.selectors.trace_filter_reads import read_bounded_filter_page
 from tracer.serializers.filters import FilterItemField, FilterListField
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
 )
 from tracer.services.clickhouse.query_builders.span_list import SpanListQueryBuilder
+from tracer.services.clickhouse.query_service import QueryResult
+from tracer.services.clickhouse.v2.query_builders.observe_usage import (
+    ObserveTraceListQueryBuilderV2,
+)
 from tracer.services.clickhouse.v2.query_builders.session_list import (
     SessionListQueryBuilderV2,
 )
@@ -434,6 +439,158 @@ def test_the_trace_and_span_lists_start_from_the_scores():
         )._positive_annotation_seed_filter()
         == item
     )
+
+
+def topic_leaf(value, op="equals"):
+    return {
+        "column_id": "topic",
+        "filter_config": {
+            "col_type": "SPAN_ATTRIBUTE",
+            "filter_type": "text",
+            "filter_op": op,
+            "filter_value": value,
+        },
+    }
+
+
+def trace_seed(*items, days=1):
+    """The statement that finds the traces the Trace list looks at."""
+    start, end = START - timedelta(days=days), START + timedelta(days=days)
+    window = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [start.isoformat(), end.isoformat()],
+        },
+    }
+    builder = TraceListQueryBuilderV2(project_id=PROJECT, filters=[window, *items])
+    return builder.build_filter_candidate_seed_page(
+        slice_start=start, slice_end=end, limit=50
+    )
+
+
+@pytest.mark.parametrize("scored_engine", ["Nullable(UUID)"], indirect=True)
+def test_the_trace_list_of_a_group_looks_only_at_its_traces(scored_engine):  # noqa: F811
+    """A score and one value of an attribute: of the scored traces those that
+    never carried the value are not classified ten by ten."""
+    execute, insert_span, insert_score = scored_engine
+    for column in ("source_type", "score_source"):
+        execute(f"ALTER TABLE model_hub_score ADD COLUMN {column} String")
+
+    def trace(name, topic, *, is_scored=True, later=timedelta(0), **child):
+        insert_span(id=name, trace_id=trace_id(name), parent_span_id=None)
+        insert_span(
+            id=f"{name}-child",
+            trace_id=trace_id(name),
+            parent_span_id=name,
+            start_time=START + later,
+            attrs_string={"topic": topic},
+            **child,
+        )
+        if is_scored:
+            insert_score(
+                id=f"score-{name}",
+                trace_id=trace_id(name),
+                source_type="trace",
+                score_source="human",
+                created_at=NOON,
+                value=json.dumps({"rating": 1}),
+            )
+
+    trace("delivery", "Delivery")
+    trace("lower-case", "delivery")
+    trace("refunds", "Refunds")
+    trace("unscored", "Delivery", is_scored=False)
+    # The attribute came long after the trace began.
+    trace("long", "Delivery", later=timedelta(days=9))
+    # Corrected since: the classifier decides by the latest version.
+    trace("corrected", "Delivery")
+    insert_span(
+        id="corrected-child",
+        trace_id=trace_id("corrected"),
+        parent_span_id="corrected",
+        attrs_string={"topic": "Refunds"},
+        _version=9,
+    )
+    score = score_leaf({"answer": ONE_STAR, "source_type": "trace"})
+
+    def names(*items):
+        found = {row["trace_id"] for row in execute(*trace_seed(*items))}
+        every = ("delivery", "lower-case", "refunds", "unscored", "long", "corrected")
+        return {name for name in every if trace_id(name) in found}
+
+    group = {"delivery", "lower-case", "long", "corrected"}
+    assert names(score, topic_leaf("Delivery")) == group
+    assert names(score) == group | {"refunds"}
+
+
+def test_the_reader_of_the_trace_list_starts_from_that_statement():
+    """An attribute alone has a probe of its own, after which every trace of
+    the range is walked; with a score beside it the scored ones are."""
+    start = datetime(2025, 9, 5, tzinfo=UTC)
+    window = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [
+                start.isoformat(),
+                (start + timedelta(days=30)).isoformat(),
+            ],
+        },
+    }
+
+    class Store:
+        supports_per_query_read_settings = True
+
+        def __init__(self):
+            self.read = []
+
+        def execute_ch_query(self, sql, params=None, **_):
+            self.read.append((sql, params))
+            return QueryResult([], 0, "clickhouse", 0.0)
+
+    def first_read(*items):
+        filters = [window, *items]
+        store = Store()
+        read_bounded_filter_page(
+            builder=ObserveTraceListQueryBuilderV2(
+                project_id=PROJECT, filters=filters, page_size=25
+            ),
+            analytics=store,
+            filters=filters,
+            key_field="trace_id",
+            page_number=0,
+            page_size=25,
+            deadline_ms=9_000,
+        )
+        return store.read[0]
+
+    score = score_leaf({"answer": ONE_STAR, "source_type": "trace"})
+    sql, params = first_read(score, topic_leaf("Delivery"))
+    assert "model_hub_score" in sql
+    assert "scored_attribute_start_us" in params
+    sql, params = first_read(topic_leaf("Delivery"))
+    assert "model_hub_score" not in sql
+    assert "scored_attribute_start_us" not in params
+
+
+def test_only_a_score_filter_is_narrowed_by_the_attributes():
+    """The other lists keep the statement they had."""
+
+    def is_narrowed(*items):
+        _, params = trace_seed(*items, days=15)
+        return "scored_attribute_start_us" in params
+
+    score = score_leaf({"answer": ONE_STAR, "source_type": "trace"})
+    assert is_narrowed(score, topic_leaf("Delivery"))
+    assert not is_narrowed(score)
+    # A trace without the value has no span to find it by.
+    assert not is_narrowed(score, topic_leaf("Delivery", op="not_equals"))
+    rating = score_leaf(4)
+    rating["filter_config"]["filter_type"] = "number"
+    assert not is_narrowed(rating, topic_leaf("Delivery"))
 
 
 def session_list(value, days=1, **changes):

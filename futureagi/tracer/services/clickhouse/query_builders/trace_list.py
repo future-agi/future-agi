@@ -54,6 +54,7 @@ from tracer.services.simulation_visibility import (
     resolve_simulation_filter,
 )
 from tracer.utils.filter_operators import normalize_span_attribute_filter_type
+from tracer.utils.score_filter import SCORE_FILTER_TYPE
 
 # On the v2 schema (PARTITION BY toDate(start_time), PK on toStartOfHour(
 # start_time)) start_time prunes partitions and the PK; created_at prunes
@@ -827,6 +828,78 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         )
         predicate, params = filter_builder.translate([filter_item])
         return predicate or "", params
+
+    def _is_seeded_by_scores(self) -> bool:
+        """Whether a ``score`` filter is the relation root discovery starts from."""
+
+        relation = self._positive_relational_seed_filter() or {}
+        config = relation.get("filter_config") or relation.get("filterConfig") or {}
+        kind = config.get("filter_type") or config.get("filterType")
+        return bool(kind == SCORE_FILTER_TYPE)
+
+    def _scored_trace_attribute_gate(
+        self, scored: str, *, slice_start: datetime
+    ) -> tuple[str, dict[str, Any]]:
+        """Narrow the traces a ``score`` filter names to those that also carry
+        the attributes the other filters ask for; empty for any other relation.
+
+        A list opened from a group on the Annotation scores page asks for a
+        score and for one value of an attribute. The score names its traces at
+        once, and the classifier then checks them ten at a time, as it does
+        whenever a custom attribute is among the filters: for the smallest
+        group of three thousand scored traces that is a hundred statements,
+        nearly all of them for traces of other groups. ``scored`` is the
+        relation's predicate, so the attribute is read of those traces alone.
+
+        Exactness. The predicates are the raw witnesses the compiler proves
+        necessary (``_public_scalar_candidate_witness_predicate``): any version
+        of any span counts, deleted ones too, so this removes only traces the
+        classifier would reject, and it still checks every one that is left.
+        Each filter may be met by another span, hence the conjunction by trace.
+        A child may start long after its root and hardly before it: the read
+        begins a day before the slice, the envelope the other any-span seeds
+        have, and has no end.
+        """
+
+        if not self._is_seeded_by_scores():
+            return "", {}
+        witnesses: list[str] = []
+        params: dict[str, Any] = {
+            "scored_attribute_start_us": _unix_microseconds(
+                slice_start - timedelta(days=1)
+            )
+        }
+        for plan in self._candidate_witness_plans():
+            witness = self._public_scalar_candidate_witness_predicate(plan)
+            if not witness:
+                continue
+            witnesses.append(f"({witness})")
+            params.update(
+                {
+                    name: value
+                    for name, value in plan.params.items()
+                    if f"%({name})s" in witness
+                }
+            )
+        if not witnesses:
+            return "", {}
+        project_version_fragment = ""
+        if self.project_version_id:
+            project_version_fragment = "AND project_version_id = %(project_version_id)s"
+        carried = " AND ".join(f"countIf({witness}) > 0" for witness in witnesses)
+        fragment = f"""
+          AND trace_id IN (
+              SELECT trace_id
+              FROM {self.TABLE}
+              PREWHERE {self.project_filter_sql()}
+                {project_version_fragment}
+                AND start_time >= fromUnixTimestamp64Micro(%(scored_attribute_start_us)s)
+                AND ({scored})
+              WHERE {" OR ".join(witnesses)}
+              GROUP BY trace_id
+              HAVING {carried}
+          )"""
+        return fragment, params
 
     @staticmethod
     def _root_plan_runs_only_in_classifier(plan: LatestFilterPredicate) -> bool:
@@ -1960,6 +2033,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # A numeric membership seed already discovers ordered roots.
             # Advertising the ordinary child anchor would make the selector
             # replace that seed with an unfiltered ordered-root traversal.
+            return False
+        if self._is_seeded_by_scores() and self.supports_filter_candidate_seed_page():
+            # The same holds for the traces a score names.
             return False
         return bool(self._filter_anchor_plans())
 
@@ -3632,6 +3708,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             if not relation_seed_predicate:
                 raise ValueError("trace relation candidate predicate is unavailable")
             params.update(relation_seed_params)
+            attribute_gate, attribute_gate_params = self._scored_trace_attribute_gate(
+                relation_seed_predicate, slice_start=slice_start
+            )
+            params.update(attribute_gate_params)
+            relation_seed_predicate += attribute_gate
         root_predicate = " AND ".join(root_seed_predicates)
         predicate_fragment = f"AND {root_predicate}" if root_predicate else ""
         relation_predicate_fragment = (
