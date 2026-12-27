@@ -99,7 +99,9 @@ const button = (name) => within(box()).getByRole("button", { name });
 const press = (name) => fireEvent.click(button(name));
 const key = (name) => fireEvent.keyDown(box(), { key: name });
 const turn = (n) =>
-  box().querySelector(`[data-testid="session-trace"][data-trace-index="${n - 1}"]`);
+  box().querySelector(
+    `[data-testid="session-trace"][data-trace-index="${n - 1}"]`,
+  );
 const wordsStand = () => waitFor(() => expect(turn(1)).toBeInTheDocument());
 
 beforeEach(() => {
@@ -171,7 +173,9 @@ describe("a conversation opened from its topic", () => {
 
   it("keeps Wrong, and takes it back", async () => {
     mount();
-    fireEvent.click(await within(box()).findByRole("button", { name: "Wrong" }));
+    fireEvent.click(
+      await within(box()).findByRole("button", { name: "Wrong" }),
+    );
     await waitFor(() => expect(topic.said).toHaveLength(1));
     expect(topic.said[0]).toMatchObject({
       unit_id: A,
@@ -197,7 +201,9 @@ describe("a conversation opened from its topic", () => {
       await within(box()).findByText(/^Moved out of Refund status/),
     ).toBeVisible();
     // No plan of a topic it is no longer in.
-    expect(within(box()).queryByRole("button", { name: "Fix plan" })).toBeNull();
+    expect(
+      within(box()).queryByRole("button", { name: "Fix plan" }),
+    ).toBeNull();
     press("Undo");
     expect(handed.onUndo).toHaveBeenCalledWith(A);
   });
@@ -205,7 +211,9 @@ describe("a conversation opened from its topic", () => {
   it("opens the topic's list from its place, and one of it", async () => {
     mount();
     await wordsStand();
-    fireEvent.click(await within(box()).findByRole("button", { name: /^Session 1 of 3/ }));
+    fireEvent.click(
+      await within(box()).findByRole("button", { name: /^Session 1 of 3/ }),
+    );
     const list = await screen.findByRole("group", {
       name: /^Conversations of this topic/,
     });

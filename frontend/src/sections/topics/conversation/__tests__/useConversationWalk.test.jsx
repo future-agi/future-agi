@@ -265,9 +265,7 @@ describe("the list a conversation was opened from", () => {
     const { result, client } = mount("u5", { one: "run" });
     await waitFor(() => expect(result.current.index).toBe(5));
     expect(transcripts()).toEqual([]);
-    await act(() =>
-      client.prefetchQuery(transcriptQuery("p1", "u5", "want")),
-    );
+    await act(() => client.prefetchQuery(transcriptQuery("p1", "u5", "want")));
     await waitFor(() => expect(transcripts()).toEqual(["u5", "u6"]));
     expect(wordsOf()).toEqual([]);
     expect(transcripts(false)).toEqual([]);
