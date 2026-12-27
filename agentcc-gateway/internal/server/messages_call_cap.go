@@ -136,7 +136,7 @@ func (h *Handlers) messagesRunCeiling(ctx context.Context, view *models.RequestC
 	}
 	scopes := reader.Scopes()
 	if scopes == nil {
-		return nil // no store: no limit can be stored on a run
+		return nil // without Redis, only chat completions, embeddings and rerank count in a run
 	}
 	org := messagesRunOrg(view)
 	stored, err := scopes.Peek(ctx, org, scope)
