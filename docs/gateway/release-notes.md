@@ -1218,6 +1218,21 @@ in the gateway's settings.
   does not list, are sent as they are. Perplexity gets every name as it is, since its
   Agent API knows `perplexity/sonar` and not `sonar`.
 
+### A Messages request names the document that another model does not get
+
+- A `/v1/messages` request to a model that is not served by Anthropic's API can hold a
+  document that the gateway cannot pass on: one with an address, a file id or blocks of its
+  own. It is answered without that document, as before, and
+  `x-agentcc-translation-drops` names `document_unsupported`.
+- The same holds for a `max_tokens` below 1: the model answers without that limit, and the
+  header names `max_tokens_unsupported`.
+- Documents as base64 or as text reach the model.
+
+Proof: `TestMessagesTranslationNamesWhatItLeavesOut`.
+
+**Who notices:** programs on Anthropic's SDK that use another provider's model. **What to
+do:** when the header names a document, send its text.
+
 ### A refused or broken call says whether it was charged
 
 - Every refusal by `/v1/chat/completions`, `/v1/messages` and `/v1/responses` to a valid
