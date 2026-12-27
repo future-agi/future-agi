@@ -96,6 +96,8 @@ const KEEPS_FOCUS =
 const NO_ACTIONS = [];
 // Opened counts what was in sight for so long, not what one ran past.
 const SEEN_MS = 1000;
+// So long after its words what stands around them waits for the next one's.
+const REST_MS = 1000;
 
 const SessionScreen = React.forwardRef(function SessionScreen(
   {
@@ -355,12 +357,21 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   // The next one is read ahead: where the opener has the list, and for
   // whoever has gone to another one already. A run or a call is no session to
   // query: its opener reads the next one.
-  // What stands around the words waits until the next one's are here, or there
-  // are none to read: it is not asked for at all when somebody only goes by.
+  // What stands around the words is not asked for when somebody only goes by.
+  // It waits until the next one's words are here, or there are none to read;
+  // but never longer than a moment, whatever the way to the next one does.
   const nextId = isSession ? near?.nextId : null;
   const isNextUnknown = isSession && Boolean(near?.waiting);
   const [restsAt, setRestsAt] = useState(null);
   const isResting = drawn && restsAt === sessionId;
+  useEffect(() => {
+    if (!drawn) return undefined;
+    const timer = setTimeout(() => setRestsAt(sessionId), REST_MS);
+    return () => {
+      clearTimeout(timer);
+      setRestsAt(null);
+    };
+  }, [drawn, sessionId]);
   useEffect(() => {
     if (!drawn || isNextUnknown) return undefined;
     if (!nextId || !(walk || walked.current)) {

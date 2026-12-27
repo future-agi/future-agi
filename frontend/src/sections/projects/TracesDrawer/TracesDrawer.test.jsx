@@ -141,8 +141,9 @@ describe("What is asked for, and when", () => {
     await letGo();
   });
 
-  // The rows of a page that knows its whole list.
-  const Rows = () => {
+  // The rows of a page that knows its whole list; `more` is said of its walk.
+  // eslint-disable-next-line react/prop-types -- a stand-in for the page
+  const Rows = ({ more = {} }) => {
     const [at, setAt] = useState(0);
     const ids = [A, B, C];
     return drawer({
@@ -154,9 +155,34 @@ describe("What is asked for, and when", () => {
         prevId: ids[at - 1] ?? null,
         nextId: ids[at + 1] ?? null,
         onOpen: (id) => setAt(ids.indexOf(id)),
+        ...more,
       },
     });
   };
+  // The moments the screen itself waits for pass only when they are let go.
+  const holdMoments = () => {
+    const { setTimeout: set, clearTimeout: clear } = globalThis;
+    const held = new Map();
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(
+      (call, ms, ...more) => {
+        if (ms !== 1000) return set(call, ms, ...more);
+        const id = set(() => {}, 0);
+        held.set(id, call);
+        return id;
+      },
+    );
+    vi.spyOn(globalThis, "clearTimeout").mockImplementation((id) => {
+      held.delete(id);
+      clear(id);
+    });
+    return () =>
+      act(async () => {
+        const calls = [...held.values()];
+        held.clear();
+        calls.forEach((call) => call());
+      });
+  };
+  afterEach(() => vi.restoreAllMocks());
   const soon = () =>
     act(
       () =>
@@ -167,6 +193,7 @@ describe("What is asked for, and when", () => {
 
   it("asks for what stands around the words when the next one's are here, and for nothing of one somebody only goes by", async () => {
     const server = serve(three());
+    const pass = holdMoments();
     let letGo = server.hold(page(0, B));
     render(<Rows />);
     await showsTurns([1, 2, 3]);
@@ -191,14 +218,40 @@ describe("What is asked for, and when", () => {
     await showsTurns([1, 2, 3, 4]);
     // The last one has no next one to wait for.
     await waitFor(() => expect(server.answersOf()).toEqual([0, 2]));
+    await pass();
+    await soon();
+    expect(server.answersOf()).toEqual([0, 2]);
     // Nobody came near the evals, and the words said that there are none.
     expect(server.evalsAsked()).toBe(0);
   });
+
+  it.each([
+    ["the next one's words do not come", {}],
+    ["it is not known which one is next", { nextId: null, waiting: true }],
+    ["nobody knows its place in the list", { index: null, nextId: null }],
+  ])(
+    "asks for what stands around the words a moment after them where %s",
+    async (_name, more) => {
+      const server = serve(three());
+      const pass = holdMoments();
+      const letGo = server.hold(page(0, B));
+      render(<Rows more={more} />);
+      await showsTurns([1, 2, 3]);
+      await soon();
+      expect(server.answersOf()).toEqual([]);
+      expect(app.comments.counts).toBe(false);
+      await pass();
+      await waitFor(() => expect(server.answersOf()).toEqual([0]));
+      expect(app.comments.counts).toBe(true);
+      await letGo();
+    },
+  );
 
   it("asks at once for the answers that were given while the label form is open", async () => {
     useScreenChoices.setState({ annotating: true });
     try {
       const server = serve(three());
+      holdMoments();
       const letGo = server.hold(page(0, B));
       render(<Rows />);
       await showsTurns([1, 2, 3]);
