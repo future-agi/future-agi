@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentbounds"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 )
@@ -20,12 +21,14 @@ func contentError(err error) error {
 	return err
 }
 
-func readContent(r io.Reader, max int64) ([]byte, error) {
+// readContent waits for its turn when it has the whole text.
+func readContent(ctx context.Context, r io.Reader, max int64) ([]byte, error) {
 	raw, err := contentpolicy.ReadObject(r, max)
 	if err != nil {
 		return nil, contentError(err)
 	}
-	if err := contentpolicy.ScannedEnvelope(raw, max); err != nil {
+	answer.InTurn(ctx, len(raw), func() { err = contentpolicy.ScannedEnvelope(raw, max) })
+	if err != nil {
 		return nil, contentError(err)
 	}
 	return raw, nil

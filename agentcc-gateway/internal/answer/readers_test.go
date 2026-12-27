@@ -27,8 +27,8 @@ var otherReaders = map[string]string{
 	"providers/gemini/vertex_partner.go address": "our own request",
 }
 
-// smallLimits are the limits of error texts and tokens, which are decoded into small structs.
-var smallLimits = []string{"1024*1024", "1024*1024+1", "4096", "64<<10", "256<<10", "512<<10", "1<<20", "maxErrorBodyBytes", "maxVertexErrorInspectionBytes"}
+// smallLimits are the limits of error texts, cache objects, and tokens.
+var smallLimits = []string{"1024", "1024*1024", "1024*1024+1", "4096", "64<<10", "256<<10", "512<<10", "1<<20", "maxErrorBodyBytes", "maxVertexErrorInspectionBytes", "maxCacheObjectBytes+1"}
 
 // A new reader of an answer that does not use this package fails here. Read one with Read
 // or Decode, and give each event of a stream to Check before anything decodes it.
@@ -49,7 +49,7 @@ func TestEveryReaderOfAnAnswerCountsIt(t *testing.T) {
 		return found
 	}
 	seen, read := map[string]bool{}, 0
-	for _, dir := range []string{"a2a", "accountpool", "providers"} {
+	for _, dir := range []string{"a2a", "accountpool", "cache", "guardrails/external", "providers", "secrets"} {
 		err := filepath.WalkDir(filepath.Join("..", dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || strings.Contains(path, "videotest") {
 				return err

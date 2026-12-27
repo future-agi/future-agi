@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
@@ -76,12 +77,13 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		var resp *models.ChatCompletionResponse
 		activeProvider := provider
 		err := h.retryRoutedCall(ctx, orgCfg, false, models.AttemptPrimary, nil, func(ctx context.Context, kind models.AttemptKind, previous error) error {
-			return h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, activeProvider, func() error {
-				attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, rc.Model, originalModel)
+			callCtx, _ := answer.NewProviderDoneClock(ctx)
+			return h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, activeProvider, func() error {
+				attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(callCtx, rc, orgCfg, rc.Model, originalModel)
 				defer attemptCancel()
 				var err error
 				resp, err = h.callChat(attemptCtx, rc, activeProvider, rc.Provider, kind, previous)
-				return wrapAttemptTimeout(ctx, attemptCtx, err)
+				return wrapAttemptTimeout(callCtx, attemptCtx, err)
 			})
 		})
 		// Automatic in-request 429/529/503 failover across remaining Connected Accounts (Truth F3).
@@ -162,12 +164,13 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 				}
 				var fbResp *models.ChatCompletionResponse
 				fbCallErr := h.retryRoutedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, func(ctx context.Context, kind models.AttemptKind, previous error) error {
-					return h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProvider, func() error {
-						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, fbModel, resolvedModel)
+					callCtx, _ := answer.NewProviderDoneClock(ctx)
+					return h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProvider, func() error {
+						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(callCtx, rc, orgCfg, fbModel, resolvedModel)
 						defer attemptCancel()
 						var err error
 						fbResp, err = h.callChat(attemptCtx, rc, fbProvider, fbProviderID, kind, previous)
-						return wrapAttemptTimeout(ctx, attemptCtx, err)
+						return wrapAttemptTimeout(callCtx, attemptCtx, err)
 					})
 				})
 				lastErr = fbCallErr
@@ -294,10 +297,13 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	var resp *models.ChatCompletionResponse
 	var err error
 	known := h.passedOver(rc)
+	var providerDoneAt func() (time.Time, bool)
 	if known != nil {
 		err = known
 	} else {
-		resp, err = h.dispatchChatCompletion(sent.trace(attemptCtx), rc, p, handed)
+		var clockedCtx context.Context
+		clockedCtx, providerDoneAt = answer.WithProviderDoneClock(attemptCtx)
+		resp, err = h.dispatchChatCompletion(sent.trace(clockedCtx), rc, p, handed)
 	}
 	if err != nil {
 		if routing.IsGatewayToolRefusal(err) {
@@ -308,9 +314,17 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	// This attempt's outcome and latency, once, for routing and health: on
 	// the request's context, so a client that left counts toward nothing,
 	// and only for the operator's own instance (recordProviderOutcome).
+	// Exclude gateway decode-turn wait/work from provider latency when the
+	// response body finished arriving earlier.
 	stampProvider(rc, err, providerID)
 	if known == nil {
-		h.recordProviderOutcome(ctx, p, time.Since(started), err)
+		providerLatency := time.Since(started)
+		if providerDoneAt != nil {
+			if doneAt, ok := providerDoneAt(); ok && !doneAt.Before(started) {
+				providerLatency = doneAt.Sub(started)
+			}
+		}
+		h.recordProviderOutcome(ctx, p, providerLatency, err)
 		h.goneModels.note(rc.Ended.At, h.deprecationNow(), err)
 	}
 	if err == nil {
@@ -319,8 +333,20 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 		}
 	}
 	// Record the outcome before post-plugins finalize admission accounting.
+	// Do not flag a provider timeout when the provider's response arrived
+	// before the deadline and only gateway decode work outlived it.
 	if attemptCtx.Err() == context.DeadlineExceeded {
-		rc.Flags.Timeout = true
+		timedOutOnProvider := true
+		if err == nil && providerDoneAt != nil {
+			if doneAt, ok := providerDoneAt(); ok {
+				if dl, hasDL := attemptCtx.Deadline(); hasDL && !doneAt.After(dl) {
+					timedOutOnProvider = false
+				}
+			}
+		}
+		if timedOutOnProvider {
+			rc.Flags.Timeout = true
+		}
 	}
 	// Read before finish, which releases the attempt's context.
 	unanswered := resp == nil && sent.unanswered(attemptCtx, err)
@@ -635,12 +661,13 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 						return inspErr
 					}
 					var fbResp *models.ChatCompletionResponse
-					fbCallErr := h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProvider, func() error {
-						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, fbModel, resolvedModel)
+					callCtx, _ := answer.NewProviderDoneClock(ctx)
+					fbCallErr := h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProvider, func() error {
+						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(callCtx, rc, orgCfg, fbModel, resolvedModel)
 						defer attemptCancel()
 						var err error
 						fbResp, err = h.callChat(attemptCtx, rc, fbProvider, fbProviderID, fallbackKind(rc), lastErr)
-						return wrapAttemptTimeout(ctx, attemptCtx, err)
+						return wrapAttemptTimeout(callCtx, attemptCtx, err)
 					})
 					lastErr = fbCallErr
 					if fbCallErr == nil {

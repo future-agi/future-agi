@@ -21,6 +21,9 @@ vi.mock("../TraceDisplayPanel", async () => {
 vi.mock("src/api/project/trace-detail", () => ({
   useGetTraceDetail: () => ({ data: undefined, isLoading: true }),
 }));
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: true, canDelete: true }),
+}));
 vi.mock("src/utils/axios", async () => {
   const actual = await vi.importActual("src/utils/axios");
   return {

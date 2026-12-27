@@ -1810,7 +1810,7 @@ class InstantEvalSummaryView(InstantEvalLicenseRequired, APIView):
         if run.last_tz != view.tz.key:
             InstantEvalRun.objects.filter(id=run.id).update(last_tz=view.tz.key)
         status = _status(task, run)
-        live = status in ACTIVE
+        live = view.live
         split = params.get("split")
         if split is not None:
             return self._split(request, task, run, view, questions, price, split)

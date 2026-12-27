@@ -14534,6 +14534,181 @@ class TestDashboardQueryValidation:
         mock_analytics_cls.return_value.execute_ch_query.assert_not_called()
 
     @pytest.mark.django_db
+    def test_materialize_scope_drops_soft_deleted_project(
+        self, organization, workspace
+    ):
+        from tracer.services.project_deletion import soft_delete_projects
+        from tracer.views.dashboard import _materialize_dashboard_query_scope
+
+        live = Project.objects.create(
+            name="Live Observe",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        deleted = Project.objects.create(
+            name="Deleted Observe",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        soft_delete_projects(
+            Project.no_workspace_objects.filter(id=deleted.id), "observe"
+        )
+
+        scoped = _materialize_dashboard_query_scope(
+            {
+                "project_ids": [str(live.id), str(deleted.id)],
+                "metrics": [{"id": "latency", "type": "system_metric"}],
+            },
+            workspace=workspace,
+            trace_metrics=[{"source": "traces"}],
+            dataset_metrics=[],
+        )
+        assert scoped["project_ids"] == [str(live.id)]
+
+    @pytest.mark.django_db
+    def test_materialize_scope_all_requested_deleted_is_empty(
+        self, organization, workspace
+    ):
+        from tracer.services.project_deletion import soft_delete_projects
+        from tracer.views.dashboard import _materialize_dashboard_query_scope
+
+        Project.objects.create(
+            name="Unrequested Live Observe",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        deleted = Project.objects.create(
+            name="Only Deleted Observe",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        soft_delete_projects(
+            Project.no_workspace_objects.filter(id=deleted.id), "observe"
+        )
+
+        scoped = _materialize_dashboard_query_scope(
+            {
+                "project_ids": [str(deleted.id)],
+                "metrics": [{"id": "latency", "type": "system_metric"}],
+            },
+            workspace=workspace,
+            trace_metrics=[{"source": "traces"}],
+            dataset_metrics=[],
+        )
+        assert scoped["project_ids"] == []
+
+    @pytest.mark.django_db
+    def test_materialize_scope_rejects_deleted_project_from_other_workspace(
+        self, organization, workspace, user
+    ):
+        from tracer.services.project_deletion import soft_delete_projects
+        from tracer.views.dashboard import (
+            DashboardQueryScopeError,
+            _materialize_dashboard_query_scope,
+        )
+
+        live = Project.objects.create(
+            name="Live Here",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        other_ws = Workspace.objects.create(
+            name="Other Deleted WS",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+        other_deleted = Project.objects.create(
+            name="Deleted Elsewhere",
+            organization=organization,
+            workspace=other_ws,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        soft_delete_projects(
+            Project.no_workspace_objects.filter(id=other_deleted.id), "observe"
+        )
+
+        with pytest.raises(DashboardQueryScopeError):
+            _materialize_dashboard_query_scope(
+                {
+                    "project_ids": [str(live.id), str(other_deleted.id)],
+                    "metrics": [{"id": "latency", "type": "system_metric"}],
+                },
+                workspace=workspace,
+                trace_metrics=[{"source": "traces"}],
+                dataset_metrics=[],
+            )
+
+    @pytest.mark.django_db
+    @patch("tracer.views.dashboard.V2AnalyticsQueryService")
+    def test_query_with_soft_deleted_project_returns_200_for_live_projects(
+        self, mock_analytics_cls, auth_client, organization, workspace
+    ):
+        from tracer.services.project_deletion import soft_delete_projects
+
+        live = Project.objects.create(
+            name="Live API Project",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        deleted = Project.objects.create(
+            name="Deleted API Project",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        soft_delete_projects(
+            Project.no_workspace_objects.filter(id=deleted.id), "observe"
+        )
+        mock_service = MagicMock()
+        mock_result = MagicMock()
+        mock_result.data = []
+        mock_service.execute_ch_query.return_value = mock_result
+        mock_analytics_cls.return_value = mock_service
+
+        response = auth_client.post(
+            "/tracer/dashboard/query/",
+            {
+                "project_ids": [str(live.id), str(deleted.id)],
+                "granularity": "day",
+                "time_range": {"preset": "7D"},
+                "metrics": [
+                    {
+                        "id": "latency",
+                        "name": "latency",
+                        "type": "system_metric",
+                        "aggregation": "avg",
+                        "source": "traces",
+                    }
+                ],
+            },
+            format="json",
+        )
+        assert response.status_code == 200
+
+    @pytest.mark.django_db
     @patch("tracer.views.dashboard.AnalyticsQueryService")
     def test_invalid_dataset_ids_returns_400(self, mock_analytics_cls, auth_client):
         response = auth_client.post(

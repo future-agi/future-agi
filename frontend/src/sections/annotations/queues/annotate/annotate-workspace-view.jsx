@@ -1031,6 +1031,7 @@ export default function AnnotateWorkspaceView() {
         { queueId, itemId: currentItemId, annotations, notes, itemNotes },
         {
           onSuccess: () => {
+            isDirtyRef.current = false;
             completeItem(
               {
                 queueId,
@@ -1044,6 +1045,7 @@ export default function AnnotateWorkspaceView() {
               {
                 onSuccess: (data) => {
                   isSubmittingRef.current = false;
+                  isDirtyRef.current = false;
                   const result = data?.data?.result || data?.data;
                   const nextItem = result?.nextItem || result?.next_item;
                   enqueueSnackbar(

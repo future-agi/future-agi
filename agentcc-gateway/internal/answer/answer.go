@@ -57,6 +57,7 @@ func Read(ctx context.Context, r io.Reader, max int64) ([]byte, error) {
 	if err != nil {
 		return text, err // nobody decodes it
 	}
+	MarkProviderDone(ctx)
 	InTurn(ctx, len(text), func() {
 		if _, tooMany := (&scan{}).Write(text); tooMany != nil {
 			text, err = nil, tooMany

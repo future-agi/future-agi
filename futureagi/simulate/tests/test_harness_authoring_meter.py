@@ -692,6 +692,7 @@ def test_import_keys_omits_key_type_for_customer_and_sends_internal_for_authorin
             created_at=None,
             expires_at=None,
             organization_id=uuid4(),
+            workspace_id=None,
             user_id=uuid4(),
             previous_key_hash="",
             previous_key_expires_at=None,
