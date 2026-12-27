@@ -1220,7 +1220,7 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 		// The caller's deadline bounds each attempt's context, not ctx.
 		bounded, release := withRequestDeadline(ctx, rc)
 		defer release()
-		if models.NotDispatched(ctx) || h.isAccountPoolGatewayError(err) || models.CallEndedByCaller(bounded, err) {
+		if models.NotDispatched(ctx) || h.isAccountPoolGatewayError(err) || models.CallEndedByCaller(bounded, err) || models.NotTheProviders(err) {
 			return
 		}
 	}

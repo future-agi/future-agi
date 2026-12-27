@@ -465,7 +465,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 			respBody = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
 		}
 	})
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gp providers.GenAINativeProvider, model string, req models.NativeBody, headers map[string]string) {
@@ -926,7 +926,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 	if genaiCarriesError(bytes.TrimSpace(respBody)) {
 		respBody = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
 	}
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 // nativeOnlyStatus is the status handleGenAINativeOnly answers with for the
@@ -1058,7 +1058,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 // handleGenAIStreamViaCanonical routes a streaming Gemini

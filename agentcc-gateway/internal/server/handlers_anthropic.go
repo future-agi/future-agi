@@ -609,7 +609,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	answerInTurn(ctx, respBody, func() {
 		respBody = redactAnthropicPassedThroughBody(respBody, true, rc.ProviderSecrets()...)
 	})
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 // redactAnthropicPassedThroughBody is a native 2xx answer as the client gets
@@ -1229,7 +1229,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 // handleAnthropicStreamViaCanonical routes a streaming Anthropic request

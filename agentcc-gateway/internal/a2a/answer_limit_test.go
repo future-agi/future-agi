@@ -8,8 +8,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 func TestAnAgentsAnswerHasALimit(t *testing.T) {
@@ -94,5 +96,47 @@ func TestLargeAgentAnswerDecodesInTurn(t *testing.T) {
 	}
 	if turnsTaken != 0 {
 		t.Fatalf("small answer took %d turns, want 0", turnsTaken)
+	}
+}
+
+// A call that ends because the gateway let the agent's answer wait for memory says nothing
+// about the agent.
+func TestAWaitForMemoryIsNoFailureOfAnAgent(t *testing.T) {
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, strings.Repeat(" ", 1<<20)+`{"result":{"id":"t","status":{"state":"completed"}}}`)
+	}))
+	defer agent.Close()
+	provider := NewProvider(NewRegistry(map[string]AgentConfig{"up": {URL: agent.URL}}))
+	chat := func(memory *answer.Memory) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		ctx, done := answer.WithMemory(ctx, memory, "a", answer.Weight{Work: 5, Sent: 2})
+		defer done()
+		_, err := provider.ChatCompletion(ctx, &models.ChatCompletionRequest{Model: "a2a/up",
+			Messages: []models.Message{{Role: "user", Content: []byte(`"hi"`)}}})
+		return err
+	}
+
+	memory := answer.NewMemory(1)
+	others, done := answer.WithMemory(context.Background(), memory, "others", answer.Weight{Work: 5, Sent: 2})
+	defer done()
+	body, end := io.Pipe()
+	begun, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		_, _ = answer.Read(others, &http.Response{Body: body, ContentLength: 41 << 20}, 41<<20)
+	}()
+	go func() { _, _ = end.Write([]byte("x")); close(begun) }()
+	<-begun // it holds all the memory for texts now
+
+	err := chat(memory)
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusGatewayTimeout || !models.NotTheProviders(err) {
+		t.Errorf("the agent is blamed: %v", err)
+	}
+	_ = end.Close()
+	<-ended
+	if err := chat(memory); err != nil {
+		t.Errorf("with memory: %v", err)
 	}
 }

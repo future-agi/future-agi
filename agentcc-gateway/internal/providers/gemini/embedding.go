@@ -150,7 +150,7 @@ func (p *Provider) doSingleEmbed(ctx context.Context, model string, text string,
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "gemini: reading embed response")
 	}
@@ -213,7 +213,7 @@ func (p *Provider) doBatchEmbed(ctx context.Context, model string, texts []strin
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "gemini: reading batch embed response")
 	}
