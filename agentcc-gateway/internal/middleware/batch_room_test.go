@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -439,8 +440,15 @@ func TestSmallGatewayLeavesBatchRoomForAnotherOrg(t *testing.T) {
 // of it.
 func budgetForResults(room, least, most int64) *BodyBudget {
 	b := NewBodyBudget(256, 0, 0, 0)
-	b.ResultsMayUse(room*plannedPerByte, least*plannedPerByte, most*plannedPerByte)
+	b.ResultsMayUse(room*plannedPerByte, least*plannedPerByte, most*plannedPerByte, math.MaxInt64)
 	return b
+}
+
+// starts waits until an item of room may start, and ends the item.
+func starts(ctx context.Context, room *BatchRoom, stop <-chan struct{}) {
+	if ok, _ := room.Start(ctx, stop); ok {
+		room.Ended(0)
+	}
 }
 
 // openBatchOf is an open batch whose requests hold nothing. Its removal is added to gone.
@@ -478,7 +486,7 @@ func TestKeptResultsTakeTheRoomOfBatches(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := NewBodyBudget(256, 0, 96, 0)
-			b.ResultsMayUse(c.room*plannedPerByte, c.least*plannedPerByte, (c.room+128)*plannedPerByte)
+			b.ResultsMayUse(c.room*plannedPerByte, c.least*plannedPerByte, (c.room+128)*plannedPerByte, 0)
 			room := openBatchOf(b, "one", new([]string))
 			fits := func(org string, n int64) bool {
 				b.tracker.mu.Lock()
@@ -570,7 +578,7 @@ func goOn(rooms ...*BatchRoom) string {
 	for i, room := range rooms {
 		started := make(chan struct{})
 		go func() {
-			room.WaitToStart(ctx, nil)
+			starts(ctx, room, nil)
 			if ctx.Err() == nil {
 				close(started)
 			}
@@ -602,7 +610,7 @@ func TestTheOldestBatchHasTheSecondHalfOfTheRoom(t *testing.T) {
 		wakes := func(room *BatchRoom, when func()) {
 			on := make(chan struct{})
 			go func() {
-				room.WaitToStart(t.Context(), nil)
+				starts(t.Context(), room, nil)
 				close(on)
 			}()
 			synctest.Wait()
@@ -643,11 +651,11 @@ func TestBatchesThatWereSentTogetherEnd(t *testing.T) {
 					batch := openBatchOf(b, "one", gone)
 					go func() {
 						for range items {
-							if batch.WaitToStart(ctx, nil); ctx.Err() != nil {
+							if ok, _ := batch.Start(ctx, nil); !ok {
 								return
 							}
 							time.Sleep(time.Second)
-							batch.Keep(item * plannedPerByte)
+							batch.Ended(item * plannedPerByte)
 							b.tracker.mu.Lock()
 							most = max(most, b.tracker.kept.all/plannedPerByte)
 							b.tracker.mu.Unlock()
@@ -828,7 +836,7 @@ func TestAnOpenBatchGoesOnWhenResultsWereRead(t *testing.T) {
 		start := time.Now()
 		went := make(chan time.Duration, 1)
 		go func() {
-			openBatchOf(b, "open", gone).WaitToStart(t.Context(), nil)
+			starts(t.Context(), openBatchOf(b, "open", gone), nil)
 			went <- time.Since(start)
 		}()
 		time.Sleep(10 * time.Second)
@@ -866,11 +874,11 @@ func TestAnItemThatWaitsForResultsStops(t *testing.T) {
 		}()
 		start := time.Now()
 		room := openBatchOf(b, "one", gone)
-		room.WaitToStart(t.Context(), stop)
+		starts(t.Context(), room, stop)
 		if waited := time.Since(start); waited != time.Minute {
 			t.Errorf("it waited %s, want until the stop after 1m", waited)
 		}
-		room.WaitToStart(t.Context(), stop)
+		starts(t.Context(), room, stop)
 		if n := strings.Count(log.String(), "state_dir.path"); n != 1 {
 			t.Errorf("%d lines say what to do, want 1: %s", n, &log)
 		}
@@ -888,11 +896,11 @@ func TestResultsNeverPlanForMoreThanTheMemory(t *testing.T) {
 		b, gone := budgetForResults(c.room, 0, c.memory), new([]string)
 		openBatchOf(b, "oldest", gone).Keep(c.most / 2 * plannedPerByte)
 		room := openBatchOf(b, "later", gone)
-		if !room.MayStart() {
+		if !room.mayStart() {
 			t.Errorf("%s: with half of %d the later batch waits", name, c.most)
 		}
 		room.Keep(plannedPerByte)
-		if room.MayStart() {
+		if room.mayStart() {
 			t.Errorf("%s: with more than half of %d the later batch goes on", name, c.most)
 		}
 	}

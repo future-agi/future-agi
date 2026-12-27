@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"math"
 	"strconv"
 	"sync"
@@ -323,6 +324,9 @@ func (b *Batch) keep(bytes int) {
 	}
 }
 
+// errResultsFull is the result of an item that was not sent: see Room.Start.
+var errResultsFull = errors.New("The gateway has no memory left for more results of this batch. Send the remaining requests as smaller batches.")
+
 // WasRead says that the client that submitted b has got all of its results, or, when all
 // is false, asks for them. On a gateway that has them in memory alone, b can go some time
 // after that, before its retention ends.
@@ -535,8 +539,9 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 			var metadata map[string]string
 			var err error
 			var stop <-chan struct{} // ends the wait of a refused item only
+			var placed bool
 			for {
-				placed := free.take(ctx, stop)
+				placed = free.take(ctx, stop)
 				// Check after acquiring capacity, not when the item was enqueued.
 				// A dropped cancel RPC cannot let revoked or expired people keep
 				// starting items. A stale/missing sync is also fail-closed.
@@ -551,9 +556,13 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 					b.mu.Unlock()
 					b.cancelled.Add(1)
 					if placed {
+						free.noResult()
 						free.release(false)
 					}
 					return
+				}
+				if !placed && free.full.Load() {
+					resp, metadata, err = nil, map[string]string{"cost": "0", "cost_known": "true"}, errResultsFull
 				}
 				if !placed {
 					break // the gateway stops: the refusal is the result
@@ -595,7 +604,11 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 				}
 			}
 			result.keepJSON()
-			b.keep(len(result.text) + len(result.text)/10)
+			if size := len(result.text) + len(result.text)/10; placed && b.room != nil {
+				b.room.Ended(int64(size))
+			} else {
+				b.keep(size)
+			}
 			if result.Status == "error" {
 				b.failed.Add(1)
 			} else {

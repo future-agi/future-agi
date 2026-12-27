@@ -264,6 +264,9 @@ Proof: `TestStartWarnsOfPrepaidKeysWithoutRedis`.
 - A gateway without Redis keeps the results of batches in memory. When that memory is
   full, a new batch gets 503 with `Retry-After`, and open ones can wait. With Redis, or
   with a shorter time for results, it holds more.
+- When the results of one batch alone fill that memory, its remaining requests end with an
+  error that asks for smaller batches. They are not sent to a model and cost nothing.
+  The results that are there stay.
 - Without Redis, a gateway that is short of memory can remove a finished batch one
   minute after its results were read, also before its `expires_at`. Use Redis or a state
   folder (`state_dir.path`, or `AGENTCC_STATE_DIR`) to keep them for the full time.

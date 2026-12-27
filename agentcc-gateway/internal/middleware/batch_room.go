@@ -78,7 +78,13 @@ type BatchRoom struct {
 	// budget.mu is held for the rest.
 	kept        int64 // see Keep
 	ended, gone bool
+	waiting     []chan bool // see Start; true lets the item start, false is no memory
+	running     int64       // items that have started and have no result yet
+	expected    int64       // what they count for, see expect
+	results     int64       // of the items that have ended, and the bytes of those
+	resultBytes int64
 	waited      bool
+	full        sync.Once
 	readAt      time.Time // see WasRead
 	drop        func()
 }
@@ -207,6 +213,7 @@ func (b *bodyBudgetTracker) releaseBatch(room *BatchRoom, n int64) {
 	b.kept.open = slices.DeleteFunc(b.kept.open, func(o *BatchRoom) bool { return o == room })
 	room.ended = true
 	b.kept.ended += room.kept
+	b.startItems()
 	b.batches -= n
 	if b.batchesByOrg[org.key] -= n; b.batchesByOrg[org.key] <= 0 {
 		delete(b.batchesByOrg, org.key)
@@ -225,18 +232,24 @@ type keptResults struct {
 	ofOrg int64 // the most of one organization
 	all   int64
 	ended int64 // the part of all that batches which have ended keep
-	byOrg map[string]int64
-	open  []*BatchRoom // the oldest first
-	read  []*BatchRoom // see WasRead; the first read first
+	// running is what the results of the running items will take, as far as one can tell.
+	// Only the start of an item and the loans look at it.
+	running int64
+	whole   int64 // the most of all when only open batches keep results
+	byOrg   map[string]int64
+	open    []*BatchRoom // the oldest first
+	read    []*BatchRoom // see WasRead; the first read first
 }
 
 func newKeptResults() keptResults {
 	const unlimited = math.MaxInt64
-	return keptResults{room: unlimited, most: unlimited, ofOrg: unlimited, byOrg: make(map[string]int64)}
+	return keptResults{room: unlimited, most: unlimited, ofOrg: unlimited, whole: unlimited, byOrg: make(map[string]int64)}
 }
 
 // borrowed is what the results take of the budget.
-func (k *keptResults) borrowed() int64 { return max(k.all-k.room, 0) / plannedPerByte }
+func (k *keptResults) borrowed() int64 { return k.borrowedBy(k.all) }
+
+func (k *keptResults) borrowedBy(all int64) int64 { return max(all-k.room, 0) / plannedPerByte }
 
 func (k *keptResults) add(b *BatchRoom, n int64) {
 	k.all += n
@@ -250,15 +263,16 @@ func (k *keptResults) add(b *BatchRoom, n int64) {
 
 // ResultsMayUse gives the results that batches keep room bytes on top of the batches'
 // part of the budget, and no more than most in all. Those of one organization leave an
-// eighth to the others, unless all is no more than two times least. Without most, results
-// have no limit.
-func (b *BodyBudget) ResultsMayUse(room, least, most int64) {
+// eighth to the others, unless all is no more than two times least. The oldest open batch
+// may go on up to whole while no batch has ended. Without most, results have no limit.
+func (b *BodyBudget) ResultsMayUse(room, least, most, whole int64) {
 	if b == nil || most == 0 {
 		return
 	}
 	k := &b.tracker.kept
 	k.room = room
 	k.most = max(room, min(room+partForBatches(b.tracker.totalLimit)*plannedPerByte, most))
+	k.whole = max(k.most, whole)
 	if k.most > 2*least {
 		k.ofOrg = k.most - k.most/8
 	}
@@ -266,8 +280,8 @@ func (b *BodyBudget) ResultsMayUse(room, least, most int64) {
 
 // partOfResults is what the results take of the budget, never more than the batches'
 // part: the rest stays free for calls. b.mu is held.
-func (b *bodyBudgetTracker) partOfResults() int64 {
-	return min(b.kept.borrowed(), max(partForBatches(b.totalLimit)-b.batches, 0))
+func (b *bodyBudgetTracker) partOfResults(borrowed int64) int64 {
+	return min(borrowed, max(partForBatches(b.totalLimit)-b.batches, 0))
 }
 
 // Keep counts n more bytes for results of the batch. It never refuses: they are in memory
@@ -295,6 +309,7 @@ func (b *BatchRoom) forget() {
 	k.read = slices.DeleteFunc(k.read, func(r *BatchRoom) bool { return r == b })
 	b.count(-b.kept)
 	b.gone = true
+	b.budget.startItems()
 }
 
 // count adds n to what the results count for. budget.mu is held.
@@ -303,40 +318,157 @@ func (b *BatchRoom) count(n int64) {
 	b.budget.kept.add(b, n)
 }
 
-// WaitToStart waits until one more item of the batch may start, or ctx or stop ends.
-func (b *BatchRoom) WaitToStart(ctx context.Context, stop <-chan struct{}) {
-	for ctx.Err() == nil && !b.MayStart() {
+// firstResult is what the result of an item counts for until its batch has a result.
+const firstResult = 1 << 20
+
+// Start waits until one more item of the batch may start. When ok, the item counts for the
+// result that it will have, until Ended. When full, the memory has no room for that result
+// and nothing is left that could make some. Both are false when ctx or stop ends first.
+func (b *BatchRoom) Start(ctx context.Context, stop <-chan struct{}) (ok, full bool) {
+	t, ready := b.budget, make(chan bool, 1)
+	t.mu.Lock()
+	b.waiting = append(b.waiting, ready)
+	t.startItems()
+	t.mu.Unlock()
+	for waits := true; waits; {
+		b.makeRoom()
 		select {
-		case <-time.After(time.Second):
+		case ok = <-ready:
+			return ok, b.isFull(!ok)
+		case <-time.After(time.Second): // results that were read can go now
 		case <-ctx.Done():
+			waits = false
 		case <-stop:
-			return
+			waits = false
 		}
 	}
+	t.mu.Lock()
+	i := slices.Index(b.waiting, ready)
+	if i >= 0 {
+		b.waiting = slices.Delete(b.waiting, i, i+1)
+	}
+	t.mu.Unlock()
+	if i >= 0 {
+		return false, false
+	}
+	ok = <-ready // it came just now
+	return ok, b.isFull(!ok)
 }
 
-// MayStart reports whether one more item may start, after results that were read have gone
-// for it when that helps.
-func (b *BatchRoom) MayStart() bool {
+// isFull is full, which the log says once for each batch.
+func (b *BatchRoom) isFull(full bool) bool {
+	if full {
+		b.full.Do(func() {
+			slog.Warn("the results of one batch fill the memory: its other requests end with an error. Redis keeps all results outside the memory")
+		})
+	}
+	return full
+}
+
+// Ended ends what an item that has started counts for, and counts the n bytes of its
+// result in the same step. n is 0 for an item without a result.
+func (b *BatchRoom) Ended(n int64) {
+	b.budget.mu.Lock()
+	b.running--
+	if n > 0 {
+		b.results++
+		b.resultBytes += n
+	}
+	b.expect()
+	if !b.gone {
+		b.count(n)
+	}
+	b.budget.startItems()
+	b.budget.mu.Unlock()
+	b.budget.tellBorrowers()
+}
+
+// StillFits asks again for an item that has started and waited for its turn. When false, it
+// counts for nothing any more.
+func (b *BatchRoom) StillFits() bool {
+	b.budget.mu.Lock()
+	b.running--
+	b.expect()
+	ok := b.mayStart()
+	if ok {
+		b.running++
+		b.expect()
+	} else {
+		b.budget.startItems()
+	}
+	b.budget.mu.Unlock()
+	return ok
+}
+
+// nextResult is the mean result of the batch so far.
+func (b *BatchRoom) nextResult() int64 {
+	if b.results == 0 {
+		return firstResult
+	}
+	return b.resultBytes / b.results
+}
+
+// expect counts the running items of the batch anew. budget.mu is held.
+func (b *BatchRoom) expect() {
+	n := b.running * b.nextResult()
+	b.budget.kept.running += n - b.expected
+	b.expected = n
+}
+
+// makeRoom lets results that were read go when an item of the batch waits and that helps.
+func (b *BatchRoom) makeRoom() {
 	t := b.budget
 	t.mu.Lock()
+	if len(b.waiting) == 0 {
+		t.mu.Unlock()
+		return
+	}
 	gone, ok := t.canGo(b.org, func() (all, ofOrg bool) { return b.mayStart(), true })
-	waits := !ok && !b.waited
-	b.waited = b.waited || waits
 	all, ended := t.kept.all, t.kept.ended
+	forOthers := ended > 0 || slices.Index(t.kept.open, b) > 0
+	waits := !ok && !b.waited && forOthers && all > t.kept.most/2
+	b.waited = b.waited || waits
 	t.unlockAndDrop(gone)
 	if waits {
 		slog.Warn("the results of batches fill the memory they may use: an open batch waits until older ones end, or until results expire or were read. Redis keeps all results outside the memory, a folder in state_dir.path those of ended batches", "result_bytes", all, "ended_result_bytes", ended)
 	}
-	return ok
+}
+
+// startItems starts the items that may start, one of each batch in turn: its first result
+// tells how large the others are. Items of the oldest batch that do not fit when nothing
+// else can end or be read get no memory. It follows each change to what the results count
+// for; b.mu is held.
+func (b *bodyBudgetTracker) startItems() {
+	k := &b.kept
+	for again := true; again; {
+		again = false
+		for _, room := range k.open {
+			if len(room.waiting) > 0 && room.mayStart() {
+				room.waiting[0] <- true
+				room.waiting = room.waiting[1:]
+				room.running++
+				room.expect()
+				again = true
+			}
+		}
+	}
+	if k.running > 0 || k.ended > 0 || len(k.open) == 0 {
+		return
+	}
+	oldest := k.open[0]
+	for _, item := range oldest.waiting {
+		item <- false
+	}
+	oldest.waiting = nil
 }
 
 // mayStart keeps half of the room to finish batches: past that, only the oldest open one
 // goes on. When no batch has ended, nothing that waits for a reader takes room, so the
-// oldest gets to its end whatever it needs. budget.mu is held.
+// oldest goes on as long as the memory of the gateway has room. budget.mu is held.
 func (b *BatchRoom) mayStart() bool {
 	k := &b.budget.kept
-	return k.all <= k.most/2 || slices.Index(k.open, b) == 0 && (k.all <= k.most || k.ended == 0)
+	all := k.all + k.running
+	return all <= k.most/2 || slices.Index(k.open, b) == 0 && (all <= k.most || k.ended == 0 && all+b.nextResult() <= k.whole)
 }
 
 // keptAfterRead is how long the results of a batch stay at least once they were read: the
