@@ -60,23 +60,28 @@ export function exchangesOf(answer: TopicTranscriptApi): Exchange[] {
   const facts = new Map(
     (answer.exchanges ?? []).map((one) => [one.turn, one] as const),
   );
-  const groups: { turn: number; messages: Message[] }[] = [];
+  // `unlisted`: the answer holds not all of its tool calls.
+  const groups: { turn: number; messages: Message[]; unlisted: boolean }[] = [];
   answer.turns.forEach((one) => {
     const turn = one.turn ?? 1;
     const last = groups.at(-1);
     const again =
       one.role === "user" &&
       last?.messages.some((message) => message.role === "agent");
+    const unlisted = Boolean(one.steps_unlisted);
     if (!last || last.turn !== turn || again) {
-      groups.push({ turn, messages: [messageOf(one)] });
-    } else last.messages.push(messageOf(one));
+      groups.push({ turn, messages: [messageOf(one)], unlisted });
+    } else {
+      last.messages.push(messageOf(one));
+      last.unlisted ||= unlisted;
+    }
   });
   const split = groups.some(
     (one, k) => k > 0 && one.turn === groups[k - 1].turn,
   );
   const metrics = answer.diagnosis?.metrics;
   const lone = groups.length === 1;
-  return groups.map(({ turn, messages }, k) => {
+  return groups.map(({ turn, messages, unlisted }, k) => {
     const known = facts.get(turn);
     const first = groups[k - 1]?.turn !== turn;
     // How long the whole call took is not how long one turn of it did.
@@ -95,8 +100,9 @@ export function exchangesOf(answer: TopicTranscriptApi): Exchange[] {
       userId: null,
       evals: [],
       unavailable: [],
-      toolCount: tools.length,
-      failedToolCount: failed.length,
+      // Of a list that is not whole neither number is known.
+      toolCount: unlisted ? null : tools.length,
+      failedToolCount: unlisted ? null : failed.length,
       failedTools: [...new Set(failed.map((one) => one.name))].slice(0, 3),
       failure: null,
       messages,

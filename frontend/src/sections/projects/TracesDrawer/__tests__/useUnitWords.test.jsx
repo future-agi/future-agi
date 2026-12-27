@@ -74,6 +74,31 @@ describe("the turns of a run or a call", () => {
     expect(turns.map((one) => one.latencyMs)).toEqual([null, null, null]);
   });
 
+  it("count no tool calls where not all of them are listed", () => {
+    const listed = { steps_unlisted: true };
+    const [some, none, all] = exchangesOf(
+      answer([
+        said(1, "user", "Fix it"),
+        called(1, "read", "{}", "ok"),
+        called(1, "test", "{}", "", { error: "1 failed" }),
+        said(1, "agent", "It is fixed.", listed),
+        said(2, "user", "Really?", listed),
+        said(3, "user", "And now?"),
+        called(3, "read", "{}", "ok"),
+        said(3, "agent", "Yes."),
+      ]),
+    );
+    expect(some).toMatchObject({
+      toolCount: null,
+      failedToolCount: null,
+      failedTools: ["test"],
+    });
+    // The calls that are here stay in their place.
+    expect(some.messages.filter((one) => one.tool)).toHaveLength(2);
+    expect(none.toolCount).toBeNull();
+    expect(all).toMatchObject({ toolCount: 1, failedToolCount: 0 });
+  });
+
   it("of one trace have what the whole of it cost and took", () => {
     const [only] = exchangesOf(answer([said(1, "user", "Fix it")]));
     expect(only).toMatchObject({
