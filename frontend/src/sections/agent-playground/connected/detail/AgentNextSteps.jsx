@@ -446,9 +446,12 @@ export default function AgentNextSteps({ agent }) {
         ? Boolean(agent.observabilityEnabled)
         : project.hasTraces !== false));
   const provider = agent.source ?? agent.provider;
-  const envLoading = !environments.data;
+  const envLoading = environments.isLoading;
   const envs = environments.data ?? [];
-  const envDone = envs.some((e) => e.status === ENV_STATUS.READY || e.lastRun);
+  // A list that could not be read: go by the agent's own count.
+  const envDone = environments.data
+    ? envs.some((e) => e.status === ENV_STATUS.READY || e.lastRun)
+    : !envLoading && agent.environmentCount > 0;
   const envCount = envDone
     ? 0
     : envs.filter((e) => !ENDED_UNBUILT.has(e.status)).length;
@@ -732,7 +735,9 @@ export default function AgentNextSteps({ agent }) {
         }
       : envDone
         ? {
-            title: `${envs[0].name}${envs.length > 1 ? ` +${envs.length - 1} more` : ""}`,
+            title: envs.length
+              ? `${envs[0].name}${envs.length > 1 ? ` +${envs.length - 1} more` : ""}`
+              : `${agent.environmentCount} environment${agent.environmentCount === 1 ? "" : "s"}`,
             body: "Environment · scenarios run against simulated tools, data and callers",
             action: { label: "View environments", onClick: viewEnvironments },
           }

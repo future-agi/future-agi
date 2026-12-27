@@ -80,6 +80,42 @@ Proof: `test_a_password_sign_in_lists_and_may_run_the_models_of_its_own_organiza
 **Who notices:** people who choose one of these models in the Console. **What to do:**
 nothing.
 
+### Apps whose vendor registers Future AGI by itself can be set up
+
+- An Owner or Admin can set up a catalogue app without an OAuth app of their own where
+  the vendor registers Future AGI as a client, or reads its client document. The page
+  names the address first and registers after a yes.
+- This is off on every deployment until an operator sets
+  `AGENTCC_MCP_APP_REGISTRATION_ENABLED=true` for the backend.
+- Also while it is off, a self-hosted install now offers more apps that people sign in to
+  with the organization's own OAuth app. The page did not show them before. For 22 apps
+  that also take a key or a token, such as GitHub, GitLab, Linear and Notion, the sign-in
+  is the first way offered and the key the second.
+- On a self-hosted install, an app that people sign in to counts as connected once this
+  person has signed in, or, with one account for the whole organization, once that account
+  is signed in. Before, it counted as connected right after the set-up.
+- Every workspace shows the apps that the organization has connected, on Cloud too, also
+  those with a stored key. Before, an app read as not connected in every workspace but the
+  one it was set up in. Nobody gets a new right by it.
+- A sign-in to a catalogue app asks for the rights that the catalogue lists for it, and
+  for no others that the vendor offers.
+- A sign-in that this deployment could not finish or use does not start. Before, the
+  person agreed at the vendor first and read then that it did not work.
+- A vendor that does not name itself in its answer gets an address of its own to send
+  people back to, below `/agentcc/mcp/connect/callback/`.
+
+Proof: `test_connector_registers_by_itself.py`, `test_connector_app_registration_switch.py`,
+`test_connector_rights_asked_for.py`, `test_connector_sign_in_that_cannot_work.py`,
+`test_connector_sign_in_mix_up.py`.
+
+**Who notices:** organizations that connect apps, those with several workspaces above all,
+and operators whose proxy lets only some paths through. **What to do:** let everything below
+`/agentcc/mcp/connect/callback/` and `/agentcc/mcp/connect/client/` through. Accounts
+that are connected go on working. For an app whose vendor had registered Future AGI
+before this version, an Owner or Admin sets the sign-in up again before the next person
+signs in. A server that was added by its address needs the organization's own OAuth app
+then, or a vendor that reads Future AGI's client document.
+
 ### The tool search finds the tools that a key can call
 
 - `POST /v1/tools/search` and `GET /v1/tools` knew the catalogue of apps only. A key can
@@ -935,6 +971,27 @@ Proof: `TestAPolicyReadsTheModelOnEveryRoute`,
 **Who notices:** organizations with a policy on a key, or a check of their own, that has a
 rule on the model, while an application calls the gateway in Google's format. **What to do:**
 take the model out of the rule if calls that it denies may go on there.
+
+### A rule that denies a model holds also when a request falls back to that model
+
+- An organization's own check, or a rule in the gateway's config file, that blocks a model by
+  its name was asked about the first model only. When that one failed and the request went on
+  to a fallback model that the rule denies, the fallback answered. It is not called now, and
+  the request ends with the refusal of the rule, as with a policy of the key. So on
+  `/v1/chat/completions` and `/v1/messages`, streamed or not, and between the targets of a
+  model on `/v1/responses`.
+- A list of allowed models that does not have the fallback lets the request go on, as before:
+  only a rule that names the fallback refuses it. A rule that warns or logs is not asked
+  again. Neither is a check that does not read the model.
+- Another provider of the same model is no fallback model, as before.
+
+Proof: `TestARuleHoldsForTheModelOfAFallback`,
+`TestARuleIsNotAskedAboutTheSameModelAtAnotherProvider`,
+`TestACheckThatDoesNotReadTheModelRunsOnce`.
+
+**Who notices:** organizations that deny a model by its name and also have it among the
+fallbacks of another one. **What to do:** take the model out of the fallbacks, so that the
+request goes on to the next one, or out of the rule.
 
 ### Daily caps cannot be turned on by API either
 
@@ -6258,6 +6315,23 @@ Proof: `TestAFunctionWithoutParametersReachesClaude`, `TestAFunctionWithoutParam
 
 **Who notices:** applications that offer Claude a function without parameters. **What to do:**
 nothing.
+
+### A stream that Anthropic or Bedrock broke off ends with an error
+
+- When the connection to Anthropic, or to Amazon Bedrock, closed in the middle of a streamed
+  answer, the gateway ended the answer as a complete one. The client gets an error now, after
+  the part that came, as with the other providers. So on `/v1/chat/completions`, in Google's
+  format, and on `/v1/messages` when the gateway translates the answer. A Messages answer that
+  goes through as Anthropic wrote it had the error before.
+- An answer that has its reason to stop is complete, also when the last event after it is
+  missing. A stream that brought nothing of the answer is an error before it starts, as before.
+- What such a call costs does not change.
+
+Proof: `TestAStreamThatBrokeDoesNotEndAsComplete`, `TestABrokenStreamCostsWhatItDid`,
+`TestAStreamIsBrokenWhenItBroughtOutputAndNoEnd`.
+
+**Who notices:** callers who took a half answer for a whole one. **What to do:** nothing, or
+send the request again on this error.
 
 ### A stream that broke off ends with an error
 

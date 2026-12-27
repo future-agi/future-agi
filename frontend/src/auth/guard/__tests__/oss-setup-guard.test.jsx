@@ -1,7 +1,9 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import OssSetupGuard from "../oss-setup-guard";
+// Loaded here, a slow machine does not have to do it while a test waits.
+import "src/sections/auth/jwt/signup-unreachable";
 
 const state = vi.hoisted(() => ({
   authenticated: false,
@@ -12,6 +14,7 @@ const state = vi.hoisted(() => ({
   isSuccess: true,
   validationDone: false,
   redirectTo: null,
+  refetch: vi.fn(),
 }));
 
 vi.mock("react-router-dom", () => ({
@@ -43,6 +46,7 @@ vi.mock("src/hooks/useDeploymentMode", () => ({
     publicSignupOpen: state.publicSignupOpen,
     isLoading: state.isLoading,
     isSuccess: state.isSuccess,
+    refetch: state.refetch,
   }),
 }));
 
@@ -114,6 +118,41 @@ describe("OssSetupGuard", () => {
     );
     expect(state.redirectTo).toBeNull();
     expect(screen.getByText("Register Form")).toBeTruthy();
+  });
+
+  it("shows no form while the server does not answer, and asks again when the visitor wants", async () => {
+    state.isSuccess = false;
+    let answer;
+    state.refetch.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const page = (
+      <OssSetupGuard>
+        <div>Register Form</div>
+      </OssSetupGuard>
+    );
+    const { rerender } = render(page);
+    expect(
+      await screen.findByText(/Unable to reach the server/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Register Form")).toBeNull();
+    expect(state.refetch).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    state.isLoading = true;
+    rerender(page);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDisabled();
+    expect(state.refetch).toHaveBeenCalledTimes(1);
+
+    Object.assign(state, {
+      isLoading: false,
+      isSuccess: true,
+      validationDone: true,
+    });
+    answer();
+    expect(await screen.findByText("Register Form")).toBeInTheDocument();
   });
 
   it("allows registration on cloud deployments", () => {

@@ -163,6 +163,14 @@ type RequestContext struct {
 	// RequestedModel retains the original routing key across access-group alias resolution.
 	RequestedModel string `json:"-"`
 
+	// RulesRead is the model under which the checks of the organization and the rules of
+	// the gateway's configuration read the request, "" when there were none.
+	RulesRead string `json:"-"`
+
+	// SecondModelRefusal is the refusal of one of them for a model that the request would
+	// have gone to after another one failed.
+	SecondModelRefusal *APIError `json:"-"`
+
 	// ChatRoute is the serving attempt's translation route. Cache hits use it
 	// to recompute omitted settings for the request being answered.
 	ChatRoute ChatRoute
@@ -674,6 +682,8 @@ func (rc *RequestContext) Release() {
 	rc.Ended = EndedModel{}
 	rc.Auto = AutoTries{}
 	rc.RequestedModel = ""
+	rc.RulesRead = ""
+	rc.SecondModelRefusal = nil
 	rc.ChatRoute = ""
 	rc.ServedPriceTable = nil
 	rc.FallbackModel = ""

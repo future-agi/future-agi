@@ -167,9 +167,12 @@ def _able_to(org, server_id, server: str) -> str:
     sign-in asks for. The page fetches nothing, so these are the catalog
     record's own scopes (``connector_catalog.requested_scopes``), which cap
     what the sign-in asks for; a server that lists none gets the plain line.
-    HTML-escaped."""
+    Staying connected is asked for where the vendor offers it, which this page
+    cannot know, so it is always named. HTML-escaped."""
     entry = connect.server_entry(org.pk, server_id, include_hidden=True) or {}
     requested = _catalog_requested_scopes(entry)
+    if requested and connect.OFFLINE_ACCESS not in requested:
+        requested = (*requested, connect.OFFLINE_ACCESS)
     lines = _scope_lines(requested, server)
     items = "".join(f"<li>{line}</li>" for line in lines)
     return (

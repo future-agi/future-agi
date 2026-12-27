@@ -43,13 +43,19 @@ export function cellText(value) {
 // OWASP CSV formula-injection guard: neutralize cells beginning with
 // formula triggers (=, +, -, @, \t, \r, including after leading whitespace).
 const FORMULA_TRIGGER_RE = /^[\t\r]|^\s*[=+\-@]/;
+// The whole text is one number: -0.5, +4915, 1e-3, -1,234.50, -5%; or only a
+// sign, as in a "-" that stands for an empty value.
+const NUMBER_TEXT_RE =
+  /^ *(?:[-+]?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?%?|[-+])\s*$/;
 
 export function sanitizeCsvFormula(value, text = cellText(value)) {
   if (!text) return text;
-  // Pure numeric primitives (e.g. -42, -0.5) are safe numeric literals; string
-  // cells starting with formula triggers or leading whitespace + trigger must
-  // be neutralized with a leading single quote.
+  // A number (e.g. -42, -0.5) is a safe literal, also when the cell holds it
+  // as text, as dataset cells do; other text starting with formula triggers or
+  // leading whitespace + trigger must be neutralized with a leading single
+  // quote.
   if (typeof value === "number" && Number.isFinite(value)) return text;
+  if (NUMBER_TEXT_RE.test(text)) return text;
   if (FORMULA_TRIGGER_RE.test(text)) return `'${text}`;
   return text;
 }
