@@ -5,6 +5,7 @@ These run on the tasks_xl worker (LLM-heavy).
 """
 
 import asyncio
+import uuid
 
 import structlog
 from temporalio import activity
@@ -54,28 +55,59 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
     from django.core.exceptions import ValidationError
     from temporalio.exceptions import ApplicationError
 
+    from tracer.models.project import Project
     from tracer.models.trace import Trace
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2 import collector_tombstones, get_reader
     from tracer.services.clickhouse.v2.query_builders.trace_detail import (
         trace_summary_from_spans,
     )
 
-    def _load_trace() -> Trace | None:
+    def _load_project_and_trace() -> tuple[Project | None, str | None, bool]:
         if not input.project_id:
-            return None
+            return None, None, False
         try:
-            found: Trace = Trace.objects.select_related("project").get(
-                id=input.trace_id,
-                project_id=input.project_id,
-                project__organization_id=input.org_id,
-                project__deleted=False,
+            trace_uuid = uuid.UUID(str(input.trace_id))
+            project = Project.no_workspace_objects.get(
+                id=input.project_id,
+                organization_id=input.org_id,
+                deleted=False,
             )
-        except (Trace.DoesNotExist, ValueError, ValidationError):
-            return None
-        return found
+        except (Project.DoesNotExist, ValueError, ValidationError):
+            return None, None, False
+        has_pg_trace = Trace.no_workspace_objects.filter(
+            id=trace_uuid,
+            project_id=project.id,
+        ).exists()
+        return project, str(trace_uuid), has_pg_trace
 
-    trace = await database_sync_to_async(_load_trace)()
-    if trace is None:
+    def _collector_trace_exists(project_id: str, trace_id: str) -> bool:
+        if not collector_tombstones.clickhouse_reads_enabled():
+            return False
+        try:
+            live = collector_tombstones.live_span_counts(
+                project_id,
+                [trace_id],
+                server_execution_cap_ms=collector_tombstones._READ_TIMEOUT_MS,
+            )
+        except Exception as exc:
+            logger.warning(
+                "imagine_collector_trace_lookup_failed",
+                trace_id=trace_id,
+                project_id=project_id,
+                error=str(exc),
+            )
+            return False
+        return bool(live.get(trace_id))
+
+    project, canonical_trace_id, has_pg_trace = await database_sync_to_async(
+        _load_project_and_trace
+    )()
+    trace_exists = has_pg_trace
+    if project is not None and canonical_trace_id is not None and not trace_exists:
+        trace_exists = await database_sync_to_async(_collector_trace_exists)(
+            str(project.id), canonical_trace_id
+        )
+    if project is None or canonical_trace_id is None or not trace_exists:
         logger.warning(
             "imagine_trace_not_in_project",
             trace_id=input.trace_id,
@@ -94,14 +126,14 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
     # are JSON-string columns on CH — keep them as strings for the truncated
     # display string below (matches the prior `str(...)[:300]`).
     reader = await database_sync_to_async(get_reader)()
-    trace_project_id = str(trace.project_id)
+    trace_project_id = str(project.id)
 
     def _fetch_spans():
         try:
             # Scoped to the verified trace's project: the same trace id can
             # exist in another project or organization.
             listed = reader.list_by_trace_ids(
-                [str(input.trace_id)],
+                [canonical_trace_id],
                 project_id=trace_project_id,
                 include_heavy=False,
                 limit=MAX_LISTED_SPANS,
@@ -111,23 +143,34 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
             # There may be more: the count and the totals are the whole
             # trace's, read without any span's content.
             return listed, reader.scalar_metrics_by_trace_ids(
-                [str(input.trace_id)], project_id=trace_project_id
+                [canonical_trace_id], project_id=trace_project_id
             )
         finally:
             reader.close()
 
     chspans, every_span = await database_sync_to_async(_fetch_spans)()
+    if not has_pg_trace and not chspans:
+        logger.warning(
+            "imagine_trace_not_in_project",
+            trace_id=input.trace_id,
+            project_id=input.project_id,
+        )
+        raise ApplicationError(
+            "Trace not found in the saved view's project.",
+            type="TraceNotFound",
+            non_retryable=True,
+        )
 
     summary = trace_summary_from_spans(every_span)
     total_spans = summary["total_spans"] if summary is not None else len(every_span)
 
-    project_name = trace.project.name if trace.project else "?"
+    project_name = project.name or "?"
     listed_only = (
         f" (the first {len(chspans)} are listed)" if total_spans > len(chspans) else ""
     )
 
     lines = [
-        f"Trace ID: {trace.id}",
+        f"Trace ID: {canonical_trace_id}",
         f"Project: {project_name}",
         f"Spans: {total_spans}{listed_only}",
     ]
