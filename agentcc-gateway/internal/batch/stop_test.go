@@ -98,6 +98,45 @@ func TestItemsThatRunWhenTheGatewayStopsAreAnswered(t *testing.T) {
 	}
 }
 
+// On a gateway with a state folder an item can wait for memory when the gateway stops: it
+// has not started, and gives back what it got.
+func TestItemsThatWaitForMemoryWhenTheGatewayStopsAreCancelled(t *testing.T) {
+	for _, running := range []int{0, 1} {
+		t.Run(fmt.Sprintf("%d run", running), func(t *testing.T) {
+			path, gate, room := t.TempDir(), newItemGate(), newTestRoom(t)
+			room.full.Store(running == 0)
+			p := startOnDisk(t, path, diskRoom, func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+				room.full.Store(true)
+				return gate.run(ctx, req)
+			})
+			b, err := p.SubmitFor(makeRequests(4), 1, "", sharedCaller.WithRoom(room))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if running > 0 {
+				gate.awaitArrival(t, "the first item")
+			}
+			p.Stop()
+			if running > 0 {
+				gate.letOneThrough(t)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), sharedWait)
+			defer cancel()
+			if err := p.Drain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			room.isBack(t, "at the end")
+			read := readShared(t, startOnDisk(t, path, diskRoom, neverRun(t)), b.ID)
+			if got := countStatus(read); read.Status != "failed" || read.ErrorCode != OwnerLost || got["cancelled"] != 4-running || got["success"] != running {
+				t.Errorf("%s %q, %v", read.Status, read.ErrorCode, got)
+			}
+			if n := room.runs.Load(); n != 0 {
+				t.Errorf("%d items still count as running", n)
+			}
+		})
+	}
+}
+
 // What still runs when the gateway has to end is cut, in time for its result to be stored.
 func TestWhatRunsWhenTheGatewayEndsIsCut(t *testing.T) {
 	var cause atomic.Value

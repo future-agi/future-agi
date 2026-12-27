@@ -143,7 +143,13 @@ func TestABatchEndsInTimeBesideAnOpenRequest(t *testing.T) {
 		_ = res.Body.Close()
 		answered <- res.StatusCode
 	}()
-	<-open
+	select {
+	case <-open:
+	case code := <-answered:
+		t.Fatalf("the open request ended with %d", code)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the open request did not reach the provider")
+	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), toStop)
 	defer cancel()
