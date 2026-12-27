@@ -9,7 +9,9 @@ const bin = (p) => Math.round(p.x / 5) + ":" + Math.round(p.y / 5);
 const HALO_MIN = 11;
 const HALO_MAX = 74;
 
-export function displayGroup(group, spread, zoom = 1) {
+/** `widest`: how wide its halo may be, unzoomed. A topic page's topic, which
+ * its map is laid out for, has no such limit. */
+export function displayGroup(group, spread, zoom = 1, widest = HALO_MAX) {
   if (!group.spatial || !group.points.length) return group;
   const buckets = new Map();
   for (const point of group.points) {
@@ -59,7 +61,7 @@ export function displayGroup(group, spread, zoom = 1) {
     group.topic?.kind === "emerging" &&
     group.topic?.worldRadius > 0 &&
     Number.isFinite(group.radius);
-  const most = HALO_MAX * Math.max(1, zoom);
+  const most = widest * Math.max(1, zoom);
   return {
     ...group,
     points,

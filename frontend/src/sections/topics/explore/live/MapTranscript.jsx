@@ -14,6 +14,9 @@ import useFocusBack, { focusAgain } from "../useFocusBack";
 // next one here, and the dot does not say where its conversation broke, so it
 // opens at its beginning. A dot with a topic offers that topic's page.
 
+/** How much of the page's right it covers (TracesDrawer's narrow width). */
+export const SCREEN_WIDTH = 480;
+
 export default function MapTranscript({
   projectId,
   lens,
