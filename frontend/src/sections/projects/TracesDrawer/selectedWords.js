@@ -2,8 +2,7 @@
 // folded away stand in the page and come along; labels, letters and buttons
 // do not.
 
-const ASIDE =
-  ".sr, .fn, .th, .what, .cmp, .foot, .later, .md-codehead, .note";
+const ASIDE = ".sr, .fn, .th, .what, .cmp, .foot, .later, .md-codehead, .note";
 const BLOCK =
   /^(ADDRESS|BLOCKQUOTE|DIV|H[1-6]|HR|LI|OL|P|PRE|TABLE|TR|UL|SUMMARY|DETAILS)$/;
 // Where a line break is one that was written: code, what the user typed, and
@@ -37,8 +36,7 @@ function read(node, isTyped) {
       text += "\n";
       return;
     }
-    const isBlock =
-      BLOCK.test(child.tagName) || child.classList.contains("ln");
+    const isBlock = BLOCK.test(child.tagName) || child.classList.contains("ln");
     if (isBlock) breakLine();
     if (/^(TD|TH)$/.test(child.tagName) && child.previousElementSibling) {
       text += "\t";

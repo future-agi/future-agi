@@ -28,10 +28,9 @@ const line = (side) => ({
   [`border${side}`]: "1px solid",
   [`border${side}Color`]: "border.subtle",
 });
-const focusRing = {
-  borderColor: "border.focus",
-  boxShadow: "var(--ds-shadow-focus-input)",
-};
+// The ring every field of the product has while it is the one.
+const ring = "var(--ds-shadow-focus-input)";
+const focusRing = { borderColor: "border.focus", boxShadow: ring };
 // A box that goes on below fades there.
 const goesOn = (() => {
   const fade = "linear-gradient(black calc(100% - 20px), transparent)";
@@ -733,7 +732,7 @@ const form = {
     bgcolor: "background.paper",
     borderTop: "1px solid",
     borderTopColor: "border.default",
-    boxShadow: "var(--ds-shadow-modal)",
+    boxShadow: (theme) => theme.customShadows?.dialog,
     "& .read": {
       flex: 1,
       minHeight: 0,
