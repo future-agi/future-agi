@@ -56,6 +56,8 @@ type converseRequest struct {
 	InferenceConfig converseInference     `json:"inferenceConfig,omitempty"`
 	ToolConfig      *converseToolConfig   `json:"toolConfig,omitempty"`
 	OutputConfig    *converseOutputConfig `json:"outputConfig,omitempty"`
+	// AdditionalModelRequestFields says what Converse has no field for.
+	AdditionalModelRequestFields *converseModelFields `json:"additionalModelRequestFields,omitempty"`
 
 	leftOut []string // of its messages
 }
@@ -264,6 +266,13 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 
 	if format := buildConverseOutputFormat(req.ResponseFormat); format != nil {
 		cr.OutputConfig = &converseOutputConfig{TextFormat: format}
+	}
+
+	switch {
+	case cr.ToolConfig == nil:
+		cr.Messages = withoutToolBlocks(cr.Messages)
+	case takesClaudesNone(modelID, req):
+		cr.AdditionalModelRequestFields = &converseModelFields{ToolChoice: &bedrockToolChoice{Type: "none"}}
 	}
 
 	if cr.ToolConfig != nil {

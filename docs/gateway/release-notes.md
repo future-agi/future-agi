@@ -828,6 +828,21 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
   stay or go. A `base_url` of another host, or with a path of its own on this
   one, keeps its prefix.
 
+### An agent on Amazon Bedrock can ask for its last answer without tools
+
+- After a tool call, a chat or Messages request with `tool_choice` `none`, or without
+  `tools`, was answered 400 on models that the gateway asks through Bedrock's Converse API:
+  "The toolConfig field must be defined when using toolUse and toolResult content blocks."
+- A Claude that is sent its tools with `none` now gets both. It calls none of them.
+- In every other case the calls and results of the history go to the model as text, and no
+  tools. A picture in a result stays a picture.
+
+Proof: `TestNoToolNowAfterACall`, `TestToolBlocksAsText`.
+
+**Who notices:** agents on Bedrock with an inference profile, such as
+`us.anthropic.claude-sonnet-5-5`, or a model of another maker, such as Amazon Nova.
+**What to do:** nothing.
+
 ### An agent run that has called only models can be stopped
 
 - Stop and Resume now take a run by its model calls too. Before, they answered 404

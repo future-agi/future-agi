@@ -108,9 +108,16 @@ func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletio
 	if err != nil {
 		return nil, err
 	}
-	converse := usesConverse(askedModelID(req.Model))
+	modelID := askedModelID(req.Model)
+	converse := usesConverse(modelID)
+	claudesNone := converse && takesClaudesNone(modelID, normalized)
+	if claudesNone && normalized.ParallelToolCalls != nil { // no call at all is not two at once
+		alone := *normalized
+		alone.ParallelToolCalls = nil
+		normalized = &alone
+	}
 	prepared, err := common.PrepareDirectToolPolicy(normalized, common.ToolPolicySupport{
-		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true,
+		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true, NoneChoice: claudesNone,
 	})
 	if err != nil || !converse {
 		return prepared, err
