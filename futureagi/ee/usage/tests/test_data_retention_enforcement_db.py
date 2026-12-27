@@ -307,6 +307,7 @@ def test_purge_expired_simulation_recordings_fail_safe_preserves_url_on_storage_
         organization=org,
         data_type=RetentionDataTypeChoices.SIMULATION_RECORDINGS,
         retention_days=7,
+        days_saved_at=now,
     )
 
     failing_call, _ = _make_sim_call_and_snapshot(

@@ -80,7 +80,10 @@ def _company(name: str):
     org, workspace, user = _make_org_context(name)
     for data_type in ("gateway_logs", "eval_results", "simulation_recordings"):
         OrganizationRetentionPolicy.objects.create(
-            organization=org, data_type=data_type, retention_days=365
+            organization=org,
+            data_type=data_type,
+            retention_days=365,
+            days_saved_at=timezone.now(),
         )
     now = timezone.now()
     for age in AGES:

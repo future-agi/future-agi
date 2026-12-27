@@ -275,6 +275,7 @@ class TestWithTheDeletionWorker:
             data_type="eval_results",
             retention_days=90,
             pending_days=30,
+            days_saved_at=timezone.now(),
             pending_effective_at=timezone.now() + timedelta(days=5),
         )
         with patch.object(

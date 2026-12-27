@@ -25,6 +25,7 @@ from ee.usage.tests.test_retention_counts_before_it_deletes import (
     ALL,
     _others_left,
     cloud,  # noqa: F401 - a fixture
+    own_server,  # noqa: F401 - a fixture
 )
 from ee.usage.tests.test_retention_needs_a_known_plan import (
     _company,
@@ -51,7 +52,7 @@ def _company_with(days: int):
         organization=org, plan_key="enterprise", status=ContractStatusChoices.ACTIVE
     )
     OrganizationRetentionPolicy.objects.filter(organization=org).update(
-        retention_days=days
+        retention_days=days, days_saved_at=None
     )
     return company
 
@@ -108,7 +109,7 @@ def test_a_save_in_the_staff_form_counts(billing, cloud):  # noqa: F811
     assert _others_left(company) == ([20], [20])
 
 
-def test_outside_cloud_they_hold_as_before(billing):  # noqa: F811
+def test_outside_cloud_they_hold_as_before(billing, own_server):  # noqa: F811
     """There a job went by them already."""
     company = _company_with(100)
 

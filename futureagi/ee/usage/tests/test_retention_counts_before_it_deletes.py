@@ -8,6 +8,7 @@ leave every row, spend total, recording and hidden row as it is.
 from __future__ import annotations
 
 import json
+import re
 from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
@@ -484,7 +485,9 @@ def test_a_count_that_takes_too_long_is_given_up():
 
 
 @pytest.mark.parametrize("slow", ["one statement", "many short ones"])
-def test_what_was_written_about_traces_is_given_up_as_one_line(slow):
+def test_what_was_written_about_traces_is_given_up_kind_by_kind(
+    slow, without_the_job_of_cloud
+):
     """A kind that was not counted must not read as nothing."""
     org_id = str(_company("slow")[0].pk)
 
@@ -509,8 +512,7 @@ def test_what_was_written_about_traces_is_given_up_as_one_line(slow):
 
     with patch.object(gw_retention, "expired_request_logs", return_value=lines):
         text = _report()
-    assert "AT LEAST 0 rows would go." in text
-    assert "7 of " in text and "so the real number is larger" in text
+    assert re.search(r"AT LEAST \d+ rows would go\. 7 of \d+ counts were given up", text)
     assert all(
         f"{data} " in text and "too many to count" in text
         for data in analysis_retention.ANALYSIS_KINDS

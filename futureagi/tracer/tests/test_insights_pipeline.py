@@ -1373,6 +1373,9 @@ def test_an_expired_run_takes_no_younger_run_of_its_report_with_it(
     from tracer.services.analysis_retention import expire_analysis_data
 
     now = timezone.now()
+    # What a night takes is given below. Where the private part of Cloud lies beside
+    # this one, its days would refuse the older texts at the start.
+    monkeypatch.setattr("tfc.ee_gates.trace_retention_cutoff", lambda *_a, **_k: None)
     read = pipeline.load_units
     runs = []
     for days, orders in ((40, 3), (20, 6), (2, 9)):
@@ -1441,6 +1444,9 @@ def test_a_person_who_deletes_a_trace_takes_what_was_written_from_it(
 
     now = timezone.now()
     trace = Trace.objects.create(project=report.project, name="deleted later")
+    # What a night takes is given below. Where the private part of Cloud lies beside
+    # this one, its days would refuse the older texts at the start.
+    monkeypatch.setattr("tfc.ee_gates.trace_retention_cutoff", lambda *_a, **_k: None)
     read = pipeline.load_units
     runs = []
     for days in (40, 20, 2):
