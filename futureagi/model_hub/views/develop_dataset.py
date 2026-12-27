@@ -6109,6 +6109,7 @@ class AddDataRowsView(APIView):
                             bucket_name="fi-customer-data-dev",
                             object_key=f"audio/{dataset_id}/{uuid.uuid4()}",
                             org_id=dataset.organization_id,
+                            newly_counted=True,
                         )
                         value_infos: dict[str, Any] = {}
                         column_metadata = {"audio_duration_seconds": duration}
@@ -6973,6 +6974,7 @@ class UpdateCellValueView(APIView):
                             ),
                             org_id=dataset_org_id
                             or getattr(cell.dataset, "organization_id", None),
+                            newly_counted=True,
                         )
                         value_infos = (
                             json.loads(cell.value_infos) if cell.value_infos else {}
@@ -8009,6 +8011,7 @@ class DatatypeConverter:
                 ),
                 org_id=getattr(cell.dataset, "organization_id", None)
                 or self._resolve_organization_id(),
+                newly_counted=True,
             )
             return audio_url, {}
         except Exception as e:

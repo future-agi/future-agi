@@ -1090,7 +1090,11 @@ def upload_audio_to_s3_duration(
     duration_seconds=None,
     org_id=None,
     key_prefix=UPLOAD_KEY_PREFIX,
+    newly_counted: bool = False,
 ):
+    # ``org_id`` names whose file it may read, and whose storage it counts as.
+    # ``newly_counted``: earlier releases did not count this audio, so a plan from
+    # before Pricing V2 does not begin to pay for it.
     try:
         bucket_name = UPLOAD_BUCKET_NAME
         _generated_object_key = object_key is None
@@ -1267,7 +1271,10 @@ def upload_audio_to_s3_duration(
                             org_id=str(org_id),
                             event_type=BillingEventType.OBSERVE_ADD,
                             amount=len(audio_bytes),
-                            properties={"source": "dataset_audio"},
+                            properties={
+                                "source": "dataset_audio",
+                                **({"newly_counted": True} if newly_counted else {}),
+                            },
                         )
                     )
             except ImportError:
