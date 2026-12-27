@@ -1442,6 +1442,93 @@ def _resolve_plan_config_for_org_id(
         return None
 
 
+def _active_contract_retention_bounds(
+    org_id: str,
+) -> tuple[PlanRetentionConfig, dict[str, int]] | None:
+    """Return ``(contract_plan_cfg, per_stream_agreed_days)`` for an active,
+    non-expired billing contract, or None when no such contract exists."""
+    try:
+        from django.db.models import Q
+
+        from ee.usage.models.custom_billing import (
+            ContractStatusChoices,
+            OrganizationBillingContract,
+        )
+
+        today = timezone.now().date()
+        contract = (
+            OrganizationBillingContract.objects.filter(
+                organization_id=org_id,
+                deleted=False,
+                status=ContractStatusChoices.ACTIVE,
+            )
+            .filter(Q(contract_end_date__isnull=True) | Q(contract_end_date__gte=today))
+            .order_by("-contract_start_date", "-created_at")
+            .only(
+                "plan_key",
+                "contract_start_date",
+                "contract_end_date",
+                "observe_retention_days",
+                "extra_limits",
+            )
+            .first()
+        )
+    except ImportError:
+        return None
+    except Exception:  # noqa: BLE001 - best-effort contract lookup
+        logger.debug("retention_contract_lookup_failed", exc_info=True)
+        return None
+    if contract is None:
+        return None
+
+    plan_name = str(contract.plan_key or "").strip().lower()
+    tier_key = PLAN_TO_RETENTION_TIER.get(plan_name or "developer", "developer")
+    base = PLAN_RETENTION_CONFIGS[tier_key]
+    extra = contract.extra_limits if isinstance(contract.extra_limits, dict) else {}
+
+    raw_observe = contract.observe_retention_days
+    if raw_observe is None:
+        raw_observe = extra.get("observe_retention_days")
+    custom_included: int | None = None
+    if raw_observe is not None:
+        try:
+            parsed = int(raw_observe)
+            if 1 <= parsed <= MAX_ENTERPRISE_CUSTOM_DAYS:
+                custom_included = parsed
+        except (TypeError, ValueError):
+            pass
+
+    if custom_included is not None and custom_included != base.included_days:
+        windows = tuple(sorted(set(base.allowed_windows) | {custom_included}))
+        contract_cfg = PlanRetentionConfig(
+            plan_key=base.plan_key,
+            plan_label=base.plan_label,
+            included_days=custom_included,
+            allowed_windows=windows,
+            extension_rate_usd_per_gb_month=base.extension_rate_usd_per_gb_month,
+            plan_minimum_usd=base.plan_minimum_usd,
+            counts_toward_minimum=base.counts_toward_minimum,
+            allow_custom_days=base.allow_custom_days or tier_key == "enterprise",
+        )
+    else:
+        contract_cfg = base
+
+    per_stream: dict[str, int] = {}
+    per_type = extra.get("retention_days")
+    if isinstance(per_type, dict):
+        for raw_dt, raw_val in per_type.items():
+            canonical = normalize_retention_data_type(str(raw_dt))
+            if not canonical:
+                continue
+            try:
+                parsed = int(raw_val)
+            except (TypeError, ValueError):
+                continue
+            if 1 <= parsed <= MAX_ENTERPRISE_CUSTOM_DAYS:
+                per_stream[canonical] = parsed
+    return contract_cfg, per_stream
+
+
 def clamp_org_retention_policies_to_plan(
     organization_or_id,
     *,
@@ -1450,7 +1537,12 @@ def clamp_org_retention_policies_to_plan(
 ) -> int:
     """Clamp or reset stored ``OrganizationRetentionPolicy`` rows to the org's
     current plan ceiling (called on plan changes / downgrades). Returns count of
-    rows updated."""
+    rows updated.
+
+    Never cuts an organization with an active billing contract below its
+    contract's plan ceiling or agreed retention days, and clears
+    ``days_saved_at`` on any row whose retention days are cut by the system so a
+    clamped value is never treated as saved by the customer."""
     del now  # reserved for future grace-window transitions
     org_id = str(getattr(organization_or_id, "pk", organization_or_id))
     if target_plan is not None:
@@ -1470,7 +1562,16 @@ def clamp_org_retention_policies_to_plan(
             else PLAN_RETENTION_CONFIGS["developer"]
         )
 
+    contract_bounds = _active_contract_retention_bounds(org_id)
+    contract_cfg, contract_stream_days = (
+        contract_bounds if contract_bounds is not None else (None, {})
+    )
     max_days = _max_allowed_days(plan_cfg)
+    if contract_cfg is not None:
+        max_days = max(max_days, _max_allowed_days(contract_cfg))
+    is_developer_only = plan_cfg.plan_key == "developer" and (
+        contract_cfg is None or contract_cfg.plan_key == "developer"
+    )
     from ee.usage.signals import suppress_gateway_retention_push
 
     changed = 0
@@ -1483,17 +1584,19 @@ def clamp_org_retention_policies_to_plan(
             )
         )
         for row in rows:
+            row_max_days = max(max_days, contract_stream_days.get(row.data_type, 0))
             dirty = False
-            if row.retention_days > max_days:
-                row.retention_days = max_days
+            if row.retention_days > row_max_days:
+                row.retention_days = row_max_days
                 row.custom_enterprise_override = False
+                row.days_saved_at = None
                 dirty = True
-            if row.pending_days is not None and row.pending_days > max_days:
+            if row.pending_days is not None and row.pending_days > row_max_days:
                 row.pending_days = None
                 row.pending_effective_at = None
                 dirty = True
             if (
-                plan_cfg.plan_key == "developer"
+                is_developer_only
                 and row.gateway_log_storage_mode != GatewayLogStorageModeChoices.OFF
             ):
                 row.gateway_log_storage_mode = GatewayLogStorageModeChoices.OFF
@@ -1627,26 +1730,42 @@ def days_promised_by_contract(org_id: str, data_type: str) -> int | None:
     return _resolve_stream_included_days(org_id, data_type, plan_cfg, strict=True)
 
 
-def days_saved_in_the_product(org_id: str, data_type: str) -> int | None:
+def days_saved_in_the_product(
+    org_id: str, data_type: str, *, strict: bool = False
+) -> int | None:
     """The days that hold for ``data_type`` because somebody saved them in the product.
-    None without such days. Gateway logs have their own (``entered_log_days``): their row
-    also holds the log storage mode."""
-    row = (
-        OrganizationRetentionPolicy.objects.filter(
-            organization_id=org_id,
-            data_type=data_type,
-            deleted=False,
-            days_saved_at__isnull=False,
-        )
-        .exclude(data_type=RetentionDataTypeChoices.GATEWAY_LOGS)
-        .first()
-    )
+    None without such days, or when the row holds days outside what the organization's
+    current plan allows (such as a clamped row or a row from an earlier smaller plan).
+    Gateway logs have their own (``entered_log_days``): their row also holds the log
+    storage mode."""
+    canonical = normalize_retention_data_type(data_type)
+    if not canonical or canonical == RetentionDataTypeChoices.GATEWAY_LOGS:
+        return None
+    row = OrganizationRetentionPolicy.objects.filter(
+        organization_id=org_id,
+        data_type=canonical,
+        deleted=False,
+        days_saved_at__isnull=False,
+    ).first()
     if row is None:
         return None
     due = row.pending_effective_at
-    if row.pending_days is not None and due is not None and due <= timezone.now():
-        return row.pending_days
-    return row.retention_days
+    saved = (
+        row.pending_days
+        if row.pending_days is not None and due is not None and due <= timezone.now()
+        else row.retention_days
+    )
+    plan_cfg = _resolve_plan_config_for_org_id(str(org_id), row=row, strict=strict)
+    if plan_cfg is not None:
+        if saved > _max_allowed_days(plan_cfg):
+            return None
+        if not plan_cfg.allow_custom_days:
+            included = _resolve_stream_included_days(
+                str(org_id), canonical, plan_cfg, strict=strict
+            )
+            if saved < included:
+                return None
+    return saved
 
 
 def _is_chosen_gateway_log_window(
