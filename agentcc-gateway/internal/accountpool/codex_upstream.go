@@ -701,7 +701,8 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-		for scanner.Scan() {
+		var data string
+		for ; scanner.Scan(); answer.Taken(ctx, chunks, len(data)) {
 			if ctx.Err() != nil {
 				sendErr(ctx.Err())
 				return
@@ -710,7 +711,7 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 			if !strings.HasPrefix(line, "data:") {
 				continue
 			}
-			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			data = strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 			if data == "" || data == "[DONE]" {
 				continue
 			}
@@ -719,7 +720,7 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 				return
 			}
 			var ev codexSSEEvent
-			if json.Unmarshal([]byte(data), &ev) != nil {
+			if answer.UnmarshalEvent(ctx, data, &ev) != nil {
 				continue
 			}
 			if common.ResponsesModelBegun(ev.Type) {

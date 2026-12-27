@@ -63,6 +63,9 @@ func (r *Texts) Text(caller string, most int64) *Text {
 	return &Text{texts: r, caller: caller, most: most}
 }
 
+// Held is what the text holds.
+func (t *Text) Held() int64 { return t.held }
+
 // Take adds n bytes, up to the most that the text can need. It waits for them until ctx
 // ends, and reports whether it waited.
 func (t *Text) Take(ctx context.Context, n int64) (waited bool, err error) {

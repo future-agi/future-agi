@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -351,4 +352,5 @@ func emit(ctx context.Context, ch chan<- []byte, frame []byte) {
 	case ch <- frame:
 	case <-ctx.Done():
 	}
+	answer.Taken(ctx, ch, len(frame))
 }

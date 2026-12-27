@@ -714,7 +714,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 			var chunk models.StreamChunk
-			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			if err := answer.UnmarshalEvent(ctx, data, &chunk); err != nil {
 				slog.Warn("failed to parse stream chunk",
 					models.ErrorTypeAttr(err),
 					"provider", p.id,
@@ -738,10 +738,11 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			case <-ctx.Done():
 				return
 			}
+			answer.Taken(ctx, chunks, len(data))
 		}
 
 		if err := scanner.Err(); err != nil {
-			if ctx.Err() == nil {
+			if common.StreamFailed(ctx, err) {
 				if errors.Is(err, bufio.ErrTooLong) {
 					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("stream read: %v", err))
 				} else {

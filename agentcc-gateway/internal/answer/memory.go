@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/room"
@@ -79,6 +80,8 @@ type holder struct {
 	waits   []wait
 	done    providerDoneStamp // when the last answer was here
 	places  []place           // of the provider calls that have not ended
+
+	passesOn atomic.Bool // the reader of a stream gives its events to a channel (Taken)
 
 	late     time.Duration // the waits of the answers that were here
 	lateNow  int           // answers that are here and wait

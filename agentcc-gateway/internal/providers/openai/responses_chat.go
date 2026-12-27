@@ -200,7 +200,7 @@ func (o OverResponses) Stream(ctx context.Context, req *models.ChatCompletionReq
 			return common.ReadError(err, 0, "responses stream read")
 		}
 		var ev responsesStreamEvent
-		if err := json.Unmarshal([]byte(data), &ev); err != nil {
+		if err := answer.UnmarshalEvent(ctx, data, &ev); err != nil {
 			slog.Warn("failed to parse responses stream event", models.ErrorTypeAttr(err), "provider", o.ProviderID)
 			continue
 		}
@@ -220,12 +220,13 @@ func (o OverResponses) Stream(ctx context.Context, req *models.ChatCompletionReq
 		if conv.done {
 			return nil
 		}
+		answer.Taken(ctx, chunks, len(data))
 		if conv.refused != nil && !waiting {
 			waiting = true
 			defer time.AfterFunc(refusedUsageWait, stop).Stop()
 		}
 	}
-	if ctx.Err() != nil {
+	if !common.StreamFailed(ctx, scanner.Err()) {
 		return nil
 	}
 	if conv.refused != nil {

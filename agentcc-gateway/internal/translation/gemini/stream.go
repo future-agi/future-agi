@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/translation"
 )
@@ -64,11 +65,13 @@ func (t *Translator) StreamEventsFromCanonicalWithProviderErrors(
 			}
 			select {
 			case outCh <- ev:
+				answer.Taken(ctx, outCh, len(ev))
 				return true
 			default:
 			}
 			select {
 			case outCh <- ev:
+				answer.Taken(ctx, outCh, len(ev))
 				return true
 			case <-ctx.Done():
 				return false

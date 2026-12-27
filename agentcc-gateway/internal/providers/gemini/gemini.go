@@ -725,7 +725,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				if err == io.EOF && ctx.Err() == nil && sent {
 					errs <- models.ErrStreamEnded("upstream stream ended before completing")
 				}
-				if err != io.EOF && ctx.Err() == nil {
+				if err != io.EOF && common.StreamFailed(ctx, err) {
 					if errors.Is(err, errStreamDataTooLarge) || errors.Is(err, bufio.ErrTooLong) {
 						errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: stream read: %v", err))
 					} else {
@@ -744,7 +744,8 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			chunk, err := state.parseStreamData(data)
+			var chunk *models.StreamChunk
+			answer.EventInTurn(ctx, len(data), func() { chunk, err = state.parseStreamData(data) })
 			if state.begun {
 				models.StreamStarted(ctx)
 			}
@@ -782,6 +783,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					cancelUpstream()
 					return
 				}
+				answer.Taken(ctx, chunks, len(data))
 			}
 		}
 	}()

@@ -222,6 +222,13 @@ func (p *Provider) streamPartner(ctx context.Context, req *models.ChatCompletion
 			case chunks <- chunk:
 			case <-ctx.Done(): // nobody reads on; the adapter ends too
 			}
+			size := 0
+			for _, c := range chunk.Choices {
+				if size += c.Delta.CallBytes(); c.Delta.Content != nil {
+					size += len(*c.Delta.Content)
+				}
+			}
+			answer.Taken(ctx, chunks, size)
 		}
 		for err := range adapterErrs {
 			errs <- p.partnerError(refusal, err)
