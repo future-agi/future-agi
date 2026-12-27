@@ -65,7 +65,8 @@ export function factsLine(
 }
 
 /** What the row of a topic's list knows of the conversation as a whole. Of a
- * run or a call it counts the trace, which says nothing of its turns. */
+ * run or a call it counts the trace, which says nothing of its turns; and how
+ * long that one trace took its own answer says (useUnitWords). */
 export function factsOfRow(
   row: TopicRow | null,
   unit: ConversationUnit = "session",
@@ -74,7 +75,7 @@ export function factsOfRow(
   if (!row || !metrics) return null;
   return {
     startedAt: row.started_at ?? null,
-    durationMs: metrics.duration_ms ?? null,
+    durationMs: (unit === "session" && metrics.duration_ms) || null,
     traces: (unit === "session" && metrics.turns) || null,
     cost: metrics.cost_usd ?? null,
     tokens: metrics.tokens ?? null,

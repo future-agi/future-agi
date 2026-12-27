@@ -183,6 +183,13 @@ export default function useUnitWords(
     if (answer?.content_unavailable) gone = "unreadable";
     else if (answer && !exchanges.length) gone = "deleted";
     const metrics = answer?.diagnosis?.metrics;
+    // One trace lasted as long as it says itself, which is also what stands
+    // over its turn: a reading keeps its own number, of the time it was read.
+    const traces = answer?.exchanges ?? [];
+    const durationMs =
+      (traces.length === 1 ? traces[0].latency_ms : null) ??
+      metrics?.duration_ms ??
+      null;
     const last = (exchanges.at(-1)?.index ?? -1) + 1;
     const split = exchanges.some(
       (one, k) => k > 0 && one.traceId === exchanges[k - 1].traceId,
@@ -202,7 +209,7 @@ export default function useUnitWords(
       facts: answer
         ? {
             startedAt: answer.started_at,
-            durationMs: metrics?.duration_ms ?? null,
+            durationMs,
             traces: null,
             cost: metrics?.cost_usd ?? null,
             tokens: metrics?.tokens ?? null,
