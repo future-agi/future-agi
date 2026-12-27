@@ -917,32 +917,64 @@ def get_annotation_labels_by_project(
 
 
 def update_span_column_config_based_on_annotations(
-    column_config: list[FieldConfig], annotation_labels: list[AnnotationsLabels]
+    column_config: list[FieldConfig],
+    annotation_labels: list[AnnotationsLabels],
+    *,
+    project_id=None,
+    project_ids=None,
 ):
+    from django.db.models import Q
+
     from model_hub.models.score import Score
 
     if not column_config:
         column_config = []
 
-    # Batch-fetch distinct annotators for all labels in one query
+    # Batch-fetch distinct annotators for all labels in one query.
+    # Scope to the requested tracer project(s) and trace/span scores so
+    # org-level labels never leak annotators from other projects or datasets.
     label_ids = [label.id for label in annotation_labels]
-    annotator_rows = (
-        Score.objects.filter(label_id__in=label_ids, deleted=False)
-        .values("label_id", "annotator_id", "annotator__name", "annotator__email")
-        .distinct()
-    )
-
-    # Build a map: label_id → {user_id: {userId, userName}}
     label_annotators_map: dict[str, dict] = {}
-    for row in annotator_rows:
-        lid = str(row["label_id"])
-        uid = str(row["annotator_id"])
-        if lid not in label_annotators_map:
-            label_annotators_map[lid] = {}
-        label_annotators_map[lid][uid] = {
-            "user_id": uid,
-            "user_name": row["annotator__name"] or row["annotator__email"] or "Unknown",
-        }
+    if label_ids:
+        score_qs = Score.no_workspace_objects.filter(
+            label_id__in=label_ids,
+            annotator_id__isnull=False,
+        )
+        if project_id is not None:
+            score_qs = score_qs.filter(
+                Q(trace_id__isnull=False) | Q(observation_span_id__isnull=False),
+                tracer_project_id=project_id,
+            )
+        elif project_ids is not None:
+            normalized_project_ids = tuple(
+                dict.fromkeys(str(pid) for pid in project_ids if pid)
+            )
+            if normalized_project_ids:
+                score_qs = score_qs.filter(
+                    Q(trace_id__isnull=False) | Q(observation_span_id__isnull=False),
+                    tracer_project_id__in=normalized_project_ids,
+                )
+            else:
+                score_qs = score_qs.none()
+
+        annotator_rows = (
+            score_qs.order_by()
+            .values("label_id", "annotator_id", "annotator__name", "annotator__email")
+            .distinct()
+        )
+
+        # Build a map: label_id -> {user_id: {user_id, user_name}}
+        for row in annotator_rows:
+            lid = str(row["label_id"])
+            uid = str(row["annotator_id"])
+            if lid not in label_annotators_map:
+                label_annotators_map[lid] = {}
+            label_annotators_map[lid][uid] = {
+                "user_id": uid,
+                "user_name": (
+                    row["annotator__name"] or row["annotator__email"] or "Unknown"
+                ),
+            }
 
     for label in annotation_labels:
         choices = []
