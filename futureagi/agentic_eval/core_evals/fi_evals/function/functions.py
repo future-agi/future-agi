@@ -4358,6 +4358,8 @@ def trajectory_match(output, expected, mode="strict", **kwargs):
         dict: {"result": float (0-1), "reason": str}
     """
 
+    from collections import Counter
+
     def _parse_actions(val):
         if val is None:
             return []
@@ -4407,41 +4409,37 @@ def trajectory_match(output, expected, mode="strict", **kwargs):
         }
 
     elif mode == "unordered":
-        actual_set = set(actual)
-        exp_set = set(exp)
-        intersection = actual_set & exp_set
-        union = actual_set | exp_set
-        score = len(intersection) / len(union) if union else 1.0
+        actual_count = Counter(actual)
+        exp_count = Counter(exp)
+        intersection = sum((actual_count & exp_count).values())
+        union = sum((actual_count | exp_count).values())
+        score = intersection / union if union else 1.0
         return {
             "result": score,
-            "reason": f"Trajectory unordered: {len(intersection)}/{len(union)} matched",
+            "reason": f"Trajectory unordered: {intersection}/{union} matched",
         }
 
     elif mode == "subset":
-        exp_set = set(exp)
-        actual_set = set(actual)
-        if exp_set.issubset(actual_set):
+        missing = list((Counter(exp) - Counter(actual)).elements())
+        if not missing:
             return {
                 "result": 1.0,
-                "reason": f"All {len(exp_set)} expected actions found in actual",
+                "reason": f"All {len(exp)} expected actions found in actual",
             }
-        missing = exp_set - actual_set
-        score = 1.0 - len(missing) / len(exp_set)
+        score = 1.0 - len(missing) / len(exp)
         return {
             "result": score,
-            "reason": f"Subset: {len(exp_set) - len(missing)}/{len(exp_set)} expected found, missing: {missing}",
+            "reason": f"Subset: {len(exp) - len(missing)}/{len(exp)} expected found, missing: {missing}",
         }
 
     elif mode == "superset":
-        actual_set = set(actual)
-        exp_set = set(exp)
-        if actual_set.issubset(exp_set):
+        extra = list((Counter(actual) - Counter(exp)).elements())
+        if not extra:
             return {
                 "result": 1.0,
-                "reason": f"All {len(actual_set)} actual actions within expected",
+                "reason": f"All {len(actual)} actual actions within expected",
             }
-        extra = actual_set - exp_set
-        score = 1.0 - len(extra) / len(actual_set)
+        score = 1.0 - len(extra) / len(actual)
         return {
             "result": score,
             "reason": f"Superset: {len(extra)} unexpected actions: {extra}",

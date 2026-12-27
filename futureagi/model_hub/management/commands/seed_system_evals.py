@@ -73,7 +73,8 @@ logger = structlog.get_logger(__name__)
 # 58: add seven pure-Python code-specialist CustomCodeEval templates (283-289).
 # 59: add four hybrid voice CustomCodeEval templates (253-256).
 # 60: add trace-backed tool_call_loop_repetition evaluator (220).
-SYSTEM_EVALS_VERSION = 60
+# 61: trajectory_match counts repeated actions in unordered/subset/superset.
+SYSTEM_EVALS_VERSION = 61
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
 # stable 64-bit constant works; this one is arbitrary.

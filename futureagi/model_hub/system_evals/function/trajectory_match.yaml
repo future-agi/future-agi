@@ -37,6 +37,7 @@ config:
   code: |
     def evaluate(input, output, expected, context, **kwargs):
         import json
+        from collections import Counter
         def _parse(val):
             if val is None:
                 return []
@@ -72,23 +73,21 @@ config:
             s = common / max(len(exp), len(actual))
             return {"score": float(s), "reason": f"Strict: {common}/{len(exp)} prefix match"}
         elif mode == "unordered":
-            a_set, e_set = set(actual), set(exp)
-            inter = a_set & e_set
-            union = a_set | e_set
-            s = len(inter) / len(union) if union else 1.0
-            return {"score": float(s), "reason": f"Unordered: {len(inter)}/{len(union)}"}
+            a_count, e_count = Counter(actual), Counter(exp)
+            inter = sum((a_count & e_count).values())
+            union = sum((a_count | e_count).values())
+            s = inter / union if union else 1.0
+            return {"score": float(s), "reason": f"Unordered: {inter}/{union}"}
         elif mode == "subset":
-            e_set, a_set = set(exp), set(actual)
-            if e_set.issubset(a_set):
+            missing = list((Counter(exp) - Counter(actual)).elements())
+            if not missing:
                 return {"score": 1.0, "reason": "All expected found"}
-            missing = e_set - a_set
-            s = 1.0 - len(missing) / len(e_set)
+            s = 1.0 - len(missing) / len(exp)
             return {"score": float(s), "reason": f"Subset: missing {missing}"}
         elif mode == "superset":
-            a_set, e_set = set(actual), set(exp)
-            if a_set.issubset(e_set):
+            extra = list((Counter(actual) - Counter(exp)).elements())
+            if not extra:
                 return {"score": 1.0, "reason": "All actual within expected"}
-            extra = a_set - e_set
-            s = 1.0 - len(extra) / len(a_set)
+            s = 1.0 - len(extra) / len(actual)
             return {"score": float(s), "reason": f"Superset: extra {extra}"}
         return {"score": 0.0, "reason": f"Unknown mode: {mode}"}
