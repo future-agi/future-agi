@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   topicSessionsQuery,
@@ -29,23 +36,44 @@ const readOpened = (key) => {
   }
 };
 
+// One for the drawer and the list behind it: what is read in the one is opened
+// in the other. Kept for as long as somebody shows it.
+const shelves = new Map();
+function shelfOf(key) {
+  if (!shelves.has(key)) {
+    shelves.set(key, { opened: readOpened(key), told: new Set() });
+  }
+  return shelves.get(key);
+}
+
 /** The conversations of a topic opened in this browser: `[Set, add]`. */
 export function useOpened(topicId) {
   const key = `${OPENED}:${topicId}`;
-  const [opened, setOpened] = useState(() => readOpened(key));
+  const subscribe = useCallback(
+    (tell) => {
+      shelfOf(key).told.add(tell);
+      return () => {
+        const { told } = shelfOf(key);
+        told.delete(tell);
+        if (!told.size) shelves.delete(key);
+      };
+    },
+    [key],
+  );
+  const opened = useSyncExternalStore(subscribe, () => shelfOf(key).opened);
   const add = useCallback(
-    (id) =>
-      setOpened((was) => {
-        if (!id || was.has(id)) return was;
-        const next = new Set(was).add(id);
-        try {
-          const kept = [...next].slice(-MOST_OPENED);
-          localStorage.setItem(key, JSON.stringify(kept));
-        } catch {
-          // No storage here.
-        }
-        return next;
-      }),
+    (id) => {
+      const shelf = shelfOf(key);
+      if (!id || shelf.opened.has(id)) return;
+      shelf.opened = new Set(shelf.opened).add(id);
+      try {
+        const kept = [...shelf.opened].slice(-MOST_OPENED);
+        localStorage.setItem(key, JSON.stringify(kept));
+      } catch {
+        // No storage here.
+      }
+      shelf.told.forEach((tell) => tell());
+    },
     [key],
   );
   return [opened, add];

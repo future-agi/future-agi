@@ -252,6 +252,17 @@ describe("the conversations opened before", () => {
     expect(renderHook(() => useOpened("t2")).result.current[0].size).toBe(0);
   });
 
+  it("are the same in the drawer and in the list behind it", () => {
+    const list = renderHook(() => useOpened("t4"));
+    const drawer = renderHook(() => useOpened("t4"));
+    const other = renderHook(() => useOpened("t5"));
+    act(() => drawer.result.current[1]("u1"));
+    expect(list.result.current[0].has("u1")).toBe(true);
+    expect(other.result.current[0].has("u1")).toBe(false);
+    drawer.unmount();
+    expect(list.result.current[0].has("u1")).toBe(true);
+  });
+
   it("are remembered for this visit where nothing can be stored", () => {
     localStorage.setItem("insights-opened:t3", "{broken");
     const full = vi
