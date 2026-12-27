@@ -387,6 +387,48 @@ describe("what evals say", () => {
     });
   });
 
+  it("gives the answer to a question somebody asked, and judges it only where the bad one is named", () => {
+    const REFUND = "Did the agent say it was done while the tool said pending?";
+    const answer = (choice, asked, name = REFUND) =>
+      item({
+        eval_name: name,
+        reason: "The tool said pending.",
+        asked,
+        detail: {
+          output_str: JSON.stringify({
+            score: choice === "No" ? 0 : 1,
+            choice,
+          }),
+        },
+      });
+    const say = (...items) => row(withEvals(), sessionResults([{ items }]));
+    const neutral = { question: REFUND, problem_answer: null };
+    expect(say(answer("Yes", neutral))).toEqual({
+      missed: false,
+      text: `${REFUND} Yes.`,
+    });
+    expect(say(answer("Refund", neutral, "Reason")).text).toBe(
+      "Reason: Refund.",
+    );
+    // One stored as a plain list, which the server joins, has no score.
+    const listed = item({ asked: neutral, result: "Yes", reason: "Said so." });
+    expect(say({ ...listed, eval_name: "Done?" }).text).toBe("Done? Yes.");
+    expect(
+      say(
+        answer("No", neutral, "A?"),
+        answer("Yes", neutral, "B?"),
+        answer("Yes", neutral, "C?"),
+      ).text,
+    ).toBe("A? No. B? Yes. 1 more answer in Evals.");
+    // A topic's eval names it.
+    const named = { question: REFUND, problem_answer: "No" };
+    expect(say(answer("No", named, "Refund: handled right")).text).toBe(
+      "Refund: handled right failed.",
+    );
+    // Any other eval's score judges as before.
+    expect(say(answer("Yes")).text).toBe("1 eval of the whole session passed.");
+  });
+
   const stored = (evals, { one, ...more } = {}) =>
     evalsRow({
       ...lay(refund({ diagnosis: found({ evals }), ...more })),

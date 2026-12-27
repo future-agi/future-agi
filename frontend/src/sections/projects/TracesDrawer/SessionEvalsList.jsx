@@ -121,6 +121,9 @@ function Result({ item }) {
     said = <StatusBadge status="failed" label={label} size="sm" />;
   } else if (label) said = <span>{label}</span>;
   if (score === null && !said) return <span className="dim">No score</span>;
+  // The score of an answer to a question only says which answer it is, so in
+  // green or red it would judge what the question does not.
+  if (item.asked && said) return said;
   return (
     <>
       {typeof score === "number" && (

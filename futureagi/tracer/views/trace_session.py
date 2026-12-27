@@ -714,6 +714,31 @@ def _session_evidence_execute(
 _MAX_EVIDENCE_PAGE_SESSIONS = 500
 
 
+def _eval_choices(stored: Any) -> list[str]:
+    """The choices an eval stored as a plain list, with no text beside them."""
+    if isinstance(stored, str):
+        try:
+            stored = json.loads(stored)
+        except ValueError:
+            return []
+    if not isinstance(stored, list):
+        return []
+    return [str(choice) for choice in stored if choice not in (None, "")]
+
+
+def _asked_question(config: Any) -> dict[str, Any] | None:
+    """The question an Instant eval's answer belongs to, or None for any other
+    eval. Its score says which answer was given, not that one passed; only
+    ``problem_answer``, where the question names one, says which is bad."""
+    meta = (config.config or {}).get("instant_eval") if config else None
+    if not isinstance(meta, dict) or not meta.get("question"):
+        return None
+    return {
+        "question": meta["question"],
+        "problem_answer": meta.get("problem_answer") or None,
+    }
+
+
 def _merge_trace_evidence(parts: list[TraceEvidence]) -> TraceEvidence:
     """Merge chunked session-page evidence reads, keeping strict verdicts dominant."""
     elements: dict[TraceKey, tuple[SpanEvidence, ...]] = {}
@@ -5028,6 +5053,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         output_bool,
                         output_float,
                         output_str,
+                        output_str_list,
                         error,
                         error_message,
                         eval_explanation,
@@ -5043,6 +5069,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             eval_scan.output_bool,
                             eval_scan.output_float,
                             eval_scan.output_str,
+                            eval_scan.output_str_list,
                             eval_scan.error,
                             eval_scan.error_message,
                             eval_scan.eval_explanation,
@@ -5121,6 +5148,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         result_label = str(output_str)[:50]
                         score_val = None
                         status = "success"
+                    elif choices := _eval_choices(log.get("output_str_list")):
+                        result_label = ", ".join(choices)
+                        score_val = None
+                        status = "success"
                     else:
                         result_label = ""
                         score_val = None
@@ -5166,6 +5197,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             "eval_id": str(config.id) if config else None,
                             "eval_name": config.name if config else None,
                             "model": config.model if config else None,
+                            "asked": _asked_question(config),
                             "detail": {
                                 "eval_name": config.name if config else None,
                                 "model": config.model if config else None,

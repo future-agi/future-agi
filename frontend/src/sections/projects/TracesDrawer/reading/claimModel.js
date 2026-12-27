@@ -246,6 +246,27 @@ export function judged(result) {
   return value < FAILS ? false : null;
 }
 
+// An answer to a question somebody asked. Its score only says which answer it
+// is, so it judges only where the question names the one that is bad; else it
+// is said in its own words (`answer`) and counts with no other eval, `passed`
+// being undefined.
+function askedResult(item) {
+  const output = readOutput(item.detail?.output_str) ?? readOutput(item.result);
+  const answer = output?.choice ?? (output ? null : item.result);
+  if (!answer) return { passed: null };
+  const bad = item.asked.problem_answer;
+  return bad ? { passed: answer !== bad } : { passed: undefined, answer };
+}
+// "Was it resolved? No." Those past the second are only counted.
+const ANSWERS_SHOWN = 2;
+const inAnswers = (answers) => [
+  ...answers
+    .slice(0, ANSWERS_SHOWN)
+    .map((v) => `${v.name}${v.name.endsWith("?") ? "" : ":"} ${v.answer}.`),
+  answers.length > ANSWERS_SHOWN &&
+    `${count(answers.length - ANSWERS_SHOWN, "more answer")} in Evals.`,
+];
+
 const readOutput = (value) => {
   if (value && typeof value === "object") return value;
   try {
@@ -268,8 +289,11 @@ export function sessionResults(pages) {
         passed = judged(`${score * 100}%`);
       }
       passed ??= judged(output?.choice ?? item.result);
+      const asked = item.asked && askedResult(item);
+      if (asked) passed = asked.passed;
       const errored = item.status === "error" || item.eval_status === "errored";
       return {
+        ...(asked?.answer && !errored && { answer: asked.answer }),
         name: item.eval_name || "Eval",
         passed: errored ? null : passed,
         reason: Boolean(item.reason),
@@ -346,6 +370,7 @@ export function evalsRow({
   const mute = results.filter((v) => v.passed === null);
   const open = turns.filter((v) => v.passed === null);
   const at = [...new Set(good.map((v) => v.index + 1))];
+  const answers = results.filter((v) => v.answer);
   const text = [
     failed.length > 0 &&
       `${inWords([...new Set(failed.map((v) => v.name))])} failed.`,
@@ -356,6 +381,7 @@ export function evalsRow({
       `${count(whole.length, "eval")} of the whole ${one} passed.`,
     mute.length > 0 &&
       `${mute.length} of the whole ${one} gave ${mute.every((v) => v.reason) ? "a reason but " : ""}no score.`,
+    ...inAnswers(answers),
   ].filter(Boolean);
   const saw = whole.length > 0 || good.some((v) => v.index === over.brokeAt);
   return {
@@ -364,7 +390,8 @@ export function evalsRow({
       saw &&
       !failed.length &&
       !mute.length &&
-      !open.length,
+      !open.length &&
+      !answers.length,
     text: text.join(" "),
   };
 }
