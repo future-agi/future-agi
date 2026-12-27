@@ -90,7 +90,9 @@ import {
   useTopicsResolution,
 } from "./useAskOrigin";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
+import { matchesFilter } from "./viz/askSummary";
 import {
+  answerState,
   formatShares,
   problemAnswer as namedProblemAnswer,
   withUnwanted,
@@ -100,7 +102,7 @@ import AskWhyLink from "src/sections/topics/why/AskWhyLink";
 import { problemAnswer as trackProblemAnswer } from "src/sections/topics/explore/track/problemAnswer";
 import AskChartBoundary from "./AskChartBoundary";
 import AskRowsTable from "./AskRowsTable";
-import { runScopeWords, runTime } from "./askFormat";
+import { answerReason, runScopeWords, runTime } from "./askFormat";
 import {
   answerFilter,
   answeredSplit,
@@ -1036,6 +1038,38 @@ SelectionBar.propTypes = {
 };
 
 /**
+ * Why a session is open: the question in focus, its answer here and Jev's
+ * reason for it.
+ */
+function OpenedAnswer({ record, question }) {
+  const { state, answer } = answerState(record, question.configId);
+  if (state === "waiting" || state === "reading") return null;
+  const reason = answerReason(record, question.configId);
+  return (
+    <Box
+      role="group"
+      aria-label="The question it was opened from"
+      sx={{ px: 2, py: 1, borderBottom: "1px solid", borderColor: "divider" }}
+    >
+      <Typography variant="s2" color="text.secondary" component="p">
+        {question.question}
+      </Typography>
+      <Typography variant="s1" component="p" sx={{ mt: 0.25 }}>
+        <Box component="span" sx={{ fontWeight: 600 }}>
+          {answerText(answer)}
+        </Box>
+        {reason && ` · ${reason}`}
+      </Typography>
+    </Box>
+  );
+}
+
+OpenedAnswer.propTypes = {
+  record: PropTypes.object.isRequired,
+  question: PropTypes.object.isRequired,
+};
+
+/**
  * The run a new question was made from, as that question's way back names
  * it: "The run on 420 sessions".
  */
@@ -1112,6 +1146,10 @@ export default function AskRunView({
   const [selection, setSelection] = useState(null);
   const [opened, setOpened] = useState(null);
   const openedFrom = useRef(null);
+  // The answer, and where it and the page around it began when a session was
+  // opened from it.
+  const answerRef = useRef(null);
+  const [openedOver, setOpenedOver] = useState(null);
   useStepLeft("openSession");
   const [copied, setCopied] = useState(false);
   const [acting, setActing] = useState(false);
@@ -1420,6 +1458,13 @@ export default function AskRunView({
   // here: to what was pressed in the page.
   const openFromPage = (id) => {
     openedFrom.current = document.activeElement;
+    const answer = answerRef.current;
+    const page = answer?.closest("[data-ask-page]") ?? answer;
+    if (page)
+      setOpenedOver({
+        left: page.getBoundingClientRect().left,
+        words: answer.getBoundingClientRect().left,
+      });
     openRow(id);
   };
   const closeSession = () => {
@@ -1443,24 +1488,33 @@ export default function AskRunView({
         ),
       }
     : undefined;
-  // Next / Previous in the drawer walk the table's rows in their order.
-  const openedAt = opened
-    ? tableRows.findIndex((item) => item.id === opened.id)
-    : -1;
+  // Next / Previous in the drawer walk the table's rows in their order. One
+  // opened from its square can be past the rows the table has read: then they
+  // walk the squares, newest first as the table is, that the table's filter
+  // takes in.
+  const isOpened = (item) => item.id === opened?.id;
+  const inTable = tableRows.some(isOpened);
+  const squares =
+    opened && !inTable && records
+      ? records.filter((record) => matchesFilter(record, filter))
+      : null;
+  const walked = squares?.some(isOpened) ? squares : tableRows;
+  const openedAt = opened ? walked.findIndex(isOpened) : -1;
   const stepTo = (offset) => {
-    const record = tableRows[openedAt + offset];
+    const record = walked[openedAt + offset];
     if (record) setOpened(record);
   };
   // A session's screen goes through them itself: "3 of 40".
   const besideOpened = (offset) =>
-    openedAt >= 0 ? tableRows[openedAt + offset] : undefined;
+    openedAt >= 0 ? walked[openedAt + offset] : undefined;
   // It goes on past the rows that are loaded: the next ones are read as it
   // comes near their end, and until they are here the way on is not known.
-  const isLast = openedAt >= 0 && openedAt === tableRows.length - 1;
-  const nearLast = openedAt >= 0 && openedAt >= tableRows.length - ROWS_AHEAD;
+  const isLast = openedAt >= 0 && openedAt === walked.length - 1;
+  const nearLast = openedAt >= 0 && openedAt >= walked.length - ROWS_AHEAD;
   const { loadMore: loadMoreRows } = rows;
   const readsOn =
     unit === "sessions" &&
+    inTable &&
     nearLast &&
     !selectedRecords &&
     !rows.isPlaceholder &&
@@ -1473,7 +1527,10 @@ export default function AskRunView({
   }, [readsOn, openedAt, tableRows.length, loadMoreRows]);
   const sessionWalk = {
     index: isLast && readsOn && rows.isFetchingMore ? null : openedAt,
-    total: Math.max(tableTotal ?? 0, tableRows.length),
+    total:
+      walked === tableRows
+        ? Math.max(tableTotal ?? 0, tableRows.length)
+        : walked.length,
     prevId: besideOpened(-1)?.id ?? null,
     nextId: besideOpened(1)?.id ?? null,
     nameAt: (offset) =>
@@ -2062,6 +2119,7 @@ export default function AskRunView({
     Boolean(filterLabel) && (tableCounting || (tableTotal ?? 1) > 0);
   return (
     <Box
+      ref={answerRef}
       sx={{
         px: 3,
         pt: 2.5,
@@ -2796,6 +2854,18 @@ export default function AskRunView({
             rowData={{ session_id: opened.id }}
             topic={openedTopicChip}
             walk={sessionWalk}
+            page={openedOver}
+            notice={
+              question && (
+                <OpenedAnswer
+                  record={
+                    // A square holds no reason; its row, where read, does.
+                    tableRows.find(isOpened) || opened
+                  }
+                  question={question}
+                />
+              )
+            }
           />
         </Suspense>
       )}
@@ -2813,7 +2883,7 @@ export default function AskRunView({
             onPrev={() => stepTo(-1)}
             onNext={() => stepTo(1)}
             hasPrev={openedAt > 0}
-            hasNext={openedAt >= 0 && openedAt < tableRows.length - 1}
+            hasNext={openedAt >= 0 && openedAt < walked.length - 1}
           />
         </TraceTopicContext.Provider>
       )}

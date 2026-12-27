@@ -102,9 +102,14 @@ describe("the words", () => {
 
   it("list every person's word with its moment", () => {
     const lines = everyWord([by("Asha", nothing), mine(RIGHT)], 2);
+    // In the browser's own language: "Dec 26, 2:02 PM" or "26 Dec, 14:02".
     expect(lines).toEqual([
-      expect.stringMatching(/^Asha: wrong, nothing broke, 26 Dec, \d\d:\d\d$/),
-      expect.stringMatching(/^You: right, 26 Dec, \d\d:\d\d$/),
+      expect.stringMatching(
+        /^Asha: wrong, nothing broke, (26 Dec|Dec 26), \d{1,2}:\d\d(\s[AP]M)?$/,
+      ),
+      expect.stringMatching(
+        /^You: right, (26 Dec|Dec 26), \d{1,2}:\d\d(\s[AP]M)?$/,
+      ),
     ]);
   });
 

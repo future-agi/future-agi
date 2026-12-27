@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -49,9 +50,10 @@ vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
 // The session drawer says which topic it was handed, and where it stands.
 vi.mock("../../../../TracesDrawer/TracesDrawer", () => ({
   /* eslint-disable react/prop-types -- a stand-in */
-  default: ({ topic, projectId, rowData, walk, onClose }) => (
+  default: ({ topic, projectId, rowData, walk, notice, onClose }) => (
     <div role="dialog" aria-label="Session">
       {topic ? `Topic: ${topic.name} at ${topic.href}` : "No topic"}
+      {notice}
       <p>
         {`${rowData.session_id} of ${projectId}, ${walk.index + 1} of ${walk.total}`}
       </p>
@@ -70,6 +72,19 @@ vi.mock("../../../../TracesDrawer/TracesDrawer", () => ({
   ),
   /* eslint-enable react/prop-types */
 }));
+// The timeline draws itself, and a test can press one of its squares.
+const charts = vi.hoisted(() => ({ timeline: null }));
+vi.mock("../viz", async (importOriginal) => {
+  const viz = await importOriginal();
+  const Timeline = viz.AskTimeline;
+  return {
+    ...viz,
+    AskTimeline: (props) => {
+      charts.timeline = props;
+      return <Timeline {...props} />;
+    },
+  };
+});
 // Topics off, as on a deployment without it: no Track as topic to read.
 vi.mock("src/sections/topics/topicsTabFlag", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -465,6 +480,62 @@ describe("a session opened from its answer, in the hub", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog", { name: "Session" })).toBeNull();
     expect(row).toHaveFocus();
+  });
+});
+
+describe("a session past the rows the table has read", () => {
+  const REFUND =
+    "Did the agent say the refund was done while the tool said pending?";
+  const recordOf = (n) => ({
+    id: `s${n}`,
+    unit: "sessions",
+    // Newest first, as both the squares and the table are read.
+    time: new Date(Date.UTC(2026, 10, 30, 10, 60 - n)).toISOString(),
+    excerpt: `Question ${n}`,
+    facets: {},
+    answers: {
+      [CONFIG]: {
+        answer: n % 2 ? "Yes" : "No",
+        confidence: 0.9,
+        explanation: `Reason ${n}.`,
+        status: "completed",
+      },
+    },
+  });
+
+  it("is walked in the squares' order, and says what was asked of it", async () => {
+    // The table has the first two rows of six.
+    http.get.mockImplementation((url) =>
+      url.includes("instant-eval/rows")
+        ? ok({
+            rows: [recordOf(1), recordOf(2)],
+            total: 6,
+            next_cursor: "after-2",
+          })
+        : ok({}),
+    );
+    http.post.mockImplementation(() => ok({}));
+    renderRun(
+      runOf({
+        questions: [{ ...QUESTION, question: REFUND }],
+        records: [1, 2, 3, 4, 5, 6].map(recordOf),
+        counts: { Yes: 3, No: 3 },
+        window: ["2026-11-30T09:00:00Z", "2026-11-30T12:00:00Z"],
+        total: 6,
+        answered: 6,
+      }),
+    );
+    await screen.findByText("Question 1");
+    // Opened from its square, as the timeline does.
+    act(() => charts.timeline.onOpen("s4"));
+    const drawer = await screen.findByRole("dialog", { name: "Session" });
+    expect(drawer).toHaveTextContent("s4 of project-1, 4 of 6");
+    expect(drawer).toHaveTextContent(`${REFUND}No · Reason 4.`);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() =>
+      expect(drawer).toHaveTextContent("s5 of project-1, 5 of 6"),
+    );
+    expect(drawer).toHaveTextContent(`${REFUND}Yes · Reason 5.`);
   });
 });
 

@@ -89,7 +89,7 @@ describe("The bar", () => {
     show();
     await showsTurns([1, 2, 3]);
     const line = button(/^Details of this session: /);
-    expect(line).toHaveTextContent(/1 min 45 s.*3 traces.*\$0\.0001.*user-42/);
+    expect(line).toHaveTextContent(/1 min 45 s.*3 turns.*\$0\.0001.*user-42/);
     fireEvent.click(line);
     const box = screen.getByRole("dialog", { name: "Details of this session" });
     [
@@ -244,7 +244,7 @@ describe("The bar", () => {
       },
     });
     expect(screen.getByTestId("session-facts")).toHaveTextContent(
-      /1 min 45 s.*3 traces.*user-42/,
+      /1 min 45 s.*3 turns.*user-42/,
     );
     await letGo();
   });
