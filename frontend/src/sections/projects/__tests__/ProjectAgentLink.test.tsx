@@ -364,10 +364,27 @@ describe("ProjectAgentLink", () => {
     fireEvent.click(open);
     expect(currentLocation).toEqual({
       pathname: "/dashboard/agents/connected/agent-hosted/overview",
-      search: "?setup=tracing",
+      search: "?setup=project",
     });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onConnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the project an agent that is linked on its page has already", async () => {
+    const [hosted, ...rest] = mocks.agentsResponse.results;
+    const before = mocks.agentsResponse.results;
+    mocks.agentsResponse.results = [
+      { ...hosted, observe_project: { id: "p-9", name: "support-agent" } },
+      ...rest,
+    ];
+    renderLink({ linkedAgent: null });
+    fireEvent.click(screen.getByRole("button", { name: "Link an agent" }));
+    const option = await screen.findByRole("option", {
+      name: /Billing Assistant Voice/,
+    });
+    // Linking it here takes it from that project, as the others' rows say.
+    expect(option).toHaveTextContent("Linked to support-agent");
+    mocks.agentsResponse.results = before;
   });
 
   it("falls back to build environment path when connect agent reading is disabled", async () => {

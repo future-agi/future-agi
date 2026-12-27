@@ -360,6 +360,15 @@ describe("AgentNextSteps", () => {
     expect(currentLocation.search).toBe("");
   });
 
+  it("opens the choice of a project on ?setup=project, also where one is linked", () => {
+    renderCard(codeAgent({ observe_project: PRODUCTION }), "?setup=project");
+    expect(
+      screen.getByTestId("link-tracing-project-panel"),
+    ).toHaveTextContent("Change tracing project");
+    expect(screen.queryByTestId("send-traces-setup")).toBeNull();
+    expect(currentLocation.search).toBe("");
+  });
+
   it("can be hidden in localStorage once linked and restored with Show next steps", () => {
     renderCard(codeAgent({ observe_project: PRODUCTION }));
     fireEvent.click(screen.getByRole("button", { name: "Hide" }));

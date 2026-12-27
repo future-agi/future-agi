@@ -173,12 +173,12 @@ export function LinkAgentPickerDialog({
     );
   };
 
-  // One that is no code agent is linked on its own page, whose step for it is
-  // open there.
+  // One that is no code agent is linked on its own page, whose choice of a
+  // project is open there, also where it has one.
   const openAgent = (agentId: string) => {
     onClose();
     onConnect?.();
-    navigate(`${agentDetailPath(agentId)}?setup=tracing`);
+    navigate(`${agentDetailPath(agentId)}?setup=project`);
   };
 
   const handleConfirmLink = () => {
@@ -307,6 +307,10 @@ export function LinkAgentPickerDialog({
                       .join(" · ")
                   : [
                       agent.source ? sourceLabel(agent.source) : null,
+                      // Whose traffic it is taken for now: linking it moves it.
+                      linksOnItsPage && agent.observeProject
+                        ? linkStatus
+                        : null,
                       notLinkableReason,
                     ]
                       .filter(Boolean)

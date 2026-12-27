@@ -402,7 +402,8 @@ const CONFIRM = {
  *   steps, while Build environment is enabled right away.
  * - Linked agents can hide Next steps (stored in localStorage) and can build
  *   an environment immediately, even while waiting for the first trace.
- * - Supports `?setup=tracing` to auto-open inline Set up tracing.
+ * - Supports `?setup=tracing` to auto-open inline Set up tracing, and
+ *   `?setup=project` the choice of its project, also where it has one.
  */
 export default function AgentNextSteps({ agent }) {
   const navigate = useNavigate();
@@ -421,7 +422,8 @@ export default function AgentNextSteps({ agent }) {
         ? ""
         : `You don't have permission to ${action}.`;
 
-  const setupRequested = searchParams.get("setup") === "tracing";
+  const setup = searchParams.get("setup");
+  const setupRequested = setup === "tracing" || setup === "project";
   const [panelMode, setPanelMode] = useState(null);
   const [confirming, setConfirming] = useState(null);
   const [hidden, setHidden] = useState(() => readHidden(agent.id));
@@ -464,7 +466,7 @@ export default function AgentNextSteps({ agent }) {
     setHidden(false);
     if (isPhone) {
       setPanelMode(null);
-    } else if (!project) {
+    } else if (!project || setup === "project") {
       setPanelMode("link");
     } else if (!isHosted) {
       setPanelMode("setup");
@@ -473,6 +475,7 @@ export default function AgentNextSteps({ agent }) {
     next.delete("setup");
     setSearchParams(next, { replace: true });
   }, [
+    setup,
     setupRequested,
     project,
     isHosted,
