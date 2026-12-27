@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
@@ -1105,7 +1106,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			admitted, rest, err := awaitCanonicalStreamStart(ctx, chunks, errs)
 			errCh = rest
 			if err == nil {
-				first, prefixes, err = waitForManagedStreamStart(ctx, chunks, rest, false, *admitted)
+				first, prefixes, _, err = waitForStreamStart(ctx, ctx, time.Now(), chunks, rest, false, *admitted)
 			}
 			return err
 		})

@@ -346,7 +346,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return // EOF.
 			}
 
-			chunk, done, err := state.parseStreamPayload(msg)
+			var chunk *models.StreamChunk
+			var done bool
+			answer.EventInTurn(ctx, len(msg.Payload), func() { chunk, done, err = state.parseStreamPayload(msg) })
 			if state.begun {
 				models.StreamStarted(ctx)
 			}
@@ -374,6 +376,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if done {
 				return
 			}
+			answer.Taken(ctx, chunks, len(msg.Payload))
 		}
 	}()
 
