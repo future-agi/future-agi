@@ -362,7 +362,9 @@ At startup the gateway probes Redis once via `INFO memory`, `INFO persistence` a
 
 Startup defaults to warn-only (`redis.require_durable: false`). Set `redis.require_durable: true`, `AGENTCC_REDIS_REQUIRE_DURABLE=true`, or pass `--require-durable-state-store` to fail closed at startup whenever the state store is not classified as `durable`.
 
-With Redis, the balance of a prepaid key (`key_type: managed` with `credit_balance`) is kept in Redis. If Redis loses it while the gateway runs, calls on that key get 503 `credit_state_unavailable`, and the gateway logs an error once for the key. A running gateway does not set the balance again, because another gateway may have charged the key since. There are two ways back:
+Without Redis, the balance of a prepaid key (`key_type: managed` with `credit_balance`) is kept in memory. Each restart sets it to `credit_balance` again: earlier spend and top-ups are forgotten, also with a `state_dir`. The gateway warns at the start when it has such keys. To keep their balances, use a durable Redis.
+
+With Redis, the balance of a prepaid key is kept in Redis. If Redis loses it while the gateway runs, calls on that key get 503 `credit_state_unavailable`, and the gateway logs an error once for the key. A running gateway does not set the balance again, because another gateway may have charged the key since. There are two ways back:
 
 - Restore Redis from a backup. The backup does not have what was spent after it was made. The charges that wait in the memory of the gateways are booked on it.
 - Restart one gateway. The key starts at `credit_balance` again. Earlier spend and the charges that wait in the memory of that gateway are then forgotten. Charges that wait in the other gateways are booked.

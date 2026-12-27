@@ -219,6 +219,20 @@ Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps
 `TestACancelNeedsNoPlaceAmongTheLargeReads`,
 `TestAnEndedKeyedBatchTellsItsStatusWithoutItsResults`.
 
+### A gateway without Redis warns about prepaid keys
+
+- Without Redis, a prepaid key (`key_type: managed` with `credit_balance`) starts again at
+  `credit_balance` after every restart, and top-ups are lost. This is as before. The
+  gateway now says so once at the start, with the number of such keys.
+
+**Who notices:** operators of a self-hosted gateway without Redis that has prepaid keys in
+its configuration file.
+
+**What to do:** set `AGENTCC_REDIS_ADDRESS` to a Redis with `noeviction` and an
+append-only file to keep the balances.
+
+Proof: `TestStartWarnsOfPrepaidKeysWithoutRedis`.
+
 ### Batch results have a memory limit on a gateway without Redis
 
 - A gateway without Redis keeps the results of batches in memory. When that memory is
