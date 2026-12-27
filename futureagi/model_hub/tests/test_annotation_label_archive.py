@@ -71,11 +71,12 @@ class TestArchiveLabelService:
             (i for i, sql in enumerate(sqls) if "pg_advisory_xact_lock" in sql),
             None,
         )
+        label_table = AnnotationsLabels._meta.db_table
         lock_idx = next(
             (
                 i
                 for i, sql in enumerate(sqls)
-                if "FOR NO KEY UPDATE" in sql and "annotations_labels" in sql.lower()
+                if "FOR NO KEY UPDATE" in sql and label_table in sql.lower()
             ),
             None,
         )
@@ -209,7 +210,15 @@ class TestRestoreLabelCascadeScoresCommand:
             deleted_at=None,
             queue_item=deleted_qi,
         )
-        # Two cascade rows sharing (source, label, annotator, queue_item) ->
+        active_qi = QueueItem.objects.create(
+            queue=queue,
+            source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
+            observation_span_id=span_dup,
+            organization=organization,
+            workspace=workspace,
+            deleted=False,
+        )
+        # Two cascade rows sharing (source, label, annotator, active queue_item) ->
         # forces IntegrityError fallback: one restored, one left deleted.
         s_dup_1 = self._make_score(
             organization=organization,
@@ -219,6 +228,7 @@ class TestRestoreLabelCascadeScoresCommand:
             span_id=span_dup,
             deleted=True,
             deleted_at=None,
+            queue_item=active_qi,
         )
         s_dup_2 = self._make_score(
             organization=organization,
@@ -228,6 +238,7 @@ class TestRestoreLabelCascadeScoresCommand:
             span_id=span_dup,
             deleted=True,
             deleted_at=None,
+            queue_item=active_qi,
         )
         # Unmentioned archived label -> must stay untouched
         s_other = self._make_score(
