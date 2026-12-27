@@ -27,12 +27,15 @@ import { cap, dateOf, factsLine } from "./screenWords";
 
 const DOWN = "solar:alt-arrow-down-linear";
 
+// Named only where there is a reading, and this person may answer it.
+const JUDGE = "R, W";
 const KEYS = [
   ["J, K", "Next, previous session"],
   ["Shift J, Shift K", "Next, previous turn"],
   ["O", "Open the trace of the turn one is on"],
   ["/", "Search"],
   ["A", "Annotate"],
+  [JUDGE, "In the AI's reading: right, wrong"],
   ["1 to 9", "Answer a label and go on"],
   ["Esc", "Close what is open"],
 ];
@@ -153,7 +156,8 @@ Facts.propTypes = {
   coverage: PropTypes.object,
 };
 
-function KeysBox({ anchor, onClose }) {
+function KeysBox({ anchor, judges = false, onClose }) {
+  const rows = KEYS.filter(([keys]) => judges || keys !== JUDGE);
   return (
     <Popover
       open={Boolean(anchor)}
@@ -187,7 +191,7 @@ function KeysBox({ anchor, onClose }) {
           "& kbd": kbdSx,
         }}
       >
-        {KEYS.map(([keys, does]) => (
+        {rows.map(([keys, does]) => (
           <div key={keys}>
             <dt>{does}</dt>
             <dd>
@@ -201,7 +205,11 @@ function KeysBox({ anchor, onClose }) {
     </Popover>
   );
 }
-KeysBox.propTypes = { anchor: PropTypes.any, onClose: PropTypes.func };
+KeysBox.propTypes = {
+  anchor: PropTypes.any,
+  judges: PropTypes.bool,
+  onClose: PropTypes.func,
+};
 
 /** The menu. A line of it: `{id, text, on, onClick, to, href, key, busy}`,
  * `on` for one that is switched; null is a line between two groups. */
@@ -341,6 +349,7 @@ export default function SessionBar({
   menu,
   moreRef,
   keysAnchor = null,
+  judges = false,
   onKeys,
   shareOpen = false,
   onShare,
@@ -428,7 +437,11 @@ export default function SessionBar({
           </IconButton>
         </Tooltip>
       )}
-      <KeysBox anchor={keysAnchor} onClose={() => onKeys(null)} />
+      <KeysBox
+        anchor={keysAnchor}
+        judges={judges}
+        onClose={() => onKeys(null)}
+      />
       {shareOpen && (
         <ShareDialog
           open
@@ -458,6 +471,8 @@ SessionBar.propTypes = {
   menu: PropTypes.arrayOf(PropTypes.array).isRequired,
   moreRef: PropTypes.any,
   keysAnchor: PropTypes.any,
+  // There is a reading this person may answer.
+  judges: PropTypes.bool,
   onKeys: PropTypes.func,
   shareOpen: PropTypes.bool,
   onShare: PropTypes.func,

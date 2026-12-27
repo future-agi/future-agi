@@ -29,12 +29,7 @@ import selectedWords from "./selectedWords";
 import { count, factsLine } from "./screenWords";
 import { callsOf, MAX_LOADED_TRACES } from "./sessionView";
 import useFind from "./useFind";
-import {
-  breakOf,
-  brokeTraceOf,
-  knowsBreak,
-  langOf,
-} from "./useSessionReading";
+import { breakOf, brokeTraceOf, knowsBreak, langOf } from "./useSessionReading";
 import WordsGone from "./WordsGone";
 
 // One open conversation: the left column with its turns, and the words with
@@ -208,6 +203,7 @@ const SessionBody = React.forwardRef(function SessionBody(
     drawn = false,
     labels,
     can = false,
+    judges,
     removal = null,
     onOpenTrace,
     given,
@@ -231,6 +227,7 @@ const SessionBody = React.forwardRef(function SessionBody(
   // of them. While somebody answers labels it is hidden until asked for.
   const column = useRef(null);
   const wordsDrawn = useRef(false);
+  const isJudged = Boolean(judges) && judges.current === sessionId;
   const placeRef = useRef(null);
   const hold = useCallback((change) => {
     if (placeRef.current) placeRef.current.keep(change);
@@ -240,7 +237,8 @@ const SessionBody = React.forwardRef(function SessionBody(
     id: sessionId,
     reading: session.reading,
     column: wide ? column : null,
-    late: !fromTopic && wordsDrawn.current,
+    // Whoever came for it waits for nothing.
+    late: !fromTopic && wordsDrawn.current && !isJudged,
     keep: wide ? null : hold,
   });
   const laid = useLaid({
@@ -413,6 +411,33 @@ const SessionBody = React.forwardRef(function SessionBody(
     onTell: setTold,
   });
   placeRef.current = place;
+
+  // Whoever judges one after the other (`judges`) has the focus on the buttons
+  // of this one's reading once they are there: its row may say what broke
+  // before one can answer it. Where there is nothing to answer it goes to what
+  // the reading has, or without one to the words. It is taken from nobody who
+  // went elsewhere meanwhile.
+  useEffect(() => {
+    const box = root.current;
+    if (!isJudged || !box) return;
+    const holder = document.activeElement;
+    if (holder !== box && holder !== document.body) {
+      judges.current = null;
+      return;
+    }
+    const answer = box.querySelector(".claimed [aria-keyshortcuts='R']");
+    const isComing =
+      waiting ||
+      (ready && !drawn) ||
+      session.waiting ||
+      Boolean(session.reading && !reading1);
+    if (!answer && isComing) return;
+    judges.current = null;
+    const button =
+      answer ?? box.querySelector(".claimed button, .stuck[data-on] button");
+    if (button) button.focus({ preventScroll: true });
+    else place.focusWords();
+  });
 
   // What the tools gave back in the turn that broke is a part of what is
   // looked through. It is asked for only for a reading, and only where tools
@@ -658,9 +683,7 @@ const SessionBody = React.forwardRef(function SessionBody(
   const noList = status === "failed" || (facts?.traces ?? total ?? 0) < 2;
   // Words that are not stored any more, of a conversation that is known.
   const isGone =
-    ready &&
-    exchanges.length === 0 &&
-    Boolean(words.gone || session.reading);
+    ready && exchanges.length === 0 && Boolean(words.gone || session.reading);
   // The place of the reading is there with it, or held where the opener knows
   // that there is one; else nothing stands there, no gap and no word.
   const holds = awaitsReading || fromTopic;
@@ -718,11 +741,7 @@ const SessionBody = React.forwardRef(function SessionBody(
   );
 
   const column1 = (
-    <section
-      ref={column}
-      className="claim"
-      aria-label={`About this ${unit}`}
-    >
+    <section ref={column} className="claim" aria-label={`About this ${unit}`}>
       <div className="read">
         {claim}
         {wide && isThere && listed && (
@@ -941,6 +960,8 @@ SessionBody.propTypes = {
   labels: PropTypes.object,
   // Whether this person may answer the reading.
   can: PropTypes.bool,
+  // A ref: the session somebody went to with J or K from another one's reading.
+  judges: PropTypes.object,
   // Remove from topic, where the opener does it itself.
   removal: PropTypes.object,
   // Opens a trace by its id.

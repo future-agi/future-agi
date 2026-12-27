@@ -248,8 +248,16 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   // Whether the words take the focus once they are there.
   const takesFocus = useRef(false);
   const walked = useRef(false);
+  // The one gone to from in here: the drawer is told its id by the opener, and
+  // does not take that for another one opened from the page behind.
+  const own = useRef(null);
+  // The one gone to with J or K from another one's reading: whoever judges one
+  // after the other stays there, on the same two buttons (SessionBody).
+  const judges = useRef(null);
   const goTo = (id, stay) => {
+    judges.current = null;
     walked.current = true;
+    own.current = walk ? id : null;
     takesFocus.current = !stay;
     // Until its words are there the screen itself holds it, so that a key
     // pressed meanwhile is not the page's.
@@ -482,6 +490,9 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   }, [isReady, sessionId, showsForm]);
   const toWords = useRef(null);
   toWords.current = () => {
+    const isOwn = own.current !== null && own.current === sessionId;
+    own.current = null;
+    if (isOwn) return;
     takesFocus.current = !isReady;
     if (isReady) body.current?.focusWords();
     else root.current?.focus({ preventScroll: true });
@@ -563,7 +574,17 @@ const SessionScreen = React.forwardRef(function SessionScreen(
         body.current?.turnStep(way);
       } else if (near) {
         take();
-        step(way);
+        // Also while the one before is still on its way there.
+        const inReading =
+          Boolean(target.closest?.(".claimed, .stuck")) ||
+          (target === box && judges.current === sessionId);
+        const next = way > 0 ? near.nextId : near.prevId;
+        step(way, inReading);
+        if (inReading && next && !listOpen) {
+          judges.current = next;
+          // Until the next one's reading is there no key is the page's.
+          box.focus({ preventScroll: true });
+        }
       }
       return;
     }
@@ -814,6 +835,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
         menu={menu}
         moreRef={moreRef}
         keysAnchor={keysAnchor}
+        judges={canJudge && Boolean(session.reading)}
         onKeys={setKeysAnchor}
         shareOpen={sharing}
         onShare={setSharing}
@@ -860,6 +882,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
             drawn={drawn}
             labels={outcomeLabels}
             can={canJudge}
+            judges={judges}
             removal={removal}
             onOpenTrace={(traceId) => setTrace({ traceId, open: true })}
             unit={unit}

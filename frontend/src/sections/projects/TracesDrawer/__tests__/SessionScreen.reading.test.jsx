@@ -1,4 +1,5 @@
-import React from "react";
+/* eslint-disable react/prop-types -- a list that stands in for the page's */
+import React, { useEffect, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   app,
@@ -9,6 +10,7 @@ import {
   resetApp,
   serve,
   SESSION,
+  showsSession,
   showsTurns,
   TRACE,
   traceRows,
@@ -39,6 +41,10 @@ vi.mock("src/sections/topics/explore/observe/useTopicsReadable", () => ({
       : { readable: false, asking: false, unit: "sessions" },
 }));
 
+vi.mock("src/sections/projects/runPermission", () => ({
+  useCanStartRuns: () => true,
+}));
+
 const A = SESSION(1);
 const B = SESSION(2);
 const OPEN = { readable: true, asking: false, unit: "sessions" };
@@ -52,7 +58,9 @@ const rows = (n, at, more = {}) =>
   traceRows(n, (k) =>
     k + 1 === at
       ? { output: BROKEN, ...more }
-      : { output: `Reply ${k + 1}. ${"It says a good deal more. ".repeat(20)}` },
+      : {
+          output: `Reply ${k + 1}. ${"It says a good deal more. ".repeat(20)}`,
+        },
   );
 const diagnosis = (n, at) =>
   found({
@@ -174,6 +182,10 @@ describe("A session that was read, opened in Observe", () => {
     });
     // It opened at its beginning, every reply open, and stays so.
     expect(document.querySelectorAll(".reply.open")).toHaveLength(3);
+    fireEvent.keyDown(screen.getByTestId("session-screen"), { key: "?" });
+    expect(
+      screen.getByRole("dialog", { name: "Keyboard shortcuts" }),
+    ).toHaveTextContent("In the AI's reading: right, wrong");
   });
 
   it("asks for no reading without Topics, and holds no place for one", async () => {
@@ -187,6 +199,11 @@ describe("A session that was read, opened in Observe", () => {
     expect(document.querySelector(".claimed, .here")).toBeNull();
     // One trace leaves the column to the facts.
     expect(screen.getByRole("heading", { name: "Details" })).toBeVisible();
+    // Nor does the list of the keys name one.
+    fireEvent.keyDown(screen.getByTestId("session-screen"), { key: "?" });
+    const keys = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(keys).toHaveTextContent("Annotate");
+    expect(keys).not.toHaveTextContent("AI");
   });
 
   it("holds the place from the first paint only where the opener knows of one", async () => {
@@ -321,5 +338,133 @@ describe("A session opened from its topic", () => {
       ),
     ).toBeVisible();
     expect(screen.queryByTestId("session-missing")).toBeNull();
+  });
+});
+
+describe("The list a conversation was opened from", () => {
+  const ids = [A, B];
+  // What the topic page's own list does with what the screen gives it.
+  function List({ onPick, onShow, onClose, register }) {
+    const at = useRef(0);
+    const line = useRef(null);
+    useEffect(() => {
+      register((way) => {
+        at.current += way;
+        onShow(ids[at.current]);
+      });
+      line.current.focus();
+      return () => register(null);
+      // Once, as it opens.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    return (
+      <div className="list" role="group" aria-label="The list">
+        <button type="button" ref={line} onClick={() => onPick(B)}>
+          The other one
+        </button>
+        <button type="button" onClick={() => onClose({ back: true })}>
+          Close the list
+        </button>
+      </div>
+    );
+  }
+  function Page({ onSeen = () => {}, ...props }) {
+    const [id, setId] = useState(A);
+    const index = ids.indexOf(id);
+    return drawer({
+      rowData: { session_id: id },
+      topic: TOPIC,
+      known: known(id, 3, 2),
+      awaitsReading: true,
+      onSeen,
+      walk: {
+        index,
+        total: 2,
+        which: "unresolved",
+        prevId: ids[index - 1] ?? null,
+        nextId: ids[index + 1] ?? null,
+        List,
+        onOpen: setId,
+      },
+      ...props,
+    });
+  }
+  const box = () => screen.getByTestId("session-screen");
+  const serveBoth = () =>
+    serveRead(
+      { [A]: rows(3, 2), [B]: rows(3, 2) },
+      { [A]: read(A, 3, 2), [B]: read(B, 3, 2) },
+    );
+  const place = () =>
+    screen.findByRole("button", { name: /^Session 1 of 2 unresolved/ });
+
+  it("opens from its place, and Escape goes back to where one was", async () => {
+    serveBoth();
+    const onSeen = vi.fn();
+    render(<Page onSeen={onSeen} />);
+    await waitFor(() => expect(onSeen).toHaveBeenCalledWith(A), {
+      timeout: 4000,
+    });
+    fireEvent.click(await place());
+    const line = screen.getByRole("button", { name: "The other one" });
+    expect(line).toHaveFocus();
+    // J moves in the list: the words follow and the focus stays.
+    fireEvent.keyDown(line, { key: "j" });
+    await showsSession(B);
+    await waitFor(() => expect(here(2)).toHaveTextContent("Broke here"));
+    expect(line).toHaveFocus();
+    await soon(1200);
+    // Run past is not opened.
+    expect(onSeen).not.toHaveBeenCalledWith(B);
+    fireEvent.keyDown(line, { key: "Escape" });
+    await showsSession(A);
+    expect(screen.queryByRole("group", { name: "The list" })).toBeNull();
+    expect(await place()).toHaveFocus();
+  });
+
+  it("closes with the one that is picked, whose words take the focus", async () => {
+    serveBoth();
+    render(<Page />);
+    fireEvent.click(await place());
+    fireEvent.click(screen.getByRole("button", { name: "The other one" }));
+    await showsSession(B);
+    expect(screen.queryByRole("group", { name: "The list" })).toBeNull();
+    await waitFor(() => expect(box().querySelector(".talk")).toHaveFocus());
+  });
+
+  it("is walked from the reading without leaving it", async () => {
+    serveBoth();
+    render(<Page />);
+    const right = () => screen.findByRole("button", { name: "Right" });
+    (await right()).focus();
+    fireEvent.keyDown(await right(), { key: "j" });
+    await showsSession(B);
+    await waitFor(async () => expect(await right()).toHaveFocus());
+  });
+
+  // Of a list that knows nothing of readings.
+  const plain = { topic: null, known: null, awaitsReading: false };
+
+  it("is walked from the reading also where the next one's comes later", async () => {
+    serveBoth();
+    render(<Page {...plain} />);
+    const right = () => screen.findByRole("button", { name: "Right" });
+    (await right()).focus();
+    fireEvent.keyDown(await right(), { key: "j" });
+    expect(box()).toHaveFocus();
+    await showsSession(B);
+    await waitFor(async () => expect(await right()).toHaveFocus());
+    expect(box()).toHaveAttribute("data-session-id", B);
+  });
+
+  it("gives the focus to the words of a next one that was not read", async () => {
+    serveRead({ [A]: rows(3, 2), [B]: rows(3, 2) }, { [A]: read(A, 3, 2) });
+    render(<Page {...plain} />);
+    const right = await screen.findByRole("button", { name: "Right" });
+    right.focus();
+    fireEvent.keyDown(right, { key: "j" });
+    await showsSession(B);
+    await waitFor(() => expect(box().querySelector(".talk")).toHaveFocus());
+    expect(screen.queryByRole("button", { name: "Right" })).toBeNull();
   });
 });
