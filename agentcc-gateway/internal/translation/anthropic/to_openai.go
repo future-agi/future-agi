@@ -136,8 +136,11 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 			}
 			out.Extra["reasoning_effort"] = levelJSON
 		}
-	} else if req.Thinking != nil {
-		drops = append(drops, "thinking_unsupported")
+	} else {
+		out.Effort = askedEffort(req.OutputConfig)
+		if req.Thinking != nil {
+			drops = append(drops, "thinking_unsupported")
+		}
 	}
 
 	// ── Build messages slice ───────────────────────────────────────────────────
@@ -828,9 +831,10 @@ func ApplyGemini4Thinking(body []byte, targetModel string, req *models.ChatCompl
 		if req.Extra == nil {
 			req.Extra = make(map[string]json.RawMessage)
 		}
-		req.Extra["reasoning_effort"] = levelJSON
+		req.Extra["reasoning_effort"], req.Effort = levelJSON, ""
 		return removeDrop(drops, "thinking_unsupported")
 	}
+	req.Effort = askedEffort(parsed.OutputConfig)
 
 	// Non-gemini-4 target: if the inbound model name was gemini-4-* before
 	// routing/aliasing, undo any reasoning_effort set during RequestToCanonical.
@@ -844,6 +848,19 @@ func ApplyGemini4Thinking(body []byte, targetModel string, req *models.ChatCompl
 		drops = append(drops, "thinking_unsupported")
 	}
 	return drops
+}
+
+// askedEffort is output_config.effort in the words of chat completions, which are the same.
+// A thinking budget is a number of tokens and says no level; it is named as before.
+func askedEffort(config *OutputConfig) string {
+	if config == nil {
+		return ""
+	}
+	level := strings.ToLower(strings.TrimSpace(config.Effort))
+	if !slices.Contains(models.EffortLevels, level) {
+		return ""
+	}
+	return level
 }
 
 func hasDrop(drops []string, target string) bool {

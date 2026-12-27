@@ -26,6 +26,9 @@ func WithoutAddedParts(req *ChatCompletionRequest) *ChatCompletionRequest {
 func WithoutSettings(req *ChatCompletionRequest, settings Added) *ChatCompletionRequest {
 	before := *req
 	before.SettingsAsBefore |= settings & AddsSettings
+	if settings&AddsEffort != 0 {
+		return before.WithoutEffort()
+	}
 	return &before
 }
 

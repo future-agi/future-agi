@@ -56,6 +56,12 @@ type toolSchemaAdder interface {
 	AddsToolSchemas(*models.ChatCompletionRequest) bool
 }
 
+// effortTaker is an adapter that can be sent reasoning_effort, and says whether it takes any
+// level of it.
+type effortTaker interface {
+	TakesEffort(*models.ChatCompletionRequest) (takes, anyLevel bool)
+}
+
 type partsAdder interface {
 	AddsParts(*models.ChatCompletionRequest) models.Added
 }
@@ -103,6 +109,10 @@ func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at ho
 			first.Request = models.WithEarlierTools(first.Request)
 		}
 	}
+	level, longer := h.effortFor(rc, at, provider, req)
+	if level != "" {
+		first.Request = models.WithEffort(first.Request, level)
+	}
 	if req.TranslatedFrom == "google" { // its translation left the pictures out
 		if without := models.WithoutResultPictures(first.Request); without != first.Request {
 			earlier.LeftOut = append(earlier.LeftOut, models.ResultPicturesPart)
@@ -114,8 +124,14 @@ func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at ho
 	if parts, ok := provider.(partsAdder); ok {
 		added := parts.AddsParts(first.Request)
 		forms.more, forms.settings = added&models.AddsPart != 0, added&^models.AddsPart
-		forms.documented = documentsSettings(provider) || h.schemas.documentedBy(provider)
 	}
+	if level != "" {
+		forms.settings |= models.AddsEffort
+		if longer {
+			forms.settings |= models.AddsWork
+		}
+	}
+	forms.documented = documentsSettings(provider) || h.schemas.documentedBy(provider)
 	if forms.more || forms.settings != models.AddsNothing {
 		forms.asked = schemaSentOf(rc, provider, req)
 	}
@@ -124,10 +140,11 @@ func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at ho
 		first, forms.more = models.SentForm{Request: models.WithoutOtherParts(first.Request), LeftOut: without}, false
 	}
 	first.Request = h.withoutSettings(rc, &forms, first.Request, late)
+	first.LeftOut, earlier.LeftOut = models.NameEffort(first.Request, first.LeftOut), models.NameEffort(earlier.Request, earlier.LeftOut)
 	if !forms.schema && !forms.tools && !forms.more && forms.settings == models.AddsNothing { // nothing is added
 		return attemptForms{first: first}
 	}
-	if failedHere(rc, at, req) || !forms.more && h.leftOut(rc, forms.together(req), forms.within) {
+	if failedHere(rc, at, req) || !forms.more && h.leftOut(rc, forms.together(first.Request), forms.within) {
 		return attemptForms{first: earlier}
 	}
 	forms.first, forms.earlier = first, &earlier
@@ -153,6 +170,43 @@ func (h *Handlers) withoutSettings(rc *models.RequestContext, forms *attemptForm
 		forms.settings &^= models.AddsWork
 	}
 	return models.WithoutSettings(req, without)
+}
+
+// effortFor is the level of reasoning that a translated client asked for, in the words of the
+// model that this attempt asks, and "" when it stays behind. longer says that an answer can
+// take more time with it. Claude has a table of its own (models.ClaudeEffort), which its
+// adapters read. Any other model is sent a level only where the pages of its API have one,
+// and one that the model database says it has.
+func (h *Handlers) effortFor(rc *models.RequestContext, at hop, provider providers.Provider, req *models.ChatCompletionRequest) (level string, longer bool) {
+	if req.Effort == "" {
+		return "", false
+	}
+	with := models.WithEffort(req, req.Effort)
+	if claude, ok := provider.(interface {
+		ChatRouteDrops(*models.ChatCompletionRequest) (models.ChatRoute, []string)
+	}); ok {
+		route, drops := claude.ChatRouteDrops(with)
+		if route == models.RouteMessages || route == models.RouteBedrock {
+			if slices.Contains(drops, "reasoning_effort") {
+				return "", false
+			}
+			return req.Effort, false // AddsParts says whether it takes longer
+		}
+	}
+	host, ok := provider.(effortTaker)
+	if !ok {
+		return "", false
+	}
+	takes, anyLevel := host.TakesEffort(with)
+	info := h.modelOf(rc, at, req)
+	switch {
+	case !takes, info == nil && !anyLevel, info != nil && !info.Capabilities.Reasoning:
+		return "", false
+	case anyLevel:
+		return req.Effort, info.WorksLonger(req.Effort)
+	}
+	level = info.EffortFor(req.Effort)
+	return level, info.WorksLonger(level)
 }
 
 func (forms *attemptForms) eachSetting() []models.Added {
@@ -258,7 +312,7 @@ func (h *Handlers) tellsTools(rc *models.RequestContext) {
 
 // sameParts reports whether two forms of one request have the same added parts.
 func sameParts(a, b *models.ChatCompletionRequest) bool {
-	return a == b || a.AsBefore == b.AsBefore && a.SchemaAsBefore == b.SchemaAsBefore && a.ToolsAsBefore == b.ToolsAsBefore && a.SettingsAsBefore == b.SettingsAsBefore && models.SameFormat(a.ResponseFormat, b.ResponseFormat) &&
+	return a == b || a.AsBefore == b.AsBefore && a.SchemaAsBefore == b.SchemaAsBefore && a.ToolsAsBefore == b.ToolsAsBefore && a.SettingsAsBefore == b.SettingsAsBefore && a.SendsAskedEffort() == b.SendsAskedEffort() && models.SameFormat(a.ResponseFormat, b.ResponseFormat) &&
 		slices.EqualFunc(a.Messages, b.Messages, func(a, b models.Message) bool { return bytes.Equal(a.Content, b.Content) })
 }
 
@@ -348,7 +402,8 @@ func (forms attemptForms) afterFirst(err error) attemptForms {
 	}
 	without := models.WithoutOtherParts(models.WithEarlierTools(models.WithEarlierSchema(forms.first.Request)))
 	forms.schema, forms.tools, forms.more = false, false, false
-	forms.first = models.SentForm{Request: models.WithoutSettings(without, models.AddsSettings&^forms.settings), LeftOut: earlier.LeftOut}
+	without = models.WithoutSettings(without, models.AddsSettings&^forms.settings)
+	forms.first = models.SentForm{Request: without, LeftOut: models.NameEffort(without, earlier.LeftOut)}
 	return forms
 }
 
@@ -358,11 +413,11 @@ func (forms attemptForms) afterFirst(err error) attemptForms {
 var (
 	placed = map[models.Added]*regexp.Regexp{
 		models.AddsMarks:  regexp.MustCompile(`(?i)cache_control|cache ?(point|breakpoint|checkpoint)|prompt.caching`),
-		models.AddsEffort: regexp.MustCompile(`(?i)output_config\.effort|reasoning_effort`),
+		models.AddsEffort: regexp.MustCompile(`(?i)output_config\.effort|reasoning[._]effort`),
 	}
 	named = map[models.Added]*regexp.Regexp{
 		models.AddsMarks:  placed[models.AddsMarks],
-		models.AddsEffort: regexp.MustCompile(`(?i)output_config|reasoning_effort|\beffort\b`),
+		models.AddsEffort: regexp.MustCompile(`(?i)output_config|reasoning[._]effort|\beffort\b`),
 	}
 )
 
@@ -400,8 +455,10 @@ func blamesTools(status int) bool {
 }
 
 // notTheReason reports whether settings are all that was added, and err surely has another
-// reason: a limit, an overload, a failure of the vendor's own server, or a lack of time
-// for a setting that needs none. The attempt then ends as it did before there were two
+// reason: a limit, an overload, a lack of time for a setting that needs none, or a failure
+// of the vendor's own server while another try follows. After the last try nobody is asked
+// again, so then the request goes out once more without them: they can be the reason after
+// all. The attempt otherwise ends as it did before there were two
 // forms, and a next try goes out as this one did. Claude keeps another cache for another
 // effort, so a try without it would pay the whole conversation once more:
 // https://platform.claude.com/docs/en/build-with-claude/effort (best practices)
@@ -419,7 +476,7 @@ func (forms attemptForms) notTheReason(ctx context.Context, err error) bool {
 	case http.StatusTooManyRequests, http.StatusServiceUnavailable, statusOverloaded:
 		return true
 	default:
-		return forms.documented && (status == 0 || status >= 500)
+		return forms.documented && (status == 0 || status >= 500 && routing.TryFollows(ctx, err))
 	}
 }
 

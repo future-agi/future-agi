@@ -61,6 +61,9 @@ type ChatCompletionRequest struct {
 	// FormatBefore is the response format that a translated request went out with
 	// before the gateway carried the schema of its answer over (added_parts.go).
 	FormatBefore *ResponseFormat `json:"-"`
+	// Effort is the level of reasoning that a translated client asks for, one of
+	// EffortLevels (asked_effort.go).
+	Effort string `json:"-"`
 	// These mark the earlier form of an attempt: every adapter sends the schema of its
 	// answer, those of its functions, its messages, and these of its settings as it did
 	// before the gateway added anything to a client's request (added_parts.go).

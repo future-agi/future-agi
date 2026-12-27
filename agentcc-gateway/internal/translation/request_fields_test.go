@@ -45,7 +45,7 @@ func TestEveryRequestFieldIsSentOrNamed(t *testing.T) {
 				"thinking":             {value: `{"type":"enabled","budget_tokens":1024}`},
 				"output_config.format": {value: `{"type":"json_schema","schema":{"type":"object"}}`},
 				"output_format":        {value: `{"type":"json_schema","schema":{"type":"object"}}`},
-				"output_config.effort": {value: `"low"`, reason: "sent to Gemini 4, not named for the others yet"},
+				"output_config.effort": {value: `"low"`},
 				"billing_policy":       {value: `{"type":"x"}`}, "cache_control": {value: `{"type":"ephemeral"}`, reason: "a mark for the provider's prompt cache, changes no answer; the route names it"}, "compaction": {value: `{"type":"x"}`},
 				"container": {value: `"c"`}, "context_management": {value: `{"edits":[{"type":"x"}]}`}, "diagnostics": {value: `{"x":1}`},
 				"fallback_credit_token": {value: `"t"`}, "inference_geo": {value: `"us"`}, "mcp_servers": {value: `[{"type":"url"}]`},

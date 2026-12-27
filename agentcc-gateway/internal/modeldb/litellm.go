@@ -98,6 +98,7 @@ type liteLLMEntry struct {
 	SupportsSystemMessages          bool     `json:"supports_system_messages"`
 	SupportsPromptCaching           bool     `json:"supports_prompt_caching"`
 	SupportsReasoning               bool     `json:"supports_reasoning"`
+	statedEfforts
 }
 
 // parseLiteLLM parses a LiteLLM-format catalogue. With strict, as for a
@@ -221,6 +222,8 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 			},
 			DeprecationDate: entry.DeprecationDate,
 			Regions:         entry.SupportedRegions,
+			Efforts:         entry.efforts(),
+			OwnEffort:       entry.Default,
 		}
 
 		models[key] = m

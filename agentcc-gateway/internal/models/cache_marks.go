@@ -2,6 +2,7 @@ package models
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -129,7 +130,7 @@ func addsCacheMarks(route ChatRoute, req *ChatCompletionRequest) bool {
 // for how long, not where they stand, for that moves on with each turn of a conversation.
 func (r *ChatCompletionRequest) SettingText(setting Added) string {
 	if setting == AddsEffort {
-		return ClaudeEffort(r)
+		return cmp.Or(ClaudeEffort(r), string(r.Extra[reasoningEffort]))
 	}
 	var text strings.Builder
 	if setting != AddsMarks {
@@ -218,12 +219,13 @@ func BedrockTakesToolMark(model string) bool {
 	return strings.Contains(strings.ToLower(model), "claude")
 }
 
-// TakeCacheMarks gives r, a Clone of original, its marks: they have no field in the JSON
-// of a chat request.
+// TakeCacheMarks gives r, a Clone of original, its marks and its effort: they have no field
+// in the JSON of a chat request.
 func (r *ChatCompletionRequest) TakeCacheMarks(original *ChatCompletionRequest) {
 	if original == nil {
 		return
 	}
+	r.Effort = original.Effort
 	for i := range min(len(r.Messages), len(original.Messages)) {
 		r.Messages[i].CacheMarks = slices.Clone(original.Messages[i].CacheMarks)
 	}
