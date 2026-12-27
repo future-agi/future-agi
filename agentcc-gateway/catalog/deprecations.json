@@ -37,19 +37,19 @@
       "source": "https://platform.openai.com/docs/deprecations"
     },
     "azure/gpt-image-1-mini": {
-      "shutdown_date": "2027-04-07",
-      "replacement": "gpt-image-2",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+      "shutdown_date": "2027-03-01",
+      "replacement": "gpt-image-2.6-flare",
+      "source": "https://learn.microsoft.com/azure/foundry/concepts/model-lifecycle-retirement"
     },
     "azure/gpt-image-1.5": {
-      "shutdown_date": "2026-12-16",
-      "replacement": "gpt-image-2",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+      "shutdown_date": "2027-03-01",
+      "replacement": "gpt-image-2.6-flare",
+      "source": "https://learn.microsoft.com/azure/foundry/concepts/model-lifecycle-retirement"
     },
     "azure/gpt-image-1.5-2025-12-16": {
-      "shutdown_date": "2026-12-16",
-      "replacement": "gpt-image-2",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+      "shutdown_date": "2027-03-01",
+      "replacement": "gpt-image-2.6-flare",
+      "source": "https://learn.microsoft.com/azure/foundry/concepts/model-lifecycle-retirement"
     },
     "gemini-2.5-flash-image": {
       "shutdown_date": "2027-03-15",
@@ -85,111 +85,6 @@
       "shutdown_date": "2026-06-25",
       "replacement": "gemini-3.1-flash-image",
       "source": "https://ai.google.dev/gemini-api/docs/deprecations"
-    },
-    "api.openai.com/gpt-5": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-6.2-sol",
-      "source": "https://platform.openai.com/docs/deprecations"
-    },
-    "api.openai.com/gpt-5-mini": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-6.1-terra",
-      "source": "https://platform.openai.com/docs/deprecations"
-    },
-    "api.openai.com/gpt-5-nano": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-6-luna",
-      "source": "https://platform.openai.com/docs/deprecations"
-    },
-    "api.openai.com/gpt-5-pro": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-6.2-sol",
-      "source": "https://platform.openai.com/docs/deprecations"
-    },
-    "api.openai.com/o3": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-6.2-sol",
-      "source": "https://platform.openai.com/docs/deprecations"
-    },
-    "api.openai.com/o3-pro": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-6.2-sol",
-      "source": "https://platform.openai.com/docs/deprecations"
-    },
-    "openrouter.ai/codestral-2508": {
-      "shutdown_date": "2026-12-31",
-      "replacement": "devstral-latest",
-      "source": "https://openrouter.ai/models"
-    },
-    "api.openai.com/gpt-5-2025-08-07": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-6.2-sol",
-      "source": "https://platform.openai.com/docs/deprecations"
-    },
-    "api.openai.com/gpt-5-mini-2025-08-07": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-6.1-terra",
-      "source": "https://platform.openai.com/docs/deprecations"
-    },
-    "api.openai.com/gpt-5-nano-2025-08-07": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-6-luna",
-      "source": "https://platform.openai.com/docs/deprecations"
-    },
-    "api.openai.com/gpt-5-pro-2025-10-06": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-6.2-sol",
-      "source": "https://platform.openai.com/docs/deprecations"
-    },
-    "api.openai.com/o3-2025-04-16": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-6.2-sol",
-      "source": "https://platform.openai.com/docs/deprecations"
-    },
-    "api.openai.com/o3-pro-2025-06-10": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-6.2-sol",
-      "source": "https://platform.openai.com/docs/deprecations"
-    },
-    "azure/gpt-5": {
-      "shutdown_date": "2027-02-09",
-      "replacement": "gpt-6.2-sol",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
-    },
-    "azure/gpt-5-2025-08-07": {
-      "shutdown_date": "2027-02-09",
-      "replacement": "gpt-6.2-sol",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
-    },
-    "azure/gpt-5-mini": {
-      "shutdown_date": "2027-02-09",
-      "replacement": "gpt-6.1-terra",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
-    },
-    "azure/gpt-5-mini-2025-08-07": {
-      "shutdown_date": "2027-02-09",
-      "replacement": "gpt-6.1-terra",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
-    },
-    "azure/gpt-5-nano": {
-      "shutdown_date": "2027-02-09",
-      "replacement": "gpt-6-luna",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
-    },
-    "azure/gpt-5-nano-2025-08-07": {
-      "shutdown_date": "2027-02-09",
-      "replacement": "gpt-6-luna",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
-    },
-    "azure/gpt-5-pro": {
-      "shutdown_date": "2027-04-07",
-      "replacement": "gpt-6.2-sol",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
-    },
-    "azure/gpt-5-pro-2025-10-06": {
-      "shutdown_date": "2027-04-07",
-      "replacement": "gpt-6.2-sol",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
     }
   },
   "vendor_refuses": {
@@ -295,6 +190,18 @@
         "gpt-4.1-nano-2025-04-14": {"shutdown_date": "2026-10-23", "replacement": "gpt-5.6-luna"},
         "gpt-4o-2024-05-13": {"shutdown_date": "2026-10-23", "replacement": "gpt-5.6-sol"},
         "o1": {"shutdown_date": "2026-10-23", "replacement": "gpt-5.6-sol"},
+        "gpt-5": {"shutdown_date": "2026-12-11", "replacement": "gpt-6.2-sol"},
+        "gpt-5-mini": {"shutdown_date": "2026-12-11", "replacement": "gpt-6.1-terra"},
+        "gpt-5-nano": {"shutdown_date": "2026-12-11", "replacement": "gpt-6-luna"},
+        "gpt-5-pro": {"shutdown_date": "2026-12-11", "replacement": "gpt-6.2-sol"},
+        "o3": {"shutdown_date": "2026-12-11", "replacement": "gpt-6.2-sol"},
+        "o3-pro": {"shutdown_date": "2026-12-11", "replacement": "gpt-6.2-sol"},
+        "gpt-5-2025-08-07": {"shutdown_date": "2026-12-11", "replacement": "gpt-6.2-sol"},
+        "gpt-5-mini-2025-08-07": {"shutdown_date": "2026-12-11", "replacement": "gpt-6.1-terra"},
+        "gpt-5-nano-2025-08-07": {"shutdown_date": "2026-12-11", "replacement": "gpt-6-luna"},
+        "gpt-5-pro-2025-10-06": {"shutdown_date": "2026-12-11", "replacement": "gpt-6.2-sol"},
+        "o3-2025-04-16": {"shutdown_date": "2026-12-11", "replacement": "gpt-6.2-sol"},
+        "o3-pro-2025-06-10": {"shutdown_date": "2026-12-11", "replacement": "gpt-6.2-sol"},
         "o1-2024-12-17": {"shutdown_date": "2026-10-23", "replacement": "gpt-5.6-sol"},
         "o1-pro": {"shutdown_date": "2026-10-23", "replacement": "gpt-5.6-sol"},
         "o1-pro-2025-03-19": {"shutdown_date": "2026-10-23", "replacement": "gpt-5.6-sol"},
@@ -343,6 +250,25 @@
         "gpt-5.4-nano-2026-03-17": {"shutdown_date": "2027-04-01", "replacement": "gpt-6-luna"},
         "gpt-live-1": {"shutdown_date": "2027-06-01", "replacement": "gpt-live-1.1"},
         "gpt-realtime-2": {"shutdown_date": "2027-06-01", "replacement": "gpt-realtime-2.1"}
+      }
+    },
+    "openrouter.ai": {
+      "source": "https://openrouter.ai/models",
+      "models": {
+        "codestral-2508": {"shutdown_date": "2026-12-31", "replacement": "devstral-latest"}
+      }
+    },
+    "azure": {
+      "source": "https://learn.microsoft.com/azure/foundry/concepts/model-lifecycle-retirement",
+      "models": {
+        "gpt-5": {"shutdown_date": "2027-02-09", "replacement": "gpt-6.2-sol"},
+        "gpt-5-2025-08-07": {"shutdown_date": "2027-02-09", "replacement": "gpt-6.2-sol"},
+        "gpt-5-mini": {"shutdown_date": "2027-07-13", "replacement": "gpt-6.1-terra"},
+        "gpt-5-mini-2025-08-07": {"shutdown_date": "2027-07-13", "replacement": "gpt-6.1-terra"},
+        "gpt-5-nano": {"shutdown_date": "2027-02-09", "replacement": "gpt-6-luna"},
+        "gpt-5-nano-2025-08-07": {"shutdown_date": "2027-02-09", "replacement": "gpt-6-luna"},
+        "gpt-5-pro": {"shutdown_date": "2027-04-07", "replacement": "gpt-6.2-sol"},
+        "gpt-5-pro-2025-10-06": {"shutdown_date": "2027-04-07", "replacement": "gpt-6.2-sol"}
       }
     }
   }

@@ -217,6 +217,7 @@ import {
 } from "./inputOutputSearch";
 import {
   combineGraphFilters,
+  createAgentNodeClickHandler,
   resolveAgentGraphProjectScopes,
   selectPanelGraphFilters,
   singleProjectIdFromFilters,
@@ -329,6 +330,7 @@ import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulate
 import { dateFilterEqual, filtersContentEqual } from "../saved-view-utils";
 import { useCreateReplaySessions } from "src/api/project/replay-sessions";
 import { enqueueSnackbar } from "notistack";
+import { useAnnotationGridRefresh } from "./useAnnotationGridRefresh";
 import { useSpanAnnotationSave } from "./useSpanAnnotationSave";
 import {
   useUpdateSavedView,
@@ -1023,9 +1025,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       unreadable: false,
     });
   }
+  const refreshSpanGridAfterAnnotation = useAnnotationGridRefresh(() =>
+    refreshGridRef(
+      selectedGraph === "compare" ? compareSpanGridRef : primarySpanGridRef,
+    ),
+  );
   const { mutate: addAnnotationValues } = useSpanAnnotationSave({
     projectId: observeId,
     onSaved: () => setOpenAnnotateDrawer(false),
+    onWritten: refreshSpanGridAfterAnnotation,
   });
   // The environment test's hand-off, anchored on the bulk action.
   const [evidenceAnchor, setEvidenceAnchor] = useState(null);
@@ -1888,34 +1896,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       Boolean(observeId || (isUserMode && currentWorkspaceId)),
   });
 
-  const handleAgentNodeClick = useCallback(
-    (nodeData) => {
-      if (!nodeData?.type) return;
-      const isSame = extraFilters.some(
-        (f) =>
-          f.column_id === "node_type" &&
-          (Array.isArray(f.filter_config?.filter_value)
-            ? f.filter_config.filter_value.includes(nodeData.type)
-            : f.filter_config?.filter_value === nodeData.type),
-      );
-      const others = extraFilters.filter((f) => f.column_id !== "node_type");
-      setExtraFilters(
-        isSame
-          ? others
-          : [
-              ...others,
-              {
-                column_id: "node_type",
-                filter_config: {
-                  filter_type: "text",
-                  filter_op: "in",
-                  filter_value: [nodeData.type],
-                },
-              },
-            ],
-      );
-    },
-    [extraFilters, setExtraFilters],
+  const handleAgentNodeClick = useMemo(
+    () => createAgentNodeClickHandler(setExtraFilters),
+    [setExtraFilters],
+  );
+
+  const handleCompareAgentNodeClick = useMemo(
+    () => createAgentNodeClickHandler(setCompareExtraFilters),
+    [setCompareExtraFilters],
   );
 
   const handleSimulatorConfigLoaded = useCallback(
@@ -3642,22 +3630,30 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         : [],
     [selectedTab, columns],
   );
+  const locationSearch = globalThis.location?.search || "";
   const bulkExportConfig = useMemo(() => {
     if (!observeId || projectSource === PROJECT_SOURCE.SIMULATOR) {
       return undefined;
     }
     const isSpans = selectedTab === "spans";
+    const topicParam =
+      isSpans || isUserMode
+        ? ""
+        : readTopicFilter(locationSearch)?.param || "";
     return {
       projectId: observeId,
       rowType: isSpans ? "spans" : "traces",
       filters: isSpans ? spanViewSeed.filters : traceViewSeed.filters,
       attributeKeys: bulkExportAttributeKeys,
       bookmarkedOnly: !isSpans && Boolean(bookmarkedOnly),
+      ...(topicParam ? { topic: topicParam } : {}),
     };
   }, [
     observeId,
     projectSource,
     selectedTab,
+    isUserMode,
+    locationSearch,
     spanViewSeed.filters,
     traceViewSeed.filters,
     bulkExportAttributeKeys,
@@ -4875,7 +4871,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     projectId={compareAgentGraphProjectId}
                     filters={compareAgentGraphFilters}
                     topic={listTopic}
-                    onNodeClick={handleAgentNodeClick}
+                    onNodeClick={handleCompareAgentNodeClick}
                   />
                 </Box>
               )}
@@ -4957,7 +4953,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     isLoading={isCompareAgentPathLoading}
                     isError={isCompareAgentPathError}
                     refusal={compareAgentPathRefusal}
-                    onNodeClick={handleAgentNodeClick}
+                    onNodeClick={handleCompareAgentNodeClick}
                   />
                 </Box>
               )}

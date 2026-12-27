@@ -223,8 +223,10 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 			Regions:         entry.SupportedRegions,
 		}
 
+		m.Pricing.serviceTiers = parseServiceTiers(key, rawEntry, m.Pricing)
 		models[key] = m
 	}
+	shareServiceTiers(models)
 
 	slog.Info("parsed litellm pricing data", "loaded", len(models), "skipped", skipped)
 	return models, nil

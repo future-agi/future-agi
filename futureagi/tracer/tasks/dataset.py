@@ -1036,12 +1036,15 @@ def write_spans_to_dataset(
     *,
     source_context=None,
     import_chunk=None,
+    rejected: set[str] | None = None,
 ):
     """Synchronously write ClickHouse spans into dataset rows and cells.
 
-    Every span gets a row (callers pair ``row_ids`` with ``span_ids``), so a
-    span whose full content is unavailable raises
-    ``TrajectoryContentUnavailable`` before anything is written.
+    Without ``rejected``, every span gets a row (callers pair ``row_ids`` with
+    ``span_ids``), so a span whose full content is unavailable raises
+    ``TrajectoryContentUnavailable`` before anything is written. With
+    ``rejected`` given, unavailable spans are recorded in ``rejected`` and
+    skipped while the remaining spans are written.
     """
     identity = _parse_import_chunk(import_chunk)
     if identity is not None:
@@ -1062,6 +1065,7 @@ def write_spans_to_dataset(
         project_id=project_id,
         org_id=org_id,
         source_context=source_context,
+        rejected=rejected,
         import_chunk_identity=identity,
     )
     if created_rows is None:

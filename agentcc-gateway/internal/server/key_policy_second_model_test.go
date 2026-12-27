@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -138,7 +139,9 @@ func TestKeyPolicy_ChecksASecondModelOnEveryAPI(t *testing.T) {
 					return s
 				}
 				policy := &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("custom-pre", "enforce", "block", true, map[string]interface{}{"expression": tc.denies})}}
-				initial, _ := runtimePolicyServer(t, upstream("unused").URL, policy, nil)
+				initial, _ := runtimePolicyServer(t, upstream("unused").URL, policy, nil, func(cfg *config.Config) {
+					cfg.Guardrails.DefaultTimeout = 30 * time.Second // 200 checks at once need more than the 1 s of the other tests
+				})
 				initial.asyncWorker.Stop()
 				cfg := initial.cfg
 				for id, models := range map[string][]string{"one": {"first"}, "two": {"second", "down"}, "three": {"second", "third"}} {

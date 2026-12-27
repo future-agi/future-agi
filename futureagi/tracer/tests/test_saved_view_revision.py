@@ -668,6 +668,112 @@ def test_saved_view_viewer_cannot_mutate(
 
 
 @pytest.mark.django_db
+def test_policy_owner_demoted_to_viewer(workspace, project, client_for):
+    author = member(workspace, "workspace_member")
+    view = SavedView.objects.create(
+        project=project,
+        workspace=workspace,
+        created_by=author,
+        name="Author view",
+        tab_type="traces",
+        visibility="personal",
+    )
+    WorkspaceMembership.no_workspace_objects.filter(
+        user=author, workspace=workspace
+    ).update(role="workspace_viewer")
+
+    client = client_for(author)
+    list_res = client.get(f"{BASE_URL}/?project_id={project.id}")
+    assert list_res.status_code == 200
+    row = next(
+        v for v in list_res.data["result"]["custom_views"] if v["id"] == str(view.id)
+    )
+    assert row["is_owner"] is True
+    assert row["can_edit"] is False
+    assert row["can_delete"] is False
+
+    detail_res = client.get(_view_url(view))
+    assert detail_res.status_code == 200
+    detail = detail_res.data["result"]
+    assert detail["is_owner"] is True
+    assert detail["can_edit"] is False
+    assert detail["can_delete"] is False
+
+
+@pytest.mark.django_db
+def test_sibling_workspace_viewer_owner_cannot_mutate(
+    workspace, project, user, client_for
+):
+    from accounts.models.organization_membership import OrganizationMembership
+
+    workspace.is_default = False
+    workspace.save()
+    sibling = Workspace.no_workspace_objects.create(
+        name="SiblingViewer",
+        organization=workspace.organization,
+        is_default=True,
+        created_by=user,
+    )
+    project.workspace = sibling
+    project.save()
+
+    actor = member(workspace, "workspace_member")
+    org_membership = OrganizationMembership.no_workspace_objects.get(
+        user=actor, organization=workspace.organization
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=actor,
+        workspace=sibling,
+        role="workspace_viewer",
+        is_active=True,
+        organization_membership=org_membership,
+    )
+    record = SavedView.no_workspace_objects.create(
+        project=project,
+        workspace=sibling,
+        created_by=actor,
+        name="Sibling personal",
+        tab_type="traces",
+        visibility="personal",
+    )
+
+    original_from_db = Workspace.from_db
+
+    def legacy_from_db(*args, **kwargs):
+        instance = original_from_db(*args, **kwargs)
+        if instance.id == workspace.id:
+            instance.is_default = True
+        return instance
+
+    with patch.object(Workspace, "from_db", side_effect=legacy_from_db):
+        client = client_for(actor)
+        list_res = client.get(f"{BASE_URL}/?project_id={project.id}")
+        assert list_res.status_code == 200
+        row = next(
+            v
+            for v in list_res.data["result"]["custom_views"]
+            if v["id"] == str(record.id)
+        )
+        assert row["can_edit"] is False
+        assert row["can_delete"] is False
+
+        put_res = client.put(
+            _view_url(record),
+            {"name": "Renamed", "expected_revision": 1},
+            format="json",
+        )
+        assert put_res.status_code == 403
+
+        del_res = client.delete(_view_url(record) + "&expected_revision=1")
+        assert del_res.status_code == 403
+
+    record.refresh_from_db()
+    assert record.name == "Sibling personal"
+    assert record.revision == 1
+    assert not record.deleted
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "method,action",
     [("get", ""), ("put", ""), ("patch", ""), ("delete", ""), ("post", "duplicate/")],

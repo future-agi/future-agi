@@ -195,6 +195,9 @@ func syncMirroredPricing(bundled, fetched PricingInfo) PricingInfo {
 	if len(out.tiers) == 0 && len(bundled.tiers) > 0 {
 		out.tiers = bundled.tiers
 	}
+	if out.serviceTiers == nil {
+		out.serviceTiers = bundled.serviceTiers
+	}
 	return out
 }
 

@@ -2438,4 +2438,130 @@ describe("WidgetChart — UTC bucket labels", () => {
     expect(screen.getByText("Dec 15")).toBeInTheDocument();
     expect(screen.queryByText("Dec 14")).not.toBeInTheDocument();
   });
+
+  it("shows distinct HH:mm tooltip labels for hourly buckets on line and stacked charts", () => {
+    const t0 = Date.parse("2026-12-23T09:00:00Z");
+    const t1 = Date.parse("2026-12-23T10:00:00Z");
+    h.query.data = {
+      data: {
+        result: {
+          query_complete: true,
+          query_status: "complete",
+          query_sampled: false,
+          granularity: "hour",
+          metrics: [
+            {
+              name: "trace_count",
+              aggregation: "count",
+              query_complete: true,
+              query_status: "complete",
+              query_sampled: false,
+              series: [
+                {
+                  name: "Trace Count",
+                  data: [
+                    { timestamp: "2026-12-23T09:00:00Z", value: 4 },
+                    { timestamp: "2026-12-23T10:00:00Z", value: 7 },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    };
+
+    const lineWidget = {
+      id: "w-hour-line",
+      query_config: {
+        granularity: "hour",
+        metrics: [{ name: "trace_count", aggregation: "count" }],
+      },
+      chart_config: { chart_type: "line" },
+    };
+
+    render(<WidgetChart widget={lineWidget} globalDateRange={null} />);
+    const lineOpts = h.apex.mock.calls.at(-1)[0].options;
+    const html0 = lineOpts.tooltip.custom({
+      series: [[4, 7]],
+      seriesIndex: 0,
+      dataPointIndex: 0,
+      w: {
+        globals: {
+          seriesNames: ["Trace Count"],
+          colors: ["rgb(37, 99, 235)"],
+          seriesX: [[t0, t1]],
+        },
+      },
+    });
+    const html1 = lineOpts.tooltip.custom({
+      series: [[4, 7]],
+      seriesIndex: 0,
+      dataPointIndex: 1,
+      w: {
+        globals: {
+          seriesNames: ["Trace Count"],
+          colors: ["rgb(37, 99, 235)"],
+          seriesX: [[t0, t1]],
+        },
+      },
+    });
+    expect(html0).toContain("Dec 23, 2026 09:00");
+    expect(html1).toContain("Dec 23, 2026 10:00");
+
+    const stackedWidget = {
+      ...lineWidget,
+      id: "w-hour-stacked",
+      chart_config: { chart_type: "stacked_line" },
+    };
+    render(<WidgetChart widget={stackedWidget} globalDateRange={null} />);
+    const stackedOpts = h.apex.mock.calls.at(-1)[0].options;
+    expect(stackedOpts.tooltip.x.formatter(t0)).toBe("Dec 23, 2026 09:00");
+    expect(stackedOpts.tooltip.x.formatter(t1)).toBe("Dec 23, 2026 10:00");
+  });
+
+  it("uses response granularity rather than requested granularity when they differ", () => {
+    const w0 = Date.parse("2026-12-07T00:00:00Z");
+    const w1 = Date.parse("2026-12-14T00:00:00Z");
+    h.query.data = {
+      data: {
+        result: {
+          query_complete: true,
+          query_status: "complete",
+          query_sampled: false,
+          granularity: "week",
+          metrics: [
+            {
+              name: "trace_count",
+              aggregation: "count",
+              query_complete: true,
+              query_status: "complete",
+              query_sampled: false,
+              series: [
+                {
+                  name: "Trace Count",
+                  data: [
+                    { timestamp: "2026-12-07T00:00:00Z", value: 10 },
+                    { timestamp: "2026-12-14T00:00:00Z", value: 20 },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    const widget = {
+      id: "w-month-downgraded-week",
+      query_config: {
+        granularity: "month",
+        metrics: [{ name: "trace_count", aggregation: "count" }],
+      },
+      chart_config: { chart_type: "stacked_line" },
+    };
+    render(<WidgetChart widget={widget} globalDateRange={null} />);
+    const opts = h.apex.mock.calls.at(-1)[0].options;
+    expect(opts.tooltip.x.formatter(w0)).toBe("Dec 07, 2026");
+    expect(opts.tooltip.x.formatter(w1)).toBe("Dec 14, 2026");
+  });
 });

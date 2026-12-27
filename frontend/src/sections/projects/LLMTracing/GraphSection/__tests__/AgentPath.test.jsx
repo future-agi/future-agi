@@ -1,6 +1,6 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "src/utils/test-utils";
+import { describe, expect, it, vi } from "vitest";
 import AgentPath from "../AgentPath";
 
 describe("AgentPath failure state", () => {
@@ -98,5 +98,97 @@ describe("AgentPath failure state", () => {
         "We couldn't load the agent path. Please retry in a moment.",
       ),
     ).toBeInTheDocument();
+  });
+});
+
+describe("AgentPath node click filtering", () => {
+  const pathWithOverflow = {
+    nodes: [
+      { id: "agent:root", name: "root", type: "agent", span_count: 5 },
+      {
+        id: "aggregate:other",
+        name: "Other nodes",
+        type: "aggregate",
+        is_aggregate: true,
+        member_count: 14,
+        span_count: 10,
+      },
+    ],
+    edges: [
+      {
+        source: "agent:root",
+        target: "aggregate:other",
+        transition_count: 4,
+      },
+    ],
+    path_edges: [],
+  };
+
+  it("filters normal nodes and ignores clicks on the aggregate overflow bar", () => {
+    const onNodeClick = vi.fn();
+    render(
+      <AgentPath
+        data={pathWithOverflow}
+        isLoading={false}
+        isError={false}
+        onNodeClick={onNodeClick}
+      />,
+    );
+
+    const normalNode = screen.getByText("root").closest("g.agent-path-node");
+    const overflowNode = screen
+      .getByText("Other nodes")
+      .closest("g.agent-path-node");
+
+    expect(normalNode).toHaveStyle({ cursor: "pointer" });
+    expect(normalNode).toHaveClass("agent-path-node--interactive");
+    expect(overflowNode).toHaveStyle({ cursor: "default" });
+    expect(overflowNode).not.toHaveClass("agent-path-node--interactive");
+
+    fireEvent.click(overflowNode);
+    expect(onNodeClick).not.toHaveBeenCalled();
+
+    fireEvent.click(normalNode);
+    expect(onNodeClick).toHaveBeenCalledTimes(1);
+    expect(onNodeClick).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "agent:root", type: "agent" }),
+    );
+  });
+
+  it("keeps the fullscreen dialog open when clicking the aggregate overflow bar", async () => {
+    const onNodeClick = vi.fn();
+    const { container } = render(
+      <AgentPath
+        data={pathWithOverflow}
+        isLoading={false}
+        isError={false}
+        onNodeClick={onNodeClick}
+      />,
+    );
+
+    const inlineChart = container
+      .querySelector(".agent-path-node")
+      .closest("svg");
+    fireEvent.mouseOver(inlineChart);
+    fireEvent.click(screen.getByTitle("Fullscreen"));
+
+    const dialog = await screen.findByRole("dialog");
+    const fsOverflow = within(dialog)
+      .getByText("Other nodes")
+      .closest("g.agent-path-node");
+    fireEvent.click(fsOverflow);
+
+    expect(onNodeClick).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    const fsNormal = within(dialog)
+      .getByText("root")
+      .closest("g.agent-path-node");
+    fireEvent.click(fsNormal);
+
+    expect(onNodeClick).toHaveBeenCalledTimes(1);
+    expect(onNodeClick).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "agent:root", type: "agent" }),
+    );
   });
 });

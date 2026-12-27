@@ -96,13 +96,13 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		poolSize = defaultConnPoolSize
 	}
 
-	transport := &http.Transport{
+	transport := answer.Transport(&http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     idleConnTimeout,
 		ForceAttemptHTTP2:   true,
 		DialContext:         cfg.DialContext,
-	}
+	})
 
 	return &Provider{
 		Provider: speechProvider,
@@ -190,7 +190,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, maxTranscriptBodyBytes)
+	respBody, err := answer.Read(ctx, resp, maxTranscriptBodyBytes)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "deepgram: reading transcription response")
 	}

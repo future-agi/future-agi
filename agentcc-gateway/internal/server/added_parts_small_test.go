@@ -163,6 +163,29 @@ func TestAPassingTimeOutIsForgottenSoon(t *testing.T) {
 	}
 }
 
+// An answer that waited for the gateway's memory says nothing about what was added. So no
+// later request goes out without it.
+func TestAWaitForMemoryIsNotRememberedAsATimeOut(t *testing.T) {
+	refused := &models.APIError{Status: http.StatusBadRequest, ProviderStatus: http.StatusBadRequest}
+	for _, waited := range []bool{true, false} {
+		ended := &models.APIError{Status: http.StatusGatewayTimeout, WaitedForMemory: waited}
+		for name, end := range map[string]func(*Handlers, *models.RequestContext, attemptForms){
+			"the first form": func(h *Handlers, rc *models.RequestContext, forms attemptForms) {
+				h.sendsEarlier(t.Context(), rc, forms, ended)
+			},
+			"the earlier form": func(h *Handlers, rc *models.RequestContext, forms attemptForms) {
+				h.noteEarlierForm(rc, forms, refused, ended)
+			},
+		} {
+			f := newFormsFor(t)
+			end(f.handlers, f.rc, f.ask(t, f.rc, "own", true, true))
+			if remembered := len(f.handlers.schemas.kept) != 0; remembered == waited {
+				t.Errorf("%s, waited = %t: remembered = %t", name, waited, remembered)
+			}
+		}
+	}
+}
+
 // When only a picture was too slow, the schema beside the next one stays.
 func TestASlowPictureDoesNotTakeTheSchemaAlong(t *testing.T) {
 	f := newFormsFor(t)

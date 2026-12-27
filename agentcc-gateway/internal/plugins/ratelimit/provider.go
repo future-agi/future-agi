@@ -132,9 +132,10 @@ func (p *Plugin) AdmitProviderCapacity(ctx context.Context, rc *models.RequestCo
 		return nil, nil
 	}
 
+	byEstimate := p.admitsByEstimate(orgID)
 	var estimate int64
 	if orgBucket.TPM > 0 || opBucket.TPM > 0 {
-		estimate = p.estimateTokens(ctx, rc, orgRL)
+		estimate = p.heldTokens(ctx, rc, orgRL, byEstimate)
 	}
 
 	scopeHeader := "provider:" + providerID
@@ -142,7 +143,7 @@ func (p *Plugin) AdmitProviderCapacity(ctx context.Context, rc *models.RequestCo
 	if !orgBucket.IsZero() {
 		var apiErr *models.APIError
 		orgHold, apiErr = p.admitProviderBucket(
-			ctx, rc, scopeHeader, orgBucket, estimate,
+			ctx, rc, scopeHeader, orgBucket, estimate, byEstimate,
 			redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeProvider, providerID, "rpm"),
 			redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeProvider, providerID, "rps"),
 			redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeProvider, providerID, "tpm"),
@@ -157,7 +158,7 @@ func (p *Plugin) AdmitProviderCapacity(ctx context.Context, rc *models.RequestCo
 	if !opBucket.IsZero() {
 		var apiErr *models.APIError
 		opHold, apiErr = p.admitProviderBucket(
-			ctx, rc, scopeHeader, opBucket, estimate,
+			ctx, rc, scopeHeader, opBucket, estimate, byEstimate,
 			redisstate.ProviderGlobalKey(providerID, "rpm"),
 			redisstate.ProviderGlobalKey(providerID, "rps"),
 			redisstate.ProviderGlobalKey(providerID, "tpm"),
@@ -188,6 +189,7 @@ func (p *Plugin) admitProviderBucket(
 	scopeHeader string,
 	bucket tenant.RateLimitBucket,
 	estimate int64,
+	byEstimate bool,
 	rpmKey, rpsKey, tpmKey, concKey string,
 ) (*providerSlotHold, *models.APIError) {
 	var leaseID string
@@ -213,7 +215,7 @@ func (p *Plugin) admitProviderBucket(
 		metas = append(metas, checkMeta{name: limitProviderRPS, scopeKind: tenant.RateLimitScopeProvider, scopeHeader: scopeHeader, dimension: dimRPS})
 	}
 	if bucket.TPM > 0 {
-		checks = append(checks, redisstate.LimitCheck{Key: tpmKey, Limit: int64(bucket.TPM), Cost: estimate, WindowSeconds: redisstate.RPMWindowSeconds, Strict: true})
+		checks = append(checks, redisstate.LimitCheck{Key: tpmKey, Limit: int64(bucket.TPM), Cost: estimate, WindowSeconds: redisstate.RPMWindowSeconds, Strict: byEstimate})
 		metas = append(metas, checkMeta{name: limitProviderTPM, scopeKind: tenant.RateLimitScopeProvider, scopeHeader: scopeHeader, dimension: dimTPM})
 	}
 

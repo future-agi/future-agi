@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from hashlib import blake2b
 from math import isfinite
@@ -41,6 +41,7 @@ from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.models.project import Project
 from tracer.serializers.dashboard import (
     DASHBOARD_EXPORT_SCHEMA_VERSION,
+    DASHBOARD_GRANULARITIES,
     DashboardCreateUpdateSerializer,
     DashboardDetailResponseSerializer,
     DashboardDetailSerializer,
@@ -213,6 +214,7 @@ from tracer.utils.property_registry import (
 )
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 from tracer.utils.workspace_scope import (
+    deleted_project_ids_for_stored_workspace,
     get_request_organization,
     project_queryset_for_request,
     project_queryset_for_stored_workspace,
@@ -471,7 +473,10 @@ def _materialize_dashboard_query_scope(
             project_ids = sorted(
                 str(value) for value in project_queryset.values_list("id", flat=True)
             )
-        if requested_project_ids and len(project_ids) != len(requested_project_ids):
+        missing = set(requested_project_ids) - set(project_ids)
+        if missing and missing - deleted_project_ids_for_stored_workspace(
+            workspace, missing
+        ):
             raise DashboardQueryScopeError(
                 "One or more project_ids do not belong to this workspace"
             )
@@ -1624,6 +1629,26 @@ def _dashboard_rollup_expression(metric):
             "uniqExactMerge(uniq_traces_state)",
             "hourly_exact_trace_states",
         )
+    return None
+
+
+# Widest window the widget editor offers at minute (7 days), inclusive of both ends.
+_DASHBOARD_MAX_TIME_BUCKETS = int(timedelta(days=7) / timedelta(minutes=1)) + 1
+_DASHBOARD_GRANULARITY_ORDER = DASHBOARD_GRANULARITIES  # minute..month
+
+
+def _dashboard_bounded_granularity(
+    granularity: str, window_start: datetime, window_end: datetime
+) -> str | None:
+    """Finest allowed granularity at or above the requested one within the ceiling."""
+    order = _DASHBOARD_GRANULARITY_ORDER
+    start = order.index(granularity) if granularity in order else order.index("day")
+    for candidate in order[start:]:
+        buckets = _generate_time_buckets(
+            window_start, window_end, candidate, limit=_DASHBOARD_MAX_TIME_BUCKETS
+        )
+        if len(buckets) <= _DASHBOARD_MAX_TIME_BUCKETS:
+            return candidate
     return None
 
 
@@ -6816,9 +6841,11 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     deleted=False,
                     position__gt=instance.position,
                 ).update(position=F("position") + 1)
+                max_len = DashboardWidget._meta.get_field("name").max_length or 255
+                suffix = " (Copy)"
                 new_widget = DashboardWidget.objects.create(
                     dashboard=instance.dashboard,
-                    name=f"{instance.name} (Copy)",
+                    name=f"{instance.name[: max_len - len(suffix)]}{suffix}",
                     description=instance.description,
                     position=instance.position + 1,
                     width=instance.width,
@@ -7089,6 +7116,15 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             query_config["granularity"] = long_window_interval(
                 query_config.get("granularity", "day"), window_start, window_end
             )
+        if query_config.get("query_mode") != DISTRIBUTION_QUERY_MODE:
+            bounded = _dashboard_bounded_granularity(
+                query_config.get("granularity", "day"), window_start, window_end
+            )
+            if bounded is None:
+                return self._gm.bad_request(
+                    "time_range is too long for any granularity."
+                )
+            query_config["granularity"] = bounded
 
         ch_client = None
         legacy_analytics = None

@@ -61,10 +61,12 @@ func timedOut(err error) bool {
 // failure makes it a 502 that an SDK retries — on a request that has already
 // spent its budget.
 func ReadError(err error, status int, label string) *models.APIError {
+	apiErr := models.ErrUpstreamProvider(status, fmt.Sprintf("%s: %s", label, TransportCause(err)))
 	if timedOut(err) {
-		return models.ErrGatewayTimeout(label + " timed out")
+		apiErr = models.ErrGatewayTimeout(label + " timed out")
 	}
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("%s: %s", label, TransportCause(err)))
+	apiErr.WaitedForMemory = answer.HasWaited(err)
+	return apiErr
 }
 
 // TransportCause maps a provider transport or read error to a fixed failure

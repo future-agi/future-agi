@@ -222,12 +222,13 @@ func isUnsourcedFallbackProvider(info *ModelInfo, providerID string) bool {
 }
 
 // isSourcedEntry reports whether info's prices belong to provider (or its price
-// table) rather than borrowing another vendor's fallback entry.
+// table) rather than borrowing another vendor's fallback entry. A database that
+// lends list prices (WithListPrices) says yes to each entry.
 func (db *ModelDB) isSourcedEntry(info *ModelInfo, key, model, provider, table string) bool {
 	if info == nil || provider == "" {
 		return true
 	}
-	if db != nil && (db.priceOverridden[key] || db.priceOverridden[info.ID] || db.priceOverridden[model]) {
+	if db != nil && (db.listPrices || db.priceOverridden[key] || db.priceOverridden[info.ID] || db.priceOverridden[model]) {
 		return true
 	}
 	// Preserve exact non-catalog-vendor prefixed models declared explicitly with

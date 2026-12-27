@@ -1931,6 +1931,7 @@ func TestBuildConverseRequest_DoesNotMergeUserFollowingToolResult(t *testing.T) 
 			{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"result"`)},
 			{Role: "user", Content: json.RawMessage(`"and now Y"`)},
 		},
+		Tools: []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "f"}}},
 	}
 
 	cr, _ := buildConverseRequest(req)

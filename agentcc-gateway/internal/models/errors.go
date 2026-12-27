@@ -147,6 +147,10 @@ type APIError struct {
 	// says nothing about the provider's health. Set only by an adapter.
 	NotSent bool `json:"-"`
 
+	// WaitedForMemory marks the error of an answer that ended after the gateway had let
+	// it wait for memory (answer.HasWaited). Set only by an adapter.
+	WaitedForMemory bool `json:"-"`
+
 	// Refusal, Cause and Next mark an error as the gateway's own refusal and
 	// are written as error.refusal, error.cause and error.next. Set only by
 	// the gateway's checks, never from a provider's answer.
@@ -162,6 +166,8 @@ type APIError struct {
 
 	// Set only by ErrToolRefusal, never from the wire.
 	toolRefusal bool
+	// lacksTool marks the error of ErrProviderLacksTool.
+	lacksTool bool
 	// streamEnded marks the error of ErrStreamEnded.
 	streamEnded bool
 
@@ -184,6 +190,9 @@ func (e *APIError) IsLocalAdmission() bool { return e.localAdmission }
 // call, because the request's tool settings cannot be carried faithfully. An
 // upstream error with the same code does not qualify.
 func (e *APIError) IsToolRefusal() bool { return e.toolRefusal }
+
+// LacksTool reports whether e is the error of ErrProviderLacksTool.
+func (e *APIError) LacksTool() bool { return e != nil && e.lacksTool }
 
 // StreamEnded reports whether e is the error of ErrStreamEnded.
 func (e *APIError) StreamEnded() bool { return e != nil && e.streamEnded }
@@ -251,6 +260,15 @@ func ErrStreamEnded(message string) *APIError {
 func ErrToolRefusal(code, message string) *APIError {
 	err := ErrBadRequest(code, message)
 	err.toolRefusal = true
+	return err
+}
+
+// ErrProviderLacksTool is ErrToolRefusal for a kind of tool that this one provider does
+// not have. Another one may have it, so the request moves on to the next model or target,
+// and the caller reads this error only when there is none.
+func ErrProviderLacksTool(code, message string) *APIError {
+	err := ErrToolRefusal(code, message)
+	err.lacksTool = true
 	return err
 }
 
@@ -359,6 +377,14 @@ func IsProviderBusy(err error) bool {
 func NotSent(err error) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) && apiErr.NotSent
+}
+
+// NotTheProviders reports whether err says nothing about the provider: it got nothing
+// (NotSent), or the gateway let its answer wait (WaitedForMemory). A failure that the
+// provider itself answered counts all the same.
+func NotTheProviders(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && (apiErr.NotSent || apiErr.WaitedForMemory && !ProviderFailureAnswer(err))
 }
 
 // IsGatewayRateLimit reports whether err is a local rate-limit refusal raised

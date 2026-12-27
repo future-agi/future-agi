@@ -78,8 +78,16 @@ def read_observe_page(job, cursor):
     from accounts.models.workspace import Workspace
     from tfc.middleware.workspace_context import workspace_context
     from tracer.serializers.bulk_export import validate_export_query
+    from tracer.services.bulk_export_topic import (
+        EXPORT_TOPIC_MAX_IDS,
+        TopicFilterUnavailable,
+        effective_window,
+        resolve_topic_filter,
+        topic_too_large_message,
+    )
     from tracer.services.clickhouse.list_cursor import list_cursor_boundary_fingerprint
     from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.export_destination import ExportConfigurationError
     from tracer.utils.workspace_scope import project_queryset_for_request
     from tracer.views.observation_span import ObservationSpanView
     from tracer.views.trace import TraceView
@@ -120,6 +128,10 @@ def read_observe_page(job, cursor):
         elif not user.has_global_workspace_access(project.organization):
             raise ValueError("Export workspace is no longer available")
     options = validate_export_query(job.row_type, job.filters, job.project_id)
+    raw_topic = options.pop("topic", None)
+    topic = (
+        raw_topic.strip() if isinstance(raw_topic, str) and raw_topic.strip() else None
+    )
     options.update(
         page_number=0,
         page_size=PAGE_SIZE[job.row_type],
@@ -151,6 +163,26 @@ def read_observe_page(job, cursor):
     view.action = method
     view.kwargs = {}
     with workspace_context(workspace, organization=project.organization, user=user):
+        if topic:
+            entries = getattr(job, "_topic_entries", None)
+            if entries is None:
+                cap = EXPORT_TOPIC_MAX_IDS[job.row_type]
+                try:
+                    entries, meta = resolve_topic_filter(
+                        request_obj,
+                        str(project.pk),
+                        topic,
+                        effective_window(options.get("filters") or []),
+                        cap,
+                    )
+                except TopicFilterUnavailable as exc:
+                    raise ExportConfigurationError(
+                        "This topic can no longer be exported."
+                    ) from exc
+                if meta["topic_filter"]["truncated"]:
+                    raise ExportConfigurationError(topic_too_large_message(cap))
+                job._topic_entries = entries
+            options["filters"] = [*(options.get("filters") or []), *entries]
         # Background pages are not bound by the interactive header's wall,
         # but still have a finite per-page deadline inside the job deadline.
         deadline_key = (
