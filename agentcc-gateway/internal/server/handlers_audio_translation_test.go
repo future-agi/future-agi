@@ -22,13 +22,18 @@ type audioSecondsCapturePlugin struct {
 	mu           sync.Mutex
 	audioSeconds string
 	costUSD      string
+	characters   string
+	billing      string // set before the call, when it is not empty
 }
 
 func (p *audioSecondsCapturePlugin) Name() string { return "audio-seconds-capture" }
 func (p *audioSecondsCapturePlugin) Priority() int {
 	return 1000
 }
-func (p *audioSecondsCapturePlugin) ProcessRequest(_ context.Context, _ *models.RequestContext) pipeline.PluginResult {
+func (p *audioSecondsCapturePlugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if p.billing != "" {
+		rc.Metadata["billing_mode"] = p.billing
+	}
 	return pipeline.PluginResult{}
 }
 func (p *audioSecondsCapturePlugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
@@ -36,10 +41,11 @@ func (p *audioSecondsCapturePlugin) ProcessResponse(_ context.Context, rc *model
 	defer p.mu.Unlock()
 	p.audioSeconds = rc.Metadata["audio_seconds"]
 	p.costUSD = rc.Metadata["cost_usd"]
+	p.characters = rc.Metadata["input_characters"]
 	return pipeline.PluginResult{}
 }
 
-func newOpenAIAudioTestServer(t *testing.T, upstream http.HandlerFunc) (*Server, *audioSecondsCapturePlugin) {
+func newOpenAIAudioTestServer(t *testing.T, upstream http.HandlerFunc, change ...func(*config.ProviderConfig)) (*Server, *audioSecondsCapturePlugin) {
 	t.Helper()
 	fakeOpenAI := testhttp.NewServer(upstream)
 	t.Cleanup(fakeOpenAI.Close)
@@ -54,14 +60,18 @@ func newOpenAIAudioTestServer(t *testing.T, upstream http.HandlerFunc) (*Server,
 		KeyType:   "internal",
 		Providers: []string{"openai"},
 	}}
-	cfg.Providers["openai"] = config.ProviderConfig{
+	entry := config.ProviderConfig{
 		BaseURL:      "http://openai.test",
 		APIKey:       "platform-openai-key",
 		APIFormat:    "openai",
-		Models:       []string{"whisper-1"},
+		Models:       []string{"whisper-1", "gpt-4o-transcribe"},
 		AutoDiscover: &autoDiscoverOff,
 		DialContext:  fakeOpenAI.DialContext,
 	}
+	for _, change := range change {
+		change(&entry)
+	}
+	cfg.Providers["openai"] = entry
 
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {

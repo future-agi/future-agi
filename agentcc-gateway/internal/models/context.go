@@ -28,6 +28,8 @@ type GuardrailResult struct {
 	Mode        string  `json:"mode,omitempty"`
 	Outcome     string  `json:"outcome,omitempty"`
 	WouldAction string  `json:"would_action,omitempty"`
+	// LogOnly is a note for the request's log. No header of the answer shows it.
+	LogOnly bool `json:"-"`
 }
 
 // ToolCallGuardResult is what the tool-call guardrail did to a response's tool
@@ -372,6 +374,10 @@ type RequestContext struct {
 	// provider config, "platform" for the gateway's own. "" until a provider
 	// is called. Provider names the routing provider either way.
 	CredentialSource string
+
+	// SettledTags are the tags of the request that this one settles
+	// (Flags.SettlesRequest), as budget keys: a tag budget counts its cost.
+	SettledTags []string
 
 	// v2 request state. Each is written by the lane
 	// that owns its domain, deep-copied by Snapshot and cleared by Release.
@@ -740,6 +746,7 @@ func (rc *RequestContext) Release() {
 	rc.CallerExtrasDropped = 0
 	rc.CredentialSource = ""
 	rc.Agent, rc.NamedRun = AgentContext{}, NamedRun{}
+	rc.SettledTags = nil
 	rc.Routing = RoutingOptions{}
 	rc.Billing = BillingState{}
 	rc.Evidence = RoutingEvidence{}
@@ -931,6 +938,7 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	// pipeline bills, routes and stores content by it exactly as the request
 	// would have. Attempts, finalizers and response headers are the job's own.
 	cp.Agent, cp.NamedRun = rc.Agent.Clone(), rc.NamedRun
+	cp.SettledTags = slices.Clone(rc.SettledTags)
 	cp.Routing = rc.Routing.Clone()
 	cp.Billing = rc.Billing.Clone()
 	cp.Evidence = rc.Evidence

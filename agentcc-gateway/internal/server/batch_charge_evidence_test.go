@@ -102,7 +102,7 @@ func TestBatchFinalChargeEvidence(t *testing.T) {
 				if failed {
 					h.failChat(w, rc, errors.New("synthetic failure"))
 				} else {
-					h.writeChatResponse(w, rc, true, nil)
+					h.writeChatResponse(r.Context(), w, rc, true, nil)
 				}
 			})
 			p := batch.NewProcessor(batch.RunAsChatRequest(func() http.Handler { return handler }))

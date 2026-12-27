@@ -294,6 +294,9 @@ func TestClusterBatchGetAndListAnswerTheSameOnEveryReplica(t *testing.T) {
 	if onB["status"] != "processing" || onB["batch_id"] != id || onB["total"] != float64(2) {
 		t.Fatalf("the other replica's get: %v", onB)
 	}
+	if want := map[string]any{"completed": 1.0, "failed": 0.0, "cancelled": 0.0}; !reflect.DeepEqual(onB["counts"], want) {
+		t.Fatalf("a running batch reads with counts %v, want %v", onB["counts"], want)
+	}
 
 	listedA := list733Rows(t, clusterList(rig.a, delegated733Org, delegated733User))
 	listedB := list733Rows(t, clusterList(rig.b, delegated733Org, delegated733User))

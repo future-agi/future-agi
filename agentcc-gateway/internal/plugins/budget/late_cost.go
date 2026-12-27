@@ -75,7 +75,7 @@ func (p *Plugin) Booking(rc *models.RequestContext) (json.RawMessage, error) {
 		defer res.mu.Unlock()
 		for _, h := range res.holds {
 			if h.id != "" {
-				b.Holds = append(b.Holds, sharedHold{spendLevel{h.level, h.key, h.period, h.model}, h.id})
+				b.Holds = append(b.Holds, sharedHold{spendLevel{h.counted, h.key, h.period, h.model}, h.id})
 			}
 		}
 	}

@@ -142,7 +142,7 @@ func (o OverResponses) Chat(ctx context.Context, req *models.ChatCompletionReque
 		return nil, err
 	}
 	var resp responsesResponse
-	if err := json.Unmarshal(respBody, &resp); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &resp); err != nil {
 		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, fmt.Sprintf("parsing responses response: %v", err))
 	}
 	// A failed response can come back as a 200; fail it as the stream's
