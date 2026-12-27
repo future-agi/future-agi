@@ -112,3 +112,74 @@ func TestMonthlyUsageReservationReclaimsAbandoned(t *testing.T) {
 		t.Fatalf("expected expired reservation to be reclaimed: ok=%v err=%v", ok, err)
 	}
 }
+
+// A settlement whose connection ended is sent again, and counts once: when Redis had run
+// it, and when Redis never got it. The next call counts too.
+func TestLicenseCallCountsOnceAfterAFault(t *testing.T) {
+	for name, fault := range map[string]func(*faultyRedis, string){
+		"the answer is lost": (*faultyRedis).lose, "the command is lost": (*faultyRedis).reset,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, direct, licenseID := testLicenseStore(t)
+			c, ctx := newFaultyRedis(t), context.Background()
+			store := NewLicenseStore(c.Client)
+			reserve := func() *MonthlyUsageReservation {
+				resv, ok, err := store.ReserveMonthlyUsage(licenseID, 9, time.Minute)
+				if err != nil || !ok {
+					t.Fatal(ok, err)
+				}
+				return resv
+			}
+			first, second := reserve(), reserve()
+			// The first one brings the script to Redis.
+			if err := store.SettleMonthlyUsage(first); err != nil {
+				t.Fatal(err)
+			}
+			fault(c, "evalsha")
+			if err := store.SettleMonthlyUsage(second); err != nil {
+				t.Fatal(err)
+			}
+			usage := "license_usage:" + licenseID + ":" + second.Month
+			if n, _ := direct.Redis().Get(ctx, usage).Int(); n != 2 || c.lost.Load() != 1 {
+				t.Fatalf("2 calls counted as %d with %d faults, want 2 and 1", n, c.lost.Load())
+			}
+			if n := direct.Redis().ZCard(ctx, "license_usage_resv:"+licenseID+":"+second.Month).Val(); n != 0 {
+				t.Errorf("%d reservations left, want none", n)
+			}
+			for _, resv := range []*MonthlyUsageReservation{first, second} {
+				marker := "license_usage_sent:{" + usage + "}:" + resv.Token
+				if left := direct.Redis().TTL(ctx, marker).Val(); left <= time.Minute || left > 2*time.Minute {
+					t.Errorf("the marker of a call stays for %v, want between one and two minutes", left)
+				}
+				direct.Redis().Del(ctx, marker)
+			}
+		})
+	}
+}
+
+// The reservation of a long call can be gone when the call ends. The call still counts.
+func TestLicenseCallLongerThanItsHoldCounts(t *testing.T) {
+	store, client, licenseID := testLicenseStore(t)
+	resv, ok, err := store.ReserveMonthlyUsage(licenseID, 1, time.Millisecond)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	next, ok, err := store.ReserveMonthlyUsage(licenseID, 1, time.Minute) // drops the hold that ended
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if err := store.SettleMonthlyUsage(resv); err != nil {
+		t.Fatal(err)
+	}
+	usage := "license_usage:" + licenseID + ":" + resv.Month
+	t.Cleanup(func() {
+		client.Redis().Del(context.Background(), "license_usage_sent:{"+usage+"}:"+resv.Token)
+	})
+	if n, _ := client.Redis().Get(context.Background(), usage).Int(); n != 1 {
+		t.Fatalf("a call that outlived its hold counted as %d, want 1", n)
+	}
+	if n := client.Redis().ZCard(context.Background(), "license_usage_resv:"+licenseID+":"+next.Month).Val(); n != 1 {
+		t.Fatalf("%d reservations, want the one of the next call", n)
+	}
+}
