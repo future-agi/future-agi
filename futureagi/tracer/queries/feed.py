@@ -6,6 +6,7 @@ Pure data-access layer: no HTTP, no business logic. Service layer composes.
 """
 
 import json
+import random
 import re
 import statistics
 import uuid
@@ -34,7 +35,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, TruncDate
+from django.db.models.functions import Coalesce, Left, TruncDate
 from django.utils import timezone
 
 from tracer.models.observation_span import EvalLogger, EvalTargetType
@@ -600,6 +601,7 @@ def _row_from_cluster(
     latest_trace_id: str | None,
     modality: str = "text",
     voice_provider: str | None = None,
+    root_cause_preview: str | None = None,
 ) -> FeedListRow:
     """Build a FeedListRow from a TraceErrorGroup + pre-fetched batch data."""
     assignees: list[str] = []
@@ -639,12 +641,23 @@ def _row_from_cluster(
         trace_id=latest_trace_id,
         external_issue_url=cluster.external_issue_url,
         external_issue_id=cluster.external_issue_id,
+        root_cause_preview=root_cause_preview,
     )
 
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+
+_ROOT_CAUSE_PREVIEW_CHARS = 300
+
+
+def _root_cause_preview(head: str | None) -> str | None:
+    """List-row cause line: the start of the cached RCA synthesis, served
+    without URLs like ``rca.synthesis`` on the detail."""
+    text = " ".join((strict_text(head) or "").split())
+    return text or None
 
 
 _LIST_CLUSTER_FIELDS = (
@@ -734,7 +747,11 @@ def list_clusters(
         qs = qs.order_by(order, "id")
 
     total = qs.count()
-    clusters = list(qs.only(*_LIST_CLUSTER_FIELDS)[offset : offset + limit])
+    clusters = list(
+        qs.only(*_LIST_CLUSTER_FIELDS).annotate(
+            rca_preview_head=Left("rca_synthesis", _ROOT_CAUSE_PREVIEW_CHARS)
+        )[offset : offset + limit]
+    )
     if stages is not None:
         stages.page_selected(len(clusters))
         if clusters:
@@ -767,6 +784,9 @@ def list_clusters(
             latest_trace_id=latest_trace_map.get(str(c.pk)),
             modality="voice" if str(c.project_id) in voice_pids else "text",
             voice_provider=voice_providers.get(str(c.project_id)),
+            root_cause_preview=_root_cause_preview(
+                getattr(c, "rca_preview_head", None)
+            ),
         )
         for c in clusters
     ]
@@ -2067,7 +2087,7 @@ def _passing_baseline_trace_ids(
     # which shouldn't load on every feed-query import; fail open on overview reads
     # if optional vector dependencies are unavailable.
     try:
-        from tracer.queries.scan_clustering import (
+        from tracer.queries.scan_baseline import (
             find_success_trace_baseline,
             get_cluster_trace_embeddings,
         )
@@ -2106,8 +2126,16 @@ def _kfmt(n: float) -> str:
 # only), never in the headline/detail strings.
 
 
+_PATTERN_SAMPLE_SIZE = 1000
+
+
 def _insight_distinctive_topic(
-    cluster_id: str, project_id: str, trace_ids: list[str], baseline_ids: list[str]
+    cluster_id: str,
+    project_id: str,
+    trace_ids: list[str],
+    baseline_ids: list[str],
+    *,
+    pool_size: int | None = None,
 ) -> PatternInsight | None:
     """A topic these failing inputs share that working runs don't — log-odds
     of failing root-inputs vs the KNN-passing baseline."""
@@ -2129,6 +2157,11 @@ def _insight_distinctive_topic(
         return None
     fail_pct = round(100 * hits / total)
     base_pct = round(100 * base_hits / len(base_texts))
+    failing_evidence = (
+        f"{len(fail_texts)} sampled of {pool_size} traces"
+        if pool_size is not None and pool_size > len(trace_ids)
+        else f"{len(fail_texts)} traces"
+    )
     return PatternInsight(
         title="Shared input topic",
         value=f"{fail_pct}%",
@@ -2139,6 +2172,7 @@ def _insight_distinctive_topic(
             "z": round(float(z), 2),
             "fail_pct": fail_pct,
             "baseline_pct": base_pct,
+            "failing": failing_evidence,
             "baseline": f"{len(base_texts)} KNN-passing traces",
         },
     )
@@ -2188,7 +2222,12 @@ def _insight_brief_phrase(cluster_id: str, project_id: str) -> PatternInsight | 
 
 
 def _insight_distribution_shift(
-    fail_totals: dict, baseline_totals: dict, metric: str
+    fail_totals: dict,
+    baseline_totals: dict,
+    metric: str,
+    *,
+    sample_size: int | None = None,
+    pool_size: int | None = None,
 ) -> PatternInsight | None:
     """KS two-sample on a per-trace numeric (``latency`` or ``tokens``) vs the
     passing baseline. Fires when the distributions differ (p < 0.05) AND the
@@ -2218,12 +2257,18 @@ def _insight_distribution_shift(
     if base_med <= 0 or fail_med / base_med < 1.5:
         return None
     ratio = fail_med / base_med
+    failing_evidence = (
+        f"{len(fail_vals)} sampled of {pool_size} traces"
+        if pool_size is not None and sample_size is not None and pool_size > sample_size
+        else f"{len(fail_vals)} traces"
+    )
     evidence = {
         "test": "KS two-sample",
         "p_value": round(float(ks.pvalue), 4),
         "ks_stat": round(float(ks.statistic), 3),
         "fail_median": round(fail_med, 1),
         "baseline_median": round(base_med, 1),
+        "failing": failing_evidence,
         "baseline": f"{len(base_vals)} KNN-passing traces",
     }
     if metric == "latency":
@@ -2407,22 +2452,39 @@ def _fetch_pattern_summary(
     project_id = str(cluster.project_id)
     trace_ids = _trace_ids_for_cluster(cluster_id, project_id)
     is_scanner = cluster.source == ClusterSource.SCANNER
-
-    baseline_ids = _passing_baseline_trace_ids(
-        cluster_id, project_id, exclude=trace_ids
+    pool = sorted(set(trace_ids))
+    sample_ids = (
+        random.Random(cluster_id).sample(pool, _PATTERN_SAMPLE_SIZE)
+        if len(pool) > _PATTERN_SAMPLE_SIZE
+        else pool
     )
+    pool_size = len(pool)
+
+    baseline_ids = _passing_baseline_trace_ids(cluster_id, project_id, exclude=pool)
 
     # Shared builders (both sources) compare vs the KNN-passing baseline.
     candidates: list[PatternInsight | None] = [
-        _insight_distinctive_topic(cluster_id, project_id, trace_ids, baseline_ids),
+        _insight_distinctive_topic(
+            cluster_id,
+            project_id,
+            sample_ids,
+            baseline_ids,
+            pool_size=pool_size,
+        ),
     ]
     if baseline_ids:
         # The same per-trace aggregate supplies both latency and token counts.
-        fail_totals = _get_trace_totals_batch(trace_ids, project_id)
+        fail_totals = _get_trace_totals_batch(sample_ids, project_id)
         baseline_totals = _get_trace_totals_batch(baseline_ids, project_id)
         for metric in ("latency", "tokens"):
             candidates.append(
-                _insight_distribution_shift(fail_totals, baseline_totals, metric)
+                _insight_distribution_shift(
+                    fail_totals,
+                    baseline_totals,
+                    metric,
+                    sample_size=len(sample_ids),
+                    pool_size=pool_size,
+                )
             )
     # Scanner-only builders (no passing counterpart for briefs / scan meta).
     if is_scanner:

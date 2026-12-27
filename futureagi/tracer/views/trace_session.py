@@ -74,6 +74,7 @@ from tracer.models.observation_span import (
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
+from tracer.models.why import NOT_A_RESCORE_COPY
 from tracer.selectors.session_candidate_slice import read_candidate_slice_page
 from tracer.selectors.trace_filter_reads import (
     PAGE_DEPTH_EXCEEDED_CODE,
@@ -176,6 +177,7 @@ from tracer.services.clickhouse.v2.query_builders.session_trace_evidence import 
     session_trace_evidence_query,
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.clickhouse.v2.span_selectors import bound_observe_list_value
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryContentUnavailable,
     TrajectoryHydrationUnavailable,
@@ -1937,6 +1939,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             candidate_config_ids = [
                 str(config_id)
                 for config_id in CustomEvalConfig.objects.filter(
+                    NOT_A_RESCORE_COPY,
                     project_id=project_id,
                     deleted=False,
                 ).values_list("id", flat=True)
@@ -1951,6 +1954,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             if pre_config_ids:
                 eval_configs = list(
                     CustomEvalConfig.objects.filter(
+                        NOT_A_RESCORE_COPY,
                         project_id=project_id,
                         id__in=pre_config_ids,
                         deleted=False,
@@ -4402,14 +4406,17 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
         # Phase 3: retain complete typed values for the already selected page.
         # Display truncation belongs in the UI, not in query/result semantics.
+        preview_keys: dict[str, set[str]] = {}
         if session_ids_page and attr_result_data:
             aggregated_attrs = _aggregate_session_attribute_rows(attr_result_data)
             for entry in formatted:
                 sid = entry.get("session_id", "")
                 session_attrs = aggregated_attrs.get(sid, {})
+                added_keys = preview_keys.setdefault(sid, set())
                 for key, values in session_attrs.items():
                     if key not in entry:
                         entry[key] = values
+                        added_keys.add(key)
 
         # The recording gate, after the hydration: a session any trace of
         # which is withheld is served in strict mode, its attributes and both
@@ -4454,6 +4461,26 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 entry_session = session_evidence_key(entry.get("session_id", ""))
                 if entry_session in withheld_sessions:
                     strict_mode_payload(entry)
+
+            from simulate.utils.recording_visibility import (
+                preview_without_attachment_markers,
+                without_attachment_references,
+            )
+
+            for entry in formatted:
+                sid = entry.get("session_id", "")
+                for key in (
+                    "first_message",
+                    "last_message",
+                    *preview_keys.get(sid, ()),
+                ):
+                    if key not in entry:
+                        continue
+                    stripped = without_attachment_references(entry[key])
+                    bounded = bound_observe_list_value(stripped)
+                    if bounded is not stripped:
+                        bounded = preview_without_attachment_markers(bounded)
+                    entry[key] = bounded
 
         # Build config with annotation metric columns (mirrors the PG path)
         config = ensure_project_session_property_identities(

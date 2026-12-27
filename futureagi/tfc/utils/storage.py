@@ -15,7 +15,7 @@ from io import BytesIO
 from urllib.parse import urljoin, urlparse
 
 import numpy as np
-from evaluations.usage_step import single_run_event_id
+from evaluations.usage_step import single_run_event_id, usage_event_id_kwargs
 from tfc.utils.lazy_extras import av
 from tfc.utils.lazy_extras import soundfile as sf
 import structlog
@@ -718,6 +718,7 @@ def upload_document_to_s3(
     object_key=None,
     org_id=None,
     key_prefix=UPLOAD_KEY_PREFIX,
+    usage_event_id: str | None = None,
 ):
     """
     Uploads a document to S3 bucket.
@@ -851,6 +852,7 @@ def upload_document_to_s3(
                             event_type=BillingEventType.OBSERVE_ADD,
                             amount=len(doc_bytes),
                             properties={"source": "dataset_document"},
+                            **usage_event_id_kwargs(usage_event_id),
                         )
                     )
             except ImportError:
@@ -874,6 +876,7 @@ def upload_image_to_s3(
     object_key=None,
     org_id=None,
     key_prefix: str | None = None,
+    usage_event_id: str | None = None,
 ):
     try:
         # Supported image formats
@@ -988,6 +991,7 @@ def upload_image_to_s3(
                         event_type=BillingEventType.OBSERVE_ADD,
                         amount=len(img_bytes),
                         properties={"source": "trace_image"},
+                        **usage_event_id_kwargs(usage_event_id),
                     )
                 )
 
@@ -1090,7 +1094,12 @@ def upload_audio_to_s3_duration(
     duration_seconds=None,
     org_id=None,
     key_prefix=UPLOAD_KEY_PREFIX,
+    newly_counted: bool = False,
+    usage_event_id: str | None = None,
 ):
+    # ``org_id`` names whose file it may read, and whose storage it counts as.
+    # ``newly_counted``: earlier releases did not count this audio, so a plan from
+    # before Pricing V2 does not begin to pay for it.
     try:
         bucket_name = UPLOAD_BUCKET_NAME
         _generated_object_key = object_key is None
@@ -1267,7 +1276,11 @@ def upload_audio_to_s3_duration(
                             org_id=str(org_id),
                             event_type=BillingEventType.OBSERVE_ADD,
                             amount=len(audio_bytes),
-                            properties={"source": "dataset_audio"},
+                            properties={
+                                "source": "dataset_audio",
+                                **({"newly_counted": True} if newly_counted else {}),
+                            },
+                            **usage_event_id_kwargs(usage_event_id),
                         )
                     )
             except ImportError:
@@ -2493,7 +2506,11 @@ def _ensure_min_duration(audio_bytes: bytes, min_duration_seconds: float) -> byt
 
 
 def upload_audio_to_s3(
-    audio_data, bucket_name=os.getenv("MINIO_BUCKET_NAME"), object_key=None, org_id=None
+    audio_data,
+    bucket_name=os.getenv("MINIO_BUCKET_NAME"),
+    object_key=None,
+    org_id=None,
+    usage_event_id: str | None = None,
 ):
     try:
         # Defer object_key generation until we know the audio format so
@@ -2709,6 +2726,7 @@ def upload_audio_to_s3(
                         event_type=BillingEventType.OBSERVE_ADD,
                         amount=len(audio_bytes),
                         properties={"source": "trace_audio"},
+                        **usage_event_id_kwargs(usage_event_id),
                     )
                 )
 
@@ -2839,6 +2857,7 @@ def upload_video_to_s3(
     object_key=None,
     thumbnail=False,
     org_id=None,
+    usage_event_id: str | None = None,
 ):
     try:
         _generated_object_key = object_key is None
@@ -2927,6 +2946,7 @@ def upload_video_to_s3(
                                 event_type=BillingEventType.OBSERVE_ADD,
                                 amount=len(video_bytes) + len(thumbnail_bytes),
                                 properties={"source": "trace_video"},
+                                **usage_event_id_kwargs(usage_event_id),
                             )
                         )
 
@@ -2959,6 +2979,7 @@ def upload_video_to_s3(
                                 event_type=BillingEventType.OBSERVE_ADD,
                                 amount=len(video_bytes),
                                 properties={"source": "trace_video"},
+                                **usage_event_id_kwargs(usage_event_id),
                             )
                         )
                 return url, None
@@ -2988,6 +3009,7 @@ def upload_video_to_s3(
                             event_type=BillingEventType.OBSERVE_ADD,
                             amount=len(video_bytes),
                             properties={"source": "trace_video"},
+                            **usage_event_id_kwargs(usage_event_id),
                         )
                     )
             return url

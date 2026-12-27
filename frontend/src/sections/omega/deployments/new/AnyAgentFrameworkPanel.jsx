@@ -272,7 +272,7 @@ export default function AnyAgentFrameworkPanel({
               color="text.secondary"
               sx={{ fontFamily: "monospace" }}
             >
-              omega deploy --project .
+              omega deploy --platform
             </Typography>
           )}
         </Box>

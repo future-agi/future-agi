@@ -24,7 +24,9 @@ var chatWeight = Weight{Work: 5, Sent: 2}
 func allFree(t *testing.T, m *Memory) {
 	t.Helper()
 	text, share := m.texts.Text("check", 4*usualText), m.work.Share("check")
-	if waited, err := text.Take(t.Context(), 4*usualText); waited || err != nil {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if waited, err := text.Take(ctx, 4*usualText); waited || err != nil {
 		t.Errorf("a text still holds memory: waited %t, %v", waited, err)
 	}
 	if !share.Grow(m.most) {

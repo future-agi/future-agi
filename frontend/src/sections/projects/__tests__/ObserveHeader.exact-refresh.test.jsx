@@ -114,6 +114,9 @@ vi.mock("../SharedComponents", () => {
 });
 vi.mock("src/components/share-dialog", () => ({ ShareDialog: () => null }));
 vi.mock("src/sections/project/TagEditor", () => ({ default: () => null }));
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: true, canDelete: true }),
+}));
 vi.mock("../../project-detail/ConfigureProject", () => ({
   default: (props) => {
     h.configureProps = props;

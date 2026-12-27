@@ -1266,6 +1266,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "assign_to_cluster": _EVAL_CENTROIDS,
         "find_nearest_centroid": _EVAL_CENTROIDS,
     },
+    "tracer.queries.scan_baseline": {
+        "find_success_trace_baseline": _TRACE_INPUT_VECTORS,
+        "get_cluster_trace_embeddings": _TRACE_INPUT_VECTORS,
+    },
     "tracer.queries.scan_clustering": {
         "_absorb_centroid": _SCAN_CENTROIDS,
         "assign_to_cluster": _SCAN_CENTROIDS,
@@ -1927,6 +1931,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "reader; the rollup's readers are filed on their own"
             ),
         ),
+    },
+    "tracer.services.clickhouse.session_graph": {
+        "_tombstoned_session_ids": _SESSION_OR_USER,
     },
     "tracer.services.clickhouse.span_attribute_lookups": {
         "aggregate_attribute_over_traces": _READS_THE_IDS_IT_IS_GIVEN,

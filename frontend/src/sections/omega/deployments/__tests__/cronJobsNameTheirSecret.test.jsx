@@ -32,6 +32,10 @@ const NEVER =
 const MISSING =
   "The call went without the agent's access token: this workspace had no active credential of the name that this job gives. Add it under Credentials, with the token as its value.";
 
+// The same from a newer server, which calls the page by its name.
+const MISSING_NOW =
+  "The call went without the agent's access token: this workspace had no secret of the name that this job gives. Add it under Secrets on the Deployments page, with the token as its value.";
+
 const job = (more) => ({
   id: "cron-1",
   schedule: "0 * * * *",
@@ -240,6 +244,7 @@ describe("the history of a cron job", () => {
   });
 
   it("shows no words of the server that are not meant for customers", () => {
+    expect(serverSays(MISSING_NOW)).toBe(MISSING_NOW);
     expect(serverSays("spawn docker ENOENT")).toBeNull();
     expect(serverSays(null)).toBeNull();
   });

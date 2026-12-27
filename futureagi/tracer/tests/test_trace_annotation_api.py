@@ -1989,3 +1989,158 @@ class TestTraceAnnotationAPI:
             )
             assert trace_resp.status_code == status.HTTP_200_OK
             assert ch_mock.call_count == 2
+
+    def test_build_annotation_score_query_uses_indexed_span_predicates(
+        self, organization, workspace
+    ):
+        from tracer.views.annotation import _build_annotation_score_query
+
+        span_built = _build_annotation_score_query(
+            organization_id=str(organization.id),
+            workspace=workspace,
+            observation_span_id="span-123",
+        )
+        assert span_built is not None
+        span_sql, span_params = span_built
+        assert "FROM model_hub_score FINAL" in span_sql
+        assert "observation_span_id = %(span_id)s" in span_sql
+        assert "ORDER BY updated_at DESC, created_at DESC" in span_sql
+        assert span_params["span_id"] == "span-123"
+
+        trace_built = _build_annotation_score_query(
+            organization_id=str(organization.id),
+            workspace=workspace,
+            observation_span_id=None,
+            root_span_ids=("root-1", "root-2"),
+        )
+        assert trace_built is not None
+        trace_sql, trace_params = trace_built
+        assert "observation_span_id IN %(root_span_ids)s" in trace_sql
+        assert trace_params["root_span_ids"] == ("root-1", "root-2")
+
+        empty_built = _build_annotation_score_query(
+            organization_id=str(organization.id),
+            workspace=workspace,
+            observation_span_id=None,
+        )
+        assert empty_built is None
+
+    def test_get_annotation_values_ch_read_uses_skip_indexes_and_cap(
+        self, auth_client, user, organization, workspace
+    ):
+        from tracer.services.clickhouse.query_service import AnalyticsQueryService
+        from tracer.views.annotation import (
+            _ANNOTATION_POINT_READ_SETTINGS,
+            _ANNOTATION_READ_CAP_MS,
+        )
+
+        span, _label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        with mock.patch.object(
+            AnalyticsQueryService,
+            "execute_ch_query",
+            return_value=mock.Mock(data=[]),
+        ) as exec_mock:
+            response = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {
+                    "observation_span_id": span.id,
+                    "annotators": "[]",
+                    "exclude_annotators": "[]",
+                },
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert exec_mock.call_count == 1
+        kwargs = exec_mock.call_args.kwargs
+        assert kwargs["timeout_ms"] is None
+        assert kwargs["settings"] == _ANNOTATION_POINT_READ_SETTINGS
+        assert kwargs["settings"]["use_skip_indexes_if_final"] == 1
+        assert kwargs["settings"]["optimize_move_to_prewhere_if_final"] == 0
+        assert kwargs["server_execution_cap_ms"] == _ANNOTATION_READ_CAP_MS
+
+    @pytest.mark.parametrize(
+        "exc_kind",
+        ["read_deadline", "network_error", "socket_timeout"],
+    )
+    def test_get_annotation_values_falls_back_to_pg_on_transient_ch_error(
+        self, auth_client, user, organization, workspace, exc_kind
+    ):
+        from clickhouse_driver.errors import NetworkError, SocketTimeoutError
+
+        from tracer.services.clickhouse.query_service import AnalyticsQueryService
+        from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+
+        exc_map = {
+            "read_deadline": ReadDeadlineExceeded("cap exceeded"),
+            "network_error": NetworkError("connection lost"),
+            "socket_timeout": SocketTimeoutError("socket timeout"),
+        }
+        span, label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        saved = auth_client.post(
+            "/tracer/observation-span/add_annotations/",
+            {
+                "observation_span_id": span.id,
+                "annotation_values": {str(label.id): 5},
+                "notes": "Fallback note",
+            },
+            format="json",
+        )
+        assert saved.status_code == status.HTTP_200_OK, saved.data
+
+        with mock.patch.object(
+            AnalyticsQueryService,
+            "execute_ch_query",
+            side_effect=exc_map[exc_kind],
+        ):
+            response = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {
+                    "observation_span_id": span.id,
+                    "annotators": "[]",
+                    "exclude_annotators": "[]",
+                },
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        anns = response.data["result"]["annotations"]
+        assert len(anns) == 1
+        assert anns[0]["annotation_value"] == 5
+
+    def test_get_annotation_values_ch_server_error_is_not_masked(
+        self, auth_client, user, organization, workspace
+    ):
+        from clickhouse_driver.errors import ErrorCodes, ServerException
+
+        from tracer.services.clickhouse.query_service import AnalyticsQueryService
+
+        span, _label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        with (
+            mock.patch.object(
+                AnalyticsQueryService,
+                "execute_ch_query",
+                side_effect=ServerException(
+                    "missing table", code=ErrorCodes.UNKNOWN_TABLE
+                ),
+            ),
+            mock.patch(
+                "tracer.views.annotation.TraceAnnotationView."
+                "_get_annotations_from_postgres",
+            ) as pg_mock,
+        ):
+            response = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {
+                    "observation_span_id": span.id,
+                    "annotators": "[]",
+                    "exclude_annotators": "[]",
+                },
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        pg_mock.assert_not_called()

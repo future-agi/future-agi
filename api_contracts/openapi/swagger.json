@@ -187966,6 +187966,11 @@
                         "manual"
                     ]
                 },
+                "app_registration_off": {
+                    "title": "App registration off",
+                    "description": "Whether vendors that would register Future AGI by themselves may not do so on this deployment, so that the app needs the organization's own OAuth app.",
+                    "type": "boolean"
+                },
                 "has_secret": {
                     "title": "Has secret",
                     "type": "boolean"
@@ -191160,6 +191165,21 @@
                 },
                 "client_oauth": {
                     "title": "Client oauth",
+                    "type": "boolean"
+                },
+                "upstream_oauth": {
+                    "title": "Upstream oauth",
+                    "description": "Whether people can sign in to connector apps and MCP servers with an account at the vendor.",
+                    "type": "boolean"
+                },
+                "k2_apps": {
+                    "title": "K2 apps",
+                    "description": "Whether the Google and Microsoft sign-in apps are offered.",
+                    "type": "boolean"
+                },
+                "connector_oauth_callback_v2": {
+                    "title": "Connector oauth callback v2",
+                    "description": "Whether a finished sign-in leads back to the app it was for.",
                     "type": "boolean"
                 },
                 "tool_call_explorer": {
@@ -195661,11 +195681,12 @@
                 },
                 "reason": {
                     "title": "Reason",
-                    "description": "Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.",
+                    "description": "Why the state is what it is. registers_by_itself: an Owner or Admin set the app up, and its vendor registers Future AGI as a client. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.",
                     "type": "string",
                     "enum": [
                         "org_oauth_app",
                         "platform_oauth_app",
+                        "registers_by_itself",
                         "org_oauth_app_required",
                         "oauth_client_unreadable",
                         "client_not_confirmed",
@@ -372746,6 +372767,54 @@
                 }
             }
         },
+        "EvalConfigUpdateItem": {
+            "required": [
+                "id"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "eval_template": {
+                    "title": "Eval template",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "config": {
+                    "title": "Config",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "error_localizer": {
+                    "title": "Error localizer",
+                    "type": "boolean"
+                }
+            }
+        },
         "EvalTaskUpdateRequest": {
             "required": [
                 "edit_type",
@@ -373042,6 +373111,12 @@
                     "items": {
                         "type": "string",
                         "format": "uuid"
+                    }
+                },
+                "eval_config_updates": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalConfigUpdateItem"
                     }
                 },
                 "edit_type": {

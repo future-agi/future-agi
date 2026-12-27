@@ -79,7 +79,7 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from evaluations.constants import AGENT_EVALUATOR_TYPE_ID, FUTUREAGI_EVAL_TYPES
-from evaluations.usage_step import scheduled_activity
+from evaluations.usage_step import activity_event_id, scheduled_activity
 from model_hub.constants import (
     CREATE_KB_SDK_CODE,
     MAX_KB_SIZE,
@@ -280,6 +280,7 @@ from model_hub.services.derived_variable_service import (
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.eval_template_scope import scoped_eval_template
 from model_hub.services.huggingface_access import hub_headers, organization_hub_token
+from model_hub.services.knowledge_base_scope import with_indexed_content
 from model_hub.services.row_activity_writes import row_activity_requests
 from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
@@ -6109,6 +6110,7 @@ class AddDataRowsView(APIView):
                             bucket_name="fi-customer-data-dev",
                             object_key=f"audio/{dataset_id}/{uuid.uuid4()}",
                             org_id=dataset.organization_id,
+                            newly_counted=True,
                         )
                         value_infos: dict[str, Any] = {}
                         column_metadata = {"audio_duration_seconds": duration}
@@ -6973,6 +6975,7 @@ class UpdateCellValueView(APIView):
                             ),
                             org_id=dataset_org_id
                             or getattr(cell.dataset, "organization_id", None),
+                            newly_counted=True,
                         )
                         value_infos = (
                             json.loads(cell.value_infos) if cell.value_infos else {}
@@ -8009,6 +8012,10 @@ class DatatypeConverter:
                 ),
                 org_id=getattr(cell.dataset, "organization_id", None)
                 or self._resolve_organization_id(),
+                newly_counted=True,
+                usage_event_id=activity_event_id(
+                    scheduled_activity(), "audio_conversion", getattr(cell, "id", None)
+                ),
             )
             return audio_url, {}
         except Exception as e:
@@ -18539,7 +18546,10 @@ class ListKnowledgeBaseDetailsView(APIView):
             if search:
                 kbs = kbs.filter(name__icontains=search)
 
-            if status:
+            if status == "indexed":
+                # Usable for synthetic data: at least one file is indexed.
+                kbs = list(with_indexed_content(kbs).values("id", "name"))  # type: ignore[assignment]  # its rows, as below
+            elif status:
                 kbs = list(
                     kbs.filter(status=StatusType.COMPLETED.value).values("id", "name")
                 )

@@ -256,35 +256,19 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		if body == nil {
 			ch, er := p.streamChatCompletionConverse(ctx, req)
-			for {
+			// All that came goes out before the error: the server ends the stream at an
+			// error, with what it has by then.
+			for chunk := range ch {
 				select {
+				case chunks <- chunk:
 				case <-ctx.Done():
-					return
-				case chunk, ok := <-ch:
-					if !ok {
-						ch = nil
-					} else {
-						select {
-						case chunks <- chunk:
-						case <-ctx.Done():
-							return
-						}
-					}
-				case err, ok := <-er:
-					if !ok {
-						er = nil
-					} else {
-						select {
-						case errs <- err:
-						case <-ctx.Done():
-							return
-						}
-					}
-				}
-				if ch == nil && er == nil {
 					return
 				}
 			}
+			if err := <-er; err != nil {
+				errs <- err
+			}
+			return
 		}
 
 		reqURL := fmt.Sprintf("%s/model/%s/invoke-with-response-stream", p.baseURL, url.PathEscape(modelID))
@@ -327,6 +311,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		models.MarkStreamAccepted(ctx)
 
 		state := newBedrockStreamState(modelID, p.errorSecrets()...)
+		var end common.StreamEnd
 
 		for {
 			select {
@@ -342,11 +327,16 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				}
 				return
 			}
-			if msg == nil {
-				return // EOF.
+			if msg == nil { // EOF.
+				if broken := end.Err(ctx); broken != nil {
+					errs <- broken
+				}
+				return
 			}
 
-			chunk, done, err := state.parseStreamPayload(msg)
+			var chunk *models.StreamChunk
+			var done bool
+			answer.EventInTurn(ctx, len(msg.Payload), func() { chunk, done, err = state.parseStreamPayload(msg) })
 			if state.begun {
 				models.StreamStarted(ctx)
 			}
@@ -364,6 +354,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			if chunk != nil {
+				end.Sees(chunk)
 				select {
 				case chunks <- *chunk:
 				case <-ctx.Done():
@@ -374,6 +365,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if done {
 				return
 			}
+			answer.Taken(ctx, chunks, len(msg.Payload))
 		}
 	}()
 

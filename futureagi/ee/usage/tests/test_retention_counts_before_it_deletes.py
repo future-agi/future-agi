@@ -8,9 +8,11 @@ leave every row, spend total, recording and hidden row as it is.
 from __future__ import annotations
 
 import json
+import re
 from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 from django.apps import apps
@@ -28,7 +30,12 @@ from agentcc.models import (
 )
 from agentcc.services import retention as gw_retention
 from agentcc.services.log_ingestion import _retention_cutoff
+from ee.usage.models.custom_billing import (
+    ContractStatusChoices,
+    OrganizationBillingContract,
+)
 from ee.usage.models.usage import PlanEntitlement
+from ee.usage.services import data_retention_enforcement as dre
 from ee.usage.services import retention_policy as rp
 from ee.usage.tests.test_retention_needs_a_known_plan import (
     AGES,
@@ -39,7 +46,9 @@ from ee.usage.tests.test_retention_needs_a_known_plan import (
     billing,  # noqa: F401 - a fixture
 )
 from tfc import retention_switch
+from tfc.retention_switch import Expired
 from tfc.temporal.schedules import agentcc_retention, data_retention
+from tracer.services import analysis_retention
 
 pytestmark = pytest.mark.django_db
 
@@ -60,6 +69,27 @@ def cloud():
 
 
 @pytest.fixture
+def own_server():
+    """Also where the private part of Cloud lies beside this one."""
+    installed = apps.is_installed
+    with patch.object(
+        apps,
+        "is_installed",
+        side_effect=lambda name: name != "ee.cloud.control_plane" and installed(name),
+    ):
+        yield
+
+
+@pytest.fixture
+def without_the_job_of_cloud():
+    """Its days come from the plan of every company, and these tests have none."""
+    from ee.usage.tasks import retention as cloud_job
+
+    with patch.object(cloud_job, "days_by_org", lambda *_asked: {}, create=True):
+        yield
+
+
+@pytest.fixture
 def counted():
     """What the jobs log in place of a deletion, by kind of data."""
     with patch.object(retention_switch, "logger") as logger:
@@ -72,9 +102,13 @@ def counted():
 
 
 def _with_more(company):
-    """Costs, an outcome, and logs that are hidden from the customer already."""
+    """Costs, an outcome, logs that are hidden from the customer already, and saved days
+    that hold on Cloud, too."""
     org = company[0]
     now = timezone.now()
+    rp.OrganizationRetentionPolicy.objects.filter(organization=org).update(
+        days_saved_at=now
+    )
     AgentccRequestLog._base_manager.filter(organization=org).update(
         cost="0.25", api_key_id="key-1", model="a-model"
     )
@@ -180,6 +214,7 @@ def test_what_was_counted_is_what_goes_when_it_is_turned_on(
 )
 def test_on_a_server_of_ones_own_the_saved_days_delete(
     billing,  # noqa: F811
+    own_server,
     counted,
     settings,
     switch,
@@ -205,6 +240,7 @@ def test_on_a_server_of_ones_own_the_saved_days_delete(
 
 def test_shorter_days_of_a_plan_are_counted_beside_saved_ones(
     billing,  # noqa: F811
+    own_server,
     counted,
 ):
     company = _company("both")
@@ -269,6 +305,7 @@ def _report(*args) -> str:
 def test_one_command_shows_it_and_changes_nothing(
     billing,  # noqa: F811
     cloud,
+    without_the_job_of_cloud,
     settings,
     switch,
 ):
@@ -282,8 +319,12 @@ def test_one_command_shows_it_and_changes_nothing(
     text = _report()
     lines = [json.loads(line) for line in _report("--json").splitlines()]
 
-    assert ("not set" if switch is None else "ON") in text.splitlines()[0]
+    assert text.startswith(
+        "This report changed nothing. It stands for the nightly jobs"
+    )
+    assert ("not set" if switch is None else "ON") in text.splitlines()[1]
     assert "cannot be read" in text and str(unread[0].pk) in text
+    assert "keeps the names and descriptions of its categories" in text
     assert _logs(company[0]) == before
     assert _others_left(company) == ALL
     oldest = (timezone.now() - timedelta(days=PAST)).date().isoformat()
@@ -326,6 +367,116 @@ def test_the_report_goes_by_the_shorter_days_of_the_job_of_cloud(
     assert found == {str(saved[0].pk): (90, 4), str(plain[0].pk): (14, 6)}
 
 
+@pytest.mark.parametrize("days", [30, 730])
+def test_the_report_marks_a_line_with_fewer_days_than_the_contract_promises(
+    billing,  # noqa: F811
+    cloud,
+    without_the_job_of_cloud,
+    days,
+):
+    """Also when nothing is past the days yet: the next night there may be."""
+    today = timezone.now().date()
+    with_contract = _company("contract")[0]
+    ended = _company("ended")[0]
+    # Only the lines below, and no days that the companies saved themselves.
+    rp.OrganizationRetentionPolicy.objects.all().delete()
+    PlanEntitlement.objects.all().delete()
+    for org, last_day in ((with_contract, None), (ended, today - timedelta(days=1))):
+        OrganizationBillingContract.objects.create(
+            organization=org,
+            status=ContractStatusChoices.ACTIVE,
+            plan_key="enterprise",
+            contract_start_date=today - timedelta(days=90),
+            contract_end_date=last_day,
+            observe_retention_days=730,
+        )
+    lines = [
+        Expired(str(org.pk), data, days, 0, None, 0)
+        for org in (with_contract, ended)
+        for data in ("gateway_logs", "insight_reports")
+    ]
+    with patch.object(gw_retention, "expired_request_logs", return_value=lines):
+        text = _report()
+        found = [json.loads(line) for line in _report("--json").splitlines()]
+
+    marked = [
+        (line["organization_id"], line["data"], line["contract_days"])
+        for line in found
+        if line.get("contract_days")
+    ]
+    if days == 730:
+        assert marked == []
+        assert "DO NOT TURN THE DELETION ON" not in text
+        return
+    assert marked == [
+        (str(with_contract.pk), "gateway_logs", 730),
+        (str(with_contract.pk), "insight_reports", 730),
+    ]
+    warning = text.split("DO NOT TURN THE DELETION ON")[1]
+    assert str(with_contract.pk) in warning and str(ended.pk) not in warning
+
+
+@pytest.mark.parametrize("where", ["row", "gateway settings"])
+def test_fewer_days_that_somebody_saved_do_not_stop_the_deletion(
+    billing,  # noqa: F811
+    cloud,
+    where,
+):
+    """Else one such company would hold it up for ever, or people learn to look away."""
+    org = _company("own days")[0]
+    OrganizationBillingContract.objects.create(
+        organization=org,
+        status=ContractStatusChoices.ACTIVE,
+        plan_key="enterprise",
+        contract_start_date=timezone.now().date() - timedelta(days=90),
+        observe_retention_days=730,
+    )
+    data = "eval_results" if where == "row" else "gateway_logs"
+    line = Expired(str(org.pk), data, 100, 3, None, 0)
+
+    def look() -> tuple[str, bool]:
+        with patch.object(gw_retention, "expired_request_logs", return_value=[line]):
+            found = [json.loads(row) for row in _report("--json").splitlines()]
+            shown = next(
+                row
+                for row in found
+                if (row["organization_id"], row.get("days")) == (str(org.pk), 100)
+            )
+            return _report(), shown["days_are_saved"]
+
+    text, saved = look()
+    assert "DO NOT TURN THE DELETION ON" in text and not saved
+
+    if where == "row":
+        rp.OrganizationRetentionPolicy.objects.filter(
+            organization=org, data_type=data
+        ).update(retention_days=100, days_saved_at=timezone.now())
+    else:
+        _enter_days(org, 100)
+    text, saved = look()
+    held = text.partition("DO NOT TURN THE DELETION ON")[2].partition("\n")[0]
+    assert saved and str(org.pk) not in held
+    own = text.partition("fewer days are saved")[2].partition("\n")[0]
+    assert str(org.pk) in own
+
+
+def test_a_contract_that_cannot_be_read_is_named_and_stops_nobody_else(billing, cloud):  # noqa: F811
+    company = _with_more(_company("other"))
+    org_id = str(_company("contract")[0].pk)
+    real = rp.days_promised_by_contract
+
+    def promised(asked, data_type):
+        if asked == org_id:
+            raise LookupError("no answer")
+        return real(asked, data_type)
+
+    with patch.object(rp, "days_promised_by_contract", promised):
+        lines = [json.loads(line) for line in _report("--json").splitlines()]
+
+    assert {"organization_id": org_id, "unread": True} in lines
+    assert str(company[0].pk) in {line["organization_id"] for line in lines}
+
+
 def test_a_count_that_takes_too_long_is_given_up():
     org = _company("slow")[0]
     slow = Q(
@@ -337,6 +488,44 @@ def test_a_count_that_takes_too_long_is_given_up():
 
     assert found == {"rows": None, "hidden": None, "oldest": None}
     assert AgentccRequestLog._base_manager.filter(organization=org).count() == len(AGES)
+
+
+@pytest.mark.parametrize("slow", ["one statement", "many short ones"])
+def test_what_was_written_about_traces_is_given_up_kind_by_kind(
+    billing,  # noqa: F811
+    slow,
+    without_the_job_of_cloud,
+):
+    """A kind that was not counted must not read as nothing."""
+    org_id = str(_company("slow")[0].pk)
+
+    def reports(*_asked):
+        for _ in range(100):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_sleep(%s)", [1 if slow == "one statement" else 0.01]
+                )
+            yield uuid4(), None
+
+    with (
+        patch.object(retention_switch, "COUNT_LIMIT_MS", 200),
+        patch.object(analysis_retention, "_insights_to_date", reports),
+    ):
+        lines = dre.count_expired_analysis(org_id, 30)
+
+    assert lines == [
+        Expired(org_id, data, 30, None, None, None)
+        for data in analysis_retention.ANALYSIS_KINDS
+    ]
+
+    with patch.object(gw_retention, "expired_request_logs", return_value=lines):
+        text = _report()
+    given_up = r"AT LEAST \d+ rows would go\. 7 of \d+ counts were given up"
+    assert re.search(given_up, text)
+    assert all(
+        f"{data} " in text and "too many to count" in text
+        for data in analysis_retention.ANALYSIS_KINDS
+    )
 
 
 @pytest.mark.parametrize("switch", [None, True])

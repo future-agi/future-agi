@@ -19,6 +19,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
 )
 
@@ -377,24 +378,29 @@ func TestChatCompletionRefusalReleasesAccountPoolReservation(t *testing.T) {
 	}))
 	defer upstream.Close()
 	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
-		"groq": {BaseURL: upstream.URL, APIFormat: "openai", Type: "groq"},
+		"github-models": {BaseURL: upstream.URL, APIFormat: "openai", Type: "github-models"},
 	}, false)
 	t.Cleanup(orgCache.EvictAll)
 	srv.handlers.orgProviderCache = orgCache
+	// A name whose first part is no provider passes the key's group, and is refused once the
+	// account is chosen and before the pipeline runs, which gives a reservation back in a
+	// way of its own.
+	srv.handlers.accessGroupChecker = routing.NewAccessGroupChecker(config.AccessGroupsConfig{"g1": {Models: []string{"meta/llama-4-maverick"}}})
 
 	_, key := srv.keyStore.Create("refusal-member", "alice", nil, nil, map[string]string{
-		"org_id":  "org-refusal",
-		"user_id": "alice",
+		"org_id":        "org-refusal",
+		"user_id":       "alice",
+		"access_groups": "g1",
 	})
 	adminCaller := accountpool.Caller{WorkspaceID: "org-refusal", UserID: "admin", IsAdmin: true}
 	const dailyCap = 1000
 	view, err := srv.accountPoolMgr.CreateAccount(adminCaller, accountpool.CreateAccountRequest{
-		Provider:         "groq",
+		Provider:         "github-models",
 		Label:            "Primary",
 		AuthType:         accountpool.AuthTypeOAuth2,
 		Scope:            accountpool.ScopeWorkspacePool,
 		OAuthAccessToken: "oa-refusal-secret",
-		Models:           []string{"llama-3.3-70b"},
+		Models:           []string{"meta/llama-4-maverick"},
 		DailyTokenCap:    dailyCap,
 	})
 	if err != nil {
@@ -402,16 +408,16 @@ func TestChatCompletionRefusalReleasesAccountPoolReservation(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
-		strings.NewReader(`{"model":"llama-3.3-70b","max_tokens":1000,"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f"},"allowed_callers":["code_execution"]}]}`))
+		strings.NewReader(`{"model":"meta/llama-4-maverick","max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(w, req)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "cannot enforce allowed_callers") {
-		t.Fatalf("expected the refusal of the tool's callers, got %d; body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "is not available for this API key") {
+		t.Fatalf("expected the refusal of the name, got %d; body=%s", w.Code, w.Body.String())
 	}
 
-	acct := &accountpool.Account{ID: view.ID, WorkspaceID: "org-refusal", Provider: "groq", DailyTokenCap: dailyCap}
+	acct := &accountpool.Account{ID: view.ID, WorkspaceID: "org-refusal", Provider: "github-models", DailyTokenCap: dailyCap}
 	id, ok := srv.accountPoolMgr.Quota().Reserve(acct, 1, 0)
 	if !ok {
 		t.Fatalf("the refused request must release its reservation so the account has headroom under its daily cap again")

@@ -37,7 +37,8 @@ func (s *StreamUsageScanner) Write(chunk []byte) {
 		}
 	}
 
-	s.tail = append(s.tail, chunk...)
+	// The rest of a large event would stay in the memory behind the tail.
+	s.tail = append(s.tail, chunk[max(len(chunk)-maxUsageScanBytes, 0):]...)
 	if len(s.tail) > maxUsageScanBytes {
 		s.tail = s.tail[len(s.tail)-maxUsageScanBytes:]
 	}

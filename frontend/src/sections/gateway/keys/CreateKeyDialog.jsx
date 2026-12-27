@@ -291,7 +291,7 @@ const CreateKeyDialog = ({
             onChange={(next) => changeDraft(setAllowedModels, next)}
             options={modelOptions}
             disabled={creating}
-            emptyMeaning="Leave empty to allow every model. A provider/model ID and a bare model ID are separate grants."
+            emptyMeaning="Leave empty to allow every model. Supports * wildcards and leading - to exclude (excludes win). A provider/model ID and a bare model ID are separate grants."
           />
           <AllowedProvidersField
             gatewayId={gatewayId}

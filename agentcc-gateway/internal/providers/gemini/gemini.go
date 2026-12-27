@@ -337,6 +337,13 @@ func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.Cha
 	if models.HasCustomTool(req.Tools) && !slices.Contains(drops, "custom_tools") {
 		drops = append(drops, "custom_tools")
 	}
+	if fitLevel(buildThinkingConfig(prepared.Extra), resolveModelName(prepared.Model), p.vertexAI) {
+		name := "reasoning_effort"
+		if prepared.TranslatedFrom == "anthropic" {
+			name = "thinking" // the field of a Messages client
+		}
+		drops = append(drops, name)
+	}
 	return models.RouteGemini, drops
 }
 
@@ -744,7 +751,8 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			chunk, err := state.parseStreamData(data)
+			var chunk *models.StreamChunk
+			answer.EventInTurn(ctx, len(data), func() { chunk, err = state.parseStreamData(data) })
 			if state.begun {
 				models.StreamStarted(ctx)
 			}
@@ -782,6 +790,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					cancelUpstream()
 					return
 				}
+				answer.Taken(ctx, chunks, len(data))
 			}
 		}
 	}()

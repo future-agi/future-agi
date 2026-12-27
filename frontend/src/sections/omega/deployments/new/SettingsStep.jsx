@@ -16,6 +16,7 @@ import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
 import DeployIcon from "../components/DeployIcon";
 import ScalingControlsSection from "../components/ScalingControlsSection";
+import { traceRuleOf } from "../lib/observeState";
 import { DEFAULT_TRACING, tracesProjectOf } from "../lib/scalingTracing";
 import { switchoverWords } from "../lib/switchover";
 import ExistingVariables from "./ExistingVariables";
@@ -345,6 +346,7 @@ export default function SettingsStep({
         }
         sent={tracesSent}
         savedOn={value.base?.observe?.enabled === true}
+        rule={traceRuleOf(value.base)}
         onChange={(tracing) => set({ tracing })}
       />
       {/* Offered only where somebody can open it, or where it is on already. */}

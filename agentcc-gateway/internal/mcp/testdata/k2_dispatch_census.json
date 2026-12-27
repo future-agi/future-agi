@@ -867,18 +867,6 @@
     "count": 1,
     "reason": "Redis resilient client constructor; not an HTTP or MCP sender."
   },
-  "internal/redisstate/cluster.go|*ClusterStore.Deregister|Do": {
-    "count": 1,
-    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
-  },
-  "internal/redisstate/cluster.go|*ClusterStore.Heartbeat|Do": {
-    "count": 1,
-    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
-  },
-  "internal/redisstate/cluster.go|*ClusterStore.ListNodes|Do": {
-    "count": 1,
-    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
-  },
   "internal/redisstate/connector_triggers.go|*ConnectorTriggerStore.do|Do": {
     "count": 1,
     "reason": "Redis callback for bounded per-org trigger snapshot load/CAS on the gateway's own Redis, not an HTTP or personal MCP credential sender; exact function/count only."

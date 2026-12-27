@@ -191,7 +191,7 @@ func (h *Handlers) resolvePinnedQueuedOrgProvider(ctx context.Context, rc *model
 		if cur == nil {
 			return nil, "", models.ErrUnauthorized("Invalid or missing API key")
 		}
-		if len(cur.AllowedProviders) > 0 && !slices.Contains(cur.AllowedProviders, pinned) {
+		if len(cur.AllowedProviders) > 0 && !cur.CanAccessProvider(pinned) {
 			return nil, "", errKeyNoAllowedProvider()
 		}
 	}
