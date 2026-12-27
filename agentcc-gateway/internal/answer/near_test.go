@@ -78,7 +78,10 @@ func TestNearKeepsTheEndOfACall(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
 		}
-		<-over
+		select {
+		case <-over:
+		case <-time.After(5 * time.Second): // the call did not end
+		}
 	}))
 	defer s.Close()
 	defer close(over)
