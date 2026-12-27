@@ -348,6 +348,18 @@ Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps
 `TestACancelNeedsNoPlaceAmongTheLargeReads`,
 `TestAnEndedKeyedBatchTellsItsStatusWithoutItsResults`.
 
+### Requests of a batch that wait take less memory
+
+- Requests of a batch that wait for their turn take less memory.
+
+**Who notices:** nobody. The results of a batch are as before.
+
+**What to do:** nothing.
+
+Proof: `TestAnItemHasNoGoroutineBeforeItHasItsPlace`,
+`TestARefusedItemGoesAfterTheItemsThatWereNotSent`,
+`TestARequestLeavesTheMemoryWhenItsItemEnds`.
+
 ### A gateway without Redis warns about prepaid keys
 
 - Without Redis, a prepaid key (`key_type: managed` with `credit_balance`) starts again at
