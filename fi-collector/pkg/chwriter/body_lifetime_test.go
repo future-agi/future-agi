@@ -60,7 +60,7 @@ func TestInsertRedirectBodiesFinish(t *testing.T) {
 
 func TestInsertWaitsForRequestBodyClose(t *testing.T) {
 	d := &delayedBodyTransport{make(chan struct{}), make(chan struct{}), make(chan struct{})}
-	w, err := New(Config{URL: "http://offline.invalid", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	w, err := New(Config{URL: "https://offline.invalid", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {
 		t.Fatal(err)
 	}

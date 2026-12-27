@@ -369,4 +369,62 @@ describe("monitor drawer resolution controls", () => {
     expect(axios.get).not.toHaveBeenCalled();
     expect(axios.post).not.toHaveBeenCalled();
   });
+
+  it("skips already-resolved rows on explicit bulk resolve", async () => {
+    useAlertSheetStore.setState({
+      selectedAll: false,
+      selectedRows: [
+        { id: "open-1", resolved: false },
+        { id: "done-1", resolved: true },
+        { id: "open-2", resolved: false },
+      ],
+    });
+    const { result } = mountHook();
+
+    resolveSelection(result);
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    await waitForMutation();
+
+    expect(axios.post).toHaveBeenCalledWith(endpoints.project.resolveAlerts, {
+      log_ids: ["open-1", "open-2"],
+    });
+  });
+
+  it("does not post when all explicitly selected rows are already resolved", async () => {
+    useAlertSheetStore.setState({
+      selectedAll: false,
+      selectedRows: [{ id: "done-1", resolved: true }],
+    });
+    const { result } = mountHook();
+
+    resolveSelection(result);
+    await waitForMutation();
+
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Selected issues are already resolved.",
+      { variant: "info" },
+    );
+  });
+
+  it("skips already-resolved logs during select-all resolution", async () => {
+    axios.get.mockResolvedValueOnce(
+      page(
+        [
+          { id: "open-1", resolved: false },
+          { id: "done-1", resolved: true },
+        ],
+        2,
+      ),
+    );
+    const { result } = mountHook();
+
+    resolveSelection(result);
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    await waitForMutation();
+
+    expect(axios.post).toHaveBeenCalledWith(endpoints.project.resolveAlerts, {
+      log_ids: ["open-1"],
+    });
+  });
 });

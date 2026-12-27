@@ -831,6 +831,7 @@ export const endpoints = {
     create_org: apiPath("/accounts/team/users/"),
     ssoLogin: (email) =>
       withQuery(apiPath("/saml2_auth/idp-login/"), { email }),
+    ssoProviders: apiPath("/saml2_auth/idp-uploads/"),
     logout: apiPath("/accounts/logout/"),
     refreshToken: apiPath("/accounts/token/refresh/"),
     handoffRedeem: apiPath("/accounts/handoff/redeem/"),

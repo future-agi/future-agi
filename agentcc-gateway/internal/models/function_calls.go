@@ -3,6 +3,8 @@ package models
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -48,6 +50,89 @@ func (m *Message) CloneCalls() {
 	}
 }
 
+// NormalizeLegacyFunctionCalls returns a copy of msgs with legacy assistant
+// function_call entries rewritten into tool_calls and legacy function-role
+// messages rewritten into tool-role messages paired by a synthetic call ID.
+// When msgs contains neither, it returns msgs unchanged without allocating.
+func NormalizeLegacyFunctionCalls(msgs []Message) []Message {
+	needed := false
+	for i := range msgs {
+		if msgs[i].hasLegacyCall() || msgs[i].Role == "function" {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		return msgs
+	}
+	usedIDs := make(map[string]struct{})
+	for i := range msgs {
+		for _, tc := range msgs[i].ToolCalls {
+			if tc.ID != "" {
+				usedIDs[tc.ID] = struct{}{}
+			}
+		}
+		if msgs[i].ToolCallID != "" {
+			usedIDs[msgs[i].ToolCallID] = struct{}{}
+		}
+	}
+	nextNum := 1
+	nextID := func() string {
+		for {
+			id := fmt.Sprintf("call_legacy_%d", nextNum)
+			nextNum++
+			if _, exists := usedIDs[id]; !exists {
+				usedIDs[id] = struct{}{}
+				return id
+			}
+		}
+	}
+
+	out := make([]Message, len(msgs))
+	pendingByName := make(map[string][]string)
+	var pendingAll []string
+	for i, m := range msgs {
+		if m.hasLegacyCall() {
+			id := nextID()
+			call := *m.FunctionCall
+			m.ToolCalls = append(slices.Clip(m.ToolCalls), ToolCall{
+				ID:       id,
+				Type:     "function",
+				Function: call,
+			})
+			m.FunctionCall = nil
+			pendingByName[call.Name] = append(pendingByName[call.Name], id)
+			pendingAll = append(pendingAll, id)
+		}
+		if m.Role == "function" {
+			m.Role = "tool"
+			if m.ToolCallID == "" {
+				if ids := pendingByName[m.Name]; len(ids) > 0 {
+					m.ToolCallID = ids[0]
+					pendingByName[m.Name] = ids[1:]
+					pendingAll = removeFirstString(pendingAll, m.ToolCallID)
+				} else if len(pendingAll) > 0 {
+					m.ToolCallID = pendingAll[0]
+					pendingAll = pendingAll[1:]
+				} else {
+					m.ToolCallID = nextID()
+				}
+			}
+		}
+		out[i] = m
+	}
+	return out
+}
+
+func removeFirstString(s []string, target string) []string {
+	for i, v := range s {
+		if v == target {
+			return append(s[:i], s[i+1:]...)
+		}
+	}
+	return s
+}
+
 // CallBytes is the length of the names and arguments of the function calls d
 // carries, in either form. It is 0 when d carries no part of a call.
 func (d *Delta) CallBytes() int {
@@ -67,17 +152,35 @@ func (d *Delta) CallBytes() int {
 // each of its legacy functions as a function tool with only its name. A
 // function that writes its name more than once, in any letter case, is listed
 // under each name, because the gateway does not know which one its provider
-// reads. ok is false when functions cannot be read; tools then holds the rest.
+// reads. tools and functions are read under a key in any letter case, because
+// the Extra of another route's request may hold one as it came. ok is false
+// when one of them cannot be read; tools then holds the rest.
 func (r *ChatCompletionRequest) OfferedTools() (tools []Tool, ok bool) {
-	raw := bytes.TrimSpace(r.Extra["functions"])
-	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-		return r.Tools, true
+	tools, ok = r.Tools, true
+	for _, key := range slices.Sorted(maps.Keys(r.Extra)) {
+		if raw := bytes.TrimSpace(r.Extra[key]); len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+			continue
+		}
+		var more []Tool
+		readable := true
+		switch {
+		case strings.EqualFold(key, "tools"):
+			readable = json.Unmarshal(r.Extra[key], &more) == nil
+		case strings.EqualFold(key, "functions"):
+			more, readable = legacyFunctions(r.Extra[key])
+		}
+		// Clip keeps the append off the request's own tools.
+		tools, ok = append(slices.Clip(tools), more...), ok && readable
 	}
-	tools, ok = slices.Clone(r.Tools), true
+	return tools, ok
+}
+
+func legacyFunctions(raw json.RawMessage) (tools []Tool, ok bool) {
 	var functions []json.RawMessage
 	if json.Unmarshal(raw, &functions) != nil {
-		return tools, false
+		return nil, false
 	}
+	ok = true
 	for _, function := range functions {
 		names := memberNames(function)
 		ok = ok && len(names) > 0

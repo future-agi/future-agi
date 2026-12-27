@@ -563,6 +563,49 @@ class TestAddToNewDatasetAPI:
 
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_traces_from_two_projects_without_project_are_refused(
+        self,
+        mock_check_allowed,
+        mock_task,
+        auth_client,
+        observe_project,
+        sibling_project,
+        ch_seed,
+    ):
+        """Mixed-project trace selections without project fail with 400."""
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        trace_a = uuid.uuid4()
+        trace_b = uuid.uuid4()
+        span_a = f"root_a_{uuid.uuid4().hex[:8]}"
+        span_b = f"root_b_{uuid.uuid4().hex[:8]}"
+        ch_seed(
+            [
+                ch_only_span_row(observe_project, trace_a, span_a),
+                ch_only_span_row(sibling_project, trace_b, span_b),
+            ]
+        )
+        dataset_name = f"Mixed Project Dataset {uuid.uuid4().hex[:8]}"
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_new_dataset/",
+            {
+                "new_dataset_name": dataset_name,
+                "source_kind": "trace",
+                "trace_ids": [str(trace_a), str(trace_b)],
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input", "data_type": "text"},
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "more than one project" in str(response.data).lower()
+        mock_task.delay.assert_not_called()
+        assert not Dataset.no_workspace_objects.filter(name=dataset_name).exists()
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_success_with_traceIds(
         self,
         mock_check_allowed,
@@ -1261,6 +1304,94 @@ class TestAddToExistingDatasetAPI:
         mock_task.delay.assert_called_once()
         assert mock_task.delay.call_args.args[0] == [span_id]
 
+    @pytest.mark.parametrize("reverse_order", [False, True])
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    def test_traces_from_two_projects_without_project_are_refused(
+        self,
+        mock_task,
+        reverse_order,
+        auth_client,
+        dataset,
+        dataset_columns,
+        observe_project,
+        sibling_project,
+        ch_seed,
+    ):
+        """Mixed-project trace selections without project fail in either order."""
+        trace_a = uuid.uuid4()
+        trace_b = uuid.uuid4()
+        span_a = f"root_a_{uuid.uuid4().hex[:8]}"
+        span_b = f"root_b_{uuid.uuid4().hex[:8]}"
+        ch_seed(
+            [
+                ch_only_span_row(observe_project, trace_a, span_a),
+                ch_only_span_row(sibling_project, trace_b, span_b),
+            ]
+        )
+        trace_ids = (
+            [str(trace_b), str(trace_a)]
+            if reverse_order
+            else [str(trace_a), str(trace_b)]
+        )
+        cols_before = Column.objects.filter(dataset=dataset).count()
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/",
+            {
+                "dataset_id": str(dataset.id),
+                "source_kind": "trace",
+                "trace_ids": trace_ids,
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input"},
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "more than one project" in str(response.data).lower()
+        mock_task.delay.assert_not_called()
+        assert Column.objects.filter(dataset=dataset).count() == cols_before
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    def test_span_ids_from_two_projects_without_project_are_refused(
+        self,
+        mock_task,
+        auth_client,
+        dataset,
+        dataset_columns,
+        observe_project,
+        sibling_project,
+        ch_seed,
+    ):
+        """Mixed-project span_ids selections without project fail with 400."""
+        span_a = f"span_a_{uuid.uuid4().hex[:8]}"
+        span_b = f"span_b_{uuid.uuid4().hex[:8]}"
+        ch_seed(
+            [
+                ch_only_span_row(observe_project, uuid.uuid4(), span_a),
+                ch_only_span_row(sibling_project, uuid.uuid4(), span_b),
+            ]
+        )
+        cols_before = Column.objects.filter(dataset=dataset).count()
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/",
+            {
+                "dataset_id": str(dataset.id),
+                "span_ids": [span_a, span_b],
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input"},
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "more than one project" in str(response.data).lower()
+        mock_task.delay.assert_not_called()
+        assert Column.objects.filter(dataset=dataset).count() == cols_before
+
     @patch("tracer.views.dataset.process_spans_chunk_task")
     def test_success_with_traceIds(
         self,
@@ -1563,6 +1694,97 @@ class TestProcessSpansChunkTask:
         }
         assert "Input 0" in values[str(dataset_columns[0].id)]
         assert "Output 0" in values[str(dataset_columns[1].id)]
+
+    def test_unkeyed_chunk_emits_dataset_storage_usage(
+        self,
+        organization,
+        workspace,
+        user,
+        dataset,
+        dataset_columns,
+        observe_spans,
+        ch_seed,
+    ):
+        from model_hub.models.develop_dataset import Cell, Row
+        from tracer.services.dataset_export_scope import export_scope
+        from tracer.tasks.dataset import process_spans_chunk_task
+
+        span = observe_spans[0]
+        ch_seed([span])
+        column_span_mapping_data = [
+            {
+                "column_id": str(dataset_columns[0].id),
+                "column_name": "input",
+                "span_field": "input",
+            },
+            {
+                "column_id": str(dataset_columns[1].id),
+                "column_name": "output",
+                "span_field": "output",
+            },
+        ]
+
+        with patch("ee.usage.services.emitter.emit") as mock_emit:
+            result = process_spans_chunk_task.run_sync(
+                [span.id],
+                str(dataset.id),
+                column_span_mapping_data,
+                str(span.project_id),
+                str(span.project.organization_id),
+                scope=export_scope(organization, workspace, user),
+            )
+
+        assert result == {"rows_created": 1, "cells_created": 2}
+        row = Row.objects.get(dataset=dataset)
+        cells = list(Cell.objects.filter(dataset=dataset, row=row))
+        expected_bytes = sum(len(str(c.value or "").encode()) for c in cells)
+
+        mock_emit.assert_called_once()
+        event = mock_emit.call_args.args[0]
+        assert event.event_type == "dataset_row_from_spans"
+        assert event.org_id == str(organization.id)
+        assert event.amount == expected_bytes
+        assert event.properties["source_id"] == str(dataset.id)
+        assert event.properties["rows_created"] == 1
+
+    def test_keyed_chunk_does_not_emit_inline(
+        self,
+        organization,
+        workspace,
+        user,
+        dataset,
+        dataset_columns,
+        observe_spans,
+        ch_seed,
+    ):
+        from tracer.services.dataset_export_scope import export_scope
+        from tracer.tasks.dataset import process_spans_chunk_task
+
+        span = observe_spans[0]
+        ch_seed([span])
+        column_span_mapping_data = [
+            {
+                "column_id": str(dataset_columns[0].id),
+                "column_name": "input",
+                "span_field": "input",
+            },
+        ]
+
+        with (
+            patch("ee.usage.services.emitter.emit") as mock_emit,
+            patch("tracer.tasks.dataset._publish_import_chunk_receipt"),
+        ):
+            process_spans_chunk_task.run_sync(
+                [span.id],
+                str(dataset.id),
+                column_span_mapping_data,
+                str(span.project_id),
+                str(span.project.organization_id),
+                scope=export_scope(organization, workspace, user),
+                import_chunk=(str(uuid.uuid4()), 0),
+            )
+
+        mock_emit.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

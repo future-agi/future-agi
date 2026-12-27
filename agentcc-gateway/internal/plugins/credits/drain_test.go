@@ -52,30 +52,31 @@ func (f *drainTestTTLRedis) ReserveKeyHold(_ string, holdID string, amt int64, _
 	f.holds[holdID] = amt
 	return f.balance, true
 }
-func (f *drainTestTTLRedis) ReleaseKeyHold(_ string, holdID string) (int64, bool) {
+func (f *drainTestTTLRedis) SeedBalance(string, int64) (seeded, answered bool) { return false, true }
+func (f *drainTestTTLRedis) ReleaseKeyHold(_ string, holdID string) (int64, bool, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.available || f.failWrites {
-		return -1, false
+		return -1, false, false
 	}
 	if held, ok := f.holds[holdID]; ok {
 		f.balance += held
 		delete(f.holds, holdID)
 	}
 	f.releasedIDs = append(f.releasedIDs, holdID)
-	return f.balance, true
+	return f.balance, true, true
 }
-func (f *drainTestTTLRedis) SettleKeyHold(_ string, holdID string, actual int64) (int64, bool) {
+func (f *drainTestTTLRedis) SettleKeyHold(_ string, holdID string, actual int64) (int64, bool, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.available || f.failWrites {
-		return -1, false
+		return -1, false, false
 	}
 	held := f.holds[holdID]
 	delete(f.holds, holdID)
 	f.balance -= actual - held
 	f.settledIDs = append(f.settledIDs, holdID)
-	return f.balance, true
+	return f.balance, true, true
 }
 
 func TestPluginDrain_FlushesUnrecordedAndPendingTTLOps(t *testing.T) {

@@ -2,48 +2,181 @@ package models
 
 import (
 	"encoding/json"
+	"math"
+	"slices"
 	"strings"
 )
 
-// ResponsesOmittedParams names the chat parameters set on req that the
-// Responses route omits: stop, seed, logprobs, top_logprobs, the penalties,
-// logit_bias and n > 1. A value that changes nothing (a zero penalty, logprobs
-// false, an empty stop, a logit_bias of zeros, n of 1) is not counted. It is
-// the one support table for the provider's dispatch warning and for notes a
-// response-cache hit reports about the request it answers.
-func ResponsesOmittedParams(req *ChatCompletionRequest) []string {
-	if req == nil {
+// chatParam is a setting of a chat request that not every provider has a field
+// for. set reports whether it asks for something: a value that changes nothing
+// (a zero penalty, logprobs false, an empty stop, n of 1) does not.
+type chatParam struct {
+	name string
+	set  func(*ChatCompletionRequest) bool
+}
+
+// chatParams holds these settings in the order in which they are reported.
+var chatParams = []chatParam{
+	{"stop", func(r *ChatCompletionRequest) bool { return responsesStopSet(r.Stop) }},
+	{"seed", func(r *ChatCompletionRequest) bool { return r.Seed != nil }},
+	{"logprobs", func(r *ChatCompletionRequest) bool { return r.Logprobs != nil && *r.Logprobs }},
+	{"top_logprobs", func(r *ChatCompletionRequest) bool { return r.TopLogprobs != nil && *r.TopLogprobs > 0 }},
+	{"frequency_penalty", func(r *ChatCompletionRequest) bool { return r.FrequencyPenalty != nil && *r.FrequencyPenalty != 0 }},
+	{"presence_penalty", func(r *ChatCompletionRequest) bool { return r.PresencePenalty != nil && *r.PresencePenalty != 0 }},
+	{"logit_bias", func(r *ChatCompletionRequest) bool {
+		for _, bias := range r.LogitBias {
+			if bias != 0 {
+				return true
+			}
+		}
+		return false
+	}},
+	{"n", func(r *ChatCompletionRequest) bool { return r.N != nil && *r.N > 1 }},
+	{"prediction", extraSet("prediction")},
+	{"web_search_options", extraSet("web_search_options")},
+	{"data_sources", extraSet("data_sources")},                   // Azure's
+	{"user_security_context", extraSet("user_security_context")}, // Azure's
+	{"response_format", func(r *ChatCompletionRequest) bool {
+		return r.ResponseFormat != nil && r.ResponseFormat.Type == "json_object"
+	}},
+	{"json_schema", func(r *ChatCompletionRequest) bool {
+		return r.ResponseFormat != nil && r.ResponseFormat.Type == "json_schema"
+	}},
+	{"reasoning_effort", extraSet("reasoning_effort")},
+	{"thinking", extraSet("thinking")},
+	{"thinking_budget", extraSet("thinking_budget")},
+	{"verbosity", extraSet("verbosity")},
+	{"top_k", extraNumber("top_k", 0)},
+	{"min_p", extraNumber("min_p", 0)},
+	{"repetition_penalty", extraNumber("repetition_penalty", 1)},
+	{"reasoning", extraSet("reasoning")},
+	{"service_tier", func(r *ChatCompletionRequest) bool {
+		return r.ServiceTier != "" && r.ServiceTier != "auto" && r.ServiceTier != "default"
+	}},
+	{"parallel_tool_calls", func(r *ChatCompletionRequest) bool {
+		return r.ParallelToolCalls != nil && !*r.ParallelToolCalls && len(r.Tools) > 0 && !toolChoiceIsNone(r.ToolChoice)
+	}},
+	{"is_error", func(r *ChatCompletionRequest) bool {
+		return slices.ContainsFunc(r.Messages, func(m Message) bool { return m.IsError })
+	}},
+	{"input_audio", hasPart("input_audio")},
+	{"file", hasPart("file")},
+	{"image", hasPart("image_url")},
+	{"cache_control", hasCacheMarks},
+}
+
+func hasPart(kind string) func(*ChatCompletionRequest) bool {
+	return func(r *ChatCompletionRequest) bool {
+		return slices.ContainsFunc(r.Messages, func(m Message) bool {
+			return slices.ContainsFunc(m.ParsedContent().Parts, func(p ContentPartSummary) bool { return p.Type == kind })
+		})
+	}
+}
+
+func extraSet(name string) func(*ChatCompletionRequest) bool {
+	return func(r *ChatCompletionRequest) bool {
+		raw := r.Extra[name]
+		return len(raw) > 0 && string(raw) != "null" && string(raw) != `""`
+	}
+}
+
+// extraNumber is extraSet for a number that does nothing when it is neutral.
+func extraNumber(name string, neutral float64) func(*ChatCompletionRequest) bool {
+	set := extraSet(name)
+	return func(r *ChatCompletionRequest) bool {
+		var value float64
+		return set(r) && (json.Unmarshal(r.Extra[name], &value) != nil || value != neutral)
+	}
+}
+
+// omittedParams is the one support table: for each route, the settings its
+// translation has no place for. It serves the notes of a dispatch and those of
+// a response-cache hit, which reports about the request it answers.
+var omittedParams = map[ChatRoute]map[string]bool{
+	RouteResponses: names("stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n",
+		"prediction", "web_search_options", "data_sources", "user_security_context", "is_error", "image", "cache_control"),
+	RouteChat: names("is_error", "image", "cache_control"),
+	RouteMessages: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image", "cache_control"),
+	RouteMiniMax: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image", "cache_control"),
+	RouteBedrock: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image", "cache_control"),
+	RouteGemini: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "is_error", "image", "cache_control"),
+	RouteCohere: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
+		"parallel_tool_calls", "is_error", "input_audio", "file", "image", "cache_control"),
+}
+
+// someSent holds the settings on a route's list of which the provider takes some
+// values: whether this request's value is sent nevertheless.
+var someSent = map[ChatRoute]map[string]func(*ChatCompletionRequest) bool{
+	RouteMessages: {"json_schema": claudeTakesSchema,
+		"reasoning_effort": func(r *ChatCompletionRequest) bool { return ClaudeEffort(r) != "" }},
+	RouteMiniMax: {"json_schema": claudeTakesSchema},
+	RouteBedrock: {"reasoning_effort": func(r *ChatCompletionRequest) bool { return BedrockClaudeEffort(r) != "" }},
+	RouteCohere:  {"json_schema": func(r *ChatCompletionRequest) bool { return CohereAnswerSchema(r) != nil }, "seed": CohereTakesSeed},
+	RouteGemini:  {"seed": GeminiTakesSeed},
+}
+
+// CohereTakesSeed is false for a negative seed, which Cohere refuses:
+// https://docs.cohere.com/reference/chat
+func CohereTakesSeed(r *ChatCompletionRequest) bool {
+	return !r.AsBefore && r.Seed != nil && *r.Seed >= 0
+}
+
+// GeminiTakesSeed is false for a seed that is no 32-bit number, which Gemini
+// refuses: https://ai.google.dev/api/generate-content (generationConfig.seed)
+func GeminiTakesSeed(r *ChatCompletionRequest) bool {
+	return !r.AsBefore && r.Seed != nil && *r.Seed >= math.MinInt32 && *r.Seed <= math.MaxInt32
+}
+
+func claudeTakesSchema(r *ChatCompletionRequest) bool { return ClaudeAnswerSchema(r) != nil }
+
+func names(list ...string) map[string]bool {
+	set := make(map[string]bool, len(list))
+	for _, name := range list {
+		set[name] = true
+	}
+	return set
+}
+
+// OmittedParams names the settings of req that route has no place for. It
+// returns names from the table only, never a caller's text.
+func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
+	omitted := omittedParams[route]
+	if req == nil || omitted == nil {
 		return nil
 	}
+	req = asRead(route, req)
 	var params []string
-	if responsesStopSet(req.Stop) {
-		params = append(params, "stop")
-	}
-	if req.Seed != nil {
-		params = append(params, "seed")
-	}
-	if req.Logprobs != nil && *req.Logprobs {
-		params = append(params, "logprobs")
-	}
-	if req.TopLogprobs != nil && *req.TopLogprobs > 0 {
-		params = append(params, "top_logprobs")
-	}
-	if req.FrequencyPenalty != nil && *req.FrequencyPenalty != 0 {
-		params = append(params, "frequency_penalty")
-	}
-	if req.PresencePenalty != nil && *req.PresencePenalty != 0 {
-		params = append(params, "presence_penalty")
-	}
-	for _, bias := range req.LogitBias {
-		if bias != 0 {
-			params = append(params, "logit_bias")
-			break
+	for _, param := range chatParams {
+		if sent := someSent[route][param.name]; sent != nil && sent(req) {
+			continue
+		}
+		left := omitted[param.name] && param.set(req)
+		switch param.name { // these depend on the route and on the form
+		case "is_error":
+			left = left && !takesErrorMark(route, req)
+		case "image":
+			left = left && partsLeft(route, req, "image_url") > 0
+		case "file", "input_audio":
+			left = left || partsLeft(route, req, param.name) > 0
+		case "cache_control":
+			left = left && leavesCacheMarks(route, req)
+		}
+		if left {
+			params = append(params, param.name)
 		}
 	}
-	if req.N != nil && *req.N > 1 {
-		params = append(params, "n")
-	}
 	return params
+}
+
+// ResponsesOmittedParams names the chat parameters set on req that the
+// Responses route omits.
+func ResponsesOmittedParams(req *ChatCompletionRequest) []string {
+	return OmittedParams(RouteResponses, req)
 }
 
 // ChatRoute identifies a translation whose omitted parameters must also be
@@ -52,7 +185,15 @@ type ChatRoute string
 
 const (
 	RouteResponses ChatRoute = "responses"
-	RouteGemini    ChatRoute = "gemini"
+	// RouteChat is chat completions for a request that came in another dialect.
+	RouteChat   ChatRoute = "chat"
+	RouteGemini ChatRoute = "gemini"
+	// RouteMessages is Anthropic's Messages API; RouteMiniMax the same API at
+	// MiniMax, which is sent the caller's thinking settings.
+	RouteMessages ChatRoute = "messages"
+	RouteMiniMax  ChatRoute = "minimax"
+	RouteBedrock  ChatRoute = "bedrock"
+	RouteCohere   ChatRoute = "cohere"
 )
 
 // HasNonDirectCallerPolicy distinguishes an absent or direct-only setting
@@ -61,9 +202,17 @@ func (t Tool) HasNonDirectCallerPolicy() bool {
 	return t.AllowedCallers != nil && (len(t.AllowedCallers) != 1 || t.AllowedCallers[0] != "direct")
 }
 
-// GeminiOmittedParams names unenforceable restrictions, never caller values.
+// GeminiOmittedParams names unenforceable restrictions on the tools and the
+// settings that the translation leaves out, never caller values.
 func GeminiOmittedParams(req *ChatCompletionRequest) []string {
 	params, _ := GeminiToolPolicyWarning(req)
+	params = append(params, OmittedParams(RouteGemini, req)...)
+	if req != nil && slices.ContainsFunc(req.Tools, func(t Tool) bool {
+		_, missing := req.GeminiTool(t.Function.Parameters)
+		return t.IsFunction() && missing
+	}) {
+		params = append(params, "tool_schema")
+	}
 	return params
 }
 
@@ -83,7 +232,7 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 		if err != nil {
 			return nil, nil
 		}
-	} else if named, ok := namedToolChoice(req.ToolChoice); ok {
+	} else if named, ok := NamedToolChoice(req.ToolChoice); ok {
 		filtered := make([]Tool, 0, 1)
 		for _, tool := range tools {
 			if tool.IsFunction() && tool.Function.Name == named {
@@ -135,10 +284,10 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 	return params, names
 }
 
-// namedToolChoice returns the function name selected by an explicit single-tool
+// NamedToolChoice returns the function name selected by an explicit single-tool
 // choice (OpenAI {"type":"function","function":{"name":"X"}} or
 // {"type":"function","name":"X"}, or Anthropic {"type":"tool","name":"X"}).
-func namedToolChoice(raw json.RawMessage) (string, bool) {
+func NamedToolChoice(raw json.RawMessage) (string, bool) {
 	if len(raw) == 0 {
 		return "", false
 	}

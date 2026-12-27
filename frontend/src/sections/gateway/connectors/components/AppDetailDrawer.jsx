@@ -1001,7 +1001,9 @@ export default function AppDetailDrawer({
   // may still list its tools, which the drawer shows before connecting.
   const heldTools =
     comingSoon && app
-      ? (app.providers || []).find((card) => card?.tools?.length) || null
+      ? (app.providers || []).find(
+          (card) => Array.isArray(card?.tools) && card.tools.length,
+        ) || null
       : null;
   // An app the API lists with no provider and nothing added (a held app)
   // still names the tools its bundled catalog record lists.

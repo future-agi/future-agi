@@ -3,16 +3,20 @@ package common
 import (
 	"context"
 	"io"
+	"mime"
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // DoStream sends req as client.Do does, for an answer that is streamed.
-// client.Timeout then bounds the wait for the answer to begin and each wait for
-// more of it, where client.Do ends the whole answer at it, also one that still
-// arrives. The body reports its waits to the request's own limit too
-// (models.WithStreamLimit). Every adapter sends its streamed calls with it.
+// client.Timeout then bounds the wait for the answer to begin, from there that for
+// its first event, and each wait for more of it, where client.Do ends the whole
+// answer at it, also one that still arrives. What the provider sends only to keep
+// the connection open is no event (KeepsAlive), but any other is, whether the
+// gateway knows its form or not. The body reports its waits to the request's own
+// limit too (models.WithStreamLimit). Every adapter sends its streamed calls with
+// it.
 func DoStream(client *http.Client, req *http.Request) (*http.Response, error) {
 	if client.Timeout <= 0 {
 		resp, err := client.Do(req)
@@ -29,10 +33,17 @@ func DoStream(client *http.Client, req *http.Request) (*http.Response, error) {
 		cancel()
 		return resp, err
 	}
-	models.StreamStarted(ctx)
-	resp.Body = &streamBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel}
+	models.StreamOpened(ctx)
+	body := &streamBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel, begins: anyByte}
+	if kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); kind == "text/event-stream" && resp.Header.Get("Content-Encoding") == "" {
+		body.begins = new(firstEvent).in
+	}
+	resp.Body = body
 	return resp, nil
 }
+
+// anyByte is the begin of a stream that is not one of server-sent events.
+func anyByte([]byte) bool { return true }
 
 // streamBody is the body of a streamed answer. Its reads say when they wait for
 // the provider, which is what the limits on a stream measure.
@@ -40,12 +51,19 @@ type streamBody struct {
 	io.ReadCloser
 	ctx    context.Context
 	cancel context.CancelFunc
+	// begins reports whether the stream begins with these bytes, for the limit
+	// of ctx. Nil once it has, or when ctx has only the request's limit.
+	begins func(p []byte) bool
 }
 
 func (b *streamBody) Read(p []byte) (int, error) {
 	models.StreamWait(b.ctx)
 	n, err := b.ReadCloser.Read(p)
 	models.StreamGot(b.ctx, n > 0)
+	if n > 0 && b.begins != nil && b.begins(p[:n]) {
+		b.begins = nil
+		models.StreamStarted(b.ctx)
+	}
 	return n, err
 }
 

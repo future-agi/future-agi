@@ -4,7 +4,13 @@ import { useTheme } from "@mui/material/styles";
 
 import { LogoMark } from "../../components/frame";
 
-import { curlSnippet, pythonSnippet, typescriptSnippet } from "../snippets";
+import { HOSTED_GATEWAY_URL } from "../../utils/gatewayUrl";
+import {
+  curlSnippet,
+  gatewayBaseUrl,
+  pythonSnippet,
+  typescriptSnippet,
+} from "../snippets";
 
 const VENDOR_ICON_MAP = {
   anthropic: { light: "/assets/icons/apps/vendor-anthropic.svg" },
@@ -98,10 +104,16 @@ export function buildModelQuickstartSnippets({
     "# Export AGENTCC_API_KEY (starts with sk-agentcc-...) from Gateway keys";
   const tsHint =
     "// Set AGENTCC_API_KEY (starts with sk-agentcc-...) from Gateway keys";
+  const gatewayUrl = gatewayBaseUrl(baseUrl);
+  // `futureagi:` sends the model to this gateway. Without it the command line
+  // reads the first part of the name as one of its own providers.
   const cliLines = [
     pyHint,
+    ...(gatewayUrl === HOSTED_GATEWAY_URL
+      ? []
+      : [`export AGENTCC_BASE_URL=${shellQuote(gatewayUrl)}`]),
     "# Stream a live response directly from your terminal",
-    `omega chat --model ${shellQuote(modelId)} \\`,
+    `omega chat --model ${shellQuote(`futureagi:${modelId}`)} \\`,
     ...(params.max_tokens !== undefined
       ? [`  --max-output-tokens ${params.max_tokens} \\`]
       : []),

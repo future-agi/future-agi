@@ -7,6 +7,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/translation"
 )
 
 // ResponseFromCanonical converts an OpenAI ChatCompletionResponse back to
@@ -33,25 +34,10 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 		}
 
 		// tool_calls → functionCall parts (after any text).
+		finish := mapFinishReasonToGemini(choice.FinishReason)
 		for _, tc := range msg.ToolCalls {
-			var args json.RawMessage
-			if tc.Function.Arguments != "" {
-				// Validate / re-marshal the arguments so they're proper JSON.
-				var parsed interface{}
-				if err := json.Unmarshal([]byte(tc.Function.Arguments), &parsed); err == nil {
-					args, _ = json.Marshal(parsed)
-				} else {
-					args = json.RawMessage(`{}`)
-				}
-			} else {
-				args = json.RawMessage(`{}`)
-			}
-			parts = append(parts, geminiPart{
-				FunctionCall: &geminiFunctionCall{
-					Name: tc.Function.Name,
-					Args: args,
-				},
-			})
+			parts = append(parts, functionCallPart(tc.ID, tc.Function.Name, tc.Function.Arguments))
+			finish = finishBesideCall(finish, tc.Function.Arguments)
 		}
 
 		candidate := geminiCandidate{
@@ -59,20 +45,37 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 				Role:  "model",
 				Parts: parts,
 			},
-			FinishReason: mapFinishReasonToGemini(choice.FinishReason),
+			FinishReason: finish,
 		}
 		gr.Candidates = []geminiCandidate{candidate}
 	}
 
 	if resp.Usage != nil {
-		gr.UsageMetadata = &geminiUsageMetadata{
-			PromptTokenCount:     resp.Usage.PromptTokens,
-			CandidatesTokenCount: resp.Usage.CompletionTokens,
-			TotalTokenCount:      resp.Usage.TotalTokens,
-		}
+		gr.UsageMetadata = usageMetadata(resp.Usage)
 	}
 
 	return json.Marshal(gr)
+}
+
+// functionCallPart is a call in Gemini's form. The client gets the call's id, so that it
+// can answer several calls in any order.
+func functionCallPart(id, name, arguments string) geminiPart {
+	args := json.RawMessage(arguments)
+	if !json.Valid(args) {
+		args = json.RawMessage(`{}`)
+	}
+	return geminiPart{FunctionCall: &geminiFunctionCall{ID: givenID(id), Name: name, Args: args}}
+}
+
+// finishBesideCall is the finishReason of an answer with a call that has these arguments. A
+// call that was cut off is not ready to run, also when the provider ends the answer as if it
+// were.
+func finishBesideCall(finish, arguments string) string {
+	var read translation.CallArguments
+	if read.Write(arguments); finish == "STOP" && read.CutOff() {
+		return "MAX_TOKENS"
+	}
+	return finish
 }
 
 // mapFinishReasonToGemini reverses the OpenAI→Gemini mapping for finish_reason.

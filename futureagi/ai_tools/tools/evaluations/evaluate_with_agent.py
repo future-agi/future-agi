@@ -5,6 +5,8 @@ from django.conf import settings
 from django.utils import timezone
 from pydantic import BaseModel as PydanticBaseModel
 
+from evaluations.usage_step import single_run_event_id
+
 logger = structlog.get_logger(__name__)
 from pydantic import Field
 
@@ -304,6 +306,7 @@ def _charge_ai_credits(
         credits = BillingConfig.get().calculate_ai_credits(cost_usd)
         emit(
             UsageEvent(
+                event_id=single_run_event_id(),
                 org_id=org_id,
                 event_type=BillingEventType.FALCON_AI_CHAT,
                 amount=credits,

@@ -19,7 +19,10 @@ func (h *Handlers) mixedCataloguePlan(rc *models.RequestContext, orgCfg *tenant.
 	// declared plan is judged; resolveRoute judges the chosen model again
 	// after auto installs its actual (possibly empty) fallback plan.
 	chain := h.effectiveFallbackPlan(rc, rc.FallbackRoute())
-	if len(chain) == 0 {
+	// The chain of the model without its provider refuses no request that its
+	// provider can answer: a hop of the other kind is refused at its own admission
+	// (mixedCatalogueHop).
+	if len(chain) == 0 || h.onlyPlainFallbackPlan(rc, rc.FallbackRoute()) {
 		return false
 	}
 	inclusive, token := false, false

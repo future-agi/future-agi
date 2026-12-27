@@ -202,7 +202,7 @@ func TestOrgAdmissionEstimatorCapsTheOutput(t *testing.T) {
 		{"no limit", 0, 0, false, 4096, 4096},
 		{"several answers", 16000, 3, false, 4096, 3 * 4096},
 		{"strict, a high limit", 16000, 0, true, 4096, 16000},
-		{"strict, no limit", 0, 0, true, 4096, 4096},
+		{"strict, no limit", 0, 0, true, 4096, 16384},
 		{"no default set", 16000, 0, false, 0, 4096},
 		{"strict, no limit and no default set", 0, 0, true, 0, 16384}, // the model's own, as a credit hold counts
 	} {
@@ -446,6 +446,51 @@ func TestAListedModelRecordedWithNoCostClosesTheBudget(t *testing.T) {
 	}
 }
 
+// A strict budget counts a credit call with no output limit at the model's
+// full output limit, not the 4,096 reserve default. Neither the larger limit
+// that the credits plugin sends nor the org's default_max_tokens_estimate
+// changes that count.
+func TestStrictBudgetCountsACreditCallWithoutALimitAtModelMax(t *testing.T) {
+	const model = "gpt-4o"
+	modelMax, small, large := 16384, 2000, 100_000
+	strict := budgetplugin.Attempt{Provider: "openai", Model: model, FullOutput: true}
+	stated := estimateRC(model, "openai", models.BillingModeManaged, "chat")
+	stated.Request.MaxTokens = &modelMax
+	want := realEstimatorReserving(nil, 4096)(context.Background(), stated, strict)
+	for name, org := range map[string]*tenant.OrgConfig{
+		"no estimate of its own": nil,
+		"a smaller estimate":     {ManagedModels: &tenant.ManagedModelsConfig{Enabled: true, DefaultMaxTokensEstimate: &small}},
+		"a larger estimate":      {ManagedModels: &tenant.ManagedModelsConfig{Enabled: true, DefaultMaxTokensEstimate: &large}},
+	} {
+		rc := estimateRC(model, "openai", models.BillingModeManaged, "chat")
+		rc.Request.MaxTokens = nil
+		rc.Billing.OutputLimit = 65_536
+		if got := realEstimatorReserving(org, 4096)(context.Background(), rc, strict); got != want || got.USD <= 0 {
+			t.Errorf("%s: %+v, want %+v as for max_tokens %d", name, got, want, modelMax)
+		}
+	}
+}
+
+// Under strict admission, a call that omits max_tokens is refused when the
+// model's full output could exceed the remaining budget, even when 4,096
+// output tokens would still fit.
+func TestStrictBudgetRefusesUnlimitedCallExceedingRemainingBudget(t *testing.T) {
+	const model = "gpt-4o"
+	listed, _ := modeldb.New(modeldb.BundledModels, nil).Get(model)
+	// Budget between 4,096 output tokens and the model's full 16,384 output.
+	limit := 8000 * listed.Pricing.OutputPerToken
+	p := burstPlugin(limit, true)
+	p.SetAdmissionEstimator(realEstimatorReserving(nil, 4096))
+
+	rc := estimateRC(model, "openai", models.BillingModeBYOK, "chat")
+	rc.Request.MaxTokens = nil
+	rc.Metadata[tenant.MetadataKeyOrgID] = "org"
+	rc.Metadata["auth_key_id"] = burstKey
+	if res := p.ProcessRequest(context.Background(), rc); res.Error == nil {
+		t.Fatalf("expected refusal for unlimited %s call under $%.4f strict budget", model, limit)
+	}
+}
+
 // Future AGI credits charge nothing for a call recorded with no cost, so a
 // budget counts nothing for it and stays open.
 func TestACallOnCreditsRecordedWithNoCostAddsNothingToTheBudget(t *testing.T) {
@@ -501,5 +546,110 @@ func TestLongTierIsOnlyAPriceThatRisesWithThePrompt(t *testing.T) {
 		if got := longTier(tiered, in, out, usd); got != tc.want {
 			t.Errorf("dearer above %d tokens: long = %t, want %t", tc.above, got, tc.want)
 		}
+	}
+}
+
+// Under strict admission, a request that only references external or stored
+// content (previous_response_id, file_id, video_url, fileUri) reserves for the
+// model's input context instead of pricing the referenced input near zero.
+func TestStrictBudgetAccountsForReferencedContent(t *testing.T) {
+	const model = "gpt-4o"
+	db := modeldb.New(modeldb.BundledModels, nil)
+	listed, _ := db.Get(model)
+	maxIn, _, _ := db.GetLimits(model)
+	if maxIn <= 0 {
+		t.Fatalf("expected positive input limit for %s", model)
+	}
+	est := realEstimatorReserving(nil, 4096)
+	strict := budgetplugin.Attempt{Provider: "openai", Model: model, FullOutput: true}
+	relaxed := budgetplugin.Attempt{Provider: "openai", Model: model, FullOutput: false}
+
+	plain := nativeRC(model, "openai", "responses", toolview.Responses([]byte(
+		`{"model":"gpt-4o","max_output_tokens":100,"input":"continue"}`)))
+	plainStrict := est(context.Background(), plain, strict)
+
+	chatWithParts := func(parts string) *models.RequestContext {
+		maxOut := 100
+		rc := estimateRC(model, "openai", models.BillingModeBYOK, "chat")
+		rc.Request.MaxTokens = &maxOut
+		rc.Request.Messages = []models.Message{{Role: "user", Content: json.RawMessage(parts)}}
+		return rc
+	}
+
+	minExpected := float64(maxIn) * listed.Pricing.InputPerToken * 0.95
+	for _, tc := range []struct {
+		name string
+		rc   *models.RequestContext
+	}{
+		{
+			name: "responses previous_response_id",
+			rc: nativeRC(model, "openai", "responses", toolview.Responses([]byte(
+				`{"model":"gpt-4o","previous_response_id":"resp_123","max_output_tokens":100,"input":"continue"}`))),
+		},
+		{
+			name: "responses input_file file_id",
+			rc: nativeRC(model, "openai", "responses", toolview.Responses([]byte(
+				`{"model":"gpt-4o","max_output_tokens":100,"input":[{"role":"user","content":[{"type":"input_file","file_id":"file-123"},{"type":"input_text","text":"summarize"}]}]}`))),
+		},
+		{
+			name: "chat file_id",
+			rc:   chatWithParts(`[{"type":"file","file":{"file_id":"file-123"}},{"type":"text","text":"summarize"}]`),
+		},
+		{
+			name: "chat video_url",
+			rc:   chatWithParts(`[{"type":"video_url","video_url":{"url":"https://example.com/clip.mp4"}},{"type":"text","text":"describe"}]`),
+		},
+		{
+			name: "gemini fileUri",
+			rc: nativeRC(model, "openai", "genai_generate", toolview.Gemini([]byte(
+				`{"contents":[{"role":"user","parts":[{"fileData":{"mimeType":"video/mp4","fileUri":"gs://bucket/clip.mp4"}},{"text":"summarize"}]}],"generationConfig":{"maxOutputTokens":100}}`), model, false)),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gotStrict := est(context.Background(), tc.rc, strict)
+			if gotStrict.State != budgetplugin.Estimated || gotStrict.USD < minExpected {
+				t.Errorf("strict estimate = %+v, want >= $%.4f (plain was $%.4f)", gotStrict, minExpected, plainStrict.USD)
+			}
+			gotRelaxed := est(context.Background(), tc.rc, relaxed)
+			if gotRelaxed.State != budgetplugin.Estimated || gotRelaxed.USD >= minExpected {
+				t.Errorf("non-strict estimate = %+v, should not inflate to model max input ($%.4f)", gotRelaxed, minExpected)
+			}
+		})
+	}
+
+	// Strict budget rejects a previous_response_id call that exceeds the remaining
+	// budget even when a plain short text call fits.
+	limit := plainStrict.USD * 5
+	if limit >= minExpected {
+		t.Fatalf("test budget $%.4f must stay below referenced estimate $%.4f", limit, minExpected)
+	}
+	p := burstPlugin(limit, true)
+	p.SetAdmissionEstimator(est)
+
+	refCall := nativeRC(model, "openai", "responses", toolview.Responses([]byte(
+		`{"model":"gpt-4o","previous_response_id":"resp_123","max_output_tokens":100,"input":"continue"}`)))
+	refCall.Metadata[tenant.MetadataKeyOrgID] = "org"
+	refCall.Metadata["auth_key_id"] = burstKey
+	if res := p.ProcessRequest(context.Background(), refCall); res.Error == nil {
+		t.Fatalf("expected refusal for previous_response_id call under $%.4f strict budget", limit)
+	}
+}
+
+// When a model's input limit is unknown, strict admission still applies a
+// non-zero fallback floor for referenced-only content.
+func TestStrictBudgetReferencedContentUnknownInputLimitUsesFallbackFloor(t *testing.T) {
+	org := &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{Enabled: true,
+		CustomPricing: map[string]*tenant.CustomPricing{"house-model": {InputPerMTok: 10, OutputPerMTok: 10}}}}
+	maxOut := 100
+	rc := estimateRC("house-model", "house", models.BillingModeBYOK, "chat")
+	rc.Request.MaxTokens = &maxOut
+	rc.Request.Messages = []models.Message{{
+		Role:    "user",
+		Content: json.RawMessage(`[{"type":"file","file":{"file_id":"file-xyz"}},{"type":"text","text":"ok"}]`),
+	}}
+	got := realEstimatorReserving(org, 4096)(context.Background(), rc, budgetplugin.Attempt{Provider: "house", Model: "house-model", FullOutput: true})
+	minExpected := float64(referencedContentFallbackTokens) * 10e-6 * 0.95
+	if got.State != budgetplugin.Estimated || got.USD < minExpected {
+		t.Errorf("strict estimate = %+v, want >= $%.4f", got, minExpected)
 	}
 }

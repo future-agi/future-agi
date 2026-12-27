@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
 	"slices"
 
@@ -171,7 +174,43 @@ func gatewayContractOrgConfigToTenant(cfg *gatewayadmin.OrgConfig) (*tenant.OrgC
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, err
 	}
+	if err := validateOrgGuardrailConfig(out.Guardrails); err != nil {
+		return nil, err
+	}
 	return &out, nil
+}
+
+func validateOrgGuardrailConfig(gr *tenant.GuardrailConfig) error {
+	if gr == nil {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(gr.Checks)) {
+		check := gr.Checks[name]
+		if check == nil {
+			return fmt.Errorf("guardrails.checks[%q] must not be null", name)
+		}
+		if err := validateConfidenceThreshold(check.ConfidenceThreshold); err != nil {
+			return fmt.Errorf("guardrails.checks[%q].confidence_threshold: %w", name, err)
+		}
+	}
+	for i, policy := range gr.KeyPolicies {
+		if policy == nil {
+			return fmt.Errorf("guardrails.key_policies[%d] must not be null", i)
+		}
+		for _, name := range slices.Sorted(maps.Keys(policy.Checks)) {
+			if policy.Checks[name] == nil {
+				return fmt.Errorf("guardrails.key_policies[%d].checks[%q] must not be null", i, name)
+			}
+		}
+	}
+	return nil
+}
+
+func validateConfidenceThreshold(t float64) error {
+	if math.IsNaN(t) || math.IsInf(t, 0) || t < 0 || t > 1 {
+		return errors.New("must be finite and in [0, 1]")
+	}
+	return nil
 }
 
 func gatewayContractOrgConfigMapToTenant(configs map[string]*gatewayadmin.OrgConfig) (map[string]*tenant.OrgConfig, error) {

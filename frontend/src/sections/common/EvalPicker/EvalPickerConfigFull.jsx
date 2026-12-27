@@ -1041,6 +1041,14 @@ const EvalPickerConfigFull = ({
     ],
   );
 
+  const savedTaskEvalUsesContext =
+    isEditMode &&
+    source === "task" &&
+    !isComposite &&
+    bindingContextOptions(bindingRunConfigOf(evalData).data_injection).some(
+      (option) => option !== "variables_only",
+    );
+
   const visibleCodeParamEntries = useMemo(() => {
     if (!functionParamsSchema) return [];
     const variableSet = new Set(Array.isArray(variables) ? variables : []);
@@ -3616,6 +3624,7 @@ const EvalPickerConfigFull = ({
                     localFilters={localApiFilters}
                     onReadinessChange={handleReadinessChange}
                     taskMapping
+                    autoMapVariables={!savedTaskEvalUsesContext}
                     allowCustomFieldPath
                     evalType={evalType}
                     evalTypeId={evalTypeId}

@@ -2821,6 +2821,11 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        disable_only = (
+            self.instance is not None
+            and attrs.get("enabled") is False
+            and set(attrs) <= {"enabled"}
+        )
         source_type = attrs.get(
             "source_type", getattr(self.instance, "source_type", None)
         )
@@ -2861,6 +2866,8 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"destination": "Dataset mapping requires a dataset destination."}
                 )
+            if disable_only:
+                return attrs
             req_user = getattr(request, "user", None)
             organization = getattr(request, "organization", None) or getattr(
                 req_user, "organization", None
@@ -2883,6 +2890,8 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             return attrs
 
         if destination == "dataset":
+            if disable_only:
+                return attrs
             from django.core.exceptions import ValidationError as DjangoValidationError
 
             from model_hub.services.automation_destinations import (

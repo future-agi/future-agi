@@ -37,7 +37,10 @@ import {
   useRefreshSavedViews,
   useReorderSavedViews,
 } from "src/api/project/saved-views";
-import { useTabStoreShallow } from "src/sections/projects/LLMTracing/tabStore";
+import {
+  useTabStore,
+  useTabStoreShallow,
+} from "src/sections/projects/LLMTracing/tabStore";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 
@@ -245,11 +248,13 @@ const ObserveTabBar = ({
   const { getViewConfig } = useObserveHeader();
   const [searchParams] = useSearchParams();
 
+  const hasMountedRef = useRef(false);
   useEffect(() => {
-    if (saveAsNewRequested) {
-      setSaveViewAnchor(createButtonRef.current);
-      consumeSaveAsNew();
-    }
+    const pendingBeforeMount = !hasMountedRef.current;
+    hasMountedRef.current = true;
+    if (!useTabStore.getState().saveAsNewRequested) return;
+    consumeSaveAsNew();
+    if (!pendingBeforeMount) setSaveViewAnchor(createButtonRef.current);
   }, [saveAsNewRequested, consumeSaveAsNew]);
 
   // Derive tab_type for a new saved view. Priority:

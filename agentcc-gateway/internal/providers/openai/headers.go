@@ -6,11 +6,19 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
+
+// closedIdleConnWindow is the maximum time after writing a request on a reused
+// connection within which an immediate transport error is treated as an
+// already-closed idle connection rather than a request the upstream took.
+const closedIdleConnWindow = time.Second
 
 // do is the dispatch point for every OpenAI-compatible route, including
 // OpenRouter and Azure v1 endpoints. Apply config defaults after per-call
@@ -31,8 +39,27 @@ func (p *Provider) doStream(req *http.Request) (*http.Response, error) {
 
 func (p *Provider) send(req *http.Request, call func(*http.Request) (*http.Response, error)) (*http.Response, error) {
 	p.headers.Apply(req)
-	resp, err := call(req)
+	var reused atomic.Bool
+	var wroteAt atomic.Pointer[time.Time]
+	trace := &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) { reused.Store(info.Reused) },
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				now := time.Now()
+				wroteAt.Store(&now)
+			}
+		},
+	}
+	resp, err := call(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
 	if err == nil || req.Context().Err() != nil || !isPreResponseTransportError(err) || req.GetBody == nil {
+		return resp, err
+	}
+	// Only repeat transparently when the request was never written, or when a
+	// reused idle connection failed immediately. A request written on a fresh
+	// connection (or on a reused connection that worked before dropping) may
+	// have been executed by the upstream, so surface the error to the gateway's
+	// attempt accounting and retry layer instead of sending an uncounted repeat.
+	if at := wroteAt.Load(); at != nil && (!reused.Load() || time.Since(*at) > closedIdleConnWindow) {
 		return resp, err
 	}
 	// The log names the kind of failure only: err quotes the whole URL

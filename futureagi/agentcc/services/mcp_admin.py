@@ -43,6 +43,15 @@ MCP_TOOL_AMBIGUOUS_MESSAGE = (
     "More than one tool of your organization has this name, so the gateway can't "
     "tell which one to run. Rename one of the MCP servers, then try again."
 )
+# The same code: both tools are of one server, so no other name of the server helps.
+_TWO_TOOLS_ALIKE = (
+    "The gateway doesn't tell capitals apart, and reads every sign but letters, digits, "
+    "'_', '.' and '-' as '_'. The server has to give one of them another name."
+)
+MCP_TOOL_TWICE_MESSAGE = (
+    "This MCP server has more than one tool of this name for the gateway, so none of "
+    "them ran. " + _TWO_TOOLS_ALIKE
+)
 MCP_OFF_FOR_ORG = "mcp_off_for_organization"
 MCP_OFF_FOR_ORG_MESSAGE = (
     "MCP is off for your organization, or it has no MCP servers. Turn MCP on and "
@@ -52,6 +61,11 @@ MCP_CONNECTOR_RULES_MISSING = "mcp_connector_rules_missing"
 MCP_CONNECTOR_RULES_MISSING_MESSAGE = (
     "This connector's virtual server is missing, so its approvals and access rules "
     "can't be applied. The tool did not run. Remove the connector and add it again."
+)
+# The same gap for a resource or a prompt that a person opens in the console.
+MCP_ITEM_CONNECTOR_RULES_MISSING_MESSAGE = (
+    "This connector's virtual server is missing, so its access rules can't be applied. "
+    "Remove the connector and add it again."
 )
 MCP_RUN_NOT_RECORDED = "mcp_run_not_recorded"
 MCP_RUN_NOT_RECORDED_MESSAGE = (
@@ -67,6 +81,110 @@ MCP_ACCESS_DEFAULT_DENY_MESSAGE = (
     "An Owner or Admin can allow this tool in Gateway > MCP > Virtual servers by setting "
     "a virtual server that serves it as the organization default, or change the MCP access "
     "default through the org-config API."
+)
+# The same refusal for a resource or a prompt that a person opens in the console.
+MCP_ITEM_ACCESS_DEFAULT_DENY_MESSAGE = (
+    "This was refused: the organization's MCP access default (access.default) is Deny. "
+    "An Owner or Admin can change it to Allow in Gateway > Settings > Deny rules, or set a "
+    "virtual server that has this server as the organization default in Gateway > MCP > "
+    "Virtual servers."
+)
+# A listed resource or prompt that the virtual server leaves out, the organization's
+# default or a connector's own: the gateway names the setting where it names the rule
+# of a refusal.
+MCP_ITEM_NOT_SERVED = "mcp_item_not_served"
+_DEFAULT_VIRTUAL_SERVER = "Your organization's default virtual server"
+_CONNECTOR_VIRTUAL_SERVER = "This connector's own virtual server"
+_ITEM_NOT_SERVED_MESSAGES = {
+    "virtual_server.members": (
+        "{where} doesn't have this server, so what the server lists isn't served. An "
+        "Owner or Admin can add it in Gateway > MCP > Virtual servers."
+    ),
+    "virtual_server.account_label": (
+        "{where} has this server under an account label that the gateway can't use, so "
+        "what the server lists isn't served. A label has no '__' in it and no '_' at "
+        "its ends."
+    ),
+    "virtual_server.naming": (
+        "{where} has flat names, and this name is already in use there, so this one "
+        "isn't served. An Owner or Admin can change Tool names to Prefixed in Gateway > "
+        "MCP > Virtual servers."
+    ),
+    "virtual_server.same_name": (
+        "Another prompt of this server has the same name for the gateway, so this one "
+        "isn't served. The gateway doesn't tell capitals apart, and reads every sign "
+        "but letters, digits, '_', '.' and '-' as '_'. The server has to give one of "
+        "them another name."
+    ),
+}
+# Try a tool on a listed tool that its virtual server, the organization's default or a
+# connector's own, does not serve by the name of the list. The tool did not run.
+MCP_TOOL_NOT_SERVED = "mcp_tool_not_served"
+# The page of a virtual server has no field for an override of one tool.
+_SET_BY_API = (
+    "The Console can't change that: it was set through the API, as {field} in the "
+    "virtual server's overrides."
+)
+_TOOL_NOT_SERVED_MESSAGES = {
+    "virtual_server.members": (
+        "{where} doesn't have this tool's server, so the tool did not run. An Owner or "
+        "Admin can add the server in Gateway > MCP > Virtual servers."
+    ),
+    "virtual_server.tools": (
+        "{where} leaves this tool out, so it did not run. An Owner or Admin can change "
+        "its tools in Gateway > MCP > Virtual servers."
+    ),
+    "virtual_server.hidden": (
+        "{where} hides this tool, so it did not run. "
+        + _SET_BY_API.format(field="hidden")
+    ),
+    "virtual_server.own_name": (
+        "{where} gives this tool another name, which Try a tool can't use, so it did not "
+        "run. MCP clients see that name. " + _SET_BY_API.format(field="name")
+    ),
+    "virtual_server.name_taken": (
+        "{where} gives this tool a name that another tool has, or that the gateway keeps "
+        "for itself, so it isn't served and did not run. "
+        + _SET_BY_API.format(field="name")
+    ),
+    "virtual_server.name_given": (
+        "{where} gives this tool's name to another tool, so this one isn't served and did "
+        "not run. " + _SET_BY_API.format(field="name")
+    ),
+    "virtual_server.flat_names": (
+        "{where} has flat names, so this tool has another name there, which Try a tool "
+        "can't use, and it did not run. It can run here once Tool names is set to "
+        "Prefixed in Gateway > MCP > Virtual servers. MCP clients then see other names, "
+        "too."
+    ),
+    "virtual_server.account": (
+        "{where} has this tool's server only under an account, so the tool has another "
+        "name there, which Try a tool can't use, and it did not run. An Owner or Admin "
+        "can add the server itself in Gateway > MCP > Virtual servers."
+    ),
+    "virtual_server.account_label": (
+        "{where} has this tool's server under an account label that the gateway can't "
+        "use, so the tool did not run. A label has no '__' in it and no '_' at its ends."
+    ),
+    "virtual_server.naming": (
+        "{where} has flat names, and another tool has this name there, so this one isn't "
+        "served and did not run. An Owner or Admin can change Tool names to Prefixed in "
+        "Gateway > MCP > Virtual servers."
+    ),
+    "virtual_server.same_name": (
+        "Another tool has the same name for the gateway, so this one isn't served and did "
+        "not run. " + _TWO_TOOLS_ALIKE
+    ),
+    "tool_revisions": (
+        "This tool is held for review: no admin has accepted it as it is now. It did not "
+        "run. An Owner or Admin can accept it in Connectors & MCP > Security & approvals "
+        "> Tool trust."
+    ),
+}
+# For a reason that this version does not know, from a gateway of another version.
+# "virtual_server.renamed" is one: some gateways said it for three causes.
+_TOOL_NOT_SERVED_MESSAGE = (
+    "{where} doesn't serve this tool under this name, so it did not run."
 )
 # Try a tool on a tool its virtual server holds for an approval (the gateway's
 # approval_required): the admin's call asks for no approval, so the tool did
@@ -155,19 +273,22 @@ def _active_mcp(organization: "Organization") -> dict[str, Any]:
     return mcp if isinstance(mcp, dict) else {}
 
 
+def _from_catalog(server: Any) -> bool:
+    from agentcc.contracts.gateway_admin import MCPServerOrgConfig
+    from agentcc.services.config_push import field_input_names
+
+    keys = field_input_names(MCPServerOrgConfig, "catalog_ref")
+    return isinstance(server, dict) and any(server.get(key) for key in keys)
+
+
 def _connector_virtual_server(mcp: dict[str, Any], server_id: str) -> str | None:
     """The id of the virtual server the connector catalog wrote for the
     catalog server ``server_id``: the one under the server's own id that has
     it as a member, as the catalog's read finds it. None for a server the
     organization added itself. A connector whose own virtual server is gone is
     refused: without it, its approvals and denied tools would not apply."""
-    from agentcc.contracts.gateway_admin import MCPServerOrgConfig
-    from agentcc.services.config_push import field_input_names
-
     servers = mcp.get("servers")
-    server = servers.get(server_id) if isinstance(servers, dict) else None
-    keys = field_input_names(MCPServerOrgConfig, "catalog_ref")
-    if not isinstance(server, dict) or not any(server.get(key) for key in keys):
+    if not isinstance(servers, dict) or not _from_catalog(servers.get(server_id)):
         return None
     virtual_servers = mcp.get("virtual_servers")
     own = virtual_servers.get(server_id) if isinstance(virtual_servers, dict) else None
@@ -283,6 +404,39 @@ def org_prompts(organization: "Organization | None") -> list[dict[str, Any]]:
     return _org_items(gateway_mcp.list_prompts, organization)
 
 
+def item_virtual_server(
+    organization: "Organization",
+    fetch: Callable[[str], list[dict[str, Any]]],
+    field: str,
+    wanted: str,
+) -> str | None:
+    """The virtual server through which a person opens a listed resource or prompt,
+    as for Try a tool: the connector's own for an item of a server added from the
+    connector catalog, None for any other, which the organization's default serves.
+
+    ``fetch`` lists the items (``gateway_mcp.list_resources`` or ``list_prompts``) and
+    ``wanted`` is an item's ``ref`` or its own ``field``; an item that is not listed is
+    the gateway's to answer. Raises ``ToolRunRefused`` for a connector whose virtual
+    server is gone, and ``GatewayClientError``.
+    """
+    mcp = _active_mcp(organization)
+    servers = mcp.get("servers")
+    if not isinstance(servers, dict) or not any(map(_from_catalog, servers.values())):
+        return None
+    items = _own(fetch(str(organization.id)), frozenset(servers))
+    for key in ("ref", field):
+        for item in items:
+            if item.get(key) != wanted:
+                continue
+            try:
+                return _connector_virtual_server(mcp, item["server_id"])
+            except ToolRunRefused as e:
+                raise ToolRunRefused(
+                    e.status_code, e.code, MCP_ITEM_CONNECTOR_RULES_MISSING_MESSAGE
+                ) from e
+    return None
+
+
 def run_tool_test(
     organization: "Organization", actor: "User", name: str, arguments: dict[str, Any]
 ) -> dict[str, Any]:
@@ -323,6 +477,7 @@ def run_tool_test(
             arguments=arguments,
             vs=vs,
             timeout=TOOL_RUN_TIMEOUT,
+            test_run=True,
         )
     except GatewayClientError as e:
         logger.warning(
@@ -342,7 +497,7 @@ def run_tool_test(
             "mcp_tool_run_failed", org_id=org_id, error_type=type(e).__name__
         )
         return _unconfirmed_run()
-    return _run_answer(result)
+    return _run_answer(result, vs)
 
 
 def _tool_server(org_id: str, name: str, servers: dict[str, Any]) -> str:
@@ -382,11 +537,13 @@ def _tool_server(org_id: str, name: str, servers: dict[str, Any]) -> str:
     if not owners:
         raise ToolRunRefused(404, MCP_TOOL_NOT_FOUND, MCP_TOOL_NOT_FOUND_MESSAGE)
     if len(owners) > 1:
-        raise ToolRunRefused(409, MCP_TOOL_AMBIGUOUS, MCP_TOOL_AMBIGUOUS_MESSAGE)
+        one_server = len(set(owners)) == 1
+        message = MCP_TOOL_TWICE_MESSAGE if one_server else MCP_TOOL_AMBIGUOUS_MESSAGE
+        raise ToolRunRefused(409, MCP_TOOL_AMBIGUOUS, message)
     return str(owners[0])
 
 
-def _run_answer(result: dict[str, Any]) -> dict[str, Any]:
+def _run_answer(result: dict[str, Any], vs: str | None) -> dict[str, Any]:
     """The gateway's answer to a run (``TestToolResult``), for the caller.
 
     ``is_error`` with no ``code`` is the tool's own error. A ``code`` is the
@@ -410,7 +567,7 @@ def _run_answer(result: dict[str, Any]) -> dict[str, Any]:
             "error": MCP_RESULT_WITHHELD_MESSAGE,
         }
     if code or (result.get("error") and not is_error):
-        raise _refused_by_gateway(code, result.get("rule"))
+        raise _refused_by_gateway(code, result.get("rule"), vs)
     return {
         key: value
         for key, value in {**result, "content": content}.items()
@@ -426,8 +583,37 @@ def _run_answer(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _refused_by_gateway(code: str | None, rule: Any) -> ToolRunRefused:
-    """The refusal for a gateway answer that says that nothing ran."""
+def with_access_refusal(result: Any, vs: str | None = None) -> Any:
+    """The gateway's answer to reading a resource or a prompt, with the setting
+    named when an access rule or the virtual server hides an item that is there.
+    ``vs`` is the virtual server that was asked, when it is a connector's own."""
+    rule = result.get("rule") if isinstance(result, dict) else None
+    if not rule or not isinstance(rule, str):
+        return result
+    if rule == "access.default":
+        return {
+            **result,
+            "code": MCP_ACCESS_DEFAULT_DENY,
+            "error": MCP_ITEM_ACCESS_DEFAULT_DENY_MESSAGE,
+        }
+    if rule in _ITEM_NOT_SERVED_MESSAGES:
+        return {
+            **result,
+            "code": MCP_ITEM_NOT_SERVED,
+            "error": _ITEM_NOT_SERVED_MESSAGES[rule].format(
+                where=_CONNECTOR_VIRTUAL_SERVER if vs else _DEFAULT_VIRTUAL_SERVER
+            ),
+        }
+    return {
+        **result,
+        "code": MCP_ACCESS_DENIED,
+        "error": f"An access rule of your organization refused this ({rule}).",
+    }
+
+
+def _refused_by_gateway(code: str | None, rule: Any, vs: str | None) -> ToolRunRefused:
+    """The refusal for a gateway answer that says that nothing ran. ``vs`` is the
+    virtual server that was asked, when it is a connector's own."""
     if code == "tool_denied" and rule == "access.default":
         return ToolRunRefused(
             403, MCP_ACCESS_DEFAULT_DENY, MCP_ACCESS_DEFAULT_DENY_MESSAGE
@@ -444,6 +630,12 @@ def _refused_by_gateway(code: str | None, rule: Any) -> ToolRunRefused:
         return ToolRunRefused(403, MCP_APPROVAL_REQUIRED, MCP_APPROVAL_REQUIRED_MESSAGE)
     if code == "tool_call_blocked":
         return ToolRunRefused(403, MCP_CALL_BLOCKED, MCP_CALL_BLOCKED_MESSAGE)
+    not_served = _TOOL_NOT_SERVED_MESSAGES.get(rule) if isinstance(rule, str) else None
+    if not not_served and isinstance(rule, str) and rule.startswith("virtual_server."):
+        not_served = _TOOL_NOT_SERVED_MESSAGE
+    if code in ("tool_not_found", "tool_quarantined") and not_served:
+        where = _CONNECTOR_VIRTUAL_SERVER if vs else _DEFAULT_VIRTUAL_SERVER
+        return ToolRunRefused(409, MCP_TOOL_NOT_SERVED, not_served.format(where=where))
     if code == "tool_not_found":
         return ToolRunRefused(404, MCP_TOOL_NOT_FOUND, MCP_TOOL_NOT_FOUND_MESSAGE)
     # With no code the gateway did not find the tool, or found more than one, or

@@ -23,6 +23,7 @@ import (
 //   - message.reasoning_content is ignored (thinking_unsupported on requests),
 //     including by ResponseFromCanonicalWithMapping; never fold it into text
 //   - finish_reason reverse-mapped (stop→end_turn, etc.)
+//   - a tool call that was cut off keeps the parameters that came whole (toolInput)
 //   - usage: prompt_tokens→input_tokens, completion_tokens→output_tokens
 //   - truncated tool names restored from Extra["tool_name_mapping"]
 func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) ([]byte, error) {
@@ -86,25 +87,8 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 	}
 
 	// 3. Tool calls → tool_use blocks.
-	for _, tc := range msg.ToolCalls {
-		name := tc.Function.Name
-		if orig, ok := reverseNames[name]; ok {
-			name = orig
-		}
-		var input json.RawMessage
-		if tc.Function.Arguments == "" || tc.Function.Arguments == "null" {
-			input = json.RawMessage("{}")
-		} else {
-			// Arguments is a JSON-encoded string — parse it back to raw JSON.
-			input = json.RawMessage(tc.Function.Arguments)
-		}
-		contentBlocks = append(contentBlocks, ContentBlock{
-			Type:  "tool_use",
-			ID:    tc.ID,
-			Name:  name,
-			Input: input,
-		})
-	}
+	calls, cut := toolUseBlocks(msg.ToolCalls, reverseNames, choice.FinishReason)
+	contentBlocks = append(contentBlocks, calls...)
 
 	// Ensure content is never nil (Anthropic requires non-null array).
 	if contentBlocks == nil {
@@ -112,7 +96,7 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 	}
 
 	// finish_reason → stop_reason (reverse mapping).
-	stopReason := reverseMapFinishReason(choice.FinishReason)
+	stopReason := stopReasonOf(choice.FinishReason, cut)
 
 	// usage.
 	usage := dialectUsage(resp.Usage)
@@ -174,30 +158,14 @@ func (t *Translator) ResponseFromCanonicalWithMapping(
 	}
 
 	// Tool calls → tool_use blocks.
-	for _, tc := range msg.ToolCalls {
-		name := tc.Function.Name
-		if orig, ok := reverseNames[name]; ok {
-			name = orig
-		}
-		var input json.RawMessage
-		if tc.Function.Arguments == "" || tc.Function.Arguments == "null" {
-			input = json.RawMessage("{}")
-		} else {
-			input = json.RawMessage(tc.Function.Arguments)
-		}
-		contentBlocks = append(contentBlocks, ContentBlock{
-			Type:  "tool_use",
-			ID:    tc.ID,
-			Name:  name,
-			Input: input,
-		})
-	}
+	calls, cut := toolUseBlocks(msg.ToolCalls, reverseNames, choice.FinishReason)
+	contentBlocks = append(contentBlocks, calls...)
 
 	if contentBlocks == nil {
 		contentBlocks = []ContentBlock{}
 	}
 
-	stopReason := reverseMapFinishReason(choice.FinishReason)
+	stopReason := stopReasonOf(choice.FinishReason, cut)
 
 	usage := dialectUsage(resp.Usage)
 
@@ -346,7 +314,7 @@ func reverseMapFinishReason(openaiReason string) string {
 	case "tool_calls":
 		return "tool_use"
 	case "content_filter":
-		return "stop_sequence" // closest Anthropic approximation
+		return "refusal"
 	default:
 		if openaiReason == "" {
 			return "end_turn"

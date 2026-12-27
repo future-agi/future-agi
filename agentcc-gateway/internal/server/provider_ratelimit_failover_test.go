@@ -961,9 +961,9 @@ func TestProviderRateLimit_Gateway429NeverPoisonsAccountPoolAndPoolHopEnforcesLi
 	if w := send(srv1, k1); w.Code != http.StatusTooManyRequests || w.Header().Get("x-agentcc-ratelimit-scope") != "provider:xai" {
 		t.Fatalf("case 1 req #2: %d scope=%q %s, want 429 provider:xai", w.Code, w.Header().Get("x-agentcc-ratelimit-scope"), w.Body.String())
 	}
-	if srv1.accountPoolMgr.Quota().IsCooling(a1ID) || srv1.accountPoolMgr.Quota().IsCooling(a2ID) {
+	if srv1.accountPoolMgr.Quota().IsResting(a1ID, "grok-4.5") || srv1.accountPoolMgr.Quota().IsResting(a2ID, "grok-4.5") {
 		t.Fatalf("gateway local 429 poisoned account pool cooldown: a1=%v a2=%v",
-			srv1.accountPoolMgr.Quota().IsCooling(a1ID), srv1.accountPoolMgr.Quota().IsCooling(a2ID))
+			srv1.accountPoolMgr.Quota().IsResting(a1ID, "grok-4.5"), srv1.accountPoolMgr.Quota().IsResting(a2ID, "grok-4.5"))
 	}
 	if acct2Calls.Load() != 0 {
 		t.Fatalf("gateway local 429 triggered bogus pool failover to acct2 (calls=%d)", acct2Calls.Load())
@@ -983,10 +983,10 @@ func TestProviderRateLimit_Gateway429NeverPoisonsAccountPoolAndPoolHopEnforcesLi
 	if acct1Calls.Load() != 1 || acct2Calls.Load() != 0 {
 		t.Fatalf("case 2 hits = acct1:%d acct2:%d, want 1 and 0 (hop bypassed provider RL!)", acct1Calls.Load(), acct2Calls.Load())
 	}
-	if !srv2.accountPoolMgr.Quota().IsCooling(b1ID) {
+	if !srv2.accountPoolMgr.Quota().IsResting(b1ID, "grok-4.5") {
 		t.Errorf("acct1 should be cooling after real upstream 429")
 	}
-	if srv2.accountPoolMgr.Quota().IsCooling(b2ID) {
+	if srv2.accountPoolMgr.Quota().IsResting(b2ID, "grok-4.5") {
 		t.Errorf("acct2 must NOT be cooling after gateway-local 429 blocked the hop")
 	}
 }

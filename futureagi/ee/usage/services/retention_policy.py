@@ -207,6 +207,42 @@ def _default_gateway_log_storage_mode(*, self_hosted: bool) -> str:
     return GatewayLogStorageModeChoices.OFF
 
 
+def _current_gateway_log_storage_mode(organization, policy, *, self_hosted: bool):
+    """The mode that is used now, saved here or not.
+
+    A self-hosted organization that saved none here can have one in its gateway
+    config. That one is used, so it is shown, and new days do not replace it.
+    """
+    if policy is not None:
+        return policy.gateway_log_storage_mode
+    if not self_hosted:
+        return _default_gateway_log_storage_mode(self_hosted=False)
+    from agentcc.services.config_push import resolve_org_log_storage_mode
+
+    return resolve_org_log_storage_mode(str(organization.pk))
+
+
+# Stores the same as raw_050 until its requests reach Observe. An organization that
+# has it keeps it; nobody can choose it anew.
+LOG_STORAGE_MODES_NOT_OFFERED = frozenset({GatewayLogStorageModeChoices.OBSERVE_100})
+
+
+def _require_offered_log_storage_mode(
+    organization, proposed: str | None, current: str
+) -> None:
+    """Nobody is refused the mode that is saved, or that the gateway runs with."""
+    if proposed not in LOG_STORAGE_MODES_NOT_OFFERED or proposed == current:
+        return
+    from agentcc.services.config_push import resolve_org_log_storage_mode
+
+    if proposed != resolve_org_log_storage_mode(str(organization.pk)):
+        raise RetentionPolicyError(
+            "This log storage mode cannot be chosen at the moment. It stores the "
+            "same as Raw gateway logs. Nothing was changed.",
+            code="mode_not_offered",
+        )
+
+
 def _q2(val: Decimal) -> Decimal:
     return val.quantize(TWO_DP, rounding=ROUND_HALF_UP)
 
@@ -286,7 +322,8 @@ def resolve_org_plan_config(
                     if 1 <= parsed <= MAX_ENTERPRISE_CUSTOM_DAYS:
                         custom_included_days = parsed
                 except (TypeError, ValueError):
-                    pass
+                    if strict:
+                        raise
     except ImportError:
         logger.debug("retention_contract_module_unavailable")
     except Exception:  # noqa: BLE001 - best-effort contract lookup unless strict
@@ -345,9 +382,11 @@ def resolve_org_plan_config(
                 raise
             raw_plan = None
 
-    tier_key = PLAN_TO_RETENTION_TIER.get(
-        str(raw_plan or "developer").strip().lower(), "developer"
-    )
+    plan_name = str(raw_plan or "").strip().lower()
+    if strict and raw_plan is not None and plan_name not in PLAN_TO_RETENTION_TIER:
+        # Taken for the smallest plan it would cut every longer window.
+        raise LookupError("unknown plan name")
+    tier_key = PLAN_TO_RETENTION_TIER.get(plan_name or "developer", "developer")
     base = PLAN_RETENTION_CONFIGS[tier_key]
 
     if custom_included_days is not None and custom_included_days != base.included_days:
@@ -543,6 +582,20 @@ def _retention_deletion_worker_available() -> bool:
     return callable(getattr(retention_tasks, "soft_delete_expired_data", None))
 
 
+def saved_retention_is_enforced() -> bool:
+    """Whether this install deletes data by saved retention windows.
+
+    True on Cloud and where the scheduled deletion worker is installed. Everywhere
+    else nobody can set a window, so no stored row may delete anything: neither
+    one that was saved together with a log storage mode nor a ``PlanEntitlement``
+    row that a migration wrote.
+    """
+    return (
+        apps.is_installed("ee.cloud.control_plane")
+        or _retention_deletion_worker_available()
+    )
+
+
 def _resolve_stream_included_days(
     organization_or_id,
     data_type: str,
@@ -696,10 +749,8 @@ def get_org_retention_summary(
     enforcement_available = _retention_deletion_worker_available()
 
     gw_policy = policies.get(RetentionDataTypeChoices.GATEWAY_LOGS)
-    gw_mode = (
-        gw_policy.gateway_log_storage_mode
-        if gw_policy is not None
-        else _default_gateway_log_storage_mode(self_hosted=self_hosted)
+    gw_mode = _current_gateway_log_storage_mode(
+        organization, gw_policy, self_hosted=self_hosted
     )
     gw_rate = (
         Decimal("0.00")
@@ -942,11 +993,10 @@ def preview_retention_change(
         )
 
     gw_policy = policies.get(RetentionDataTypeChoices.GATEWAY_LOGS)
-    current_gw_mode = (
-        gw_policy.gateway_log_storage_mode
-        if gw_policy is not None
-        else _default_gateway_log_storage_mode(self_hosted=self_hosted)
+    current_gw_mode = _current_gateway_log_storage_mode(
+        organization, gw_policy, self_hosted=self_hosted
     )
+    _require_offered_log_storage_mode(organization, proposed_gw_mode, current_gw_mode)
     effective_gw_mode = (
         proposed_gw_mode if proposed_gw_mode is not None else current_gw_mode
     )
@@ -1144,6 +1194,21 @@ def apply_retention_change(
             )
         }
 
+        default_gw_mode = _default_gateway_log_storage_mode(self_hosted=self_hosted)
+        current_gw_mode = default_gw_mode
+        if (
+            proposed_gw_mode is not None
+            or RetentionDataTypeChoices.GATEWAY_LOGS in updates
+        ):
+            current_gw_mode = _current_gateway_log_storage_mode(
+                organization,
+                existing.get(RetentionDataTypeChoices.GATEWAY_LOGS),
+                self_hosted=self_hosted,
+            )
+            _require_offered_log_storage_mode(
+                organization, proposed_gw_mode, current_gw_mode
+            )
+
         shortening_targets: list[int] = []
         for dt, target_days in updates.items():
             cur = existing.get(dt)
@@ -1192,12 +1257,9 @@ def apply_retention_change(
                     data_type=dt,
                     retention_days=cur_days if is_shortening else target_days,
                     gateway_log_storage_mode=(
-                        proposed_gw_mode
-                        if (
-                            dt == RetentionDataTypeChoices.GATEWAY_LOGS
-                            and proposed_gw_mode is not None
-                        )
-                        else _default_gateway_log_storage_mode(self_hosted=self_hosted)
+                        (proposed_gw_mode or current_gw_mode)
+                        if dt == RetentionDataTypeChoices.GATEWAY_LOGS
+                        else default_gw_mode
                     ),
                     pending_days=target_days if is_shortening else None,
                     pending_effective_at=grace_at if is_shortening else None,
@@ -1234,10 +1296,14 @@ def apply_retention_change(
         ):
             gw_pol = existing.get(RetentionDataTypeChoices.GATEWAY_LOGS)
             if gw_pol is None:
+                # The row needs a number, but nobody chose one: the included days
+                # are no window (``_is_chosen_gateway_log_window``).
                 OrganizationRetentionPolicy.objects.create(
                     organization=organization,
                     data_type=RetentionDataTypeChoices.GATEWAY_LOGS,
-                    retention_days=plan_cfg.included_days,
+                    retention_days=_resolve_stream_included_days(
+                        organization, RetentionDataTypeChoices.GATEWAY_LOGS, plan_cfg
+                    ),
                     gateway_log_storage_mode=proposed_gw_mode,
                     set_by=actor
                     if (actor is not None and getattr(actor, "is_authenticated", False))
@@ -1430,7 +1496,8 @@ def _resolve_active_contract_retention_days(
 ) -> int | None:
     """Return retention days granted by an active, non-expired billing contract.
 
-    ``strict`` re-raises a failed lookup instead of returning None.
+    ``strict`` re-raises a failed lookup, and raises for days that are no number,
+    instead of returning None.
 
     - Orders active contracts deterministically by ``(-contract_start_date, -created_at)``.
     - Reads per-stream ``extra_limits.retention_days[data_type]`` for any canonical stream.
@@ -1472,6 +1539,8 @@ def _resolve_active_contract_retention_days(
             try:
                 parsed = int(raw_days)
             except (TypeError, ValueError):
+                if strict:
+                    raise
                 return None
             if 1 <= parsed <= MAX_ENTERPRISE_CUSTOM_DAYS:
                 resolved_plan = (
@@ -1491,17 +1560,39 @@ def _resolve_active_contract_retention_days(
     return None
 
 
-def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
+def _is_chosen_gateway_log_window(
+    org_id: str, days: int, plan_cfg: PlanRetentionConfig | None, *, strict: bool
+) -> bool:
+    """Whether the days of a ``gateway_logs`` row are a window somebody chose.
+
+    Choosing a log storage mode creates the row with the included days. No plan
+    without custom days can choose fewer than those, so such a row is left from a
+    smaller plan. Without the plan nobody can tell, and nothing is deleted by it.
+    """
+    if plan_cfg is None:
+        return False
+    included = _resolve_stream_included_days(
+        org_id, RetentionDataTypeChoices.GATEWAY_LOGS, plan_cfg, strict=strict
+    )
+    return days > included or (days < included and plan_cfg.allow_custom_days)
+
+
+def get_effective_retention_days(
+    org_id: str, data_type: str, *, strict: bool = False
+) -> int | None:
     """Return active ``OrganizationRetentionPolicy.retention_days`` for an org+data_type if set,
-    clamped strictly to the organization's current plan ceiling."""
+    clamped strictly to the organization's current plan ceiling.
+
+    A ``gateway_logs`` row can be there only for its log storage mode. Then it is
+    no window, and the days are those of an organization without a row.
+
+    ``strict`` raises when the plan or the contract cannot be read. Whoever deletes
+    by the answer needs that: without it a smaller plan stands in, and its ceiling
+    cuts a longer window that the organization chose and pays for.
+    """
     canonical = normalize_retention_data_type(data_type)
-    if not canonical:
-        return None
-    if not apps.is_installed("ee.cloud.control_plane") and (
-        not _retention_deletion_worker_available()
-    ):
-        # Self-hosted without a scheduled deletion worker: stored windows are not
-        # enforced, so they must not be reported as the effective retention.
+    if not canonical or not saved_retention_is_enforced():
+        # Stored windows that are not enforced are not the effective retention.
         return None
     row = (
         OrganizationRetentionPolicy.objects.filter(
@@ -1513,9 +1604,9 @@ def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
         .first()
     )
     if row is None:
-        plan_cfg = _resolve_plan_config_for_org_id(str(org_id))
+        # Reads the plan only when a contract names days for this data.
         return _resolve_active_contract_retention_days(
-            str(org_id), canonical, plan_cfg=plan_cfg
+            str(org_id), canonical, strict=strict
         )
     if (
         row.pending_days is not None
@@ -1526,7 +1617,16 @@ def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
     else:
         effective = row.retention_days
 
-    plan_cfg = _resolve_plan_config_for_org_id(str(org_id), row=row)
+    plan_cfg = _resolve_plan_config_for_org_id(str(org_id), row=row, strict=strict)
+    if (
+        canonical == RetentionDataTypeChoices.GATEWAY_LOGS
+        and not _is_chosen_gateway_log_window(
+            str(org_id), effective, plan_cfg, strict=strict
+        )
+    ):
+        return _resolve_active_contract_retention_days(
+            str(org_id), canonical, plan_cfg=plan_cfg, strict=strict
+        )
     if plan_cfg is not None:
         effective = min(effective, _max_allowed_days(plan_cfg))
     return int(effective) if effective is not None else None
@@ -1543,13 +1643,15 @@ def resolve_entitlement_retention_days(
     Precedence: active billing contract, then the newest explicit per-org
     override (``-1`` means no cap), then the ``grandfathered`` row only when it
     is longer than the plan's included days. ``None`` means the entitlements
-    impose no window, so the plan default and saved policies apply.
+    impose no window, so the plan default and saved policies apply. It is always
+    ``None`` where saved windows are not enforced: migration 0044 wrote a 30-day
+    row for every organization without a paid plan on self-hosted installs too.
 
     ``override_rows`` carries the org's ``(plan, value_int)`` rows for the
     stream, newest first; when omitted they are read from the database.
     """
     canonical = normalize_retention_data_type(data_type)
-    if canonical is None:
+    if canonical is None or not saved_retention_is_enforced():
         return None
     stream = _ENTITLEMENT_RETENTION_STREAM.get(canonical)
     if stream is None:

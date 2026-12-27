@@ -1,7 +1,22 @@
 /* eslint-disable react/prop-types */
 import React, { forwardRef, useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import {
+  configure,
+  fireEvent,
+  getConfig,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import {
   DEMO_FEEDBACK_SUMMARY,
   DEMO_OVERVIEW,
@@ -143,6 +158,16 @@ async function postedSection() {
   expect(post.mock.calls[0][0]).toBe("/agentcc/gateways/gw-1/update-config/");
   return applyPatch(stored, post.mock.calls[0][1].guardrails);
 }
+// The page behind a dialog can be asked again only when the dialog has closed. On a
+// busy machine that takes longer than the default one-second wait.
+let asyncUtilTimeout;
+beforeAll(() => {
+  asyncUtilTimeout = getConfig().asyncUtilTimeout;
+  configure({ asyncUtilTimeout: 10000 });
+});
+afterAll(() => {
+  configure({ asyncUtilTimeout });
+});
 beforeEach(() => {
   get.mockReset();
   post.mockReset();

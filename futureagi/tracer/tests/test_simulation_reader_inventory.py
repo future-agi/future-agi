@@ -822,11 +822,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "Billing V2 extended retention: sums the bytes an org stores "
                 "(spans, gateway logs, eval results, recordings) to bill it per "
                 "GB; every stored span counts, hidden projects included, and "
-                "only a byte total leaves it"
+                "only a total leaves it, in bytes or in spans"
             ),
         )
         for name in (
-            "_measure_clickhouse_span_bytes",
+            "_clickhouse_span_count",
             "_measure_stored_rows_bytes",
             "_pg_sum_column_sizes",
         )
@@ -1340,6 +1340,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.cluster_rca_spans": {
         "_RCA_DEV_SEARCH_SCOPE": _ROOT_CAUSE_AGENT_READ,
         "_RCA_SCOPED_ROWS": _ROOT_CAUSE_AGENT_READ,
+        "_error_trace_ids": _ROOT_CAUSE_AGENT_READ,
         "_latest_spans": _ROOT_CAUSE_AGENT_READ,
         "_rca_text_search": _ROOT_CAUSE_AGENT_READ,
         "aggregate_span_field": _ROOT_CAUSE_AGENT_READ,
@@ -2627,14 +2628,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.span_ids_in_several_traces": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.time_bucket_aggregate": _DEAD_SPAN_READER,
         "CHSpanReader.time_bucket_aggregate_with_filters": _DEAD_SPAN_READER,
-        "CHSpanReader.totals_by_trace_ids": filed(
+        "CHSpanReader.cost_by_trace_ids": filed(
             BY_ID_ALONE,
             CHILDREN_ERROR_FEED_LATENCY,
             why=(
-                "error-feed latency sums every span of the given traces, children "
-                "included"
+                "error-feed trace cost sums every span of the given traces, "
+                "children included"
             ),
         ),
+        "CHSpanReader.totals_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_aggregate_with_stddev": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_ids_for_span_ids": _READS_THE_IDS_IT_IS_GIVEN,
@@ -3835,6 +3837,9 @@ TOKEN_FILES = {
     "tracer/utils/pii_settings.py": "resolves name-wide PII redaction across all live projects including hidden simulation projects",
     "simulate/temporal/utils/rehost_admission.py": "resolves a recording's organization for the storage admission check, simulation projects included",
     "tfc/temporal/backfill/minimal_backfill.py": "the operator Vapi recording backfill resolves a recording's organization, simulation projects included",
+    "tracer/utils/workspace_scope.py": (
+        "checks soft-deleted non-simulation projects in a stored workspace"
+    ),
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
@@ -3995,7 +4000,7 @@ TELEMETRY_MODULE_PREFIX = "tfc.deployment_telemetry."
 BILLED_STORAGE_MEASURES = frozenset(
     f"ee.cloud.billing.billing_v2_views:{name}"
     for name in (
-        "_measure_clickhouse_span_bytes",
+        "_clickhouse_span_count",
         "_measure_stored_rows_bytes",
         "_pg_sum_column_sizes",
     )

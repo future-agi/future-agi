@@ -37,14 +37,18 @@ import {
   moneySign,
   sumMoneyValues,
 } from "src/sections/common/format/money";
+import { GATEWAY_CONFIG_QUERY_KEY } from "src/sections/gateway/providers/hooks/gatewayConfigCache";
 import {
   PLAN_ALLOWED_WINDOWS,
   PLAN_UPGRADE_WINDOW_HINTS,
   canonicalDataType,
   getBillingV2Endpoint,
   normalizeLogStorageMode,
+  leavesLogModeForGood,
+  offeredLogStorageOptions,
   resolveGatewayLogStorageOptions,
 } from "./retentionConstants";
+import { useRetentionReadAgain, wasRefused } from "./useRetentionReadAgain";
 
 const TABULAR = { fontVariantNumeric: "tabular-nums" };
 
@@ -111,6 +115,7 @@ export default function RetentionChangeDialog({
   onSaved,
 }) {
   const queryClient = useQueryClient();
+  const { readAgain, readWhatIsSaved } = useRetentionReadAgain();
   const isGatewayLogs = row?.data_type === "gateway_logs";
   const currentDays =
     finiteNumber(row?.days) ?? finiteNumber(row?.included_days) ?? 30;
@@ -118,8 +123,21 @@ export default function RetentionChangeDialog({
   const currentLogMode = normalizeLogStorageMode(
     row?.gateway_log_storage_mode ?? row?.log_storage_mode,
   );
-  const logStorageOptions = resolveGatewayLogStorageOptions(
+  // The mode of the gateway config is stored nowhere in Billing, so the server's
+  // list can lack it.
+  const modeOfGatewayConfig = row?.mode_of_gateway_config;
+  const serverLogOptions = resolveGatewayLogStorageOptions(
     gatewayLogStorageModes,
+  );
+  const logStorageOptions = offeredLogStorageOptions(
+    modeOfGatewayConfig &&
+      !serverLogOptions.some(({ key }) => key === modeOfGatewayConfig)
+      ? [
+          ...serverLogOptions,
+          ...resolveGatewayLogStorageOptions([modeOfGatewayConfig]),
+        ]
+      : serverLogOptions,
+    currentLogMode,
   );
   const allowCustomDays = Boolean(row?.allow_custom_days);
   const pendingChange =
@@ -249,10 +267,18 @@ export default function RetentionChangeDialog({
     effectiveSelectedLogMode,
   ]);
 
-  const invalidateRetentionQueries = () => {
-    queryClient.invalidateQueries({ queryKey: ["v2-retention"] });
-    queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
-    queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+  // The gateway pages show the mode from the config they keep.
+  const readGatewayAgain = () => {
+    if (logModeChanged) {
+      queryClient.invalidateQueries({ queryKey: [GATEWAY_CONFIG_QUERY_KEY] });
+    }
+  };
+  // This dialog keeps the row it was opened with, so it closes: the table
+  // behind it shows what is saved.
+  const showWhatIsSaved = async () => {
+    readGatewayAgain();
+    await readWhatIsSaved();
+    onClose();
   };
 
   const updateMutation = useMutation({
@@ -272,7 +298,8 @@ export default function RetentionChangeDialog({
       });
     },
     onSuccess: () => {
-      invalidateRetentionQueries();
+      readAgain();
+      readGatewayAgain();
       const message =
         logModeChanged && !daysChanged
           ? `Gateway log storage updated to ${selectedLogOption?.label || selectedLogMode}`
@@ -282,6 +309,7 @@ export default function RetentionChangeDialog({
       onClose();
     },
     onError: (err) => {
+      if (!wasRefused(err)) return showWhatIsSaved();
       const reason =
         err?.response?.data?.result ??
         err?.result ??
@@ -293,6 +321,7 @@ export default function RetentionChangeDialog({
           : "Could not update retention policy",
         { variant: "error" },
       );
+      return undefined;
     },
   });
 
@@ -305,12 +334,13 @@ export default function RetentionChangeDialog({
       });
     },
     onSuccess: () => {
-      invalidateRetentionQueries();
+      readAgain();
       enqueueSnackbar("Scheduled shortening cancelled", { variant: "success" });
       onSaved?.();
       onClose();
     },
     onError: (err) => {
+      if (!wasRefused(err)) return showWhatIsSaved();
       const reason =
         err?.response?.data?.result ??
         err?.result ??
@@ -322,6 +352,7 @@ export default function RetentionChangeDialog({
           : "Could not cancel scheduled shortening",
         { variant: "error" },
       );
+      return undefined;
     },
   });
 
@@ -442,6 +473,21 @@ export default function RetentionChangeDialog({
                 Choose whether AI Gateway request and response payloads are
                 stored.
               </Typography>
+              {modeOfGatewayConfig && (
+                <Alert severity="info" sx={{ mb: 1.25 }}>
+                  <Typography typography="s3">
+                    The gateway config of your organization stores these logs.
+                    There is no storage price for them at the moment. Keeping
+                    them longer than the included days is billed.
+                  </Typography>
+                  <Typography typography="s3" mt={0.5}>
+                    Choose Off to stop storing them. Alerts and webhooks for
+                    gateway requests stop too, and the gateway config can no
+                    longer turn storage on. If you save a storage mode here
+                    later, its price applies.
+                  </Typography>
+                </Alert>
+              )}
               <RadioGroup
                 aria-label="Gateway log storage mode"
                 value={selectedLogMode}
@@ -500,7 +546,9 @@ export default function RetentionChangeDialog({
                                   fontWeight={600}
                                   sx={TABULAR}
                                 >
-                                  {opt.rateLabel}
+                                  {opt.key === modeOfGatewayConfig
+                                    ? "No storage price at the moment"
+                                    : opt.rateLabel}
                                 </Typography>
                               </Stack>
                               <Typography
@@ -520,6 +568,11 @@ export default function RetentionChangeDialog({
                   })}
                 </Stack>
               </RadioGroup>
+              {leavesLogModeForGood(currentLogMode, selectedLogMode) && (
+                <Typography typography="s3" color="warning.main" mt={1}>
+                  {`You cannot choose ${logStorageOptions.find((opt) => opt.key === currentLogMode)?.label} again for now.`}
+                </Typography>
+              )}
             </FormControl>
           )}
 
@@ -800,6 +853,7 @@ RetentionChangeDialog.propTypes = {
       PropTypes.string,
     ]),
     gateway_log_storage_mode: PropTypes.string,
+    mode_of_gateway_config: PropTypes.string,
     log_storage_mode: PropTypes.string,
     stored_gb: PropTypes.number,
     estimated_gb_30d: PropTypes.number,

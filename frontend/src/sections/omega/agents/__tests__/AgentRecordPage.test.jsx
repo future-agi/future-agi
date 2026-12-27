@@ -190,7 +190,9 @@ describe("AgentRecordPage", () => {
       const prod = await screen.findByTestId("traces-prod");
       await waitFor(() =>
         expect(
-          within(prod).getByText("No Observe project is linked to this environment."),
+          within(prod).getByText(
+            "No Observe project is linked to this environment.",
+          ),
         ).toBeInTheDocument(),
       );
       expect(
@@ -359,12 +361,14 @@ describe("AgentRecordPage", () => {
       );
     });
 
-    it("asks to connect an Omega server when no local server is connected", async () => {
+    it("leads to Studio when no local server is connected", async () => {
       renderRecord(localRoute(researchAssistant), {
         local: disconnectedLocal(),
       });
       expect(
-        await screen.findByText("Connect an Omega server to see local agents"),
+        await screen.findByText(
+          "The agents of an Omega server on your computer are shown in Studio",
+        ),
       ).toBeInTheDocument();
       expect(screen.getByRole("link", { name: "Open Studio" })).toHaveAttribute(
         "href",

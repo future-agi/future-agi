@@ -6,6 +6,7 @@ import {
   attachSnapshotSampleMonitor,
   captureUiReviewScreenshot,
   configureLiveViewViewport,
+  environmentPageUrl,
   FakeGuestScript,
   installLiveViewRoutes,
   LIVE_VIEW_COPY,
@@ -65,7 +66,7 @@ test(
     }),
   },
   async ({ page, actor }, testInfo) => {
-    test.setTimeout(300_000);
+    test.setTimeout(480_000);
     await configureLiveViewViewport(page);
 
     const mode = liveViewExecutionMode();
@@ -76,24 +77,28 @@ test(
 
     if (mode === LiveViewExecutionMode.STACK) {
       // Speed 0.025 keeps Trial 1 running long enough to observe live worker lanes, hand-off arrows, and Moments before receipt finalizes.
+      // Its grading then holds for another minute: the stage keeps the lanes, arrows and Moments until the trial is done.
       const seeded = seedLiveViewEnvironment({
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.MULTI_AGENT_HANDOFFS,
         speed: 0.025,
+        trialGradingDelaySeconds: 60,
+        trialGradingDelayRef: 0,
         multiAgent: true,
         modalityOverride: 'voice',
         connectorOverride: 'vapi',
         sourceKindOverride: 'provider',
         providerOverride: 'vapi',
-        // Hold Trial 1 open with heartbeats before its first turn. Without this it finishes about
-        // 30 s after it starts, a CI runner can take that long to show the page, and a finished
-        // call draws no worker lanes. The Shipping Worker turn now arrives about 45 s in, which
-        // is still inside the 60 s lane wait for a page that shows at once.
-        trialActiveDelaySeconds: 30,
-        trialActiveDelayRef: 0,
       });
       environmentId = seeded.environmentId;
+
+      // Trial 1 starts with the run, and a first page load takes about as long as its call. So the app is loaded before the run starts.
+      await page.goto(environmentPageUrl(environmentId));
+      await expect(page.getByRole('button', { name: LIVE_VIEW_COPY.runSimulation })).toBeVisible({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
+
       const created = await submitEnvironmentRun(actor.api, seeded);
       runTestId = created.run_test_id;
       testExecutionId = created.test_execution_id;
@@ -180,7 +185,7 @@ test(
           actor.api,
           testExecutionId,
           (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
-          120_000,
+          240_000,
         );
         assertSnapshotInvariants(terminalSnapshot, 'multi-agent-terminal');
         expect(terminalSnapshot.run.agent.multi_agent).toBe(true);

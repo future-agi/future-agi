@@ -27,6 +27,7 @@ const {
     setTraceDetailDrawerOpen: vi.fn(),
     setSpanDetailDrawerOpen: vi.fn(),
     setVisibleTraces: vi.fn(),
+    setVisibleSpanTraces: vi.fn(),
   },
 }));
 
@@ -319,6 +320,7 @@ describe("row click detail pin", () => {
     drawerStore.setTraceDetailDrawerOpen.mockClear();
     drawerStore.setSpanDetailDrawerOpen.mockClear();
     drawerStore.setVisibleTraces.mockClear();
+    drawerStore.setVisibleSpanTraces.mockClear();
   });
 
   it("opens trace detail pinned to the clicked row's project", () => {
@@ -420,6 +422,7 @@ describe("user page lists one id held by two projects (real AG Grid)", () => {
     traceGridSetState.mockClear();
     spanGridSetState.mockClear();
     drawerStore.setVisibleTraces.mockClear();
+    drawerStore.setVisibleSpanTraces.mockClear();
     drawerStore.traceDetailDrawerOpen = null;
     warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   });

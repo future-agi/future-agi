@@ -82,23 +82,46 @@ describe("buildAutoCtx", () => {
       span_context: VERIFIED_SPAN,
     });
   });
-  it("sends only trace_id for Trace", () => {
+  it("sends trace_id and project_id for Trace", () => {
     expect(buildAutoCtx({ rowType: "Trace", currentRow: spanRow })).toEqual({
       trace_id: "t1",
+      project_id: "project-a",
+    });
+    expect(
+      buildAutoCtx({
+        rowType: "Trace",
+        currentRow: { trace_id: "t1" },
+        spanDetail: { project_id: "project-b" },
+      }),
+    ).toEqual({
+      trace_id: "t1",
+      project_id: "project-b",
     });
   });
-  it("sends only session_id for Session", () => {
+  it("sends session_id and project_id when available for Session", () => {
     expect(
       buildAutoCtx({
         rowType: "Session",
         currentRow: { session_id: "sess1" },
       }),
     ).toEqual({ session_id: "sess1" });
+    expect(
+      buildAutoCtx({
+        rowType: "Session",
+        currentRow: { session_id: "sess1", project_id: "project-a" },
+      }),
+    ).toEqual({ session_id: "sess1", project_id: "project-a" });
   });
-  it("sends trace_id for VoiceCall", () => {
+  it("sends trace_id and project_id when available for VoiceCall", () => {
     expect(
       buildAutoCtx({ rowType: "VoiceCall", currentRow: { trace_id: "t1" } }),
     ).toEqual({ trace_id: "t1" });
+    expect(
+      buildAutoCtx({
+        rowType: "VoiceCall",
+        currentRow: { trace_id: "t1", projectId: "project-a" },
+      }),
+    ).toEqual({ trace_id: "t1", project_id: "project-a" });
   });
   it("returns empty when currentRow is null", () => {
     expect(buildAutoCtx({ rowType: "Span", currentRow: null })).toEqual({});
