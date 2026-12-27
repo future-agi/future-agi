@@ -36,9 +36,9 @@ TOKENS = {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}
 NOT_COLLECTED = {"total_cost": None, "pricing_source": "not_collected"}
 
 
-def _assert_fee_only(event):
-    """The event charges the per-run fee alone."""
-    assert event.amount == pytest.approx(PER_RUN_FEE * 100)
+def _assert_fee_only(event, amount=PER_RUN_FEE * 100):
+    """The event carries the per-run fee alone as its cost."""
+    assert event.amount == pytest.approx(amount)
     assert float(event.properties["raw_cost_usd"]) == pytest.approx(PER_RUN_FEE)
 
 
@@ -79,13 +79,13 @@ def _cell_event(cost, token_usage=None):
 def test_a_cell_whose_cost_nobody_collected_is_not_flagged_unknown(cost):
     event = _cell_event(dict(cost))
     assert "pricing_source" not in event.properties
-    _assert_fee_only(event)
+    _assert_fee_only(event, amount=1)  # the row is sent as one run
 
 
 def test_a_cell_with_an_unknown_cost_is_flagged_and_bills_the_fee_alone():
     event = _cell_event(dict(UNKNOWN))
     assert event.properties["pricing_source"] == "unknown"
-    _assert_fee_only(event)
+    _assert_fee_only(event, amount=1)  # the row is sent as one run
 
 
 # --- the sender in views/utils/evals.py -------------------------------------

@@ -34,12 +34,15 @@ PlanProbe.propTypes = {
   overridePlan: PropTypes.string,
 };
 
-function renderWithQuery(ui) {
+/** `mode` is what the server says it is; without one it is asked. */
+function renderWithQuery(ui, { mode = "cloud" } = {}) {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0 },
     },
   });
+  if (mode)
+    client.setQueryData(["deployment-info"], { data: { result: { mode } } });
   function Wrapper({ children }) {
     return (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -90,6 +93,36 @@ describe("useDeploymentPlan resolution", () => {
     renderWithQuery(<PlanProbe />);
     await waitFor(() => expect(axiosGet).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId("resolved-plan")).toHaveTextContent("none");
+  });
+
+  it("does not ask a server that has no plans", async () => {
+    axiosGet.mockImplementation(async (url) => {
+      if (url === endpoints.settings.v2.deploymentInfo)
+        return { data: { result: { mode: "oss" } } };
+      throw new Error("There is no such page.");
+    });
+    renderWithQuery(<PlanProbe />, { mode: null });
+    await waitFor(() => expect(axiosGet).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(axiosGet).toHaveBeenCalledTimes(1);
+    expect(axiosGet).not.toHaveBeenCalledWith(
+      endpoints.settings.v2.plansAndAddons,
+    );
+    expect(screen.getByTestId("resolved-plan")).toHaveTextContent("none");
+  });
+
+  it("asks a server that does not say what it is", async () => {
+    axiosGet.mockImplementation(async (url) => {
+      if (url === endpoints.settings.v2.deploymentInfo)
+        throw Object.assign(new Error("Not now."), { statusCode: 404 });
+      return { data: { result: { current_plan: "team" } } };
+    });
+    renderWithQuery(<PlanProbe />, { mode: null });
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("resolved-plan")).toHaveTextContent("team"),
+      { timeout: 4000 },
+    );
   });
 
   it.each([

@@ -175,6 +175,7 @@ const (
 	upstreamTrickles                        // one chunk every few milliseconds, for ever
 	upstreamRejects                         // with a 429, before any chunk
 	upstreamStallsBeforeHeaders             // before its status line, until the gateway gives up on it
+	upstreamSendsALargeEvent                // the begin of one, then stalls
 )
 
 // streamingUpstream serves the stream for whichever route the gateway calls,
@@ -240,8 +241,12 @@ func streamingUpstream(t *testing.T, end upstreamEnd) (*httptest.Server, *sync.M
 			}
 			conn.Close()
 		}
+		if end == upstreamSendsALargeEvent {
+			io.WriteString(w, "data: "+largeAnswer)
+			w.(http.Flusher).Flush()
+		}
 		switch end {
-		case upstreamStalls:
+		case upstreamStalls, upstreamSendsALargeEvent:
 			select {
 			case <-r.Context().Done():
 			case <-time.After(10 * time.Second):

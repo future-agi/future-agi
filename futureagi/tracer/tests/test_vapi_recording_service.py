@@ -760,6 +760,16 @@ class TestNormaliseCallLogEntry:
         out = VapiRecordingService._normalise_call_log_entry({"raw_line": "not-json"})
         assert isinstance(out, dict)
 
+    def test_parses_time_ms_and_timestamp_ns_separately(self):
+        ms_entry = VapiRecordingService._normalise_call_log_entry(
+            {"time": 1767261600000, "level": 30, "body": "ms"}
+        )
+        ns_entry = VapiRecordingService._normalise_call_log_entry(
+            {"timestamp": 1767261600000000000, "level": 30, "body": "ns"}
+        )
+        assert ms_entry["logged_at"] == "2026-01-01T10:00:00+00:00"
+        assert ns_entry["logged_at"] == "2026-01-01T10:00:00+00:00"
+
 
 class TestApiKeyFromAgentDefinition:
     """Table-driven test of the versioned-snapshot vs plaintext-column preference."""

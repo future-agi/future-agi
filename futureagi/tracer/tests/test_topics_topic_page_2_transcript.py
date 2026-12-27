@@ -320,7 +320,9 @@ def _reading(project, unit_id, *, broke_turn=2, attrs=None):
     )
 
 
-def _loaded(monkeypatch, texts):
+def _loaded(monkeypatch, texts, *, deleted=False):
+    """The unit texts there are; ``deleted``: whether a unit with none was
+    deleted, not aged out."""
     calls = []
 
     def load_turns(project_id, unit, unit_ids):
@@ -332,6 +334,7 @@ def _loaded(monkeypatch, texts):
         }
 
     monkeypatch.setattr(transcript, "load_turns", load_turns)
+    monkeypatch.setattr(transcript, "was_deleted", lambda *args: deleted)
     return calls
 
 
@@ -437,6 +440,61 @@ def test_e12_a_reading_whose_text_is_gone_shows_what_it_recorded(
         "did": "it said the refund was done",
         "quotes": ["Where is my refund?"],
     }
+
+
+@pytest.mark.django_db
+def test_e12_a_deleted_unit_shows_nothing_its_reading_recorded(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    """Between a delete and the removal of its reading (a cascade that is
+    retried) the reading is still stored: none of it is served."""
+    live(observe_project)
+    fact = _reading(observe_project, SID)
+    fact.quotes = [{"quote": "Where is my refund?", "turn": 1}]
+    fact.save(update_fields=["quotes"])
+    _loaded(monkeypatch, {}, deleted=True)
+
+    response = read(auth_client, observe_project, SID)
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+    body = response.content.decode()
+    assert "no longer available" in body
+    assert "refund" not in body
+
+
+@pytest.mark.django_db
+def test_e12_a_unit_that_may_have_been_deleted_is_not_shown(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    _reading(observe_project, SID)
+    _loaded(monkeypatch, {})
+
+    def unreachable(*args):
+        raise ConnectionError("clickhouse down")
+
+    monkeypatch.setattr(transcript, "was_deleted", unreachable)
+
+    response = read(auth_client, observe_project, SID)
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.json()["code"] == "transcript_unavailable"
+    assert "refund" not in response.content.decode()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("unit", ["sessions", "traces"])
+def test_a_unit_marked_deleted_was_deleted(observe_project, unit):
+    """Its own marker in Postgres is enough: ClickHouse is not asked."""
+    from tracer.models.trace import Trace
+    from tracer.models.trace_session import TraceSession
+
+    session = TraceSession.objects.create(project=observe_project)
+    trace = Trace.objects.create(project=observe_project, name="t")
+    row = session if unit == "sessions" else trace
+    type(row)._base_manager.filter(pk=row.pk).update(deleted=True)
+
+    assert transcript.was_deleted(observe_project.id, unit, str(row.pk)) is True
 
 
 @pytest.mark.django_db

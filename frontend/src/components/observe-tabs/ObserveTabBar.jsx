@@ -37,7 +37,10 @@ import {
   useRefreshSavedViews,
   useReorderSavedViews,
 } from "src/api/project/saved-views";
-import { useTabStoreShallow } from "src/sections/projects/LLMTracing/tabStore";
+import {
+  useTabStore,
+  useTabStoreShallow,
+} from "src/sections/projects/LLMTracing/tabStore";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 
@@ -52,6 +55,7 @@ import FixedTab from "./FixedTab";
 import CustomViewTab from "./CustomViewTab";
 import { insideOverlay, typingInto } from "./shortcutGuards";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
+import { useRegisterCommands } from "src/sections/common/CommandPalette/commandRegistry";
 import {
   useCreateSavedView,
   getOwnViewNames,
@@ -83,8 +87,8 @@ const FIXED_TABS = [
   { key: "query", label: "Query", icon: "solar:database-linear" },
   {
     key: "score-analytics",
-    label: "Score Analytics",
-    icon: "solar:chart-2-linear",
+    label: "Annotation scores",
+    icon: "solar:star-linear",
   },
   // Letter shortcut so the digit shortcuts of saved views don't shift.
   // Insights is Enterprise: without it the tab is marked and opens its gate.
@@ -245,11 +249,13 @@ const ObserveTabBar = ({
   const { getViewConfig } = useObserveHeader();
   const [searchParams] = useSearchParams();
 
+  const hasMountedRef = useRef(false);
   useEffect(() => {
-    if (saveAsNewRequested) {
-      setSaveViewAnchor(createButtonRef.current);
-      consumeSaveAsNew();
-    }
+    const pendingBeforeMount = !hasMountedRef.current;
+    hasMountedRef.current = true;
+    if (!useTabStore.getState().saveAsNewRequested) return;
+    consumeSaveAsNew();
+    if (!pendingBeforeMount) setSaveViewAnchor(createButtonRef.current);
   }, [saveAsNewRequested, consumeSaveAsNew]);
 
   // Derive tab_type for a new saved view. Priority:
@@ -386,6 +392,44 @@ const ObserveTabBar = ({
     },
     [customViews, projectId, reorderViews, savedViewsData?.tab_order?.revision],
   );
+
+  // The search of commands finds this project's scores by what people call
+  // them, and by the tab's earlier name.
+  const hasScores = visibleFixedTabs.some((t) => t.key === "score-analytics");
+  useRegisterCommands(
+    "observe-annotation-scores",
+    hasScores
+      ? [
+          {
+            id: "go.annotation-scores",
+            group: "Go to",
+            label: "Go to Annotation scores",
+            hint: projectName || undefined,
+            keywords: [
+              "score analytics",
+              "scores",
+              "feedback",
+              "ratings",
+              "thumbs",
+              "stars",
+              "reviewers",
+            ],
+            icon: "solar:star-linear",
+            requiresLiveRegistration: true,
+            run: () => onTabChange("score-analytics"),
+          },
+        ]
+      : [],
+    [hasScores, projectName],
+  );
+
+  // On a phone the fixed tabs scroll sideways: the open one is in view.
+  const fixedTabsRef = useRef(null);
+  useEffect(() => {
+    fixedTabsRef.current
+      ?.querySelector('[role="tab"][aria-selected="true"]')
+      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [activeTab, visibleFixedTabs]);
 
   // -----------------------------------------------------------------------
   // Keyboard shortcuts (1-9)
@@ -555,6 +599,7 @@ const ObserveTabBar = ({
       >
         {/* Fixed tabs — always pinned */}
         <Box
+          ref={fixedTabsRef}
           data-fixed-section
           sx={{
             display: "flex",

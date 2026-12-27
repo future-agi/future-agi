@@ -61,13 +61,13 @@ func TestNativeGenAI_ConfiguredCredentialIsTheOnlyOne(t *testing.T) {
 				"X-Goog-Api-Client":   "genai-py/1.0",
 			}
 			ctx := context.Background()
-			if _, _, err := p.GenerateContent(ctx, "gemini-1.5-pro", []byte(`{}`), forwarded); err != nil {
+			if _, _, _, err := p.GenerateContent(ctx, "gemini-1.5-pro", []byte(`{}`), forwarded); err != nil {
 				t.Fatalf("GenerateContent() error = %v", err)
 			}
-			if _, _, err := p.GenAICountTokens(ctx, "gemini-1.5-pro", []byte(`{}`), forwarded); err != nil {
+			if _, _, _, err := p.GenAICountTokens(ctx, "gemini-1.5-pro", []byte(`{}`), forwarded); err != nil {
 				t.Fatalf("GenAICountTokens() error = %v", err)
 			}
-			if _, _, err := p.EmbedContent(ctx, "gemini-1.5-pro", []byte(`{}`), forwarded); err != nil {
+			if _, _, _, err := p.EmbedContent(ctx, "gemini-1.5-pro", []byte(`{}`), forwarded); err != nil {
 				t.Fatalf("EmbedContent() error = %v", err)
 			}
 			stream, _, err := p.StreamGenerateContent(ctx, "gemini-1.5-pro", []byte(`{}`), forwarded)
@@ -122,7 +122,7 @@ func TestNativeGenAI_ProviderHeadersStillApply(t *testing.T) {
 			"X-Goog-Api-Key": "configured-header-key",
 		},
 	}
-	if _, _, err := p.GenerateContent(context.Background(), "gemini-1.5-pro", []byte(`{}`), nil); err != nil {
+	if _, _, _, err := p.GenerateContent(context.Background(), "gemini-1.5-pro", []byte(`{}`), nil); err != nil {
 		t.Fatalf("GenerateContent() error = %v", err)
 	}
 	if got := captured.Get("X-Operator-Tag"); got != "configured" {

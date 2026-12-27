@@ -5,7 +5,7 @@ from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import status
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
@@ -26,6 +26,12 @@ from tracer.serializers.export_schedule import (
     ExportScheduleReadSerializer,
     ExportScheduleWriteSerializer,
     destination_type,
+)
+from tracer.services.bulk_export_topic import (
+    EXPORT_TOPIC_MAX_IDS,
+    TopicFilterUnavailable,
+    effective_window,
+    resolve_topic_filter,
 )
 from tracer.utils.workspace_scope import project_queryset_for_request
 
@@ -121,6 +127,28 @@ def _audit_change(request, schedule, change, changed_fields=None):
     )
 
 
+def _validate_schedule_topic(request, project_id, row_type, filters) -> None:
+    raw_topic = (filters or {}).get("topic")
+    topic = (
+        raw_topic.strip() if isinstance(raw_topic, str) and raw_topic.strip() else None
+    )
+    if not topic or row_type not in EXPORT_TOPIC_MAX_IDS:
+        return
+    try:
+        resolve_topic_filter(
+            request,
+            str(project_id),
+            topic,
+            effective_window((filters or {}).get("filters") or []),
+            EXPORT_TOPIC_MAX_IDS[row_type],
+        )
+    except TopicFilterUnavailable as exc:
+        raise ValidationError(
+            {"filters": ["This topic is not available for export."]},
+            code="topic_unavailable",
+        ) from exc
+
+
 class ExportScheduleListView(APIView):
     permission_classes = [IsAuthenticated, CanManageExportSchedules]
 
@@ -144,9 +172,15 @@ class ExportScheduleListView(APIView):
     )
     def post(self, request):
         _require_integration_admin(request)
-        get_object_or_404(
+        project = get_object_or_404(
             project_queryset_for_request(request),
             pk=request.validated_data["project_id"],
+        )
+        _validate_schedule_topic(
+            request,
+            project.pk,
+            request.validated_data["row_type"],
+            request.validated_data.get("filters"),
         )
         with transaction.atomic():
             schedule = request.validated_serializer.save(created_by=request.user)
@@ -169,6 +203,14 @@ class ExportScheduleDetailView(APIView):
     )
     def patch(self, request, schedule_id):
         _require_integration_admin(request)
+        if "filters" in request.validated_data or "row_type" in request.validated_data:
+            existing = get_object_or_404(_scoped_schedules(request), pk=schedule_id)
+            _validate_schedule_topic(
+                request,
+                existing.project_id,
+                request.validated_data.get("row_type", existing.row_type),
+                request.validated_data.get("filters", existing.filters),
+            )
         with transaction.atomic():
             schedule = get_object_or_404(
                 _scoped_schedules(request).select_for_update(), pk=schedule_id

@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Autocomplete, TextField } from "@mui/material";
+import ModelNameField from "../ModelNameField";
 import { AddEntryRow } from "./BudgetGrid";
 
 // A model picker (suggestions from the gateway's models, any name allowed)
@@ -13,15 +13,12 @@ const ModelAddRow = ({ options, value, onChange, onAdd, sx }) => (
     onAdd={onAdd}
     sx={sx}
     renderField={(fieldProps, width) => (
-      <Autocomplete
-        freeSolo
+      <ModelNameField
         options={options}
-        inputValue={value}
-        onInputChange={(_, val) => onChange(val)}
-        onChange={(_, val) => {
-          if (val) onChange(val);
-        }}
-        renderInput={(params) => <TextField {...params} {...fieldProps} />}
+        value={value}
+        onChange={onChange}
+        onEnter={onAdd}
+        fieldProps={fieldProps}
         sx={{ width }}
       />
     )}

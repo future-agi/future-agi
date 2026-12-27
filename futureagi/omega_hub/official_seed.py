@@ -11,6 +11,8 @@ Pure Python with no Django import. To see which seeds still match an exported Om
 fingerprint to record after re-checking a text:
 
     python3 futureagi/omega_hub/official_seed.py <exported omega dir>
+
+It also says when `seeds/npm-packages.json`, what npm has of Omega, is not the list of that tree.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from functools import lru_cache
 from pathlib import Path
 
 SEED_FILE = Path(__file__).resolve().parent / "seeds" / "official-disclosures.json"
+NPM_FILE = SEED_FILE.with_name("npm-packages.json")
 # Files that describe or record an entry but do not change what it does when it runs.
 NOT_BEHAVIOUR = frozenset({"omega.hub.json", "README.md", "demo.cast"})
 SKIP_DIRS = frozenset({"node_modules", ".git", "dist"})
@@ -66,6 +69,22 @@ def fingerprint(entry_dir: Path, manifest: dict, omega_dir: Path) -> str:
         for rel, data in behaviour_files(entry_dir, manifest, omega_dir)
     )
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+@lru_cache(maxsize=1)
+def npm_packages() -> frozenset[str]:
+    """What npm has of Omega, each as @future-agi/omega-<name>."""
+    return frozenset(json.loads(NPM_FILE.read_text(encoding="utf-8"))["libraries"])
+
+
+def npm_difference(omega_dir: Path) -> list[str]:
+    """The packages that this exported commit publishes and our list does not have, or the reverse."""
+    file = omega_dir / "release" / "distribution.json"
+    if not file.is_file():
+        return []
+    ship = json.loads(file.read_text(encoding="utf-8"))["ship"]
+    published = {name.partition("/")[2] for name in ship["libraries"]}
+    return sorted(published ^ npm_packages())
 
 
 @lru_cache(maxsize=1)
@@ -122,4 +141,9 @@ def report(omega_dir: Path) -> dict[str, dict]:
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("usage: python3 official_seed.py <exported omega dir>")
-    sys.stdout.write(json.dumps(report(Path(sys.argv[1]).resolve()), indent=2) + "\n")
+    tree = Path(sys.argv[1]).resolve()
+    sys.stdout.write(json.dumps(report(tree), indent=2) + "\n")
+    if changed := npm_difference(tree):
+        sys.exit(
+            f"{NPM_FILE.name} is not the list of this commit: {', '.join(changed)}"
+        )

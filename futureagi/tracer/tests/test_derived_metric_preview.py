@@ -221,6 +221,7 @@ def test_user_preview_contract_is_unavailable_not_a_raw_span_user_aggregate(
     assert (
         response.status_code == 503
         and response.data["code"] == "user_preview_unavailable"
+        and response.data["retryable"] is False
     )
     assert "results" not in response.data and fake.calls == []
 
@@ -664,6 +665,7 @@ def test_draft_preview_project_scope_validation_and_unavailable_users(
         assert (
             response.status_code == 503
             and response.data["code"] == "user_preview_unavailable"
+            and response.data["retryable"] is False
         )
         other_workspace = Workspace.objects.create(
             name="Other", organization=user.organization, created_by=user

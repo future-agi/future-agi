@@ -141,6 +141,7 @@ describe("Check it", () => {
         result: {
           with: { value: 60, n: 240 },
           without: { value: 61, n: 980 },
+          days: 4,
         },
       },
     });
@@ -283,6 +284,7 @@ describe("checkItRequest", () => {
     const found = {
       with: { value: 55, n: 1200 },
       without: { value: 91, n: 310 },
+      days: 7,
     };
     expect(checkItText(found, "%")).toBe(
       "With it 55% vs without 91%, same days, 1,200 vs 310 traces.",
@@ -290,6 +292,19 @@ describe("checkItRequest", () => {
     expect(checkItText({ with: { value: null }, without: {} })).toBe(
       "No day had traces with and without it.",
     );
+    expect(
+      checkItText(
+        { with: { value: 60, n: 30 }, without: { value: 10, n: 30 }, days: 0 },
+        "%",
+      ),
+    ).toBe("No day had traces with and without it.");
+    expect(
+      checkItText(
+        { with: { value: 60, n: 30 }, without: { value: 10, n: 30 }, days: 0 },
+        "%",
+        "sessions",
+      ),
+    ).toBe("No day had sessions with and without it.");
     // A topic counts its sessions.
     expect(checkItText(found, "%", "sessions")).toBe(
       "With it 55% vs without 91%, same days, 1,200 vs 310 sessions.",
@@ -338,6 +353,7 @@ describe("Check it on a topic's measure", () => {
         result: {
           with: { value: 56, n: 10608 },
           without: { value: 92, n: 1872 },
+          days: 7,
         },
       },
     });

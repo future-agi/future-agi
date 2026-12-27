@@ -804,3 +804,73 @@ def test_retire_and_revive_each_record_an_alert_event(
 )
 def test_the_gate_flags_the_delete_shapes_it_documents(source, expected):
     assert bool(_raw_eval_deletes(source)) is expected
+
+
+def test_partial_delete_keeps_first_last_seen_at_occurrence_time(
+    project, project_version, custom_eval_config, eval_task
+):
+    now = timezone.now()
+    t10 = now - timedelta(days=10)
+    t9 = now - timedelta(days=9)
+    t8 = now - timedelta(days=8)
+    issue = _issue(
+        project,
+        custom_eval_config,
+        cluster_id="E-RETIRE-OCC-1",
+        error_count=3,
+        total_events=3,
+        unique_traces=3,
+        first_seen=t10,
+        last_seen=t8,
+    )
+    evals = []
+    for occurred_at in (t10, t9, t8):
+        ev = _failing_eval(
+            custom_eval_config, _span(project, project_version), str(eval_task.id)
+        )
+        ErrorClusterTraces.objects.create(
+            cluster=issue,
+            trace=ev.trace,
+            eval_logger=ev,
+            occurred_at=occurred_at,
+        )
+        evals.append(ev)
+
+    soft_delete_eval_results(EvalLogger.objects.filter(pk=evals[2].pk))
+
+    issue.refresh_from_db()
+    assert issue.deleted is False
+    assert issue.first_seen == t10
+    assert issue.last_seen == t9
+
+
+def test_partial_delete_falls_back_to_created_at_without_occurrence_time(
+    project, project_version, custom_eval_config, eval_task
+):
+    issue = _issue(
+        project,
+        custom_eval_config,
+        cluster_id="E-RETIRE-OCC-2",
+        error_count=2,
+        total_events=2,
+        unique_traces=2,
+    )
+    ev1 = _failing_eval(
+        custom_eval_config, _span(project, project_version), str(eval_task.id)
+    )
+    ev2 = _failing_eval(
+        custom_eval_config, _span(project, project_version), str(eval_task.id)
+    )
+    m1 = ErrorClusterTraces.objects.create(
+        cluster=issue, trace=ev1.trace, eval_logger=ev1, occurred_at=None
+    )
+    ErrorClusterTraces.objects.create(
+        cluster=issue, trace=ev2.trace, eval_logger=ev2, occurred_at=None
+    )
+
+    soft_delete_eval_results(EvalLogger.objects.filter(pk=ev2.pk))
+
+    issue.refresh_from_db()
+    assert issue.deleted is False
+    assert issue.first_seen == m1.created_at
+    assert issue.last_seen == m1.created_at

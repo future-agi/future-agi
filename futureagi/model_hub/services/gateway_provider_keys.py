@@ -627,6 +627,21 @@ def _active_model_hub_native_keys(
         return []
 
 
+def _organization_wide_key_providers(organization_id: Any) -> set[str]:
+    """Providers with an organization-wide native key (no workspace). Calls in
+    every workspace fall back to it, but ``ApiKey.objects`` leaves it out
+    outside the default workspace."""
+    try:
+        from model_hub.models.api_key import ApiKey
+
+        names = ApiKey.no_workspace_objects.filter(
+            organization_id=organization_id, workspace_id__isnull=True
+        ).values_list("provider", flat=True)
+        return {str(name or "").strip().lower() for name in names}
+    except Exception:  # noqa: BLE001 - optional catalog discovery boundary returns no name on DB error
+        return set()
+
+
 def _extract_models_list_from_api_key(row: Any) -> tuple[list[Any], bool]:
     # A saved ApiKey row encrypts every string in config_json; read the
     # decrypted discovery it exposes.
@@ -877,6 +892,16 @@ def get_discovered_models_snapshot(
         if explicit_auth and added_for_cred > 0:
             authoritative_providers.add(mh_provider)
 
+    native_names = {
+        str(getattr(native, "provider", "") or "").strip().lower()
+        for native in native_rows
+    }
+    if rows:
+        native_names |= _organization_wide_key_providers(organization_id)
+    native_providers = {
+        _GATEWAY_PRIMARY_DISCOVERY_PROVIDER.get(name, name) for name in native_names
+    }
+
     for cred in rows:
         gw_name = _canonical_gateway_name(cred.provider_name)
         mh_provider = _GATEWAY_PRIMARY_DISCOVERY_PROVIDER.get(gw_name)
@@ -895,6 +920,11 @@ def get_discovered_models_snapshot(
                 and extra_cfg.get(MODELS_CATALOG_AUTHORITATIVE_KEY, False)
             )
         )
+        if mh_provider in native_providers:
+            # Calls use the organization's own key for this provider first, so
+            # what the gateway's address lists does not describe them.
+            discovered = None
+            explicit_auth = False
         # The server-stored listing is the provider's catalog; the saved
         # models_list is the user's routing selection and never authoritative
         # on its own when a listing is stored.

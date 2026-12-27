@@ -1,0 +1,22 @@
+case_key: langgraph_js_react_agent
+name: LangGraph.js ReAct agent
+tiers:
+- full
+source:
+  kind: github
+  repository: langchain-ai/react-agent-js
+  commit_sha: 59c618dfab12b1db0a5c8b65c6081b4ebdd769f7
+agent:
+  connector: auto
+  credentials:
+  - anthropic-agentcc
+  - openai-agentcc
+  env_preset:
+  - agentcc-anthropic
+  - agentcc-openai
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14908
+  reason: agent_crash_on_start_langgraph_js_react

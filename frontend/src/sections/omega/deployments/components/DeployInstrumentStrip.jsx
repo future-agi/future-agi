@@ -5,6 +5,7 @@ import Typography from "@mui/material/Typography";
 
 import { deriveDeploymentStatus, lastFailureOf } from "../lib/deploymentStatus";
 import { UNDELETED, isBusy } from "../lib/format";
+import { mayBeGone } from "../lib/holdState";
 
 function frameworkNames(frameworks) {
   if (!Array.isArray(frameworks)) return [];
@@ -45,7 +46,13 @@ export default function DeployInstrumentStrip({
   const pausedCount = list.filter(
     (d, i) => statuses[i].hold === "paused" && !isBusy(d.status),
   ).length;
-  const undeletedCount = statuses.filter((s) => s.hold === UNDELETED).length;
+  const waitingCount = statuses.filter((status) => status.isWaiting).length;
+  // One that a new deploy brings back counts as rolling.
+  const undeletedCount = list.filter(
+    (d, i) =>
+      statuses[i].hold === UNDELETED ||
+      (!statuses[i].hold && mayBeGone(d) && !isBusy(d.status)),
+  ).length;
 
   const readyReplicas = statuses.reduce(
     (sum, { isLive, replicas }) => sum + (isLive ? replicas.ready || 0 : 0),
@@ -98,6 +105,7 @@ export default function DeployInstrumentStrip({
         >
           {liveCount} live · {buildingCount} rolling · {stoppedCount} stopped
           {pausedCount > 0 ? ` · ${pausedCount} paused` : ""}
+          {waitingCount > 0 ? ` · ${waitingCount} waiting to start` : ""}
           {undeletedCount > 0 ? ` · ${undeletedCount} not fully deleted` : ""}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
