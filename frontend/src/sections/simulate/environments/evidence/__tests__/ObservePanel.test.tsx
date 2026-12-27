@@ -348,6 +348,50 @@ describe("ObservePanel", () => {
     ).toBeEnabled();
   });
 
+  it.each([
+    [[] as string[], true],
+    [["s3cccccc"], false],
+  ])(
+    "sends the topic only with what it handed over (more: %s)",
+    async (more, kept) => {
+      const { post } = show(
+        { [`POST ${IMPORTS}`]: { id: IMPORT } },
+        {
+          kind: "session",
+          projectId: PROJECT,
+          ids: ["s1aaaaaa-0000", "s2bbbbbb-0000"],
+          fromObserve: true,
+          topic: { topic_id: "t1", name: "Refund status" },
+        },
+      );
+      await screen.findByText("Where is my refund?");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Show all sessions" }),
+      );
+      await screen.findByText("Cancel my plan");
+      more.forEach((id) => fireEvent.click(pickBox(id)));
+      const words = screen.getByTestId("observe-count");
+      if (kept)
+        expect(words).toHaveTextContent("· from the topic “Refund status”");
+      else
+        expect(words).toHaveTextContent(
+          "not only from the topic “Refund status”, so its page won't count them as sent",
+        );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: `Continue with ${2 + more.length} sessions`,
+        }),
+      );
+      fireEvent.click(await screen.findByRole("button", { name: /^Create / }));
+
+      await waitFor(() =>
+        expect(post).toHaveBeenCalledWith(IMPORTS, expect.anything()),
+      );
+      const [, body] = post.mock.calls.find(([url]) => url === IMPORTS) ?? [];
+      expect("topic" in (body as object)).toBe(kept);
+    },
+  );
+
   it("does not count or send a handed over session that is there already", async () => {
     const { post } = show(
       {

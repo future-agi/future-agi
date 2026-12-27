@@ -433,6 +433,12 @@ export default function ObservePicker({
       ? [...selection.ids].filter((id) => !isThere(id) && !noneStored)
       : null;
   const count = pickedIds ? pickedIds.length : pickedCount(selection);
+  // The topic goes with the picks only while each is one it handed over: its
+  // page takes all that come with it for its own.
+  const ofTopic =
+    Boolean(topic) &&
+    kind === startKind &&
+    Boolean(pickedIds?.every((id) => handedIds?.includes(id)));
   const totalText = formatTotal(total, lowerBound);
   const onContinueClick = () =>
     onContinue({
@@ -440,7 +446,7 @@ export default function ObservePicker({
       count,
       projectId: project.id,
       projectName: project.name,
-      ...(topic && kind === startKind ? { topic } : {}),
+      ...(ofTopic ? { topic } : {}),
       ...(selection.mode === "all"
         ? {
             ids: rows
@@ -694,7 +700,7 @@ export default function ObservePicker({
                 )
               : OBSERVE_COPY.inRange(totalText, kind)}
             {topic && count
-              ? ` · ${OBSERVE_COPY.fromTopic(topic.name)}`
+              ? ` · ${(ofTopic ? OBSERVE_COPY.fromTopic : OBSERVE_COPY.beyondTopic)(topic.name)}`
               : fromObserve.current && count
                 ? ` · ${OBSERVE_COPY.preselected(count)}`
                 : ""}
