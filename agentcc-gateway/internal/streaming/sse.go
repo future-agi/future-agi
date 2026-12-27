@@ -16,7 +16,7 @@ import (
 // SSEWriter writes Server-Sent Events to an HTTP response.
 type SSEWriter struct {
 	w       http.ResponseWriter
-	flusher http.Flusher
+	flusher *Flusher
 }
 
 // NewSSEWriter creates a new SSE writer. Returns nil if the ResponseWriter doesn't support flushing.
@@ -25,7 +25,7 @@ func NewSSEWriter(w http.ResponseWriter) *SSEWriter {
 	if !ok {
 		return nil
 	}
-	return &SSEWriter{w: w, flusher: flusher}
+	return &SSEWriter{w: w, flusher: NewFlusher(flusher)}
 }
 
 // WriteHeaders sets the SSE response headers. Must be called before any chunks.
@@ -39,6 +39,15 @@ func (s *SSEWriter) WriteHeaders() {
 
 // WriteChunk writes a single SSE chunk and flushes.
 func (s *SSEWriter) WriteChunk(chunk models.StreamChunk) error {
+	if err := s.RelayChunk(chunk); err != nil {
+		return err
+	}
+	s.Rest()
+	return nil
+}
+
+// RelayChunk writes a chunk that leaves at the latest with the next Rest (Flusher).
+func (s *SSEWriter) RelayChunk(chunk models.StreamChunk) error {
 	data, err := json.Marshal(chunk)
 	if err != nil {
 		return fmt.Errorf("marshaling chunk: %w", err)
@@ -48,9 +57,12 @@ func (s *SSEWriter) WriteChunk(chunk models.StreamChunk) error {
 		return fmt.Errorf("writing chunk: %w", err)
 	}
 
-	s.flusher.Flush()
+	s.flusher.Sent()
 	return nil
 }
+
+// Rest sends the client what is written and not flushed (Flusher.Rest).
+func (s *SSEWriter) Rest() { s.flusher.Rest() }
 
 // WriteKeepAlive writes an SSE comment frame (: keep-alive) and flushes to keep
 // idle long-running streams (e.g. reasoning or slow tool turns) alive across
@@ -74,10 +86,19 @@ func (s *SSEWriter) WriteDone() error {
 
 // WriteRaw writes pre-serialized JSON as an SSE data event and flushes.
 func (s *SSEWriter) WriteRaw(data []byte) error {
+	if err := s.RelayRaw(data); err != nil {
+		return err
+	}
+	s.Rest()
+	return nil
+}
+
+// RelayRaw is WriteRaw for an event that leaves at the latest with the next Rest.
+func (s *SSEWriter) RelayRaw(data []byte) error {
 	if _, err := fmt.Fprintf(s.w, "data: %s\n\n", data); err != nil {
 		return fmt.Errorf("writing raw data: %w", err)
 	}
-	s.flusher.Flush()
+	s.flusher.Sent()
 	return nil
 }
 

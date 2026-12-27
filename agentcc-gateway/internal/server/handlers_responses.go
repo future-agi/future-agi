@@ -1013,11 +1013,12 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// The request's own provider credentials, removed exactly from every
 	// upstream error text the relay passes on.
 	providerSecrets := rc.ProviderSecrets()
-	events := streaming.NewEventReader(stream)
 	wantsMetadata := wantsStreamMetadata(rc)
 	errs := newPassedOnErrors(w, flusher, rc)
 	defer errs.ended()
-	w, flusher = errs, errs
+	flushes := streaming.NewFlusher(errs)
+	w, flusher = errs, flushes
+	events := streaming.NewEventReader(flushes.Before(stream))
 	var terminal *streaming.Event   // the terminal event the metadata waits on
 	terminalFailed := false         // it is response.failed
 	var afterTerminal waitingEvents // what the upstream sent after it
@@ -1094,7 +1095,7 @@ relay:
 					cancelUpstream()
 					break relay
 				}
-				flusher.Flush()
+				flushes.Sent()
 			}
 			if isTerminal || failed ||
 				(!responsesAPIEvent(ev) && !keepsAlive(ev)) {
@@ -1118,6 +1119,7 @@ relay:
 			break relay
 		}
 	}
+	flushes.Rest()
 	if !ended {
 		cancelUpstream()
 	}
