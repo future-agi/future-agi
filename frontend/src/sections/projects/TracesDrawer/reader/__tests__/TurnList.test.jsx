@@ -209,6 +209,11 @@ describe("the turns with a reading", () => {
     fireEvent.click(line(1));
     expect(onChoose).toHaveBeenCalledWith(0);
     expect(calls.onGo).not.toHaveBeenCalled();
+    // The arrows still only go there, and stay in the list.
+    line(1).focus();
+    fireEvent.keyDown(line(1), { key: "ArrowDown" });
+    expect(calls.onGo).toHaveBeenLastCalledWith(1, { stay: true });
+    expect(onChoose).toHaveBeenCalledTimes(1);
   });
 
   it("go with the arrows from line to line, onto the quotes too", () => {
@@ -229,5 +234,22 @@ describe("one column", () => {
     expect(rail).toHaveTextContent(/1 ?broke/);
     fireEvent.click(rail.querySelector("[data-go='2']"));
     expect(calls.onGo).toHaveBeenCalledWith(1, expect.anything());
+  });
+
+  it("chooses where it broke only with a press on a number", () => {
+    const onChoose = vi.fn();
+    mount(long(70, 50), { wide: false, onChoose });
+    // The turns the row has no room for are gone to.
+    const [between] = screen.getAllByRole("button", { name: /^Turns \d+ to/ });
+    const first = Number(between.getAttribute("aria-label").split(" ")[1]);
+    fireEvent.click(between);
+    expect(calls.onGo).toHaveBeenLastCalledWith(first - 1, expect.anything());
+    // So are the neighbours, with the arrows.
+    line(1).focus();
+    fireEvent.keyDown(line(1), { key: "ArrowRight" });
+    expect(calls.onGo).toHaveBeenLastCalledWith(1, { stay: true });
+    expect(onChoose).not.toHaveBeenCalled();
+    fireEvent.click(line(2));
+    expect(onChoose).toHaveBeenCalledWith(1);
   });
 });
