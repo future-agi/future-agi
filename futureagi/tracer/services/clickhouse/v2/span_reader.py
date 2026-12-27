@@ -2456,6 +2456,39 @@ class CHSpanReader:
         out.sort(key=lambda r: (r.trace_session_id, r.start_time, r.id))
         return out
 
+    def earliest_start(
+        self,
+        *,
+        project_id: str,
+        trace_ids: Iterable[str] = (),
+        session_ids: Iterable[str] = (),
+        deadline: ReadDeadline | None = None,
+    ) -> datetime | None:
+        """When the first span of the given traces, and of the traces of the
+        given sessions, began: from when on a list has to look to hold them.
+
+        In any version and deleted ones too, so it may be earlier than the
+        first live span but never later. Remap-aware for sessions."""
+        found: list[datetime] = []
+        sessions: Iterable[str] = list(session_ids)
+        if sessions:
+            _, sessions = self.resolve_ids("trace_session_id_remap", sessions)
+        for column, wanted in (("trace_id", trace_ids), ("trace_session_id", sessions)):
+            ids = sorted({str(one) for one in wanted if one})
+            for start in range(0, len(ids), _REMAP_ID_BATCH):
+                [(began,)] = self._client.query(
+                    "SELECT minOrNull(start_time) FROM spans"
+                    f" WHERE project_id = %(pid)s AND {column} IN %(ids)s",
+                    parameters={
+                        "pid": str(project_id),
+                        "ids": tuple(ids[start : start + _REMAP_ID_BATCH]),
+                    },
+                    settings=_deadline_settings(deadline),
+                ).result_rows
+                if began is not None:
+                    found.append(began if began.tzinfo else began.replace(tzinfo=UTC))
+        return min(found, default=None)
+
     def span_ids_in_several_traces(
         self,
         span_ids: list[str],

@@ -291,6 +291,28 @@ describe("Session drawer navigation request", () => {
     await act(async () => state.header.handlePrevTrace());
     expect(state.options.queryKey).toContain("session-0");
   });
+  it("steps through the opener's own list, and says why it is open", () => {
+    const onNext = vi.fn();
+    render(
+      <TracesDrawer
+        open
+        onClose={vi.fn()}
+        rowData={{ session_id: "session-1" }}
+        onNext={onNext}
+        hasNext
+        notice={<p>Asha and Ben differ</p>}
+      />,
+    );
+    expect(screen.getByText("Asha and Ben differ")).toBeVisible();
+    // The first of the list: nothing before it, whatever the server names.
+    expect(state.header).toMatchObject({
+      hasPrevTrace: false,
+      hasNextTrace: true,
+    });
+    state.header.handleNextTrace();
+    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(state.options.queryKey).toContain("session-1");
+  });
   it("preserves the request contract without list context", async () => {
     render(
       <TracesDrawer
