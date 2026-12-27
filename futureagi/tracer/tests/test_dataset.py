@@ -344,7 +344,7 @@ class TestDatasetRootCrudAPI:
             )
 
         assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-        assert response.json().get("code") == "DATASET_LIMIT_CHECK_FAILED"
+        assert response.json().get("code") == "dataset_limit_check_failed"
         assert not Dataset.no_workspace_objects.filter(
             name="Unverified Limit Root Dataset", organization=organization
         ).exists()
@@ -402,7 +402,7 @@ class TestDatasetRootCrudAPI:
             {
                 "name": "Server Owned Fields Dataset",
                 "source": DatasetSourceChoices.SDK.value,
-                "model_type": ModelTypes.BINARY_CLASSIFICATION.value,
+                "model_type": ModelTypes.BINARY_CF.value,
             },
             format="json",
         )
@@ -418,7 +418,7 @@ class TestDatasetRootCrudAPI:
             f"/tracer/dataset/{dataset.id}/",
             {
                 "source": DatasetSourceChoices.SDK.value,
-                "model_type": ModelTypes.BINARY_CLASSIFICATION.value,
+                "model_type": ModelTypes.BINARY_CF.value,
             },
             format="json",
         )
