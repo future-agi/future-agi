@@ -193,6 +193,30 @@ it asks again with a higher limit, with `MALFORMED_FUNCTION_CALL` it asks again.
 the calls of a Messages answer by itself looks at `stop_reason` first. Bring Anthropic's SDK up
 to date: the tool runners of older ones run each `tool_use` block, whatever the reason is.
 
+### A client in Google's format gets no cut call of Claude either
+
+- **An answer changes.** An answer that ended at its limit in the middle of a call still gave
+  Google's client that call in two cases, and Google's own SDK ran it. It does not get it now:
+  - from Claude, and from every model on Amazon Bedrock, when the answer is not streamed. They
+    send the parameters that came whole, and nothing in the call shows that one is missing. So
+    the last call of an answer that ended at its limit is left out, also when it was whole;
+  - from any provider, when nothing of the parameters had come.
+  `finishReason` is `MAX_TOKENS`, as before.
+- A stream for a request with `candidateCount` above 1 has the first candidate alone, as the
+  answer that is not streamed. The texts and the calls of all of them were mixed into one.
+- Two calls that a server streams under the same number are two calls. They were mixed too.
+- A Messages stream that ends in the middle of a call, and for which the provider gave no
+  reason at all, says `max_tokens`. It had no `stop_reason`.
+
+Proof: `TestAClientInGooglesFormatGetsNoCutCallOfClaude`,
+`TestACachedCutCallOfClaudeStaysOutOfGooglesFormat`, `TestACallThatCannotBeReadIsLeftOut`,
+`TestAStreamHasOneCandidate`, `TestTwoCallsUnderOneNumberStayTwo`,
+`TestAStreamSaysWhenACallWasCut`.
+
+**Who notices:** applications on Google's SDK that use tools with a model of another provider
+and a low output limit. **What to do:** when `finishReason` is `MAX_TOKENS`, ask again with a
+higher limit.
+
 ### A budget counts a stopped stream once, also after a restart
 
 - A budget counts a stopped stream once, also when a gateway restarts before it has
