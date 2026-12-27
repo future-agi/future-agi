@@ -2195,7 +2195,10 @@ const TraceDetailDrawerV2 = ({
                         }}
                       >
                         <Typography variant="caption">
-                          {summary.totalSpans || summary.total_spans} spans
+                          {summary.totalSpans || summary.total_spans}{" "}
+                          {(summary.totalSpans || summary.total_spans) === 1
+                            ? "span"
+                            : "spans"}
                         </Typography>
                         <Typography variant="caption">
                           {formatLatency(
