@@ -133,8 +133,8 @@ jobs:
         run: |
           go run ./cmd/agentcc-catalog check --sources-only
           go run ./cmd/agentcc-catalog check
-          go run ./cmd/agentcc-catalog audit --strict --max-duplicates 49 --max-rest-spec-issues 0
-          go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --strict --max-duplicates 49 --max-rest-spec-issues 0
+          go run ./cmd/agentcc-catalog audit --strict --max-duplicates 45 --max-rest-spec-issues 0
+          go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --strict --max-duplicates 45 --max-rest-spec-issues 0
 
       - name: Check generated Go formatting
         working-directory: agentcc-gateway
@@ -170,7 +170,7 @@ jobs:
       - name: Live catalog liveness sweep
         if: ${{ github.event_name == 'schedule' || inputs.live_sweep }}
         working-directory: agentcc-gateway
-        run: go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --check-dns --probe-http --strict --max-duplicates 49 --max-rest-spec-issues 0
+        run: go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --check-dns --probe-http --strict --max-duplicates 45 --max-rest-spec-issues 0
 
   gateway-race:
     name: Gateway race tests
