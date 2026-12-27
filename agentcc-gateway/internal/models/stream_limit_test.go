@@ -247,6 +247,9 @@ func TestStreamAgainForgetsThatTheCallBeforeWaited(t *testing.T) {
 	if !StreamIsPaused(inner) {
 		t.Error("the call does not say that it waited when it ended")
 	}
+	if !CallEndedByCaller(inner, inner.Err()) {
+		t.Error("the end of the wait counts as a failure of the provider")
+	}
 	if StreamAgain(outer); StreamIsPaused(outer) {
 		t.Error("the next call counts as one that waits")
 	}
