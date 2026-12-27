@@ -117,7 +117,8 @@ Proof: `TestPlainTextStepChangesNoResult`, `TestPlainTextStepAtTheEndOfARead`,
 **Who notices:** nobody. There is nothing to do.
 
 Proof: `TestCredentialShapesMatchLikePlainExpressions`,
-`TestCredentialPatternsMatchLikePlainExpressions`, `TestEveryMatchHasOneOfTheStarts`.
+`TestCredentialPatternsMatchLikePlainExpressions`, `TestEveryMatchHasOneOfTheStarts`,
+`TestNativeErrorIsCleanedInItsTurn`.
 
 ### A cost counts once on a budget when the answer of Redis is lost
 

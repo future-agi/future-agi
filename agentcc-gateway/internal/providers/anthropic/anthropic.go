@@ -360,7 +360,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 	}
 	if resp.StatusCode >= 400 {
 		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey)
-		respBody = p.redactNativeErrorBody(respBody)
+		respBody = p.redactNativeErrorBody(ctx, respBody)
 	}
 
 	return respBody, resp.StatusCode, resp.Header, nil
@@ -395,7 +395,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 	}
 	if resp.StatusCode >= 400 {
 		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey)
-		respBody = p.redactNativeErrorBody(respBody)
+		respBody = p.redactNativeErrorBody(ctx, respBody)
 	}
 
 	return respBody, resp.StatusCode, resp.Header, nil
@@ -438,10 +438,17 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 // redactNativeErrorBody is a native pass-through error body with the
 // provider's own key removed exactly first, then the shared credential
 // patterns, keeping the body's JSON shape. A key of a shape no pattern knows
-// is only caught by the exact match.
-func (p *Provider) redactNativeErrorBody(body []byte) []byte {
-	body = []byte(models.RemoveNamedSecrets(string(body), p.apiKey))
-	return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
+// is only caught by the exact match. A large body is left out when the call has ended:
+// nobody reads it, and it would wait for a turn.
+func (p *Provider) redactNativeErrorBody(ctx context.Context, body []byte) (cleaned []byte) {
+	if len(body) > answer.SmallText && ctx.Err() != nil {
+		return nil
+	}
+	answer.InTurn(ctx, len(body), func() {
+		named := []byte(models.RemoveNamedSecrets(string(body), p.apiKey))
+		cleaned = streaming.RedactErrorEvent(streaming.Event{Raw: named}).Raw
+	})
+	return cleaned
 }
 
 // setNativeHeaders sets headers for native Anthropic API requests.
