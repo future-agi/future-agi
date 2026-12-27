@@ -175,6 +175,7 @@ from agentcc.services.approval_store import (
 )
 from agentcc.services.budget_periods import effective_budget_periods
 from agentcc.services.budget_validation import (
+    budget_hard_limit_error,
     budget_keys_note,
     budget_keys_validation_error,
     budget_limits_error,
@@ -1820,9 +1821,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     elif field == "budgets":
                         # The limits this request sends: a bad one already
                         # stored does not block another change.
-                        reason = budget_limits_error(
-                            submitted
-                        ) or budget_keys_validation_error(org, value, existing)
+                        reason = (
+                            budget_limits_error(submitted)
+                            or budget_hard_limit_error(submitted, existing)
+                            or budget_keys_validation_error(org, value, existing)
+                        )
                     elif field == "cache":
                         # Also as sent, for the same reason.
                         reason = cache_default_ttl_error(
