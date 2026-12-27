@@ -33,6 +33,12 @@ export const useTopicLookupStore = create(() => ({
   unavailable: {},
 }));
 
+/** Whether a list knows by now that Topics read this unit. */
+export const useIsKnownRead = (projectId, unitId) =>
+  useTopicLookupStore(
+    ({ entries }) => entries[keyOf(projectId, unitId)]?.length > 0,
+  );
+
 let queued = new Map();
 let flushScheduled = false;
 

@@ -59,10 +59,10 @@ const choiceText = (value) => {
 
 const hasValue = (value) => value != null && value !== "";
 
-// Score, readable result and lifecycle of one row. A direct score wins;
-// otherwise the score and choice come from the eval's JSON output, the same
-// way the task Logs table reads span evals.
-const readSessionEval = (item) => {
+/** Score, readable result and lifecycle of one row. A direct score wins;
+ * otherwise the score and choice come from the eval's JSON output, the same
+ * way the task Logs table reads span evals. */
+export const readSessionEval = (item) => {
   const detail = item.detail || {};
   const resultOutput = readOutput(item.result);
   const output = readOutput(detail.output_str) ?? resultOutput;

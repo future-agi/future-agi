@@ -679,11 +679,8 @@ export default function SessionReading({
     () => sessionResults(results.data?.pages),
     [results.data],
   );
-  // One that still runs may fail, as may those of turns that are not loaded.
-  const pages = results.data?.pages ?? [];
-  const read = pages.flatMap((page) => page?.items ?? []).length;
-  const isAll =
-    !evalsUnread && whole && !results.hasNextPage && session.length === read;
+  // Those of turns that are not loaded may have failed.
+  const isAll = !evalsUnread && whole && !results.hasNextPage;
 
   const broke = reading.diagnosis.broke_turn ?? null;
   const numberOf = useCallback(

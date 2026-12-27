@@ -304,6 +304,38 @@ class TestSessionEvalLogsShape:
         assert item["reason"] == "boom"
         assert item["detail"]["error_message"] == "boom"
 
+    def test_a_choice_stored_only_in_its_list_is_the_result(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        """An eval whose choices have no scores writes its answer nowhere else."""
+        from tracer.utils.eval import _dual_write_eval_value
+
+        session = _make_session(observe_project, name="Choices")
+        answers = {}
+        for value in (["No"], ["Late", "Rude"]):
+            stored = {}
+            _dual_write_eval_value(value, "choices", stored)
+            assert stored == {"output_str_list": value}
+            row = _make_session_eval(
+                session, custom_eval_config, output_bool=None, **stored
+            )
+            answers[str(row.id)] = row
+        failed = _make_session_eval(
+            session,
+            custom_eval_config,
+            output_bool=None,
+            output_str_list=["No"],
+            error=True,
+        )
+
+        _seed(*answers.values(), failed)
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        items = {item["id"]: item for item in _result(response)["items"]}
+        assert sorted(items[one]["result"] for one in answers) == ["Late, Rude", "No"]
+        assert all(items[one]["score"] is None for one in answers)
+        assert all(items[one]["status"] == "success" for one in answers)
+        assert items[str(failed.id)]["result"] == "Error"
+
 
 @pytest.mark.integration
 @pytest.mark.api
