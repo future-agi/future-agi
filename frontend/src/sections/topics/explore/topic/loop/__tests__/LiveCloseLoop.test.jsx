@@ -914,7 +914,7 @@ describe("Create eval", () => {
       // What becomes of the old one is said before it is changed.
       expect(panel).toHaveTextContent(
         shared
-          ? "Goes on for another topic"
+          ? "Goes on: it was asked outside this topic too"
           : "Stays in Tasks, paused, with the 8 answers it gave to new sessions",
       );
       const change = within(panel).getByRole("button", { name: "Change eval" });
@@ -1014,13 +1014,15 @@ describe("Create eval", () => {
     );
   });
 
-  it("offers no Undo of an eval another topic uses too", async () => {
+  it("offers no Undo of an eval that was asked outside the topic too", async () => {
     h.made = { eval: { ...EVAL, shared: true } };
     mount();
     fireEvent.click(tile("Create eval"));
     const view = await drawer("Eval “Refund status”");
     expect(within(view).queryByRole("button", { name: "Undo" })).toBeNull();
-    expect(view).toHaveTextContent("Another topic asked the same question");
+    expect(view).toHaveTextContent(
+      "This question was also asked outside this topic, of another one or in Ask",
+    );
   });
 
   it("resumes a paused eval rather than making a second one", async () => {

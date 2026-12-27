@@ -334,8 +334,8 @@ export default function EvalStep({
       }
       // The old one stops before the new one is saved: wherever this ends, a
       // closed tab too, two never answer (and bill) the same sessions, and
-      // the page shows the one that is paused. The one another topic uses too
-      // goes on for that topic.
+      // the page shows the one that is paused. One that was asked outside the
+      // topic too goes on for whoever reads it there.
       if (existing && !existing.shared) {
         phase = "replace";
         await replaceEvalTask(existing);
@@ -462,7 +462,7 @@ export default function EvalStep({
           {
             label: "The old eval",
             value: made?.shared
-              ? "Goes on for another topic"
+              ? "Goes on: it was asked outside this topic too"
               : `Stays in Tasks, paused${made?.answers > 0 ? `, with the ${givenWords(made.answers, units)}` : ""}`,
           },
         ]
@@ -524,7 +524,7 @@ export default function EvalStep({
               ? "The eval asks this already. Reword it to change the eval."
               : changing
                 ? made?.shared
-                  ? "Another topic uses the one there is, which goes on for it. The new one answers for this topic."
+                  ? "The one there is was asked outside this topic too, so it goes on. The new one answers for this topic."
                   : "The new one takes the place of the one there is, which stays in Tasks, paused, with its answers."
                 : `It sits in Tasks and answers every new ${units.one}. Its answers for this topic are in Ask.`
           }
@@ -659,8 +659,9 @@ export default function EvalStep({
           )}
           {made.shared && (
             <Typography variant="s1" color="text.secondary">
-              Another topic asked the same question, so this eval is theirs too.
-              Stop it in Tasks if neither needs it.
+              This question was also asked outside this topic, of another one or
+              in Ask, so others may read this eval’s answers. Stop it in Tasks
+              if nobody needs it.
             </Typography>
           )}
           {error && <Alert severity="error">{error}</Alert>}

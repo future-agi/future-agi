@@ -218,8 +218,9 @@ def topic_eval(project, ids: list[str]) -> dict | None:
     that answers a share (``sampling_rate``), then the newest. ``run_id`` is
     the run on the topic it was made with, while that still answers;
     ``answers_id`` the same run as long as Ask holds its answers; and
-    ``shared`` whether the question was asked of another topic too, so stopping
-    it here would stop it there."""
+    ``shared`` whether the question was asked outside the topic too, of another
+    topic or in Ask: there is one live task for a question, so stopping it here
+    would stop it there."""
     live = [
         task
         for task in EvalTask.no_workspace_objects.filter(
@@ -237,8 +238,8 @@ def topic_eval(project, ids: list[str]) -> dict | None:
     if not configs:
         return None
     # The runs of the live questions alone: a run keeps every id it read, so
-    # the others' filters are left unread. Deleted runs count: clearing one
-    # from Ask's history leaves the eval.
+    # the others' filters are left unread. A topic's deleted runs count:
+    # clearing one from Ask's history leaves the eval.
     runs = list(
         EvalTask._base_manager.filter(project=project, evals__in=configs)
         .exclude(run_type=RunType.CONTINUOUS)
@@ -247,7 +248,7 @@ def topic_eval(project, ids: list[str]) -> dict | None:
                 "topic_id", KeyTransform("instant_topic", "filters")
             )
         )
-        .filter(asked_topic__isnull=False)
+        .filter(Q(asked_topic__isnull=False) | Q(deleted=False))
         .order_by("-created_at")
         .values("id", "evals__id", "asked_topic", "status", "deleted", "created_at")
     )

@@ -260,6 +260,24 @@ class TestEval:
         # Nothing left to stop, and its answers are still there to read.
         assert (found["run_id"], found["answers_id"]) == (None, str(run.id))
 
+    def test_is_shared_while_ask_holds_a_run_of_its_question(
+        self, observe_project, eval_template
+    ):
+        """Asked in Ask of the whole project and kept answering, the question
+        has the topic's live task: there is one for a question."""
+        refunds = _topics.topic(observe_project, "Refunds")
+        _, live = _eval_for(observe_project, eval_template, refunds)
+
+        def shared():
+            found = loop.loop_of(observe_project, refunds.id)["eval"]
+            assert found["id"] == str(live.id)
+            return found["shared"]
+
+        asked = _task(observe_project, live.evals.get())
+        assert shared() is True
+        asked.delete()
+        assert shared() is False
+
     def test_says_what_goes_when_it_is_deleted(self, observe_project, eval_template):
         """The answers it gave to new sessions, and the issue made of them; not
         those of its run on the topic, which stay."""
