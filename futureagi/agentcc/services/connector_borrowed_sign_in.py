@@ -51,35 +51,85 @@ def _sign_ins(bundle, app_id: str) -> Iterator[tuple[str, str]]:
         yield url if isinstance(url, str) else "", page if isinstance(page, str) else ""
 
 
-def lender(server_url: str, found) -> str | None:
-    """The name of the catalogue app whose sign-in the server at ``server_url``
-    uses, although it is not on that vendor's domains; else None. A vendor's
-    domains can hold the sign-ins of its customers too, so the app's own
-    authorization server decides. It is asked for only then, and one that cannot
-    be read counts as the same."""
+def _address(url: str) -> tuple[str, str]:
+    """The host, with its port, and the path of an https ``url``; two empty strings
+    for any other, and for one whose host each customer fills in."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "", ""
+    if parts.scheme != "https" or "{" in parts.netloc:
+        return "", ""
+    return parts.netloc.lower().removesuffix(":443"), parts.path.rstrip("/")
+
+
+def _same_sign_in(url: str, page: str, found) -> bool | None:
+    """Whether the catalogue's server at ``url`` signs people in where ``found``
+    does; None when that cannot be told."""
     from agentcc.services import mcp_upstream_oauth as connect
 
+    if page and page == found.authorization_endpoint:
+        return True
+    if not url or "{" in url:
+        return None
+    try:
+        own = connect.discover(url).issuer
+    except ConnectRefused:
+        return None
+    return bool(own.rstrip("/") == found.issuer.rstrip("/"))
+
+
+def _is_the_vendors(server_url: str, found, bundle) -> bool:
+    """Whether the server is one of the catalogue's own, added by its address: at
+    the very address of an app's server, or on its host and with its sign-in. A
+    vendor may be on hosts that its listed domains leave out, and sign people in
+    at another vendor's. The host alone says nothing: customers can have servers
+    there too."""
+    host, path = _address(server_url)
+    if not host:
+        return False
+    beside = []
+    for record in bundle.providers.values():
+        transport, auth = record.get("transport"), record.get("auth")
+        url = transport.get("url") if isinstance(transport, Mapping) else None
+        if record.get("kind") != "vendor_mcp" or not isinstance(url, str):
+            continue
+        at, below = _address(url)
+        if at != host:
+            continue
+        if below == path:
+            return True
+        spec = auth.get("oauth2") if isinstance(auth, Mapping) else None
+        page = spec.get("authorizeUrl") if isinstance(spec, Mapping) else None
+        beside.append((url, page if isinstance(page, str) else ""))
+    return any(_same_sign_in(url, page, found) is True for url, page in set(beside))
+
+
+def lender(server_url: str, found) -> str | None:
+    """The name of the catalogue app whose sign-in the server at ``server_url``
+    uses, although it is neither on that vendor's domains nor a server of the
+    catalogue itself; else None. A vendor's domains can hold the sign-ins of its
+    customers too, so the app's own authorization server decides. It is asked for
+    only then, and one that cannot be read counts as the same."""
     issuer, server = _host(found.issuer), _host(server_url)
     try:
         bundle = catalog.load_bundle()
     except catalog.ConnectorCatalogError:
         return None
     for app_id, app in bundle.apps.items():
-        domains = _domains(app)
-        if not _under(issuer, domains) or _under(server, domains):
+        domains, sign_ins = _domains(app), list(_sign_ins(bundle, app_id))
+        if _under(server, domains):
             continue
-        for url, page in _sign_ins(bundle, app_id):
-            name = str(app.get("name") or app_id)
-            if page and page == found.authorization_endpoint:
-                return name
-            if not url or "{" in url:
-                return name
-            try:
-                own = connect.discover(url).issuer
-            except ConnectRefused:
-                return name
-            if own.rstrip("/") == found.issuer.rstrip("/"):
-                return name
+        # A vendor's own server or page may be on a host that it does not list.
+        hosts = {_host(url) for sign_in in sign_ins for url in sign_in} - {""}
+        if not _under(issuer, domains) and issuer not in hosts:
+            continue
+        for url, page in sign_ins:
+            if _same_sign_in(url, page, found) is False:
+                continue
+            if _is_the_vendors(server_url, found, bundle):
+                return None
+            return str(app.get("name") or app_id)
     return None
 
 

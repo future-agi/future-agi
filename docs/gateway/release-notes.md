@@ -120,6 +120,21 @@ one that should be in force again when the page says that it is not.
 Proof: `TestR7BudgetThrottle`, `TestR7BudgetAlertThreshold`, `TestR7BudgetHardLimitLatest`,
 `futureagi/agentcc/tests/test_org_budget_in_force.py`.
 
+### Some servers added by their address need the organization's own OAuth app
+
+- An MCP server that sends people to sign in at an app of the connector catalogue, and
+  is not a server of that app's vendor, starts no new sign-in without the organization's
+  own OAuth app. The refusal names the app.
+- Servers of the vendors themselves sign in as before, from the catalogue or added by
+  their address. So do servers with a sign-in of their own, also one at an identity
+  provider that is in the catalogue.
+
+Proof: `test_connector_borrowed_sign_in.py`.
+
+**Who notices:** organizations with such a server, for example a proxy of their own in
+front of a vendor's tools. Accounts that are connected go on working. **What to do:** an
+Owner or Admin creates an OAuth app at the vendor and adds it for the server.
+
 ### A company's settings arrive when one of its apps has left the list
 
 - An app can leave the connector list with an update, or change so much that its stored key
