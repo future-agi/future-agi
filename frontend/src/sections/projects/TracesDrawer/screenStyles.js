@@ -622,7 +622,7 @@ const form = {
     },
     [COARSE]: { "& kbd": { display: "none" } },
   },
-  "& .fh": {
+  "& .field .asked": {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
@@ -649,7 +649,7 @@ const form = {
     "& .on, & .on:hover": { color: accent },
     "& kbd": { position: "absolute", top: "100%", mt: "-2px" },
   },
-  "& .field.star:focus-visible": { pb: "22px" },
+  "& .field.starred:focus-visible": { pb: "22px" },
   "& .yesno": {
     display: "flex",
     gap: "8px",

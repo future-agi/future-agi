@@ -234,13 +234,13 @@ function Field({ label, place, of, held, on }) {
   const hasNote = noting || Boolean(notes);
   return (
     <div
-      className={`field ${label.type}`}
+      className={label.type === "star" ? "field starred" : "field"}
       data-field={label.id}
       tabIndex={0}
       role="group"
       aria-label={`${label.name}, label ${place + 1} of ${of}`}
     >
-      <div className="fh">
+      <div className="asked">
         <span dir="auto">{label.name}</span>
         {label.allow_notes && !hasNote && (
           <Press className="text" onClick={() => setNoting(true)}>
