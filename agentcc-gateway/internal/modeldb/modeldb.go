@@ -31,16 +31,20 @@ const (
 
 // ModelInfo contains all metadata for a single model.
 type ModelInfo struct {
-	ID                string          `json:"id"`
-	Provider          string          `json:"provider"`
-	Mode              ModelMode       `json:"mode"`
-	MaxInputTokens    int             `json:"max_input_tokens"`
-	MaxOutputTokens   int             `json:"max_output_tokens"`
-	Pricing           PricingInfo     `json:"pricing"`
-	Capabilities      CapabilityFlags `json:"capabilities"`
-	DeprecationDate   string          `json:"deprecation_date,omitempty"`
-	Regions           []string        `json:"regions,omitempty"`
-	FallbackProviders []string        `json:"fallback_providers,omitempty"`
+	ID              string          `json:"id"`
+	Provider        string          `json:"provider"`
+	Mode            ModelMode       `json:"mode"`
+	MaxInputTokens  int             `json:"max_input_tokens"`
+	MaxOutputTokens int             `json:"max_output_tokens"`
+	Pricing         PricingInfo     `json:"pricing"`
+	Capabilities    CapabilityFlags `json:"capabilities"`
+	DeprecationDate string          `json:"deprecation_date,omitempty"`
+	Regions         []string        `json:"regions,omitempty"`
+	// Efforts are the levels of reasoning that the model takes, nil when the table does not
+	// say, and OwnEffort the one at which it works when it is not asked for any (efforts.go).
+	Efforts           []string `json:"-"`
+	OwnEffort         string   `json:"-"`
+	FallbackProviders []string `json:"fallback_providers,omitempty"`
 
 	// priceOverride is the config price override merged into Pricing. A
 	// dated row in force replaces the token prices, so the override is laid

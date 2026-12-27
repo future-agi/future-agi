@@ -57,13 +57,16 @@ func TestCacheKeyDecidesEveryRequestField(t *testing.T) {
 		"TranslatedFrom": leftOut("anthropic"),
 		// Counts for a translated request with a schema only
 		// (TestCacheKeyOfATranslatedSchema).
-		"FormatBefore": leftOut(&models.ResponseFormat{Type: "json_object"}),
+		"FormatBefore":    leftOut(&models.ResponseFormat{Type: "json_object"}),
+		"Effort":          inKey("low"),
+		"EffortByProgram": inKey(true),
 		// Set on an attempt's own copy.
-		"SchemaAsBefore": leftOut(true),
-		"ToolsAsBefore":  leftOut(true),
+		"SchemaAsBefore":   leftOut(true),
+		"ToolsAsBefore":    leftOut(true),
+		"AsBefore":         leftOut(true),
+		"SettingsAsBefore": leftOut(models.AddsSettings),
 		// Made from the functions, which count.
 		"ToolWords": leftOut(&models.ToolWords{}),
-		"AsBefore":  leftOut(true),
 	}
 
 	base := BuildCacheKey(cache.NoOrgScope, "default", makeReq("gpt-4o", "hello"))

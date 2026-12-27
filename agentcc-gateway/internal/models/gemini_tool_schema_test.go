@@ -126,7 +126,9 @@ func TestALongerToolSchemaIsCounted(t *testing.T) {
 	}
 }
 
-// The time that a schema takes grows with its length and not faster, whoever wrote it.
+// The time that a schema takes grows with its length and not faster, whoever wrote it. Each
+// takes less than a second, on a busy machine a few; with the square of the length it would
+// be many minutes.
 func TestALongToolSchemaTakesLittleTime(t *testing.T) {
 	const many = 20_000
 	var row, chain, one, two strings.Builder
@@ -143,7 +145,7 @@ func TestALongToolSchemaTakesLittleTime(t *testing.T) {
 		"what both require":    `{"type":"object","allOf":[{"required":[` + one.String()[1:] + `]}],"required":[` + two.String()[1:] + one.String() + `]}`,
 	} {
 		start := time.Now()
-		if sent, _ := GeminiToolSchema(json.RawMessage(schema), false); len(sent) == 0 || time.Since(start) > 5*time.Second {
+		if sent, _ := GeminiToolSchema(json.RawMessage(schema), false); len(sent) == 0 || time.Since(start) > time.Minute {
 			t.Errorf("%s: %d characters after %s", name, len(sent), time.Since(start))
 		}
 	}

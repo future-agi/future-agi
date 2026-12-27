@@ -2,8 +2,12 @@ package gemini
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"slices"
 	"strings"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // omittedFields lists the request fields, under their protobuf names, that the
@@ -36,9 +40,64 @@ func omittedFieldDrops(body []byte) []string {
 	return drops
 }
 
+// thinkingLevel is generationConfig.thinkingConfig.thinkingLevel in the words of chat
+// completions, which are the same: https://ai.google.dev/gemini-api/docs/thinking
+// A thinkingBudget is a number of tokens and says no level.
+func thinkingLevel(body []byte) string {
+	type thinking struct {
+		Level      string `json:"thinkingLevel"`
+		ProtoLevel string `json:"thinking_level"`
+	}
+	type config struct {
+		Thinking      thinking `json:"thinkingConfig"`
+		ProtoThinking thinking `json:"thinking_config"`
+	}
+	var request struct {
+		Config      config `json:"generationConfig"`
+		ProtoConfig config `json:"generation_config"`
+	}
+	if json.Unmarshal(body, &request) != nil {
+		return ""
+	}
+	for _, c := range []config{request.Config, request.ProtoConfig} {
+		for _, t := range []thinking{c.Thinking, c.ProtoThinking} {
+			level := strings.ToLower(cmp.Or(t.Level, t.ProtoLevel))
+			if slices.Contains(models.EffortLevels, level) {
+				return level
+			}
+		}
+	}
+	return ""
+}
+
+// onlyALevel reports whether a thinkingConfig asks for nothing but a level, which goes on
+// as the request's Effort and is named where it cannot. includeThoughts asks for what the
+// answer has anyway when the provider sends it.
+func onlyALevel(raw json.RawMessage) bool {
+	var config map[string]json.RawMessage
+	if json.Unmarshal(raw, &config) != nil {
+		return false
+	}
+	level := false
+	for name, value := range config {
+		switch name {
+		case "thinkingLevel", "thinking_level":
+			var text string
+			level = json.Unmarshal(value, &text) == nil && slices.Contains(models.EffortLevels, strings.ToLower(text))
+		case "includeThoughts", "include_thoughts":
+		default:
+			return false
+		}
+	}
+	return level
+}
+
 func setFields(object map[string]json.RawMessage, names []string) []string {
 	var drops []string
 	for _, name := range names {
+		if name == "thinking_config" && (onlyALevel(object[name]) || onlyALevel(object[jsonName(name)])) {
+			continue
+		}
 		if asksForSomething(name, object[name]) || asksForSomething(name, object[jsonName(name)]) {
 			drops = append(drops, name+"_unsupported")
 		}

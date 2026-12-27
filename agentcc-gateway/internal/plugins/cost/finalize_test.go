@@ -2,6 +2,7 @@ package cost
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -83,6 +84,22 @@ func TestRequestBilledIsSumOfBillableAttempts(t *testing.T) {
 	// log entry's enum lacks, so rc.Billing records the serving attempt's.
 	if rc.Metadata["cost_source"] != "mixed" || b.CostSource != models.CostSourceProviderReported {
 		t.Fatalf("cost_source = %q / billing %q; want mixed / provider_reported", rc.Metadata["cost_source"], b.CostSource)
+	}
+}
+
+// The attempt of a stream ends with its first chunk. What the provider counted at the end
+// is in the attempt's record all the same, however the adapter hands it on.
+func TestAStreamsAttemptHasItsDetails(t *testing.T) {
+	raw, spent := json.RawMessage(`{"cached_tokens":30,"cache_write_tokens":50}`), json.RawMessage(`{"reasoning_tokens":7}`)
+	typed := &models.Usage{PromptTokens: 100, CompletionTokens: 9}
+	typed.PromptDetails.CachedTokens, typed.PromptDetails.CacheWriteTokens, typed.CompletionDetails.ReasoningTokens = 30, 50, 7
+	for name, usage := range map[string]*models.Usage{"as counts": typed, "as written": {PromptTokens: 100, CompletionTokens: 9, PromptTokensDetails: &raw, CompletionTokensDetails: &spent}} {
+		rc := managedRC(usage)
+		addAttempt(rc, models.Attempt{Kind: models.AttemptPrimary, Outcome: models.OutcomeSuccess})
+		billingPlugin(fixedLookup(models.PriceCard{Prompt: 1e-6, Source: models.PriceSourceCatalog})).ProcessResponse(context.Background(), rc)
+		if a := rc.AttemptsSnapshot()[0]; a.PromptTokens != 100 || a.CachedTokens != 30 || a.CacheWriteTokens != 50 || a.ReasoningTokens != 7 {
+			t.Errorf("%s: %d in, %d read, %d written, %d of reasoning; want 100, 30, 50, 7", name, a.PromptTokens, a.CachedTokens, a.CacheWriteTokens, a.ReasoningTokens)
+		}
 	}
 }
 
