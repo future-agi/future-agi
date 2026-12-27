@@ -191,16 +191,26 @@ const PAUSE_TASK = '/tracer/eval-task/pause_eval_task/';
 const DELETE_TASKS = '/tracer/eval-task/mark_eval_tasks_deleted/';
 const ALERT = (id: string) => `/tracer/topics/alerts/${id}/`;
 
+// tracer/views/topics/enable.py TopicSetupDisableView: what Turn off Topics in a project's settings posts.
+const TOPICS_OFF = '/tracer/topics/setup/disable/';
+
 /**
- * Stops what a flow that failed before its Undo left at work in the project: a live eval answers every new
- * session until somebody stops it, and an alert is checked every hour.
+ * Leaves nothing at work in the project. A flow that failed before its Undo leaves a live eval, which answers
+ * every new session until somebody stops it, and an alert, which is checked every hour. Topics itself is left on
+ * by every flow, and the sweep looks at each live project every 90 seconds (tfc/temporal/topics/drain.py), on the
+ * worker threads that other flows' evals wait for: on a stack that is kept, those projects would add up.
  */
 export async function stopLoop(actor: TestActor, probe: StateProbe, projectId: string): Promise<void> {
-  for (const { id } of (await evalTasks(probe, projectId)).filter((task) => task.run_type === 'continuous')) {
-    await actor.api.post(`${PAUSE_TASK}?eval_task_id=${encodeURIComponent(id)}`).catch(() => undefined);
-    await actor.api.post(DELETE_TASKS, { eval_task_ids: [id] });
+  try {
+    for (const { id } of (await evalTasks(probe, projectId)).filter((task) => task.run_type === 'continuous')) {
+      await actor.api.post(`${PAUSE_TASK}?eval_task_id=${encodeURIComponent(id)}`).catch(() => undefined);
+      await actor.api.post(DELETE_TASKS, { eval_task_ids: [id] });
+    }
+    for (const { id } of await topicAlerts(probe, projectId)) await actor.api.request('delete', ALERT(id));
+  } finally {
+    // Last: an alert can only be removed while Topics is on.
+    await actor.api.post(TOPICS_OFF, { project_id: projectId });
   }
-  for (const { id } of await topicAlerts(probe, projectId)) await actor.api.request('delete', ALERT(id));
 }
 
 // ---- The page --------------------------------------------------------------

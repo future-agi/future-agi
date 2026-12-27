@@ -32,7 +32,8 @@ export interface TopicSeed {
  *
  * Send the sessions through the collector first and read their ids from ClickHouse. A session left out
  * here stays unsorted, as one sent after the setup does. The stack must run live Topics
- * (lib/topics-live.ts).
+ * (lib/topics-live.ts). Turn Topics off in the project when the flow is done
+ * (flows/insights-hub/loop-steps.ts stopLoop): the sweep looks at every live project every 90 seconds.
  */
 export function seedLiveTopics(opts: {
   organizationId: string;

@@ -6,8 +6,8 @@ import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';
 import { POLL, type StateProbe } from '../../lib/state-probe';
 import { topicPath } from './hub-seed';
 import { importsOf, sendCases } from './loop-environment';
-import { drawer, expectCard, idsOf, NOTHING_DONE, openTopic, rowOf, seedLoopProject, tile, ui, UI_READY, WENT_WRONG,
-} from './loop-steps';
+import { drawer, expectCard, idsOf, NOTHING_DONE, openTopic, rowOf, seedLoopProject, stopLoop, tile, ui, UI_READY,
+  WENT_WRONG, type LoopProject } from './loop-steps';
 
 // What this stack can do of a build, and what stands in for the rest:
 // - connecting the agent is real but for the model that reads its code (mock-daytona, as AGENT-E2E-018);
@@ -34,6 +34,14 @@ const FOUND_AGENT = 'support_agent';
 const NAME_PLACEHOLDER = 'Support agent';
 const AGENT_PAGE = /^\/dashboard\/agents\/connected\/([0-9a-f-]{36})\/overview$/;
 const ENVIRONMENT_PAGE = /^\/dashboard\/simulate\/environments\/([0-9a-f-]{36})$/;
+
+let started: LoopProject | undefined;
+test.afterEach(async ({ actor, probe }) => {
+  if (!started) return;
+  const { projectId } = started;
+  started = undefined;
+  await stopLoop(actor, probe, projectId);
+});
 
 /** Every environment of the organization, built or not; a run of one names it in environment_id. */
 const environmentsOf = (probe: StateProbe, organizationId: string) =>
@@ -86,6 +94,7 @@ test('INSIGHTSHUB-E2E-028: get to a new environment from a topic, connecting the
   const environmentName = `e2e-hub28-env-${suffix}`;
   const loop = await test.step('seed: 9 sessions, sorted into topics', () =>
     seedLoopProject(actor, probe, testInfo, 'hub28', suffix));
+  started = loop;
   const atTopic = (url: URL) => url.pathname === topicPath(loop.projectId, 'want', loop.topicId);
   const step = drawer(page, 'Build tests');
   const banner = page.getByTestId('return-to-topic-banner');

@@ -253,7 +253,8 @@ install, off, where Topics shows a saved report's topics. A flow asks the server
 echoes, so it can neither tell how a session ended nor name a topic: `lib/live-topics-seed.ts`
 leaves what a finished setup leaves (the project's settings, its topics, and how each session
 was read and sorted) for sessions that were sent through the collector. Everything read and
-made after that is the product's.
+made after that is the product's. A flow turns Topics off in its project when it is done: the
+sweep looks at every live project every 90 seconds, on the workers other flows wait for.
 
 Run `bin/e2e test flows/insights-hub/` to exercise the shared navigation and all three tabs.
 
