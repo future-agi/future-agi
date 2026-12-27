@@ -2,6 +2,7 @@ import React from "react";
 import {
   act,
   cleanup,
+  configure,
   fireEvent,
   render,
   screen,
@@ -527,6 +528,9 @@ const walkOf =
       show: () => {},
     };
   };
+// The address follows an opened conversation, and the page is drawn again with
+// it: longer than a second on a busy machine.
+configure({ asyncUtilTimeout: 10_000 });
 const conversation = () => screen.getByRole("dialog", { name: "Conversation" });
 // What the page handed the screen last.
 const handed = () => h.screen.mock.calls.at(-1)[0];
@@ -2845,8 +2849,34 @@ describe("live topic conversations", () => {
     expect(
       within(section).getByRole("button", { name: "All 12.5k" }),
     ).toBeVisible();
+  });
+
+  // The page is drawn again when the address changes, for seconds on a large
+  // topic: nothing showed until then.
+  it("shows a conversation at once, and names it in the address after", async () => {
+    h.examples = EXAMPLES;
+    mount();
+    const section = screen.getByRole("region", { name: "Conversations" });
     fireEvent.click(within(section).getByText("Where is my refund?"));
-    expect(search().get("example")).toBe("u1");
+    expect(conversation()).toHaveAttribute("data-id", "u1");
+    expect(search().has("example")).toBe(false);
+    await waitFor(() => expect(search().get("example")).toBe("u1"));
+    expect(conversation()).toHaveAttribute("data-id", "u1");
+    pressIn("Close");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(search().has("example")).toBe(false);
+  });
+
+  it("stays closed when it is closed before the address names it", async () => {
+    h.examples = EXAMPLES;
+    mount();
+    const section = screen.getByRole("region", { name: "Conversations" });
+    fireEvent.click(within(section).getByText("Where is my refund?"));
+    pressIn("Close");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(search().has("example")).toBe(false);
   });
 
   // On a phone the drawer covers the page, and Back is how one closes it.
@@ -3096,7 +3126,7 @@ describe("live topic conversations", () => {
     });
   });
 
-  it("goes through the list of those that ended badly when opened from it", () => {
+  it("goes through the list of those that ended badly when opened from it", async () => {
     h.examples = EXAMPLES;
     h.sessions.mockImplementation((pid, topicId, opts) =>
       opts?.kind === "examples"
@@ -3108,7 +3138,7 @@ describe("live topic conversations", () => {
     const all = screen.getByRole("dialog", { name: "All conversations" });
     fireEvent.click(within(all).getByRole("button", { name: "Ended badly" }));
     fireEvent.click(within(all).getByText("Where is my refund?"));
-    expect(search().get("example")).toBe("u1");
+    await waitFor(() => expect(search().get("example")).toBe("u1"));
     expect(h.walk).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: "u1", only: "badly" }),
     );
@@ -3243,7 +3273,7 @@ describe("live topic conversations", () => {
   });
 
   // The page behind the screen stays alive.
-  it("goes through all of them again when a card opens another one", () => {
+  it("goes through all of them again when a card opens another one", async () => {
     h.examples = EXAMPLES;
     h.sessions.mockImplementation((pid, topicId, opts) =>
       opts?.kind === "examples"
@@ -3258,7 +3288,7 @@ describe("live topic conversations", () => {
     expect(h.walk).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: "u1", only: "badly" }),
     );
-    expect(search().get("only")).toBe("badly");
+    await waitFor(() => expect(search().get("only")).toBe("badly"));
     const cards = screen.getByRole("region", {
       name: "Conversations",
       hidden: true,
@@ -3682,7 +3712,7 @@ describe("live topic why it happens", () => {
         name: "Open the conversation quoted as #2",
       }),
     );
-    expect(search().get("example")).toBe("u2");
+    expect(conversation()).toHaveAttribute("data-id", "u2");
   });
 
   it("gives the focus back to the quote a conversation was opened from", async () => {

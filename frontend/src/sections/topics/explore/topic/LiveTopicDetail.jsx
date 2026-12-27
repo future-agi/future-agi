@@ -101,7 +101,7 @@ import TopicSortingCard from "./TopicSortingCard";
 import TopicMenu from "./TopicMenu";
 import TopicMap from "./TopicMap";
 import Breakdown from "./TopicBreakdownCard";
-import TopicTranscript from "./TopicTranscript";
+import OpenedConversation from "./OpenedConversation";
 import WhyItHappens from "./WhyItHappens";
 import TopicExploreFold from "./TopicExploreFold";
 import TopicAlertView from "./TopicAlertView";
@@ -129,6 +129,9 @@ const DAY = 86400000;
 const HOUR = 3600000;
 // A little longer than a drawer's closing slide.
 const DRAWER_CLOSE_MS = 320;
+// How long the address waits once a conversation is opened: until its drawer
+// is painted, a few frames.
+const FOLLOW_MS = 50;
 // Fix plan, in the page's header and in a conversation: Close the loop comes
 // into view, and the keyboard goes on from there.
 function goToPlan() {
@@ -848,6 +851,17 @@ function ScopedTopic({
   const [moved, setMoved] = useState({});
   // Where the open conversation was opened from (`open` below).
   const [readFrom, setReadFrom] = useState({ row: null, times: 0 });
+  // Shows one before the address names it, and the wait until it does.
+  const opener = useRef(null);
+  const latestOpen = useRef(null);
+  const following = useRef(null);
+  useEffect(() => () => clearTimeout(following.current), []);
+  // A step was added to the history for one, and this page is not drawn with
+  // its address yet: Next replaces that step, and closing takes it back.
+  const stepping = useRef(false);
+  useEffect(() => {
+    stepping.current = false;
+  }, [openExample]);
   // The read-only alert view the Alert on chip opens.
   const [alertView, setAlertView] = useState(false);
   // The Track drawer Alert me and Edit alert open.
@@ -1102,7 +1116,14 @@ function ScopedTopic({
   // from the page adds a step to the history, going on to the next replaces
   // it, and closing takes it back. One opened by its own link has none.
   const open = (id, part = ALL) => {
-    const stepped = location.state?.conversation;
+    const stepped = location.state?.conversation || stepping.current;
+    if (!id) {
+      clearTimeout(following.current);
+      opener.current?.(null);
+      // Closed before the address names it.
+      if (!example && !stepping.current) return;
+      stepping.current = false;
+    }
     if (!id && stepped) {
       navigate(-1);
       return;
@@ -1116,16 +1137,31 @@ function ScopedTopic({
     next.delete("trace");
     const adds = Boolean(id) && !example;
     setParams(next, {
-      replace: !adds,
+      replace: !adds || stepping.current,
       state: adds ? { ...location.state, conversation: true } : location.state,
     });
+    if (adds) stepping.current = true;
   };
   // Opened from the page, also while another one is open: Next goes through all
   // of them, but from the list of those that ended badly through that one.
   // `row`: what the card or list it is opened from knows of it.
+  // It is on the screen first and the address follows: this page is drawn
+  // again with it, for seconds on a large topic, and nothing showed until then.
+  latestOpen.current = open;
   const openFromPage = (id, row, { endedBadly = false } = {}) => {
-    setReadFrom((was) => ({ row: row ?? null, times: was.times + 1 }));
-    open(id, endedBadly ? BADLY : ALL);
+    const only = endedBadly ? BADLY : ALL;
+    const times = readFrom.times + 1;
+    const follow = () => {
+      setReadFrom({ row: row ?? null, times });
+      latestOpen.current(id, only);
+    };
+    if (example || !opener.current) {
+      follow();
+      return;
+    }
+    clearTimeout(following.current);
+    opener.current({ id, only, row: row ?? null, openedTimes: times });
+    following.current = setTimeout(follow, FOLLOW_MS);
   };
   // Where Ask and Reports lead back to, and the question Ask starts with.
   const backToTopic = {
@@ -2095,32 +2131,33 @@ function ScopedTopic({
           )}
         </>
       )}
-      {example && (
-        <TopicTranscript
-          projectId={projectId}
-          lens={lens}
-          id={example}
-          open={open}
-          close={() => open(null)}
-          topicId={topicId}
-          topicName={topic.name}
-          range={range}
-          known={readFrom.row?.unit_id === example ? readFrom.row : null}
-          turn={exampleTurn}
-          trace={exampleTrace}
-          only={examplePart}
-          openedTimes={readFrom.times}
-          unitOne={data.unit_label?.one || "session"}
-          labels={data.outcome_labels}
-          canEdit={canRun}
-          onRemove={removeConversation}
-          moved={moved}
-          onUndo={undoMove}
-          listName={listName}
-          openAll={openAll}
-          fixPlan={fixPlan}
-        />
-      )}
+      <OpenedConversation
+        opener={opener}
+        addressed={{
+          id: example,
+          only: examplePart,
+          row: readFrom.row,
+          openedTimes: readFrom.times,
+        }}
+        projectId={projectId}
+        lens={lens}
+        open={open}
+        close={() => open(null)}
+        topicId={topicId}
+        topicName={topic.name}
+        range={range}
+        turn={exampleTurn}
+        trace={exampleTrace}
+        unitOne={data.unit_label?.one || "session"}
+        labels={data.outcome_labels}
+        canEdit={canRun}
+        onRemove={removeConversation}
+        moved={moved}
+        onUndo={undoMove}
+        listName={listName}
+        openAll={openAll}
+        fixPlan={fixPlan}
+      />
       {alertView && (
         <TopicAlertView
           projectId={projectId}
