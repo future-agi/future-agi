@@ -1190,7 +1190,7 @@ guardrails:
 #   fallback_catalogue_url: ""
 #   overrides:
 #     gpt-4o:
-#       provider: "openai"
+#       provider: "openai"                   # the price counts for calls to this vendor; without it, everywhere
 #       max_input_tokens: 128000
 #       max_output_tokens: 16384
 #       pricing:                             # USD per TOKEN (not per million)

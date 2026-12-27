@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -463,6 +464,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	var chunks <-chan models.StreamChunk
 	var errCh <-chan error
 	var firstChunk *models.StreamChunk
+	var prefixes []models.StreamChunk // what came before firstChunk
 	var lease *routing.ProbeLease
 	defer func() {
 		lease.Abandon()
@@ -473,9 +475,8 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	var upstreamStart time.Time
 	var firstChunkLatency time.Duration
 	// The request's time to first token, from upstreamStart to the first
-	// chunk of model output. The startup chunk can be role-only metadata
-	// (awaitCanonicalStreamStart admits any chunk), so each chunk is read as
-	// it arrives, until one carries output.
+	// chunk of model output. The startup chunk can be the end of an empty
+	// answer, so each chunk is read as it arrives, until one carries output.
 	var ttft ttftClock
 	observeTTFT := func(chunk models.StreamChunk, at time.Time) {
 		if chunkCarriesOutput(chunk) {
@@ -503,6 +504,21 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		recordServedBy(rc, provider)
 		var err error
 		firstChunk, errCh, err = awaitCanonicalStreamStart(ctx, chunks, errCh)
+		if err == nil {
+			// As on chat, a role or a usage alone is no answer yet: a stream that
+			// closes or fails before the model's first output is an error with its
+			// own status, and not an empty answer.
+			firstChunk, prefixes, _, err = waitForStreamStart(ctx, ctx, upstreamStart, chunks, errCh, true, *firstChunk)
+			if err != nil && firstChunk != nil && firstChunk.Usage != nil {
+				if firstChunk.Model != "" {
+					rc.ResolvedModel = firstChunk.Model
+				}
+				setUsageResponse(rc, firstChunk.Usage) // it belongs to this call all the same
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				err = models.ErrGatewayTimeout("upstream stream timed out before model output")
+			}
+		}
 		if err != nil {
 			hold.Rollback()
 			lease.Complete(ctx, err)
@@ -704,11 +720,13 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		return nil
 	}
 	observeTTFT(*firstChunk, upstreamStart.Add(firstChunkLatency))
-	if err := consumeChunk(*firstChunk); err != nil {
-		slog.Warn("error writing first completion stream chunk", "request_id", rc.RequestID, "error", err)
-		markShutdownCut(ctx, rc, false)
-		finalizeStream(false)
-		return
+	for _, chunk := range append(prefixes, *firstChunk) {
+		if err := consumeChunk(chunk); err != nil {
+			slog.Warn("error writing first completion stream chunk", "request_id", rc.RequestID, "error", err)
+			markShutdownCut(ctx, rc, false)
+			finalizeStream(false)
+			return
+		}
 	}
 
 	// failUpstream ends the stream with the upstream's error, once the

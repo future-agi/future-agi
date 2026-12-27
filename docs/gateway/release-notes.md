@@ -7,6 +7,46 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A reached spend limit also stops calls to an organization's own tools
+
+- When an organization has reached the monthly limit for everything it spends, its calls to
+  models are refused. Its calls to tools on its own MCP servers are refused too now, with the
+  code `managed_spend_paused` and the same words. v1.68 still served them.
+- While the gateway cannot read that state, these calls go on, unless this gateway has seen
+  the limit reached in the same month: then they get `503` and can be tried again.
+
+**Who notices:** organizations at their limit whose agents use their own tools, on a gateway
+with `AGENTCC_QUOTA_REDIS_URL`. **What to do:** raise the limit.
+
+### A stopping gateway lets the running items of a batch end
+
+- When a gateway stopped, it cut the running items of its batches at once. Without an
+  idempotency key they kept no result, and on credits they could cost more than they used.
+  Now they get `server.shutdown_timeout` (30 s by default) to end, as open requests do.
+  Their results are stored, and each costs what it used.
+- What still runs shortly before that time is over is cut. Such an item is an `error` that
+  begins with `interrupted`, and it costs nothing on credits.
+- The items that had not started are `cancelled` in the stored batch. Until now some could
+  stay `pending` for good. The batch is `failed` with the code `owner_lost`, as before, or
+  `completed` when each of its items had started and ended.
+- With Redis, a batch that was submitted under an idempotency key ends some minutes after
+  the stop. Its items that had not started are errors that begin with `not run`, as before:
+  no other gateway runs them.
+- While a gateway with Redis is stopping, a new batch answers 503, as with a state folder.
+- This needs Redis or a state folder. A gateway that keeps its batches in memory only cuts
+  them as before: nobody could read them any more.
+
+Proof: `TestItemsThatRunWhenTheGatewayStopsAreAnswered`,
+`TestWhatRunsWhenTheGatewayEndsIsCut`, `TestAStopLeavesNoItemUndecided`,
+`TestAnItemThatDoesNotComeBackIsInterrupted`, `TestALostBatchIsCut`,
+`TestWhatABatchOnCreditsPaysWhenItIsStopped`.
+
+**Who notices:** clients whose batch runs while a gateway restarts or is updated. Whoever
+runs the gateway: with a batch running, a stop takes as long as the running items, at most
+`server.shutdown_timeout`. **What to do:** give the container or pod the time to stop that
+the entry on stopped requests names below. Submit the items that are `cancelled`,
+`interrupted` or `not run` again, under a new idempotency key.
+
 ### A company's settings arrive when one of its apps has left the list
 
 - An app can leave the connector list with an update, or change so much that its stored key
@@ -22,6 +62,26 @@ once. **What to do:** remove the server, or add the app again from the current l
 
 Proof: `TestAPushWithAnAppThatIsGoneCounts`,
 `TestAServerWhoseAppChangedTakesNoOtherAway`.
+
+### A price in the config for one vendor counts at that vendor
+
+- `model_database.overrides.<model>` can name a `provider`. Its price now counts only for
+  calls to that vendor: a price for `deepseek/deepseek-v4.1-flash` with
+  `provider: openrouter` no longer prices the calls to DeepSeek itself, nor takes away the
+  higher price of a long prompt there. The vendor is known by the address that a connection
+  calls, or by its name.
+- The price still counts everywhere when it names no provider, when the price list has no
+  other price for the model, when the provider is not a vendor of the price list, and at a
+  connection whose vendor is not known. An organization's own prices and calls on credits
+  are as before.
+
+**Who notices:** operators that set such prices. Calls on an own key to the model's own
+vendor show the price of the list, which can be higher or lower, and budgets count it.
+**What to do:** nothing. A price that shall hold at each connection must stand without
+`provider`.
+
+Proof: `TestAPriceForOneVendorCountsAtThatVendorOnly`,
+`TestAPriceForOpenRouterIsNotTheModelsVendors`, `TestVendorIsReadFromTheAddress`.
 
 ### A call on an own key keeps its cost where only the model's vendor has a price
 
@@ -246,6 +306,30 @@ it asks again with a higher limit, with `MALFORMED_FUNCTION_CALL` it asks again.
 the calls of a Messages answer by itself looks at `stop_reason` first. Bring Anthropic's SDK up
 to date: the tool runners of older ones run each `tool_use` block, whatever the reason is.
 
+### A client in Google's format gets no cut call of Claude either
+
+- **An answer changes.** An answer that ended at its limit in the middle of a call still gave
+  Google's client that call in two cases, and Google's own SDK ran it. It does not get it now:
+  - from Claude, and from every model on Amazon Bedrock, when the answer is not streamed. They
+    send the parameters that came whole, and nothing in the call shows that one is missing. So
+    the last call of an answer that ended at its limit is left out, also when it was whole;
+  - from any provider, when nothing of the parameters had come.
+  `finishReason` is `MAX_TOKENS`, as before.
+- A stream for a request with `candidateCount` above 1 has the first candidate alone, as the
+  answer that is not streamed. The texts and the calls of all of them were mixed into one.
+- Two calls that a server streams under the same number are two calls. They were mixed too.
+- A Messages stream that ends in the middle of a call, and for which the provider gave no
+  reason at all, says `max_tokens`. It had no `stop_reason`.
+
+Proof: `TestAClientInGooglesFormatGetsNoCutCallOfClaude`,
+`TestACachedCutCallOfClaudeStaysOutOfGooglesFormat`, `TestACallThatCannotBeReadIsLeftOut`,
+`TestAStreamHasOneCandidate`, `TestTwoCallsUnderOneNumberStayTwo`,
+`TestAStreamSaysWhenACallWasCut`.
+
+**Who notices:** applications on Google's SDK that use tools with a model of another provider
+and a low output limit. **What to do:** when `finishReason` is `MAX_TOKENS`, ask again with a
+higher limit.
+
 ### A budget counts a stopped stream once, also after a restart
 
 - A budget counts a stopped stream once, also when a gateway restarts before it has
@@ -275,6 +359,27 @@ Proof: `TestAProvidersRateLimitKeepsItsStatus`, `TestIsRateLimited`.
 **Who notices:** callers of Mistral and of such providers, whose client can now tell a rate
 limit from an outage, and monitors that count 502 answers. **What to do:** nothing.
 
+### A refused list of models gives the same error with every key
+
+- A call can send its own list of models to try (`models` or `fallbacks`). When no provider
+  serves the first model, and a budget or a rule refuses the models of the list, the call
+  gets the first of these refusals, for example `429 budget_exceeded` or
+  `403 model_not_permitted`. A key that may use only the providers of its organization got
+  `404 model_not_found` instead. Now it gets the same error as every other key.
+- When accounts that are connected for the first model have reached their limit for now, the
+  call still gets their `429` with `Retry-After`.
+- A fallback that is set in the configuration of the gateway or of the organization is as
+  before: when it is refused too, the call gets its original error.
+
+**Who notices:** callers that send such a list with a key that may use only the providers
+of its organization.
+
+**What to do:** nothing.
+
+Proof: `TestARefusedListAnswersTheSameOnTheOrganizationsOwnProviders`,
+`TestARefusedListLeavesTheErrorOfAProviderThatCannotBeSetUp`,
+`TestARefusedListLeavesTheAnswerOfAccountsThatRest`.
+
 ### A long tool call that comes in one piece reaches a Messages client that streams
 
 - A tool call of more than 64 KiB ended a streamed answer on `/v1/messages` with an error when
@@ -287,6 +392,21 @@ Proof: `TestALongToolCallInOnePieceReachesAMessagesClient`,
 
 **Who notices:** applications on Anthropic's SDK that stream with a model of Google, or of a
 server that sends calls in one piece. **What to do:** nothing.
+
+### A streamed tool call begins as soon as it can, also with a long id or a repeated name
+
+- `/v1/messages`, streamed: a call of a Google model whose thoughts have a long signature ended
+  the answer with an error. The signature stands in the id of the call, and an id of more than
+  64 KiB was too long. One id or name can have 2 MiB now, and a call that has begun does not
+  count for the limit of what waits.
+- A provider that writes the name of the call on each piece of it, or its id, ended the answer
+  with `tool identity changed after start`, or gave the name twice in one. The same name again
+  is no change now. Another one still is.
+
+Proof: `TestALongCallThatCanBeginDoesNotCountAsWaiting`, `TestStreamToolStateBounds`.
+
+**Who notices:** applications on Anthropic's SDK that stream tool calls with a model of another
+provider. **What to do:** nothing.
 
 ### A request that a model server refuses keeps its status
 
@@ -839,6 +959,19 @@ to start, tick "When I save, start deleting logs older than … days" beside the
 save, or send `privacy.retention.request_log_days` once more through `update-config`. To
 keep all logs, do nothing or clear the field.
 
+### The cache page says what the second match does
+
+- Providers > Cache called it "semantic cache", promised answers for similar prompts and asked
+  for a similarity threshold. The gateway compares no meanings since the change of the
+  response cache below, and reads no threshold. The switch is now called "Match the same
+  words written another way". It says that other words with the same meaning do not match,
+  and that the gateway's config file has to turn on `cache.semantic` too.
+- The field for the threshold is gone. A stored value stays, and has no effect. One outside
+  0.5 to 1, which the server refuses, becomes 0.95 with the next change of the cache.
+- It is off until somebody turns it on, as before. What the gateway does is not changed.
+
+**Who notices:** owners and admins who look at Providers > Cache. **What to do:** nothing.
+
 ### A tag budget counts every request that carries its tag
 
 - A budget for the tag `season:winter` counts a request that sends it in the header
@@ -1001,21 +1134,32 @@ take the model out of the rule if calls that it denies may go on there.
 - An organization's own check, or a rule in the gateway's config file, that blocks a model by
   its name was asked about the first model only. When that one failed and the request went on
   to a fallback model that the rule denies, the fallback answered. It is not called now, and
-  the request ends with the refusal of the rule, as with a policy of the key. So on
-  `/v1/chat/completions` and `/v1/messages`, streamed or not, and between the targets of a
-  model on `/v1/responses`.
+  the request ends with `403` and the refusal of the rule, as with a policy of the key. The
+  refusal names both models. So on `/v1/chat/completions` and `/v1/messages`, streamed or not,
+  and between the targets of a model on `/v1/responses`.
+- The models behind the denied one are not tried.
 - A list of allowed models that does not have the fallback lets the request go on, as before:
-  only a rule that names the fallback refuses it. A rule that warns or logs is not asked
-  again. Neither is a check that does not read the model.
+  only a rule that names the fallback refuses it. The request's log has a note of such a rule
+  now. A rule that warns or logs is not asked again. Neither is a check that does not read the
+  model.
 - Another provider of the same model is no fallback model, as before.
+- Write the name of the model alone in such a rule. One with its provider in front
+  (`provider/model`) does not hold on chat, for the first model or for a fallback, unless the
+  provider itself lists the model by that name.
 
 Proof: `TestARuleHoldsForTheModelOfAFallback`,
 `TestARuleIsNotAskedAboutTheSameModelAtAnotherProvider`,
 `TestACheckThatDoesNotReadTheModelRunsOnce`.
 
-**Who notices:** organizations that deny a model by its name and also have it among the
-fallbacks of another one. **What to do:** take the model out of the fallbacks, so that the
-request goes on to the next one, or out of the rule.
+**Who notices:** organizations that deny a model by its name, when that model stands behind
+another one that fails. **What to do**, by where it stands:
+
+- in your organization's fallbacks: take it out, or put it last;
+- in the fallbacks of the gateway's config file: save a list of your own for the first model,
+  which is used in its place;
+- in the caller's own request (`models`, or the `x-agentcc-config` header): leave it out there;
+- behind `auto`, which can pick it when its first choice fails: ask for a model by its name;
+- or take the model out of the rule.
 
 ### Daily caps cannot be turned on by API either
 
@@ -1405,6 +1549,23 @@ Proof: `TestGeminiGetsALevelThatItsModelHas`.
 
 **Who notices:** programs that send `reasoning_effort` to a Gemini model without that level,
 and programs on Anthropic's SDK that turn thinking off. **What to do:** nothing.
+
+### More Gemini names get a level that they have, and a changed setting is named
+
+- Gemini 3.7 Flash, 3.5 Flash and the models for cyber security (`-cyber`) get the nearest
+  level of reasoning that they have. So do `gemini-2.5-pro` and `gemini-2.5-flash` on the
+  Gemini API, where Google answers them with 3.8 Flash and 3.5 Flash-Lite. Google answered
+  400 to a level that these do not have.
+- When the model thinks less or more than `reasoning_effort` asked for, the header
+  `x-agentcc-translation-drops` names `reasoning_effort_unsupported`, or `thinking` for a
+  client of `/v1/messages`. A budget in place of a level is no change.
+- On Amazon Bedrock, a history of tool calls that goes to the model as text, because the
+  request has no tools, is named `tool_history_unsupported`.
+
+Proof: `TestGeminiGetsALevelThatItsModelHas`, `TestTheAnswerNamesWhatWasChangedForTheModel`.
+
+**Who notices:** programs that send `reasoning_effort` to one of these models, and readers of
+the header. **What to do:** nothing.
 
 ### A stored MCP credential shows its last use
 
@@ -6364,6 +6525,47 @@ Proof: `TestAFunctionWithoutParametersReachesClaude`, `TestAFunctionWithoutParam
 **Who notices:** applications that offer Claude a function without parameters. **What to do:**
 nothing.
 
+### A stream on /v1/completions that brought nothing is an error
+
+- When a provider closed the stream before the model's first word, `/v1/completions` answered
+  `200` with an empty text and `[DONE]`. It answers `502` now, as `/v1/chat/completions` does.
+  An error of the provider that comes before the first word is an error answer too, and no
+  longer stands inside a `200`.
+- An answer that ends by itself is one, also when it is empty.
+- What such a call costs does not change.
+
+Proof: `TestACompletionsStreamWithoutAnAnswerIsAnError`.
+
+**Who notices:** clients of `/v1/completions` that took an empty answer for one. **What to
+do:** nothing, or send the request again on this error, as most SDKs do by themselves.
+
+### The older `functions` field is named when it does not reach the model
+
+- `functions` is OpenAI's field from before `tools`. Claude, Gemini, Cohere, Amazon Bedrock
+  and connected accounts have none like it: the model answered without the functions, and nothing said so. The
+  header `x-agentcc-translation-drops` and the request log name `functions_unsupported` now.
+- Providers in OpenAI's format get the field, as before.
+
+Proof: `TestTheOlderFunctionsFieldIsNamedWhenItIsLeftOut`.
+
+**Who notices:** applications that still send `functions`, with a model of one of these
+providers. **What to do:** offer the functions in `tools`.
+
+### An organization's own provider answers, also with a fallback chain saved
+
+- An organization that had saved any fallback chain could not call a model at its own provider
+  when the gateway itself serves a model of the same name at two providers or more. Chat and
+  `/v1/messages` were refused with "is not available for this API key", or with an open
+  circuit, and the own provider was not asked. It is called now. The chain is used when it
+  fails.
+- An organization that has a key of its own for one of the gateway's providers uses the targets
+  of the gateway with it, as before.
+
+Proof: `TestAnOwnProviderAnswersWithAChainSaved`.
+
+**Who notices:** organizations with an own provider and a saved fallback chain. **What to do:**
+nothing.
+
 ### A stream that Anthropic or Bedrock broke off ends with an error
 
 - When the connection to Anthropic, or to Amazon Bedrock, closed in the middle of a streamed
@@ -6371,15 +6573,19 @@ nothing.
   the part that came, as with the other providers. So on `/v1/chat/completions`, in Google's
   format, and on `/v1/messages` when the gateway translates the answer. A Messages answer that
   goes through as Anthropic wrote it had the error before.
-- An answer that has its reason to stop is complete, also when the last event after it is
-  missing. A stream that brought nothing of the answer is an error before it starts, as before.
-- What such a call costs does not change.
+- An answer that the gateway translates is complete when it has its reason to stop, also when
+  the last event after it is missing. A Messages answer that goes through as Anthropic wrote it
+  is not: it needs its `message_stop`, as before.
+- A stream that brought nothing of the answer is an error before it starts, as before.
+- What one such call costs does not change.
 
 Proof: `TestAStreamThatBrokeDoesNotEndAsComplete`, `TestABrokenStreamCostsWhatItDid`,
-`TestAStreamIsBrokenWhenItBroughtOutputAndNoEnd`.
+`TestAStreamIsBrokenWhenItBroughtOutputAndNoEnd`, `TestABrokenStreamGivesEveryWordBeforeTheError`.
 
-**Who notices:** callers who took a half answer for a whole one. **What to do:** nothing, or
-send the request again on this error.
+**Who notices:** callers who took a half answer for a whole one. Also callers of a server of
+your own in Anthropic's format that never sends a reason to stop and just closes: each of its
+streams ends with an error now. **What to do:** send the request again on this error. Let such
+a server send `message_delta` with its `stop_reason`, or `message_stop`.
 
 ### A stream that broke off ends with an error
 
@@ -10336,8 +10542,12 @@ never loosen them. A malformed value gets 400 `invalid_retry_header`.
   installation set `RETENTION_DELETES_DATA=true`. Until then they count what
   is past the days of a plan, a contract or a saved policy, and log it as
   `retention_would_delete`. `python manage.py retention_report` shows the same
-  for each organization. `RETENTION_DELETES_DATA=false` also stops the
-  deletion by saved days.
+  for each organization, and marks one whose contract promises more days than
+  the jobs go by. `RETENTION_DELETES_DATA=false` also stops the deletion by
+  saved days.
+- Days that were saved before this version for eval results, recordings or
+  traces wait until somebody saves them again: no job of the hosted product
+  went by them before. Self-hosted installations are unchanged.
 - There is no console page for these settings yet.
 
 **N5. Policy rollouts (API only).** The org config's `routing.rollout`

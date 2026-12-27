@@ -24,7 +24,7 @@ from django.apps import apps
 from django.db import transaction
 from django.utils import timezone
 
-from tfc.retention_switch import retention_deletes
+from tfc.retention_switch import retention_deletes, runs_cloud
 
 try:
     from ee.usage.models.retention_policy import (
@@ -693,6 +693,20 @@ def _grandfathered_included_days(
     return int(days) if isinstance(days, int) and days > 0 else None
 
 
+def _days_are_in_force(policy: OrganizationRetentionPolicy) -> bool:
+    """Whether the days of a saved row hold.
+
+    No job of Cloud went by them up to v1.68.2, so an update must not begin to: those
+    from before wait until somebody saves them again (``days_saved_at``). Gateway logs
+    have a rule of their own, because their row also holds the log storage mode.
+    """
+    return (
+        policy.data_type == RetentionDataTypeChoices.GATEWAY_LOGS
+        or not runs_cloud()
+        or policy.days_saved_at is not None
+    )
+
+
 def _effective_days_for_row(
     policy: OrganizationRetentionPolicy | None,
     plan_cfg: PlanRetentionConfig,
@@ -708,7 +722,7 @@ def _effective_days_for_row(
     base_included = (
         included_days if included_days is not None else plan_cfg.included_days
     )
-    if policy is None:
+    if policy is None or not _days_are_in_force(policy):
         days = base_included
     elif (
         policy.pending_days is not None
@@ -728,7 +742,7 @@ def _serialize_pending_change(
     *,
     now: datetime | None = None,
 ) -> dict[str, Any] | None:
-    if policy is None or policy.pending_days is None:
+    if policy is None or policy.pending_days is None or not _days_are_in_force(policy):
         return None
     if (
         now is not None
@@ -1291,9 +1305,11 @@ def apply_retention_change(
                     set_by=actor
                     if (actor is not None and getattr(actor, "is_authenticated", False))
                     else None,
+                    days_saved_at=now,
                 )
                 existing[dt] = cur
             else:
+                cur.days_saved_at = now
                 if is_shortening:
                     # Promote any already-elapsed pending window into retention_days
                     # before scheduling the new 7-day grace window.
@@ -1584,6 +1600,50 @@ def _resolve_active_contract_retention_days(
     return None
 
 
+def days_promised_by_contract(org_id: str, data_type: str) -> int | None:
+    """Days that the organization's active contract gives ``data_type``, as the retention
+    page shows them: the agreed ones, else those of the contract's own plan. None without
+    one. Raises when it cannot be read."""
+    try:
+        from ee.usage.models.custom_billing import (
+            ContractStatusChoices,
+            OrganizationBillingContract,
+        )
+    except ImportError:
+        return None
+    contracts = OrganizationBillingContract.objects.filter(
+        organization_id=org_id, deleted=False, status=ContractStatusChoices.ACTIVE
+    ).exclude(contract_end_date__lt=timezone.now().date())
+    if not contracts.exists():
+        return None
+    plan_cfg = _resolve_plan_config_for_org_id(str(org_id), strict=True)
+    if plan_cfg is None:
+        return None
+    return _resolve_stream_included_days(org_id, data_type, plan_cfg, strict=True)
+
+
+def days_saved_in_the_product(org_id: str, data_type: str) -> int | None:
+    """The days that hold for ``data_type`` because somebody saved them in the product.
+    None without such days. Gateway logs have their own (``entered_log_days``): their row
+    also holds the log storage mode."""
+    row = (
+        OrganizationRetentionPolicy.objects.filter(
+            organization_id=org_id,
+            data_type=data_type,
+            deleted=False,
+            days_saved_at__isnull=False,
+        )
+        .exclude(data_type=RetentionDataTypeChoices.GATEWAY_LOGS)
+        .first()
+    )
+    if row is None:
+        return None
+    due = row.pending_effective_at
+    if row.pending_days is not None and due is not None and due <= timezone.now():
+        return row.pending_days
+    return row.retention_days
+
+
 def _is_chosen_gateway_log_window(
     org_id: str,
     days: int,
@@ -1690,10 +1750,16 @@ def get_effective_retention_days(
             data_type=canonical,
             deleted=False,
         )
-        .only("retention_days", "pending_days", "pending_effective_at")
+        .only(
+            "data_type",
+            "retention_days",
+            "pending_days",
+            "pending_effective_at",
+            "days_saved_at",
+        )
         .first()
     )
-    if row is None:
+    if row is None or not _days_are_in_force(row):
         # Reads the plan only when a contract names days for this data.
         return _resolve_active_contract_retention_days(
             str(org_id), canonical, strict=strict

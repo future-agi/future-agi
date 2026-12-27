@@ -62,6 +62,7 @@ class _FakePolicyRow:
         custom_enterprise_override: bool = False,
         set_by=None,
         deleted: bool = False,
+        days_saved_at: datetime | None = None,
     ):
         self.organization = organization
         self.organization_id = organization.pk
@@ -73,6 +74,7 @@ class _FakePolicyRow:
         self.custom_enterprise_override = custom_enterprise_override
         self.set_by = set_by
         self.deleted = deleted
+        self.days_saved_at = days_saved_at
 
     def save(self):
         return self

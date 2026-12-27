@@ -256,35 +256,19 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		if body == nil {
 			ch, er := p.streamChatCompletionConverse(ctx, req)
-			for {
+			// All that came goes out before the error: the server ends the stream at an
+			// error, with what it has by then.
+			for chunk := range ch {
 				select {
+				case chunks <- chunk:
 				case <-ctx.Done():
-					return
-				case chunk, ok := <-ch:
-					if !ok {
-						ch = nil
-					} else {
-						select {
-						case chunks <- chunk:
-						case <-ctx.Done():
-							return
-						}
-					}
-				case err, ok := <-er:
-					if !ok {
-						er = nil
-					} else {
-						select {
-						case errs <- err:
-						case <-ctx.Done():
-							return
-						}
-					}
-				}
-				if ch == nil && er == nil {
 					return
 				}
 			}
+			if err := <-er; err != nil {
+				errs <- err
+			}
+			return
 		}
 
 		reqURL := fmt.Sprintf("%s/model/%s/invoke-with-response-stream", p.baseURL, url.PathEscape(modelID))
