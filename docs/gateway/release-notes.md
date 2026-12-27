@@ -2669,8 +2669,8 @@ Proof: `TestAToolAnswerMayWaitForMemoryLongerThanItsLimit`, `TestASlowToolKeepsI
 ### Small answers do not wait behind large ones
 
 - Within one organization, a small answer no longer waits for the larger ones that came
-  before it. This is for answers of models and of MCP tools. When the memory for small
-  answers is full, a small answer waits as before.
+  before it. This is for answers of models, of MCP tools and of A2A agents. When the memory
+  for small answers is full, a small answer waits as before.
 - The default of `server.max_in_flight_body_bytes` is lower on a gateway with less than
   4 GiB, or less than 5 GiB with a response cache in memory. A value that you set stays as
   it is.
