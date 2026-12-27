@@ -523,7 +523,7 @@ export default function TopicConversations({
   openAll = null,
 }) {
   const [all, setAll] = useState(false);
-  const ahead = useRestAhead({ projectId, lens });
+  const ahead = useRestAhead({ projectId, lens, one: unitOne });
   const query = useTopicSessions(projectId, topicId, {
     ...range,
     kind: "examples",

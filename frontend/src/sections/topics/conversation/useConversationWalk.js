@@ -17,13 +17,18 @@ import {
   outcomeWords,
 } from "src/sections/projects/TracesDrawer/reading/readingWords";
 import { topicSessionsQuery } from "../explore/api/topicSessionsApi";
-import { dropAhead, readAhead } from "./readAhead";
+import {
+  dropAhead,
+  readAhead,
+  useAheadScope,
+  useWordsThere,
+} from "./readAhead";
 
 // The list a conversation was opened from: every conversation of the topic
 // in the page's time range and filters, newest first, or only those that
 // ended one way. The ids say which is next, the rows what each is called. The
-// neighbours of the one that is open are read ahead, so the next one is there
-// when it is asked for; what is no longer wanted is cancelled.
+// one after the one that is open is read ahead, so that it is there when it is
+// asked for; what is no longer wanted is cancelled.
 
 export const WALK_PAGE = 20;
 const MOST_IDS = 5000;
@@ -138,7 +143,6 @@ export default function useConversationWalk({
   id,
   lens,
   only = ALL,
-  loaded = false,
   one = "session",
   labels,
 }) {
@@ -227,19 +231,20 @@ export default function useConversationWalk({
 
   const prevId = ids?.[prevAt] ?? null;
   const nextId = ids?.[nextAt] ?? null;
-  // Read ahead only once the open one is there, and drop what was read ahead
-  // for a place the reader has left.
-  const ahead = useRef(new Set());
+  // Read ahead only once the words of the open one are there, and drop what was
+  // read ahead for a place the reader has left.
+  const scope = useAheadScope({ projectId, lens, one });
+  const loaded = useWordsThere(scope, id);
+  const ahead = useRef(null);
   useEffect(() => {
     if (!loaded) return;
-    const scope = { projectId, lens };
-    const wanted = new Set([nextId, prevId].filter(Boolean));
-    ahead.current.forEach((other) => {
-      if (!wanted.has(other) && other !== id) dropAhead(client, scope, other);
-    });
-    wanted.forEach((other) => readAhead(client, scope, other));
-    ahead.current = wanted;
-  }, [client, projectId, lens, loaded, id, nextId, prevId]);
+    const other = ahead.current;
+    if (other && other !== nextId && other !== id) {
+      dropAhead(client, scope, other);
+    }
+    if (nextId) readAhead(client, scope, nextId);
+    ahead.current = nextId;
+  }, [client, scope, loaded, id, nextId]);
 
   // What waits there; where that has the name of this one, what its user asked
   // tells the two apart.
