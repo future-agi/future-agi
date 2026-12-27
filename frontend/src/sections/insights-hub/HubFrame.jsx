@@ -676,12 +676,22 @@ function ProjectPicker({ projectId, activeTab, onChange }) {
         <TextField
           {...params}
           placeholder="Select project"
-          inputProps={{ ...params.inputProps, "aria-label": "Project" }}
+          inputProps={{
+            ...params.inputProps,
+            "aria-label": "Project",
+            title: value?.label,
+          }}
         />
       )}
       sx={{
-        width: { xs: "min(45vw, 200px)", sm: 200 },
+        // As wide as the name asks for, within bounds; its tooltip says a
+        // longer one in full.
+        width: {
+          xs: "min(45vw, 200px)",
+          sm: `clamp(200px, calc(${value?.label.length ?? 0}ch + 56px), 320px)`,
+        },
         "& .MuiInputBase-root": { minHeight: 30 },
+        "& .MuiInputBase-input": { textOverflow: "ellipsis" },
       }}
       slotProps={{
         paper: {
