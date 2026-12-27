@@ -649,7 +649,9 @@ it("renders typed driver evidence and per-row effects, opening the scoped real d
   expect(screen.getByText("-2.7 percentage points")).toBeVisible();
   expect(screen.getAllByText("Doesn't count")).toHaveLength(2);
   expect(screen.getAllByText("passed: false")).toHaveLength(2);
-  fireEvent.click(screen.getByRole("button", { name: "session-a" }));
+  const opener = screen.getByRole("button", { name: "session-a" });
+  opener.focus();
+  fireEvent.click(opener);
   const source = await screen.findByRole("dialog", {
     name: "Conversation source",
   });
@@ -660,6 +662,7 @@ it("renders typed driver evidence and per-row effects, opening the scoped real d
   );
   fireEvent.click(within(source).getByRole("button", { name: "Close source" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(opener).toHaveFocus();
 });
 
 it("excludes open, sampled-out and expired drivers, without equal-effect claims", async () => {
