@@ -718,8 +718,13 @@ export default function BudgetRBACSection() {
           tags: read?.tag_spend?.[row.name],
         };
         const spent = spentBy[row.group];
+        const keyMatch = row.group === "keys" ? keyMatches?.[row.name] : null;
         return {
           ...row,
+          label:
+            keyMatch?.matched && keyMatch.key_name
+              ? `Key ${keyMatch.key_name}`
+              : row.label,
           spend: typeof spent === "number" ? spent : null,
           // A member's answer without the organization's spend: never a zero.
           spendHidden:
@@ -732,8 +737,7 @@ export default function BudgetRBACSection() {
           waitsForSave:
             row.group === "tags" &&
             tagBudgetWaits(row.name, row.entry, waitingTags),
-          keyNotFound:
-            row.group === "keys" && keyMatches?.[row.name]?.matched === false,
+          keyNotFound: keyMatch?.matched === false,
           spendLoading: row.group === "org" && spend.isLoading && !spent,
           spendFailed: row.group === "org" && spend.isError,
           canEdit,
@@ -986,8 +990,12 @@ export default function BudgetRBACSection() {
             rowHeight={BASE_ROW}
             getRowHeight={(params) => rowHeightOf(params.data)}
             // A row keeps its node when its data changes (stable ids), so the
-            // heights are asked for again when the spend arrives.
-            onRowDataUpdated={(event) => event.api.resetRowHeights()}
+            // heights are asked for again when the spend arrives, and the
+            // Budget column is redrawn when its in-force notice changes.
+            onRowDataUpdated={(event) => {
+              event.api.resetRowHeights();
+              event.api.refreshCells({ force: true, columns: ["label"] });
+            }}
             scrollCue
             context={{
               canEdit,
