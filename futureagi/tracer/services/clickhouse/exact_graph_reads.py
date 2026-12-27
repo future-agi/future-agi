@@ -32,6 +32,8 @@ from uuid import UUID
 
 import structlog
 from django.conf import settings
+from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError, connection, transaction
 
 from model_hub.models.choices import AnnotationTypeChoices
@@ -50,6 +52,7 @@ from tracer.services.clickhouse.query_builders.base import (
     _utc_isoformat,
     exact_datetime_bound_sql,
     exact_datetime_bounds_in_sql,
+    long_window_interval,
 )
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
@@ -347,6 +350,10 @@ EXACT_GRAPH_TRACE_CONTRIBUTION_READ_SETTINGS = {
 }
 
 
+class AnnotationLabelNotAvailableError(ValueError):
+    """Raised when an annotation label is invalid, deleted, or out of scope."""
+
+
 class ExactGraphReadError(RuntimeError):
     """A complete exact graph refresh could not be produced."""
 
@@ -397,11 +404,7 @@ def _effective_graph_interval(
 ) -> str:
     """Use bounded weekly output for windows longer than three months."""
 
-    if end_date - start_date > timedelta(
-        days=settings.DASHBOARD_WEEKLY_AGGREGATION_AFTER_DAYS
-    ):
-        return "week"
-    return interval
+    return long_window_interval(interval, start_date, end_date)
 
 
 def _annotation_label_ids_for_filters(
@@ -2701,6 +2704,12 @@ def read_exact_annotation_graph(
     if aggregation_context in {"session", "user"} and observe_type != "trace":
         raise ValueError("aggregate annotation graphs require trace observation mode")
     label_id = str(req_data_config.get("id") or "")
+    try:
+        UUID(label_id)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise AnnotationLabelNotAvailableError(
+            "Annotation label is not available for this project"
+        ) from exc
     with application_postgres_reads(
         connection=connection,
         atomic=transaction.atomic,
@@ -2708,7 +2717,12 @@ def read_exact_annotation_graph(
         read_only=True,
         repeatable_read=True,
     ):
-        label = get_annotation_labels_for_project(project_id).get(id=label_id)
+        try:
+            label = get_annotation_labels_for_project(project_id).get(id=label_id)
+        except (ObjectDoesNotExist, DjangoValidationError, ValueError) as exc:
+            raise AnnotationLabelNotAvailableError(
+                "Annotation label is not available for this project"
+            ) from exc
     # A slow successful metadata read must not start Score partition work after
     # the refresh wall has already expired.
     remaining_statement_timeout_ms()
@@ -3286,27 +3300,32 @@ def _session_having_clause(
                 raise TrajectoryHydrationUnavailable(
                     "logical_session_message_unsupported"
                 )
-            text_operator = {
-                "equals": "=",
-                "not_equals": "!=",
-                "contains": "ILIKE",
-                "not_contains": "NOT ILIKE",
-                "starts_with": "ILIKE",
-                "ends_with": "ILIKE",
-            }.get(str(filter_op or ""))
-            if text_operator is None:
-                clauses.append("0 = 1")
+            op_str = str(filter_op or "")
+            if op_str in ("equals", "not_equals"):
+                counter += 1
+                param_name = f"session_having_{counter}"
+                op = "=" if op_str == "equals" else "!="
+                params[param_name] = filter_value
+                clauses.append(f"{message_column} {op} %({param_name})s")
                 continue
-            counter += 1
-            param_name = f"session_having_{counter}"
-            if filter_op in ("contains", "not_contains"):
-                filter_value = f"%{filter_value}%"
-            elif filter_op == "starts_with":
-                filter_value = f"{filter_value}%"
-            elif filter_op == "ends_with":
-                filter_value = f"%{filter_value}"
-            params[param_name] = filter_value
-            clauses.append(f"{message_column} {text_operator} %({param_name})s")
+            if op_str in ("contains", "not_contains", "starts_with", "ends_with"):
+                from tracer.services.clickhouse.query_builders.filters import (
+                    build_literal_text_predicate,
+                )
+
+                counter += 1
+                param_name = f"session_having_{counter}"
+                params[param_name] = filter_value
+                clauses.append(
+                    build_literal_text_predicate(
+                        message_column,
+                        param_name,
+                        op_str,
+                        case_insensitive=True,
+                    )
+                )
+                continue
+            clauses.append("0 = 1")
             continue
 
         counter += 1
@@ -4830,8 +4849,8 @@ def _user_aggregate_source_sql(
     eval_cte = ""
     eval_join = ""
     eval_columns = (
-        "coalesce(ue.bool_eval_pass_rate, 0) AS bool_eval_pass_rate,\n"
-        "            coalesce(ue.avg_output_float, 0) AS avg_output_float"
+        "ue.bool_eval_pass_rate AS bool_eval_pass_rate,\n"
+        "            ue.avg_output_float AS avg_output_float"
     )
     if needs_eval:
         # The logger has no project_id. Match UsersListManager._read_evals /
@@ -5872,6 +5891,7 @@ def read_exact_session_system_graph(
 
 
 __all__ = [
+    "AnnotationLabelNotAvailableError",
     "EXACT_GRAPH_MAX_BUCKETS_PER_PARTITION",
     "ExactGraphReadError",
     "output_bucket_partitions",

@@ -11,6 +11,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
     unavailable_model_message,
 )
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
+from evaluations.usage_step import single_run_event_id
 from model_hub.models.openai_tools import openai_tool_envelope
 from model_hub.services.derived_variable_service import (
     extract_derived_variables_from_output,
@@ -188,6 +189,7 @@ async def run_template_async(
                         if emit is not None and UsageEvent is not None:
                             emit(
                                 UsageEvent(
+                                    event_id=single_run_event_id(),
                                     org_id=str(organization.id),
                                     event_type=APICallTypeChoices.PROMPT_BENCH.value,
                                     properties={

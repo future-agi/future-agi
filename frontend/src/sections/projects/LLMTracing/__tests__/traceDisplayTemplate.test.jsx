@@ -15,6 +15,7 @@ import {
 } from "../TraceCustomDisplaySection";
 import {
   extractTraceFields,
+  matchesDisplayTemplate,
   renderTraceWithTemplate,
   validateDisplayTemplate,
 } from "../traceDisplayTemplate";
@@ -49,11 +50,13 @@ const SAMPLE_LIST_ROW = {
 
 const SAMPLE_DETAIL_PAYLOAD = {
   trace: { id: "tr_detail_99", name: "rag.answer", status: "OK" },
-  summary: { total_latency: 815, total_tokens: 142 },
+  summary: { total_duration_ms: 1234, total_tokens: 142 },
   span: {
     name: "rag.answer",
-    status_code: "OK",
-    attributes: {
+    status: "OK",
+    latency_ms: 1234,
+    span_attributes: {
+      "customer.tier": "gold",
       "llm.model_name": "openai/gpt-4o-mini",
       "input.value": "What is our SLA?",
       "output.value": "99.95% uptime.",
@@ -83,6 +86,55 @@ describe("traceDisplayTemplate engine & safe fallback", () => {
     expect(detailFields.model).toBe("openai/gpt-4o-mini");
     expect(detailFields.input).toBe("What is our SLA?");
     expect(detailFields.output).toBe("99.95% uptime.");
+    expect(detailFields.latency).toBe(1234);
+  });
+
+  it("renders identical output for trace list rows and trace detail payloads", () => {
+    const flatListRow = {
+      trace_id: "tr_detail_99",
+      trace_name: "rag.answer",
+      status: "OK",
+      latency: 1234,
+      "customer.tier": "gold",
+    };
+    const structuredCfg = {
+      enabled: true,
+      mode: "structured",
+      fields: ["customer.tier", "latency"],
+      fallback_mode: "raw",
+    };
+    const listStructured = renderTraceWithTemplate(flatListRow, structuredCfg);
+    const detailStructured = renderTraceWithTemplate(
+      SAMPLE_DETAIL_PAYLOAD,
+      structuredCfg,
+    );
+    expect(listStructured.usedFallback).toBe(false);
+    expect(detailStructured.usedFallback).toBe(false);
+    expect(detailStructured.rendered).toBe(listStructured.rendered);
+    expect(detailStructured.rendered).toBe("customer.tier: gold · latency: 1234");
+
+    const templateCfg = {
+      enabled: true,
+      mode: "template",
+      template: "Tier {{customer.tier}} in {{latency}}ms",
+      fallback_mode: "raw",
+    };
+    const listTemplate = renderTraceWithTemplate(flatListRow, templateCfg);
+    const detailTemplate = renderTraceWithTemplate(
+      SAMPLE_DETAIL_PAYLOAD,
+      templateCfg,
+    );
+    expect(listTemplate.usedFallback).toBe(false);
+    expect(detailTemplate.usedFallback).toBe(false);
+    expect(detailTemplate.rendered).toBe("Tier gold in 1234ms");
+    expect(listTemplate.rendered).toBe("Tier gold in 1234ms");
+
+    expect(
+      matchesDisplayTemplate(SAMPLE_DETAIL_PAYLOAD, {
+        match_field: "customer.tier",
+        match_value: "gold",
+      }),
+    ).toBe(true);
   });
 
   it("falls back safely to raw trace for missing, invalid, unmatched, or throwing render paths", () => {
@@ -328,6 +380,22 @@ describe("Trace list and detail surfaces render custom templates with safe fallb
     expect(card).toHaveTextContent("name: rag.answer");
     expect(card).toHaveTextContent("model: openai/gpt-4o-mini");
     expect(card).toHaveTextContent("output: 99.95% uptime.");
+    expect(screen.queryByTestId("trace-detail-template-fallback")).toBeNull();
+
+    rerender(
+      <TraceCustomDisplayCard
+        traceData={SAMPLE_DETAIL_PAYLOAD}
+        displayTemplate={{
+          enabled: true,
+          mode: "structured",
+          fields: ["customer.tier", "latency"],
+          fallback_mode: "raw",
+        }}
+      />,
+    );
+    const detailCard = screen.getByTestId("trace-detail-custom-display");
+    expect(detailCard).toHaveTextContent("customer.tier: gold");
+    expect(detailCard).toHaveTextContent("latency: 1234");
     expect(screen.queryByTestId("trace-detail-template-fallback")).toBeNull();
 
     rerender(

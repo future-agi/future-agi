@@ -280,6 +280,7 @@ func TestEveryAdminRouteRequiresTheAdminToken(t *testing.T) {
 		"PATCH /-/orgs/{orgId}/agents/{agentId}/triggers/{id}",
 		"DELETE /-/orgs/{orgId}/agents/{agentId}/triggers/{id}",
 		"GET /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries",
+		"POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries/{deliveryId}/redrive",
 		"POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/test",
 		"GET /-/orgs/{orgId}/connectors/{connectorId}/trigger-events",
 	}

@@ -26,6 +26,9 @@ from tfc.constants.roles import OrganizationRoles
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2 import collector_tombstones
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -212,7 +215,6 @@ def _retire_ch_only_dependents(
     deletion. ``span_ids`` are the spans of these traces: a score kept on a
     span (its trace left empty) is retired with them.
     """
-    from model_hub.models.score import Score
     from tracer.models.eval_task import EvalTask
     from tracer.models.observation_span import EvalLogger
     from tracer.models.trace_annotation import TraceAnnotation
@@ -234,15 +236,13 @@ def _retire_ch_only_dependents(
                 trace_id__in=ch_ids, eval_task_id__in=task_ids, **until
             )
         )
-        # updated_at moves too, so the public scores listing by update time
-        # sees the delete.
-        Score.no_workspace_objects.filter(
-            Q(trace_id__in=ch_ids) | Q(observation_span_id__in=span_ids),
-            tracer_project_id=project.id,
-            organization_id=project.organization_id,
-            deleted=False,
-            **until,
-        ).update(deleted=True, deleted_at=now, updated_at=now)
+        retire_trace_scores(
+            project.id,
+            project.organization_id,
+            ch_ids,
+            span_ids=span_ids,
+            cutoff=cutoff,
+        )
         TraceAnnotation.no_workspace_objects.filter(
             annotation_label__project_id=project.id,
             trace_id__in=ch_ids,
@@ -318,6 +318,41 @@ def _trace_id_spellings(trace_ids) -> list[str]:
         canonical = str(parsed)
         spellings += [canonical, canonical.upper(), parsed.hex, parsed.hex.upper()]
     return list(dict.fromkeys(spellings))
+
+
+def retire_trace_scores(
+    project_id,
+    organization_id,
+    trace_ids,
+    *,
+    span_ids=(),
+    match_unstamped: bool = False,
+    cutoff=None,
+) -> int:
+    """Soft-delete ``Score`` rows owned by deleted traces or their spans.
+
+    ``span_ids`` may be a list or a lazy Django ``QuerySet``; its truthiness is
+    never evaluated so a ``QuerySet`` stays an inline SQL subquery. When
+    ``match_unstamped`` is True (Postgres-backed traces proven owned by
+    ``project_id``), scores whose ``tracer_project_id`` is ``NULL`` within the
+    same organization are retired alongside project-stamped rows.
+    """
+    from model_hub.models.score import Score
+
+    now = timezone.now()
+    until = {"created_at__lte": cutoff} if cutoff is not None else {}
+    owner = Q(trace_id__in=trace_ids) | Q(observation_span_id__in=span_ids)
+    project = Q(tracer_project_id=project_id)
+    if match_unstamped:
+        project |= Q(tracer_project_id__isnull=True)
+    # updated_at moves too, so the public scores listing by update time
+    # sees the delete.
+    return Score.no_workspace_objects.filter(
+        project & owner,
+        organization_id=organization_id,
+        deleted=False,
+        **until,
+    ).update(deleted=True, deleted_at=now, updated_at=now)
 
 
 def _retire_comments(project, trace_ids, *, span_ids=(), cutoff=None) -> int:
@@ -430,7 +465,7 @@ def _delete_traces(
 
     cap = max_delete_spans()
     ch_counts: dict[str, int] = {}
-    with transaction.atomic():
+    with cooperative_pg_response_writer(), transaction.atomic():
         traces = list(
             Trace.no_workspace_objects.select_for_update(of=("self",))
             .filter(project=project, id__in=trace_ids, deleted=False)

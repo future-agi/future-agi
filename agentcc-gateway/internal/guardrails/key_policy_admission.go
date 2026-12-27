@@ -86,6 +86,7 @@ func (p *GuardrailPlugin) resolveKeyPolicies(orgID, keyID string, cfg *tenant.Gu
 // applies to Enforce Block while Monitor remains observation-only. Neither the
 // policy config nor any request/provider content is included in the error.
 type unavailableKeyPolicyCheck struct {
+	redactStandIn
 	name       string
 	stage      Stage
 	stageKnown bool
@@ -165,6 +166,9 @@ func (p *GuardrailPlugin) refuseKeyPolicyRoute(rc *models.RequestContext, pol *t
 	message := unsupported.code + ": " + unsupported.reason
 	result := &PipelineResult{Blocked: true}
 	p.recordKeyOutcome(result, rc, pol, c, &CheckResult{Message: message}, false)
+	for i := range result.Triggered {
+		result.Triggered[i].Action, result.Triggered[i].Outcome = ActionBlock, "blocked"
+	}
 	storeGuardrailResults(rc, result)
 	rc.Flags.GuardrailTriggered = true
 	rc.Flags.GuardrailRefused = true

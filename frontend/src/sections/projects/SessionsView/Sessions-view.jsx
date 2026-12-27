@@ -2,9 +2,15 @@ import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRan
 import { Box } from "@mui/material";
 import PropTypes from "prop-types";
 import {
+  classifySavedViewError,
+  useGetSavedViews,
+  useGetWorkspaceSavedViews,
+  useRefreshSavedViews,
   useUpdateSavedView,
   useUpdateWorkspaceSavedView,
 } from "src/api/project/saved-views";
+import ConflictDialog from "src/components/observe-tabs/ConflictDialog";
+import { useLoadedSavedView } from "../LLMTracing/useLoadedSavedView";
 import { hydrateStoredFilterList } from "src/api/contracts/filter-contract";
 
 const USER_DETAIL_TAB_TYPE = "user_detail";
@@ -24,6 +30,7 @@ import { enqueueSnackbar } from "notistack";
 import { Helmet } from "react-helmet-async";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { useUrlState } from "src/routes/hooks/use-url-state";
+import { useAuthContext } from "src/auth/hooks";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 // Shared observe components
 import ObserveToolbar from "../LLMTracing/ObserveToolbar";
@@ -52,6 +59,10 @@ import { toBackendFilters } from "../LLMTracing/common";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { SESSION_FILTER_FIELDS } from "../observeFilterConfig";
 import { viewSeed } from "../observeScope";
+import { carryUserDetailDateWindow } from "../UsersView/CrossProjectUserDetailPage/userDetailDateWindow";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
+import { gateObserveWriteActions } from "../LLMTracing/bulkActionPermissions";
+import { savedViewStorageKeys } from "../LLMTracing/savedViewStorage";
 
 // Lazy-load graph
 const CompareGraphPair = lazy(
@@ -112,7 +123,8 @@ import {
   columnStateToOrder,
   isColumnOrderDirty,
 } from "../LLMTracing/savedViewColumns";
-import { filtersContentEqual } from "../saved-view-utils";
+import { dateFilterEqual, filtersContentEqual } from "../saved-view-utils";
+import { resolvePresetDateFilter } from "../timeWindowPresets";
 import {
   DEFAULT_OBSERVE_LIST_DATE_OPTION,
   getDefaultObserveListDateRangeForMode,
@@ -205,6 +217,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   );
   const isUserMode = mode === "user";
   const { currentWorkspaceId } = useWorkspace();
+  const { user } = useAuthContext();
   const { observeId: routeObserveId } = useParams();
   const observeId = isUserMode ? null : routeObserveId;
   const navigate = useNavigate();
@@ -445,21 +458,32 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       activeViewConfig.extra_filters,
     );
     const baselineDisplay = activeViewConfig.display || {};
-    const baselineDateOption = baselineDisplay.dateFilter?.dateOption ?? null;
 
     if (!filtersContentEqual(extraFilters, baselineExtraFilters)) return true;
-    if ((dateFilter?.dateOption ?? null) !== baselineDateOption) return true;
+    if (!dateFilterEqual(dateFilter, baselineDisplay.dateFilter)) return true;
     if (
       baselineDisplay.cellHeight !== undefined &&
       baselineDisplay.cellHeight !== cellHeight
     ) {
       return true;
     }
-    if (
-      baselineDisplay.showCompare !== undefined &&
-      baselineDisplay.showCompare !== showCompare
-    ) {
+    if (Boolean(baselineDisplay.showCompare) !== Boolean(showCompare)) {
       return true;
+    }
+    if (showCompare) {
+      const baselineCompareDate =
+        activeViewConfig.compare_date_filter ?? defaultDateFilter;
+      if (!dateFilterEqual(compareDateFilter, baselineCompareDate)) {
+        return true;
+      }
+      const baselineCompareExtraFilters = hydrateStoredFilterList(
+        activeViewConfig.compare_extra_filters,
+      );
+      if (
+        !filtersContentEqual(compareExtraFilters, baselineCompareExtraFilters)
+      ) {
+        return true;
+      }
     }
     // Column visibility — prefer the saved baseline (`display.visibleColumns`),
     // fall back to the snapshot taken when the view was loaded so older views
@@ -504,6 +528,9 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     dateFilter,
     cellHeight,
     showCompare,
+    compareDateFilter,
+    compareExtraFilters,
+    defaultDateFilter,
     updateObj,
     sessionColumns,
   ]);
@@ -533,12 +560,20 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         ...(customColumns.length > 0 ? { customColumns } : {}),
       },
       extra_filters: extraFilters || [],
+      ...(showCompare
+        ? {
+            compare_date_filter: compareDateFilter,
+            compare_extra_filters: compareExtraFilters || [],
+          }
+        : {}),
     };
   }, [
     cellHeight,
     showCompare,
     dateFilter,
     extraFilters,
+    compareDateFilter,
+    compareExtraFilters,
     updateObj,
     sessionColumns,
   ]);
@@ -558,9 +593,15 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     return key?.startsWith("view-") ? key.slice(5) : null;
   }, [activeViewConfig, isUserMode]);
 
-  const displayStorageKey = isUserMode
-    ? `user-sessions-display-${userIdForUserMode}`
-    : `observe-sessions-display-${observeId}`;
+  const sessionKeys = savedViewStorageKeys(
+    user?.id,
+    currentWorkspaceId,
+    observeId,
+    isUserMode ? userIdForUserMode : null,
+    "sessions",
+  );
+  const displayStorageKey = sessionKeys.display;
+  const filtersStorageKey = isUserMode ? null : sessionKeys.filters;
 
   const hydratedKeyRef = useRef(null);
   // Skips the save effect's first fire after a hydrate. Without this the
@@ -569,6 +610,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   const skipNextSaveRef = useRef(false);
 
   const writeDisplayToStorage = useCallback(() => {
+    if (!displayStorageKey) return;
     const customColumns = (sessionColumns || []).filter(
       (c) => c.groupBy === "Custom Columns",
     );
@@ -588,7 +630,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   }, [displayStorageKey, cellHeight, showCompare, updateObj, sessionColumns]);
 
   useEffect(() => {
-    if (activeViewTabId) return;
+    if (!displayStorageKey || activeViewTabId) return;
     if (hydratedKeyRef.current === displayStorageKey) return;
     hydratedKeyRef.current = displayStorageKey;
     try {
@@ -620,7 +662,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   }, [displayStorageKey]);
 
   useEffect(() => {
-    if (activeViewTabId) return;
+    if (!displayStorageKey || activeViewTabId) return;
     if (hydratedKeyRef.current !== displayStorageKey) return;
     if (skipNextSaveRef.current) {
       skipNextSaveRef.current = false;
@@ -629,25 +671,59 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     writeDisplayToStorage();
   }, [activeViewTabId, displayStorageKey, writeDisplayToStorage]);
 
+  const [viewConflict, setViewConflict] = useState(null);
+  const { data: projectSavedViews } = useGetSavedViews(
+    isUserMode ? null : observeId,
+  );
+  const { data: workspaceSavedViews } = useGetWorkspaceSavedViews(
+    isUserMode ? USER_DETAIL_TAB_TYPE : null,
+  );
+  const refreshSavedViews = useRefreshSavedViews(
+    isUserMode ? null : observeId,
+    isUserMode ? USER_DETAIL_TAB_TYPE : undefined,
+  );
+  const { loadedViewRef, activeSavedView } = useLoadedSavedView(
+    activeViewTabId,
+    isUserMode ? workspaceSavedViews : projectSavedViews,
+  );
+
   const handleSaveView = useCallback(() => {
     if (!activeViewTabId) return;
     const config = buildViewConfig();
     const mutate = isUserMode ? updateWorkspaceSavedView : updateSavedView;
     mutate(
-      { id: activeViewTabId, config },
+      {
+        id: activeViewTabId,
+        config,
+        expected_revision: loadedViewRef.current?.revision,
+      },
       {
         onSuccess: (response) => {
+          loadedViewRef.current =
+            response?.data?.result ?? loadedViewRef.current;
           setActiveViewConfig(response?.data?.result?.config ?? config);
           enqueueSnackbar("View updated", { variant: "success" });
         },
-        onError: () =>
-          enqueueSnackbar("Failed to update view", { variant: "error" }),
+        onError: (err) => {
+          const { kind, current } = classifySavedViewError(err);
+          if (kind === "conflict") {
+            setViewConflict(current);
+          } else {
+            enqueueSnackbar(
+              kind === "precondition"
+                ? "Refresh the page and try again."
+                : "Failed to update view",
+              { variant: "error" },
+            );
+          }
+        },
       },
     );
   }, [
     activeViewTabId,
     buildViewConfig,
     isUserMode,
+    loadedViewRef,
     updateSavedView,
     updateWorkspaceSavedView,
     setActiveViewConfig,
@@ -675,6 +751,8 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       // state reverts via useUrlState; the rest lives in useState / AG Grid
       // and needs explicit reset.
       setExtraFilters((prev) => (prev.length === 0 ? prev : []));
+      setCompareDateFilter(defaultDateFilter);
+      setCompareExtraFilters((prev) => (prev.length === 0 ? prev : []));
       viewLoadedUpdateObjRef.current = null;
       setUpdateObj(initialVisibility);
       const api = getLiveSessionGridApi(sessionGridApiRef);
@@ -704,7 +782,9 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       // displayStorageKey and won't re-fire on a same-project saved-view →
       // default transition.
       try {
-        const raw = localStorage.getItem(displayStorageKey);
+        const raw = displayStorageKey
+          ? localStorage.getItem(displayStorageKey)
+          : null;
         if (raw) {
           skipNextSaveRef.current = true;
           const saved = JSON.parse(raw);
@@ -737,12 +817,25 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     }
     const display = activeViewConfig.display || {};
     if (display.cellHeight) setCellHeight(display.cellHeight);
-    if (typeof display.showCompare === "boolean") {
-      setShowCompare(display.showCompare);
-    }
+    setShowCompare(Boolean(display.showCompare));
     if (display.dateFilter) {
       setDateFilter(display.dateFilter);
     }
+    if (activeViewConfig.compare_date_filter) {
+      setCompareDateFilter(
+        resolvePresetDateFilter(activeViewConfig.compare_date_filter),
+      );
+    } else {
+      setCompareDateFilter(defaultDateFilter);
+    }
+    const nextCompareExtraFilters = hydrateStoredFilterList(
+      activeViewConfig.compare_extra_filters,
+    );
+    setCompareExtraFilters((prev) =>
+      filtersContentEqual(prev, nextCompareExtraFilters)
+        ? prev
+        : nextCompareExtraFilters,
+    );
     // Push visibility into AG Grid directly when the api is available so
     // the display matches without waiting for re-render. Done before the
     // snapshot below so canSaveView's baseline matches the just-applied state.
@@ -825,14 +918,15 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   // Save keeps the filters for this project: in the saved view when one is
   // open, else in this browser, and they come back on the next visit.
   // After the saved-view effect above, which clears them on the default tab.
-  const filtersStorageKey = isUserMode
-    ? null
-    : `observe-sessions-filters-${observeId}`;
   const restoredFiltersKeyRef = useRef(null);
   useEffect(() => {
     if (!filtersStorageKey || activeViewTabId) return;
     if (restoredFiltersKeyRef.current === filtersStorageKey) return;
+    const switchedProject = restoredFiltersKeyRef.current !== null;
     restoredFiltersKeyRef.current = filtersStorageKey;
+    if (switchedProject) {
+      setCompareExtraFilters([]);
+    }
     try {
       const raw = localStorage.getItem(filtersStorageKey);
       const restored = hydrateStoredFilterList(
@@ -841,15 +935,22 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       if (restored.length) {
         setExtraFiltersRaw(restored);
         setFilterChipsSaved(true);
+      } else if (switchedProject) {
+        setExtraFiltersRaw([]);
+        setFilterChipsSaved(false);
       }
     } catch {
-      /* ignore a corrupted entry */
+      if (switchedProject) {
+        setExtraFiltersRaw([]);
+        setFilterChipsSaved(false);
+      }
     }
   }, [filtersStorageKey, activeViewTabId]);
   const saveFilters = useCallback(() => {
     if (activeViewTabId) {
       handleSaveView();
     } else {
+      if (!filtersStorageKey) return;
       try {
         localStorage.setItem(
           filtersStorageKey,
@@ -939,6 +1040,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   // The environment test's hand-off, anchored on the bulk action.
   const [evidenceAnchor, setEvidenceAnchor] = useState(null);
   const { canEdit: canAddScenarios } = useSimulationAccess();
+  const { canEdit: canEditObserve } = useObserveProjectPermissions();
   // Any selection goes, select-all included: drafting runs 20 at a time.
   const bulkActions = useMemo(() => {
     let evidenceDisabledReason = null;
@@ -949,31 +1051,34 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       : null;
     const queueDisabledReason =
       !observeId && selectAll ? EVIDENCE_COPY.actionNoProject : null;
-    return sessionBulkActions.map((one) => {
-      if (one.id === EVIDENCE_ACTION_ID) {
-        return {
-          ...one,
-          disabled: Boolean(evidenceDisabledReason),
-          disabledReason: evidenceDisabledReason,
-        };
-      }
-      if (one.id === REPLAY_ACTION_ID) {
-        return {
-          ...one,
-          disabled: Boolean(replayDisabledReason),
-          disabledReason: replayDisabledReason,
-        };
-      }
-      if (one.id === "annotation-queue") {
-        return {
-          ...one,
-          disabled: Boolean(queueDisabledReason),
-          disabledReason: queueDisabledReason,
-        };
-      }
-      return one;
-    });
-  }, [sessionBulkActions, observeId, canAddScenarios, selectAll]);
+    return gateObserveWriteActions(
+      sessionBulkActions.map((one) => {
+        if (one.id === EVIDENCE_ACTION_ID) {
+          return {
+            ...one,
+            disabled: Boolean(evidenceDisabledReason),
+            disabledReason: evidenceDisabledReason,
+          };
+        }
+        if (one.id === REPLAY_ACTION_ID) {
+          return {
+            ...one,
+            disabled: Boolean(replayDisabledReason),
+            disabledReason: replayDisabledReason,
+          };
+        }
+        if (one.id === "annotation-queue") {
+          return {
+            ...one,
+            disabled: Boolean(queueDisabledReason),
+            disabledReason: queueDisabledReason,
+          };
+        }
+        return one;
+      }),
+      canEditObserve,
+    );
+  }, [sessionBulkActions, observeId, canAddScenarios, canEditObserve, selectAll]);
   useEffect(() => {
     if (!selectAll) setSessionFilterSelectionMode(false);
   }, [selectAll]);
@@ -1053,6 +1158,12 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     }
   }, [autoSizeOn]);
 
+  const resetSessionFilters = useCallback(() => {
+    setExtraFiltersRaw([]);
+    setFilterChipsSaved(false);
+    setCompareExtraFilters([]);
+  }, []);
+
   // --- Header config ---
   useEffect(() => {
     // In user mode the page lives outside the observe shell — the parent
@@ -1063,8 +1174,15 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       text: "Sessions",
       filterSession: finalFilters,
       refreshData: refreshSessions,
+      resetFilters: resetSessionFilters,
     }));
-  }, [isUserMode, finalFilters, refreshSessions, setHeaderConfig]);
+  }, [
+    isUserMode,
+    finalFilters,
+    refreshSessions,
+    resetSessionFilters,
+    setHeaderConfig,
+  ]);
 
   // --- Grid disable when replay drawer is open ---
   const shouldDisable = useMemo(() => {
@@ -1137,9 +1255,21 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   const setTopicColumnVisible = topicColumn.setVisible;
   // View columns lists the Topic column too; its choice is the viewer's
   // own, never sent with the project's column visibility.
+  const userHiddenColumnsRef = useRef(new Set());
+  useEffect(() => {
+    userHiddenColumnsRef.current = new Set();
+  }, [observeId, userIdForUserMode, activeViewTabId]);
+
   const handleSessionColumnVisibility = useCallback(
     (data) => {
       const { topic, rest } = splitTopicVisibility(data);
+      for (const [colId, visible] of Object.entries(rest || {})) {
+        if (visible === false) {
+          userHiddenColumnsRef.current.add(colId);
+        } else if (visible === true) {
+          userHiddenColumnsRef.current.delete(colId);
+        }
+      }
       if (topic !== undefined) {
         setTopicColumnVisible(topic);
         getLiveSessionGridApi(sessionGridApiRef)?.setColumnsVisible?.(
@@ -1166,6 +1296,19 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       ? [...listed, topicColumnEntry(topicColumn.visible)]
       : listed;
   }, [sessionColumns, updateObj, showTopicColumn, topicColumn.visible]);
+
+  const handleHideSessionColumn = useCallback(
+    (colId) => {
+      if (!colId) return;
+      const next = {};
+      for (const col of displayColumns) {
+        next[col.id] = col.id === colId ? false : Boolean(col.isVisible);
+      }
+      next[colId] = false;
+      handleSessionColumnVisibility(next);
+    },
+    [displayColumns, handleSessionColumnVisibility],
+  );
 
   // --- Custom columns ---
   const [openCustomColumn, setOpenCustomColumn] = useState(false);
@@ -1293,6 +1436,10 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
             if (key !== "none" && key !== "trace" && key !== "span") return;
             const params = new URLSearchParams({ userTab: "traces" });
             if (key === "span") params.set("selectedTab", "spans");
+            carryUserDetailDateWindow(
+              params,
+              new URLSearchParams(window.location.search),
+            );
             navigate({
               pathname: `/dashboard/users/${encodeURIComponent(
                 userIdForUserMode,
@@ -1504,6 +1651,8 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           isOnSavedView={Boolean(activeViewConfig)}
           userIdForUserMode={userIdForUserMode}
           topicColumn={topicColumn}
+          onHideColumn={handleHideSessionColumn}
+          hiddenColumnsRef={userHiddenColumnsRef}
         />
       </Box>
 
@@ -1527,6 +1676,18 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         onRemoveColumns={handleRemoveCustomColumns}
         onAttributeSearchChange={setCustomAttributeSearch}
         inventoryControlProps={inventoryControlProps}
+      />
+
+      <ConflictDialog
+        open={Boolean(viewConflict)}
+        viewName={activeSavedView?.name}
+        onClose={() => setViewConflict(null)}
+        onReload={() => {
+          loadedViewRef.current = viewConflict;
+          setActiveViewConfig(viewConflict?.config ?? null);
+          setViewConflict(null);
+          refreshSavedViews();
+        }}
       />
     </>
   );

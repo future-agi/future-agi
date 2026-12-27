@@ -145,6 +145,7 @@ class TestAPIKeyBulkPayload:
 
     def test_bulk_key_row_projects_all_gateway_payload_fields(self):
         org_id = uuid.uuid4()
+        workspace_id = uuid.uuid4()
         user_id = uuid.uuid4()
         row = BulkKeyRow(
             id=uuid.uuid4(),
@@ -160,6 +161,7 @@ class TestAPIKeyBulkPayload:
             created_at=None,
             expires_at=None,
             organization_id=org_id,
+            workspace_id=workspace_id,
             user_id=user_id,
             previous_key_hash="b" * 64,
             previous_key_expires_at=timezone.now() + timedelta(hours=1),
@@ -171,6 +173,7 @@ class TestAPIKeyBulkPayload:
         assert set(payload) == set(APIKeyBulkItemSerializer().fields) - {"key_type"}
         assert "key_type" not in payload
         assert payload["metadata"]["org_id"] == str(org_id)
+        assert payload["metadata"]["workspace_id"] == str(workspace_id)
         assert payload["metadata"]["user_id"] == str(user_id)
         assert payload["metadata_enforcement"] == "reject"
 

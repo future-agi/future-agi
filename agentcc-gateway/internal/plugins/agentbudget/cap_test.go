@@ -23,8 +23,9 @@ import (
 func TestCallCapClampAt256Boundary(t *testing.T) {
 	store, _, _ := testStore(t)
 	p := testPlugin(store, cardTokens, nil)
-	// "hi" is 8 input tokens: 8 × $1/M + n × $10/M, so 256 tokens cost
-	// 2,568 micros and 255 tokens 2,558.
+	// The most that "hi" can count as is 590 input tokens, with the template and
+	// the fields of the request: 590 × $1/M + n × $10/M, so 256 tokens cost 3,150
+	// micros and 255 tokens 3,140.
 	for _, c := range []struct {
 		name               string
 		maxCost, budget    float64
@@ -32,11 +33,11 @@ func TestCallCapClampAt256Boundary(t *testing.T) {
 		wantClamp          int
 		wantCode, wantFrom string
 	}{
-		{name: "per-call cap fits 256", maxCost: 0.002568, budget: -1, wantClamp: 256},
-		{name: "per-call cap fits 255", maxCost: 0.002567, budget: -1, wantCode: CodeCallCapExceeded, wantFrom: models.LimitSourceCallCap},
-		{name: "run budget fits 256", maxCost: -1, budget: 0.002568, wantClamp: 256},
-		{name: "run budget fits 255", maxCost: -1, budget: 0.002567, wantCode: CodeBudgetExhausted, wantFrom: models.LimitSourceAgentBudget},
-		{name: "max_completion_tokens clamped", maxCost: 0.005, budget: -1, completionOnly: true, wantClamp: 499},
+		{name: "per-call cap fits 256", maxCost: 0.003150, budget: -1, wantClamp: 256},
+		{name: "per-call cap fits 255", maxCost: 0.003149, budget: -1, wantCode: CodeCallCapExceeded, wantFrom: models.LimitSourceCallCap},
+		{name: "run budget fits 256", maxCost: -1, budget: 0.003150, wantClamp: 256},
+		{name: "run budget fits 255", maxCost: -1, budget: 0.003149, wantCode: CodeBudgetExhausted, wantFrom: models.LimitSourceAgentBudget},
+		{name: "max_completion_tokens clamped", maxCost: 0.005, budget: -1, completionOnly: true, wantClamp: 439},
 		{name: "fits as sent", maxCost: 0.02, budget: -1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -50,8 +51,8 @@ func TestCallCapClampAt256Boundary(t *testing.T) {
 			apiErr := admit(p, rc, nil)
 			if c.wantCode != "" {
 				meta := wantRefusal(t, apiErr, http.StatusPaymentRequired, c.wantCode, c.wantFrom)
-				if meta["required_usd"] != 0.010008 {
-					t.Fatalf("required_usd %v, want the unclamped worst case 0.010008", meta["required_usd"])
+				if meta["required_usd"] != 0.01059 {
+					t.Fatalf("required_usd %v, want the unclamped worst case 0.01059", meta["required_usd"])
 				}
 				if *rc.Request.MaxTokens != 1000 {
 					t.Fatalf("a refused call's max_tokens changed to %d", *rc.Request.MaxTokens)
@@ -209,7 +210,7 @@ func TestCallCapSetsMaxTokensWhenOmitted(t *testing.T) {
 			t.Fatalf("admit refused: %v", apiErr)
 		}
 		// Also cover direct fit with nil Request and populated token card.
-		st := &runState{capMicros: 100_000}
+		st := &runState{pol: policy{maxCallMicros: 100_000}}
 		e := &estimate{micros: 1_000, card: cardTokens, priced: true, maxOut: 4096}
 		if apiErr := p.fit(rc, st, e); apiErr != nil {
 			t.Fatalf("fit refused: %v", apiErr)
@@ -231,21 +232,21 @@ func TestCallCapClampOnAPriceStep(t *testing.T) {
 	if apiErr := admit(testPlugin(store, card, nil), rc, nil); apiErr != nil {
 		t.Fatalf("refused: %v", apiErr)
 	}
-	// 8 input tokens at $1/M leave $0.02 for output at $40/M.
-	if got := *rc.Request.MaxTokens; got != 500 {
-		t.Fatalf("clamped to %d, want 500", got)
+	// 590 input tokens at $1/M leave $0.019418 for output at $40/M.
+	if got := *rc.Request.MaxTokens; got != 485 {
+		t.Fatalf("clamped to %d, want 485", got)
 	}
-	// On an own key, a prompt with more bytes than the step's size, and fewer
-	// tokens, is clamped at the normal price: $0.005 at $10/M.
+	// Also on an own key, the most that the prompt can count as decides whether it
+	// reaches the step, and not the gateway's estimate of 8 tokens.
 	card.OwnKey = true
 	card.Steps = &models.PriceSteps{List: []models.PriceStep{{MinPromptTokens: 20, Card: step}}}
-	rc, maxCost = inRun(call(t, 1000), "run-own-key", -1), 0.005008
+	rc, maxCost = inRun(call(t, 1000), "run-own-key", -1), 0.020008
 	rc.Agent.MaxCostUSD = &maxCost
 	if apiErr := admit(testPlugin(store, card, nil), rc, nil); apiErr != nil {
 		t.Fatalf("refused: %v", apiErr)
 	}
-	if got := *rc.Request.MaxTokens; got != 500 {
-		t.Fatalf("own key clamped to %d, want 500", got)
+	if got := *rc.Request.MaxTokens; got != 485 {
+		t.Fatalf("own key clamped to %d, want 485", got)
 	}
 }
 
@@ -280,6 +281,9 @@ func TestCallBudgetSaysWhenALowerMaxTokensFits(t *testing.T) {
 				if one := call(t, 1); fits {
 					one.Billing.EndpointSet = rc.Billing.EndpointSet
 					budget = billing.MicrosToUSD(p.estimate(one, &runState{}).micros + 1)
+					if !tc.strict && tc.card.Inclusive == nil {
+						budget = 0.0006 // the most that the prompt and one token cost
+					}
 				}
 				rc.Agent.BudgetUSD = &budget
 				refusal := admit(p, rc, nil)

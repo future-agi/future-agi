@@ -127,15 +127,18 @@ describe("score analytics chart mapping", () => {
     expect(formatStat(0.61234)).toBe("0.61");
   });
 
-  it("sends the picked local window as ISO instants", () => {
+  it("sends the picked local window with its local timezone offset", () => {
     const start = new Date(2026, 10, 1, 0, 0, 0);
     const end = new Date(2026, 10, 8, 0, 0, 0);
-    expect(toApiWindow(["2026-11-01 00:00:00", "2026-11-08 00:00:00"])).toEqual(
-      {
-        start_date: start.toISOString(),
-        end_date: end.toISOString(),
-      },
+    const window = toApiWindow(["2026-11-01 00:00:00", "2026-11-08 00:00:00"]);
+    expect(window.start_date).toMatch(
+      /^2026-11-01T00:00:00\.000[+-]\d{2}:\d{2}$/,
     );
+    expect(window.end_date).toMatch(
+      /^2026-11-08T00:00:00\.000[+-]\d{2}:\d{2}$/,
+    );
+    expect(new Date(window.start_date).toISOString()).toBe(start.toISOString());
+    expect(new Date(window.end_date).toISOString()).toBe(end.toISOString());
     expect(toApiWindow(null)).toEqual({});
   });
 });

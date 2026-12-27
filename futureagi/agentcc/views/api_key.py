@@ -42,7 +42,14 @@ from agentcc.services import (
 from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.auth_bridge import SecretRotationRefused
 from agentcc.services.gateway_client import GatewayClientError
-from agentcc.services.key_metadata import key_allowed_ips
+from agentcc.services.key_metadata import (
+    KEY_LIMITS,
+    KEY_LIMITS_ENFORCED,
+    MAX_KEY_LIMIT,
+    edited_limits,
+    key_allowed_ips,
+    with_new_limits,
+)
 from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.middleware.workspace_context import restored_workspace_context
 from tfc.permissions.rbac import IsNotViewer
@@ -65,6 +72,7 @@ ADMIN_ONLY_KEY_FIELDS = frozenset(
         "allowed_ips",
         "metadata_enforcement",
         "expires_at",
+        *KEY_LIMITS,
     }
 )
 
@@ -171,13 +179,17 @@ class AgentccAPIKeyViewSet(
         metadata = dict(data.get("metadata") or {})
         if data.get("log_content"):
             metadata["log_content"] = data["log_content"]
-        if data.get("rate_limit_rpm") is not None:
-            metadata["rate_limit_rpm"] = str(data["rate_limit_rpm"])
-        if data.get("rate_limit_tpm") is not None:
-            metadata["rate_limit_tpm"] = str(data["rate_limit_tpm"])
         if data.get("allowed_ips"):
             metadata["allowed_ips"] = ",".join(data["allowed_ips"])
-        return metadata
+        metadata.pop(KEY_LIMITS_ENFORCED, None)
+        return with_new_limits(
+            metadata,
+            {
+                name: str(min(int(data[name]), MAX_KEY_LIMIT))
+                for name in KEY_LIMITS
+                if data.get(name) is not None
+            },
+        )
 
     def create(self, request, *args, **kwargs):
         try:
@@ -472,6 +484,10 @@ class AgentccAPIKeyViewSet(
                 return refusal
 
             data = serializer.validated_data
+            if "metadata" in data:
+                limits = edited_limits(data["metadata"], api_key.metadata)
+                if refusal := self._refuse_key_change(request, api_key, limits):
+                    return refusal
             if "expires_at" in data and (
                 refusal := self._refuse_expiry_change(api_key, data["expires_at"])
             ):

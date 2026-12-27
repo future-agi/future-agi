@@ -77,8 +77,9 @@ def unit_ids_for_users(project_id, user_ids) -> list[str]:
     return list(dict.fromkeys(str(value) for value in rows))
 
 
-def _scrub_review_quotes(project_id, ids: set[str]) -> int:
-    from tracer.models.topics import ProjectDeleted, TopicReviewItem
+def _citing_review_items(project_id, ids: set[str]) -> list[tuple]:
+    """The review items that cite these units, each with the quotes that stay."""
+    from tracer.models.topics import TopicReviewItem
 
     pending = []
     rows = (
@@ -92,6 +93,13 @@ def _scrub_review_quotes(project_id, ids: set[str]) -> int:
         kept = [quote for quote in quotes if not _cites(quote, ids, _REVIEW_KEYS)]
         if len(kept) != len(quotes):
             pending.append((pk, kept))
+    return pending
+
+
+def _scrub_review_quotes(project_id, ids: set[str]) -> int:
+    from tracer.models.topics import ProjectDeleted, TopicReviewItem
+
+    pending = _citing_review_items(project_id, ids)
     changed = 0
     for start in range(0, len(pending), CHUNK):
         try:
@@ -108,7 +116,8 @@ def _scrub_review_quotes(project_id, ids: set[str]) -> int:
     return changed
 
 
-def _scrub_root_cause(project_id, ids: set[str]) -> int:
+def _citing_root_causes(project_id, ids: set[str]) -> list[tuple]:
+    """The topics whose root cause cites these units, each with the one that stays."""
     from tracer.models.topics import Topic
 
     pending = []
@@ -127,6 +136,13 @@ def _scrub_root_cause(project_id, ids: set[str]) -> int:
         kept = [item for item in evidence if not _cites(item, ids, _EVIDENCE_KEYS)]
         if len(kept) != len(evidence):
             pending.append((pk, {**cause, "evidence": kept}))
+    return pending
+
+
+def _scrub_root_cause(project_id, ids: set[str]) -> int:
+    from tracer.models.topics import Topic
+
+    pending = _citing_root_causes(project_id, ids)
     changed = 0
     for start in range(0, len(pending), CHUNK):
         with transaction.atomic():
@@ -135,6 +151,16 @@ def _scrub_root_cause(project_id, ids: set[str]) -> int:
                     root_cause=cause
                 )
     return changed
+
+
+def count_quotes(project_id, unit_ids) -> int:
+    """How many rows ``scrub_quotes`` would change."""
+    ids = _spellings(unit_ids)
+    if not ids:
+        return 0
+    return len(_citing_review_items(project_id, ids)) + len(
+        _citing_root_causes(project_id, ids)
+    )
 
 
 def scrub_quotes(project_id, unit_ids) -> int:

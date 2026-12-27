@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -86,8 +88,9 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 
 	setAuthMetadataFromRequest(rc, r)
 
-	// Caller dimensions, from the x-agentcc-metadata header.
-	applyCallerMetadata(rc, r, nil)
+	// Caller dimensions, from the x-agentcc-metadata header and the body's
+	// metadata field.
+	applyCallerMetadata(rc, r, models.FieldValue(body, "metadata"))
 	if sid := r.Header.Get("x-agentcc-session-id"); sid != "" {
 		if len(sid) > maxSessionIDLen {
 			models.WriteError(w, models.ErrBadRequest("session_id_too_long",
@@ -300,11 +303,12 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		var resp *models.CompletionResponse
-		err := h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
+		callCtx, _ := answer.NewProviderDoneClock(ctx)
+		err := h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
 			start := time.Now()
 			var callErr error
-			resp, callErr = provider.TextCompletion(ctx, req)
-			h.recordProviderOutcome(ctx, provider, time.Since(start), callErr)
+			resp, callErr = provider.TextCompletion(callCtx, req)
+			h.recordProviderOutcome(callCtx, provider, answer.Elapsed(callCtx, start), callErr)
 			return callErr
 		})
 		if err != nil {
@@ -324,7 +328,7 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 		}
 		rc.SelectedGuardrailResponse = &selected
 		rc.ResolvedModel = resp.Model
-		completeOutputInspection(rc)
+		inspectOutput(ctx, rc)
 		return nil
 	}
 
@@ -365,7 +369,7 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(nativeResp)
+	writeAnswer(ctx, w, nativeResp)
 }
 
 // chatAnswerFromCompletion is a native /v1/completions answer as the chat
@@ -399,9 +403,10 @@ func chatAnswerFromCompletion(resp *models.CompletionResponse) *models.ChatCompl
 func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider) {
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		var resp *models.ChatCompletionResponse
-		err := h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
+		callCtx, _ := answer.NewProviderDoneClock(ctx)
+		err := h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
 			var callErr error
-			resp, callErr = h.callChatProvider(ctx, provider, rc.Request)
+			resp, callErr = h.callChatProvider(callCtx, provider, rc.Request)
 			return callErr
 		})
 		if err != nil {
@@ -411,7 +416,7 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 		recordServedBy(rc, provider)
 		rc.Response = resp
 		rc.ResolvedModel = resp.Model
-		completeOutputInspection(rc)
+		inspectOutput(ctx, rc)
 		return nil
 	}
 
@@ -443,7 +448,7 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(completionResp)
+	writeAnswer(ctx, w, completionResp)
 }
 
 func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider) {
@@ -459,6 +464,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	var chunks <-chan models.StreamChunk
 	var errCh <-chan error
 	var firstChunk *models.StreamChunk
+	var prefixes []models.StreamChunk // what came before firstChunk
 	var lease *routing.ProbeLease
 	defer func() {
 		lease.Abandon()
@@ -469,9 +475,8 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	var upstreamStart time.Time
 	var firstChunkLatency time.Duration
 	// The request's time to first token, from upstreamStart to the first
-	// chunk of model output. The startup chunk can be role-only metadata
-	// (awaitCanonicalStreamStart admits any chunk), so each chunk is read as
-	// it arrives, until one carries output.
+	// chunk of model output. The startup chunk can be the end of an empty
+	// answer, so each chunk is read as it arrives, until one carries output.
 	var ttft ttftClock
 	observeTTFT := func(chunk models.StreamChunk, at time.Time) {
 		if chunkCarriesOutput(chunk) {
@@ -499,14 +504,29 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		recordServedBy(rc, provider)
 		var err error
 		firstChunk, errCh, err = awaitCanonicalStreamStart(ctx, chunks, errCh)
+		if err == nil {
+			// As on chat, a role or a usage alone is no answer yet: a stream that
+			// closes or fails before the model's first output is an error with its
+			// own status, and not an empty answer.
+			firstChunk, prefixes, _, err = waitForStreamStart(ctx, ctx, upstreamStart, chunks, errCh, true, *firstChunk)
+			if err != nil && firstChunk != nil && firstChunk.Usage != nil {
+				if firstChunk.Model != "" {
+					rc.ResolvedModel = firstChunk.Model
+				}
+				setUsageResponse(rc, firstChunk.Usage) // it belongs to this call all the same
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				err = models.ErrGatewayTimeout("upstream stream timed out before model output")
+			}
+		}
 		if err != nil {
 			hold.Rollback()
 			lease.Complete(ctx, err)
-			h.recordProviderOutcome(ctx, provider, time.Since(upstreamStart), err)
+			h.recordProviderOutcome(ctx, provider, time.Since(upstreamStart)-answer.Waited(ctx, upstreamStart), err)
 			return err
 		}
 		hold.Attach(rc)
-		firstChunkLatency = time.Since(upstreamStart)
+		firstChunkLatency = time.Since(upstreamStart) - answer.Waited(ctx, upstreamStart)
 		return nil
 	}
 
@@ -526,7 +546,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		completionResp := models.CompletionResponseFromChat(rc.Response)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(completionResp)
+		writeAnswer(ctx, w, completionResp)
 		return
 	}
 
@@ -575,10 +595,13 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// before any output is no started one on chat: it is billed on what the
 	// upstream reported, and never on an estimate of its prompt.
 	finalizeStream := func(detach bool) *models.Usage {
+		sseWriter.Rest()
+		lastUsage = streamed.atTier(lastUsage)
 		reported := lastUsage
 		if reported == nil {
 			reported = provisionalUsage
 		}
+		rc.Flags.NoUsageReported = reported == nil
 		bindStreamEvidence(rc, streamAttemptID, streamed.generation, reported)
 		metered = lastUsage
 		if begun {
@@ -610,7 +633,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 			)
 			return nil
 		}
-		if err := sseWriter.WriteRaw(data); err != nil {
+		if err := sseWriter.RelayRaw(data); err != nil {
 			clientWriteFailed = true
 			return err
 		}
@@ -697,11 +720,13 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		return nil
 	}
 	observeTTFT(*firstChunk, upstreamStart.Add(firstChunkLatency))
-	if err := consumeChunk(*firstChunk); err != nil {
-		slog.Warn("error writing first completion stream chunk", "request_id", rc.RequestID, "error", err)
-		markShutdownCut(ctx, rc, false)
-		finalizeStream(false)
-		return
+	for _, chunk := range append(prefixes, *firstChunk) {
+		if err := consumeChunk(chunk); err != nil {
+			slog.Warn("error writing first completion stream chunk", "request_id", rc.RequestID, "error", err)
+			markShutdownCut(ctx, rc, false)
+			finalizeStream(false)
+			return
+		}
 	}
 
 	// failUpstream ends the stream with the upstream's error, once the
@@ -717,6 +742,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		if apiErr != nil && apiErr.BillingEvidence != nil {
 			streamed.generation.Observe(apiErr.BillingEvidence.Generation)
 			lastUsage = models.MergeUsage(lastUsage, apiErr.BillingEvidence.Usage)
+			streamed.nameTier(apiErr.BillingEvidence.Usage)
 		}
 		if apiErr == nil {
 			finalizeStream(ctx.Err() != nil)
@@ -772,6 +798,9 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	}
 
 	for {
+		if len(chunks) == 0 {
+			sseWriter.Rest()
+		}
 		select {
 		case chunk, ok := <-chunks:
 			if !ok {

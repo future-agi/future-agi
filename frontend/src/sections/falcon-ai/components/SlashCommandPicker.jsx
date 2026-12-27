@@ -5,6 +5,7 @@ import Typography from "@mui/material/Typography";
 import Paper from "@mui/material/Paper";
 import Iconify from "src/components/iconify";
 import useFalconStore from "../store/useFalconStore";
+import { skillIcon } from "../helpers/skillIcon";
 
 const SYSTEM_COMMANDS = [
   {
@@ -32,7 +33,7 @@ export default function SlashCommandPicker({
       .map((skill) => ({
         command: `/${skill.slug}`,
         description: skill.description || skill.name,
-        icon: skill.icon || "solar:bolt-linear",
+        icon: skillIcon(skill.icon, "solar:bolt-linear"),
         type: "skill",
         skill,
       })),

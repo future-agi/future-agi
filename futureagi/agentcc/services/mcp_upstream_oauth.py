@@ -18,7 +18,7 @@ Connect (``start`` then ``complete``):
    authorization server the resource named. PKCE S256 must be supported.
    The sign-in asks for the scopes the resource metadata lists; for a server
    added from a catalog record that lists its own, only those of the
-   record's the metadata also lists, in the record's order, and none at all
+   record's the vendor also offers, in the record's order, and none at all
    refuses the sign-in (``cap_scopes``). A pilot connector (``connector_k2``)
    and a vendor MCP server that takes only the organization's own OAuth app
    (``connector_org_app_oauth``) discover nothing: their authorization server
@@ -26,7 +26,8 @@ Connect (``start`` then ``complete``):
 3. The client: the org's own OAuth client, else FutureAGI's platform client
    (CN11 and CN3, in ``mcp_connect_clients``' order, both confidential); else
    our client metadata document (CIMD) where the authorization server takes
-   one, else a client it registers for us (DCR), else the connect is refused.
+   one (``uses_client_document``), else a client it registers for us (DCR),
+   else the connect is refused.
    ``choose_client`` is the one place that decides. An app's end user's
    sign-in (hosted connect) never uses Future AGI's own metadata document or
    registered client: it uses the organization's own app's, named for the
@@ -37,6 +38,10 @@ Connect (``start`` then ``complete``):
    organization, registered again when the app is renamed or its profile
    changes).
    Organization and platform clients keep ``callback_url()``.
+   So does our own client at an authorization server that names itself in its
+   answer (``iss``). Any other one sends people back to an address of its own,
+   and the callback takes an answer only at the address the sign-in named
+   (``issuer_part``).
 4. A connect row holds what the callback needs: ``state`` and the browser
    cookie only as hashes, the PKCE verifier encrypted. The response sets a
    ``__Host-`` cookie (Secure, HttpOnly, SameSite=Lax) on the browser that
@@ -77,12 +82,15 @@ the app's error reports carry every frame's local variables (the rule of
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
+import re
 import secrets
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 import structlog
@@ -107,7 +115,7 @@ from agentcc.models.mcp_upstream_oauth import (
     AgentccMCPUpstreamClient,
 )
 from agentcc.models.org_config import AgentccOrgConfig
-from agentcc.serializers.org_config import connector_catalog_ref
+from agentcc.serializers.org_config import connector_catalog_ref, has_catalog_ref_key
 from agentcc.services import (
     connector_icon,
     connector_k2,
@@ -117,6 +125,7 @@ from agentcc.services import (
 )
 from agentcc.services import mcp_connect_clients as connect_clients
 from agentcc.services import mcp_shared_oauth as shared_account
+from agentcc.services.connector_oauth_discovery import ConnectRefused
 from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from agentcc.services.gateway_admin import mcp_credentials as gateway_credentials
 from agentcc.services.mcp_connect_clients import ConnectorOAuthClientError
@@ -133,8 +142,13 @@ Status = AgentccMCPCredential.Status
 CONNECT_TTL = timedelta(minutes=10)
 CALLBACK_PATH = "/agentcc/mcp/connect/callback/"
 CLIENT_METADATA_PATH = "/agentcc/mcp/connect/client.json"
+# The part of our address that one authorization server has for itself
+# (``issuer_part``), as the last part of the path.
+_ISSUER_PART = re.compile(r"/([0-9a-f]{16})/?$")
 COOKIE_PREFIX = "__Host-agentcc_mcp_connect_"
 CLIENT_NAME = "Future AGI"
+# Names that no public name server answers (RFC 6761, 6762, 8375, 9476).
+_PRIVATE_NAMES = (".localhost", ".local", ".internal", ".home.arpa", ".test", ".alt")
 PER_USER = "per_user"
 
 # An organization's own app's client, for its end users' hosted sign-ins: the
@@ -184,27 +198,20 @@ METADATA_LIMIT = 256 * 1024
 # fails counts too, and a further refusal within it is told, not retried.
 CLIENT_RETRY_AFTER = timedelta(minutes=10)
 # The vendor's answer to a look at an authorize request is read to this much.
-LOOK_LIMIT = 4096
+LOOK_LIMIT = 256 * 1024
 # The RFC 6749 error codes (5.2, 4.1.2.1) by which an authorization server
 # says it does not know, or will not take, the client. Only the code counts,
-# never words on a page.
+# never words on a page: a vendor that shows a page instead is asked about a
+# client that nobody has (``_treated_as_unknown``).
 _CLIENT_ERRORS = ("invalid_client", "unauthorized_client")
 _REDIRECTS = (301, 302, 303, 307, 308)
 
+# OpenID Connect's name for "goes on working while the person is away".
+OFFLINE_ACCESS = "offline_access"
 SCOPES_NOT_OFFERED = (
     "the server offers none of the access this connector asks for, so the "
     "sign-in did not start"
 )
-
-
-class ConnectRefused(Exception):
-    """The connect did not start. ``code`` is for the client; the message
-    names what failed, never a value that could be secret."""
-
-    def __init__(self, code: str, message: str, status: int = 400):
-        super().__init__(message)
-        self.code = code
-        self.status = status
 
 
 class Sealed:
@@ -242,6 +249,9 @@ class Discovery:
     auth_methods: tuple[str, ...] | None = None
     # A declared spec's extra authorize parameters (connector_k2); never core ones.
     authorize_params: tuple[tuple[str, str], ...] = ()
+    # What the authorization server's own metadata lists. It may serve more than
+    # this resource, so it is never asked for as a whole (``cap_scopes``).
+    issuer_scopes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -283,6 +293,9 @@ class CompleteResult:
     app_id: str = ""
     app_name: str = ""
     account_mode: str = ""
+    # The host of the server that the sign-in was started for, to be named to the
+    # person again; "" when the server is not the same any more.
+    server_host: str = ""
 
 
 @dataclass(frozen=True)
@@ -309,28 +322,78 @@ def callback_url() -> str:
     return settings.BASE_URL.rstrip("/") + CALLBACK_PATH
 
 
-def client_metadata_url() -> str:
+def issuer_part(found: "Discovery") -> str:
+    """What sets apart the address that ``found``'s authorization server sends
+    people back to; "" for one that names itself in every answer (``iss``, RFC
+    9207), which uses ``callback_url()`` like every OAuth app.
+
+    An answer without a name is told apart by where it arrives (RFC 9700,
+    section 4.4.2)."""
+    return "" if found.iss_required else _hash(found.issuer.rstrip("/"))[:16]
+
+
+def callback_url_with(part: str) -> str:
+    """``callback_url()``, or below it the address with an ``issuer_part``."""
+    return _below(callback_url(), part) if part else callback_url()
+
+
+def _below(url: str, part: str) -> str:
+    parts = urlsplit(url)
+    return urlunsplit(parts._replace(path=f"{parts.path.rstrip('/')}/{part}/"))
+
+
+def own_address(redirect_uri: str, issuer: str) -> str:
+    """The address below ``redirect_uri`` that ``issuer`` sends people back to
+    when it does not name itself (``issuer_part``)."""
+    return _below(redirect_uri, _hash(issuer.rstrip("/"))[:16])
+
+
+def _part_of(redirect_uri: str) -> str:
+    found = _ISSUER_PART.search(urlsplit(redirect_uri).path)
+    return found.group(1) if found else ""
+
+
+def client_metadata_url(part: str = "") -> str:
     """Our CIMD client id: the client metadata document, on the host that
-    serves the callback."""
+    serves the callback. ``part``: the document for one authorization server
+    (``issuer_part``), with that server's redirect URI."""
     parts = urlsplit(callback_url())
-    return urlunsplit((parts.scheme, parts.netloc, CLIENT_METADATA_PATH, "", ""))
+    path = CLIENT_METADATA_PATH
+    if part:
+        path = f"{path.removesuffix('.json')}/{part}.json"
+    return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
 
 
-def client_metadata() -> dict:
+def client_document_is_public() -> bool:
+    """Whether a vendor on the internet can read our client metadata document,
+    as far as its address tells: https, on a public address or name. A name
+    that only the company's own network resolves passes too."""
+    parts = urlsplit(client_metadata_url())
+    host = (parts.hostname or "").rstrip(".").lower()
+    if parts.scheme != "https" or not host:
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        return "." in host and not host.endswith(_PRIVATE_NAMES)
+
+
+def client_metadata(part: str = "") -> dict:
     """Our client metadata document (CIMD): a public client with one
-    redirect URI."""
+    redirect URI, that of ``part`` (``client_metadata_url``)."""
     document = {
-        "client_id": client_metadata_url(),
+        "client_id": client_metadata_url(part),
         "client_name": CLIENT_NAME,
-        "redirect_uris": [callback_url()],
+        "redirect_uris": [callback_url_with(part)],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
         "token_endpoint_auth_method": "none",
     }
     # The deployment's public console origin, from configuration only, so a
-    # vendor's consent page can say who is asking.
+    # vendor's consent page can say who is asking. Vendors refuse the whole
+    # registration for one without https.
     console = urlsplit(getattr(settings, "FRONTEND_BASE_URL", "") or "")
-    if console.scheme in ("http", "https") and console.netloc:
+    if console.scheme == "https" and console.netloc:
         document["client_uri"] = urlunsplit(
             (console.scheme, console.netloc, "", "", "")
         )
@@ -343,12 +406,14 @@ def _callback_origin() -> str:
     return urlunsplit((parts.scheme, parts.netloc, "", "", ""))
 
 
-def hosted_callback_url() -> str:
+def hosted_callback_url(part: str = "") -> str:
     """The redirect URI of an organization's own app's client (an end user's
     hosted sign-in): ``/connect/callback/`` on the host that serves the
     callback, a path that names no internal product. The same view answers it
-    as ``callback_url()``; every other client keeps that one."""
-    return _callback_origin() + HOSTED_CALLBACK_PATH
+    as ``callback_url()``; every other client keeps that one. ``part``: the
+    address below it for one authorization server (``issuer_part``)."""
+    url = _callback_origin() + HOSTED_CALLBACK_PATH
+    return _below(url, part) if part else url
 
 
 # --- An organization's own app's client (hosted connect) ------------------------
@@ -482,12 +547,12 @@ def app_logo(signed) -> bytes | None:
     return raw  # type: ignore[no-any-return]
 
 
-def app_client_metadata(org, scopes=()) -> dict:
+def app_client_metadata(org, scopes=(), part: str = "") -> dict:
     """The metadata an organization's own app's client is registered with
     (DCR) or published under (CIMD), without ``client_id``: a public client
     named for the app alone, with the software statement naming Future AGI
     as the publisher, the scopes the sign-in asks for and the hosted callback
-    as its one redirect URI, and from the app's profile
+    as its one redirect URI (that of ``part``), and from the app's profile
     (``hosted_connect.app_profile``):
 
     - ``logo_uri``: its logo (``app_logo_url``) when it has one, else its
@@ -503,7 +568,7 @@ def app_client_metadata(org, scopes=()) -> dict:
     profile = hosted_connect.app_profile(org)
     document = {
         "client_name": app_client_name(org),
-        "redirect_uris": [hosted_callback_url()],
+        "redirect_uris": [hosted_callback_url(part)],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
         "token_endpoint_auth_method": "none",
@@ -523,14 +588,16 @@ def app_client_metadata(org, scopes=()) -> dict:
     return document
 
 
-def app_client_metadata_url(org, scopes=()) -> str:
+def app_client_metadata_url(org, scopes=(), part: str = "") -> str:
     """An organization's own app's CIMD client id: its client metadata
     document on the host that serves the callback. Signed: it names the
-    organization and the scopes the document lists (none when they would make
-    the URL too long to open again: each authorize request names its own)."""
-    signed = _signed({"o": str(org.pk), "s": " ".join(scopes)}, _APP_CLIENT_SALT)
+    organization, the ``part`` of its redirect URI and the scopes the document
+    lists (none when they would make the URL too long to open again: each
+    authorize request names its own)."""
+    named = {"o": str(org.pk), **({"p": part} if part else {})}
+    signed = _signed({**named, "s": " ".join(scopes)}, _APP_CLIENT_SALT)
     if len(signed) > _MAX_SIGNED_CHARS:
-        signed = _signed({"o": str(org.pk), "s": ""}, _APP_CLIENT_SALT)
+        signed = _signed({**named, "s": ""}, _APP_CLIENT_SALT)
     return _callback_origin() + APP_CLIENT_PATH.format(signed)
 
 
@@ -541,15 +608,17 @@ def app_client_document(signed) -> dict | None:
     payload = _unsigned(signed, _APP_CLIENT_SALT)
     if not isinstance(payload, dict):
         return None
-    org_id, scope = payload.get("o"), payload.get("s")
+    org_id, scope, part = payload.get("o"), payload.get("s"), payload.get("p", "")
     if not isinstance(org_id, str) or not isinstance(scope, str):
+        return None
+    if not isinstance(part, str):
         return None
     org = _organization(org_id)
     if org is None:
         return None
     return {
         "client_id": _callback_origin() + APP_CLIENT_PATH.format(signed),
-        **app_client_metadata(org, tuple(scope.split())),
+        **app_client_metadata(org, tuple(scope.split()), part),
     }
 
 
@@ -708,9 +777,9 @@ def server_identity(org_id, server_id: str) -> ServerIdentity:
     vendor never vouches for it. Never raises for a catalog problem: a page
     must still be drawn."""
     entry = server_entry(org_id, server_id, include_hidden=True) or {}
-    host = _host_of(entry.get("url"))
-    card, plan = _catalog_record(entry)
-    if card is not None and not _on_catalog_host(entry.get("url"), plan):
+    host = host_of(entry.get("url"))
+    card, record = _catalog_record(entry)
+    if card is not None and not _on_catalog_host(entry, record):
         title = _own_title(entry)
         if title and host and title != host:
             return ServerIdentity(f"{title} ({host})")
@@ -734,7 +803,7 @@ def _own_title(entry: dict) -> str | None:
     return None
 
 
-def _host_of(url) -> str | None:
+def host_of(url) -> str | None:
     """The configured url's host, or None; a malformed url never breaks a
     page."""
     try:
@@ -744,12 +813,39 @@ def _host_of(url) -> str | None:
 
 
 def _catalog_record(entry: dict) -> tuple[dict | None, object]:
-    """Catalog card lookup hook (returns (None, None) when catalog service is decoupled)."""
-    return None, None
+    """The catalogue's app and provider that ``entry`` was added from, or
+    ``(None, None)`` for a server added by its address, and while the catalogue
+    cannot be read."""
+    from agentcc.services import connector_catalog_oauth as catalog
+
+    record = catalog.provider_record(entry)
+    if record is None:
+        return None, None
+    try:
+        app = catalog.load_bundle().apps.get(str(record.get("app")))
+    except catalog.ConnectorCatalogError:
+        return None, None
+    return (dict(app), record) if app is not None else (None, None)
 
 
-def _on_catalog_host(url, plan) -> bool:
-    return False
+def _on_catalog_host(entry: dict, record) -> bool:
+    """Whether the server is still at the address the catalogue has for it."""
+    from agentcc.services import connector_catalog_oauth as catalog
+
+    transport = record.get("transport")
+    template = transport.get("url") if isinstance(transport, Mapping) else None
+    if not isinstance(template, str):
+        return False
+    values = entry.get("url_variables")
+    try:
+        url, _ = catalog.render_url(
+            template,
+            catalog.parse_url_variables(template, transport.get("urlVariables")),
+            values if isinstance(values, Mapping) else {},
+        )
+    except catalog.ConnectorCatalogError:
+        return False
+    return origin_of(url) is not None and origin_of(url) == origin_of(entry.get("url"))
 
 
 def _plain_mark(icon) -> dict | None:
@@ -852,7 +948,6 @@ def discover(server_url: str) -> Discovery:
         raise _discovery("the authorization server does not support PKCE S256")
     authorize = endpoint_of(meta, "authorization_endpoint", issuer, required=True)
     token = endpoint_of(meta, "token_endpoint", issuer, required=True)
-    scopes = prm.get("scopes_supported")
     auth_methods = meta.get("token_endpoint_auth_methods_supported")
     return Discovery(
         issuer=meta["issuer"],
@@ -863,29 +958,45 @@ def discover(server_url: str) -> Discovery:
         cimd_supported=meta.get("client_id_metadata_document_supported") is True,
         iss_required=meta.get("authorization_response_iss_parameter_supported") is True,
         resource=resource,
-        scopes=tuple(s for s in scopes if isinstance(s, str))
-        if isinstance(scopes, list)
-        else (),
+        scopes=_scope_list(prm.get("scopes_supported")),
         auth_methods=tuple(m for m in auth_methods if isinstance(m, str))
         if isinstance(auth_methods, list)
         else None,
+        issuer_scopes=_scope_list(meta.get("scopes_supported")),
     )
+
+
+def _scope_list(value) -> tuple[str, ...]:
+    """The scopes a metadata document lists. One vendor writes the whole list
+    as a single item with commas."""
+    if not isinstance(value, list):
+        return ()
+    listed = tuple(scope for scope in value if isinstance(scope, str))
+    return tuple(listed[0].split(",")) if len(listed) == 1 else listed
 
 
 def cap_scopes(found: Discovery, listed) -> Discovery:
     """``found`` asking only for the scopes in ``listed`` (a catalog
-    record's own, ``connector_catalog.requested_scopes``) that the server's
-    resource metadata also lists, in the record's order. An empty ``listed``
-    asks for every scope the metadata lists. Raises ``ConnectRefused``
-    (``scopes_not_offered``, 502) when the metadata lists none of them,
-    before a client is chosen or registered and before anything is
-    stored."""
+    record's own, ``connector_catalog.requested_scopes``) that the vendor also
+    offers, in the record's order: in the server's resource metadata, or where
+    that lists none, in the authorization server's. A vendor that publishes no
+    list anywhere is asked for the record's. ``offline_access`` is added where
+    it is offered: without it the account is lost when its first token ends.
+    An empty ``listed`` asks for every scope the resource metadata lists.
+    Raises ``ConnectRefused`` (``scopes_not_offered``, 502) when none of the
+    record's is offered, before a client is chosen or registered and before
+    anything is stored."""
     if not listed:
         return found
-    offered = set(found.scopes)
+    offered = found.scopes or found.issuer_scopes or tuple(listed)
     scopes = tuple(scope for scope in listed if scope in offered)
     if not scopes:
         raise ConnectRefused("scopes_not_offered", SCOPES_NOT_OFFERED, 502)
+    if OFFLINE_ACCESS not in scopes and OFFLINE_ACCESS in (
+        *found.scopes,
+        *found.issuer_scopes,
+    ):
+        scopes = (*scopes, OFFLINE_ACCESS)
     return replace(found, scopes=scopes)
 
 
@@ -912,11 +1023,12 @@ def _protected_resource(server_url: str) -> tuple[dict, bool]:
             (root + "/.well-known/oauth-protected-resource" + path, False)
         )
     candidates.append((root + "/.well-known/oauth-protected-resource", True))
+    busy: list[int] = []
     for url, from_root in candidates:
-        body = _metadata(url)
+        body = _metadata(url, busy)
         if body is not None:
             return body, from_root
-    raise _discovery("the server publishes no protected-resource metadata")
+    raise _no_metadata("the server publishes no protected-resource metadata", busy)
 
 
 def _authorization_server(issuer: str) -> dict:
@@ -925,18 +1037,32 @@ def _authorization_server(issuer: str) -> dict:
         raise _discovery("the authorization server's issuer is not a URL")
     root = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
     path = parts.path.rstrip("/")
+    busy: list[int] = []
     for url in (
         root + "/.well-known/oauth-authorization-server" + path,
         root + "/.well-known/openid-configuration" + path,
         root + path + "/.well-known/openid-configuration",
     ):
-        body = _metadata(url)
+        body = _metadata(url, busy)
         if body is not None:
             return body
-    raise _discovery("the authorization server publishes no metadata")
+    raise _no_metadata("the authorization server publishes no metadata", busy)
 
 
-def _metadata(url: str) -> dict | None:
+def _no_metadata(message: str, busy: list[int]) -> ConnectRefused:
+    """Why there is no metadata: none is published, or the vendor was asked too
+    often or has trouble (``busy``, its statuses) and may answer the next time."""
+    if not busy:
+        return _discovery(message)
+    return ConnectRefused(
+        "vendor_busy",
+        f"The vendor did not say how to sign in (it answered {busy[-1]}). "
+        "Try again in a few minutes.",
+        502,
+    )
+
+
+def _metadata(url: str, busy: list[int]) -> dict | None:
     try:
         response = mcp_safe_fetch.fetch(url, max_bytes=METADATA_LIMIT)
     except mcp_safe_fetch.EgressRefused as refused:
@@ -944,6 +1070,8 @@ def _metadata(url: str) -> dict | None:
             raise ConnectRefused("discovery_refused", str(refused), 502) from None
         return None
     if response.status != 200:
+        if response.status == 429 or response.status >= 500:
+            busy.append(response.status)
         return None
     try:
         body = response.json()
@@ -987,8 +1115,8 @@ def choose_client(
 ) -> connect_clients.Client:
     """The client the connect identifies itself with: the org's own or the
     platform's (``mcp_connect_clients.choose``), else our client metadata
-    document where the authorization server takes one, else a client it
-    registers for us, else ``ConnectRefused``. ``hosted`` (an end user's
+    document where the authorization server takes one (``uses_client_document``),
+    else a client it registers for us, else ``ConnectRefused``. ``hosted`` (an end user's
     sign-in): the metadata document or the registered client is the
     organization's own app's (``app_client_metadata``), never Future AGI's
     shared one."""
@@ -1009,21 +1137,23 @@ def choose_client(
         raise ConnectRefused(refused[0], refused[1], 409)
     if chosen is not None:
         return chosen
-    if found.cimd_supported:
+    registers_at = confirmed_host(org, server_id)
+    if hosted or (
+        registers_at and has_catalog_ref_key(server_entry(org.pk, server_id))
+    ):
+        require_app_registration()
+    if uses_client_document(found, registers_at):
         return connect_clients.Client(
-            app_client_metadata_url(org, found.scopes)
+            app_client_metadata_url(org, found.scopes, issuer_part(found))
             if hosted
-            else client_metadata_url(),
+            else client_metadata_url(issuer_part(found)),
             AgentccMCPConnectState.ClientKind.CIMD,
         )
     if found.registration_endpoint:
-        return connect_clients.Client(
-            _registered_client(
-                found,
-                bound=(org, server_id),
-                spec=_app_spec(org, found) if hosted else None,
-            ),
-            AgentccMCPConnectState.ClientKind.DCR,
+        return _registered_client(
+            found,
+            bound=(org, server_id),
+            spec=_app_spec(org, found) if hosted else None,
         )
     raise ConnectRefused(
         "oauth_client_unavailable",
@@ -1031,6 +1161,41 @@ def choose_client(
         "document nor client registration",
         409,
     )
+
+
+def require_app_registration() -> None:
+    """Refuse a catalogue app that was, or would be, set up for its vendor to get
+    to know us by itself, and an end user's sign-in with the client of the
+    organization's app, which vendors get to know the same way, while that is
+    switched off
+    (``mcp_features.app_registration_enabled``)."""
+    if not mcp_features.app_registration_enabled():
+        raise ConnectRefused(
+            "app_registration_off",
+            "On this deployment, vendors may not register Future AGI by "
+            "themselves. Whoever runs it can turn that on, or an admin can set up "
+            "your organization's own OAuth app.",
+            409,
+        )
+
+
+def uses_client_document(found: Discovery, registers_at: str | None) -> bool:
+    """Whether a sign-in that uses no OAuth app of the organization's names our
+    client metadata document. Where a vendor cannot read it, the client is
+    registered instead, if an admin confirmed where (``registers_at``). A
+    server without that yes keeps the document: it may be in our network."""
+    return found.cimd_supported and (
+        client_document_is_public()
+        or not (found.registration_endpoint and registers_at)
+    )
+
+
+def register_shared_client(found: Discovery) -> None:
+    """Have the client registered that sign-ins with ``found`` will use, when
+    they need one. For the admin's save, which names the host itself: a vendor
+    that refuses us says so to the admin, not to the first person signing in."""
+    if not uses_client_document(found, takes_us_by_itself(found)):
+        _registered_client(found)
 
 
 @dataclass(frozen=True)
@@ -1055,14 +1220,16 @@ class _ClientSpec:
         return _hash(json.dumps(shown, sort_keys=True, separators=(",", ":")))
 
 
-def _shared_spec() -> _ClientSpec:
-    metadata = {k: v for k, v in client_metadata().items() if k != "client_id"}
-    return _ClientSpec(callback_url(), metadata)
+def _shared_spec(found: Discovery) -> _ClientSpec:
+    part = issuer_part(found)
+    metadata = {k: v for k, v in client_metadata(part).items() if k != "client_id"}
+    return _ClientSpec(callback_url_with(part), metadata)
 
 
 def _app_spec(org, found: Discovery) -> _ClientSpec:
+    part = issuer_part(found)
     return _ClientSpec(
-        hosted_callback_url(), app_client_metadata(org, found.scopes), org
+        hosted_callback_url(part), app_client_metadata(org, found.scopes, part), org
     )
 
 
@@ -1095,129 +1262,224 @@ def _registration_authority(url) -> str | None:
     return f"{host}:{port}" if port is not None else host
 
 
+def takes_us_by_itself(found: Discovery) -> str | None:
+    """Where a vendor that needs no OAuth app of the organization's gets to know
+    us: the host it registers clients at, or its own when it reads our client
+    metadata document from this deployment instead. None when it does neither."""
+    if found.registration_endpoint:
+        return _registration_authority(found.registration_endpoint)
+    if found.cimd_supported and client_document_is_public():
+        return _registration_authority(found.issuer)
+    return None
+
+
 def confirm_registration_host(org, server_id: str, found: Discovery, actor=None):
-    """Record the registration host the admin confirmed when saving the
-    organization's dynamic-registration setup of ``server_id``."""
+    """Record the host the admin confirmed (``takes_us_by_itself``) when saving
+    the organization's setup of ``server_id`` without an OAuth app of its own."""
     AgentccMCPRegistrationHost.objects.update_or_create(
         organization=org,
         server_id=server_id,
         defaults={
-            "host": _registration_authority(found.registration_endpoint) or "",
+            "host": takes_us_by_itself(found) or "",
             "confirmed_by": actor,
         },
+    )
+
+
+def confirmed_host(org, server_id: str) -> str | None:
+    """Where the organization's admin confirmed that clients for ``server_id``
+    are registered, or None for a server that was not set up that way."""
+    return (
+        AgentccMCPRegistrationHost.objects.filter(organization=org, server_id=server_id)
+        .values_list("host", flat=True)
+        .first()
     )
 
 
 def _require_confirmed_host(org, server_id: str, found: Discovery) -> None:
     """Refuse a registration at sign-in unless the registration endpoint
     discovery returns now is on the host the admin confirmed."""
-    confirmed = (
-        AgentccMCPRegistrationHost.objects.filter(organization=org, server_id=server_id)
-        .values_list("host", flat=True)
-        .first()
-    )
+    confirmed = confirmed_host(org, server_id)
     host = _registration_authority(found.registration_endpoint)
     if not confirmed or host != confirmed:
         logger.info("mcp_connect_registration_host_refused", server_id=server_id)
         raise ConnectRefused(
             "registration_host_changed",
-            f"Ask an admin to set up {_vendor_name(server_id)} sign-in again",
+            f"Ask an admin to set up {_vendor_name(org, server_id)} sign-in again",
             409,
         )
 
 
-def _registered_client(found: Discovery, bound=None, spec=None) -> str:
+def _client_of(row) -> connect_clients.Client:
+    """The client a stored registration ``row`` signs in as."""
+    return connect_clients.Client(
+        row.client_id, AgentccMCPConnectState.ClientKind.DCR, row.client_auth
+    )
+
+
+def _ends_soon(row) -> bool:
+    """Whether the secret of ``row``'s client may end before a sign-in that
+    starts now is finished."""
+    return row.secret_expires_at is not None and (
+        row.secret_expires_at <= timezone.now() + CONNECT_TTL
+    )
+
+
+def _registered_client(
+    found: Discovery, bound=None, spec=None
+) -> connect_clients.Client:
     """The client registered for us with ``found``'s authorization server,
-    registering one when there is none. ``bound`` is ``(org, server_id)`` for
-    a registration at sign-in: its POST is sent only to the host the org's
-    admin confirmed. The admin's own save passes none (it confirms the host).
+    registering one when there is none. ``bound`` is ``(org, server_id)`` at
+    sign-in: Future AGI's shared client is used, and any POST sent, only for
+    the host the org's admin confirmed. The admin's own save passes none (it
+    confirms the host).
     ``spec`` names an organization's own app's client (``_app_spec``); none is
     Future AGI's shared one. An app's client registered under other metadata
     (the app was renamed, or its profile changed) is registered again
     (``_registered_anew``)."""
-    spec = spec or _shared_spec()
+    spec = spec or _shared_spec(found)
     known = _registered_row(found, spec).first()
-    if known is not None:
-        if spec.organization is None or known.metadata_digest == spec.digest:
-            return known.client_id  # type: ignore[no-any-return]
+    if known is not None and spec.organization is not None:
+        if known.metadata_digest == spec.digest and not _ends_soon(known):
+            return _client_of(known)
         return _registered_anew(found, known, spec, bound)
     if bound is not None:
+        # Also for a client that is there already: another organization's set-up
+        # may have registered it, and its yes does not count for this one's.
         _require_confirmed_host(*bound, found)  # type: ignore[call-arg]
-    client_id = _register(found, spec.metadata)
+    if known is not None:
+        if _ends_soon(known):
+            return _registered_anew(found, known, spec, bound)
+        return _client_of(known)
+    registered = _register(found, spec.metadata)
+    if not _store_registered(found, spec, registered):
+        # A concurrent connect registered first: use the one stored.
+        first = _registered_row(found, spec).first()
+        if first is not None:
+            return _client_of(first)
+    return registered.client
+
+
+def _store_registered(found: Discovery, spec: _ClientSpec, registered) -> bool:
+    """Whether ``registered`` is now ``spec``'s stored client with ``found``'s
+    authorization server; False when there is one already."""
     try:
         with transaction.atomic():
             AgentccMCPUpstreamClient.objects.create(
                 issuer=found.issuer,
                 redirect_uri=spec.redirect_uri,
-                client_id=client_id,
                 app_organization=spec.organization,
                 metadata_digest=spec.digest,
+                **registered.fields(),
             )
     except IntegrityError:
-        # A concurrent connect registered first: use the one stored.
-        return (
-            _registered_row(found, spec).values_list("client_id", flat=True).first()
-            or client_id
-        )
-    return client_id
+        return False
+    return True
 
 
-def _registered_anew(found: Discovery, known, spec: _ClientSpec, bound) -> str:
-    """An app's client registered again under the app's current metadata, in
-    place of ``known``: by the rule a re-registration follows, only to the
-    host the admin confirmed and at most once per ``CLIENT_RETRY_AFTER``
-    (``_claim_re_registration``). Until then, or when the vendor does not
-    register it, the sign-in uses the client the vendor already knows, under
-    the app's earlier name."""
+def _registered_anew(
+    found: Discovery, known, spec: _ClientSpec, bound
+) -> connect_clients.Client:
+    """An app's client registered again under the app's current metadata, or any
+    client whose secret ends, in place of ``known``: by the rule a
+    re-registration follows, only to the host the admin confirmed and at most
+    once per ``CLIENT_RETRY_AFTER`` (``_claim_re_registration``). Until then, or
+    when the vendor does not register it, the sign-in uses the client the vendor
+    already knows."""
     if bound is not None:
         try:
             _require_confirmed_host(*bound, found)  # type: ignore[call-arg]
         except ConnectRefused:
-            return known.client_id  # type: ignore[no-any-return]
-    stale = connect_clients.Client(
-        known.client_id, AgentccMCPConnectState.ClientKind.DCR
-    )
-    claim = _claim_re_registration(found, stale, spec)
+            return _client_of(known)
+    claim = _claim_re_registration(found, _client_of(known), spec)
     if claim is None:
-        return known.client_id  # type: ignore[no-any-return]
-    action, client_id = claim
+        return _client_of(known)
+    action, client = claim
     if action != "register":
-        return client_id  # type: ignore[no-any-return]
+        return client  # type: ignore[no-any-return]
     try:
-        return _registered_again(found, client_id, spec)
+        return _registered_again(found, client.client_id, spec)
     except ConnectRefused:
         logger.info("mcp_connect_app_client_kept", issuer=found.issuer)
-        return client_id  # type: ignore[no-any-return]
+        return client  # type: ignore[no-any-return]
 
 
-def _register(found: Discovery, metadata=None) -> str:
-    """One registration POST of a public client with ``found``'s
-    authorization server: the client id it issued, or ``ConnectRefused``.
-    ``metadata`` is the client's (``_ClientSpec``), else Future AGI's shared
-    one. Stores nothing; the caller decides where it goes. A vendor that
-    refuses the software statement (RFC 7591's ``invalid_software_statement``
-    or ``unapproved_software_statement``) is asked once more without it."""
+@dataclass(frozen=True)
+class _Registered:
+    """What a vendor answered to a registration, its secret sealed."""
+
+    client: connect_clients.Client
+    secret: Sealed | None = None
+    secret_expires_at: object = None
+
+    def fields(self) -> dict:
+        """The stored row's fields that change with every registration."""
+        return {
+            "client_id": self.client.client_id,
+            "client_auth": self.client.auth,
+            "encrypted_secret": encrypt_token(self.secret.reveal())
+            if self.secret is not None
+            else None,
+            "secret_expires_at": self.secret_expires_at,
+        }
+
+
+def _register(found: Discovery, metadata=None) -> _Registered:
+    """The client that ``found``'s authorization server registers for us, or
+    ``ConnectRefused``. ``metadata`` is the client's (``_ClientSpec``), else
+    Future AGI's shared one. Stores nothing; the caller decides where it goes.
+    A vendor that refuses what we say of ourselves is asked once more with less
+    (``_plainer``)."""
     if metadata is None:
-        metadata = _shared_spec().metadata
-    body, error = _registration_answer(found, metadata)
-    if error in _STATEMENT_ERRORS and "software_statement" in metadata:
-        plain = {k: v for k, v in metadata.items() if k != "software_statement"}
-        body, _ = _registration_answer(found, plain)
-    client_id = body.get("client_id") if isinstance(body, dict) else None
-    method = body.get("token_endpoint_auth_method", "none") if body else None
-    if not isinstance(client_id, str) or not client_id or method != "none":
+        metadata = _shared_spec(found).metadata
+    registered, error = _registration_answer(found, metadata)
+    plain = _plainer(found, metadata, error)
+    if registered is None and plain is not None:
+        registered, error = _registration_answer(found, plain)
+    if registered is not None:
+        return registered  # type: ignore[no-any-return]
+    if error == "invalid_redirect_uri":
         raise ConnectRefused(
-            "oauth_client_unavailable",
-            "the authorization server did not register a public client",
+            "redirect_not_accepted",
+            "The vendor does not send people back to "
+            f"{metadata['redirect_uris'][0]}, so nobody could finish a sign-in "
+            "there. Vendors often take public https addresses only.",
             502,
         )
-    return client_id
+    raise ConnectRefused(
+        "oauth_client_unavailable",
+        "The vendor did not register Future AGI as a client. Some admit only apps "
+        "that they have approved: use your organization's own OAuth app.",
+        502,
+    )
+
+
+def _plainer(found: Discovery, metadata: dict, error: str) -> dict | None:
+    """``metadata`` without what the vendor's ``error`` (RFC 7591 section
+    3.2.2) can be about, or None: the software statement; or else our website,
+    and a public client where its metadata lists none."""
+    if error in _STATEMENT_ERRORS:
+        gone, method = "software_statement", "none"
+    elif error == "invalid_client_metadata":
+        gone = "client_uri"
+        takes_public = found.auth_methods is None or "none" in found.auth_methods
+        method = (
+            "none"
+            if takes_public
+            else connect_clients.auth_method(None, found.auth_methods) or "none"
+        )
+    else:
+        return None
+    plain = {k: v for k, v in metadata.items() if k != gone}
+    plain["token_endpoint_auth_method"] = method
+    return plain if plain != metadata else None
 
 
 def _registration_answer(found: Discovery, metadata: dict):
-    """One registration POST: ``(body, "")`` for a 200 or 201 whose body is
-    a JSON object, else ``(None, error)``, where ``error`` is the RFC 7591
-    error code of a 400's JSON body, or "" for anything else."""
+    """One registration POST: ``(_Registered, "")`` for a 200 or 201 with a
+    client we can use, else ``(None, error)``, where ``error`` is the RFC 7591
+    error code of a 400's JSON body, or "" for anything else. The answer may
+    hold a secret: it leaves here sealed, and nothing here raises."""
     try:
         response = mcp_safe_fetch.fetch(
             found.registration_endpoint,
@@ -1233,13 +1495,52 @@ def _registration_answer(found: Discovery, metadata: dict):
     if not isinstance(answer, dict):
         return None, ""
     if response.status != 400:
-        return answer, ""
-    error = answer.get("error")
+        return _registered_from(answer), ""
+    # One vendor calls the code ``error_code``.
+    error = answer.get("error") or answer.get("error_code")
     return None, error if isinstance(error, str) else ""
 
 
-def _vendor_name(server_id: str) -> str:
-    return server_id
+def _registered_from(answer: dict) -> _Registered | None:
+    """The client of a registration response (RFC 7591 section 3.2.1), or None
+    when it names none or wants a proof we do not have. Never raises."""
+    client_id, secret = answer.get("client_id"), answer.get("client_secret")
+    secret = secret if isinstance(secret, str) and secret else None
+    if not isinstance(client_id, str) or not client_id:
+        return None
+    if len(client_id) > connect_clients.MAX_CLIENT_ID_CHARS:
+        return None
+    if not client_id.isprintable() or not (secret or "").isprintable():
+        return None  # neither storage nor a request takes it
+    # Without the field a client with a secret proves itself by HTTP Basic.
+    default = connect_clients.BASIC if secret else connect_clients.NONE
+    method = answer.get("token_endpoint_auth_method") or default
+    kind = AgentccMCPConnectState.ClientKind.DCR
+    if method == connect_clients.NONE:
+        return _Registered(connect_clients.Client(client_id, kind))
+    if secret is None or method not in (connect_clients.BASIC, connect_clients.POST):
+        return None
+    return _Registered(
+        connect_clients.Client(client_id, kind, method),
+        Sealed(secret),
+        _secret_end(answer.get("client_secret_expires_at")),
+    )
+
+
+def _secret_end(value):
+    """When a client secret ends, from ``client_secret_expires_at`` (seconds
+    since 1970, 0 for never), or None."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(value, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _vendor_name(org, server_id: str) -> str:
+    """What a person knows the server as, in a message about its sign-in."""
+    return server_identity(org.pk, server_id).name
 
 
 def _client_refused(
@@ -1257,6 +1558,38 @@ def _client_refused(
     another error code, no page, a redirect elsewhere, a server error, a
     request the egress guard refuses) says nothing about the client."""
     redirect_uri = redirect_uri or callback_url()
+    response, state = _authorize_look(found, client.client_id, redirect_uri)
+    return _look_error(response, state, redirect_uri) in _CLIENT_ERRORS
+
+
+def _treated_as_unknown(
+    found: Discovery, client: connect_clients.Client, answer, redirect_uri: str
+) -> bool:
+    """Whether ``answer``, the authorization server's to ``client``'s authorize
+    request, is the 400 or 401 that a client nobody has gets too. Some drop a
+    registered client that is not used, and say so only on a page for people.
+    This is a sign and no proof: a server may refuse every look."""
+    ours = _look_words(answer, client.client_id)
+    if ours is None:
+        return False
+    nobody = str(uuid.uuid4())
+    theirs = _look_words(_authorize_look(found, nobody, redirect_uri)[0], nobody)
+    return bool(ours == theirs)
+
+
+def _look_words(response, client_id: str):
+    """What a refused look says to a person, without the client's own id; None
+    for any other answer. Never raises."""
+    if response is None or response.status not in (400, 401):
+        return None
+    text = response.content.decode("utf-8", "replace").replace(client_id, "")
+    text = re.sub(r"(?is)<(script|style)\b.*?</\1\s*>|<[^>]*>", " ", text)
+    return response.status, " ".join(text.split())
+
+
+def _authorize_look(found: Discovery, client_id: str, redirect_uri: str):
+    """The answer to one authorize request of ``client_id``, and the state it
+    named; None when there is no answer."""
     challenge = (
         base64.urlsafe_b64encode(hashlib.sha256(secrets.token_bytes(32)).digest())
         .rstrip(b"=")
@@ -1265,7 +1598,7 @@ def _client_refused(
     state = secrets.token_urlsafe(32)
     query = {
         "response_type": "code",
-        "client_id": client.client_id,
+        "client_id": client_id,
         "redirect_uri": redirect_uri,
         "code_challenge": challenge,
         "code_challenge_method": "S256",
@@ -1284,13 +1617,13 @@ def _client_refused(
         )
     except Exception as error:  # noqa: BLE001 - a look never blocks a sign-in
         logger.info("mcp_connect_client_look_failed", error_type=type(error).__name__)
-        return False
-    return _look_error(response, state, redirect_uri) in _CLIENT_ERRORS
+        return None, state
+    return response, state
 
 
 def _look_error(response, state: str, redirect_uri: str = "") -> str | None:
     """The RFC 6749 ``error`` code an authorize look was answered with, or
-    None: the ``error`` member of an ``application/json`` body on a 400 or
+    None (also without an answer): the ``error`` member of an ``application/json`` body on a 400 or
     401, or the one ``error`` parameter of a redirect to the look's redirect
     URI (``redirect_uri``, else ``callback_url()``) that carries no state but
     ``state``. Never raises."""
@@ -1323,57 +1656,49 @@ def _look_error(response, state: str, redirect_uri: str = "") -> str | None:
 def _claim_re_registration(found: Discovery, client: connect_clients.Client, spec=None):
     """Whether this sign-in may register ``found``'s client again, decided
     under a lock on the stored row of ``spec``'s client (Future AGI's shared
-    one, which every organization shares, when none): ``("register", id)``
+    one, which every organization shares, when none): ``("register", client)``
     when the stored ``client`` was registered (or last claimed) longer than
     ``CLIENT_RETRY_AFTER`` ago, after setting its ``registered_at`` to now, so
     no other sign-in, in any process or organization, claims it again within
-    the window; ``("replaced", id)`` when another sign-in has already stored
+    the window; ``("replaced", client)`` when another sign-in has already stored
     another client; None otherwise (claimed within the window, or no row)."""
-    spec = spec or _shared_spec()
+    spec = spec or _shared_spec(found)
     with transaction.atomic():
         row = _registered_row(found, spec).select_for_update().first()
         if row is None:
             return None
         if row.client_id != client.client_id:
-            return "replaced", row.client_id
+            return "replaced", _client_of(row)
         now = timezone.now()
         if now - row.registered_at < CLIENT_RETRY_AFTER:
             return None
         row.registered_at = now
         row.save(update_fields=["registered_at"])
-        return "register", row.client_id
+        return "register", _client_of(row)
 
 
-def _registered_again(found: Discovery, stale_id: str, spec=None) -> str:
+def _registered_again(
+    found: Discovery, stale_id: str, spec=None
+) -> connect_clients.Client:
     """A client registered with ``found``'s authorization server in place of
     ``stale_id``, with ``spec``'s current metadata (Future AGI's shared
     client's when none), stored in the same row (the claim's)."""
-    spec = spec or _shared_spec()
-    client_id = _register(found, spec.metadata)
+    spec = spec or _shared_spec(found)
+    registered = _register(found, spec.metadata)
     replaced = (
         _registered_row(found, spec)
         .filter(client_id=stale_id)
         .update(
-            client_id=client_id,
             registered_at=timezone.now(),
             metadata_digest=spec.digest,
+            **registered.fields(),
         )
     )
     if not replaced:
         # The row went meanwhile (forgotten by an operator): store this one
         # unless another sign-in already stored its own.
-        try:
-            with transaction.atomic():
-                AgentccMCPUpstreamClient.objects.create(
-                    issuer=found.issuer,
-                    redirect_uri=spec.redirect_uri,
-                    client_id=client_id,
-                    app_organization=spec.organization,
-                    metadata_digest=spec.digest,
-                )
-        except IntegrityError:
-            pass
-    return client_id
+        _store_registered(found, spec, registered)
+    return registered.client
 
 
 def _client_the_vendor_knows(
@@ -1403,14 +1728,22 @@ def _client_the_vendor_knows(
         connect_clients.ORG,
     ):
         return client
-    spec = (
-        _app_spec(org, found)
-        if hosted and client.kind == AgentccMCPConnectState.ClientKind.DCR
-        else _shared_spec()
-    )
-    if not _client_refused(found, client, spec.redirect_uri):
-        return client
-    name = _vendor_name(server_id)
+    redirect_uri = _redirect_for(client, found, hosted=hosted)
+    answer, state = _authorize_look(found, client.client_id, redirect_uri)
+    if _look_error(answer, state, redirect_uri) not in _CLIENT_ERRORS:
+        if client.kind == connect_clients.ORG or not _treated_as_unknown(
+            found, client, answer, redirect_uri
+        ):
+            return client
+        spec = _app_spec(org, found) if hosted else _shared_spec(found)
+        known = _registered_row(found, spec).first()
+        # Not certain, so nothing here keeps a person from the vendor's page, and
+        # no account that is connected is put at risk: one of a client with a
+        # secret cannot be refreshed once another client takes its place.
+        if known is None or known.encrypted_secret:
+            return client
+        return _registered_anew(found, known, spec, (org, server_id))
+    name = _vendor_name(org, server_id)
     if client.kind == connect_clients.ORG:
         raise ConnectRefused(
             "org_oauth_app_refused",
@@ -1423,20 +1756,20 @@ def _client_the_vendor_knows(
         f"{name} is not accepting this sign-in right now. Try again in a few minutes.",
         409,
     )
+    spec = _app_spec(org, found) if hosted else _shared_spec(found)
     # Before the claim: a refusal keeps the window for the day the confirmed
     # host answers again.
     _require_confirmed_host(org, server_id, found)
     claim = _claim_re_registration(found, client, spec)
     if claim is None:
         raise refused
-    action, client_id = claim
+    action, fresh = claim
     if action == "register":
-        client_id = _registered_again(found, client_id, spec)
+        fresh = _registered_again(found, fresh.client_id, spec)
         logger.info("mcp_connect_client_registered_again", server_id=server_id)
-    fresh = connect_clients.Client(client_id, AgentccMCPConnectState.ClientKind.DCR)
     if _client_refused(found, fresh, spec.redirect_uri):
         raise refused
-    return fresh
+    return fresh  # type: ignore[no-any-return]
 
 
 # --- Start ---------------------------------------------------------------------
@@ -1467,6 +1800,7 @@ def start(
         raise ConnectRefused("not_found", "Not found.", 404)
     if mode not in shared_account.MODES:
         raise ConnectRefused("invalid_mode", "mode is user or shared")
+    _require_usable_sign_in()
     from agentcc.services import microsoft_connect_gate as microsoft
 
     entry = server_entry(org.pk, server_id, include_hidden=True)
@@ -1510,25 +1844,64 @@ def start(
     )
 
 
-def _redirect_for(client: connect_clients.Client, *, hosted: bool) -> str:
-    """The redirect URI a sign-in with ``client`` names: the hosted callback
-    for an organization's own app's client (an end user's sign-in with our
-    metadata document or a registered client), ``callback_url()`` for every
-    other client."""
-    if hosted and client.kind in (
+def _require_usable_sign_in() -> None:
+    """Refuse a sign-in that this deployment could not use or finish. Both show
+    only after the person has agreed at the vendor, who then holds a grant that
+    nobody can use."""
+    if internal_secret() is None:
+        raise ConnectRefused(
+            "per_user_channel_off",
+            "The gateway of this deployment cannot use signed-in accounts yet. "
+            "Whoever runs it has to finish that part of its set-up first.",
+            409,
+        )
+    parts = urlsplit(callback_url())
+    if parts.scheme != "https" and not _is_loopback(parts.hostname):
+        # The browser that started is known by a Secure cookie, which it sends
+        # back over https or to its own machine only.
+        raise ConnectRefused(
+            "callback_needs_https",
+            f"The sign-in would come back to {parts.scheme}://{parts.netloc}, and a "
+            "browser finishes it over https only. Whoever runs this deployment "
+            "has to give it an https address first.",
+            409,
+        )
+
+
+def _is_loopback(host: str | None) -> bool:
+    if host == "localhost" or (host or "").endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host or "").is_loopback
+    except ValueError:
+        return False
+
+
+def _redirect_for(
+    client: connect_clients.Client, found: Discovery, *, hosted: bool
+) -> str:
+    """The redirect URI a sign-in with ``client`` names: for our metadata
+    document or a registered client, the one it gives ``found``'s authorization
+    server (``issuer_part``), or the hosted callback for an organization's own
+    app's client (an end user's sign-in); ``callback_url()`` for every other
+    client."""
+    if client.kind not in (
         AgentccMCPConnectState.ClientKind.CIMD,
         AgentccMCPConnectState.ClientKind.DCR,
     ):
-        return hosted_callback_url()
-    return callback_url()
+        return callback_url()
+    part = issuer_part(found)
+    return hosted_callback_url(part) if hosted else callback_url_with(part)
 
 
 def _sign_in_client(
     org, server_id, entry, server_url, *, shared: bool, hosted: bool = False
 ):
     """Discover authorization server and choose client for ``server_url``.
-    Every sign-in starts here, so an app that is held back is refused here."""
+    Every sign-in starts here, so an app that is held back is refused here,
+    and one from the catalogue asks for no more than its record lists."""
     from agentcc.services import microsoft_connect_gate as microsoft
+    from agentcc.services.connector_catalog import requested_scopes
 
     if connector_k2.held_back(entry):
         raise ConnectRefused(
@@ -1538,13 +1911,13 @@ def _sign_in_client(
         connect_clients.preflight_identity(org, server_id, entry)
     except ConnectorOAuthClientError as refused:
         raise ConnectRefused(refused.code, str(refused), 409) from None
-    found = discover(server_url)
+    found = cap_scopes(discover(server_url), requested_scopes(entry or {}))
     microsoft.require_microsoft_connect_enabled(
         entry, server_id=server_id, issuer=found.issuer
     )
     client = choose_client(org, server_id, found, hosted=hosted)
     client = _client_the_vendor_knows(org, server_id, found, client, hosted=hosted)
-    redirect_uri = _redirect_for(client, hosted=hosted)
+    redirect_uri = _redirect_for(client, found, hosted=hosted)
     return found, client, False, redirect_uri
 
 
@@ -1583,6 +1956,7 @@ def start_end_user(org: Organization, link) -> StartResult:
     server_id = link.server_id
     if mcp_features.hidden_server(org.pk, server_id):
         raise ConnectRefused("not_found", "Not found.", 404)
+    _require_usable_sign_in()
     entry = server_entry(org.pk, server_id, include_hidden=True)
     microsoft.require_microsoft_connect_enabled(entry, server_id=server_id)
     if not microsoft.platform_allowed(entry, server_id=server_id):
@@ -1813,8 +2187,9 @@ def callback_hidden(state) -> bool:
     )
 
 
-def complete(params, cookies) -> CompleteResult:
-    """Finish a connect from the query and browser cookies, single-use.
+def complete(params, cookies, part: str = "") -> CompleteResult:
+    """Finish a connect from the query and browser cookies, single-use. ``part``
+    is the ``issuer_part`` of the address the answer came to.
 
     Shared callbacks retain an unreachable state row through exchange as an
     additional fence (including for older workers). Publication also checks the
@@ -1849,13 +2224,13 @@ def complete(params, cookies) -> CompleteResult:
     if row is None:
         return CompleteResult(False, "invalid_state", cookie_name=name)
     try:
-        return _complete_consumed(row, params, cookies, name)  # type: ignore[no-any-return]
+        return _complete_consumed(row, params, cookies, name, part)  # type: ignore[no-any-return]
     finally:
         if row.mode == shared_account.SHARED:
             AgentccMCPConnectState.objects.filter(pk=row.pk).delete()
 
 
-def _complete_consumed(row, params, cookies, name):
+def _complete_consumed(row, params, cookies, name, part):
     if row.mode == AgentccMCPConnectState.Mode.END_USER:
         organization = row.organization
         identity = server_identity(row.organization_id, row.server_id)
@@ -1897,8 +2272,12 @@ def _complete_consumed(row, params, cookies, name):
                 app_id=app_id,
                 app_name=app_name,
                 account_mode=row.mode,
+                server_host=(host_of(entry.get("url")) or "") if entry else "",
             )
 
+    if part != _part_of(row.redirect_uri):
+        # This sign-in's vendor was given another address.
+        return done(False, "issuer_mismatch")
     if params.get("error") in _CLIENT_ERRORS:
         return done(False, "client_refused")
     if not hosted and params.get("error") == "access_denied":
@@ -2018,8 +2397,16 @@ def _console_attempt_entry(
 
 
 def _catalog_callback_app(entry) -> tuple[str, str]:
-    """Resolve a canonical app without using the server ID as a fallback."""
-    return "", ""
+    """The catalogue's id and name of the app, for the way back to its page and
+    the words on the way. ("", "") without one, and for a server that was moved
+    away from the catalogue's address: the server's own id is never used."""
+    app, record = _catalog_record(entry) if isinstance(entry, dict) else (None, None)
+    if app is None or not _on_catalog_host(entry, record):
+        return "", ""
+    app_id, name = app.get("id"), app.get("name")
+    if not isinstance(app_id, str) or not isinstance(name, str):
+        return "", ""
+    return app_id, name.strip()
 
 
 def _store_shared(row: AgentccMCPConnectState, tokens: _Tokens):
@@ -2259,7 +2646,12 @@ def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
         org_only = bool(row.org_only)
         try:
             issued, ref = connect_clients.issuing(
-                org, row.server_id, entry, row.client_id, org_only=org_only
+                org,
+                row.server_id,
+                entry,
+                row.client_id,
+                org_only=org_only,
+                issuer=row.issuer,
             )
         except ConnectorOAuthClientError:
             return None, "client_changed"

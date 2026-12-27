@@ -938,6 +938,26 @@ def _deadline_settings(deadline: ReadDeadline | None) -> dict[str, Any]:
     return settings
 
 
+def _wall_only_settings(
+    base: dict[str, Any], deadline: ReadDeadline | None
+) -> dict[str, Any]:
+    """Keep ``base`` and add only ``max_execution_time`` from ``deadline``."""
+    if deadline is None:
+        return base
+    return {
+        **base,
+        "max_execution_time": _deadline_settings(deadline)["max_execution_time"],
+    }
+
+
+def _norm(v: Any) -> str | None:
+    return (
+        None
+        if v in (None, "", "NULL", "00000000-0000-0000-0000-000000000000")
+        else str(v)
+    )
+
+
 class UnscopedSpanReadError(ValueError):
     """A span read that can return span content was called without a tenant
     scope (``project_id``, ``project_ids`` or ``org_id``).
@@ -2966,16 +2986,67 @@ class CHSpanReader:
     def totals_by_trace_ids(
         self, trace_ids: list[str], project_ids: list[str] | None = None
     ) -> dict[str, tuple[int | None, int | None, int | None]]:
-        """{trace_id: (latency_ms, prompt_tokens, completion_tokens)} summed
-        in CH — replaces materializing every span just to add three ints.
+        """{trace_id: (latency_ms, prompt_tokens, completion_tokens)} computed
+        in CH — replaces materializing every span just to read three ints.
 
-        No FINAL: analytics-aggregate convention (matches the dashboard query
-        builders) — an unmerged duplicate inflates a sum until the merge runs,
-        acceptable for summary stats and far cheaper on fat-row tables.
+        Latency comes from the trace's root span, deduplicated by taking the
+        newest version of each root candidate (``argMax`` by ``_version``) and
+        skipping roots whose newest version is deleted or has a parent,
+        matching the trace list query. Prompt and completion tokens are summed
+        across live rows of all spans without FINAL, so only token sums can be
+        inflated by an unmerged duplicate until the merge runs.
 
         ``project_ids`` (optional) scopes the read to known tenants so the
         primary-key prefix prunes the scan — pass whenever the caller knows the
         traces' project(s); omit for prior (cross-project) behavior."""
+        if not trace_ids:
+            return {}
+        unique_ids = list(dict.fromkeys(trace_ids))
+        where = ["trace_id IN %(trace_ids)s"]
+        base_params: dict[str, Any] = {}
+        if project_ids:
+            where.append("project_id IN %(project_ids)s")
+            base_params["project_ids"] = tuple(project_ids)
+        scope = " AND ".join(where)
+        sql = (
+            "SELECT t.trace_id, r.lat, t.pt, t.ct FROM ("
+            " SELECT trace_id, sum(prompt_tokens) AS pt, "
+            " sum(completion_tokens) AS ct "
+            f" FROM spans WHERE {scope} AND is_deleted = 0 "
+            " GROUP BY trace_id"
+            ") AS t LEFT JOIN ("
+            " SELECT trace_id, max(latest_lat) AS lat FROM ("
+            "  SELECT project_id, trace_id, id, "
+            "  argMax(latency_ms, _version) AS latest_lat, "
+            "  argMax(parent_span_id, _version) AS latest_parent, "
+            "  argMax(is_deleted, _version) AS latest_is_deleted "
+            f"  FROM spans WHERE {scope} AND id IN ("
+            f"   SELECT id FROM spans WHERE {scope} AND parent_span_id = ''"
+            "  ) "
+            "  GROUP BY project_id, trace_id, id "
+            "  HAVING latest_is_deleted = 0 AND latest_parent = ''"
+            " ) GROUP BY trace_id"
+            ") AS r ON r.trace_id = t.trace_id"
+        )
+        result: dict[str, tuple[int | None, int | None, int | None]] = {}
+        for start in range(0, len(unique_ids), _FEED_TRACE_BATCH_SIZE):
+            batch = unique_ids[start : start + _FEED_TRACE_BATCH_SIZE]
+            rows = self._client.query(
+                sql,
+                parameters={**base_params, "trace_ids": tuple(batch)},
+            ).result_rows
+            for tid, lat, pt, ct in rows:
+                result[str(tid)] = (
+                    int(lat) if lat else None,
+                    int(pt) if pt else None,
+                    int(ct) if ct else None,
+                )
+        return result
+
+    def cost_by_trace_ids(
+        self, trace_ids: list[str], project_ids: list[str] | None = None
+    ) -> dict[str, float | None]:
+        """{trace_id: summed span cost}; None where a priced span's cost is unknown."""
         if not trace_ids:
             return {}
         where = ["trace_id IN %(trace_ids)s", "is_deleted = 0"]
@@ -2984,21 +3055,11 @@ class CHSpanReader:
             where.append("project_id IN %(project_ids)s")
             params["project_ids"] = tuple(project_ids)
         rows = self._client.query(
-            "SELECT trace_id, sum(latency_ms) AS lat, "
-            "sum(prompt_tokens) AS pt, sum(completion_tokens) AS ct "
-            "FROM spans "
-            f"WHERE {' AND '.join(where)} "
-            "GROUP BY trace_id",
+            f"SELECT trace_id, {_COMPLETE_COST_SUM} AS cost FROM spans "
+            f"WHERE {' AND '.join(where)} GROUP BY trace_id",
             parameters=params,
         ).result_rows
-        return {
-            str(tid): (
-                int(lat) if lat else None,
-                int(pt) if pt else None,
-                int(ct) if ct else None,
-            )
-            for tid, lat, pt, ct in rows
-        }
+        return {str(tid): _known_cost(c) for tid, c in rows}
 
     # ─── Children of a parent span ────────────────────────────────────────────
     def list_by_parent(
@@ -3922,16 +3983,16 @@ class CHSpanReader:
             for sid, pid, tid in rows
         }
 
-    def root_ids_by_trace_ids(
-        self, trace_ids: list[str], project_ids: list[str] | None = None
-    ) -> dict[str, tuple[str, str | None]]:
-        """``{trace_id: (root_span_id, project_id)}`` reading only id/trace_id/
-        project_id — leaner than ``roots_by_trace_ids`` (whose lean select still
-        reads input/output), to dodge the CH OOM (code 241) on fat voice roots.
-        ``project_ids`` (optional) prunes the scan via the sort-key prefix.
-        Ordered so the first parentless span per trace wins."""
+    def _root_id_rows(
+        self,
+        trace_ids: list[str],
+        *,
+        project_ids: list[str] | None = None,
+        org_id: str | None = None,
+        deadline: ReadDeadline | None = None,
+    ) -> list[tuple[str, str, str | None]]:
         if not trace_ids:
-            return {}
+            return []
         # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = [
             "trace_id IN %(trace_ids)s",
@@ -3941,28 +4002,59 @@ class CHSpanReader:
         if project_ids:
             where.append("project_id IN %(project_ids)s")
             params["project_ids"] = tuple(project_ids)
+        if org_id:
+            where.append("org_id = %(oid)s")
+            params["oid"] = str(org_id)
         rows = self._client.query(
             "SELECT id, toString(trace_id) AS trace_id_str, "
             "toString(project_id) AS project_id_str FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
             "ORDER BY trace_id, start_time, id",
             parameters=params,
-            settings=_FINAL_SKIP_INDEX_SETTINGS,
+            settings=_wall_only_settings(_FINAL_SKIP_INDEX_SETTINGS, deadline),
         ).result_rows
+        return [(str(sid), str(tid), _norm(pid)) for sid, tid, pid in rows]
 
-        def _norm(v: Any) -> str | None:
-            return (
-                None
-                if v in (None, "", "NULL", "00000000-0000-0000-0000-000000000000")
-                else str(v)
-            )
-
+    def root_ids_by_trace_ids(
+        self,
+        trace_ids: list[str],
+        project_ids: list[str] | None = None,
+        *,
+        deadline: ReadDeadline | None = None,
+    ) -> dict[str, tuple[str, str | None]]:
+        """``{trace_id: (root_span_id, project_id)}`` reading only id/trace_id/
+        project_id — leaner than ``roots_by_trace_ids`` (whose lean select still
+        reads input/output), to dodge the CH OOM (code 241) on fat voice roots.
+        ``project_ids`` (optional) prunes the scan via the sort-key prefix.
+        Ordered so the first parentless span per trace wins."""
+        rows = self._root_id_rows(trace_ids, project_ids=project_ids, deadline=deadline)
         result: dict[str, tuple[str, str | None]] = {}
         for sid, tid, pid in rows:
-            tid = str(tid)
             if tid not in result:  # first root per trace wins
-                result[tid] = (str(sid), _norm(pid))
+                result[tid] = (sid, pid)
         return result
+
+    def all_root_ids_by_trace_ids(
+        self,
+        trace_ids: list[str],
+        *,
+        project_id: str | None = None,
+        org_id: str | None = None,
+        deadline: ReadDeadline | None = None,
+    ) -> list[tuple[str, str | None]]:
+        """Every parentless span's ``(span_id, project_id)`` for ``trace_ids``,
+        reading only id/trace_id/project_id in ``(trace_id, start_time, id)``
+        order without collapsing multi-root traces."""
+        _require_scope(
+            "all_root_ids_by_trace_ids", project_id=project_id, org_id=org_id
+        )
+        rows = self._root_id_rows(
+            trace_ids,
+            project_ids=[str(project_id)] if project_id else None,
+            org_id=org_id,
+            deadline=deadline,
+        )
+        return [(sid, pid) for sid, _tid, pid in rows]
 
     def _reads_ids_at_once(
         self, trace_ids: list[str], project_ids: list[str] | None

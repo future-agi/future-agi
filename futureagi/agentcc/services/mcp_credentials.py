@@ -55,8 +55,8 @@ import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from functools import partial
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -71,7 +71,9 @@ from agentcc.contracts.gateway_admin import (
     MCPOrgConfig,
     MCPServerCredential,
 )
+from agentcc.mcp_settings import MCP_CREDENTIAL_PLACEHOLDER
 from agentcc.models.mcp_credential import URL_MAX_LENGTH, AgentccMCPCredential
+from agentcc.models.mcp_oauth import AgentccMCPRegistrationHost
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import (
     config_push,
@@ -126,9 +128,6 @@ URL_VARIABLE = "url_variable"
 PLACEMENTS = (HEADER, QUERY, URL_VARIABLE)
 _QUERY_NAME = re.compile(r"^[A-Za-z0-9._~-]{1,64}$")
 _VARIABLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,31}$")
-_CATALOG_BUNDLE_PATH = (
-    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json.gz"
-)
 
 
 def _field_input_names(contract_model, field_name: str) -> set[str]:
@@ -152,7 +151,7 @@ def _server_catalog_ref(entry: dict) -> str | None:
 
 
 def _connector_catalog_parts():
-    return connector_catalog_parts.load(_CATALOG_BUNDLE_PATH)
+    return connector_catalog_parts.load(connector_catalog_parts.bundle_path())
 
 
 # mcp.managed_tools under every spelling the contract reads, managed_tools first.
@@ -798,6 +797,37 @@ def use_managed(org: Organization, server_id: str, actor: User | None) -> dict:
         "revoked": [str(pk) for pk in revoked],
         "gateway_synced": is_gateway_synced(warnings),
     }
+
+
+# How exact "Last used" is, and so how often a busy credential is written.
+LAST_USED_RESOLUTION = timedelta(minutes=1)
+
+
+def note_shared_use(org_id, used: dict[str, datetime]) -> None:
+    """Keep when the org's shared static credentials were last used: ``used`` has
+    the newest call sent to each server. Only a credential that the active config
+    sends counts, and no call from before it was stored. (An account that is signed
+    in is noted where its token is fetched, mcp_upstream_tokens.)"""
+    rows = AgentccMCPCredential.objects.filter(
+        organization_id=org_id,
+        server_id__in=used,
+        scope=Scope.SHARED,
+        status=Status.ACTIVE,
+        kind__in=STATIC_KINDS,
+    )
+    due = [
+        row
+        for row in rows
+        if (at := used[row.server_id]) >= row.created_at
+        and (row.last_used_at is None or at >= row.last_used_at + LAST_USED_RESOLUTION)
+    ]
+    mcp = _active_mcp(org_id) if due else {}
+    for row in due:
+        if pushes_credential(mcp, row):
+            at = used[row.server_id]
+            AgentccMCPCredential.objects.filter(
+                Q(last_used_at__isnull=True) | Q(last_used_at__lt=at), pk=row.pk
+            ).update(last_used_at=at)
 
 
 def assemble_for_push(org_id) -> dict[str, dict[str, str]]:
@@ -1499,8 +1529,10 @@ def _locked_oauth_client(credential: AgentccMCPCredential) -> AgentccMCPCredenti
 def _revoke_server_clients(org: Organization, server_ids, reason: str) -> list:
     """Revoke the active org client keyed to each of ``server_ids``; returns
     their ids. An id no client can be keyed to (a managed one, or one a
-    forged config holds) has none. The caller holds the lock, and each
-    revocation is logged once its transaction commits."""
+    forged config holds) has none. The registration host an admin confirmed
+    for such a server is forgotten with it: the yes was for that server. The
+    caller holds the lock, and each revocation is logged once its transaction
+    commits."""
     keys = [
         f"server:{server_id}"
         for server_id in server_ids
@@ -1510,6 +1542,10 @@ def _revoke_server_clients(org: Organization, server_ids, reason: str) -> list:
     ]
     if not keys:
         return []
+    AgentccMCPRegistrationHost.objects.filter(
+        organization=org,
+        server_id__in=[key.removeprefix("server:") for key in keys],
+    ).delete()
     rows = list(
         AgentccMCPCredential.objects.filter(
             organization=org,
@@ -1842,6 +1878,113 @@ def console_server_entry(
     if credential:
         entry["credential"] = credential
     return entry
+
+
+def sent_servers(mcp) -> dict:
+    """``mcp.servers`` as a request has it, a server set to null included."""
+    servers = mcp.get("servers") if isinstance(mcp, dict) else None
+    return servers if isinstance(servers, dict) else {}
+
+
+def without_kept_secret(entry, shown):
+    """``entry`` without each ``auth`` value that ``shown`` has as the placeholder
+    a read shows: the vault keeps the stored one when none is sent."""
+    auth, shown_auth = entry.get("auth"), shown.get("auth")
+    if not isinstance(auth, dict) or not isinstance(shown_auth, dict):
+        return entry
+    kept = {
+        key: value
+        for key, value in auth.items()
+        if shown_auth.get(key) != MCP_CREDENTIAL_PLACEHOLDER
+    }
+    return {**entry, "auth": kept}
+
+
+def vault_sent_tokens(
+    org: Organization, value, stored, *, sent, shown, actor: User | None
+):
+    """``value`` (an mcp section a general route is about to save) with each
+    token or key the request sends moved into the vault, as update-mcp-server
+    does (``console_server_entry``); ``auth: {type: none}`` revokes the shared
+    one. Refused: a secret in any other place, and a stored credential whose
+    server moves to another origin without a new one.
+
+    ``sent`` is the request's own section: a server it gives no ``auth`` stays
+    as ``value`` has it. ``shown`` is ``value`` with every kept secret as the
+    placeholder. ``stored`` is the active version's section. The caller holds
+    the org lock and saves in the same transaction."""
+    named, held = _server_entries(sent), _server_entries(stored)
+    entries = _server_entries(value)
+    changed = {}
+    for server_id in sorted(named.keys() & entries.keys()):
+        if not isinstance(named[server_id].get("auth"), dict):
+            continue
+        entry = without_kept_secret(
+            entries[server_id], _server_entries(shown)[server_id]
+        )
+        new = _sent_secret(entry.get("auth"))
+        header = _sent_header(entry.get("auth")) if new is None else None
+        old = held.get(server_id) or {}
+        if new is None:
+            if not header:
+                continue
+            old_auth = old.get("auth")
+            if (
+                isinstance(old_auth, dict)
+                and old_auth.get("type") == Kind.API_KEY
+                and old_auth.get("header") == header
+            ):
+                continue
+        credential, old_credential = entry.get("credential"), old.get("credential")
+        mode = credential.get("mode") if isinstance(credential, dict) else None
+        if new is _REMOVE and (
+            mode not in (None, "none", "shared")
+            or (
+                entry["auth"] == old.get("auth")
+                and credential == old_credential
+                and not moves_origin(old.get("url"), entry.get("url"))
+            )
+        ):
+            # Read and sent back: a server without a shared credential, or one
+            # stored with this auth beside the credential in use.
+            continue
+        if (
+            isinstance(credential, dict)
+            and isinstance(old_credential, dict)
+            and credential.get("secret") == old_credential.get("secret")
+        ):
+            # A stored one the new token replaces, not one the request sends.
+            kept = {k: v for k, v in credential.items() if k != "secret"}
+            entry = {**entry, "credential": kept}
+        changed[server_id] = console_server_entry(
+            org, server_id, entry, old, actor=actor
+        )
+    if changed:
+        value = {**value, "servers": {**value["servers"], **changed}}
+    kept_secrets = config_secrets(stored)
+    if added := sorted(
+        path
+        for path, secret in config_secrets(value).items()
+        if kept_secrets.get(path) != secret
+    ):
+        raise SecretInRequest(
+            f"{', '.join(added)} cannot be saved in an org config. Send a server's "
+            "token or key as its auth.token or auth.key, and a managed app's to "
+            "/agentcc/mcp/credentials/."
+        )
+    # A server where each person signs in uses no shared credential, and the push
+    # holds one it still names back from another origin (at_bound_origin).
+    kept = {
+        server_id: entry
+        for server_id, entry in _server_entries(value).items()
+        if server_id not in changed
+        and _entry_reference(value, server_id).get("mode") != "per_user"
+    }
+    if moved := credential_origin_moves({"servers": kept}, stored):
+        raise MCPCredentialOriginChanged(
+            f"{', '.join(moved)} {ORIGIN_CHANGED_MESSAGE}."
+        )
+    return value
 
 
 def set_reference(config, server_id: str, credential, state: str) -> None:

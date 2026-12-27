@@ -70,6 +70,9 @@ vi.mock("./RequestTable", async (importOriginal) => {
 });
 vi.mock("ag-grid-react", () => import("./__tests__/fakeAgGrid"));
 
+vi.mock("../hooks/useGatewayAdmin", () => ({
+  useGatewayAdmin: () => ({ canEdit: true }),
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 vi.mock("./FilterPanel", async (importOriginal) => {

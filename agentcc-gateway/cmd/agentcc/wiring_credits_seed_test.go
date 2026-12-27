@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,5 +84,46 @@ func TestInitCreditsSeedsWhenRedisComesBack(t *testing.T) {
 	balance, err := rdb.Get(context.Background(), prefix+id).Int64()
 	if status != http.StatusOK || balance != 9_900_000 {
 		t.Errorf("HTTP %d and balance %d (%v), want 200 and 9900000", status, balance, err)
+	}
+}
+
+// Without Redis, a restart forgets what the prepaid keys spent. The gateway says so once at
+// the start, with their number and not their names.
+func TestStartWarnsOfPrepaidKeysWithoutRedis(t *testing.T) {
+	const warning = "Prepaid keys without Redis start again at credit_balance"
+	prepaid := config.AuthKeyConfig{Name: "prepaid-one", Key: "sk-agentcc-warn-1", KeyType: "managed", CreditBalance: 10}
+	second := config.AuthKeyConfig{Name: "prepaid-two", Key: "sk-agentcc-warn-2", KeyType: "managed", CreditBalance: 5}
+	byok := config.AuthKeyConfig{Name: "own-key", Key: "sk-agentcc-warn-3", KeyType: "byok"}
+	noBalance := config.AuthKeyConfig{Name: "no-balance", Key: "sk-agentcc-warn-4", KeyType: "managed"}
+	store := redisstate.NewCreditStore(nil, "test:")
+	for _, tc := range []struct {
+		name  string
+		keys  []config.AuthKeyConfig
+		store *redisstate.CreditStore
+		want  string
+	}{
+		{"prepaid keys", []config.AuthKeyConfig{prepaid, byok, second, noBalance}, nil, "prepaid_keys=2"},
+		{"no prepaid key", []config.AuthKeyConfig{byok, noBalance}, nil, ""},
+		{"with Redis", []config.AuthKeyConfig{prepaid}, store, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			keys := auth.NewKeyStore(config.AuthConfig{Enabled: true, Keys: tc.keys})
+			log := captureStartLog(t, func() {
+				d := &wiringDeps{cfg: config.DefaultConfig(), keyStore: keys, creditStore: tc.store, ctx: t.Context()}
+				if err := initCredits(d); err != nil {
+					t.Fatal(err)
+				}
+			})
+			want := 0
+			if tc.want != "" {
+				want = 1
+			}
+			if n := strings.Count(log, warning); n != want || !strings.Contains(log, tc.want) {
+				t.Errorf("the warning appears %d times, want %d with %q:\n%s", n, want, tc.want, log)
+			}
+			if want == 1 && strings.Contains(log, prepaid.Name) {
+				t.Errorf("the log names a key:\n%s", log)
+			}
+		})
 	}
 }

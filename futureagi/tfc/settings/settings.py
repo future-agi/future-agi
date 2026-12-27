@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from tfc.logging import configure_structlog, get_logging_config, init_sentry
 from tfc.settings.bundled_object_storage import apply_bundled_store_keys
 from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
+from tfc.settings.retention_deletes import read_retention_deletes
 from tfc.settings.runtime_setting_specs import (
     RUNTIME_NUMERIC_SETTING_SPECS as _runtime_numeric_setting_specs,
 )
@@ -294,6 +295,8 @@ CORS_ALLOW_HEADERS = (
         "idempotency-key",
         # Immutable Context continuations carry the credential-bound lease.
         "x-context-resolution",
+        # The web app names the unit of a run credit limit it saves.
+        "x-fi-credit-unit",
         "sentry-trace",
         "baggage",
         "traceparent",
@@ -454,6 +457,12 @@ def _env_switch(name: str, default: bool) -> bool:
     if value in {"0", "false", "no", "off"}:
         return False
     raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+# Whether the nightly retention jobs delete expired data for good. None, not set: they
+# count and log it, and delete only by days that the people of a self-hosted server
+# entered themselves (tfc/retention_switch.py).
+RETENTION_DELETES_DATA = read_retention_deletes(os.getenv("RETENTION_DELETES_DATA"))
 
 
 # The Django admin at admin/. Off: its URLs are not registered, so every admin
@@ -2880,6 +2889,11 @@ ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true
 PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
     os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
 )
+# Mails to owners and workspace admins when a plan limit or used-up credits block their
+# continuous evals. Each blocked eval records why either way.
+EVAL_BLOCK_EMAILS_ENABLED = (
+    os.getenv("EVAL_BLOCK_EMAILS_ENABLED", "false").strip().lower() == "true"
+)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 AGENTCC_BILLING_REDIS_URL = os.getenv("AGENTCC_BILLING_REDIS_URL", "").strip()
@@ -2944,6 +2958,23 @@ SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
 # queue-to-outcome p99 and longest successes, including retries and fallback.
 # Cross-pod publisher admission, renewal and frame p99 must be < half the TTL.
 PROMPT_JOB_DELIVERY_V1 = False
+
+
+def _platform_ai_prices_at(env, *, cloud):
+    """The last instant whose model prices the platform's own AI features
+    charge; None follows the price schedule. Unset or blank, Cloud keeps the
+    prices of 31 December 2026, a self-hosted install the current ones."""
+    name = "PLATFORM_AI_PRICES_AT"
+    value = env.get(name, "").strip()
+    if value.lower() == "current" or not (value or cloud):
+        return None
+    return env_datetime(name, env={name: value or "2026-12-31T23:59:59+00:00"})
+
+
+# The API and the workers must agree. The gateway and trace costs don't read it.
+PLATFORM_AI_PRICES_AT = _platform_ai_prices_at(
+    os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT)
+)
 
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
 # rabbitmq. With one web process the layer lives in memory and needs no broker;
@@ -3287,6 +3318,7 @@ from .sql_workbench import (  # noqa: E402,F401
     SQL_WORKBENCH_ESTIMATES_PER_MINUTE,
     SQL_WORKBENCH_MAX_ACTOR_QUERIES_24H,
     SQL_WORKBENCH_MAX_ACTOR_RESULT_BYTES_24H,
+    SQL_WORKBENCH_MAX_ORG_ACTIVE_QUERIES,
     SQL_WORKBENCH_MAX_ORG_QUERIES_24H,
     SQL_WORKBENCH_MAX_ORG_RESULT_BYTES_24H,
     SQL_WORKBENCH_RESULT_CACHE_SECONDS,

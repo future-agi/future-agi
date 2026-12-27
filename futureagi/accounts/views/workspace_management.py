@@ -2189,27 +2189,15 @@ def _org_delete_refusal_response(gm, refusal):
 
 
 def _retire_user_gateway_keys_in_atomic(target) -> None:
-    """Lock and mark REVOKED every active AgentccAPIKey belonging to ``target``
-    across all organizations before account deletion, and schedule gateway
-    revocations on commit so no ACTIVE gateway key is left orphaned with
-    ``user=None``."""
-    from functools import partial
-
-    from agentcc.models.api_key import AgentccAPIKey
-    from agentcc.services.auth_bridge import revoke_gateway_key_best_effort
-
-    active_keys = list(
-        AgentccAPIKey._base_manager.select_for_update()
-        .filter(user=target, status=AgentccAPIKey.ACTIVE)
-        .order_by("pk")
+    """Lock and mark REVOKED every active AgentccAPIKey (and any live
+    deployment grants tied to those keys) belonging to ``target`` across all
+    organizations before account deletion, scheduling gateway revocations on
+    commit."""
+    from accounts.services.gateway_key_refs import (
+        revoke_member_gateway_keys_in_atomic,
     )
-    if not active_keys:
-        return
-    pks = [k.pk for k in active_keys]
-    gw_ids = [k.gateway_key_id for k in active_keys if k.gateway_key_id]
-    AgentccAPIKey._base_manager.filter(pk__in=pks).update(status=AgentccAPIKey.REVOKED)
-    for gw_id in gw_ids:
-        transaction.on_commit(partial(revoke_gateway_key_best_effort, gw_id))
+
+    revoke_member_gateway_keys_in_atomic(None, target.pk)
 
 
 def _publish_key_revocations_on_commit(target) -> None:

@@ -9,10 +9,12 @@ import { useCanManageDeployments } from "src/sections/omega/code/manageRole";
 import { isBusy, relativeTime } from "../../lib/format";
 import {
   deleteFailureOf,
+  hasRunSince,
   holdFailureOf,
   holdOf,
-  isDown,
+  isStartingAgain,
   restsAtZero,
+  runsWhileStopped,
   startWaitOf,
   startWaitWords,
 } from "../../lib/holdState";
@@ -37,9 +39,13 @@ function leftOf(hold, deployment) {
       "It answers no calls, and part of it may be gone already.",
       Number.isSafeInteger(deployment.liveRevision) && RESTART_SHOWS,
     );
-  if (hold?.kind === "paused")
+  if (hold?.kind === "paused" && !hasRunSince(deployment))
     return "Part of it may be gone already, so it may not start again.";
-  if (!hold && restsAtZero(deployment) && !isBusy(deployment.status))
+  const isResting =
+    !hold && restsAtZero(deployment) && !isBusy(deployment.status);
+  if ((isResting || hold?.kind === "paused") && hasRunSince(deployment))
+    return "It has run since then, but part of what belongs to it may be gone already.";
+  if (isResting)
     return `It is asleep, and part of it may be gone already, so the next call may not start it. ${RESTART_SHOWS}`;
   return !hold && deployment.health?.status === "ok"
     ? "The agent still runs, but part of what belongs to it may be gone already."
@@ -58,7 +64,7 @@ function wordsOf(hold, deployment) {
     // Whoever asked for a pause must know that the server will start it.
     const unpaused = failed?.kind === "pause";
     return {
-      title: `${name} is down`,
+      title: `${name} is ${isStartingAgain(deployment) ? "starting again" : "down"}`,
       // The server's own words say what it does about it.
       text: sentences(
         waits,
@@ -121,10 +127,10 @@ function wordsOf(hold, deployment) {
         };
       return {
         title: `${name} is stopped`,
-        // A stop holds calls at the public address. An agent without one keeps
-        // running, and its own address still answers.
+        // A stop holds calls at the public address. An agent without one that
+        // keeps running still answers at its own address.
         text:
-          isHostOnly(deployment) && !deployment.suspended && !isDown(deployment)
+          isHostOnly(deployment) && runsWhileStopped(deployment)
             ? `It was stopped${since} through the API: its schedules do not run and it cannot be changed. Programs on the machine it runs on can still call it. To shut it down, pause it.`
             : sentences(
                 `It was stopped${since} through the API: it answers no calls and its schedules do not run.`,
@@ -190,7 +196,7 @@ export default function HoldNotice({ deployment, onDeleted }) {
           {words.reason && ` Reason: ${words.reason}`}
           {words.action &&
             !canManage &&
-            ` Ask a workspace owner or admin to ${ASK[words.action]}.`}
+            ` Ask an owner or admin of the organization to ${ASK[words.action]}.`}
         </Alert>
       )}
       {failure && (
@@ -203,7 +209,8 @@ export default function HoldNotice({ deployment, onDeleted }) {
         >
           <AlertTitle>{deployment.name} was not fully deleted</AlertTitle>
           {sentences(failure, leftOf(hold, deployment))}
-          {!canManage && ` Ask a workspace owner or admin to delete it again.`}
+          {!canManage &&
+            ` Ask an owner or admin of the organization to delete it again.`}
         </Alert>
       )}
       <ManageDialog

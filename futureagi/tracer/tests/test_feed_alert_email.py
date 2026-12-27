@@ -1,5 +1,6 @@
 """Unit coverage for Error Feed email + optional Slack alert destinations."""
 
+from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -12,6 +13,7 @@ from integrations.models import (
 )
 from tfc.utils import email_unsubscribe as eu
 from tracer.models.feed_alert import (
+    DELIVERY_SKIPPED_RULE_DISABLED,
     ErrorFeedAlertDelivery,
     ErrorFeedAlertIssueState,
     ErrorFeedAlertRule,
@@ -715,3 +717,268 @@ class TestErrorFeedEmailAlerts:
         assert "adjust thresholds" in html_body
         assert "Open the issue in Error Feed" not in html_body
         assert "edit or pause this rule" not in html_body
+
+    def test_dual_channel_rule_reports_failed_slack_when_email_sent(
+        self,
+        monkeypatch,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        slack_connection,
+        issue,
+    ):
+        monkeypatch.setattr(rules, "check_ee_feature", lambda *args, **kwargs: None)
+        rule = ErrorFeedAlertRule.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            project=observe_project,
+            name="Dual channel health",
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+            slack_enabled=True,
+            slack_connection=slack_connection,
+            slack_channel_id="C99999999",
+            slack_channel_name="incidents",
+            email_enabled=True,
+            email_recipients=["alerts@example.com"],
+            cooldown_seconds=300,
+        )
+        event = ErrorFeedIssueEvent.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=observe_project,
+            cluster=issue,
+            event_kind="new_issue",
+            source_key=f"dual-health:{issue.id}",
+            before={},
+            after=events.issue_snapshot(issue),
+        )
+        slack_delivery = ErrorFeedAlertDelivery.no_workspace_objects.create(
+            rule=rule,
+            event=event,
+            cluster=issue,
+            channel_id=rule.slack_channel_id,
+            status=FeedAlertDeliveryStatus.FAILED,
+            error_code="channel_not_found",
+        )
+        email_delivery = ErrorFeedAlertDelivery.no_workspace_objects.create(
+            rule=rule,
+            event=event,
+            cluster=issue,
+            channel_id=events.EMAIL_DELIVERY_CHANNEL_ID,
+            status=FeedAlertDeliveryStatus.SENT,
+            error_code="",
+        )
+        ErrorFeedAlertDelivery.no_workspace_objects.filter(pk=email_delivery.pk).update(
+            created_at=slack_delivery.created_at + timedelta(seconds=1)
+        )
+
+        detail = rules.get_rule(
+            rule_id=rule.id, organization=organization, workspace=workspace
+        )
+        listed = rules.list_rules(organization=organization, workspace=workspace)
+        listed_rule = next(item for item in listed if item["id"] == str(rule.id))
+
+        assert detail["health"] == "failed"
+        assert detail["failure_reason"] == "channel_not_found"
+        assert listed_rule["health"] == "failed"
+        assert listed_rule["failure_reason"] == "channel_not_found"
+
+    def test_newer_successful_event_clears_older_slack_failure(
+        self,
+        monkeypatch,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        slack_connection,
+        issue,
+    ):
+        monkeypatch.setattr(rules, "check_ee_feature", lambda *args, **kwargs: None)
+        rule = ErrorFeedAlertRule.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            project=observe_project,
+            name="Dual channel recovery",
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+            slack_enabled=True,
+            slack_connection=slack_connection,
+            slack_channel_id="C99999999",
+            slack_channel_name="incidents",
+            email_enabled=True,
+            email_recipients=["alerts@example.com"],
+            cooldown_seconds=300,
+        )
+        older_event = ErrorFeedIssueEvent.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=observe_project,
+            cluster=issue,
+            event_kind="new_issue",
+            source_key=f"older-fail:{issue.id}",
+            before={},
+            after=events.issue_snapshot(issue),
+        )
+        older_slack = ErrorFeedAlertDelivery.no_workspace_objects.create(
+            rule=rule,
+            event=older_event,
+            cluster=issue,
+            channel_id=rule.slack_channel_id,
+            status=FeedAlertDeliveryStatus.FAILED,
+            error_code="channel_not_found",
+        )
+        older_email = ErrorFeedAlertDelivery.no_workspace_objects.create(
+            rule=rule,
+            event=older_event,
+            cluster=issue,
+            channel_id=events.EMAIL_DELIVERY_CHANNEL_ID,
+            status=FeedAlertDeliveryStatus.SENT,
+            error_code="",
+        )
+        newer_event = ErrorFeedIssueEvent.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=observe_project,
+            cluster=issue,
+            event_kind="new_issue",
+            source_key=f"newer-ok:{issue.id}",
+            before={},
+            after=events.issue_snapshot(issue),
+        )
+        newer_slack = ErrorFeedAlertDelivery.no_workspace_objects.create(
+            rule=rule,
+            event=newer_event,
+            cluster=issue,
+            channel_id=rule.slack_channel_id,
+            status=FeedAlertDeliveryStatus.SENT,
+            error_code="",
+        )
+        newer_email = ErrorFeedAlertDelivery.no_workspace_objects.create(
+            rule=rule,
+            event=newer_event,
+            cluster=issue,
+            channel_id=events.EMAIL_DELIVERY_CHANNEL_ID,
+            status=FeedAlertDeliveryStatus.SENT,
+            error_code="",
+        )
+        base_time = older_slack.created_at
+        ErrorFeedAlertDelivery.no_workspace_objects.filter(pk=older_email.pk).update(
+            created_at=base_time + timedelta(seconds=1)
+        )
+        ErrorFeedAlertDelivery.no_workspace_objects.filter(pk=newer_slack.pk).update(
+            created_at=base_time + timedelta(seconds=10)
+        )
+        ErrorFeedAlertDelivery.no_workspace_objects.filter(pk=newer_email.pk).update(
+            created_at=base_time + timedelta(seconds=11)
+        )
+
+        detail = rules.get_rule(
+            rule_id=rule.id, organization=organization, workspace=workspace
+        )
+        assert detail["health"] == "healthy"
+        assert detail["failure_reason"] is None
+
+    def test_paused_rule_delivery_is_skipped_not_failed(
+        self,
+        monkeypatch,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        slack_connection,
+        issue,
+    ):
+        monkeypatch.setattr(rules, "check_ee_feature", lambda *args, **kwargs: None)
+        rule = ErrorFeedAlertRule.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            project=observe_project,
+            name="Paused rule skip",
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+            slack_enabled=True,
+            slack_connection=slack_connection,
+            slack_channel_id="C99999999",
+            slack_channel_name="incidents",
+            email_enabled=True,
+            email_recipients=["alerts@example.com"],
+            cooldown_seconds=300,
+        )
+        events.record_issue_event(
+            cluster=issue, before=None, source_key=f"paused-skip:{issue.id}"
+        )
+        event = ErrorFeedIssueEvent.no_workspace_objects.get(
+            source_key=f"paused-skip:{issue.id}"
+        )
+        events._queue_event(event)
+        deliveries = list(
+            ErrorFeedAlertDelivery.no_workspace_objects.filter(rule=rule, event=event)
+        )
+        assert len(deliveries) == 2
+
+        ErrorFeedAlertRule.no_workspace_objects.filter(pk=rule.pk).update(enabled=False)
+        for delivery in deliveries:
+            events._send_delivery(delivery.id)
+            delivery.refresh_from_db()
+            assert delivery.status == FeedAlertDeliveryStatus.FAILED
+            assert delivery.error_code == DELIVERY_SKIPPED_RULE_DISABLED
+
+        detail = rules.get_rule(
+            rule_id=rule.id, organization=organization, workspace=workspace
+        )
+        assert detail["health"] == "healthy"
+        assert detail["failure_reason"] is None
+
+    def test_inactive_slack_connection_still_reports_failed(
+        self,
+        monkeypatch,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        slack_connection,
+        issue,
+    ):
+        monkeypatch.setattr(rules, "check_ee_feature", lambda *args, **kwargs: None)
+        rule = ErrorFeedAlertRule.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            project=observe_project,
+            name="Inactive Slack rule",
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+            slack_enabled=True,
+            slack_connection=slack_connection,
+            slack_channel_id="C99999999",
+            slack_channel_name="incidents",
+            email_enabled=False,
+            email_recipients=[],
+            cooldown_seconds=300,
+        )
+        events.record_issue_event(
+            cluster=issue, before=None, source_key=f"inactive-slack:{issue.id}"
+        )
+        event = ErrorFeedIssueEvent.no_workspace_objects.get(
+            source_key=f"inactive-slack:{issue.id}"
+        )
+        events._queue_event(event)
+        delivery = ErrorFeedAlertDelivery.no_workspace_objects.get(
+            rule=rule, event=event, channel_id=rule.slack_channel_id
+        )
+
+        IntegrationConnection.no_workspace_objects.filter(
+            pk=slack_connection.pk
+        ).update(deleted=True)
+        events._send_delivery(delivery.id)
+        delivery.refresh_from_db()
+
+        assert delivery.status == FeedAlertDeliveryStatus.FAILED
+        assert delivery.error_code == "rule_or_integration_unavailable"
+
+        detail = rules.get_rule(
+            rule_id=rule.id, organization=organization, workspace=workspace
+        )
+        assert detail["health"] == "failed"
+        assert detail["failure_reason"] == "rule_or_integration_unavailable"

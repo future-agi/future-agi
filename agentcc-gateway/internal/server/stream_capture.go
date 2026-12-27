@@ -15,6 +15,10 @@ const maxStreamCaptureBytes = 2 << 20
 const maxStreamCaptureChoices = 128
 const maxStreamCaptureTools = 128
 
+// maxHeldStreamTools bounds the calls of a held stream, over all its choices: an answer
+// with many of them can still be read.
+const maxHeldStreamTools = 32 << 10
+
 // streamCapture reconstructs the response for post-plugins and full-body logs.
 // It is enabled only for an answer reader or a sink that records bodies.
 // The client still receives the original deltas, never this reconstruction.
@@ -27,6 +31,9 @@ type streamCapture struct {
 	beyondText bool
 	// holdAll uses the held stream's larger, still finite byte budget.
 	limit int
+	calls int // over all choices
+	// closesCalls gives the arguments of a call that was cut off as JSON (closedJSON).
+	closesCalls bool
 }
 
 type capturedChoice struct {
@@ -35,7 +42,8 @@ type capturedChoice struct {
 	finishReason       string
 	nativeFinishReason string
 	tools              []*capturedTool
-	function           *capturedTool // the legacy function_call: one, with no id or type
+	toolAt             map[int]*capturedTool // by their index
+	function           *capturedTool         // the legacy function_call: one, with no id or type
 	refusal            strings.Builder
 	hasRefusal         bool
 	audio              *models.MessageAudio
@@ -47,6 +55,7 @@ type capturedTool struct {
 	index     int
 	id        string
 	kind      string
+	custom    bool // its parts are those of a custom tool's call
 	name      strings.Builder
 	arguments strings.Builder
 	// firstPart is the length of the name's first part. split says that a
@@ -65,6 +74,16 @@ func (t *capturedTool) callName() string {
 		return name[:t.firstPart]
 	}
 	return name
+}
+
+// hasKnownType says whether the call is of the type that its parts have the form
+// of: a function's, or a custom tool's. A call without a type is of that one.
+func (t *capturedTool) hasKnownType() bool {
+	form := "function"
+	if t.custom {
+		form = models.ToolTypeCustom
+	}
+	return t.kind == "" || t.kind == form
 }
 
 // nameIsLate says whether a further part of the name came after the arguments
@@ -192,25 +211,29 @@ func (c *streamCapture) observeTool(cc *capturedChoice, d models.ToolCallDelta) 
 	if c.truncated {
 		return
 	}
-	var tool *capturedTool
-	for _, candidate := range cc.tools {
-		if candidate.index == d.Index {
-			tool = candidate
-			break
-		}
-	}
+	tool := cc.toolAt[d.Index]
 	if tool == nil {
-		if d.Index < 0 || len(cc.tools) >= maxStreamCaptureTools {
+		if d.Index < 0 || len(cc.tools) >= maxStreamCaptureTools && (c.limit == 0 || c.calls >= maxHeldStreamTools) {
 			c.truncated = true
 			return
 		}
+		c.calls++
 		tool = &capturedTool{index: d.Index}
 		cc.tools = append(cc.tools, tool)
+		if cc.toolAt == nil {
+			cc.toolAt = map[int]*capturedTool{}
+		}
+		cc.toolAt[d.Index] = tool
 	}
 	sameID := d.ID != "" && d.ID == tool.id
 	c.identity(&tool.id, d.ID)
 	c.identity(&tool.kind, d.Type)
 	if d.Function != nil {
+		if tool.name.Len()+tool.arguments.Len() > 0 && tool.custom != d.Custom {
+			c.truncated = true // parts of two forms are not one call
+			return
+		}
+		tool.custom = d.Custom
 		c.appendName(tool, d.Function.Name, sameID || d.Function.Arguments != "")
 		c.append(&tool.arguments, d.Function.Arguments)
 	}
@@ -235,6 +258,14 @@ func (c *streamCapture) maxBytes() int {
 		return c.limit
 	}
 	return maxStreamCaptureBytes
+}
+
+// maxTools is how many calls the capture takes of an answer with one choice.
+func (c *streamCapture) maxTools() int {
+	if c.limit > 0 {
+		return maxHeldStreamTools
+	}
+	return maxStreamCaptureTools
 }
 
 func (c *streamCapture) holdAll() {
@@ -276,11 +307,11 @@ func (cc *capturedChoice) toolsComplete() bool {
 	if !cc.hasCalls() {
 		return true
 	}
-	if cc.finishReason == "" || cc.finishReason == "length" || cc.finishReason == "content_filter" {
+	if cc.finishReason == "" || cc.finishReason == "content_filter" || cc.finishReason == "length" && !cc.callsAreWhole() {
 		return false
 	}
 	for _, tool := range cc.tools {
-		if (tool.kind != "" && tool.kind != "function") || tool.name.Len() == 0 {
+		if !tool.hasKnownType() || tool.name.Len() == 0 {
 			return false
 		}
 		if (tool.id == "" && tool.split) || tool.nameIsLate() {
@@ -288,6 +319,20 @@ func (cc *capturedChoice) toolsComplete() bool {
 		}
 	}
 	return cc.function == nil || (cc.function.name.Len() > 0 && !cc.function.nameIsLate())
+}
+
+// callsAreWhole says whether the token limit, which cut the answer, cut no call:
+// the arguments of each are a whole JSON object. Gemini sends a call only whole. The
+// free text of a custom tool does not say whether it is whole.
+func (cc *capturedChoice) callsAreWhole() bool {
+	calls := cc.tools
+	if cc.function != nil {
+		calls = append(slices.Clip(calls), cc.function)
+	}
+	return !slices.ContainsFunc(calls, func(call *capturedTool) bool {
+		arguments := strings.TrimSpace(call.arguments.String())
+		return call.custom || !strings.HasPrefix(arguments, "{") || !json.Valid([]byte(arguments))
+	})
 }
 
 func (cc *capturedChoice) hasCalls() bool { return len(cc.tools) > 0 || cc.function != nil }
@@ -343,7 +388,13 @@ func (c *streamCapture) applyTo(resp *models.ChatCompletionResponse) {
 		tools := slices.Clone(cc.tools)
 		slices.SortFunc(tools, func(a, b *capturedTool) int { return cmp.Compare(a.index, b.index) })
 		for _, tool := range tools {
-			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{ID: tool.id, Type: tool.kind, Function: models.FunctionCall{Name: tool.callName(), Arguments: tool.arguments.String()}})
+			kind, arguments := tool.kind, tool.arguments.String()
+			if tool.custom {
+				kind = models.ToolTypeCustom
+			} else if c.closesCalls {
+				arguments = closedJSON(arguments)
+			}
+			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{ID: tool.id, Type: kind, Function: models.FunctionCall{Name: tool.callName(), Arguments: arguments}})
 		}
 		if f := cc.function; f != nil {
 			msg.FunctionCall = &models.FunctionCall{Name: f.callName(), Arguments: f.arguments.String()}

@@ -308,6 +308,18 @@ func (h *OrgConfigHandlers) refuseUnappliedPlacement(w http.ResponseWriter, orgI
 	return true
 }
 
+// notServed logs and returns, for the answer to a push, the MCP servers of the
+// config whose app has left the connector catalog or changed. They are left out
+// as at the gateway's start and at the regular sync; the rest of the config counts.
+func (h *OrgConfigHandlers) notServed(orgID string, cfg *tenant.OrgConfig) []string {
+	changed := cfg.MCPServersOfChangedApps(h.connectorCatalog)
+	ids := slices.Sorted(maps.Keys(changed))
+	for _, id := range ids {
+		slog.Warn("org config taken without one of its mcp servers", "org_id", orgID, "server", id, "reason", changed[id])
+	}
+	return ids
+}
+
 // SetOnConfigChange registers a callback invoked after any org config change.
 func (h *OrgConfigHandlers) SetOnConfigChange(fn func(orgID string)) {
 	h.onConfigChange = fn
@@ -401,6 +413,9 @@ func (h *OrgConfigHandlers) SetOrgConfig(w http.ResponseWriter, r *http.Request)
 		"org_id": orgID,
 		// false: this gateway keeps the newer config of the org that it holds.
 		"applied": applied,
+	}
+	if ids := h.notServed(orgID, cfg); len(ids) > 0 {
+		resp["mcp_servers_not_served"] = ids
 	}
 	if h.capLedgerStatus != nil {
 		if status := h.capLedgerStatus(r.Context()); status != "" {
@@ -541,12 +556,22 @@ func (h *OrgConfigHandlers) BulkLoadOrgConfigs(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	resp := map[string]interface{}{
 		"status": "ok",
 		"loaded": len(configs),
-	})
+	}
+	left := make(map[string][]string)
+	for orgID, cfg := range configs {
+		if ids := h.notServed(orgID, cfg); len(ids) > 0 {
+			left[orgID] = ids
+		}
+	}
+	if len(left) > 0 {
+		resp["mcp_servers_not_served"] = left
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(resp)
 }
 
 // SetOrgSectionsEnforced records the org config sections this node enforces,

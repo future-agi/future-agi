@@ -1,5 +1,6 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import EvalAlertsTab, {
   buildEvalAlertCreateUrl,
@@ -128,6 +129,38 @@ describe("EvalAlertsTab component", () => {
     const buttons = screen.getAllByRole("button", { name: "Create alert" });
     expect(buttons).toHaveLength(1);
     fireEvent.click(buttons[0]);
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      "/dashboard/alerts?create=1&metric_type=evaluation_metrics&metric=Tone+Check",
+    );
+  });
+
+  it("disables Create alert buttons for Viewers and enables them for Members", async () => {
+    mocks.get.mockResolvedValue({
+      data: { result: { table: [], metadata: { total_rows: 0 } } },
+    });
+
+    const { rerender } = render(
+      <AuthContext.Provider value={{ role: "Viewer", authenticated: true }}>
+        <EvalAlertsTab evalName="Tone Check" />
+      </AuthContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("eval-alerts-empty")).toBeInTheDocument();
+    });
+    const viewerBtn = screen.getByRole("button", { name: "Create alert" });
+    expect(viewerBtn).toBeDisabled();
+    fireEvent.click(viewerBtn);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+
+    rerender(
+      <AuthContext.Provider value={{ role: "Member", authenticated: true }}>
+        <EvalAlertsTab evalName="Tone Check" />
+      </AuthContext.Provider>,
+    );
+    const memberBtn = screen.getByRole("button", { name: "Create alert" });
+    expect(memberBtn).toBeEnabled();
+    fireEvent.click(memberBtn);
     expect(mocks.navigate).toHaveBeenCalledWith(
       "/dashboard/alerts?create=1&metric_type=evaluation_metrics&metric=Tone+Check",
     );

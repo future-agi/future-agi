@@ -11,6 +11,7 @@ import { costTotal } from "../utils/formatters";
 export default function CostTotal({
   value,
   unpriced,
+  estimated,
   requests,
   cell = false,
   format,
@@ -18,6 +19,7 @@ export default function CostTotal({
 }) {
   const { text, title } = costTotal(value, {
     unpriced,
+    estimated,
     requests,
     cell,
     format,
@@ -33,6 +35,7 @@ export default function CostTotal({
 CostTotal.propTypes = {
   value: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   unpriced: PropTypes.number,
+  estimated: PropTypes.number,
   requests: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   cell: PropTypes.bool,
   format: PropTypes.func,
