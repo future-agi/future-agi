@@ -533,6 +533,17 @@ class GatewayMutationResultSerializer(serializers.Serializer):
         help_text="Saved checks with a mistake, and what each does all the same.",
     )
     budget = serializers.CharField(required=False, allow_blank=True)
+    budget_warning = serializers.CharField(
+        required=False,
+        help_text="The key budgets that no gateway API key matches: not in force.",
+    )
+    period = serializers.CharField(
+        required=False,
+        help_text=(
+            "Period that the saved Organization or Hard limit counts over. One that "
+            "is sent without a period keeps the one that counted before."
+        ),
+    )
     server = serializers.CharField(required=False, allow_blank=True)
     enabled = serializers.BooleanField(required=False)
 

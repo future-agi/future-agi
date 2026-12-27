@@ -7,6 +7,24 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A key budget whose key is gone does not stop other saves
+
+- A budget of a gateway key can outlive its key: the key was deleted or renamed, or v1.68
+  took the key's ID in Future AGI or its prefix, which the gateway never matched. Such a
+  budget is not in force. Every save of the budgets was refused with 400 because of it, also
+  one that changed another budget.
+- Now only the key budgets that a save adds or changes must match a key. An old one stays as
+  it is and refuses nothing.
+- The answer to `set-budget`, to `update-config` with `budgets` and to a new version in
+  `/agentcc/org-configs/` names such budgets in `budget_warning`. The Budgets page and
+  Org config say it beside the budget.
+
+**Who notices:** organizations with a budget for a key that they deleted or renamed, or that
+was saved in v1.68 under a prefix or an ID that the gateway does not know. **What to do:**
+remove that budget, or save it under the key's name or gateway key ID.
+
+Proof: `test_budget_key_without_a_key.py`.
+
 ### A reached spend limit also stops calls to an organization's own tools
 
 - When an organization has reached the monthly limit for everything it spends, its calls to
@@ -75,6 +93,32 @@ runs the gateway: with a batch running, a stop takes as long as the running item
 the entry on stopped requests names below. Docker and Docker Compose kill a container
 after 10 seconds unless you set more (`docker stop -t`, `stop_grace_period`). Submit the items that are `cancelled`,
 `interrupted` or `not run` again, under a new idempotency key.
+
+### An organization's budget keeps to what Set budget was given
+
+- **Throttle:** past the limit the gateway allows the requests a minute that were set.
+  It allowed 1, whatever the number was.
+- **Alert threshold:** the warning starts at the percentage that was set, not always at
+  80 %. Team, user, key and tag budgets keep the threshold they had.
+- **Organization and Hard limit:** the one saved last is enforced, as the page says.
+  Beside an Organization budget a Hard limit was stored and never enforced.
+- An Organization limit that is sent with `update-config`, or changed in Org config, counts
+  as saved last, too. A Hard limit takes over from an Organization budget only when Set budget
+  (the page or `set-budget`) saves it; once in force it stays so when `update-config` or Org
+  config changes it. An Organization limit that is set without an action takes the one that
+  counted beside it, and a budget without a period keeps the period. The answer of
+  `set-budget` names that period.
+- Which stored budget is enforced, its limit, its period and its action do not change with
+  the update. Its throttle rate and its alert threshold do, without a save: they become the
+  ones that were set. The page names a Hard limit that is not in force; saving it again
+  puts it in force.
+
+**Who notices:** organizations with a budget that throttles, with another alert
+threshold than 80 %, or with both budgets. **What to do:** look at Budgets once. Save the
+one that should be in force again when the page says that it is not.
+
+Proof: `TestR7BudgetThrottle`, `TestR7BudgetAlertThreshold`, `TestR7BudgetHardLimitLatest`,
+`futureagi/agentcc/tests/test_org_budget_in_force.py`.
 
 ### A company's settings arrive when one of its apps has left the list
 
