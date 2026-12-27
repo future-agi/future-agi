@@ -162,7 +162,7 @@ def test_mcp_oauth_app_discovery_and_manual_configure_api():
         registration_endpoint="https://reg.cal.com/register",
         auth_methods=("client_secret_basic",),
     )
-    with patch.object(discovery, "discover", return_value=fake_found):
+    with patch.object(connect, "discover", return_value=fake_found):
         disc_resp = admin.post(disc_url, {}, format="json")
     assert disc_resp.status_code == 200
     disc_body = disc_resp.json()["result"]
@@ -332,14 +332,14 @@ def test_console_oauth_app_check_and_save_request_bodies():
     }
 
     # Console Check payload succeeds with 200
-    with patch.object(discovery, "discover", return_value=fake_found) as discover_mock:
+    with patch.object(connect, "discover", return_value=fake_found) as discover_mock:
         check_resp = admin_manual.post(disc_url, console_target, format="json")
     assert check_resp.status_code == 200
     assert check_resp.json()["result"]["registration_host"] == "reg.cal.com"
     discover_mock.assert_called_once_with(rendered_url)
 
     # Tampered discovery_url fails closed before any discovery call
-    with patch.object(discovery, "discover", return_value=fake_found) as tamper_mock:
+    with patch.object(connect, "discover", return_value=fake_found) as tamper_mock:
         tamper_resp = admin_manual.post(
             disc_url,
             {

@@ -970,11 +970,12 @@ def _protected_resource(server_url: str) -> tuple[dict, bool]:
             (root + "/.well-known/oauth-protected-resource" + path, False)
         )
     candidates.append((root + "/.well-known/oauth-protected-resource", True))
+    busy: list[int] = []
     for url, from_root in candidates:
-        body = _metadata(url)
+        body = _metadata(url, busy)
         if body is not None:
             return body, from_root
-    raise _discovery("the server publishes no protected-resource metadata")
+    raise _no_metadata("the server publishes no protected-resource metadata", busy)
 
 
 def _authorization_server(issuer: str) -> dict:
@@ -983,18 +984,32 @@ def _authorization_server(issuer: str) -> dict:
         raise _discovery("the authorization server's issuer is not a URL")
     root = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
     path = parts.path.rstrip("/")
+    busy: list[int] = []
     for url in (
         root + "/.well-known/oauth-authorization-server" + path,
         root + "/.well-known/openid-configuration" + path,
         root + path + "/.well-known/openid-configuration",
     ):
-        body = _metadata(url)
+        body = _metadata(url, busy)
         if body is not None:
             return body
-    raise _discovery("the authorization server publishes no metadata")
+    raise _no_metadata("the authorization server publishes no metadata", busy)
 
 
-def _metadata(url: str) -> dict | None:
+def _no_metadata(message: str, busy: list[int]) -> ConnectRefused:
+    """Why there is no metadata: none is published, or the vendor was asked too
+    often or has trouble (``busy``, its statuses) and may answer the next time."""
+    if not busy:
+        return _discovery(message)
+    return ConnectRefused(
+        "vendor_busy",
+        f"The vendor did not say how to sign in (it answered {busy[-1]}). "
+        "Try again in a few minutes.",
+        502,
+    )
+
+
+def _metadata(url: str, busy: list[int]) -> dict | None:
     try:
         response = mcp_safe_fetch.fetch(url, max_bytes=METADATA_LIMIT)
     except mcp_safe_fetch.EgressRefused as refused:
@@ -1002,6 +1017,8 @@ def _metadata(url: str) -> dict | None:
             raise ConnectRefused("discovery_refused", str(refused), 502) from None
         return None
     if response.status != 200:
+        if response.status == 429 or response.status >= 500:
+            busy.append(response.status)
         return None
     try:
         body = response.json()
@@ -1103,9 +1120,7 @@ def register_shared_client(found: Discovery) -> None:
     """Have the client registered that sign-ins with ``found`` will use, when
     they need one. For the admin's save, which names the host itself: a vendor
     that refuses us says so to the admin, not to the first person signing in."""
-    if not uses_client_document(
-        found, _registration_authority(found.registration_endpoint)
-    ):
+    if not uses_client_document(found, takes_us_by_itself(found)):
         _registered_client(found)
 
 
@@ -1171,14 +1186,25 @@ def _registration_authority(url) -> str | None:
     return f"{host}:{port}" if port is not None else host
 
 
+def takes_us_by_itself(found: Discovery) -> str | None:
+    """Where a vendor that needs no OAuth app of the organization's gets to know
+    us: the host it registers clients at, or its own when it reads our client
+    metadata document from this deployment instead. None when it does neither."""
+    if found.registration_endpoint:
+        return _registration_authority(found.registration_endpoint)
+    if found.cimd_supported and client_document_is_public():
+        return _registration_authority(found.issuer)
+    return None
+
+
 def confirm_registration_host(org, server_id: str, found: Discovery, actor=None):
-    """Record the registration host the admin confirmed when saving the
-    organization's dynamic-registration setup of ``server_id``."""
+    """Record the host the admin confirmed (``takes_us_by_itself``) when saving
+    the organization's setup of ``server_id`` without an OAuth app of its own."""
     AgentccMCPRegistrationHost.objects.update_or_create(
         organization=org,
         server_id=server_id,
         defaults={
-            "host": _registration_authority(found.registration_endpoint) or "",
+            "host": takes_us_by_itself(found) or "",
             "confirmed_by": actor,
         },
     )

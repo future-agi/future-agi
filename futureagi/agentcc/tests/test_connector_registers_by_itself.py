@@ -286,6 +286,47 @@ def test_a_server_in_the_same_network_goes_on_reading_our_document(
     assert vendor.registrations == []
 
 
+@pytest.mark.parametrize(
+    ("address", "offered"),
+    [("https://api.example.com", True), ("http://localhost:8000", False)],
+)
+def test_a_vendor_that_only_reads_our_document_works_from_a_public_address(
+    auth_client, answers, settings, address, offered
+):
+    settings.AGENTCC_MCP_CONNECT_CALLBACK_URL = (
+        address + "/agentcc/mcp/connect/callback/"
+    )
+    answers(AppVendor(cimd=True, dcr=False))
+    checked = auth_client.post(f"{SETUP}discovery/", {}, format="json").json()["result"]
+    assert checked["dcr_supported"] is offered
+    assert checked["registration_host"] == (HOST if offered else None)
+    saved = _set_up(auth_client)
+    if not offered:
+        assert (saved.status_code, saved.json()["code"]) == (409, "dcr_unavailable")
+        return
+    assert saved.status_code == 201, saved.json()
+    assert _query(_start(auth_client))["client_id"] == (
+        f"{address}/agentcc/mcp/connect/client.json"
+    )
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_a_vendor_that_is_busy_is_not_said_to_publish_nothing(
+    auth_client, organization, answers, status
+):
+    class Busy(AppVendor):
+        def fetch(self, url, **kwargs):
+            if "/.well-known/" in url:
+                return _response(status, raw=b"later")
+            return super().fetch(url, **kwargs)
+
+    answers(Busy())
+    refused = _set_up(auth_client)
+    assert (refused.status_code, refused.json()["code"]) == (502, "vendor_busy")
+    assert str(status) in refused.json()["result"]
+    assert _servers(organization) == {}
+
+
 @pytest.fixture
 def make_company():
     from agentcc.tests.test_connector_mcp_oauth_app_api import _make_org_and_client

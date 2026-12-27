@@ -166,13 +166,14 @@ def test_discovery(app_id: str, data: Mapping[str, object]) -> OAuthDiscoverySum
             redirect_uri=connect.callback_url(),
             registration_host=None,
         )
-    found = oauth.discover(url)
+    found = connect.discover(url)
+    host = connect.takes_us_by_itself(found)
     return OAuthDiscoverySummary(
         issuer=found.issuer,
-        dcr_supported=bool(found.registration_endpoint),
+        dcr_supported=host is not None,
         pkce_s256=True,
         redirect_uri=connect.callback_url(),
-        registration_host=oauth.registration_host(found.registration_endpoint),
+        registration_host=host,
     )
 
 
@@ -180,14 +181,15 @@ def _register(url: str, data: Mapping[str, object]) -> connect.Discovery:
     """What the vendor says now, once it is known to register at the host the
     admin confirmed and has registered the client that sign-ins need."""
     found = connect.discover(url)
-    if not found.registration_endpoint:
+    host = connect.takes_us_by_itself(found)
+    if host is None:
         raise oauth.ConnectRefused(
             "dcr_unavailable",
             "This authorization server does not support dynamic registration. Use a manual client.",
             409,
         )
     confirmed_host = str(data.get("registration_host") or "").lower()
-    if oauth.registration_host(found.registration_endpoint) != confirmed_host:
+    if host != confirmed_host:
         raise oauth.ConnectRefused(
             "registration_host_changed",
             "The vendor's registration address changed after you confirmed. Check it again and confirm the new address.",
