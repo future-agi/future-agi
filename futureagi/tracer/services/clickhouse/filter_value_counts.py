@@ -75,8 +75,7 @@ def _skip_key(project_ids, metric_name: str, window_end: datetime) -> str:
 def _hit_count_cap(exc: Exception) -> bool:
     cause = clickhouse_read_error_cause(exc)
     return (
-        cause is not exc
-        and clickhouse_error_code(cause) == ErrorCodes.TIMEOUT_EXCEEDED
+        cause is not exc and clickhouse_error_code(cause) == ErrorCodes.TIMEOUT_EXCEEDED
     )
 
 
