@@ -1,4 +1,5 @@
 import React from "react";
+import PropTypes from "prop-types";
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -37,11 +38,13 @@ function makeWrapper() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return function Wrapper({ children }) {
+  function Wrapper({ children }) {
     return (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
-  };
+  }
+  Wrapper.propTypes = { children: PropTypes.node };
+  return Wrapper;
 }
 
 beforeEach(() => {

@@ -9,6 +9,7 @@ vi.mock("src/utils/axios", () => ({ default: { get: h.get } }));
 
 import useConversationWalk, {
   awayWords,
+  BADLY,
   WALK_PAGE,
   useOpened,
 } from "../useConversationWalk";
@@ -25,9 +26,13 @@ const sessions = (match) =>
   asked.filter(
     ({ url, params }) => url.includes("/sessions/") && match(params),
   );
-const transcripts = () =>
+// The words read ahead, or with `false` the readings.
+const transcripts = (words) =>
   asked
-    .filter(({ url }) => url.endsWith("/transcript/"))
+    .filter(
+      ({ url, params }) =>
+        url.endsWith("/transcript/") && params.words === words,
+    )
     .map(({ params }) => params.unit_id);
 
 beforeEach(() => {
@@ -150,48 +155,68 @@ describe("the list a conversation was opened from", () => {
   });
 
   it("goes only through those that ended badly when opened from them", async () => {
-    const { result } = mount("u3", { endedBadly: true });
+    const { result } = mount("u3", { only: BADLY });
     await waitFor(() => expect(result.current.index).toBe(3));
-    const all = sessions(() => true);
-    expect(all.every(({ params }) => params.ended_badly === true)).toBe(true);
+    expect(result.current.which).toBe("that ended badly");
+    // Only what checks and counts the whole list is asked for all of it.
+    const rows = sessions(({ kind }) => kind === "all");
+    expect(rows.every(({ params }) => params.ended_badly === true)).toBe(true);
   });
 
-  it("counts both choices for the list, and goes on after one that did not end badly", async () => {
+  it("goes only through those that ended one way, in the project's words", async () => {
+    const { result } = mount("u3", {
+      only: "unresolved",
+      labels: { unresolved: "Failed" },
+    });
+    await waitFor(() => expect(result.current.index).toBe(3));
+    expect(result.current.which).toBe("failed");
+    const rows = sessions(({ kind }) => kind === "all");
+    expect(rows.every(({ params }) => params.outcome === "unresolved")).toBe(
+      true,
+    );
+  });
+
+  it("counts how they ended for the list, and goes on after one that did not end badly", async () => {
     const bad = ["u3", "u12", "u30"];
+    const outcomes = { unresolved: 2, escalated: 1, resolved: 42 };
     const answered = h.get.getMockImplementation();
     h.get.mockImplementation((url, options) => {
-      const { kind, ended_badly: badly } = options.params;
-      if (kind !== "ids" || !badly) return answered(url, options);
+      const { kind, ended_badly: badly, outcomes: counts } = options.params;
+      if (kind !== "ids" || !(badly || counts)) return answered(url, options);
       asked.push({ url, ...options });
-      return answers({ ids: bad, total: 3, rows: [] });
+      return answers(
+        counts
+          ? { ids: ["u0"], total: 45, rows: [], outcomes }
+          : { ids: bad, total: 3, rows: [] },
+      );
     });
     const { result, rerender } = mount("u5");
     await waitFor(() => expect(result.current.index).toBe(5));
-    // How many ended badly is asked for only when the list is open.
-    expect(sessions((params) => params.ended_badly)).toHaveLength(0);
-    expect(result.current.counts).toEqual({ every: 45, badly: undefined });
+    // How many ended each way is asked for only when the list is open.
+    expect(sessions((params) => params.outcomes)).toHaveLength(0);
+    expect(result.current.counts).toEqual({ every: 45, outcomes: null });
     act(() => result.current.show([0]));
     await waitFor(() =>
-      expect(result.current.counts).toEqual({ every: 45, badly: 3 }),
+      expect(result.current.counts).toEqual({ every: 45, outcomes, badly: 3 }),
     );
-    rerender({ id: "u5", endedBadly: true });
+    rerender({ id: "u5", only: BADLY });
+    await waitFor(() => expect(result.current.total).toBe(3));
     expect(result.current).toMatchObject({
       ids: bad,
-      total: 3,
       index: -1,
       away: "badly",
       stand: 1,
       prevId: "u3",
       nextId: "u12",
     });
-    rerender({ id: "u12", endedBadly: true });
+    rerender({ id: "u12", only: BADLY });
     expect(result.current).toMatchObject({
       index: 1,
       stand: 1,
       prevId: "u3",
       nextId: "u30",
     });
-    rerender({ id: "u40", endedBadly: true });
+    rerender({ id: "u40", only: BADLY });
     expect(result.current).toMatchObject({ prevId: "u30", nextId: null });
   });
 
@@ -201,6 +226,8 @@ describe("the list a conversation was opened from", () => {
     expect(transcripts()).toEqual([]);
     rerender({ id: "u5", loaded: true });
     await waitFor(() => expect(transcripts()).toEqual(["u6", "u4"]));
+    // With the words what the AI made of them.
+    expect(transcripts(false)).toEqual(["u6", "u4"]);
     // One further: only the new neighbour is read.
     rerender({ id: "u6", loaded: true });
     await waitFor(() => expect(transcripts()).toContain("u7"));
@@ -225,7 +252,8 @@ describe("the list a conversation was opened from", () => {
     const left = asked.filter(({ params }) =>
       ["u4", "u6"].includes(params.unit_id),
     );
-    expect(left.map(({ signal }) => signal.aborted)).toEqual([true, true]);
+    expect(left).toHaveLength(4);
+    expect(left.every(({ signal }) => signal.aborted)).toBe(true);
   });
 
   it("reads rows with their words only for the list itself", async () => {

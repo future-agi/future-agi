@@ -4,10 +4,15 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 
-const h = vi.hoisted(() => ({ sessions: vi.fn() }));
+const h = vi.hoisted(() => ({ sessions: vi.fn(), ahead: vi.fn() }));
 
 vi.mock("../../api/topicSessionsApi", () => ({
   useTopicSessions: (...args) => h.sessions(...args),
+}));
+vi.mock("../../../conversation/readAhead", () => ({
+  useRestAhead: (scope) => (id) => ({
+    onMouseEnter: () => h.ahead(scope, id),
+  }),
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
@@ -200,6 +205,15 @@ describe("the topic's conversation cards", () => {
     expect(within(only).getByText("Last reply:")).toBeInTheDocument();
     expect(within(only).getByText("Your refund was issued.")).toBeVisible();
     expect(only.querySelector(".q")).toBeNull();
+  });
+
+  it("reads the one the mouse rests on ahead, in the page's grouping", () => {
+    mount({ lens: "short" });
+    fireEvent.mouseEnter(card("Refund claimed too early"));
+    expect(h.ahead).toHaveBeenCalledWith(
+      { projectId: "p1", lens: "short" },
+      "u1",
+    );
   });
 
   it("opens the reader from anywhere on the card, with what the card knows", () => {

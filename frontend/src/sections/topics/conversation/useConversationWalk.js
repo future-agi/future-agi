@@ -7,15 +7,21 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { grouped } from "src/sections/projects/TracesDrawer/reader/readerText";
 import {
-  topicSessionsQuery,
-  transcriptQuery,
-} from "../explore/api/topicSessionsApi";
+  grouped,
+  plain,
+  same,
+} from "src/sections/projects/TracesDrawer/reader/readerText";
+import {
+  nameOf,
+  outcomeWords,
+} from "src/sections/projects/TracesDrawer/reading/readingWords";
+import { topicSessionsQuery } from "../explore/api/topicSessionsApi";
+import { dropAhead, readAhead } from "./readAhead";
 
 // The list a conversation was opened from: every conversation of the topic
 // in the page's time range and filters, newest first, or only those that
-// ended badly. The ids say which is next, the rows what each is called. The
+// ended one way. The ids say which is next, the rows what each is called. The
 // neighbours of the one that is open are read ahead, so the next one is there
 // when it is asked for; what is no longer wanted is cancelled.
 
@@ -36,7 +42,7 @@ const readOpened = (key) => {
   }
 };
 
-// One for the drawer and the list behind it: what is read in the one is opened
+// One for the screen and the list behind it: what is read in the one is opened
 // in the other. Kept for as long as somebody shows it.
 const shelves = new Map();
 function shelfOf(key) {
@@ -79,9 +85,36 @@ export function useOpened(topicId) {
   return [opened, add];
 }
 
+// ---- Which part of the list ----
+
+/** Every conversation, and those that ended badly: the two choices beside the
+ * outcomes themselves. */
+export const ALL = "";
+export const BADLY = "badly";
+/** The outcomes one can choose, the worst first. */
+export const ENDS = [
+  "unresolved",
+  "partial",
+  "unclear",
+  "escalated",
+  "resolved",
+];
+
+const partOf = (only) => {
+  if (only === ALL) return {};
+  return only === BADLY ? { ended_badly: true } : { outcome: only };
+};
+
+/** What the chosen part is called after "3 of 21". */
+export const whichWords = (only, labels) => {
+  if (only === ALL) return "";
+  if (only === BADLY) return "that ended badly";
+  return outcomeWords(only, labels).toLowerCase();
+};
+
 const AWAY = {
   left: "No longer in this topic",
-  badly: "Not one that ended badly",
+  badly: "Not in the part you chose",
   past: `Not among the newest ${grouped(MOST_IDS)}`,
   range: "Not in this time range",
 };
@@ -90,15 +123,13 @@ export const awayWords = (away) => AWAY[away] ?? "";
 
 /**
  * The walk through a topic's conversations from the one that is open.
- * `range` is the page's window and filters, `endedBadly` goes only through
- * those that did. Returns `{ids, total, checked, index, stand, away, rowAt,
- * prevId, nextId, show, counts}`: `checked` is how many of the list people
- * checked and found right; `index` is -1 for one that is not in the list and
- * null until the list is known; `stand` is its place, or that of the next one
- * where it is not in it, and `away` then says why (`awayWords`): "left" when
- * it was in the list before; `rowAt(i)` is a row when it was read;
- * `show(pages)` reads the rows of these pages with their words, for the list
- * itself, and then `counts` says how many there are and how many ended badly.
+ * `range` is the page's window and filters, `only` the part it goes through
+ * (ALL, BADLY or an outcome). Returns the Walk of screenTypes without its
+ * `onOpen` and `List`, and what the list itself needs: `ids`, `stand` (the
+ * place of the open one, or of the next one where it is not in the list),
+ * `checked`, how many of the whole list people checked and found right, and
+ * `show(pages)`, which reads the rows of these pages with their words; then
+ * `counts` says how many ended each way.
  */
 export default function useConversationWalk({
   projectId,
@@ -106,24 +137,29 @@ export default function useConversationWalk({
   range,
   id,
   lens,
-  endedBadly = false,
+  only = ALL,
   loaded = false,
+  one = "session",
+  labels,
 }) {
   const client = useQueryClient();
-  const base = { ...range, ended_badly: endedBadly };
+  const base = { ...range, ...partOf(only) };
   const [listed, show] = useState([]);
-  // The list offers both choices, each with how many it holds.
-  const idsOf = (badly) =>
+  const idsOf = (part, more) =>
     topicSessionsQuery(projectId, topicId, {
       ...range,
-      ended_badly: badly,
+      ...partOf(part),
       kind: "ids",
       limit: MOST_IDS,
-      enabled: badly === endedBadly || listed.length > 0,
+      ...more,
     });
-  const every = useQuery(idsOf(false));
-  const badly = useQuery(idsOf(true));
-  const list = endedBadly ? badly : every;
+  const every = useQuery(idsOf(ALL));
+  const chosen = useQuery(idsOf(only, { enabled: only !== ALL }));
+  const list = only === ALL ? every : chosen;
+  // How many ended each way is counted once the list is open.
+  const counting = useQuery(
+    idsOf(ALL, { limit: 1, outcomes: true, enabled: listed.length > 0 }),
+  );
   const ids = list.data?.ids;
   const everyId = every.data?.ids;
   const index = useMemo(() => (ids ? ids.indexOf(id) : null), [ids, id]);
@@ -133,10 +169,10 @@ export default function useConversationWalk({
   const page1 = JSON.stringify([projectId, topicId, range]);
   useEffect(() => {
     if (ids && index >= 0) {
-      seenIn.current.set(id, { ids, badly: endedBadly, page: page1 });
+      seenIn.current.set(id, { ids, only, page: page1 });
     }
-  }, [ids, index, id, endedBadly, page1]);
-  // One that has no place in the list, for it did not end badly or is no
+  }, [ids, index, id, only, page1]);
+  // One that has no place in the list, for it did not end that way or is no
   // longer there: the walk goes on with the next one after it.
   const stand = useMemo(() => {
     if (!ids || index >= 0) return index ?? 0;
@@ -153,11 +189,11 @@ export default function useConversationWalk({
     if (!ids || index >= 0) return "";
     const was = seenIn.current.get(id);
     // It was in this very list, or it is no longer in that of all.
-    const gone = was?.badly === endedBadly || everyId?.includes(id) === false;
+    const gone = was?.only === only || everyId?.includes(id) === false;
     if (was?.page === page1 && gone) return "left";
-    if (endedBadly) return "badly";
+    if (only !== ALL) return "badly";
     return total > ids.length ? "past" : "range";
-  }, [ids, everyId, index, id, endedBadly, page1, total]);
+  }, [ids, everyId, index, id, only, page1, total]);
   const nextAt = index < 0 ? stand : index + 1;
   const prevAt = index < 0 ? stand - 1 : index - 1;
 
@@ -184,8 +220,8 @@ export default function useConversationWalk({
   });
   // A row with its words goes before the same one without.
   const rows = new Map();
-  read.forEach((one) =>
-    one.data?.rows?.forEach((row) => rows.set(row.unit_id, row)),
+  read.forEach((part) =>
+    part.data?.rows?.forEach((row) => rows.set(row.unit_id, row)),
   );
   const rowAt = (k) => rows.get(ids?.[k]) ?? null;
 
@@ -196,31 +232,43 @@ export default function useConversationWalk({
   const ahead = useRef(new Set());
   useEffect(() => {
     if (!loaded) return;
+    const scope = { projectId, lens };
     const wanted = new Set([nextId, prevId].filter(Boolean));
     ahead.current.forEach((other) => {
-      if (wanted.has(other) || other === id) return;
-      client.cancelQueries(
-        { queryKey: transcriptQuery(projectId, other, lens).queryKey },
-        { silent: true },
-      );
+      if (!wanted.has(other) && other !== id) dropAhead(client, scope, other);
     });
-    wanted.forEach((other) =>
-      client.prefetchQuery(transcriptQuery(projectId, other, lens)),
-    );
+    wanted.forEach((other) => readAhead(client, scope, other));
     ahead.current = wanted;
   }, [client, projectId, lens, loaded, id, nextId, prevId]);
 
+  // What waits there; where that has the name of this one, what its user asked
+  // tells the two apart.
+  const title = index >= 0 && rowAt(index) ? nameOf(rowAt(index).diagnosis) : "";
+  const nameAt = (step) => {
+    const row = index === null ? null : rowAt(step < 0 ? prevAt : nextAt);
+    if (!row) return "";
+    const name = nameOf(row.diagnosis, { ask: row.ask, id: row.unit_id, one });
+    return (same(name, title) && plain(row.ask).slice(0, 80)) || name;
+  };
+
+  const { outcomes } = counting.data ?? {};
   return {
     ids: ids ?? [],
     total,
-    checked: list.data?.checked ?? null,
+    checked: every.data?.checked ?? null,
     index,
     stand,
     away,
+    which: whichWords(only, labels),
     rowAt,
+    nameAt,
     prevId,
     nextId,
     show,
-    counts: { every: every.data?.total, badly: badly.data?.total },
+    counts: {
+      every: every.data?.total,
+      outcomes: outcomes ?? null,
+      badly: outcomes ? outcomes.unresolved + outcomes.escalated : undefined,
+    },
   };
 }

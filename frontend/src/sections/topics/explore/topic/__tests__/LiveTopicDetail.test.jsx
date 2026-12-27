@@ -43,9 +43,9 @@ const h = vi.hoisted(() => ({
   detail: vi.fn(),
   sessions: vi.fn(),
   examples: null,
-  transcript: vi.fn(),
+  traces: vi.fn(),
   walk: vi.fn(),
-  verdicts: vi.fn(),
+  screen: vi.fn(),
   why: vi.fn(),
   plan: vi.fn(),
   units: vi.fn(),
@@ -89,16 +89,59 @@ vi.mock("../../api/topicApi", async (importOriginal) => ({
 vi.mock("../../api/topicSessionsApi", async (importOriginal) => ({
   ...(await importOriginal()),
   useTopicSessions: (...args) => h.sessions(...args),
-  useTranscript: (...args) => h.transcript(...args),
+  tracesQuery: (...args) => ({
+    queryKey: ["traces", ...args],
+    queryFn: () => h.traces(...args),
+  }),
 }));
 // The list Prev and Next go through has its own tests.
 vi.mock("../../../conversation/useConversationWalk", async (original) => ({
   ...(await original()),
   default: (...args) => h.walk(...args),
 }));
-// So does what people say of a reading.
-vi.mock("src/sections/projects/TracesDrawer/reading/useVerdicts", () => ({
-  default: (...args) => h.verdicts(...args),
+// So does the screen a conversation is read in: here, what the page hands it,
+// and what comes back when somebody presses what the page brought.
+vi.mock("../../../conversation/ConversationReader", () => ({
+  default: (props) => {
+    h.screen(props);
+    const { rowData, actions, removal, walk, onClose } = props;
+    const go = (id) => (id ? walk.onOpen(id) : undefined);
+    return (
+      <div role="dialog" aria-label="Conversation" data-id={rowData.session_id}>
+        {actions.map(({ id, text, tip, busy, onClick }) => (
+          <button
+            key={id}
+            type="button"
+            title={tip}
+            disabled={busy}
+            onClick={onClick}
+          >
+            {text}
+          </button>
+        ))}
+        {removal && !removal.movedFrom && (
+          <button
+            type="button"
+            onClick={() => removal.run(rowData.session_id)}
+          >
+            Remove
+          </button>
+        )}
+        {removal?.movedFrom && <p>{`Moved out of ${removal.movedFrom}`}</p>}
+        {removal?.onUndo && (
+          <button type="button" onClick={removal.onUndo}>
+            Undo
+          </button>
+        )}
+        <button type="button" onClick={() => go(walk.nextId)}>
+          Next
+        </button>
+        <button type="button" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    );
+  },
 }));
 // Every change is a POST to the edits endpoint; the messages stay real.
 vi.mock("../../api/editsApi", async (importOriginal) => ({
@@ -348,9 +391,13 @@ function mount({
   measure = lens === "short" ? "ended_badly" : "resolution_rate",
   state,
   turn,
+  trace,
 } = {}) {
   const liveCohorts = store ?? createLiveCohorts("p1", "ws");
-  const preview = `${state ? `&state=${state}` : ""}${turn ? `&turn=${turn}` : ""}`;
+  const preview = Object.entries({ state, turn, trace })
+    .filter(([, value]) => value)
+    .map(([key, value]) => `&${key}=${value}`)
+    .join("");
   const path = liveTopicPath(
     {
       project_id: "p1",
@@ -387,11 +434,14 @@ function mount({
       </MemoryRouter>
     </ThemeProvider>
   );
+  // null: a page that can ask for nothing.
   render(
-    client ? (
-      <QueryClientProvider client={client}>{page}</QueryClientProvider>
-    ) : (
+    client === null ? (
       page
+    ) : (
+      <QueryClientProvider client={client ?? new QueryClient()}>
+        {page}
+      </QueryClientProvider>
     ),
   );
   return liveCohorts;
@@ -458,31 +508,40 @@ const READING = {
 const BROKE = {
   unit_id: "u1",
   outcome: "unresolved",
-  topic: { id: "t1", name: "Refund status", lens: "want" },
-  turns: [
-    { index: 0, turn: 1, role: "agent", text: "It is done.", broke: true },
-  ],
-  links: {},
+  ask: "Where is my refund?",
+  chips: [],
   diagnosis: READING,
 };
-// A conversation with no other beside it.
-const alone = (id) => ({
-  ids: [id],
-  total: 1,
-  index: 0,
-  rowAt: () => null,
-  prevId: null,
-  nextId: null,
-  show: () => {},
-});
-// The drawer a conversation is read in, whatever it is titled.
-const conversation = () =>
-  screen.getByTestId("conversation-reader").closest('[role="dialog"]');
+// The list Prev and Next go through, as useConversationWalk gives it, with
+// what the topic's list holds of the conversation that is open.
+const walkOf = (ids, row = null) => ({ id }) => {
+  const index = ids.indexOf(id);
+  return {
+    ids,
+    total: ids.length,
+    index,
+    stand: Math.max(index, 0),
+    away: "",
+    which: "",
+    checked: null,
+    counts: {},
+    rowAt: () => row,
+    nameAt: () => "",
+    prevId: ids[index - 1] ?? null,
+    nextId: ids[index + 1] ?? null,
+    show: () => {},
+  };
+};
+const conversation = () => screen.getByRole("dialog", { name: "Conversation" });
+// What the page handed the screen last.
+const handed = () => h.screen.mock.calls.at(-1)[0];
+const pressIn = (name) =>
+  fireEvent.click(within(conversation()).getByRole("button", { name }));
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.walk.mockImplementation(({ id }) => alone(id));
-  h.verdicts.mockReturnValue({ verdict: null, over: (row) => row });
+  h.walk.mockImplementation(({ id }) => walkOf([id])({ id }));
+  h.traces.mockResolvedValue([]);
   h.mode = "model";
   h.status = "live";
   h.lenses = undefined;
@@ -498,7 +557,6 @@ beforeEach(() => {
       ? { data: h.examples }
       : { data: { rows: [], total: 0 } },
   );
-  h.transcript.mockReturnValue({ isLoading: true });
   h.units.mockResolvedValue({ unit_ids: [] });
   h.edit.mockResolvedValue(EDITED);
   h.undo.mockResolvedValue({ ...EDITED, edit_id: "e2", undo: null });
@@ -2700,13 +2758,7 @@ describe("live topic conversations", () => {
     // The page of the test before gives its focus back a moment later.
     await act(() => new Promise((resolve) => setTimeout(resolve)));
     h.examples = EXAMPLES;
-    h.walk.mockImplementation(({ id }) => ({
-      ...alone(id),
-      ids: ["u1", "u2"],
-      total: 2,
-      index: id === "u1" ? 0 : 1,
-      nextId: id === "u1" ? "u2" : null,
-    }));
+    h.walk.mockImplementation(walkOf(["u1", "u2"]));
     mount();
     const open = () => search().get("example");
     const card = () =>
@@ -2714,7 +2766,7 @@ describe("live topic conversations", () => {
         screen.getByRole("region", { name: "Conversations", hidden: true }),
       ).getByText("Where is my refund?");
     fireEvent.click(card());
-    fireEvent.keyDown(document.body, { key: "j" });
+    pressIn("Next");
     await waitFor(() => expect(open()).toBe("u2"));
     act(() => goBy(-1));
     expect(open()).toBeNull();
@@ -2725,7 +2777,7 @@ describe("live topic conversations", () => {
     );
     act(() => goBy(1));
     expect(open()).toBe("u2");
-    fireEvent.click(screen.getByRole("button", { name: "Close (Esc)" }));
+    pressIn("Close");
     expect(open()).toBeNull();
     // Closing took the same step back: Forward opens it again.
     act(() => goBy(1));
@@ -2735,7 +2787,7 @@ describe("live topic conversations", () => {
   it("closes a conversation its own link opened without leaving the page", () => {
     mount({ example: "u1" });
     const page = pathname();
-    fireEvent.click(screen.getByRole("button", { name: "Close (Esc)" }));
+    pressIn("Close");
     expect(search().has("example")).toBe(false);
     expect(pathname()).toBe(page);
   });
@@ -2875,27 +2927,9 @@ describe("live topic conversations", () => {
   // The drawer stays where it was: thirty are read in a row, and Undo stands
   // in the place of the button that was pressed.
   it("moves an open conversation out and keeps it in sight, with Undo", async () => {
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        topic: { id: "t1", name: "Refund status", lens: "want" },
-        turns: [{ index: 0, role: "user", text: "Where is my refund?" }],
-        links: {
-          session_url: "/dashboard/observe/p1/llm-tracing?tab=traces",
-          trace_url: "/dashboard/observe/p1/trace/tr1",
-        },
-      },
-    });
     mount({ example: "u1" });
     const drawer = conversation();
-    expect(
-      within(drawer)
-        .getByRole("link", { name: "Open this session in Observe" })
-        .getAttribute("href"),
-    ).toBe("/dashboard/observe/p1/llm-tracing?tab=traces");
-    fireEvent.click(
-      within(drawer).getByRole("button", { name: "Remove from topic" }),
-    );
+    pressIn("Remove");
     expect(
       await within(drawer).findByText("Moved out of Refund status"),
     ).toBeVisible();
@@ -2907,134 +2941,40 @@ describe("live topic conversations", () => {
       unit_ids: ["u1"],
     });
     expect(
-      within(drawer).queryByRole("button", { name: "Remove from topic" }),
+      within(drawer).queryByRole("button", { name: "Remove" }),
     ).toBeNull();
-    fireEvent.click(within(drawer).getByRole("button", { name: "Undo" }));
+    pressIn("Undo");
     await waitFor(() => expect(h.undo).toHaveBeenCalled());
     expect(
-      await within(drawer).findByRole("button", { name: "Remove from topic" }),
+      await within(drawer).findByRole("button", { name: "Remove" }),
     ).toBeVisible();
   });
 
-  it.each([
-    ["someone who can't change topics", { canRun: false, topicId: "t1" }],
-    ["a conversation in another topic", { canRun: true, topicId: "t9" }],
-  ])("offers no Remove from topic to %s", (_, { canRun, topicId }) => {
-    h.canRun = canRun;
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        topic: { id: topicId, name: "Elsewhere", lens: "want" },
-        turns: [],
-        summary: "Asked where a refund is",
-        links: {
-          session_url: null,
-          trace_url: "/dashboard/observe/p1/trace/tr1",
-        },
-      },
-    });
-    mount({ example: "u1" });
-    const drawer = conversation();
-    expect(
-      within(drawer).queryByRole("button", { name: "Remove from topic" }),
-    ).toBeNull();
-    // A trace-only conversation still opens in Observe.
-    expect(
-      within(drawer)
-        .getByRole("link", { name: "Open this session in Observe" })
-        .getAttribute("href"),
-    ).toBe("/dashboard/observe/p1/trace/tr1");
-  });
-
-  // What the reader does with a conversation (folding, marks, the turns left
-  // out) is tested with it, in topics/conversation; here, what the page
-  // hands it.
-  it("says what people found of a reading, by who may change topics", () => {
-    const said = {
-      verdict: "wrong",
-      nothing_broke: true,
-      turn: null,
-      by: { id: "a", name: "Asha" },
-      mine: false,
-      at: "2026-12-26T14:02:00Z",
-    };
-    const data = {
-      unit_id: "u1",
-      outcome: "unresolved",
-      topic: { id: "t1", name: "Refund status", lens: "want" },
-      chips: [],
-      turns: [
-        { index: 0, turn: 1, role: "user", text: "Where is my refund?" },
-        { index: 1, turn: 1, role: "agent", text: "It is done.", broke: true },
-      ],
-      links: { session_url: null, trace_url: null },
-      diagnosis: READING,
-    };
-    h.transcript.mockReturnValue({ data, dataUpdatedAt: 7 });
-    h.verdicts.mockReturnValue({
-      verdict: { list: [said], newest: said, mine: null, can: false },
-      over: (row) => row,
-    });
+  it("offers no Remove to someone who can't change topics", () => {
     h.canRun = false;
     mount({ example: "u1" });
-    expect(h.verdicts).toHaveBeenLastCalledWith({
-      projectId: "p1",
-      topicId: "t1",
-      lens: "want",
-      id: "u1",
-      data,
-      at: 7,
-      can: false,
-    });
-    const drawer = screen.getByRole("dialog");
-    expect(drawer).toHaveAccessibleDescription(
-      /AI reading\. Asha ?: wrong, nothing broke\.$/,
-    );
-    expect(within(drawer).queryByRole("button", { name: "Right" })).toBeNull();
+    expect(handed().removal).toBeNull();
   });
 
-  it("opens a conversation with what its reading found, and its attributes", () => {
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        outcome: "unresolved",
-        topic: { id: "t1", name: "Refund status", lens: "want" },
-        chips: [
-          { key: "prompt_version", label: "Prompt version", value: "v2.4" },
-          { key: "plan", label: "Plan", value: "free" },
-        ],
-        turns: [
-          { index: 0, turn: 1, role: "user", text: "Where is my refund?" },
-          {
-            index: 1,
-            turn: 1,
-            role: "agent",
-            text: "It is done.",
-            broke: true,
-          },
-        ],
-        links: { session_url: null, trace_url: null },
-        diagnosis: READING,
-      },
-    });
-    h.detail.mockReturnValue({
-      data: detail({ outcome_labels: { unresolved: "Failed" } }),
-    });
+  // What the screen does with a conversation is tested with it, in
+  // projects/TracesDrawer; here, what the page hands it.
+  it("opens a conversation with what the topic knows of it", () => {
+    h.walk.mockImplementation(walkOf(["u1"], BROKE));
+    const labels = { unresolved: "Failed" };
+    h.detail.mockReturnValue({ data: detail({ outcome_labels: labels }) });
     mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", {
-      name: "Refund claimed too early",
+    expect(handed()).toMatchObject({
+      projectId: "p1",
+      unit: "session",
+      rowData: { session_id: "u1" },
+      topic: { id: "t1", name: "Refund status", lens: "want" },
+      known: BROKE,
+      // The outcomes in the project's own words.
+      labels,
+      // Every conversation of a topic was read.
+      awaitsReading: true,
     });
-    expect(drawer).toHaveAccessibleDescription(
-      /^The agent said it was done while it was pending\. AI reading/,
-    );
-    // The outcome in the project's own words.
-    expect(within(drawer).getByText("Failed.")).toBeVisible();
-    expect(within(drawer).getByText("Refund status")).toBeVisible();
-    expect(within(drawer).getByText("Prompt v2.4")).toBeVisible();
-    expect(within(drawer).getByText(", 1 more")).toBeVisible();
-    expect(
-      within(drawer).getByRole("heading", { name: /^Broke here/ }),
-    ).toBeVisible();
+    expect(handed().at).toBeUndefined();
     // The list it was opened from: the topic's, in the page's time range.
     expect(h.walk).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -3042,9 +2982,20 @@ describe("live topic conversations", () => {
         topicId: "t1",
         id: "u1",
         range: expect.objectContaining(range),
-        endedBadly: false,
+        only: "",
       }),
     );
+  });
+
+  it("opens a run of a project read by runs as a run", () => {
+    h.detail.mockReturnValue({
+      data: detail({ unit_label: { one: "run", many: "runs" } }),
+    });
+    mount({ example: "u1" });
+    expect(handed()).toMatchObject({
+      unit: "run",
+      rowData: { session_id: "u1" },
+    });
   });
 
   it("goes through the list of those that ended badly when opened from it", () => {
@@ -3061,47 +3012,32 @@ describe("live topic conversations", () => {
     fireEvent.click(within(all).getByText("Where is my refund?"));
     expect(search().get("example")).toBe("u1");
     expect(h.walk).toHaveBeenLastCalledWith(
-      expect.objectContaining({ id: "u1", endedBadly: true }),
+      expect.objectContaining({ id: "u1", only: "badly" }),
     );
   });
 
-  it("keeps the turn of a link only for the conversation it names", async () => {
-    h.walk.mockImplementation(({ id }) => ({
-      ...alone(id),
-      ids: ["u1", "u2"],
-      total: 2,
-      index: id === "u1" ? 0 : 1,
-      nextId: id === "u1" ? "u2" : null,
-    }));
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        topic: { id: "t1", name: "Refund status", lens: "want" },
-        turns: [{ index: 0, turn: 1, role: "user", text: "Hi" }],
-        links: {},
-      },
-    });
-    mount({ example: "u1", turn: 6 });
-    expect(search().get("turn")).toBe("6");
-    fireEvent.keyDown(document.body, { key: "j" });
+  // Links sent before traces were named in them hold the turn's number.
+  it.each([
+    [{ turn: 6 }, { turn: 6 }],
+    [{ trace: "tr-6" }, { traceId: "tr-6" }],
+  ])("keeps the turn of a link (%o) only for the conversation it names", async (named, at) => {
+    h.walk.mockImplementation(walkOf(["u1", "u2"]));
+    mount({ example: "u1", ...named });
+    expect(handed().at).toMatchObject(at);
+    pressIn("Next");
+    expect(handed().at).toBeUndefined();
     await waitFor(() => expect(search().get("example")).toBe("u2"));
     expect(search().has("turn")).toBe(false);
+    expect(search().has("trace")).toBe(false);
   });
 
   it("shows the next conversation at once, its address when one rests on it", async () => {
-    const ids = ["u1", "u2", "u3"];
-    h.walk.mockImplementation(({ id }) => ({
-      ...alone(id),
-      ids,
-      total: 3,
-      index: ids.indexOf(id),
-      nextId: ids[ids.indexOf(id) + 1] ?? null,
-    }));
+    h.walk.mockImplementation(walkOf(["u1", "u2", "u3"]));
     mount({ example: "u1" });
     const seen = [];
     const press = () => {
-      fireEvent.keyDown(document.body, { key: "j" });
-      seen.push([h.walk.mock.calls.at(-1)[0].id, search().get("example")]);
+      pressIn("Next");
+      seen.push([handed().rowData.session_id, search().get("example")]);
     };
     press();
     press();
@@ -3114,12 +3050,13 @@ describe("live topic conversations", () => {
     const other = search();
     other.set("example", "u1");
     act(() => goBy({ search: `?${other}` }, { replace: true }));
-    expect(h.walk.mock.calls.at(-1)[0].id).toBe("u1");
+    expect(handed().rowData.session_id).toBe("u1");
   });
 
-  // The chart of those that ended badly each day is the page's; the reader
+  // The chart of those that ended badly each day is the page's; the screen
   // keeps the way to the fix plan, with how many there were.
   it("offers the fix plan for one that broke, saying how many ended badly", () => {
+    h.walk.mockImplementation(walkOf(["u1"], BROKE));
     h.detail.mockReturnValue({
       data: detail({
         topic: {
@@ -3128,7 +3065,6 @@ describe("live topic conversations", () => {
         },
       }),
     });
-    h.transcript.mockReturnValue({ data: BROKE });
     mount({ example: "u1" });
     expect(
       within(conversation()).getByRole("button", { name: "Fix plan" }),
@@ -3138,21 +3074,7 @@ describe("live topic conversations", () => {
     );
   });
 
-  it("offers the fix plan where the words are gone and the reading stays", () => {
-    h.detail.mockReturnValue({
-      data: detail({
-        topic: { root_cause: { text: "Early.", fix: "Wait." } },
-      }),
-    });
-    h.transcript.mockReturnValue({ data: { ...BROKE, turns: [] } });
-    mount({ example: "u1" });
-    expect(
-      within(conversation()).getByRole("button", { name: "Fix plan" }),
-    ).toBeVisible();
-  });
-
   it.each([
-    ["one of another topic", { topic: { id: "t9", name: "Else" } }, {}],
     [
       "one that did not break",
       { diagnosis: { ...READING, failure_present: false } },
@@ -3160,63 +3082,65 @@ describe("live topic conversations", () => {
     ],
     ["one that was not read", { diagnosis: null }, {}],
     ["a topic with no suggested fix", {}, { root_cause: null }],
-  ])("offers no fix plan for %s", (_, transcript, topic) => {
+  ])("offers no fix plan for %s", (_, row, topic) => {
     h.detail.mockReturnValue({
       data: detail({
         topic: { root_cause: { text: "Early.", fix: "Wait." }, ...topic },
       }),
     });
-    h.transcript.mockReturnValue({ data: { ...BROKE, ...transcript } });
+    h.walk.mockImplementation(walkOf(["u1"], { ...BROKE, ...row }));
     mount({ example: "u1" });
     expect(
       within(conversation()).queryByRole("button", { name: "Fix plan" }),
     ).toBeNull();
   });
 
-  it.each([
-    ["loads", { isLoading: true }],
-    ["can't be read", { isError: true, error: { statusCode: 500 } }],
-  ])("keeps the actions in their place while it %s", (_, answer) => {
-    h.detail.mockReturnValue({
-      data: detail({
-        topic: { root_cause: { text: "Early.", fix: "Wait." } },
-      }),
-    });
-    const row = { unit_id: "u1", outcome: "unresolved", diagnosis: READING };
-    h.walk.mockImplementation(({ id }) => ({
-      ...alone(id),
-      rowAt: () => row,
-    }));
-    h.transcript.mockReturnValue(answer);
-    mount({ example: "u1" });
-    ["Add to dataset", "Fix plan", "Remove from topic"].forEach((name) =>
-      expect(
-        within(conversation()).getByRole("button", { name }),
-      ).toBeDisabled(),
-    );
-  });
-
-  it("adds the turns to a dataset beside the conversation, which stays", async () => {
-    const exchanges = [
+  it("adds every trace to a dataset beside the conversation, which stays", async () => {
+    h.walk.mockImplementation(walkOf(["u1"], BROKE));
+    // Also those of turns that are not loaded; a trace is added once.
+    h.traces.mockResolvedValue([
       { turn: 1, trace_id: "t-1" },
       { turn: 2, trace_id: "t-2" },
-    ];
-    h.transcript.mockReturnValue({ data: { ...BROKE, exchanges } });
+      { turn: 3, trace_id: "t-2" },
+      { turn: 4, trace_id: "" },
+    ]);
     mount({ example: "u1" });
-    fireEvent.click(
-      within(conversation()).getByRole("button", { name: "Add to dataset" }),
-    );
+    expect(h.traces).not.toHaveBeenCalled();
+    pressIn("Add to dataset");
     const dataset = await screen.findByTestId("dataset");
     expect(JSON.parse(dataset.textContent)).toEqual({
       overlay: true,
-      about: "Adds the 2 turns of “Refund claimed too early”.",
+      about: "Adds the 2 traces of “Refund claimed too early”.",
       selectedTraces: ["t-1", "t-2"],
     });
-    expect(
-      within(conversation()).getByRole("heading", {
-        name: "Refund claimed too early",
+    expect(h.traces).toHaveBeenCalledWith("p1", "u1");
+    expect(conversation()).toHaveAttribute("data-id", "u1");
+  });
+
+  it.each([
+    [
+      "has too many traces",
+      { statusCode: 400, code: "too_many_traces", message: "Too many traces." },
+      "Too many traces.",
+    ],
+    [
+      "can't be read",
+      { statusCode: 500 },
+      "Couldn't read the traces of this session. Try again.",
+    ],
+  ])("says so where a session to add %s", async (_, error, said) => {
+    h.traces.mockRejectedValue(error);
+    mount({
+      example: "u1",
+      client: new QueryClient({
+        defaultOptions: { queries: { retry: false } },
       }),
-    ).toBeVisible();
+    });
+    pressIn("Add to dataset");
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(said, { variant: "error" }),
+    );
+    expect(screen.queryByTestId("dataset")).toBeNull();
   });
 
   it("goes to the fix plan from the transcript once the drawer has closed", async () => {
@@ -3225,16 +3149,14 @@ describe("live topic conversations", () => {
         topic: { root_cause: { text: "Says done too early.", fix: "Wait." } },
       }),
     });
-    h.transcript.mockReturnValue({ data: BROKE });
+    h.walk.mockImplementation(walkOf(["u1"], BROKE));
     const plan = document.createElement("section");
     plan.id = "fix-plan";
     plan.scrollIntoView = vi.fn();
     document.body.appendChild(plan);
     try {
       mount({ example: "u1" });
-      fireEvent.click(
-        within(conversation()).getByRole("button", { name: "Fix plan" }),
-      );
+      pressIn("Fix plan");
       // Not at the click: the closing drawer would give focus back first.
       expect(plan.scrollIntoView).not.toHaveBeenCalled();
       expect(search().has("example")).toBe(false);
@@ -3342,68 +3264,6 @@ describe("live topic conversations", () => {
     expect(url.searchParams.get("topicName")).toBe(
       "Refund status › Late refund",
     );
-  });
-
-  it("shows a conversation with no stored transcript as empty, with no retry", () => {
-    h.transcript.mockReturnValue({
-      isError: true,
-      error: { statusCode: 404, message: "This conversation is not stored." },
-      refetch: vi.fn(),
-    });
-    mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", {
-      name: "No retained transcript",
-    });
-    expect(
-      within(drawer).getByText("This conversation is not stored."),
-    ).toBeInTheDocument();
-    expect(within(drawer).queryByRole("button", { name: /Retry/ })).toBeNull();
-    expect(within(drawer).queryByText("Conversation unavailable")).toBeNull();
-  });
-
-  it("says a conversation whose text can't be read can't be shown", () => {
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        outcome: "unresolved",
-        topic: { id: "t1", name: "Refund status", lens: "want" },
-        turns: [],
-        timeline: [],
-        summary: "Asked where a refund is",
-        text_missing: true,
-        content_unavailable: true,
-        links: {},
-        diagnosis: READING,
-      },
-    });
-    mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", {
-      name: "Refund claimed too early",
-    });
-    expect(
-      within(drawer).getByText("This session's text can't be shown."),
-    ).toBeInTheDocument();
-    // Its reading's words stay, the ones it quoted among them.
-    expect(within(drawer).getByText("It is done.")).toBeInTheDocument();
-    // Its text is stored, not gone, and there is nothing to retry.
-    expect(within(drawer).queryByText("No retained transcript")).toBeNull();
-    expect(within(drawer).queryByRole("button", { name: /Retry/ })).toBeNull();
-  });
-
-  it("keeps Retry for a conversation that failed to load", () => {
-    const refetch = vi.fn();
-    h.transcript.mockReturnValue({
-      isError: true,
-      error: { statusCode: 500 },
-      refetch,
-    });
-    mount({ example: "u1" });
-    const drawer = conversation();
-    expect(
-      within(drawer).getByText("Conversation unavailable"),
-    ).toBeInTheDocument();
-    fireEvent.click(within(drawer).getByRole("button", { name: /Retry/ }));
-    expect(refetch).toHaveBeenCalled();
   });
 });
 
@@ -3635,7 +3495,7 @@ describe("live topic scope controls", () => {
   it("reads no count where the page has no query client", () => {
     const store = createLiveCohorts("p1", "ws");
     const id = store.save([{ ...panelRow }]);
-    mount({ store, cohort: id });
+    mount({ store, cohort: id, client: null });
     expect(h.live).not.toHaveBeenCalledWith(
       "overview",
       expect.objectContaining({ filters: expect.anything() }),

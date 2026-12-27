@@ -19,10 +19,7 @@ import ErrorState from "src/components/error-state";
 import SideDrawer from "src/components/side-drawer";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { Link as RouterLink } from "react-router-dom";
-import {
-  markSx,
-  rowSx,
-} from "src/sections/projects/TracesDrawer/reader/readerStyles";
+import { markSx } from "src/sections/projects/TracesDrawer/reader/readerStyles";
 import {
   plain,
   tidy,
@@ -37,6 +34,8 @@ import {
   wantedOf,
 } from "src/sections/projects/TracesDrawer/reading/readingWords";
 import { rowWords } from "src/sections/projects/TracesDrawer/reading/verdictWords";
+import { rowSx } from "../../conversation/listStyles";
+import { useRestAhead } from "../../conversation/readAhead";
 import { ConversationRow } from "../../conversation/ReaderList";
 import { useOpened } from "../../conversation/useConversationWalk";
 import { useTopicSessions } from "../api/topicSessionsApi";
@@ -266,7 +265,15 @@ CardWords.propTypes = {
   one: PropTypes.string,
 };
 
-function ConversationCard({ item, one, labels, open, canEdit, onRemove }) {
+function ConversationCard({
+  item,
+  one,
+  labels,
+  open,
+  ahead,
+  canEdit,
+  onRemove,
+}) {
   const outcome = OUTCOMES[item.outcome];
   return (
     <Box
@@ -283,6 +290,7 @@ function ConversationCard({ item, one, labels, open, canEdit, onRemove }) {
     >
       <ButtonBase
         {...conversationMark(item.unit_id)}
+        {...ahead(item.unit_id)}
         onClick={() => open(item.unit_id, item)}
         sx={{
           // A button has letters of its own.
@@ -350,6 +358,8 @@ ConversationCard.propTypes = {
   item: PropTypes.object.isRequired,
   labels: PropTypes.object,
   open: PropTypes.func.isRequired,
+  // What asks for it once the mouse rests on it (useRestAhead).
+  ahead: PropTypes.func.isRequired,
   canEdit: PropTypes.bool,
   onRemove: PropTypes.func,
   one: PropTypes.string,
@@ -367,6 +377,7 @@ export function AllConversations({
   isOpen,
   onClose,
   open,
+  ahead = () => ({}),
   total,
   units,
   unitOne,
@@ -441,6 +452,7 @@ export function AllConversations({
                 <ConversationRow
                   key={item.unit_id}
                   {...conversationMark(item.unit_id)}
+                  {...ahead(item.unit_id)}
                   row={item}
                   id={item.unit_id}
                   one={unitOne}
@@ -488,6 +500,7 @@ AllConversations.propTypes = {
   isOpen: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   open: PropTypes.func.isRequired,
+  ahead: PropTypes.func,
   total: PropTypes.number,
   units: PropTypes.string,
   unitOne: PropTypes.string,
@@ -496,6 +509,7 @@ AllConversations.propTypes = {
 
 export default function TopicConversations({
   projectId,
+  lens,
   topicId,
   range,
   units = "sessions",
@@ -509,6 +523,7 @@ export default function TopicConversations({
   openAll = null,
 }) {
   const [all, setAll] = useState(false);
+  const ahead = useRestAhead({ projectId, lens });
   const query = useTopicSessions(projectId, topicId, {
     ...range,
     kind: "examples",
@@ -581,6 +596,7 @@ export default function TopicConversations({
                 item={item}
                 labels={labels}
                 open={open}
+                ahead={ahead}
                 canEdit={canEdit && Boolean(onRemove)}
                 onRemove={onRemove}
                 one={unitOne}
@@ -600,6 +616,7 @@ export default function TopicConversations({
         isOpen={all}
         onClose={() => setAll(false)}
         open={open}
+        ahead={ahead}
         total={total}
         units={units}
         unitOne={unitOne}
@@ -610,6 +627,8 @@ export default function TopicConversations({
 }
 TopicConversations.propTypes = {
   projectId: PropTypes.string.isRequired,
+  // The grouping the topic is of: a conversation is read ahead in it.
+  lens: PropTypes.string,
   topicId: PropTypes.string.isRequired,
   range: PropTypes.object.isRequired,
   // The project's unit words ("sessions" / "session", "runs" / "run").
