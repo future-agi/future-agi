@@ -1707,6 +1707,7 @@ function ReadyDashboard({
             lens={lensId}
             end={new Date(tileEnd).toISOString()}
             filters={filters}
+            query={query}
             otherDays={periods.id !== DEFAULT_PERIOD}
             canWrite={canWrite}
             onOpenFull={openFullMap}
@@ -1796,6 +1797,7 @@ function ReadyDashboard({
             )}
             query={query}
             lens={mapDid ? "did" : lensId}
+            others={lens.name}
             slots={mapSlots}
             canWrite={canWrite}
             // "Group settings" opens the settings at Group by options.
