@@ -12,6 +12,7 @@ vi.mock("src/api/contracts/api-surface", () => ({
 import {
   answer,
   called,
+  found,
   refund,
   said,
 } from "../reading/__tests__/conversations";
@@ -149,6 +150,23 @@ describe("its words and its reading", () => {
       unitId: call().unit_id,
     });
     expect(http.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("have as many turns as traces, however many roots those have", async () => {
+    const total = async (data) => {
+      client = new QueryClient();
+      http.get.mockResolvedValue({ data: { result: data } });
+      const result = mount();
+      await waitFor(() => expect(result.current.words.status).toBe("ready"));
+      return result.current.words.total;
+    };
+    const metrics = { ...found().metrics, turns: 6 };
+    const data = refund({ diagnosis: found({ metrics }) });
+    expect(await total(data)).toBe(2);
+    // One that the answer names and left out for its size.
+    const named = { ...data.exchanges[1], turn: 3, trace_id: "t-3" };
+    const more = { ...data, exchanges: [...data.exchanges, named] };
+    expect(await total(more)).toBe(3);
   });
 
   it("say why there are none: not stored any more, or not to be shown", async () => {

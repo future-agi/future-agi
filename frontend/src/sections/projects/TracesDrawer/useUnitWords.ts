@@ -165,8 +165,12 @@ export default function useUnitWords(
     const split = exchanges.some(
       (one, k) => k > 0 && one.traceId === exchanges[k - 1].traceId,
     );
-    // The turns of a recorded call are counted here, not by the server.
-    const counted = split ? last : Math.max(last, metrics?.turns ?? 0);
+    // The turns of a recorded call are counted here, not by the server. Else a
+    // turn is a trace, and the answer names them all: `metrics.turns` counts
+    // the roots, of which a trace may have several.
+    const counted = split
+      ? last
+      : Math.max(last, answer?.exchanges?.length ?? 0);
     return {
       status,
       gone,
