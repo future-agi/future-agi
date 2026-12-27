@@ -25,6 +25,11 @@ var ErrInFlightBodyBudgetExceeded = errors.New("in-flight request body byte budg
 // refused, so that a burst is served in turn. A variable for the tests.
 var bodyBudgetWait = 30 * time.Second
 
+// bodyBudgetPriorityAfter is how long the oldest waiting body waits before
+// newly freed room is held for it so smaller bodies cannot starve it. A
+// variable for the tests.
+var bodyBudgetPriorityAfter = 10 * time.Second
+
 // maxWaitingBodies is the most bodies that wait at once.
 const maxWaitingBodies = 128
 
@@ -125,7 +130,7 @@ func (l *BodyLoan) GiveBack(n int64) {
 	l.lent -= n
 	b.lent -= n
 	b.total -= n
-	b.serve()
+	b.wakeWaiters(time.Now())
 }
 
 // Wanted reports whether a body waits.
@@ -327,6 +332,7 @@ type waitingBody struct {
 	n       int64
 	own     int64         // what its request holds already
 	patient bool          // see BodyWaitsForRoom
+	since   time.Time     // when it started waiting
 	fits    chan struct{} // closed when release has charged it
 }
 
@@ -356,9 +362,10 @@ func (b *bodyBudgetTracker) charge(n, own int64) int64 {
 // others can wait too.
 func (b *bodyBudgetTracker) add(ctx context.Context, org bodyTenant, n, own int64) (waited, ok bool) {
 	patient := ctx.Value(bodyWaitKey{}) == bodyWaitsUntilDeadline
-	w := &waitingBody{org: org, n: n, own: own, patient: patient, fits: make(chan struct{})}
+	now := time.Now()
+	w := &waitingBody{org: org, n: n, own: own, patient: patient, since: now, fits: make(chan struct{})}
 	b.mu.Lock()
-	if b.tryAdd(w) {
+	if !b.starvingWaiterAhead(w, now) && b.tryAdd(w) {
 		b.mu.Unlock()
 		return false, true
 	}
@@ -402,7 +409,47 @@ func (b *bodyBudgetTracker) add(ctx context.Context, org bodyTenant, n, own int6
 		return true, true // release charged it just now
 	}
 	b.waiting = slices.Delete(b.waiting, i, i+1)
+	b.wakeWaiters(time.Now())
 	return true, false
+}
+
+// starvingWaiterAhead reports whether an older waiting body has waited at least
+// bodyBudgetPriorityAfter and should not be bypassed by candidate w.
+func (b *bodyBudgetTracker) starvingWaiterAhead(w *waitingBody, now time.Time) bool {
+	if len(b.waiting) == 0 || bodyBudgetPriorityAfter <= 0 {
+		return false
+	}
+	head := b.waiting[0]
+	if head == w || now.Sub(head.since) < bodyBudgetPriorityAfter {
+		return false
+	}
+	// Do not block a body that already holds bytes in memory and is only waiting
+	// for the rest of its own chunked payload when no non-waiting body is running.
+	if b.onlyWaitingBodies(w) {
+		return false
+	}
+	return true
+}
+
+// wakeWaiters admits waiting bodies in arrival order; b.mu is held. Once the
+// oldest waiting body has waited at least bodyBudgetPriorityAfter and still
+// does not fit, newer bodies do not bypass it so freed room accumulates for it,
+// except a partially-read chunked body that satisfies onlyWaitingBodies so it
+// can finish and release its held bytes.
+func (b *bodyBudgetTracker) wakeWaiters(now time.Time) {
+	for i := 0; i < len(b.waiting); {
+		w := b.waiting[i]
+		if i > 0 && b.starvingWaiterAhead(w, now) {
+			i++
+			continue
+		}
+		if !b.tryAdd(w) {
+			i++
+			continue
+		}
+		b.waiting = slices.Delete(b.waiting, i, i+1) // tryAdd reads the list
+		close(w.fits)
+	}
 }
 
 // tryAdd is add without the wait; b.mu is held. Below totalLimit any org may use
@@ -475,7 +522,8 @@ func (b *bodyBudgetTracker) fits(w *waitingBody) bool {
 	return true
 }
 
-// release gives n bytes of org back.
+// release gives n bytes of org back, and lets each waiting body in that now fits,
+// the oldest first. A smaller body can pass an older one that does not fit yet.
 func (b *bodyBudgetTracker) release(org bodyTenant, n int64) {
 	if n <= 0 {
 		return
@@ -494,21 +542,7 @@ func (b *bodyBudgetTracker) release(org bodyTenant, n int64) {
 			b.byOrg[org.key] = rem
 		}
 	}
-	b.serve()
-}
-
-// serve lets each waiting body in that fits, the oldest first; b.mu is held. A smaller
-// body can pass an older one that does not fit yet.
-func (b *bodyBudgetTracker) serve() {
-	for i := 0; i < len(b.waiting); {
-		w := b.waiting[i]
-		if !b.tryAdd(w) {
-			i++
-			continue
-		}
-		b.waiting = slices.Delete(b.waiting, i, i+1) // tryAdd reads the list
-		close(w.fits)
-	}
+	b.wakeWaiters(time.Now())
 }
 
 type inFlightBodyReader struct {
