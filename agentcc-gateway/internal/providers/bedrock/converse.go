@@ -551,7 +551,8 @@ func translateConverseResponse(resp *converseResponse, model string) *models.Cha
 			Message:      msg,
 			FinishReason: mapStopReason(resp.StopReason),
 		}},
-		Usage: resp.Usage.toUsage(),
+		Usage:      resp.Usage.toUsage(),
+		CallsWhole: len(toolCalls) > 0 && resp.Output.Message.Content[len(resp.Output.Message.Content)-1].ToolUse == nil,
 	}
 }
 

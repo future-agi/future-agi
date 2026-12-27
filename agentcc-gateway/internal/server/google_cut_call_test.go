@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,12 +22,18 @@ import (
 
 // Anthropic and Bedrock give the parameters of a call that came whole, and nothing in the
 // call says that one is missing. A client in Google's format does not get the last call of
-// an answer that ended at its limit, also from the cache. Other clients get what they got.
+// an answer that ended at its limit, also from the cache, unless something follows it: then
+// it is whole. Other clients get what they got.
 func TestAClientInGooglesFormatGetsNoCutCallOfClaude(t *testing.T) {
 	const whole, cut = `{"id":"t1","name":"read_file","input":{"path":"a.txt"}}`, `{"id":"t2","name":"write_file","input":{"path":"b.txt"}}`
+	const text = "" // a text that was cut before its first word
 	claude := func(reason string, calls ...string) string {
 		content := `{"type":"text","text":"I write it."}`
 		for _, call := range calls {
+			if call == text {
+				content += `,{"type":"text","text":""}`
+				continue
+			}
 			content += `,{"type":"tool_use",` + call[1:]
 		}
 		return `{"id":"m","type":"message","role":"assistant","model":"some-model","content":[` + content + `],"stop_reason":"` + reason + `","usage":{"input_tokens":5,"output_tokens":30}}`
@@ -34,6 +41,10 @@ func TestAClientInGooglesFormatGetsNoCutCallOfClaude(t *testing.T) {
 	converse := func(reason string, calls ...string) string {
 		content := `{"text":"I write it."}`
 		for _, call := range calls {
+			if call == text {
+				content += `,{"text":""}`
+				continue
+			}
 			content += `,{"toolUse":` + strings.Replace(call, `"id"`, `"toolUseId"`, 1) + `}`
 		}
 		return `{"output":{"message":{"role":"assistant","content":[` + content + `]}},"stopReason":"` + reason + `","usage":{"inputTokens":5,"outputTokens":30,"totalTokens":35}}`
@@ -56,6 +67,9 @@ func TestAClientInGooglesFormatGetsNoCutCallOfClaude(t *testing.T) {
 			{"cut after a whole one", "max_tokens", []string{whole, cut}, []string{"read_file"}, "MAX_TOKENS"},
 			{"whole", "tool_use", []string{whole, cut}, []string{"read_file", "write_file"}, "STOP"},
 			{"cut in the text", "max_tokens", nil, nil, "MAX_TOKENS"},
+			{"cut in the text after a whole one", "max_tokens", []string{whole, text}, []string{"read_file"}, "MAX_TOKENS"},
+			{"cut in the text after two", "max_tokens", []string{whole, cut, text}, []string{"read_file", "write_file"}, "MAX_TOKENS"},
+			{"cut after a text", "max_tokens", []string{whole, text, cut}, []string{"read_file"}, "MAX_TOKENS"},
 		} {
 			t.Run(p.name+"/"+tc.name, func(t *testing.T) {
 				var calls atomic.Int32
@@ -103,7 +117,7 @@ func TestAClientInGooglesFormatGetsNoCutCallOfClaude(t *testing.T) {
 				if calls.Load() != 1 {
 					t.Errorf("the provider was called %d times, want once: the others are not from the cache", calls.Load())
 				}
-				if strings.Count(chat, `"arguments":"{\"path\"`) != len(tc.calls) {
+				if strings.Contains(chat, "calls_whole") || strings.Count(chat, `"arguments":"{\"path\"`) != len(slices.DeleteFunc(slices.Clone(tc.calls), func(call string) bool { return call == text })) {
 					t.Errorf("a chat client got other calls than before: %s", chat)
 				}
 			})

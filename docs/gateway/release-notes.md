@@ -402,7 +402,8 @@ to date: the tool runners of older ones run each `tool_use` block, whatever the 
   Google's client that call in two cases, and Google's own SDK ran it. It does not get it now:
   - from Claude, and from every model on Amazon Bedrock, when the answer is not streamed. They
     send the parameters that came whole, and nothing in the call shows that one is missing. So
-    the last call of an answer that ended at its limit is left out, also when it was whole;
+    a call that stands last in an answer that ended at its limit is left out, also when it was
+    whole. When a text or another call follows it, it is whole and stays;
   - from any provider, when nothing of the parameters had come.
   `finishReason` is `MAX_TOKENS`, as before.
 - A stream for a request with `candidateCount` above 1 has the first candidate alone, as the
