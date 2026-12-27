@@ -147,11 +147,7 @@ function Groups({ entry, report, linksOfGroup }) {
         aria-hidden
         sx={{ ...ROW_SX, minHeight: 20, gridTemplateColumns: COLUMNS }}
       >
-        {[
-          [entry.key],
-          [measure],
-          [past, WIDE],
-        ].map(([text, sx]) => (
+        {[[entry.key], [measure], [past, WIDE]].map(([text, sx]) => (
           <Typography
             key={text}
             noWrap

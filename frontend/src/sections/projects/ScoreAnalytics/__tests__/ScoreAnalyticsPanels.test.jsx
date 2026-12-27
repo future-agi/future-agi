@@ -1037,7 +1037,9 @@ describe("one score", () => {
       "Question 35 NovAsha Thumbs upBen Thumbs downMei Thumbs down",
     ]);
     expect(
-      screen.getByRole("heading", { name: "1 where the end user says otherwise" }),
+      screen.getByRole("heading", {
+        name: "1 where the end user says otherwise",
+      }),
     ).toBeVisible();
     expect(
       screen.getByRole("heading", {

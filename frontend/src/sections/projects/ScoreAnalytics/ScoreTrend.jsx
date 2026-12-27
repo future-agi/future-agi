@@ -7,13 +7,7 @@ import { FEW_ANSWERS, barHeights, trendModel } from "./scoreBars";
 import { faintMarkColor, markColor, quietMarkColor } from "./scoreColors";
 import { ItemsInText, OpensItems, useOneTabStop } from "./scoreParts";
 import { text12 } from "./ScorePart";
-import {
-  list,
-  measureName,
-  measureValue,
-  number,
-  plural,
-} from "./scoreText";
+import { list, measureName, measureValue, number, plural } from "./scoreText";
 
 // The headline day by day (or week by week), with how many answers each day
 // had under it, and the period before as a dashed line. Single days of few

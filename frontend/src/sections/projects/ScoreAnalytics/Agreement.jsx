@@ -13,14 +13,7 @@ import {
   OPENS_SX,
   OpenItemContext,
 } from "./scoreParts";
-import {
-  LIST_SX,
-  Part,
-  ROW_SX,
-  ShowMore,
-  text12,
-  useShown,
-} from "./ScorePart";
+import { LIST_SX, Part, ROW_SX, ShowMore, text12, useShown } from "./ScorePart";
 import {
   agreementText,
   differText,

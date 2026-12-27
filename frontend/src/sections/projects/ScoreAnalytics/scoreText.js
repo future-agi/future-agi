@@ -197,8 +197,7 @@ function movedAnswer(one, { type }) {
   };
 }
 
-const toneOf = (better) =>
-  better == null ? "known" : better ? "good" : "bad";
+const toneOf = (better) => (better == null ? "known" : better ? "good" : "bad");
 
 /** The period before, for a cell: { was, text, tone, hint }. `was` is what it
  * was, always; `text` is written out only for a change larger than chance would
@@ -700,9 +699,7 @@ export function standingText(standing, n) {
   const count = n == null ? "" : n.toLocaleString();
   return standing === "opposed"
     ? capital(`${count} where the end user says otherwise`.trim())
-    : capital(
-        `${count} settled: more than half gave the same answer`.trim(),
-      );
+    : capital(`${count} settled: more than half gave the same answer`.trim());
 }
 
 /** What reviewers and end users said of the same things: { fact, detail }. */

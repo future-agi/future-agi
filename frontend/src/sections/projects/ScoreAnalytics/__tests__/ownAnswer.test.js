@@ -149,7 +149,10 @@ describe("one list of all differences", () => {
 
 describe("the differences that wait for the reader", () => {
   const list = [
-    { ...entry("settled", { by: ["asha", "ben", "mei"] }), standing: "settled" },
+    {
+      ...entry("settled", { by: ["asha", "ben", "mei"] }),
+      standing: "settled",
+    },
     { ...entry("opposed", { by: ["ben", null] }), standing: "opposed" },
     { ...entry("mine", { by: ["asha", "me"] }), standing: "open" },
     { ...entry("first"), standing: "open" },

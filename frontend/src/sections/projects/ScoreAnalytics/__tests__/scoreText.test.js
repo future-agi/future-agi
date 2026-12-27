@@ -293,11 +293,20 @@ describe("the row of a score", () => {
           headline: { value: 0.46, category: "Correct" },
           before: { n: 159, value: 0.48 },
           change: { delta: -0.02, clear: false, better: null },
-          moved_answer: { answer: "Wrong", now: 0.1, before: 0.22, better: null },
+          moved_answer: {
+            answer: "Wrong",
+            now: 0.1,
+            before: 0.22,
+            better: null,
+          },
         }),
         against,
       ),
-    ).toMatchObject({ text: "“Wrong”: 10%", was: "down from 22%", tone: "known" });
+    ).toMatchObject({
+      text: "“Wrong”: 10%",
+      was: "down from 22%",
+      tone: "known",
+    });
     // What is worse stands first in the list, in an answer too.
     const rows = [overviewRow("t", { n: 500 }), stars(lowest, { n: 254 })];
     expect(sortRows(rows, "").map((row) => row.label.name)).toEqual([
