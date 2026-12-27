@@ -423,13 +423,16 @@ func TestShutdownOpenAIRetiredTextModels(t *testing.T) {
 		{"gpt-5-nano-2025-08-07", "2027-02-09", "gpt-6-luna"},
 		{"gpt-5-pro", "2027-04-07", "gpt-6.2-sol"},
 	} {
-		if d, gone := cal.ShutDown("azure", tc.model, after); gone {
-			t.Errorf("azure %s unexpectedly refused on %s: %+v", tc.model, after.Format(time.DateOnly), d)
+		if d, ended := cal.Ended("azure", tc.model, after); ended {
+			t.Errorf("azure %s has ended on %s: %+v", tc.model, after.Format(time.DateOnly), d)
 		}
 		shutdown := day(tc.shutdownDate + "T00:00:00Z")
-		d, gone := cal.ShutDown("azure", tc.model, shutdown)
-		if !gone || d.ShutdownDate != tc.shutdownDate || d.Replacement != tc.replacement {
-			t.Errorf("ShutDown(azure, %s, %s) = (%+v, %t), want %s -> %s", tc.model, tc.shutdownDate, d, gone, tc.shutdownDate, tc.replacement)
+		d, ended := cal.Ended("azure", tc.model, shutdown)
+		if !ended || d.ShutdownDate != tc.shutdownDate || d.Replacement != tc.replacement {
+			t.Errorf("Ended(azure, %s, %s) = (%+v, %t), want %s -> %s", tc.model, tc.shutdownDate, d, ended, tc.shutdownDate, tc.replacement)
+		}
+		if _, refused := cal.ShutDown("azure", tc.model, shutdown); refused {
+			t.Errorf("%s is refused before Azure is asked", tc.model)
 		}
 	}
 
