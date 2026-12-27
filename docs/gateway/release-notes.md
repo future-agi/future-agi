@@ -151,7 +151,14 @@ Proof: `test_connector_borrowed_sign_in.py`.
 
 **Who notices:** organizations with such a server, for example a proxy of their own in
 front of a vendor's tools. Accounts that are connected go on working. **What to do:** an
-Owner or Admin creates an OAuth app at the vendor and adds it for the server.
+Owner or Admin creates an OAuth app at the vendor and stores it for the server through
+`POST /agentcc/connectors/oauth-clients/` with `server_id`, `client_id`, and
+`client_secret` (no console form offers this for servers added by address). Vendors whose
+authorization server does not accept a client secret cannot be used with an
+organization's own OAuth app, so a proxy of one's own in front of them cannot sign in
+this way; among the catalogue's apps these include Cal.com (`cal`), Deel (`deel`), Have I
+Been Pwned (`have-i-been-pwned`), HiBob (`hibob`), Turso (`turso`), Typesense Cloud
+(`typesense`), Unbounce (`unbounce`), and Wise (`wise`).
 
 ### A company's settings arrive when one of its apps has left the list
 

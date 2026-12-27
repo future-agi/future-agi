@@ -17,9 +17,36 @@ from agentcc.services.connector_oauth_discovery import ConnectRefused
 
 def _host(url: object) -> str:
     try:
-        return (urlsplit(url).hostname or "").lower() if isinstance(url, str) else ""
+        return (
+            (urlsplit(url).hostname or "").lower().rstrip(".")
+            if isinstance(url, str)
+            else ""
+        )
     except ValueError:
         return ""
+
+
+def _without_port(url: object) -> tuple[str, str, str] | None:
+    """Scheme, lowercase host without port, and path without a trailing slash;
+    None when scheme or host is absent."""
+    if not isinstance(url, str) or not url:
+        return None
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if not parts.scheme or not parts.hostname:
+        return None
+    return (
+        parts.scheme.lower(),
+        parts.hostname.lower().rstrip("."),
+        parts.path.rstrip("/"),
+    )
+
+
+def _same_url(left: object, right: object) -> bool:
+    a, b = _without_port(left), _without_port(right)
+    return a is not None and a == b
 
 
 def _under(host: str, domains: list[str]) -> bool:
@@ -68,15 +95,23 @@ def _same_sign_in(url: str, page: str, found) -> bool | None:
     does; None when that cannot be told."""
     from agentcc.services import mcp_upstream_oauth as connect
 
-    if page and page == found.authorization_endpoint:
+    auth = getattr(found, "authorization_endpoint", "")
+    token = getattr(found, "token_endpoint", "")
+    if page and _same_url(page, auth):
         return True
     if not url or "{" in url:
         return None
     try:
-        own = connect.discover(url).issuer
+        own = connect.discover(url)
     except ConnectRefused:
         return None
-    return bool(own.rstrip("/") == found.issuer.rstrip("/"))
+    return any(
+        (
+            _same_url(own.issuer, getattr(found, "issuer", "")),
+            _same_url(own.authorization_endpoint, auth),
+            _same_url(own.token_endpoint, token),
+        )
+    )
 
 
 def _is_the_vendors(server_url: str, found, bundle) -> bool:
@@ -105,13 +140,23 @@ def _is_the_vendors(server_url: str, found, bundle) -> bool:
     return any(_same_sign_in(url, page, found) is True for url, page in set(beside))
 
 
-def lender(server_url: str, found) -> str | None:
-    """The name of the catalogue app whose sign-in the server at ``server_url``
-    uses, although it is neither on that vendor's domains nor a server of the
-    catalogue itself; else None. A vendor's domains can hold the sign-ins of its
-    customers too, so the app's own authorization server decides. It is asked for
-    only then, and one that cannot be read counts as the same."""
-    issuer, server = _host(found.issuer), _host(server_url)
+def _endpoint_hosts(found) -> tuple[str, ...]:
+    hosts: list[str] = []
+    for url in (
+        getattr(found, "issuer", ""),
+        getattr(found, "authorization_endpoint", ""),
+        getattr(found, "token_endpoint", ""),
+    ):
+        host = _host(url)
+        if host and host not in hosts:
+            hosts.append(host)
+    return tuple(hosts)
+
+
+def _lender_with_host(server_url: str, found) -> tuple[str, str] | None:
+    endpoints, server = _endpoint_hosts(found), _host(server_url)
+    if not endpoints:
+        return None
     try:
         bundle = catalog.load_bundle()
     except catalog.ConnectorCatalogError:
@@ -122,24 +167,39 @@ def lender(server_url: str, found) -> str | None:
             continue
         # A vendor's own server or page may be on a host that it does not list.
         hosts = {_host(url) for sign_in in sign_ins for url in sign_in} - {""}
-        if not _under(issuer, domains) and issuer not in hosts:
+        matched = next(
+            (host for host in endpoints if _under(host, domains) or host in hosts),
+            None,
+        )
+        if matched is None:
             continue
         for url, page in sign_ins:
             if _same_sign_in(url, page, found) is False:
                 continue
             if _is_the_vendors(server_url, found, bundle):
                 return None
-            return str(app.get("name") or app_id)
+            return str(app.get("name") or app_id), matched
     return None
+
+
+def lender(server_url: str, found) -> str | None:
+    """The name of the catalogue app whose sign-in the server at ``server_url``
+    uses, although it is neither on that vendor's domains nor a server of the
+    catalogue itself; else None. A vendor's domains can hold the sign-ins of its
+    customers too, so the app's own authorization server decides. It is asked for
+    only then, and one that cannot be read counts as the same."""
+    found_lender = _lender_with_host(server_url, found)
+    return found_lender[0] if found_lender is not None else None
 
 
 def refuse(server_url: str, found) -> None:
     """Raise ``ConnectRefused`` for a server with a ``lender``."""
-    name = lender(server_url, found)
-    if name is not None:
+    found_lender = _lender_with_host(server_url, found)
+    if found_lender is not None:
+        name, host = found_lender
         raise ConnectRefused(
             "another_vendors_sign_in",
-            f"This server sends people to {_host(found.issuer)} to sign in, which "
+            f"This server sends people to {host} to sign in, which "
             f"belongs to {name}, and it is not {name}'s own server. An admin can set "
             "up your organization's own OAuth app for it.",
             409,
