@@ -21,12 +21,11 @@ VIEWER_READ_ONLY_CODE = ApiErrorCode.VIEWER_READ_ONLY.value
 def viewer_denied_message(action=None, advice=None, *, operator=False):
     """``advice`` replaces the Member-role advice for an action a Member can't take.
     ``operator`` names an Operator, who is as read-only as a Viewer and is not one."""
-    if not action:
-        return get_error_message(
-            "OPERATOR_READ_ONLY" if operator else "VIEWER_READ_ONLY"
-        )
+    if not action and not operator:
+        return get_error_message("VIEWER_READ_ONLY")
     return (
-        f"{'Operators' if operator else 'Viewers'} can't {action}. "
+        f"{'Operators' if operator else 'Viewers'} "
+        f"can't {action or 'make changes in this workspace'}. "
         f"{advice or 'Ask a workspace admin for the Member role.'}"
     )
 
