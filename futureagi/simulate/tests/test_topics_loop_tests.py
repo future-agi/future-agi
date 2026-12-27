@@ -25,6 +25,7 @@ from simulate.services.evidence_import import create_evidence_import
 from simulate.services.harness_versioning import drafts
 from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixtures
     KEYS,
+    _environment,
     _fix_run,
 )
 from simulate.tests.test_agent_fix_services import (
@@ -402,6 +403,21 @@ class TestTopicTests:
         [shared] = loop.loop_of(project, refunds.id)["shared"]
 
         assert (shared["tests"], shared["covers"]) == (there, covers)
+
+    def test_of_many_environments_the_ones_sent_to_last_are_read(
+        self, environment, project, user, workspace, storage, monkeypatch
+    ):
+        monkeypatch.setattr(loop, "MAX_IMPORTS", 1)
+        other = _environment(user, workspace, "other-env", storage)
+        refunds, billing = _topic(project), _topic(project, "Billing")
+        # By their ids the one sent to last comes last.
+        for one in sorted((environment, other), key=lambda one: one.id):
+            made = _sent(one, project, billing, [Status.ADDED])
+            _sorted_into(refunds, made.cases.get().source_id)
+
+        [shared] = loop.loop_of(project, refunds.id)["shared"]
+
+        assert shared["environment_id"] == str(made.environment_id)
 
     def test_sessions_the_topic_sent_itself_are_not_shared(self, environment, project):
         refunds = _topic(project)

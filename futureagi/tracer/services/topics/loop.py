@@ -608,19 +608,24 @@ def topic_shared(project, ids: list[str], tests: list[dict]) -> list[dict]:
     from simulate.services.harness_environment import environment_name
 
     lens = Topic.all_objects.filter(id=ids[0]).values_list("lens", flat=True).first()
-    newest = list(
-        EvidenceImport.no_workspace_objects.filter(
+    imports = EvidenceImport.no_workspace_objects
+    last_of_each = (
+        imports.filter(
             organization_id=project.organization_id,
             project_id=project.id,
             environment__deleted=False,
         )
-        .select_related("environment")
         .order_by("environment_id", "-created_at")
-        .distinct("environment_id")[:MAX_IMPORTS]
+        .distinct("environment_id")
+    )
+    newest = (
+        imports.filter(id__in=last_of_each.values("id"))
+        .select_related("environment")
+        .order_by("-created_at")[:MAX_IMPORTS]
     )
     held = {one["environment_id"]: set(one["held_ids"]) for one in tests}
     shared = []
-    for one in sorted(newest, key=lambda one: one.created_at, reverse=True):
+    for one in newest:
         own = held.get(str(one.environment_id), set())
         there = {
             store.canonical_unit_id(source_id): source_id
