@@ -153,6 +153,21 @@ def test_every_reader_of_the_days_gets_those_of_the_contract(stored, with_contra
     assert days() == {with_contract}
 
 
+def test_a_contract_that_cannot_be_read_stops_only_whoever_deletes():
+    """A page or a filter goes on with the stored days, as before."""
+    org = Organization.objects.create(name="Half a contract")
+    _rows(org, 30)
+    _contract(org, plan_key="bussiness")
+
+    def days(**how):
+        with patch("django.apps.apps.is_installed", return_value=True):
+            return Entitlements.get_retention_days(str(org.pk), "traces", **how)
+
+    assert days() == 30
+    with pytest.raises(KeyError):
+        days(strict=True)
+
+
 def test_whoever_deletes_gets_no_days_while_the_plan_is_unknown(billing):  # noqa: F811
     """An installation with the deletion worker and without the control plane."""
     org = _company("strict")[0]
