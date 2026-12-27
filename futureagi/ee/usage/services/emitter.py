@@ -17,15 +17,15 @@ import functools
 import json
 import sys
 from collections.abc import Callable
-from typing import Optional
 
 import redis
 import structlog
 from django.conf import settings
-from ee.usage.schemas.events import UsageEvent
-from ee.usage.services.unsent_usage import Unsent, UnsentUsage
 from redis.backoff import NoBackoff
 from redis.retry import Retry
+
+from ee.usage.schemas.events import UsageEvent
+from ee.usage.services.unsent_usage import Unsent, UnsentUsage
 from tfc.logging.sentry import capture_message
 from tfc.utils.request_redis import RequestRedis, answers_requests
 
@@ -33,24 +33,42 @@ logger = structlog.get_logger(__name__)
 
 STREAM_KEY = "usage:events"
 
-_redis_client: Optional[redis.Redis] = None
+_redis_client: redis.Redis | None = None
+_request_redis_client: redis.Redis | None = None
 _consumer_started: bool = False
 _unsent = UnsentUsage.of_this_process()
 STREAM_TIMEOUT_SECONDS = 5
 
 
 def get_redis() -> redis.Redis:
-    """Get or create the Redis client singleton. In a web process it gives up on a
-    Redis that does not answer; the counting job waits for it."""
+    """Get or create the unlimited Redis client singleton.
+
+    Waits for Redis as before, so credit checks, spend-limit and pause-budget
+    checks, quota enforcement, and background billing jobs never refuse or drop
+    work during a brief silence.
+    """
     global _redis_client
     if _redis_client is None:
         redis_url = getattr(settings, "REDIS_URL", "redis://localhost:6379/0")
-        _redis_client = (
-            RequestRedis.at(redis_url)
-            if answers_requests()
-            else redis.Redis.from_url(redis_url, decode_responses=True)
-        )
+        _redis_client = redis.Redis.from_url(redis_url, decode_responses=True)
     return _redis_client
+
+
+def get_request_redis() -> redis.Redis:
+    """Redis client for ordinary web-request look-ups, DB-backed caches, and
+    fail-open rate limits.
+
+    In a web process this uses ``RequestRedis`` (short timeout and brief pause)
+    so a silent Redis cannot hold signed-in requests. Outside web processes it
+    delegates to ``get_redis()``.
+    """
+    global _request_redis_client
+    if not answers_requests():
+        return get_redis()
+    if _request_redis_client is None:
+        redis_url = getattr(settings, "REDIS_URL", "redis://localhost:6379/0")
+        _request_redis_client = RequestRedis.at(redis_url)
+    return _request_redis_client
 
 
 @functools.cache
@@ -109,8 +127,9 @@ def emit(event: UsageEvent) -> None:
     global _consumer_started
     if not _consumer_started:
         try:
-            from ee.cloud.temporal.workflows import UsageConsumerWorkflow
             from temporalio.common import WorkflowIDConflictPolicy
+
+            from ee.cloud.temporal.workflows import UsageConsumerWorkflow
             from tfc.temporal.common.client import (
                 _run_async_in_sync_context,
                 get_client_sync,
