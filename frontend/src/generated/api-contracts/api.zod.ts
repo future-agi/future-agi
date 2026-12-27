@@ -7619,6 +7619,12 @@ export const AgentccConnectorsAppsOauthListResponse = zod.object({
     configured: zod.boolean(),
     mode: zod.enum(["shared", "per_user"]),
     registration: zod.enum(["dcr", "manual"]),
+    app_registration_off: zod
+      .boolean()
+      .optional()
+      .describe(
+        "Whether vendors that would register Future AGI by themselves may not do so on this deployment, so that the app needs the organization's own OAuth app.",
+      ),
     has_secret: zod.boolean(),
     discovery_url: zod.string().min(1),
     redirect_uri: zod.string().min(1),
@@ -9639,6 +9645,24 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
         catalog: zod.boolean().optional(),
         credential_vault: zod.boolean().optional(),
         client_oauth: zod.boolean().optional(),
+        upstream_oauth: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether people can sign in to connector apps and MCP servers with an account at the vendor.",
+          ),
+        k2_apps: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether the Google and Microsoft sign-in apps are offered.",
+          ),
+        connector_oauth_callback_v2: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether a finished sign-in leads back to the app it was for.",
+          ),
         tool_call_explorer: zod
           .boolean()
           .optional()
@@ -13006,6 +13030,7 @@ export const AgentccMcpConnectListResponse = zod.object({
             .enum([
               "org_oauth_app",
               "platform_oauth_app",
+              "registers_by_itself",
               "org_oauth_app_required",
               "oauth_client_unreadable",
               "client_not_confirmed",
@@ -13018,7 +13043,7 @@ export const AgentccMcpConnectListResponse = zod.object({
               "microsoft_coming_soon",
             ])
             .describe(
-              "Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.",
+              "Why the state is what it is. registers_by_itself: an Owner or Admin set the app up, and its vendor registers Future AGI as a client. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.",
             ),
         }),
         start_url: zod

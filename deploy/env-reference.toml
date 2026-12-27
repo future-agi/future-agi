@@ -2933,6 +2933,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Comma-separated origins (`scheme://host[:port]`) of this install's own evaluation API. The API names its own `BASE_URL` in each organization's Future AGI guardrail, so when that guardrail's base URL is exactly one of these origins the gateway connects to it the way it does for its own checks, even on a loopback or private address, still with the organization's keys only. A Docker install's gateway reads `BASE_URL` from the same `.env` as the API, so an install whose `BASE_URL` is a LAN address needs nothing more. Every other address an organization sets follows `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS`. `localhost`, every `127.x.x.x` address and `::1` count as the same host."
 
     [[part.section.row]]
+    keys = ["AGENTCC_MCP_APP_REGISTRATION_ENABLED"]
+    default = "empty (off)"
+    setups = ["S", "D", "H"]
+    text = "`true` lets an Owner or Admin set up a connector app whose vendor registers Future AGI as an OAuth client by itself, or reads its client document, instead of one with the organization's own OAuth app. It needs `AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED`. Off, the set-up offers the own OAuth app only and says that an operator can turn this on; an app that was set up this way starts no new sign-in, and its connected accounts go on working. The backend reads it; with Compose, set it in the `.env` file next to the Compose file and run `docker compose up -d` (Production: in the file you pass with `--env-file`, then your usual production command). Helm: `config.extraEnv`."
+
+    [[part.section.row]]
     keys = ["AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED"]
     default = "empty (on)"
     setups = ["S", "D", "H"]
