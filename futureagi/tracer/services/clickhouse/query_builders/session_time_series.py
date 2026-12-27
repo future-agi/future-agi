@@ -331,7 +331,7 @@ def rollup_scan_window(
         filters,
         strict=True,
     )
-    if start_date >= end_date:
+    if start_date is None or end_date is None or start_date >= end_date:
         return None
     scan_start = start_date.replace(
         minute=0,
@@ -408,27 +408,30 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
             raise ValueError(
                 "session rollup graphs accept only positive datetime filters"
             )
-        self.start_date, self.end_date = self.parse_time_range(
+        start_date, end_date = self.parse_time_range(
             self.filters,
             strict=True,
         )
-        self.params["start_date"] = self.start_date
-        self.params["end_date"] = self.end_date
+        if start_date is None or end_date is None:
+            raise ValueError("session rollup graphs require an explicit time window")
+        self.start_date, self.end_date = start_date, end_date
+        self.params["start_date"] = start_date
+        self.params["end_date"] = end_date
         window = rollup_scan_window(self.filters)
         if window is not None:
             rollup_scan_start, rollup_scan_end = window
         else:
-            rollup_scan_start = self.start_date.replace(
+            rollup_scan_start = start_date.replace(
                 minute=0,
                 second=0,
                 microsecond=0,
             )
-            rollup_scan_end = self.end_date.replace(
+            rollup_scan_end = end_date.replace(
                 minute=0,
                 second=0,
                 microsecond=0,
             )
-            if rollup_scan_end < self.end_date:
+            if rollup_scan_end < end_date:
                 rollup_scan_end += timedelta(hours=1)
         self.params["rollup_scan_start"] = rollup_scan_start
         self.params["rollup_scan_end"] = rollup_scan_end

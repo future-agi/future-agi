@@ -6,7 +6,7 @@ import json
 from collections import defaultdict
 from datetime import datetime
 from time import monotonic
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from django.conf import settings
@@ -898,7 +898,9 @@ def _session_graph_root_estimate(
             timeout_ms=_GRAPH_SEED_ESTIMATE_QUERY_MS,
             # Index analysis parallelises over parts; the estimate reads no
             # column data (the raw graph's seed estimate uses the same budget).
-            settings={"max_threads": settings.DASHBOARD_TRACE_READ_MAX_THREADS},
+            settings={
+                "max_threads": cast(Any, settings).DASHBOARD_TRACE_READ_MAX_THREADS
+            },
             server_execution_cap_ms=_GRAPH_SEED_ESTIMATE_QUERY_MS,
         )
     except _GRAPH_SEED_PROBE_ERRORS as exc:
@@ -1009,7 +1011,7 @@ def _inline_session_latency_graph(
     if _inline_failed_recently(identity):
         logger.info("session_graph_inline_skipped_after_failure")
         return None
-    floor_ms = int(settings.EXACT_GRAPH_MIN_REMAINING_MS)
+    floor_ms = int(cast(Any, settings).EXACT_GRAPH_MIN_REMAINING_MS)
     inline_wall_ms = min(int(wall_deadline_ms) // 2, SESSION_GRAPH_INLINE_WALL_MS)
     if inline_wall_ms < floor_ms:
         return None
