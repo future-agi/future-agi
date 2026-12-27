@@ -604,6 +604,17 @@ describe("a reading laid over the words", () => {
     ).toBeVisible();
   });
 
+  it("leaves the line of what was left out where it stands when it comes", () => {
+    const { again, over } = mount(refund(), {
+      home: null,
+      over: null,
+      change: (one, k) => ({ ...one, omittedBefore: k ? 0 : 12 }),
+    });
+    const line = screen.getByText("12 turns before this are not shown here.");
+    again({ over, soft: new Set([0, 1]) });
+    expect(line).toBeVisible();
+  });
+
   it("stands where the reply would be when there is none", () => {
     const data = refund();
     data.turns = data.turns.filter(

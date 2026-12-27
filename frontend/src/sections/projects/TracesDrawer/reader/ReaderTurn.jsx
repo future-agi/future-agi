@@ -940,8 +940,9 @@ function Turn({
       {before && at && at - before > GAP && (
         <p className="later">{later(at - before)}</p>
       )}
-      {/* With a reading its own line says this as well. */}
-      {(laid?.above || (!over && omitted > 0)) && (
+      {/* What was laid over the turn says this as well; until then the line
+          stands here, so that nothing moves when it comes. */}
+      {(laid?.above || omitted > 0) && (
         <p className="later">
           {laid?.above ??
             `${count(omitted, shares ? "message" : "turn")} before this ${omitted > 1 ? "are" : "is"} not shown here.`}
