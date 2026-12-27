@@ -1427,3 +1427,48 @@ def test_an_expired_run_takes_no_younger_run_of_its_report_with_it(
     units = auth_client.get(f"{page}units/?include_content=true&limit=50").json()
     assert len(units["result"]["units"]) == 27
     assert auth_client.get(f"/tracer/insights/runs/{second.id}/").status_code == 404
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("night_before", [False, True])
+def test_a_person_who_deletes_a_trace_takes_what_was_written_from_it(
+    auth_client, report, user, model, loaded, insight_enabled, monkeypatch, night_before
+):
+    """Whether retention has taken the run that read it or not: the younger runs were
+    sorted into the categories that the model wrote from it."""
+    from tracer.models.trace import Trace
+    from tracer.services.analysis_retention import expire_analysis_data
+
+    now = timezone.now()
+    trace = Trace.objects.create(project=report.project, name="deleted later")
+    read = pipeline.load_units
+    runs = []
+    for days in (40, 20, 2):
+        arrived = now - timedelta(days=days)
+        source = str(trace.pk) if not runs else "another"
+
+        def load_units(*args, _arrived=arrived, _source=source):
+            texts = read(*args)
+            for text in texts.values():
+                text.source_created_at = _arrived
+                text.metrics["source_created_at"] = _arrived.isoformat()
+                text.metrics["source_trace_ids"] = [_source]
+            return texts
+
+        monkeypatch.setattr(pipeline, "load_units", load_units)
+        themes = ids(order=6, human=6, refund=6, stock=6)
+        runs.append(run_report(report, user, themes, model=model)[0])
+        report.refresh_from_db()
+    pages = [f"/tracer/insights/runs/{run.id}/" for run in runs]
+    if night_before:
+        expire_analysis_data(
+            organization_id=report.organization_id, cutoff=now - timedelta(days=30)
+        )
+        assert [auth_client.get(page).status_code for page in pages] == [404, 200, 200]
+
+    assert auth_client.delete(f"/tracer/trace/{trace.pk}/").status_code == 204
+
+    assert [auth_client.get(page).status_code for page in pages] == [404, 404, 404]
+    for run in runs:
+        run.refresh_from_db()
+        assert (run.deleted, run.result, run.settings) == (True, {}, {})

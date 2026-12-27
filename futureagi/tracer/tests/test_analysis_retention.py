@@ -390,16 +390,57 @@ def test_a_later_run_with_text_of_unknown_age_goes_by_the_date_it_took_over(
     assert not later.deleted
 
 
-def test_a_deleted_trace_still_takes_every_run_that_copied_from_it(
-    observe_project, cutoff
+@pytest.mark.parametrize("night_before", [False, True])
+@pytest.mark.parametrize("unit", ["traces", "sessions"])
+def test_a_deleted_source_takes_every_run_that_copied_from_it(
+    observe_project, cutoff, unit, night_before
 ):
-    _, origin, unit = report(observe_project, cutoff + timedelta(days=1), unit="traces")
-    later = run_again(origin, origin, arrived=cutoff + timedelta(days=5))
-    retention.retire_analysis_sources(
-        project_id=observe_project.id, trace_ids=[unit.unit_id]
+    """Also when retention took the run that had read it and left the younger ones:
+    these were sorted into its categories."""
+    _, origin, read = report(observe_project, cutoff - timedelta(days=9), unit=unit)
+    second = run_again(origin, origin, arrived=cutoff + timedelta(days=1))
+    third = run_again(origin, second, arrived=cutoff + timedelta(days=5))
+    _, unrelated, _ = report(observe_project, cutoff + timedelta(days=2), unit=unit)
+    if night_before:
+        assert expire(observe_project, cutoff) == 1
+        for run in (second, third):
+            run.refresh_from_db()
+            assert not run.deleted
+
+    ids = {"traces": "trace_ids", "sessions": "session_ids"}[unit]
+    deleted = {"project_id": observe_project.id, ids: [read.unit_id]}
+    taken = retention.retire_analysis_sources(**deleted)["insight_runs"]
+
+    assert taken == (2 if night_before else 3)
+    for run in (origin, second, third):
+        expired(run)
+    unrelated.refresh_from_db()
+    assert not unrelated.deleted
+    assert retention.retire_analysis_sources(**deleted)["insight_runs"] == 0
+
+
+@pytest.mark.parametrize("night_before", [False, True])
+def test_a_deleted_source_takes_the_run_that_was_compared_with_its_reader(
+    observe_project, cutoff, night_before
+):
+    """The comparison goes in the night, but the summary may name its numbers."""
+    _, origin, _ = report(observe_project, cutoff + timedelta(days=1), unit="traces")
+    _, reader, read = report(
+        observe_project, cutoff - timedelta(days=1), unit="traces"
     )
-    expired(origin)
+    later = run_again(origin, reader, arrived=cutoff + timedelta(days=5))
+    if night_before:
+        assert expire(observe_project, cutoff) == 1
+        later.refresh_from_db()
+        assert not later.deleted and "changes" not in later.result
+
+    retention.retire_analysis_sources(
+        project_id=observe_project.id, trace_ids=[read.unit_id]
+    )
+
     expired(later)
+    origin.refresh_from_db()
+    assert not origin.deleted
 
 
 def test_the_count_is_what_the_job_then_takes(observe_project, cutoff):

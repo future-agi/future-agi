@@ -652,7 +652,14 @@ def _drop_comparison(run_id) -> None:
         if run is None or "changes" not in (run.result or {}):
             return
         own = {key: value for key, value in run.result.items() if key != "changes"}
-        runs.update(result=own, updated_at=timezone.now())
+        # Its summary may still name a number of the other run, so a deletion of what
+        # that run had read has to find this one (``_outliving_runs``).
+        compared_with = (run.result["changes"] or {}).get("previous_run_id")
+        runs.update(
+            result=own,
+            settings={**(run.settings or {}), "compared_with": compared_with},
+            updated_at=timezone.now(),
+        )
 
 
 def _expire_insights(organization_id, cutoff: datetime) -> int:
@@ -848,6 +855,30 @@ def fence_analysis_sources(project: Project) -> int:
     return instant_count
 
 
+def _outliving_runs(project_id, copied_units) -> list[UUID]:
+    """The project's live runs that hold something written from a run that is gone
+    itself, when that run had read one of ``copied_units``.
+
+    Retention takes a run by its own age and leaves the younger ones, which were
+    sorted into its categories or compared with it. The units of the gone run stay,
+    so they still say what it had read."""
+    runs = InsightRun._base_manager.using("default").filter(project_id=project_id)
+    holders: dict[str, list[UUID]] = defaultdict(list)
+    for run_id, *sources in runs.filter(deleted=False).values_list(
+        "pk",
+        "settings__taxonomy__source_run_id",
+        "settings__compared_with",
+        "result__changes__previous_run_id",
+    ):
+        for source_id in _uuids(filter(None, sources)):
+            holders[source_id].append(run_id)
+    gone = runs.filter(pk__in=list(holders), deleted=True).values_list("pk", flat=True)
+    read = copied_units.filter(run_id__in=list(gone)).values_list("run_id", flat=True)
+    return [
+        run_id for source_id in read.distinct() for run_id in holders[str(source_id)]
+    ]
+
+
 @primary_required
 def retire_analysis_sources(
     *, project_id, trace_ids=(), session_ids=()
@@ -960,8 +991,8 @@ def retire_analysis_sources(
     )
     if unproven_sessions:
         predicate = Q()
-    units = (
-        InsightUnit.objects.filter(run__project_id=project_id, run__deleted=False)
+    copied_units = (
+        InsightUnit.objects.filter(run__project_id=project_id)
         .alias(
             source_deleted=RawSQL(
                 "(metrics -> 'source_trace_ids') ?| %s OR (metrics -> 'source_session_ids') ?| %s",
@@ -971,6 +1002,7 @@ def retire_analysis_sources(
         )
         .filter(predicate)
     )
+    units = copied_units.filter(run__deleted=False)
     retired = 0
     while True:
         run_ids = list(
@@ -981,6 +1013,10 @@ def retire_analysis_sources(
         if not run_ids:
             break
         retired += retire_insight_runs(run_ids, organization_id=project.organization_id)
+    retired += retire_insight_runs(
+        _outliving_runs(project_id, copied_units),
+        organization_id=project.organization_id,
+    )
     _retire_topic_units(project_id, [*trace_ids, *session_ids], session_ids)
     # A pair records only its traces. A trace deleted alone leaves its session
     # live, so only pairs quoting the trace go; once a session is deleted, or
