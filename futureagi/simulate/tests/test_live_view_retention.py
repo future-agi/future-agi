@@ -29,7 +29,10 @@ from simulate.models import (
     TestExecution as SimulationTestExecution,
 )
 from simulate.services.hosted_harness_ingestion import canonical_digest
-from simulate.services.live_view_retention import prune_old_live_view_events_rows
+from simulate.services.live_view_retention import (
+    count_expired_live_view_turns,
+    prune_old_live_view_events_rows,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -380,6 +383,10 @@ def test_prune_old_live_view_events_preserves_unreceipted_turns_and_prunes_heart
         transaction.set_rollback(True)
     waiting = logger.info.call_args_list[0].kwargs
     assert (waiting["data"], waiting["rows"]) == ("live_view_turns", 6 - heartbeats)
+    reported = count_expired_live_view_turns(now=now)
+    assert (reported.data, reported.days) == ("live_view_turns", 14)
+    assert reported.rows == 6 - heartbeats
+    assert reported.oldest is not None and reported.oldest < now - timedelta(days=14)
 
     with override_settings(LIVE_VIEW_EVENT_RETENTION_DAYS=14):
         summary = prune_old_live_view_events_rows(batch_size=2, now=now)

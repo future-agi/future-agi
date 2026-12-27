@@ -492,6 +492,18 @@ def _expired_instant_rows(organization_id, cutoff: datetime):
     )
 
 
+# The kinds that ``count_expired_analysis`` counts.
+ANALYSIS_KINDS = (
+    "insight_reports",
+    "insight_reports_no_date",
+    "insight_comparisons",
+    "change_explanations",
+    "topic_facts",
+    "topic_quotes",
+    "instant_evals",
+)
+
+
 @primary_required
 def count_expired_analysis(
     *, organization_id, cutoff: datetime
@@ -523,18 +535,17 @@ def count_expired_analysis(
         oldest_fact = oldest_source(oldest_fact, *(started for _, started in found))
         if erasure is not None:
             quotes += erasure.count_quotes(project_id, [unit for unit, _ in found])
-    return {
-        "insight_reports": (len(dated), oldest_source(*dated)),
-        "insight_reports_no_date": (len(dates) - len(dated), None),
-        "insight_comparisons": (
-            len(_compared_with_expired(organization_id, going=dates)),
-            None,
-        ),
-        "change_explanations": (len(pairs), oldest_source(*pairs)),
-        "topic_facts": (facts, oldest_fact),
-        "topic_quotes": (quotes, None),
-        "instant_evals": (instant["tasks"], instant["oldest"]),
-    }
+    compared = len(_compared_with_expired(organization_id, going=dates))
+    counted = (
+        (len(dated), oldest_source(*dated)),
+        (len(dates) - len(dated), None),
+        (compared, None),
+        (len(pairs), oldest_source(*pairs)),
+        (facts, oldest_fact),
+        (quotes, None),
+        (instant["tasks"], instant["oldest"]),
+    )
+    return dict(zip(ANALYSIS_KINDS, counted, strict=True))
 
 
 @primary_required

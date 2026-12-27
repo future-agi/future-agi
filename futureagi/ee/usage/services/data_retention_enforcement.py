@@ -650,7 +650,10 @@ def count_expired_analysis(
         )
     )
     if counted is None:
-        return [Expired(org_id, "insight_reports", days, None, None, None)]
+        return [
+            Expired(org_id, data, days, None, None, None)
+            for data in analysis_retention.ANALYSIS_KINDS
+        ]
     return [
         Expired(org_id, data, days, rows, oldest, hidden=0)
         for data, (rows, oldest) in counted.items()

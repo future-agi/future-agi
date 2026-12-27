@@ -1600,6 +1600,28 @@ def days_promised_by_contract(org_id: str, data_type: str) -> int | None:
     return _resolve_stream_included_days(org_id, data_type, plan_cfg, strict=True)
 
 
+def days_saved_by_organization(org_id: str, data_type: str) -> int | None:
+    """The days that hold for ``data_type`` because somebody saved them in the product.
+    None without such days. Gateway logs have their own (``entered_log_days``): their row
+    also holds the log storage mode."""
+    row = (
+        OrganizationRetentionPolicy.objects.filter(
+            organization_id=org_id,
+            data_type=data_type,
+            deleted=False,
+            days_saved_at__isnull=False,
+        )
+        .exclude(data_type=RetentionDataTypeChoices.GATEWAY_LOGS)
+        .first()
+    )
+    if row is None:
+        return None
+    due = row.pending_effective_at
+    if row.pending_days is not None and due is not None and due <= timezone.now():
+        return row.pending_days
+    return row.retention_days
+
+
 def _is_chosen_gateway_log_window(
     org_id: str, days: int, plan_cfg: PlanRetentionConfig | None, *, strict: bool
 ) -> bool:

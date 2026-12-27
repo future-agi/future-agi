@@ -10,7 +10,8 @@ and recordings are out of the customers' sight already, and no job deletes them.
 Insight report that still holds its text is counted under ``rows``: its text would go.
 
 ``contract`` stands beside every line whose days are fewer than those that the active
-contract of the organization promises. By such a line nothing may be deleted.
+contract of the organization promises. By such a line nothing may be deleted, unless the
+organization saved the fewer days itself.
 
 Only the report goes to the output; the log goes to the error output (``manage.py``).
 """
@@ -62,6 +63,22 @@ def _promised_days(expired: Expired) -> int | None:
     return days if days is not None and days > expired.days else None
 
 
+def _saved_itself(expired: Expired) -> bool:
+    """Whether the days of the line are those that the organization saved."""
+    from agentcc.services.retention import log_days_entered_by
+    from ee.usage.services.retention_policy import days_saved_by_organization
+
+    org_id = expired.organization_id
+    stream = _OWN_DAYS.get(expired.data, "traces")
+    with transaction.atomic():
+        saved = (
+            log_days_entered_by(org_id)
+            if stream == "gateway_logs"
+            else days_saved_by_organization(org_id, stream)
+        )
+    return saved == expired.days
+
+
 def _all_expired(failed: set[str]) -> Iterator[Expired]:
     from agentcc.services.retention import expired_request_logs
 
@@ -71,6 +88,12 @@ def _all_expired(failed: set[str]) -> Iterator[Expired]:
     except ImportError:
         return
     yield from expired_org_data(failed)
+
+
+def _live_view_turns() -> Expired:
+    from simulate.services.live_view_retention import count_expired_live_view_turns
+
+    return count_expired_live_view_turns()
 
 
 class Command(BaseCommand):
@@ -90,12 +113,14 @@ class Command(BaseCommand):
         failed: set[str] = set()
         windows = 0
         total = 0
+        given_up = 0
         promised_more: set[str] = set()
+        saved_fewer: set[str] = set()
         if not options["json"]:
             self._line(
                 "This report changed nothing. It stands for the nightly jobs "
-                "agentcc-log-retention and org-data-retention-enforcement, and on Cloud "
-                "for retention-soft-delete."
+                "agentcc-log-retention, org-data-retention-enforcement and "
+                "prune-old-live-view-events, and on Cloud for retention-soft-delete."
             )
             self._line(
                 f"RETENTION_DELETES_DATA {_STATES[settings.RETENTION_DELETES_DATA]}"
@@ -114,43 +139,45 @@ class Command(BaseCommand):
         for expired in _all_expired(failed):
             windows += 1
             promised = None
+            saved_itself = False
             try:
                 promised = _promised_days(expired)
+                saved_itself = promised is not None and _saved_itself(expired)
             except Exception:  # noqa: BLE001 - the other organizations are still shown
                 logger.exception(
                     "retention_contract_unread", org_id=expired.organization_id
                 )
                 failed.add(expired.organization_id)
             if promised is not None:
-                promised_more.add(expired.organization_id)
+                fewer = saved_fewer if saved_itself else promised_more
+                fewer.add(expired.organization_id)
             elif expired.rows == 0 and expired.hidden == 0:
                 continue
             total += expired.rows or 0
-            oldest = expired.oldest.date().isoformat() if expired.oldest else None
-            if options["json"]:
-                line = {**asdict(expired), "oldest": oldest, "contract_days": promised}
-                self._line(json.dumps(line))
-                continue
-            self._line(
-                self._row(
-                    expired.organization_id,
-                    expired.data,
-                    expired.days,
-                    "too many to count" if expired.rows is None else expired.rows,
-                    oldest or "-",
-                    "?" if expired.hidden is None else expired.hidden,
-                    promised or "",
-                )
-            )
+            given_up += expired.rows is None
+            self._show(expired, promised, saved_itself, options)
+        turns = _live_view_turns()
+        windows += 1
+        if turns.rows != 0:
+            total += turns.rows or 0
+            given_up += turns.rows is None
+            self._show(turns, None, False, options)
         if options["json"]:
             for org_id in sorted(failed):
                 self._line(json.dumps({"organization_id": org_id, "unread": True}))
             return
-        self._line(f"{total} rows would go, found in {windows} counts.")
+        if given_up:
+            self._line(
+                f"AT LEAST {total} rows would go. {given_up} of {windows} counts were "
+                "given up, so the real number is larger."
+            )
+        else:
+            self._line(f"{total} rows would go, found in {windows} counts.")
         self._line(
             "An Insight report goes by the age of the text it read itself. A younger one "
             "keeps the names and descriptions of its categories, also those that an "
-            "older report found."
+            "older report found. Texts that were copied into an expired report or "
+            "Instant eval stay in the database: they are hidden, not removed."
         )
         if promised_more:
             self._line(
@@ -158,11 +185,43 @@ class Command(BaseCommand):
                 'promises more days (last column, "contract") than the jobs go by: '
                 + ", ".join(sorted(promised_more))
             )
+        if saved_fewer:
+            self._line(
+                "These organizations have saved fewer days themselves than their "
+                "contract promises. Their own days hold: "
+                + ", ".join(sorted(saved_fewer))
+            )
         if failed:
             self._line(
                 "For these organizations some days cannot be read. What is not listed "
                 "above would stay: " + ", ".join(sorted(failed))
             )
+
+    def _show(self, expired: Expired, promised, saved_itself: bool, options) -> None:
+        oldest = expired.oldest.date().isoformat() if expired.oldest else None
+        if options["json"]:
+            self._line(
+                json.dumps(
+                    {
+                        **asdict(expired),
+                        "oldest": oldest,
+                        "contract_days": promised,
+                        "saved_by_organization": saved_itself,
+                    }
+                )
+            )
+            return
+        self._line(
+            self._row(
+                expired.organization_id,
+                expired.data,
+                expired.days,
+                "too many to count" if expired.rows is None else expired.rows,
+                oldest or "-",
+                "?" if expired.hidden is None else expired.hidden,
+                promised or "",
+            )
+        )
 
     def _line(self, text: str) -> None:
         self.stdout.write(text)

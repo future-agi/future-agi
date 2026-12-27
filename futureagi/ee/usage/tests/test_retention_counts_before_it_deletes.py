@@ -409,6 +409,50 @@ def test_the_report_marks_a_line_with_fewer_days_than_the_contract_promises(
     assert str(with_contract.pk) in warning and str(ended.pk) not in warning
 
 
+@pytest.mark.parametrize("where", ["row", "gateway settings"])
+def test_fewer_days_that_the_company_saved_itself_do_not_stop_the_deletion(
+    billing,  # noqa: F811
+    cloud,
+    where,
+):
+    """Else one such company would hold it up for ever, or people learn to look away."""
+    org = _company("own days")[0]
+    OrganizationBillingContract.objects.create(
+        organization=org,
+        status=ContractStatusChoices.ACTIVE,
+        plan_key="enterprise",
+        contract_start_date=timezone.now().date() - timedelta(days=90),
+        observe_retention_days=730,
+    )
+    data = "eval_results" if where == "row" else "gateway_logs"
+    line = Expired(str(org.pk), data, 100, 3, None, 0)
+
+    def look() -> tuple[str, bool]:
+        with patch.object(gw_retention, "expired_request_logs", return_value=[line]):
+            found = [json.loads(row) for row in _report("--json").splitlines()]
+            shown = next(
+                row
+                for row in found
+                if (row["organization_id"], row.get("days")) == (str(org.pk), 100)
+            )
+            return _report(), shown["saved_by_organization"]
+
+    text, saved = look()
+    assert "DO NOT TURN THE DELETION ON" in text and not saved
+
+    if where == "row":
+        rp.OrganizationRetentionPolicy.objects.filter(
+            organization=org, data_type=data
+        ).update(retention_days=100, days_saved_at=timezone.now())
+    else:
+        _enter_days(org, 100)
+    text, saved = look()
+    held = text.partition("DO NOT TURN THE DELETION ON")[2].partition("\n")[0]
+    assert saved and str(org.pk) not in held
+    own = text.partition("have saved fewer days themselves")[2].partition("\n")[0]
+    assert str(org.pk) in own
+
+
 def test_a_contract_that_cannot_be_read_is_named_and_stops_nobody_else(billing, cloud):  # noqa: F811
     company = _with_more(_company("other"))
     org_id = str(_company("contract")[0].pk)
@@ -458,7 +502,19 @@ def test_what_was_written_about_traces_is_given_up_as_one_line(slow):
     ):
         lines = dre.count_expired_analysis(org_id, 30)
 
-    assert lines == [Expired(org_id, "insight_reports", 30, None, None, None)]
+    assert lines == [
+        Expired(org_id, data, 30, None, None, None)
+        for data in analysis_retention.ANALYSIS_KINDS
+    ]
+
+    with patch.object(gw_retention, "expired_request_logs", return_value=lines):
+        text = _report()
+    assert "AT LEAST 0 rows would go." in text
+    assert "7 of " in text and "so the real number is larger" in text
+    assert all(
+        f"{data} " in text and "too many to count" in text
+        for data in analysis_retention.ANALYSIS_KINDS
+    )
 
 
 @pytest.mark.parametrize("switch", [None, True])

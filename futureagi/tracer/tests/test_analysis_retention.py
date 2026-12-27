@@ -425,9 +425,7 @@ def test_a_deleted_source_takes_the_run_that_was_compared_with_its_reader(
 ):
     """The comparison goes in the night, but the summary may name its numbers."""
     _, origin, _ = report(observe_project, cutoff + timedelta(days=1), unit="traces")
-    _, reader, read = report(
-        observe_project, cutoff - timedelta(days=1), unit="traces"
-    )
+    _, reader, read = report(observe_project, cutoff - timedelta(days=1), unit="traces")
     later = run_again(origin, reader, arrived=cutoff + timedelta(days=5))
     if night_before:
         assert expire(observe_project, cutoff) == 1

@@ -10120,6 +10120,9 @@ never loosen them. A malformed value gets 400 `invalid_retry_header`.
   for each organization, and marks one whose contract promises more days than
   the jobs go by. `RETENTION_DELETES_DATA=false` also stops the deletion by
   saved days.
+- Days that were saved before this version for eval results, recordings or
+  traces wait until somebody saves them again: no job of the hosted product
+  went by them before. Self-hosted installations are unchanged.
 - There is no console page for these settings yet.
 
 **N5. Policy rollouts (API only).** The org config's `routing.rollout`

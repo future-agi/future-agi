@@ -521,6 +521,16 @@ def _delete_expired_request_logs_for_org(
     return deleted_total
 
 
+def log_days_entered_by(org_id: str) -> int | None:
+    """The days that somebody saved in the gateway settings of the organization."""
+    from agentcc.models import AgentccOrgConfig
+
+    config = AgentccOrgConfig.no_workspace_objects.filter(
+        organization_id=org_id, deleted=False, is_active=True
+    ).first()
+    return entered_log_days(org_id, config.privacy) if config is not None else None
+
+
 @dataclass(frozen=True)
 class _LogWindow:
     """``days``: how long the logs of an organization are kept."""
