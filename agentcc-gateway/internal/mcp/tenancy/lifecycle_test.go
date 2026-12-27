@@ -390,8 +390,10 @@ func TestPoolBuildsThroughClientFactory(t *testing.T) {
 	eventually(t, "reload rebuilt ops through the factory", func() bool {
 		return slices.Contains(toolNames(anon), "ops/restart2")
 	})
-	if r2.factory.buildsOf("ops") != 1 || !adopted.closed.Load() {
-		t.Fatalf("after reload: ops builds %d, adopted closed %v", r2.factory.buildsOf("ops"), adopted.closed.Load())
+	// The new client serves before it is published, and the old one is closed after that.
+	eventually(t, "reload closed the adopted client", adopted.closed.Load)
+	if builds := r2.factory.buildsOf("ops"); builds != 1 {
+		t.Fatalf("after reload: ops builds %d", builds)
 	}
 	if !slices.Contains(published, "ops") {
 		t.Fatalf("the rebuilt static client was not published: %v", published)
