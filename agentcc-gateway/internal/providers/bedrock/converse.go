@@ -516,12 +516,17 @@ func translateConverseResponse(resp *converseResponse, model string) *models.Cha
 
 	var textParts []string
 	var toolCalls []models.ToolCall
+	// Only a text after the last call says that it is whole: Bedrock can put the reasoning
+	// behind what the model wrote after it.
+	callsWhole := false
 
 	for _, part := range resp.Output.Message.Content {
 		if part.Text != nil {
+			callsWhole = len(toolCalls) > 0
 			textParts = append(textParts, *part.Text)
 		}
 		if part.ToolUse != nil {
+			callsWhole = false
 			args, _ := json.Marshal(part.ToolUse.Input)
 			toolCalls = append(toolCalls, models.ToolCall{
 				ID:   part.ToolUse.ToolUseID,
@@ -552,7 +557,7 @@ func translateConverseResponse(resp *converseResponse, model string) *models.Cha
 			FinishReason: mapStopReason(resp.StopReason),
 		}},
 		Usage:      resp.Usage.toUsage(),
-		CallsWhole: len(toolCalls) > 0 && resp.Output.Message.Content[len(resp.Output.Message.Content)-1].ToolUse == nil,
+		CallsWhole: callsWhole,
 	}
 }
 
