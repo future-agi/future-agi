@@ -12,6 +12,10 @@ export function toolCallFeatures(statusQuery) {
     // The status answered and the explorer is not on: the deployment has the
     // tool-call log off. A pending or failed read is not "off".
     off: ready && Boolean(statusQuery?.data) && !explorer,
+    // The status could not be read, or is still being read.
+    failed: Boolean(statusQuery?.isError),
+    loading: Boolean(statusQuery?.isLoading) && !statusQuery?.isError,
+    retry: () => statusQuery?.refetch?.(),
   };
 }
 

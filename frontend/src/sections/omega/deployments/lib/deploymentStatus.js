@@ -1,11 +1,13 @@
 import { UNDELETED_LABEL } from "./format";
-import { holdOf, restsAtZero, startWaitOf } from "./holdState";
+import { holdOf, mayBeGone, restsAtZero, startWaitOf } from "./holdState";
 
 // Honest lifecycle, readiness, health-probe, and endpoint URL derivation for
 // Deployment detail views (DeploymentDetailPage + DeploymentLiveWorkspace).
 
 export const MISSING_ENDPOINT_URL_COPY =
   "URL appears when the first revision is serving";
+/** For an agent that served before and is down now. */
+export const NO_ENDPOINT_URL_NOW_COPY = "No URL until it runs again";
 
 // What the server calls a replica that answers calls: "serving", and "cold",
 // which takes no new threads but still answers the ones it holds. The other
@@ -78,12 +80,14 @@ export const closingStatusOf = (deployment) =>
 
 /**
  * Whether a revision serves. The server refuses calls to a deployment that is
- * held or down (holdState.js) and keeps `liveRevision` as the one to start again.
+ * held or down (holdState.js) and keeps `liveRevision` as the one to start again,
+ * also when a delete that failed may have removed it.
  * Otherwise that field is its own answer; only a reply without it is judged by
  * its status word.
  */
 function hasServingRevision(deployment) {
-  if (holdOf(deployment) || startWaitOf(deployment)) return false;
+  if (holdOf(deployment) || startWaitOf(deployment) || mayBeGone(deployment))
+    return false;
   const live = deployment?.liveRevision;
   return live === undefined
     ? LIVE_STATUSES.has(lower(deployment?.status))
@@ -407,6 +411,23 @@ function servingStatus(deployment, normalizedStatus, health, replicas) {
 
 /** The label of a deployment with nothing serving: never "Live". */
 function idleStatus(deployment, rawStatus, normalizedStatus) {
+  if (mayBeGone(deployment)) {
+    const doing =
+      BUSY_LABELS[normalizedStatus] &&
+      RUNNING_OPERATIONS[deployment.operation?.action];
+    // The server's check also finds nothing while an agent that always runs
+    // is replaced.
+    if (doing)
+      return {
+        label: restsAtZero(deployment) ? `Asleep · ${doing}` : doing,
+        role: "info",
+      };
+    if (!BUSY_LABELS[normalizedStatus])
+      return {
+        label: `Asleep, may not start${inMaintenance(deployment) ? " · Maintenance mode" : ""}`,
+        role: "warning",
+      };
+  }
   if (!rawStatus) return { label: "Unknown", role: "neutral" };
   if (FAILED_STATUSES.has(normalizedStatus)) {
     return lastOutcome(deployment) === CANCELLED
@@ -500,6 +521,8 @@ export function listStatusOf(deployment) {
       noneReady ||
       BUSY_LABELS[status] ||
       inMaintenance(deployment)
-    : status === "live" || (failed && lastOutcome(deployment) === CANCELLED);
+    : status === "live" ||
+      mayBeGone(deployment) ||
+      (failed && lastOutcome(deployment) === CANCELLED);
   return wordIsWrong ? { label, role } : null;
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -33,9 +32,6 @@ import (
 	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
-	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
-	"github.com/futureagi/agentcc-gateway/internal/providers/bedrock"
-	"github.com/futureagi/agentcc-gateway/internal/providers/cohere"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/routing/affinity"
@@ -53,6 +49,7 @@ const maxSessionIDLen = 255
 // Handlers holds dependencies for HTTP handlers.
 // Routing fields use atomic.Pointer for hot-reload support.
 type Handlers struct {
+	schemas        sentSchemas // added_parts.go
 	registry       *providers.Registry
 	engine         *pipeline.Engine
 	catalogue      *modeldb.Catalogue
@@ -119,11 +116,13 @@ type Handlers struct {
 	mixedBillingChains bool
 
 	// The model shutdown calendar (catalog/deprecations.json) and each
-	// configured provider's calendar host (modeldb.DeprecationHost of its
-	// api_format and base URL, or a managed provider's type), set at wiring.
+	// configured provider's calendar host (providers.DeprecationHost of its
+	// api_format and base URL, or of a managed provider's type and list
+	// address), set at wiring.
 	// Eligibility rule 4 and the image handler
 	// refuse a model past its shutdown date with 410 model_expired.
 	deprecations  *modeldb.Deprecations
+	goneModels    goneModels // gone_models.go
 	providerHosts map[string]string
 	// thoughtSignatureModels is catalog.thought_signature_models as the
 	// operator set it, passed into every eligibility input; nil (unset)
@@ -215,7 +214,9 @@ func orgModelMatches(registeredModel, requestedModel, providerID string) bool {
 }
 
 // applyCacheHeaders copies the cache request headers into the metadata the
-// cache plugin reads. Every route that runs the cache plugin calls it.
+// cache plugin reads. Every route that runs the cache plugin calls it. The
+// edge worker and async markers are named in the reserved edge_cache family,
+// so a caller's own edge_region or async_request stays its dimension.
 func applyCacheHeaders(rc *models.RequestContext, r *http.Request) {
 	if v := r.Header.Get("x-agentcc-cache-ttl"); v != "" {
 		rc.Metadata["cache_ttl"] = v
@@ -230,13 +231,13 @@ func applyCacheHeaders(rc *models.RequestContext, r *http.Request) {
 		rc.Metadata["cache_control"] = v
 	}
 	if v := r.Header.Get("x-agentcc-edge-region"); v != "" {
-		rc.Metadata["edge_region"] = v
+		rc.Metadata["edge_cache_region"] = v
 	}
 	if v := r.Header.Get(edge.WorkerVersionHeader); v != "" {
-		rc.Metadata["edge_worker_version"] = v
+		rc.Metadata["edge_cache_worker_version"] = v
 	}
 	if r.Header.Get("x-agentcc-async") == "true" {
-		rc.Metadata["async_request"] = "true"
+		rc.Metadata["edge_cache_async"] = "true"
 		return
 	}
 	if r.Header.Get(edge.WorkerVersionHeader) == edge.WorkerVersion {
@@ -435,8 +436,12 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 			if rc.Request == nil {
 				return nil, "", nil, primaryErr
 			}
-			p, upstream, err := h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, orgCfg, model)
-			return p, upstream, nil, err
+			failed := unbuiltProvider(orgCfg, providerID, model, err, primaryErr) // before those of its fallbacks
+			p, upstream, fbErr := h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, orgCfg, model)
+			if fbErr == nil {
+				rc.UnbuiltPrimary = failed
+			}
+			return p, upstream, nil, fbErr
 		}
 		if deniedCount > 0 && h.orgProvidersOnly(ctx, rc) {
 			return nil, "", nil, keyOrgProvidersDeniedError(deniedCount, firstDeniedID)
@@ -459,6 +464,26 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 		}
 	}
 	return p, upstream, resting, err
+}
+
+// unbuiltProvider describes the org's provider providerID, which cause kept the
+// gateway from setting up for model, for the request's log. answer is the error
+// the caller gets when nothing takes its place. A host that does not resolve is
+// a network failure, as a refused connection is; the gateway cannot tell what
+// the other causes are, and answer says it.
+func unbuiltProvider(orgCfg *tenant.OrgConfig, providerID, model string, cause, answer error) *models.UnbuiltProvider {
+	u := &models.UnbuiltProvider{Provider: providerID, Model: model, Err: answer,
+		Class: models.ErrClassUnknown, Origin: models.OriginGateway, At: time.Now()}
+	if pcfg := orgCfg.Providers[providerID]; pcfg != nil {
+		if listed, ok := orgProviderListing(pcfg, providerID, model); ok {
+			u.Model = listed
+		}
+	}
+	var urlErr *providers.BaseURLError
+	if errors.As(cause, &urlErr) && urlErr.Reason == providers.BaseURLUnresolvable {
+		u.Class, u.Origin, u.Reason = models.ErrClassNetwork, models.OriginUpstream, models.ReasonNetwork
+	}
+	return u
 }
 
 func keyOrgProvidersDeniedError(deniedCount int, firstDeniedID string) *models.APIError {
@@ -1306,14 +1331,14 @@ func (h *Handlers) applyOrgModelMapOverrides(orgCfg *tenant.OrgConfig, rc *model
 	}
 }
 
-// orgModelTimeout returns the timeout the request's org set for rc.Model in
-// its stored config. Handlers resolve the timeout before they apply org
-// overrides, so this reads the org from the request's key instead of from
-// rc, and writes nothing. Delegation comes only from the verified in-process
-// context, never from an org header or user-controlled request metadata.
-func (h *Handlers) orgModelTimeout(rc *models.RequestContext, r *http.Request) (time.Duration, bool) {
+// requestOrgConfig is the stored config of the request's org, nil when there is
+// none. Handlers resolve the timeout before they apply org overrides, so this
+// reads the org from the request's key instead of from rc, and writes nothing.
+// Delegation comes only from the verified in-process context, never from an org
+// header or user-controlled request metadata.
+func (h *Handlers) requestOrgConfig(rc *models.RequestContext, r *http.Request) *tenant.OrgConfig {
 	if h.tenantStore == nil {
-		return 0, false
+		return nil
 	}
 	apiKey := authpkg.DelegatedPrincipal(r.Context())
 	if apiKey == nil && h.keyStore != nil {
@@ -1327,31 +1352,64 @@ func (h *Handlers) orgModelTimeout(rc *models.RequestContext, r *http.Request) (
 		apiKey = h.lookupRequestKey(rc)
 	}
 	if apiKey == nil {
-		return 0, false
+		return nil
 	}
-	return orgModelTimeoutFor(h.tenantStore.Get(apiKey.Metadata["org_id"]), rc.Model)
+	return h.tenantStore.Get(apiKey.Metadata["org_id"])
 }
 
 // orgModelTimeoutFor returns the timeout orgCfg sets for model: the
 // effective org config on chat (call-order step 4 may have chosen a rollout
-// candidate).
-func orgModelTimeoutFor(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
-	if orgCfg == nil || orgCfg.Routing == nil {
+// candidate). A timeout saved for "gpt-4o" also covers "openai/gpt-4o", the
+// same model named with its provider; one saved for the whole id wins.
+func (h *Handlers) orgModelTimeoutFor(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
+	if orgCfg == nil || orgCfg.Routing == nil || len(orgCfg.Routing.ModelTimeouts) == 0 {
 		return 0, false
 	}
-	raw, ok := orgCfg.Routing.ModelTimeouts[model]
-	if !ok {
-		return 0, false
-	}
-	d, err := time.ParseDuration(raw)
-	if err != nil || d <= 0 {
+	for _, name := range [2]string{model, h.modelWithoutProvider(orgCfg, model)} {
+		raw, ok := orgCfg.Routing.ModelTimeouts[name]
+		if !ok || name == "" {
+			continue
+		}
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			return d, true
+		}
 		slog.Warn("org model timeout is not a positive duration, ignoring it",
-			"model", model,
+			"model", name,
 			"value", raw,
 		)
-		return 0, false
 	}
-	return d, true
+	return 0, false
+}
+
+// modelWithoutProvider is the "<model>" of a "<provider>/<model>" id, and "" for
+// any other id. The first segment counts as a provider only when it names the
+// one that serves the id, in the order that routes it (orgRouteFor, then the
+// gateway's registry). In "openai/gpt-4o" on an org's OpenRouter it is part of
+// the model's own name, also when the gateway has a provider "openai".
+func (h *Handlers) modelWithoutProvider(orgCfg *tenant.OrgConfig, model string) string {
+	provider, bare, ok := strings.Cut(model, "/")
+	if !ok || provider == "" {
+		return ""
+	}
+	if orgCfg != nil {
+		serving, _, mapped := orgMappedRoute(orgCfg, model)
+		if !mapped {
+			serving, _ = orgPrefixProvider(orgCfg, model)
+		}
+		if serving == "" {
+			serving, _ = nextOrgProviderListing(orgCfg, model, "", false)
+		}
+		switch {
+		case strings.EqualFold(serving, provider):
+			return bare
+		case serving != "":
+			return ""
+		}
+	}
+	if h.registry != nil && h.registry.ServedByPrefix(model) {
+		return bare
+	}
+	return ""
 }
 
 // appliedTimeoutMs narrows the resolved timeout to the one that really bounded
@@ -1454,19 +1512,15 @@ func (h *Handlers) servingProvider(rc *models.RequestContext) (providers.Provide
 // resolveTimeout holds it at server.max_request_timeout; an async job runs to
 // it (AsyncMiddleware).
 func (h *Handlers) requestTimeout(rc *models.RequestContext, r *http.Request) time.Duration {
-	own, ok := h.orgModelTimeout(rc, r)
-	if !ok {
-		own = h.nodeModelTimeout(rc.Model)
-	}
-	return headerTimeoutOr(r, own)
+	return h.requestTimeoutFor(rc, r, h.requestOrgConfig(rc, r))
 }
 
 // requestTimeoutFor is requestTimeout under orgCfg, the org config the
 // request is routed by: the effective one on chat.
 func (h *Handlers) requestTimeoutFor(rc *models.RequestContext, r *http.Request, orgCfg *tenant.OrgConfig) time.Duration {
-	own, ok := orgModelTimeoutFor(orgCfg, rc.Model)
+	own, ok := h.orgModelTimeoutFor(orgCfg, rc.Model)
 	if !ok {
-		own = h.nodeModelTimeout(rc.Model)
+		own = h.nodeModelTimeout(orgCfg, rc.Model)
 	}
 	return headerTimeoutOr(r, own)
 }
@@ -1537,11 +1591,12 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	defer rc.RunFinalizers()
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
 	rc.RequestHeaders = cloneRequestHeaders(r)
-	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
+	body, err := takeBody(r, h.maxBodySize)
 	if err != nil {
 		setFailedChargeEvidenceHeaders(w, rc)
 		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
@@ -1738,12 +1793,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
-	// After the managed allowlist, so a managed request keeps its
-	// unsupported_field_for_managed refusal naming n.
-	if req.N != nil && *req.N > 1 && h.providerRejectsMultipleChoices(rc, provider) {
-		h.failChat(w, rc, h.routeRefusal(ctx, rc, errMultipleChoicesUnsupported(rc.Provider)))
-		return
-	}
+	h.noteTarget(rc, provider)
 	if apiErr := capbudget.QualifyCapChat(rc, h.capPrices(rc), int(math.Round(h.managedMarkupPercent*100)), 4096); apiErr != nil {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -1999,7 +2049,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 				setChainMode(rc, models.CredentialBYOK)
 			}
 			refusedProviders := make(map[string]bool)
-			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
+			for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
 				for ctx.Err() == nil {
 					before := saveHopRouting(rc)
 					fbP, fbProviderID, upstreamModel, routed, ok := h.resolveFallbackProviderWithExclusion(ctx, orgID, orgCfg, rc, fbModel, refusedProviders)
@@ -2128,7 +2178,8 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
 				return nil, "", refusal
 			}
-			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
+			var hopRefused *models.APIError
+			for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
 				if h.keyModelAllowed(rc, fbModel) != nil {
 					continue
 				}
@@ -2146,6 +2197,15 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 						fbExcluded[id] = true
 						continue
 					}
+					if h.engine != nil {
+						if hopErr := h.engine.CheckHop(ctx, rc, id, hopNames(rc, fbModel, upstream)...); hopErr != nil {
+							if hopRefused == nil {
+								hopRefused = hopErr
+							}
+							fbExcluded[id] = true
+							continue
+						}
+					}
 					rc.Provider = id
 					rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: fbModel, Upstream: upstream}
 					rc.Flags.FallbackAccessGroupModel = fbModel
@@ -2159,6 +2219,9 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					}
 					return p, upstream, nil
 				}
+			}
+			if hopRefused != nil {
+				return nil, "", hopRefused
 			}
 		}
 		return nil, "", err
@@ -2195,7 +2258,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 		// request for it gets, not the resolution error.
 		var refused *models.APIError
 		refusedProviders := make(map[string]bool)
-		for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
+		for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
 			modelExcluded := make(map[string]bool, len(refusedProviders))
 			for id := range refusedProviders {
 				modelExcluded[id] = true
@@ -2448,50 +2511,4 @@ func NotImplemented(w http.ResponseWriter, r *http.Request) {
 		Code:    "not_implemented",
 		Message: "This endpoint is not available in this release",
 	})
-}
-
-// multipleChoicesHosts are the base_url hosts of OpenAI-format upstreams
-// known to ignore or reject chat completions n > 1.
-var multipleChoicesHosts = []string{"openrouter.ai", "api.groq.com", "api.deepseek.com", "api.perplexity.ai"}
-
-// multipleChoicesTypes are the provider types (config `type`) of those
-// upstreams, for one whose base_url points elsewhere (a proxy or a test).
-var multipleChoicesTypes = map[string]bool{"openrouter": true, "groq": true, "deepseek": true, "perplexity": true}
-
-// providerRejectsMultipleChoices reports whether the routed provider is known
-// to ignore chat completions n > 1 and return a single choice. It decides by
-// the provider's adapter, type and upstream host, never by the name the
-// provider was configured under.
-func (h *Handlers) providerRejectsMultipleChoices(rc *models.RequestContext, provider providers.Provider) bool {
-	switch provider.(type) {
-	case *anthropic.Provider, *bedrock.Provider, *cohere.Provider:
-		return true
-	}
-	if o, ok := provider.(interface{ UsesOpenRouter() bool }); ok && o.UsesOpenRouter() {
-		return true
-	}
-	if h.registry != nil && h.openRouterTarget(rc, provider) {
-		return true
-	}
-	if t, ok := provider.(interface{ ConfiguredType() string }); ok &&
-		multipleChoicesTypes[strings.ToLower(strings.TrimSpace(t.ConfiguredType()))] {
-		return true
-	}
-	if hoster, ok := provider.(interface{ BaseURLHost() string }); ok {
-		host := strings.ToLower(hoster.BaseURLHost())
-		for _, known := range multipleChoicesHosts {
-			if host == known || strings.HasSuffix(host, "."+known) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// errMultipleChoicesUnsupported is the 400 for n > 1 on such a provider.
-func errMultipleChoicesUnsupported(providerID string) *models.APIError {
-	apiErr := models.ErrBadRequest("unsupported_parameter", fmt.Sprintf("provider %q does not support n > 1", providerID))
-	param := "n"
-	apiErr.Param = &param
-	return apiErr
 }

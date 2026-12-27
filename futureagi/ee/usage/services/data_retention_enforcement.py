@@ -8,8 +8,9 @@ batches.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 from urllib.parse import urlparse
 
@@ -27,6 +28,12 @@ from ee.usage.services.retention_policy import (
     get_effective_retention_days,
     resolve_entitlement_retention_days,
     scrub_expired_recording_urls,
+)
+from tfc.retention_switch import (
+    Expired,
+    count_expired,
+    log_would_delete,
+    retention_deletes,
 )
 
 logger = structlog.get_logger(__name__)
@@ -49,23 +56,6 @@ def _positive_int(value: Any) -> int | None:
     return parsed if parsed > 0 else None
 
 
-def _effective_days_for_policy_row(
-    row: OrganizationRetentionPolicy, *, now: datetime
-) -> int | None:
-    effective = _positive_int(
-        get_effective_retention_days(str(row.organization_id), str(row.data_type))
-    )
-    if effective is not None:
-        return effective
-    if (
-        row.pending_days is not None
-        and row.pending_effective_at is not None
-        and row.pending_effective_at <= now
-    ):
-        return _positive_int(row.pending_days)
-    return _positive_int(row.retention_days)
-
-
 _RETENTION_ENTITLEMENT_FEATURES: dict[str, str] = {
     RetentionDataTypeChoices.TRACES: "retention_traces_days",
     RetentionDataTypeChoices.GATEWAY_LOGS: "retention_gateway_logs_days",
@@ -75,10 +65,59 @@ _RETENTION_ENTITLEMENT_FEATURES: dict[str, str] = {
 }
 
 
-def plan_entitlement_retention_days_by_org(data_type: str) -> dict[str, int]:
+class RetentionLookupError(Exception):
+    """At least one organization failed: its days could not be read, and nothing of it
+    was deleted, or its deletion broke off. Every other organization was handled."""
+
+
+def _note_failed_lookup(failed: set[str] | None, org_id: str, data_type: str) -> None:
+    """Call from an ``except``: the organization is left alone this time. Raises the
+    error again when nobody collects the failed ones."""
+    if failed is None:
+        raise
+    failed.add(org_id)
+    logger.exception("retention_lookup_failed", org_id=org_id, data_type=data_type)
+
+
+def _each_org(
+    windows: Mapping[str, int],
+    failed: set[str],
+    data_type: str,
+    delete: Callable[[str, int], dict[str, int]],
+    count: Callable[[str, int], Expired],
+) -> dict[str, dict[str, int]]:
+    """``delete(org_id, days)`` for each organization. One that fails is added to
+    ``failed``, and the next night takes up what is left of it. While
+    ``retention_deletes`` says no, ``count`` is logged instead, and nothing is returned.
+    """
+    summary: dict[str, dict[str, int]] = {}
+    deletes = retention_deletes()
+    for org_id, days in sorted(windows.items()):
+        try:
+            if deletes:
+                summary[org_id] = delete(org_id, days)
+            else:
+                log_would_delete(count(org_id, days))
+        except Exception:  # noqa: BLE001 - one org must not stop the others
+            logger.exception(
+                "retention_deletion_failed", org_id=org_id, data_type=data_type
+            )
+            failed.add(org_id)
+    return summary
+
+
+def _raise_if_failed(failed: set[str]) -> None:
+    if failed:
+        raise RetentionLookupError(f"Retention failed for {len(failed)} org(s)")
+
+
+def plan_entitlement_retention_days_by_org(
+    data_type: str, *, failed: set[str] | None = None
+) -> dict[str, int]:
     """Return ``{org_id: days}`` for orgs whose Cloud ``PlanEntitlement`` rows set a retention window.
 
-    One authoritative window per org via ``resolve_entitlement_retention_days``.
+    One authoritative window per org via ``resolve_entitlement_retention_days``. An
+    org whose lookup fails is added to ``failed``; without that set the error is raised.
     """
     feature_key = _RETENTION_ENTITLEMENT_FEATURES.get(data_type)
     if not feature_key:
@@ -96,37 +135,67 @@ def plan_entitlement_retention_days_by_org(data_type: str) -> dict[str, int]:
         rows_by_org.setdefault(str(raw_org_id), []).append((plan, value_int))
     windows: dict[str, int] = {}
     for org_id, org_rows in rows_by_org.items():
-        days = resolve_entitlement_retention_days(
-            org_id, data_type, override_rows=org_rows
-        )
+        try:
+            days = resolve_entitlement_retention_days(
+                org_id, data_type, override_rows=org_rows
+            )
+        except Exception:  # noqa: BLE001 - one org must not stop the others
+            _note_failed_lookup(failed, org_id, data_type)
+            continue
         if days is not None:
             windows[org_id] = days
     return windows
 
 
 def active_retention_days_by_org(
-    data_type: str, *, now: datetime | None = None
+    data_type: str, *, failed: set[str] | None = None
 ) -> dict[str, int]:
-    """Return ``{org_id: retention_days}`` combining saved policies and Cloud ``PlanEntitlement`` windows."""
-    current_time = now or timezone.now()
-    windows: dict[str, int] = plan_entitlement_retention_days_by_org(data_type)
-    rows = OrganizationRetentionPolicy.objects.filter(
+    """Return ``{org_id: retention_days}`` combining saved policies and Cloud ``PlanEntitlement`` windows.
+
+    Both sources are empty where this install does not enforce saved windows. An org
+    with a source that cannot be read is added to ``failed`` and has no window at all;
+    without that set the error is raised.
+    """
+    windows = plan_entitlement_retention_days_by_org(data_type, failed=failed)
+    org_ids = OrganizationRetentionPolicy.objects.filter(
         data_type=data_type,
         deleted=False,
-    ).only(
-        "organization_id",
-        "data_type",
-        "retention_days",
-        "pending_days",
-        "pending_effective_at",
-    )
-    for row in rows:
-        days = _effective_days_for_policy_row(row, now=current_time)
+    ).values_list("organization_id", flat=True)
+    for org_id in map(str, org_ids):
+        try:
+            days = _positive_int(
+                get_effective_retention_days(org_id, data_type, strict=True)
+            )
+        except Exception:  # noqa: BLE001 - one org must not stop the others
+            _note_failed_lookup(failed, org_id, data_type)
+            continue
         if days is not None:
-            org_id = str(row.organization_id)
             prev = windows.get(org_id)
             windows[org_id] = days if prev is None else min(prev, days)
-    return windows
+    return {
+        org_id: days for org_id, days in windows.items() if org_id not in (failed or ())
+    }
+
+
+def _expired_eval_results(org_id: str, cutoff: datetime) -> Q:
+    return (
+        Q(trace__project__organization_id=org_id)
+        | Q(observation_span__trace__project__organization_id=org_id)
+        | Q(trace_session__project__organization_id=org_id)
+        | Q(custom_eval_config__project__organization_id=org_id)
+    ) & Q(created_at__lt=cutoff)
+
+
+def _count_expired_eval_results(org_id: str, days: int, *, now: datetime) -> Expired:
+    from tracer.models.observation_span import EvalLogger
+
+    condition = _expired_eval_results(org_id, now - timedelta(days=days))
+    return Expired(
+        org_id,
+        "eval_results",
+        days,
+        **count_expired(EvalLogger, condition, "created_at"),
+    )
 
 
 def purge_expired_eval_results(
@@ -139,21 +208,17 @@ def purge_expired_eval_results(
     from tracer.services.eval_tasks.entries import soft_delete_eval_results
 
     current_time = now or timezone.now()
+    failed: set[str] = set()
     windows = active_retention_days_by_org(
-        RetentionDataTypeChoices.EVAL_RESULTS, now=current_time
+        RetentionDataTypeChoices.EVAL_RESULTS, failed=failed
     )
     manager = getattr(EvalLogger, "no_workspace_objects", None) or EvalLogger.objects
-    summary: dict[str, dict[str, int]] = {}
 
-    for org_id, days in sorted(windows.items()):
+    def delete(org_id: str, days: int) -> dict[str, int]:
         cutoff = current_time - timedelta(days=days)
-        org_filter = (
-            Q(trace__project__organization_id=org_id)
-            | Q(observation_span__trace__project__organization_id=org_id)
-            | Q(trace_session__project__organization_id=org_id)
-            | Q(custom_eval_config__project__organization_id=org_id)
+        expired_qs = manager.filter(
+            _expired_eval_results(org_id, cutoff), deleted=False
         )
-        expired_qs = manager.filter(org_filter, deleted=False, created_at__lt=cutoff)
         deleted_total = 0
         while True:
             batch_ids = list(
@@ -168,8 +233,16 @@ def purge_expired_eval_results(
             )
             if len(batch_ids) < batch_size:
                 break
-        summary[org_id] = {"eval_results": deleted_total}
+        return {"eval_results": deleted_total}
 
+    summary = _each_org(
+        windows,
+        failed,
+        RetentionDataTypeChoices.EVAL_RESULTS,
+        delete,
+        partial(_count_expired_eval_results, now=current_time),
+    )
+    _raise_if_failed(failed)
     return summary
 
 
@@ -389,6 +462,43 @@ def _has_recording_url_q() -> Q:
     )
 
 
+def _expired_calls(org_id: str, cutoff: datetime) -> Q:
+    return _has_recording_url_q() & Q(
+        test_execution__run_test__organization_id=org_id, created_at__lt=cutoff
+    )
+
+
+def _expired_snapshots(org_id: str, cutoff: datetime) -> Q:
+    return _has_recording_url_q() & Q(
+        call_execution__test_execution__run_test__organization_id=org_id,
+        created_at__lt=cutoff,
+    )
+
+
+def count_expired_recordings(
+    org_id: str, days: int, *, now: datetime | None = None
+) -> Expired:
+    """The calls and snapshots whose recording is older than ``days``."""
+    from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
+
+    cutoff = (now or timezone.now()) - timedelta(days=days)
+    counts = [
+        count_expired(CallExecution, _expired_calls(org_id, cutoff), "created_at"),
+        count_expired(
+            CallExecutionSnapshot, _expired_snapshots(org_id, cutoff), "created_at"
+        ),
+    ]
+    given_up = any(count["rows"] is None for count in counts)
+    return Expired(
+        org_id,
+        "simulation_recordings",
+        days,
+        rows=None if given_up else sum(count["rows"] for count in counts),
+        oldest=min((c["oldest"] for c in counts if c["oldest"]), default=None),
+        hidden=None if given_up else sum(count["hidden"] for count in counts),
+    )
+
+
 def purge_expired_simulation_recordings(
     *,
     now: datetime | None = None,
@@ -399,8 +509,9 @@ def purge_expired_simulation_recordings(
     from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
 
     current_time = now or timezone.now()
+    failed: set[str] = set()
     windows = active_retention_days_by_org(
-        RetentionDataTypeChoices.SIMULATION_RECORDINGS, now=current_time
+        RetentionDataTypeChoices.SIMULATION_RECORDINGS, failed=failed
     )
     delete_fn = delete_object_fn or delete_managed_recording_object
     call_manager = (
@@ -410,20 +521,15 @@ def purge_expired_simulation_recordings(
         getattr(CallExecutionSnapshot, "no_workspace_objects", None)
         or CallExecutionSnapshot.objects
     )
-    summary: dict[str, dict[str, int]] = {}
 
-    for org_id, days in sorted(windows.items()):
+    def delete(org_id: str, days: int) -> dict[str, int]:
         cutoff = current_time - timedelta(days=days)
         scrubbed_total = 0
         deleted_objects_total = 0
 
         failed_objects_total = 0
 
-        call_qs = call_manager.filter(
-            _has_recording_url_q(),
-            test_execution__run_test__organization_id=org_id,
-            created_at__lt=cutoff,
-        ).order_by("id")
+        call_qs = call_manager.filter(_expired_calls(org_id, cutoff)).order_by("id")
         last_call_id = None
         while True:
             page_qs = (
@@ -455,9 +561,7 @@ def purge_expired_simulation_recordings(
                 break
 
         snapshot_qs = snapshot_manager.filter(
-            _has_recording_url_q(),
-            call_execution__test_execution__run_test__organization_id=org_id,
-            created_at__lt=cutoff,
+            _expired_snapshots(org_id, cutoff)
         ).order_by("id")
         last_snapshot_id = None
         while True:
@@ -485,8 +589,16 @@ def purge_expired_simulation_recordings(
         }
         if failed_objects_total:
             org_summary["failed_objects"] = failed_objects_total
-        summary[org_id] = org_summary
+        return org_summary
 
+    summary = _each_org(
+        windows,
+        failed,
+        RetentionDataTypeChoices.SIMULATION_RECORDINGS,
+        delete,
+        partial(count_expired_recordings, now=current_time),
+    )
+    _raise_if_failed(failed)
     return summary
 
 
@@ -495,12 +607,84 @@ def enforce_org_data_retention(
     now: datetime | None = None,
     delete_object_fn: Callable[..., Any] | None = None,
 ) -> dict[str, dict[str, dict[str, int]]]:
-    """Run org-policy retention enforcement for eval results and simulation recordings."""
+    """Run org-policy retention enforcement for eval results and simulation recordings.
+
+    While ``retention_deletes`` says no, what is expired is counted and logged instead.
+
+    Each kind of data is handled, also after the other failed. What went wrong is raised
+    at the end: ``RetentionLookupError`` when single organizations failed.
+    """
     current_time = now or timezone.now()
-    return {
-        "eval_results": purge_expired_eval_results(now=current_time),
-        "simulation_recordings": purge_expired_simulation_recordings(
-            now=current_time,
-            delete_object_fn=delete_object_fn,
+    jobs: dict[str, Callable[[], dict[str, dict[str, int]]]] = {
+        "eval_results": lambda: purge_expired_eval_results(now=current_time),
+        "simulation_recordings": lambda: purge_expired_simulation_recordings(
+            now=current_time, delete_object_fn=delete_object_fn
         ),
     }
+    result: dict[str, dict[str, dict[str, int]]] = {}
+    failure: Exception | None = None
+    for data_type, job in jobs.items():
+        try:
+            result[data_type] = job()
+        except Exception as exc:  # noqa: BLE001 - raised below, after the other job
+            logger.exception("org_data_retention_job_failed", data_type=data_type)
+            failure = exc
+    if failure is not None:
+        raise failure
+    return result
+
+
+def count_expired_insight_reports(
+    org_id: str, days: int, *, now: datetime | None = None
+) -> Expired:
+    """The Insight reports on traces older than ``days``: their content is emptied."""
+    from tracer.models.insights import InsightRun
+
+    cutoff = (now or timezone.now()) - timedelta(days=days)
+    return Expired(
+        org_id,
+        "insight_reports",
+        days,
+        **count_expired(
+            InsightRun,
+            Q(organization_id=org_id, source_created_at__lt=cutoff),
+            "source_created_at",
+        ),
+    )
+
+
+def _days_of_the_cloud_job(data_type: str, failed: set[str]) -> dict[str, int]:
+    """Cloud's own nightly job goes by the plan of every company."""
+    from ee.usage.tasks import retention as cloud_job
+
+    days_by_org = getattr(cloud_job, "days_by_org", None)
+    return days_by_org(data_type, failed) if callable(days_by_org) else {}
+
+
+def expired_org_data(failed: set[str]) -> Iterator[Expired]:
+    """What the nightly jobs find past the days of each organization, for eval results,
+    recordings and Insight reports. Deletes nothing. ``failed`` gets those whose days
+    cannot be read."""
+    now = timezone.now()
+    unread: set[str] = set()
+    evals = active_retention_days_by_org(
+        RetentionDataTypeChoices.EVAL_RESULTS, failed=unread
+    )
+    failed |= unread
+    for org_id, days in sorted(evals.items()):
+        yield _count_expired_eval_results(org_id, days, now=now)
+    unread = set()
+    recordings = active_retention_days_by_org(
+        RetentionDataTypeChoices.SIMULATION_RECORDINGS, failed=unread
+    )
+    # Both jobs run, so the shorter days decide.
+    for org_id, days in _days_of_the_cloud_job("sim_recordings", unread).items():
+        recordings[org_id] = min(days, recordings.get(org_id, days))
+    failed |= unread
+    for org_id, days in sorted(recordings.items()):
+        yield count_expired_recordings(org_id, days, now=now)
+    unread = set()
+    reports = _days_of_the_cloud_job("traces", unread)
+    failed |= unread
+    for org_id, days in sorted(reports.items()):
+        yield count_expired_insight_reports(org_id, days, now=now)

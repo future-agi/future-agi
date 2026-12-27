@@ -22,9 +22,11 @@ import GatewayDateTimeField from "../components/GatewayDateTimeField";
 import { isoToLocalInput, timeZoneLabel } from "../logs/explorerFilters";
 import { useCreateApiKey } from "./hooks/useApiKeys";
 import AccessListField from "./AccessListField";
+import AllowedIpsField from "./AllowedIpsField";
 import AllowedProvidersField from "./AllowedProvidersField";
 import MetadataEnforcementField from "./MetadataEnforcementField";
 import { LABEL_ABOVE_STYLE } from "./labelAbove";
+import { refusedIpsMessage } from "./refusedIps";
 import { useKeyAccessOptions } from "./useKeyAccessOptions";
 import { smallFieldSx } from "../components/frame/fieldRow";
 
@@ -43,6 +45,7 @@ const CreateKeyDialog = ({
   const [metadataEnforcement, setMetadataEnforcement] = useState("off");
   const [allowedModels, setAllowedModels] = useState([]);
   const [allowedProviders, setAllowedProviders] = useState([]);
+  const [allowedIps, setAllowedIps] = useState([]);
   const [expiry, setExpiry] = useState("");
   const [expiryIncomplete, setExpiryIncomplete] = useState(false);
   const [expiryFieldKey, setExpiryFieldKey] = useState(0);
@@ -71,6 +74,7 @@ const CreateKeyDialog = ({
     setMetadataEnforcement("off");
     setAllowedModels([]);
     setAllowedProviders([]);
+    setAllowedIps([]);
     setExpiry("");
     setExpiryIncomplete(false);
     setExpiryFieldKey((n) => n + 1);
@@ -139,6 +143,7 @@ const CreateKeyDialog = ({
       metadata_enforcement: metadataEnforcement,
       allowed_models: allowedModels,
       allowed_providers: allowedProviders,
+      ...(allowedIps.length ? { allowed_ips: allowedIps } : {}),
       ...(expiryDate ? { expires_at: expiryDate.toISOString() } : {}),
     };
     run(
@@ -206,6 +211,13 @@ const CreateKeyDialog = ({
   const rejectedNameMessage =
     errorStatus === 400 && typeof errorMessage === "string"
       ? errorMessage.match(/^name:\s+(.+)$/)?.[1]
+      : undefined;
+  // A refused address is shown at its field, until the list is edited.
+  const ipsRefusal =
+    errorStatus === 400 ? refusedIpsMessage(errorMessage) : undefined;
+  const ipsError =
+    ipsRefusal && submitted?.payload.allowed_ips === allowedIps
+      ? ipsRefusal
       : undefined;
   // Report a failed submission without marking a corrected draft invalid.
   const submittedName = submitted?.payload.name;
@@ -288,6 +300,12 @@ const CreateKeyDialog = ({
             onChange={(next) => changeDraft(setAllowedProviders, next)}
             disabled={creating}
           />
+          <AllowedIpsField
+            value={allowedIps}
+            onChange={(next) => changeDraft(setAllowedIps, next)}
+            error={ipsError}
+            disabled={creating}
+          />
           <Stack spacing={0.5}>
             <GatewayDateTimeField
               key={`expiry-${expiryFieldKey}`}
@@ -334,7 +352,7 @@ const CreateKeyDialog = ({
               The server did not reply, so the key may still be created. Check
               the key list before you try again.
             </Alert>
-          ) : error && !rejectedNameMessage ? (
+          ) : error && !rejectedNameMessage && !ipsRefusal ? (
             <Alert severity="error">{errorMessage}</Alert>
           ) : null}
           {createdWithNewerDraft && (

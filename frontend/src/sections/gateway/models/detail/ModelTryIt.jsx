@@ -1332,6 +1332,7 @@ export default function ModelTryIt({
             {current.toolsEnabled
               ? `Tools attached: ${SAMPLE_WEATHER_TOOL.function.name} · Live Gateway SSE`
               : "Live streaming via Future AGI AI Gateway"}
+            {" \u00b7 Streamed answers are never cached"}
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             {(primaryRun || compareRun) && !isRunning && (
@@ -1356,8 +1357,11 @@ export default function ModelTryIt({
                 </Button>
               </>
             )}
+            {/* Two buttons, not one that changes its type: a click on Stop would
+                end as a click on Stream live and send the request again. */}
             {isRunning ? (
               <Button
+                key="stop"
                 type="button"
                 size="small"
                 variant="outlined"
@@ -1369,6 +1373,7 @@ export default function ModelTryIt({
               </Button>
             ) : (
               <Button
+                key="run"
                 type="submit"
                 size="small"
                 variant="contained"

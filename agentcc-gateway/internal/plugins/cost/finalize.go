@@ -20,6 +20,8 @@ type attemptCost struct {
 	// reportedUSD is the upstream's stated cost in USD, unrounded, when the
 	// attempt was priced at it (source provider_reported).
 	reportedUSD float64
+	// unpricedTier is the service tier of the answer that the list has no price for.
+	unpricedTier string
 }
 
 // FinalizeRequest prices every attempt of rc and fills rc.Billing.
@@ -70,7 +72,7 @@ func (p *Plugin) FinalizeRequest(rc *models.RequestContext) {
 		return
 	}
 	if rc.Metadata["billing_mode"] == models.BillingModeManaged && rc.Request != nil && !rc.Request.Stream && rc.Response != nil && rc.Response.Usage.NeedsTokenEstimate() {
-		rc.Response.Usage = billing.CompleteUsage(rc.Response.Usage, billing.EstimateResponseUsage(rc.Request, rc.Response))
+		rc.Response.Usage = billing.CompleteUsage(rc.Response.Usage, billing.EstimateResponseUsage(rc.SentRequest(), rc.Response))
 	}
 	attempts := rc.AttemptsSnapshot()
 	recorded := len(attempts) > 0
@@ -98,6 +100,7 @@ func (p *Plugin) FinalizeRequest(rc *models.RequestContext) {
 	costs := make([]attemptCost, len(attempts))
 	for i := range attempts {
 		costs[i] = p.priceAttempt(rc, &attempts[i], i == serving)
+		p.warnUnpricedTier(rc, &attempts[i], costs[i])
 		if recorded {
 			c := costs[i]
 			rc.UpdateAttempt(attempts[i].AttemptID, func(a *models.Attempt) {
@@ -135,6 +138,7 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 		c.estimated = a.UsageEstimated || rc.Metadata["usage_estimated"] == "true"
 	}
 	usage := attemptUsage(rc, a, serving)
+	setPricedTier(rc, a, usage, serving)
 	if result, ok := p.priceOwned(rc, a, usage, serving); ok {
 		return result
 	}
@@ -225,6 +229,9 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 		if !c.managed && !prepaidKey(rc) && p.priceAfterMiss(rc, &priced, usage, listSource, serving, modality, orgPricingSnapshot, &c) {
 			return c
 		}
+		if !c.managed && !modality && usage != nil && listSource == models.CostSourceUnpriced && p.priceAtListPrice(rc, &priced, usage, serving, &c) {
+			return c
+		}
 		if c.managed {
 			countUnpricedManaged()
 			slog.Warn("managed attempt has no price; it was not billed",
@@ -245,6 +252,10 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 func (p *Plugin) priceTokens(rc *models.RequestContext, a *models.Attempt, usage *models.Usage, card models.PriceCard, source models.CostSource, reported bool, c *attemptCost) bool {
 	var got string
 	ok, skipFallback := false, false
+	listed := card // the fee of a tool is not a price of the tier
+	if !reported {
+		card = p.cardAtTier(rc, a, usage, card, source, c)
+	}
 	if !c.managed && !reported && rc.EndpointType != "decision" && rc.EndpointType != "embedding" {
 		if usd, priced, handled := p.priceBYOKModelDBOrOrg(rc, a, usage, card, source); handled {
 			skipFallback = true
@@ -274,7 +285,7 @@ func (p *Plugin) priceTokens(rc *models.RequestContext, a *models.Attempt, usage
 			ok = true
 		}
 	}
-	p.addServerToolFees(rc, a, usage, card, ok, c)
+	p.addServerToolFees(rc, a, usage, listed, ok, c)
 	return ok
 }
 
@@ -331,22 +342,19 @@ func catalogueNames(rc *models.RequestContext, a *models.Attempt) []string {
 }
 
 func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Attempt, usage *models.Usage, card models.PriceCard, source models.CostSource) (usd float64, priced bool, handled bool) {
-	db := p.modelDB()
-	if db == nil || usage == nil {
-		return 0, false, false
-	}
-	if card.Request > 0 || (card.Image > 0 && !card.InputImage) || card.WebSearch > 0 || card.Reasoning > 0 {
+	if usage == nil {
 		return 0, false, false
 	}
 	fromCache := rc.Flags.CacheHit || rc.Metadata["cache_status"] == "hit_exact" || rc.Metadata["cache_status"] == "hit_semantic"
 	opts := modeldb.CostOptions{
-		Cached: rc.Metadata["cache_status"] == "hit",
+		Cached:      rc.Metadata["cache_status"] == "hit",
+		ServiceTier: usage.ServiceTier,
 	}
 	if !fromCache {
 		opts.ReadTokens = usage.CachedTokens()
 		opts.WriteTokens = usage.CacheCreationInputTokens
-		if opts.WriteTokens == 0 && usage.PromptDetails.CacheWriteTokens > 0 {
-			opts.WriteTokens = usage.PromptDetails.CacheWriteTokens
+		if opts.WriteTokens == 0 && !opts.Cached {
+			opts.WriteTokens = usage.CacheWriteTokens() // a stream has them in the details only
 		}
 		if usage.CacheCreation != nil {
 			opts.HourWriteTokens = usage.CacheCreation.OneHourTokens
@@ -354,12 +362,22 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 			opts.HourWriteTokens = usage.HalfDayWriteTokens
 		}
 	}
+	return p.priceBYOKTokens(rc, a, usage.PromptTokens, usage.CompletionTokens, opts, card, source)
+}
+
+// priceBYOKTokens is priceBYOKModelDBOrOrg for these token counts. The price before a
+// call comes from it too (Admission.Written), so the two cannot differ.
+func (p *Plugin) priceBYOKTokens(rc *models.RequestContext, a *models.Attempt, prompt, completion int, opts modeldb.CostOptions, card models.PriceCard, source models.CostSource) (usd float64, priced bool, handled bool) {
+	db := p.modelDB()
+	if db == nil || card.Request > 0 || (card.Image > 0 && !card.InputImage) || card.WebSearch > 0 || card.Reasoning > 0 {
+		return 0, false, false
+	}
 	table := p.priceTableName(rc, a.Provider)
 	candidates := catalogueNames(rc, a)
 
 	if (source == models.CostSourceModelDB || source == models.CostSourceUnpriced || source == "") && (card.Source == models.PriceSourceModelDB || card.Source == "") {
 		for _, model := range candidates {
-			if cost, ok := p.pricer().ownKeyDB(db, a.Provider, model, endpointID(rc, a)).CalculateProviderCostAt(model, a.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts, billingTime(rc)); ok {
+			if cost, ok := p.pricer().ownKeyDB(db, a.Provider, model, endpointID(rc, a)).CalculateProviderCostAt(model, a.Provider, table, prompt, completion, opts, billingTime(rc)); ok {
 				return cost * p.aliasFactor(rc), true, true
 			}
 		}
@@ -370,7 +388,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 		}
 		return 0, false, false
 	}
-	if source == models.CostSourceOrgCustom && !fromCache && (opts.ReadTokens > 0 || opts.WriteTokens > 0) && card.Prompt > 0 {
+	if source == models.CostSourceOrgCustom && (opts.ReadTokens > 0 || opts.WriteTokens > 0) && card.Prompt > 0 {
 		orgCandidates := candidates
 		if !movesDownModelChain(a.Kind) {
 			for _, extra := range []string{rc.RequestedModel, rc.Metadata["model_alias"]} {
@@ -379,11 +397,13 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 				}
 			}
 		}
-		for _, model := range orgCandidates {
-			if cat, ok := db.ProviderPricingAt(model, a.Provider, table, billingTime(rc)); ok && cat.InputPerToken > 0 {
-				input := cat.OrgPromptCost(usage.PromptTokens, opts, card.Prompt)
-				output := float64(usage.CompletionTokens) * card.Completion
-				return input + output, true, true
+		for _, list := range []*modeldb.ModelDB{db, db.WithListPrices()} {
+			for _, model := range orgCandidates {
+				if cat, ok := list.ProviderPricingAt(model, a.Provider, table, billingTime(rc)); ok && cat.InputPerToken > 0 {
+					input := cat.OrgPromptCost(prompt, opts, card.Prompt)
+					output := float64(completion) * card.Completion
+					return input + output, true, true
+				}
 			}
 		}
 	}
@@ -495,8 +515,9 @@ func implicitAttempt(rc *models.RequestContext) models.Attempt {
 
 // servingIndex is the attempt that served the request: the last that
 // succeeded, else the last one that was sent, or -1 when nothing was served
-// or no recorded attempt was sent. It never picks a skipped attempt: one
-// was never dispatched, so it cannot have served, and pricing the answer on
+// or no recorded attempt was sent. It never picks a skipped attempt or one of
+// a provider that could not be set up: neither was dispatched, so it cannot
+// have served, and pricing the answer on
 // it would charge its card (and its billing mode) for another attempt's
 // usage.
 func servingIndex(rc *models.RequestContext, attempts []models.Attempt) int {
@@ -509,7 +530,7 @@ func servingIndex(rc *models.RequestContext, attempts []models.Attempt) int {
 		}
 	}
 	for i := len(attempts) - 1; i >= 0; i-- {
-		if attempts[i].Outcome != models.OutcomeSkipped {
+		if attempts[i].Outcome != models.OutcomeSkipped && !attempts[i].NotSent {
 			return i
 		}
 	}

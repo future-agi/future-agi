@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/wire"
@@ -70,8 +71,13 @@ func callUpstream(s *Server, cc *CallContext) *Denial {
 	cc.Dispatched = dispatched.Load()
 
 	var result ToolCallResult
+	var limited *Denial
 	if err == nil {
-		err = decodeResult(raw, &result)
+		answer.InTurn(ctx, len(raw), func() {
+			if err = decodeResult(raw, &result); err == nil {
+				limited = upstreamRateLimitResult(&result)
+			}
+		})
 	}
 	regTool.Stats.RecordCall(duration, err != nil || result.IsError)
 	if err != nil {
@@ -84,8 +90,8 @@ func callUpstream(s *Server, cc *CallContext) *Denial {
 		)
 		return upstreamFailure(cc, "tool call failed", err)
 	}
-	if d := upstreamRateLimitResult(&result); d != nil {
-		return d
+	if limited != nil {
+		return limited
 	}
 	cc.Executed = true
 	cc.legacy.toolResult = &result
@@ -111,7 +117,7 @@ func readResource(s *Server, cc *CallContext) *Denial {
 	raw, err := client.ReadResourceRaw(cc.Context(), cc.legacy.resourceURI, s.upstreamCallOptions(cc, client, MethodResourcesRead))
 	var result ReadResourceResult
 	if err == nil {
-		err = decodeResult(raw, &result)
+		answer.InTurn(cc.Context(), len(raw), func() { err = decodeResult(raw, &result) })
 	}
 	if err != nil {
 		return protocolFailure(upstreamFailure(cc, "resources/read failed", err))
@@ -149,7 +155,7 @@ func getPrompt(s *Server, cc *CallContext) *Denial {
 	raw, err := client.GetPromptRaw(cc.Context(), origName, args, s.upstreamCallOptions(cc, client, MethodPromptsGet))
 	var result GetPromptResult
 	if err == nil {
-		err = decodeResult(raw, &result)
+		answer.InTurn(cc.Context(), len(raw), func() { err = decodeResult(raw, &result) })
 	}
 	if err != nil {
 		return protocolFailure(upstreamFailure(cc, "prompts/get failed", err))

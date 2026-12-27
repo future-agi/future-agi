@@ -30,6 +30,7 @@ import { formatMs } from "src/utils/utils";
 import InlineAnnotator from "src/components/InlineAnnotator";
 import { CaptureCoverageNotice } from "src/components/traceDetail/TraceDetailPanel";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import { formatCost } from "../LLMTracing/formatters";
 
 function a11yProps(index) {
@@ -54,6 +55,10 @@ const TracesDrawer = ({
   userIdForUserMode,
   navigationContext,
   topic,
+  onPrev,
+  onNext,
+  hasPrev,
+  hasNext,
 }) => {
   const theme = useTheme();
   const { projectId, observeId } = useParams();
@@ -66,6 +71,7 @@ const TracesDrawer = ({
 
   const activeSessionId = currentSessionId || sessionId;
   const { currentWorkspaceId } = useWorkspace();
+  const { canEdit } = useObserveProjectPermissions();
   const hasListContext = navigationContext !== undefined;
   const contextInScope =
     !hasListContext ||
@@ -116,6 +122,8 @@ const TracesDrawer = ({
     },
     initialPageParam: 0,
     enabled: Boolean(activeSessionId) && contextInScope,
+    // Keep loaded session pages from re-fetching sequentially on every tab switch.
+    refetchOnWindowFocus: false,
   });
   // Disabled queries can retain cached data; global keepPreviousData can also
   // supply another context's pages. Gate every consumer, not only the arrows.
@@ -155,7 +163,8 @@ const TracesDrawer = ({
     if (
       loadingAll ||
       !contextInScope ||
-      (hasListContext && isPlaceholderData)
+      (hasListContext && isPlaceholderData) ||
+      countLoadedTraces(_traceDetail) >= MAX_LOADED_TRACES
     ) {
       return;
     }
@@ -189,7 +198,8 @@ const TracesDrawer = ({
       (hasListContext && isPlaceholderData) ||
       isFetchingNextPage ||
       isLoading ||
-      loadingAll
+      loadingAll ||
+      countLoadedTraces(_traceDetail) >= MAX_LOADED_TRACES
     ) {
       return;
     }
@@ -222,7 +232,23 @@ const TracesDrawer = ({
     refetch();
   };
 
+  const callerSteps = Boolean(onPrev || onNext);
+  const hasNextTrace = callerSteps
+    ? Boolean(onNext && hasNext)
+    : Boolean(sessionMetadata?.next_session_id);
+  const hasPrevTrace = callerSteps
+    ? Boolean(onPrev && hasPrev)
+    : Boolean(sessionMetadata?.previous_session_id);
+
   const handleTraceNavigation = (direction) => {
+    if (callerSteps) {
+      const canStep = direction === "next" ? hasNextTrace : hasPrevTrace;
+      if (!canStep) return;
+      stopLoadAll();
+      (direction === "next" ? onNext : onPrev)?.();
+      return;
+    }
+
     const sessionIdKey =
       direction === "next" ? "next_session_id" : "previous_session_id";
     const targetId = sessionMetadata?.[sessionIdKey];
@@ -233,9 +259,6 @@ const TracesDrawer = ({
       setCurrentSessionId(targetId);
     }
   };
-
-  const hasNextTrace = Boolean(sessionMetadata?.next_session_id);
-  const hasPrevTrace = Boolean(sessionMetadata?.previous_session_id);
 
   const handleClose = () => {
     stopLoadAll();
@@ -305,6 +328,9 @@ const TracesDrawer = ({
             rowData={sessionMetadata}
             isNextLoading={isNextLoading}
             isPrevLoading={isPrevLoading}
+            initialLoading={isInitialLoading}
+            projectId={projectIdToUse}
+            sessionId={activeSessionId}
           />
           <Box display="flex" gap={1}>
             {isInitialLoading || isNextLoading || isPrevLoading ? (
@@ -538,6 +564,7 @@ const TracesDrawer = ({
                 sourceType="trace_session"
                 sourceId={activeSessionId}
                 projectId={projectIdToUse}
+                canEdit={canEdit}
                 compact
               />
             </Box>
@@ -582,6 +609,10 @@ TracesDrawer.propTypes = {
   navigationContext: PropTypes.object,
   // The conversation's topic, shown as a chip leading to it: {name, href}.
   topic: PropTypes.shape({ name: PropTypes.string, href: PropTypes.string }),
+  onPrev: PropTypes.func,
+  onNext: PropTypes.func,
+  hasPrev: PropTypes.bool,
+  hasNext: PropTypes.bool,
 };
 
 export default TracesDrawer;

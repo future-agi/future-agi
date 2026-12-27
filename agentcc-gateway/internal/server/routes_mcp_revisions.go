@@ -28,9 +28,9 @@ func (s *Server) registerMCPRevisionsRoutes(router *Router) {
 		}
 		revisions, err := m.AdminRevisions(orgID)
 		if err != nil {
-			writeMCPAdmin(w, nil, err)
+			writeMCPAdmin(r.Context(), w, nil, err)
 			return
 		}
-		writeMCPAdmin(w, map[string]any{"revisions": revisions}, nil)
+		writeMCPAdmin(r.Context(), w, map[string]any{"revisions": revisions}, nil)
 	})
 }

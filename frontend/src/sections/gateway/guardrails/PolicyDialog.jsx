@@ -41,6 +41,12 @@ import {
   useCreateGuardrailPolicy,
   useUpdateGuardrailPolicy,
 } from "./hooks/useGuardrailPolicies";
+import { catalogEntry } from "./catalog";
+import { SwitchField } from "./rules/CheckFields";
+
+const PII_FORMATS = catalogEntry("pii-detection").fields.find(
+  ({ key }) => key === "international_formats",
+);
 
 const CONTROL_EDGE_OFFSET = "-7px";
 
@@ -55,13 +61,13 @@ const initial = {
 };
 // The gateway writes PII remediation into the request the model gets only
 // under an Enforce policy: Monitor checks a private copy. On a pass-through
-// route (/v1/responses, native /v1/messages and Gemini, embeddings) the
-// rewrite goes into the body forwarded, or the request is refused when it
-// cannot. Native /v1/completions forwards the client's prompt as sent.
+// route (/v1/responses, /v1/completions, native /v1/messages and Gemini,
+// embeddings) the rewrite goes into the body forwarded, or the request is
+// refused when it cannot.
 const REMEDIATION_MONITOR_NOTE =
   "Monitor mode only logs, so content is not redacted.";
 const REMEDIATION_ENFORCE_NOTE =
-  "Pass-through routes such as /v1/responses get the redaction or are refused; native /v1/completions forwards the prompt unchanged.";
+  "Pass-through routes such as /v1/responses and /v1/completions get the redaction or are refused.";
 const errorText = (value) => {
   if (Array.isArray(value)) return value.map(errorText).join(" ");
   if (value && typeof value === "object")
@@ -110,8 +116,8 @@ const keyOptionLabel = (key) => {
   return `${key.name} (${keyPrefixLabel(key)}…) · ${status}${createdPart}`;
 };
 
-const UNENFORCEABLE_ROUTES_NOTE =
-  "Not enforceable on plain pass-through content routes (/v1/images/*, /v1/audio/*, /v1/files, /v1/batches, /v1/rerank), which do not run input guardrail checks.";
+const BLOCK_REFUSED_ROUTES_NOTE =
+  "On the routes for images, rerank, transcription, translation, files and batches, a check set to Block in an Enforce policy refuses every request, even one without a match.";
 
 // The check editor reads `confidence_threshold`; policy checks may store
 // either spelling.
@@ -176,6 +182,10 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
             ...existing,
             name: existing?.name ?? name,
             ...(!existing ? { enabled: true, action: "block" } : {}),
+            // As a new rule on the Rules tab (catalog/builtin-checks.js).
+            ...(!existing && name === "pii-detection"
+              ? { config: { international_formats: true } }
+              : {}),
             ...patch,
           },
         ],
@@ -398,7 +408,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 data-testid="policy-route-enforceability-note"
                 sx={{ display: "block", mt: 0.5 }}
               >
-                {UNENFORCEABLE_ROUTES_NOTE}
+                {BLOCK_REFUSED_ROUTES_NOTE}
               </Typography>
               {errors.mode && (
                 <Typography variant="s3" color="error">
@@ -550,6 +560,27 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                         >
                           {`${MASK_ACTION_WARNING} Choose ${actionChoicesText(item.name)} to save this policy.`}
                         </Typography>
+                      )}
+                      {enabled && item.name === "pii-detection" && (
+                        <Box
+                          className={FIELD_ROW_KEEP}
+                          sx={{ flexBasis: "100%" }}
+                        >
+                          <SwitchField
+                            field={PII_FORMATS}
+                            value={check.config?.international_formats}
+                            disabled={
+                              check.config !== undefined &&
+                              !isConfigObject(check.config)
+                            }
+                            onChange={(on) => {
+                              const config = { ...check.config };
+                              if (on) config.international_formats = true;
+                              else delete config.international_formats;
+                              setCheck(item.name, { config });
+                            }}
+                          />
+                        </Box>
                       )}
                       {enabled && item.name === "pii-detection" && (
                         <Typography

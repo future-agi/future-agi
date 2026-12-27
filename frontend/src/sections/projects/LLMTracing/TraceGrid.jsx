@@ -888,10 +888,11 @@ const TraceGrid = React.forwardRef(
     );
 
     const { role } = useAuthContext();
-    // Viewers can browse traces but not edit tags — gate the cell affordance.
+    // Viewers can browse traces but not edit tags or bookmarks — gate cell affordances.
     const canEditTags = Boolean(
       RolePermission.OBSERVABILITY[PERMISSIONS.CREATE_EDIT_PROJECT]?.[role],
     );
+    const canBookmark = canEditTags;
     // Tells cell renderers (e.g. TagsCell) they are on the trace grid (so tag
     // edits target the trace, not its root span) and whether the role may edit.
     const addSkillFilters = useCallback(
@@ -910,7 +911,7 @@ const TraceGrid = React.forwardRef(
       () => ({
         entityType: "trace",
         projectId,
-        canBookmark: true,
+        canBookmark,
         canEditTags,
         traceSkills,
         onAddSkillFilters: addSkillFilters,
@@ -919,7 +920,7 @@ const TraceGrid = React.forwardRef(
           agent: name,
         }) => setOpenAgent({ projectId, service, agentName, name }),
       }),
-      [projectId, canEditTags, traceSkills, addSkillFilters],
+      [projectId, canBookmark, canEditTags, traceSkills, addSkillFilters],
     );
     // Cell renderers read the page's skills from the grid context; redraw the
     // Skills cells when that hydration settles.

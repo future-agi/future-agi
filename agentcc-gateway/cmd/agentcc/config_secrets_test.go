@@ -38,6 +38,8 @@ func TestProviderErrorLogOmitsConfiguredProviderKey(t *testing.T) {
 	cfg := fmt.Sprintf(`server:
   host: 127.0.0.1
   port: %d
+auth:
+  enabled: false
 providers:
   openai:
     base_url: %s

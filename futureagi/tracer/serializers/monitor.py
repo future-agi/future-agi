@@ -107,6 +107,20 @@ class UserAlertMonitorListResponseSerializer(serializers.Serializer):
     result = UserAlertMonitorListResultSerializer()
 
 
+PCT_ORDER_MESSAGE = (
+    "Critical threshold must be greater than warning threshold "
+    "for percentage change: critical is the larger change."
+)
+_THRESHOLD_ORDER_FIELDS = frozenset(
+    {
+        "threshold_type",
+        "threshold_operator",
+        "critical_threshold_value",
+        "warning_threshold_value",
+    }
+)
+
+
 class UserAlertMonitorSerializer(serializers.ModelSerializer):
     project = serializers.PrimaryKeyRelatedField(
         queryset=Project.objects.filter(trace_type="observe"), required=True
@@ -439,7 +453,7 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 )
         return False
 
-    def _validate_threshold_type(self, data):
+    def _validate_threshold_type(self, data, *, check_order: bool = True):
         threshold_type = data.get("threshold_type")
         critical_threshold_value = data.get("critical_threshold_value")
         warning_threshold_value = data.get("warning_threshold_value")
@@ -455,16 +469,23 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 )
 
             if (
-                threshold_operator in ["greater_than", "less_than"]
+                check_order
+                and threshold_operator in ["greater_than", "less_than"]
                 and warning_threshold_value is not None
             ):
-                if threshold_operator == "greater_than" and not (
+                if (
+                    threshold_type
+                    == ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE.value
+                ):
+                    if not (critical_threshold_value > warning_threshold_value):
+                        raise serializers.ValidationError(PCT_ORDER_MESSAGE)
+                elif threshold_operator == "greater_than" and not (
                     critical_threshold_value > warning_threshold_value
                 ):
                     raise serializers.ValidationError(
                         "Critical threshold must be greater than warning threshold for 'greater_than' operator."
                     )
-                if threshold_operator == "less_than" and not (
+                elif threshold_operator == "less_than" and not (
                     critical_threshold_value < warning_threshold_value
                 ):
                     raise serializers.ValidationError(
@@ -550,11 +571,55 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         )
         if self._validate_metric_type(full_data, choice_from_row=choice_from_row):
             validated_data["threshold_metric_value"] = None
-        self._validate_threshold_type(full_data)
+        check_threshold_order = self.instance is None or bool(
+            _THRESHOLD_ORDER_FIELDS.intersection(data)
+        )
+        self._validate_threshold_type(full_data, check_order=check_threshold_order)
         if "filters" in validated_data and filters:
             validated_data["filters"] = self.validate_filters(filters)
 
+        self._require_token_for_new_dynatrace_url(validated_data)
+
         return validated_data
+
+    def _require_token_for_new_dynatrace_url(self, validated_data) -> None:
+        """A new Dynatrace URL needs the API token typed again.
+
+        The saved token belongs to the environment it was entered for, so an
+        update that moves it to another URL must carry a plain token.
+        """
+        if self.instance is None or "dynatrace_environment_url" not in validated_data:
+            return
+        stored = getattr(self.instance, "dynatrace_api_token", None)
+        if not stored:
+            return
+
+        def norm(url) -> str:
+            return (url or "").strip().rstrip("/")
+
+        new_url = norm(validated_data["dynatrace_environment_url"])
+        if not new_url or new_url == norm(self.instance.dynatrace_environment_url):
+            return
+        if not validated_data.get("dynatrace_api_token", stored):
+            return  # the token is being cleared
+        raw_data = getattr(self, "initial_data", None)
+        raw = None
+        if isinstance(raw_data, dict):
+            raw = raw_data.get("dynatrace_api_token")
+        if (
+            isinstance(raw, str)
+            and raw.strip()
+            and raw.strip() != mask_delivery_credential(stored)
+        ):
+            return  # a token typed for the new URL
+        raise serializers.ValidationError(
+            {
+                "dynatrace_api_token": (
+                    "Enter the API token again when you change the Dynatrace "
+                    "environment URL."
+                )
+            }
+        )
 
 
 class UserAlertMonitorBulkSelectionFilterSerializer(serializers.Serializer):

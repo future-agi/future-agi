@@ -32,6 +32,18 @@ export const LEVEL_LABELS = {
   trace: "traces",
   user: "users",
 };
+const PREVIEWABLE_LEVELS = new Set(["span", "conversation"]);
+export const supportsLivePreview = (level) =>
+  PREVIEWABLE_LEVELS.has(level || "conversation");
+export const previewUnavailableMessage = (level) => {
+  if (level === "user") {
+    return "Live preview isn’t available for user-level metrics yet. Save the metric to calculate values.";
+  }
+  if (level === "trace") {
+    return "Live preview isn’t available for trace-level metrics yet. Save the metric to calculate values.";
+  }
+  return "Live preview isn’t available for this metric level yet. Save the metric to calculate values.";
+};
 export const OPERATOR_LABELS = {
   eq: "is",
   ne: "is not",

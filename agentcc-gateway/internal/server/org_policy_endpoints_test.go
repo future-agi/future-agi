@@ -126,7 +126,7 @@ func orgPolicyEndpoints() []orgPolicyEndpoint {
 		m         = `{"model":"` + orgPolicyModel + `",`
 		gemini    = `{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`
 		v1beta    = "POST /v1beta/models/{model_action}"
-		qualified = "POST /v1beta/models/{provider}/{model_action}"
+		qualified = "POST /v1beta/models/{provider}/{model_action...}"
 	)
 	endpoints := []orgPolicyEndpoint{
 		{name: "chat", route: "POST /v1/chat/completions", body: m + `"messages":[{"role":"user","content":"hello"}]}`},

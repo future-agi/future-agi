@@ -18,6 +18,7 @@ from simulate.services.credit_cap_migration import effective_dollar_cap
 from simulate.services.harness_usage import is_cloud_billing_active
 from simulate.services.hosted_harness import HostedHarnessError
 from tfc.permissions.rbac import IsOrganizationAdminOrWorkspaceAdmin
+from tfc.settings import settings as app_settings
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.base_viewset import withholds_workspace_rows
@@ -37,6 +38,18 @@ def _resolve_org_and_workspace(request):
             organization=organization, is_default=True, is_active=True
         ).first()
     return organization, workspace
+
+
+def _limited_runs() -> list[str]:
+    """The kinds of runs that the ceiling holds for, as ``RunTestExecutionView`` starts them.
+
+    A text simulation never takes it. A voice simulation takes it unless the hosted
+    runner makes its calls.
+    """
+    hosted_voice = getattr(app_settings, "HOSTED_RUNNER_ENABLED", False) and getattr(
+        app_settings, "HOSTED_RUNNER_VOICE_ENABLED", False
+    )
+    return ["environment"] if hosted_voice else ["environment", "voice"]
 
 
 class SimulationRunPolicyView(APIView):
@@ -78,6 +91,7 @@ class SimulationRunPolicyView(APIView):
                     "updated_at": None,
                     "can_edit": can_edit,
                     "billing_active": False,
+                    "limited_runs": [],
                 },
                 status=status.HTTP_200_OK,
             )
@@ -98,6 +112,7 @@ class SimulationRunPolicyView(APIView):
                 "updated_at": policy.updated_at if policy else None,
                 "can_edit": can_edit,
                 "billing_active": True,
+                "limited_runs": _limited_runs(),
             },
             status=status.HTTP_200_OK,
         )
@@ -140,6 +155,7 @@ class SimulationRunPolicyView(APIView):
                 "updated_at": policy.updated_at,
                 "can_edit": True,
                 "billing_active": True,
+                "limited_runs": _limited_runs(),
             },
             status=status.HTTP_200_OK,
         )

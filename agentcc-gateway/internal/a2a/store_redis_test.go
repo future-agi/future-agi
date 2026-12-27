@@ -224,7 +224,7 @@ func TestRedisTasks_AbandonedTaskFailsAndExpiredLeaseCannotPublish(t *testing.T)
 		State:   TaskStatusCompleted,
 		Message: []MessagePart{{Type: "text", Text: "stale completion"}},
 	}
-	if err := store.StoreUnlessCanceledErr(late, lease); err != ErrLeaseLost {
+	if err := store.StoreUnlessCanceledErr(t.Context(), late, lease, func() {}); err != ErrLeaseLost {
 		t.Fatalf("StoreUnlessCanceledErr with expired lease = %v, want ErrLeaseLost", err)
 	}
 
@@ -238,7 +238,7 @@ func TestRedisTasks_AbandonedTaskFailsAndExpiredLeaseCannotPublish(t *testing.T)
 	}
 
 	// Subsequent late publish still fails and cannot overwrite failed state.
-	if err := store.StoreUnlessCanceledErr(late, lease); err != ErrLeaseLost {
+	if err := store.StoreUnlessCanceledErr(t.Context(), late, lease, func() {}); err != ErrLeaseLost {
 		t.Fatalf("second late StoreUnlessCanceledErr = %v, want ErrLeaseLost", err)
 	}
 	gotStillFailed, ok, err := store.GetErr(task.ID)
@@ -276,7 +276,7 @@ func TestRedisTaskStore_RejectsOversizedPayloadBeforeRedisWrite(t *testing.T) {
 	if _, err := r.claimLease(oversized, "worker-1", time.Second); !errors.Is(err, ErrPayloadTooLarge) {
 		t.Fatalf("claimLease oversized = %v, want ErrPayloadTooLarge", err)
 	}
-	if err := r.storeUnlessCanceled(oversized, taskLease{TaskID: oversized.ID, Owner: "worker-1", Fence: 1}); !errors.Is(err, ErrPayloadTooLarge) {
+	if err := r.storeUnlessCanceled(t.Context(), oversized, taskLease{TaskID: oversized.ID, Owner: "worker-1", Fence: 1}, func() {}); !errors.Is(err, ErrPayloadTooLarge) {
 		t.Fatalf("storeUnlessCanceled oversized = %v, want ErrPayloadTooLarge", err)
 	}
 	if redisCalls != 0 {

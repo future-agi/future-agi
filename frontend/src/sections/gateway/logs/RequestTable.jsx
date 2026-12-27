@@ -29,7 +29,14 @@ import {
   GatewayStatusChip,
 } from "../components/frame";
 import { GatewayIcon } from "../shell/gateway-icons";
-import { EMPTY, NO_PRICE, costTooltip, isUnpriced } from "../utils/formatters";
+import {
+  EMPTY,
+  ESTIMATED_COST_HINT,
+  NO_PRICE,
+  costTooltip,
+  isEstimatedCost,
+  isUnpriced,
+} from "../utils/formatters";
 import { REQUEST_TAG } from "../constants/requestTags";
 import useRequestLogs from "./hooks/useRequestLogs";
 import { MIN_LOG_SEARCH_LENGTH } from "./explorerFilters";
@@ -370,6 +377,13 @@ const BUILTIN_RENDERERS = {
       <Text title={NO_PRICE}>{EMPTY}</Text>
     ) : noChargeComputed(data) ? (
       <Text title={NO_CHARGE}>{EMPTY}</Text>
+    ) : isEstimatedCost(data) ? (
+      <Text
+        title={ESTIMATED_COST_HINT}
+        sx={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        {`${formatLogCostCell(data.cost)} (est.)`}
+      </Text>
     ) : (
       <Text
         title={costTooltip(data.cost) ?? undefined}

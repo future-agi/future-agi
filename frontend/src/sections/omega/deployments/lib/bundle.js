@@ -18,10 +18,14 @@
 // graph's module in the bundle, no setting Omega does not apply) and its
 // refusal is shown as it says it.
 
+import { graphFilesOf, startCommandOf, startsWithPython } from "./pythonAgent";
 import { TarError, readTar, writeTar } from "./tar";
 
 export const PROJECT_MANIFEST = "omega.studio.json";
 export const LANGGRAPH_PROJECT_FILE = "langgraph.json";
+const PACKAGE_FILE = "package.json";
+/** Packages that the server brings along: no deploy installs them. */
+const BROUGHT_ALONG = /^(?:@omega\/|@future-?agi\/omega-core$)/;
 // What `omega init` writes in place of omega.studio.json; each file is one
 // entry, with the same id and kind `omega dev` gives it.
 export const INIT_PROJECT_FILES = [
@@ -153,12 +157,23 @@ export function readManifest(bytes) {
   if (!parsed || typeof parsed !== "object" || !Array.isArray(entries)) {
     throw new BundleError(`${PROJECT_MANIFEST} has no entries list.`);
   }
-  if (entries.length === 0) {
+  // No entry is needed where the project is started by a command of its own or
+  // names graphs: the server takes both (EE pipeline/bundle.ts checkManifest).
+  const command = startCommandOf(parsed);
+  const graphs = graphFilesOf(parsed);
+  if (entries.length === 0 && command.length === 0 && graphs.length === 0) {
     throw new BundleError(`${PROJECT_MANIFEST} lists no entries.`);
   }
   return {
     file: PROJECT_MANIFEST,
     name: typeof parsed.name === "string" ? parsed.name : null,
+    ...(entries.length === 0
+      ? {
+          runs: command.length
+            ? `Started with: ${command.join(" ")}`
+            : `Graphs from: ${graphs.join(", ")}`,
+        }
+      : {}),
     entries: entries.map((entry) => ({
       id: typeof entry?.id === "string" ? entry.id : null,
       label: typeof entry?.label === "string" ? entry.label : null,
@@ -242,6 +257,64 @@ function projectSummary(read, name) {
   return undefined;
 }
 
+/**
+ * The build steps of its own that a project asks for, as `read(name)` gives its
+ * root files: system packages, extra image lines and a build command (EE
+ * builds/build-network.ts). In the words of the file, for the person who wrote it.
+ */
+export function buildStepsOf(read) {
+  const json = (name) => {
+    try {
+      return JSON.parse(new TextDecoder().decode(read(name)));
+    } catch {
+      return undefined;
+    }
+  };
+  const filled = (list) => Array.isArray(list) && list.length > 0;
+  const build = json(PROJECT_MANIFEST)?.build;
+  return [
+    ...["systemPackages", "dockerfileLines", "command"]
+      .filter((field) => filled(build?.[field]))
+      .map((field) => `build.${field} in ${PROJECT_MANIFEST}`),
+    ...(filled(json(LANGGRAPH_PROJECT_FILE)?.dockerfile_lines)
+      ? [`dockerfile_lines in ${LANGGRAPH_PROJECT_FILE}`]
+      : []),
+  ];
+}
+
+/** Whether the agent is started with Python (./pythonAgent.js); `read` as in buildStepsOf. */
+export function needsPython(read) {
+  try {
+    return startsWithPython(
+      JSON.parse(new TextDecoder().decode(read(PROJECT_MANIFEST))),
+      read,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The packages that a deploy would install: what package.json needs to run,
+ * without those the server brings along (EE builds/oss/deps/package-manifest.ts).
+ * Empty where there is none or it cannot be read: the server says that better.
+ */
+export function packagesToInstall(bytes) {
+  let json;
+  try {
+    json = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return [];
+  }
+  const names = [json?.dependencies, json?.optionalDependencies].flatMap(
+    (field) =>
+      field && typeof field === "object" && !Array.isArray(field)
+        ? Object.keys(field)
+        : [],
+  );
+  return [...new Set(names)].filter((name) => !BROUGHT_ALONG.test(name)).sort();
+}
+
 /** `omega deploy`'s default deployment name for a project name. */
 export function deploymentNameFrom(projectName) {
   const cleaned = String(projectName || "")
@@ -254,7 +327,17 @@ export function deploymentNameFrom(projectName) {
     .replace(/-+$/, "");
 }
 
-async function finish({ archive, tar, files, excluded, manifest, source }) {
+async function finish({
+  archive,
+  tar,
+  files,
+  excluded,
+  manifest,
+  packages,
+  buildSteps,
+  python,
+  source,
+}) {
   if (archive.length > MAX_BUNDLE_BYTES) {
     throw new BundleError(
       `The bundle is ${formatBytes(archive.length)}; a deployment accepts at most ${formatBytes(MAX_BUNDLE_BYTES)}. A bundle holds source, not data.`,
@@ -273,6 +356,9 @@ async function finish({ archive, tar, files, excluded, manifest, source }) {
     files,
     excluded,
     manifest,
+    packages,
+    buildSteps,
+    python,
   };
 }
 
@@ -342,6 +428,15 @@ export async function bundleFolder(picked) {
     })),
     excluded: excluded.sort((a, b) => compareBundlePaths(a.path, b.path)),
     manifest,
+    packages: packagesToInstall(
+      entries.find((entry) => entry.path === PACKAGE_FILE)?.data,
+    ),
+    buildSteps: buildStepsOf(
+      (name) => entries.find((entry) => entry.path === name)?.data,
+    ),
+    python: needsPython(
+      (name) => entries.find((entry) => entry.path === name)?.data,
+    ),
     source: "folder",
   });
 }
@@ -428,6 +523,13 @@ export async function readBundleArchive(file) {
     files: members.map((m) => ({ path: m.path, size: m.data.length })),
     excluded,
     manifest,
+    packages: packagesToInstall(
+      members.find((m) => m.path === PACKAGE_FILE)?.data,
+    ),
+    buildSteps: buildStepsOf(
+      (name) => members.find((m) => m.path === name)?.data,
+    ),
+    python: needsPython((name) => members.find((m) => m.path === name)?.data),
     source: "archive",
   });
 }

@@ -83,6 +83,31 @@ func TestStreamLimit(t *testing.T) {
 				t.Errorf("err = %v, want the deadline once a read waits again", err)
 			}
 		}},
+		{"an answer that opens has the limit for its first words", func(t *testing.T, ctx context.Context, after func(time.Duration) error) {
+			after(50 * time.Second)
+			StreamOpened(ctx)
+			arrive(ctx, 5, 10*time.Second)
+			if deadline, open := StreamStartDeadline(ctx); !open || time.Until(deadline) != 10*time.Second {
+				t.Errorf("start deadline in %s (open %v), want 10s", time.Until(deadline), open)
+			}
+			if err := after(10 * time.Second); err != context.DeadlineExceeded {
+				t.Errorf("err = %v, want the deadline", err)
+			}
+		}},
+		{"a second answer has the limit for its first words too", func(t *testing.T, ctx context.Context, after func(time.Duration) error) {
+			StreamStarted(ctx)
+			arrive(ctx, 3, 50*time.Second)
+			after(10 * limit) // nothing waits for a provider, so the timer rests
+			StreamAgain(ctx)
+			arrive(ctx, 5, 10*time.Second)
+			StreamAgain(ctx) // that one had not begun: a third has what is left
+			if deadline, open := StreamStartDeadline(ctx); !open || time.Until(deadline) != 10*time.Second {
+				t.Errorf("start deadline in %s (open %v), want 10s", time.Until(deadline), open)
+			}
+			if err := after(10 * time.Second); err != context.DeadlineExceeded {
+				t.Errorf("err = %v, want the deadline", err)
+			}
+		}},
 		{"a stream whose reader reports no waits ends after the limit", func(t *testing.T, ctx context.Context, after func(time.Duration) error) {
 			after(30 * time.Second)
 			StreamStarted(ctx)
@@ -205,4 +230,27 @@ func TestContextsOfAStreamLimitEndWithIt(t *testing.T) {
 			t.Errorf("a context made after the end: err %v", after.Err())
 		}
 	})
+}
+
+// A call that ended while its stream waited for memory leaves nothing for the next one under
+// the same limit.
+func TestStreamAgainForgetsThatTheCallBeforeWaited(t *testing.T) {
+	outer, stop := WithStreamLimit(t.Context(), time.Hour)
+	defer stop()
+	call, end := context.WithTimeout(outer, 10*time.Millisecond)
+	defer end()
+	inner, stopInner := WithStreamLimit(call, time.Hour)
+	defer stopInner()
+	goOn := StreamPaused(inner)
+	<-inner.Done()
+	goOn()
+	if !StreamIsPaused(inner) {
+		t.Error("the call does not say that it waited when it ended")
+	}
+	if !CallEndedByCaller(inner, inner.Err()) {
+		t.Error("the end of the wait counts as a failure of the provider")
+	}
+	if StreamAgain(outer); StreamIsPaused(outer) {
+		t.Error("the next call counts as one that waits")
+	}
 }
