@@ -807,14 +807,81 @@ def test_report_history_limits_run_ids_before_aggregating_units(
     # Equal timestamps must resolve the same way in the rail and the pager.
     InsightRun.objects.filter(config=config).update(created_at=config.created_at)
     expected = sorted([run.id for run in runs], reverse=True)[:50]
-    with django_assert_num_queries(1) as captured:
+    with django_assert_num_queries(2) as captured:
         detail = views._config_item(config, with_runs=True)
     assert [row["id"] for row in detail["runs"]] == expected
+    assert detail["run_count"] == 65
     assert detail["latest_run"] == detail["runs"][0]
     assert views._config_list(observe_project)[0]["latest_run"] == detail["latest_run"]
     sql = captured.captured_queries[0]["sql"].upper()
     assert "LIMIT 50" in sql
     assert sql.index("LIMIT 50") < sql.index("GROUP BY")
+
+
+@pytest.mark.django_db
+def test_report_history_exposes_total_run_count_and_pager_beyond_50(
+    auth_client, observe_project
+):
+    config = _history_config(observe_project, "Paged history")
+    runs = [_history_run(config, status="completed") for _ in range(55)]
+    InsightRun.objects.bulk_create(runs)
+    ordered = list(
+        InsightRun.objects.filter(config=config).order_by("created_at", "pk")
+    )
+
+    list_resp = auth_client.get(CONFIGS, {"project_id": str(observe_project.id)})
+    assert list_resp.status_code == 200
+    listed = list_resp.json()["result"]["configs"]
+    assert all("run_count" not in item for item in listed)
+
+    cfg_resp = auth_client.get(f"{CONFIGS}{config.id}/")
+    assert cfg_resp.status_code == 200
+    cfg_result = cfg_resp.json()["result"]
+    assert len(cfg_result["runs"]) == 50
+    assert cfg_result["run_count"] == 55
+
+    oldest = auth_client.get(f"{RUNS}{ordered[0].id}/").json()["result"]
+    assert oldest["run_number"] == 1
+    assert oldest["run_count"] == 55
+    assert oldest["previous_run_id"] is None
+    assert oldest["next_run_id"] == str(ordered[1].id)
+
+    fifth = auth_client.get(f"{RUNS}{ordered[4].id}/").json()["result"]
+    assert fifth["run_number"] == 5
+    assert fifth["run_count"] == 55
+
+    newest = auth_client.get(f"{RUNS}{ordered[-1].id}/").json()["result"]
+    assert newest["run_number"] == 55
+    assert newest["run_count"] == 55
+    assert newest["next_run_id"] is None
+
+    del_resp = auth_client.delete(f"{CONFIGS}{config.id}/")
+    assert del_resp.status_code == 200
+    deleted_total = InsightRun.objects.filter(config=config, deleted=True).count()
+    assert deleted_total == cfg_result["run_count"]
+
+
+@pytest.mark.django_db
+def test_report_detail_previous_run_walk_matches_tied_timestamp_order(
+    observe_project,
+):
+    config = _history_config(observe_project, "Tied timestamps")
+    runs = [_history_run(config, status="completed") for _ in range(6)]
+    InsightRun.objects.bulk_create(runs)
+    InsightRun.objects.filter(config=config).update(created_at=config.created_at)
+    detail = views._config_item(config, with_runs=True)
+    history_ids = [row["id"] for row in detail["runs"]]
+    siblings = views._report_runs(config)
+
+    visited = []
+    current_id = history_ids[0]
+    while current_id is not None:
+        visited.append(current_id)
+        run_obj = InsightRun.objects.get(pk=current_id)
+        payload = views.report_detail(run_obj, siblings)
+        current_id = payload["previous_run_id"]
+
+    assert visited == history_ids
 
 
 @pytest.mark.django_db

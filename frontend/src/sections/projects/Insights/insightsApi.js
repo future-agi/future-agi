@@ -373,10 +373,15 @@ export function useInsightsRun(runId) {
   const previous = useRef(status);
   useEffect(() => {
     if (isRunActive(previous.current) && status && !isRunActive(status)) {
-      if (configId)
+      if (configId) {
         queryClient.invalidateQueries({
           queryKey: insightsKeys.config(configId),
         });
+        queryClient.invalidateQueries({
+          queryKey: ["insights", "run"],
+          predicate: (q) => q.state.data?.config_id === configId,
+        });
+      }
       queryClient.invalidateQueries({ queryKey: ["insights", "configs"] });
     }
     previous.current = status;
