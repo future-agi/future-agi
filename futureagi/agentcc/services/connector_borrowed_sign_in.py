@@ -8,8 +8,10 @@ in the catalogue uses, and the server would get what that app gets. So such a
 server needs the organization's own OAuth app.
 """
 
+import posixpath
+import re
 from collections.abc import Iterator, Mapping
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from agentcc.services import connector_catalog_oauth as catalog
 from agentcc.services.connector_oauth_discovery import ConnectRefused
@@ -26,26 +28,51 @@ def _host(url: object) -> str:
         return ""
 
 
-def _without_port(url: object) -> tuple[str, str, str] | None:
-    """Scheme, lowercase host without port, and path without a trailing slash;
-    None when scheme or host is absent."""
+def _normalize_path(path: str) -> str:
+    """Normalize an HTTP(S) URL path (percent-decoding, backslashes, repeated
+    slashes, dot-segments, and trailing slashes)."""
+    decoded = unquote(path).replace("\\", "/")
+    if not decoded:
+        return ""
+    if not decoded.startswith("/"):
+        decoded = f"/{decoded}"
+    collapsed = re.sub(r"/+", "/", decoded)
+    return posixpath.normpath(collapsed).rstrip("/")
+
+
+def _endpoint_key(
+    url: object,
+    *,
+    require_https: bool = False,
+    fold_path: bool = False,
+) -> tuple[str, str] | None:
+    """Lowercase host (without port or trailing dot) and normalized path for an
+    http(s) URL; None for any other input."""
     if not isinstance(url, str) or not url:
         return None
     try:
         parts = urlsplit(url)
     except ValueError:
         return None
-    if not parts.scheme or not parts.hostname:
+    scheme = parts.scheme.lower()
+    allowed_schemes = ("https",) if require_https else ("http", "https")
+    if scheme not in allowed_schemes or not parts.hostname:
         return None
-    return (
-        parts.scheme.lower(),
-        parts.hostname.lower().rstrip("."),
-        parts.path.rstrip("/"),
-    )
+    path = _normalize_path(parts.path)
+    if fold_path:
+        path = path.lower()
+    return parts.hostname.lower().rstrip("."), path
 
 
-def _same_url(left: object, right: object) -> bool:
-    a, b = _without_port(left), _without_port(right)
+def _same_url(
+    left: object,
+    right: object,
+    *,
+    require_https: bool = False,
+    fold_path: bool = False,
+) -> bool:
+    a = _endpoint_key(left, require_https=require_https, fold_path=fold_path)
+    b = _endpoint_key(right, require_https=require_https, fold_path=fold_path)
     return a is not None and a == b
 
 
@@ -92,12 +119,13 @@ def _address(url: str) -> tuple[str, str]:
 
 def _same_sign_in(url: str, page: str, found) -> bool | None:
     """Whether the catalogue's server at ``url`` signs people in where ``found``
-    does; None when that cannot be told."""
+    does (matching any of issuer, authorization or token endpoint); None when
+    that cannot be told."""
     from agentcc.services import mcp_upstream_oauth as connect
 
     auth = getattr(found, "authorization_endpoint", "")
     token = getattr(found, "token_endpoint", "")
-    if page and _same_url(page, auth):
+    if page and _same_url(page, auth, fold_path=True):
         return True
     if not url or "{" in url:
         return None
@@ -107,19 +135,59 @@ def _same_sign_in(url: str, page: str, found) -> bool | None:
         return None
     return any(
         (
-            _same_url(own.issuer, getattr(found, "issuer", "")),
-            _same_url(own.authorization_endpoint, auth),
-            _same_url(own.token_endpoint, token),
+            _same_url(own.issuer, getattr(found, "issuer", ""), fold_path=True),
+            _same_url(own.authorization_endpoint, auth, fold_path=True),
+            _same_url(own.token_endpoint, token, fold_path=True),
         )
+    )
+
+
+def _matches_provider_strict(
+    url: str,
+    page: str,
+    token_url: str,
+    domains: list[str],
+    found,
+) -> bool:
+    """Whether every OAuth endpoint of ``found`` strictly matches the catalogue
+    provider at ``url`` (HTTPS required, no mixed-vendor endpoints)."""
+    from agentcc.services import mcp_upstream_oauth as connect
+
+    if found is None:
+        return False
+    issuer = getattr(found, "issuer", "")
+    auth = getattr(found, "authorization_endpoint", "")
+    token = getattr(found, "token_endpoint", "")
+    if not all(
+        _endpoint_key(u, require_https=True) is not None for u in (issuer, auth, token)
+    ):
+        return False
+    if url and "{" not in url:
+        try:
+            own = connect.discover(url)
+        except ConnectRefused:
+            own = None
+        if own is not None:
+            return (
+                _same_url(own.issuer, issuer, require_https=True)
+                and _same_url(own.authorization_endpoint, auth, require_https=True)
+                and _same_url(own.token_endpoint, token, require_https=True)
+            )
+    if not page or not _same_url(page, auth, require_https=True):
+        return False
+    allowed_hosts = {_host(page), _host(token_url)} - {""}
+    return all(
+        _host(u) in allowed_hosts or _under(_host(u), domains)
+        for u in (issuer, auth, token)
     )
 
 
 def _is_the_vendors(server_url: str, found, bundle) -> bool:
     """Whether the server is one of the catalogue's own, added by its address: at
-    the very address of an app's server, or on its host and with its sign-in. A
-    vendor may be on hosts that its listed domains leave out, and sign people in
-    at another vendor's. The host alone says nothing: customers can have servers
-    there too."""
+    the very address of an app's server, or on its host and with all of its
+    sign-in endpoints. A vendor may be on hosts that its listed domains leave out,
+    and sign people in at another vendor's. The host alone says nothing: customers
+    can have servers there too."""
     host, path = _address(server_url)
     if not host:
         return False
@@ -134,10 +202,28 @@ def _is_the_vendors(server_url: str, found, bundle) -> bool:
             continue
         if below == path:
             return True
-        spec = auth.get("oauth2") if isinstance(auth, Mapping) else None
+        if not isinstance(auth, Mapping):
+            continue
+        if auth.get("kind") != "mcp_oauth" and not catalog.oauth2_by_discovery(record):
+            continue
+        spec = auth.get("oauth2")
         page = spec.get("authorizeUrl") if isinstance(spec, Mapping) else None
-        beside.append((url, page if isinstance(page, str) else ""))
-    return any(_same_sign_in(url, page, found) is True for url, page in set(beside))
+        token_url = spec.get("tokenUrl") if isinstance(spec, Mapping) else None
+        app_id = record.get("app")
+        app = bundle.apps.get(app_id) if isinstance(app_id, str) else None
+        domains = tuple(_domains(app)) if isinstance(app, Mapping) else ()
+        beside.append(
+            (
+                url,
+                page if isinstance(page, str) else "",
+                token_url if isinstance(token_url, str) else "",
+                domains,
+            )
+        )
+    return any(
+        _matches_provider_strict(url, page, token_url, list(domains), found)
+        for url, page, token_url, domains in set(beside)
+    )
 
 
 def _endpoint_hosts(found) -> tuple[str, ...]:
