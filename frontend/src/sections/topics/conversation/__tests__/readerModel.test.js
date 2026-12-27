@@ -450,6 +450,24 @@ describe("what the page checks itself", () => {
     expect(namedLines(model, model.broken, code)).toEqual([4]);
   });
 
+  it("compares no reply whose end was not sent", () => {
+    const reply = fence(code);
+    const twice = (first, second) => {
+      const data = answer([
+        said(1, "user", "Write it"),
+        said(1, "agent", reply, { cut: first }),
+        said(2, "user", "Again"),
+        said(2, "agent", reply, { broke: true, cut: second }),
+      ]);
+      const model = read(data);
+      return repeatOf(model, model.broken)?.kind ?? null;
+    };
+    expect(twice(null, null)).toBe("reply");
+    expect(twice(40000, 40000)).toBeNull();
+    expect(twice(40000, null)).toBeNull();
+    expect(twice(null, 40000)).toBeNull();
+  });
+
   it("does not take over a line number where the code changed", () => {
     const other = code.map((line, k) => (k > 2 ? `new_${line}` : line));
     const model = again(other);

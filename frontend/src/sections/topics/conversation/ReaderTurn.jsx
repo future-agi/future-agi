@@ -105,6 +105,20 @@ function Numbered({ x }) {
 }
 Numbered.propTypes = { x: PropTypes.object.isRequired };
 
+// The server sends the beginning of a very long message: what opens it says
+// so, and so does its end.
+const opensAll = (message, all) =>
+  message.cut ? `First ${grouped(message.cut)} characters` : all;
+function CutNote({ message }) {
+  return message.cut ? (
+    <p className="note">
+      {`The first ${grouped(message.cut)} characters are shown. `}
+      <InObserve />
+    </p>
+  ) : null;
+}
+CutNote.propTypes = { message: PropTypes.object.isRequired };
+
 // A long message is cut by the height it is drawn in, not by its letters:
 // another script is wider. How many lines it may have is decided where the
 // room is known (useReaderPlace), which writes `data-cut` on it and shows the
@@ -142,11 +156,15 @@ function UserWords({ message, x, first, whole }) {
           <span>
             {whole
               ? "Fold"
-              : `All ${rows > 10 ? count(rows, "line") : lengthOf(text)}`}
+              : opensAll(
+                  message,
+                  `All ${rows > 10 ? count(rows, "line") : lengthOf(text)}`,
+                )}
             <span className="hides" />
           </span>
         </Fold>
       )}
+      {whole && <CutNote message={message} />}
     </div>
   );
 }
@@ -645,7 +663,9 @@ function FoldedReply({ message, x }) {
   const shape = useMemo(() => shapeOf(text), [text]);
   const lang = model.lang || undefined;
   const open = () => act.openReply(x.n);
-  const button = <Fold onClick={open}>{`Whole reply, ${shape}`}</Fold>;
+  const button = (
+    <Fold onClick={open}>{opensAll(message, `Whole reply, ${shape}`)}</Fold>
+  );
   let body;
   if (quoted(model, message)) {
     body = (
@@ -725,12 +745,7 @@ function Reply({ message, x, open, onFolds, ...view }) {
         <>
           <span className="sr">Agent: </span>
           <ReplyWords message={message} x={x} onFolds={onFolds} {...view} />
-          {message.cut && (
-            <p className="note">
-              {`The first ${grouped(message.cut)} characters are shown. `}
-              <InObserve />
-            </p>
-          )}
+          <CutNote message={message} />
         </>
       )}
     </div>
@@ -747,12 +762,13 @@ Reply.propTypes = {
 // took, and what one can do with it.
 function Foot({ x, said, long, whole, raw }) {
   const { model, act } = useReader();
-  const words = said ? lengthOf(said.text) : "";
   return (
     <div className="foot">
       {long && (
         <Fold open={whole} onClick={() => act.toggleWhole(said)}>
-          {whole ? "Fold the reply" : `Whole reply, ${words}`}
+          {whole
+            ? "Fold the reply"
+            : opensAll(said, `Whole reply, ${lengthOf(said.text)}`)}
         </Fold>
       )}
       {!long && x.n !== model.home && said?.text.length > 200 && (

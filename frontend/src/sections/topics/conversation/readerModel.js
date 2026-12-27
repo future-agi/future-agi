@@ -460,13 +460,14 @@ export const placeOf = (model, id) =>
 
 /**
  * What a reply brings back of an earlier one, counted once: at the broken
- * reply any of it, at any other only the same words or the same code.
+ * reply any of it, at any other only the same words or the same code. One
+ * whose end is not here is compared with none.
  */
 export function repeatOf(model, message) {
-  if (message.role !== "agent") return null;
+  if (message.role !== "agent" || message.cut) return null;
   if (!model.compared.has(message.index)) {
     const earlier = model.agents
-      .filter((other) => other.index < message.index)
+      .filter((other) => other.index < message.index && !other.cut)
       .map((other) => ({ n: other.x, text: other.text }));
     model.compared.set(message.index, repeats(message.text, earlier));
   }

@@ -1145,6 +1145,34 @@ describe("states", () => {
     ).toBeGreaterThanOrEqual(3);
   });
 
+  it("offers a message whose end was not sent as its beginning, never as all of it", () => {
+    const paste = "a long line of the log ".repeat(80);
+    const reply = "Your refund is done. ".repeat(80);
+    mount(
+      answer([
+        said(1, "user", paste, { cut: 40000 }),
+        said(1, "agent", "Which one?"),
+        said(2, "user", "The second"),
+        said(2, "agent", reply, { cut: 40000 }),
+        said(3, "user", "Refund it"),
+        said(3, "agent", "It is done.", { broke: true }),
+      ]),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^1 earlier turn/ }));
+    const first = within(words().querySelector('.ask[data-m="0"]'));
+    const note = /^The first 40,000 characters are shown\./;
+    expect(first.queryByText(/^All/)).toBeNull();
+    expect(first.queryByText(note)).toBeNull();
+    fireEvent.click(first.getByText("First 40,000 characters"));
+    expect(first.getByText(note)).toBeInTheDocument();
+    // A reply says so once it is open, and what opens all of it before.
+    fireEvent.click(screen.getByRole("button", { name: /^Turn 2:/ }));
+    const second = within(words().querySelector('[data-x="2"]'));
+    expect(second.getByText(note)).toBeInTheDocument();
+    expect(second.queryByText(/^Whole reply/)).toBeNull();
+    expect(second.getByText("First 40,000 characters")).toBeInTheDocument();
+  });
+
   it("says that the agent did not answer where the reply is missing", () => {
     const data = refund();
     data.turns = data.turns.filter((message) => !message.broke);
