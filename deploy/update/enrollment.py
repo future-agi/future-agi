@@ -125,6 +125,9 @@ NO_SIGNED_MANIFEST = ('the running release has no signed update manifest, so set
                       'installation. Automatic updates need a release that publishes one; until then update by hand '
                       '(git pull, then ./bin/install)')
 
+OTHER_CHOICES = ('an earlier setup of this checkout, also one that was refused, recorded other choices, and they cannot '
+                 'be changed yet. Repeat setup with the same ones')
+
 
 def _need_prerequisite(condition, prerequisite, reason=ReasonCode.OWNERSHIP_UNCONFIRMED):
     if not condition:
@@ -460,13 +463,15 @@ def check_options(config, options):
     expected.update({name: getattr(config.policy, name) for name in SETUP_POLICY_OPTIONS})
     for key, value in expected.items():
         if hasattr(options, key):
-            require(getattr(options, key) == value, ReasonCode.CONFIGURATION_CHANGED)
+            _need_prerequisite(getattr(options, key) == value, OTHER_CHOICES, ReasonCode.CONFIGURATION_CHANGED)
     if hasattr(options, 'release_source'):
-        require(_source(options.release_source) == (config.repository, config.api_origin, config.asset_origin,
-                                                    config.source_identity), ReasonCode.CONFIGURATION_CHANGED)
+        _need_prerequisite(_source(options.release_source) == (config.repository, config.api_origin,
+                                                               config.asset_origin, config.source_identity),
+                           OTHER_CHOICES, ReasonCode.CONFIGURATION_CHANGED)
     for option, digest in (('public_key', config.public_key_sha256), ('ca_file', config.ca_sha256)):
         if hasattr(options, option):
-            require(sha(_anchor(getattr(options, option))) == digest, ReasonCode.CONFIGURATION_CHANGED)
+            _need_prerequisite(sha(_anchor(getattr(options, option))) == digest, OTHER_CHOICES,
+                               ReasonCode.CONFIGURATION_CHANGED)
 
 
 def backup_destination(path, installation, policy):

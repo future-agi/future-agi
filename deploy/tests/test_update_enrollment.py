@@ -310,8 +310,11 @@ class EnrollmentTests(unittest.TestCase):
         self.assertEqual(configured.policy.restore_timeout_seconds, 4000)
         self.assertEqual(configured.policy.estimate_safety_factor, 3)
         en.check_options(configured, custom)
-        with self.assertRaises(GuardRefused):
-            en.check_options(configured, SimpleNamespace(restore_timeout_seconds=3999))
+        for other in (SimpleNamespace(restore_timeout_seconds=3999), SimpleNamespace(mode='notify')):
+            with self.subTest(other=other), self.assertRaises(GuardRefused) as raised:
+                en.check_options(configured, other)
+            self.assertEqual(raised.exception.reason_code, en.ReasonCode.CONFIGURATION_CHANGED)
+            self.assertEqual(raised.exception.prerequisite, en.OTHER_CHOICES)
 
     def test_unsafe_model_or_observed_restart_policy_refuses_before_pins_or_activation(self):
         for unsafe in ('always', 'on-failure'):

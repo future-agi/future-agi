@@ -46,7 +46,7 @@ from .host_facts import (EnrolledFacts, HostInstallation as Installation, bindin
                          check_status_deployment, daemon_space_available, installation_binding,
                          overlay_discovery, production_status_overlay, registered_status_overlay,
                          safe_path, selected_store, valid_docker_context)
-from .orchestrator import (GuardRefused, StageConfigurationChanged, fingerprints, prepare_update,
+from .orchestrator import (GuardRefused, PrerequisiteRefused, StageConfigurationChanged, fingerprints, prepare_update,
                            registered_installation, require)
 from .processes import ProcessError, ProcessSupervisor
 from .public_status import PublicationConflict, PublicStatusPublisher, build_status, retry_busy as _retry_busy, stamp
@@ -1333,6 +1333,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         return fail(_stage_configuration_hint(installation, command_options), 3)
     except (StoreError, ProcessError) as exc:
         return fail(exc.reason_code.value, 2)
+    except PrerequisiteRefused as exc:
+        # The same fixed text as setup's, for run, disable, schedule and the rest: the code alone says nothing to do.
+        return fail(str(exc) + '\nFailing check: ' + exc.prerequisite + '.', exc.exit_code)
     except (Blocked, InterruptedRun, UpdateError) as exc:
         return fail(str(exc), exc.exit_code)
     except (KeyboardInterrupt, Interrupted):

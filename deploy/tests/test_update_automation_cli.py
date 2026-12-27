@@ -278,6 +278,18 @@ class WrapperRegressionTests(unittest.TestCase):
     def test_whitespace_docker_context_is_refused_the_same_way(self):
         self.assert_typed(self.run_update('schedule', 'init', '--docker-context', 'two words'), 3, 'ownership_unconfirmed')
 
+    def test_every_command_names_the_check_that_a_group_writable_checkout_fails(self):
+        # What a clone made with umask 0002 is, the default of a login on Ubuntu. Setup alone used to say more
+        # than the code.
+        from deploy.update.host_facts import PATH_WRITABLE
+        self.checkout.chmod(0o775)
+        self.addCleanup(self.checkout.chmod, 0o755)
+        for words in (('run',), ('disable',), ('schedule', 'init', '--docker-context', 'default')):
+            with self.subTest(words=words):
+                result = self.run_update(*words)
+                self.assert_typed(result, 3, 'ownership_unconfirmed\nFailing check: ' + PATH_WRITABLE + '.')
+                self.assertNotIn(str(self.checkout), result.stdout + result.stderr)
+
     def test_pause_timestamps_that_overflow_utc_normalization_are_control_invalid(self):
         for value in ('9999-12-31T23:59:59-23:59', '0001-01-01T00:00:00+23:59'):
             with self.subTest(value=value):

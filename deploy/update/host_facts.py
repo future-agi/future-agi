@@ -42,9 +42,9 @@ PATH_NOT_ABSOLUTE = 'a checked path is not absolute or contains ".."'
 PATH_SYMLINK = PATH_SCOPE + ' is a symbolic link. Use the real path for the checkout and the backup destination'
 PATH_FOREIGN_OWNER = (PATH_SCOPE + ' is owned by another user (only you or root may own them). '
                       'Run setup as the user that owns the checkout')
-PATH_WRITABLE = (PATH_SCOPE + ' is group- or world-writable. A clone made with umask 0002 is. '
-                 'Remove group and other write permission (for example `chmod -R go-w` on the checkout) '
-                 'and check its parent directories, then retry')
+PATH_WRITABLE = (PATH_SCOPE + ' is group- or world-writable. A clone made with umask 0002, the default of a login '
+                 'on Ubuntu, is. Remove group and other write permission (for example `chmod -R go-w` on the checkout) '
+                 'and check its parent directories (`namei -l` with its full path lists them), then retry')
 PATH_NOT_DIRECTORY = PATH_SCOPE + ' is not a directory where one is needed'
 
 
