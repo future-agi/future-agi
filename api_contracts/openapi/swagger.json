@@ -150788,10 +150788,9 @@
                     {
                         "name": "timezone",
                         "in": "query",
-                        "description": "IANA time zone the days of the trend are in, for example Asia/Kolkata. UTC when left out.",
+                        "description": "IANA time zone the days of the trend are in, for example Asia/Kolkata. When left out, the UTC offset of start_date.",
                         "required": false,
                         "type": "string",
-                        "default": "UTC",
                         "maxLength": 64,
                         "minLength": 1
                     }
