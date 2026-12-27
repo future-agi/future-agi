@@ -28,7 +28,8 @@ import { MAX_LOADED_TRACES } from "./sessionView";
 //
 // The first page is asked for alone. Which sessions stand before and after
 // this one in the list it was opened from (`navigationContext`) is a request
-// of its own, sent once the words are on the screen.
+// of its own, sent once the words are on the screen, and only where the opener
+// does not know them (`besideKnown`).
 
 export const PAGE_SIZE = 10;
 // What was asked for ahead, or a moment ago, is not asked for again.
@@ -208,19 +209,20 @@ interface SecondStretch {
 const range = (from: number, to: number) =>
   Array.from({ length: Math.max(0, to - from + 1) }, (_, k) => from + k);
 
-/** `open`: false stops what is still being loaded page by page. */
+/** `open`: false stops what is still being loaded page by page. `besideKnown`:
+ * the opener knows the sessions before and after it, nobody else is asked. */
 export default function useSessionWords(
-  asked: Asked & { open: boolean },
+  asked: Asked & { open: boolean; besideKnown?: boolean },
 ): SessionWords & {
   /** The words were asked for ahead, or are on the screen: the next of a list
    * may be read. */
   drawn: boolean;
   readAhead(sessionId: string | null | undefined): void;
 } {
-  const { sessionId, navigationContext, userId, open } = asked;
+  const { sessionId, navigationContext, userId, open, besideKnown } = asked;
   const client = useQueryClient();
   const { currentWorkspaceId } = useWorkspace();
-  const hasList = navigationContext !== undefined;
+  const hasList = navigationContext !== undefined && !besideKnown;
   const inScope = isInScope(navigationContext, currentWorkspaceId);
   const queryKey = keyOf(asked, currentWorkspaceId);
 

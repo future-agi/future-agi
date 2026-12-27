@@ -229,6 +229,73 @@ describe("Prev and Next", () => {
     expect(onOpen).toHaveBeenLastCalledWith(A);
   });
 
+  it("ask the server for no neighbour where the opener knows them", async () => {
+    const server = serve(three());
+    const onOpen = vi.fn();
+    render(
+      drawer({
+        navigationContext: LIST,
+        walk: {
+          index: 0,
+          total: 3,
+          isAtLeast: true,
+          prevId: null,
+          nextId: B,
+          onOpen,
+        },
+      }),
+    );
+    await showsTurns([1, 2, 3]);
+    expect(screen.getByLabelText("Session 1 of 3+")).toBeVisible();
+    expect(button("Prev")).toBeDisabled();
+    // The next one is read ahead from the first one on.
+    await waitFor(() =>
+      expect(server.words()).toEqual(["page 0 of 0", "page 0 of 1"]),
+    );
+    pressNext();
+    expect(onOpen).toHaveBeenLastCalledWith(B);
+    expect(server.asked.filter(beside)).toEqual([]);
+  });
+
+  it("have the opener's list read on once the words are there, and take the step then", async () => {
+    const server = serve(three());
+    const letGo = server.hold(page(0));
+    const readOn = vi.fn();
+    const onOpen = vi.fn();
+    const last = {
+      index: 0,
+      total: 1,
+      prevId: null,
+      nextId: null,
+      waiting: true,
+      readOn,
+      onOpen,
+    };
+    const shown = (walk) => drawer({ navigationContext: LIST, walk });
+    const view = render(shown(last));
+    await waitFor(() => expect(server.asked).toHaveLength(1));
+    expect(readOn).not.toHaveBeenCalled();
+    await letGo();
+    await showsTurns([1, 2, 3]);
+    await waitFor(() => expect(readOn).toHaveBeenCalledTimes(1));
+    expect(button("Next")).toHaveAttribute("aria-busy");
+
+    // A press waits for it, and says so where it can't be read.
+    pressNext();
+    expect(readOn).toHaveBeenCalledTimes(2);
+    view.rerender(shown({ ...last, waiting: false, failed: true }));
+    expect(
+      await screen.findAllByText("Couldn't load the next session. Try again."),
+    ).not.toHaveLength(0);
+    expect(button("Next")).toBeEnabled();
+    expect(onOpen).not.toHaveBeenCalled();
+
+    pressNext();
+    expect(readOn).toHaveBeenCalledTimes(3);
+    view.rerender(shown({ ...last, waiting: false, nextId: B }));
+    await waitFor(() => expect(onOpen.mock.calls).toEqual([[B]]));
+  });
+
   it("tell the page behind which session is shown", async () => {
     serve(three());
     const onShow = vi.fn();

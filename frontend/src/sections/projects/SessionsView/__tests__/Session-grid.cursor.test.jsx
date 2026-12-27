@@ -753,6 +753,346 @@ describe("SessionGrid refresh cache regression", () => {
   );
 });
 
+describe("SessionGrid walked through from an open session", () => {
+  const props = {
+    ref: React.createRef(),
+    updateObj: { session_id: true },
+    columns: [{ id: "session_id", isVisible: true }],
+    setColumns: vi.fn(),
+    projectId: "project-1",
+    cellHeight: "Short",
+    onSelectionChanged: vi.fn(),
+    className: "",
+    onGridReady: vi.fn(),
+  };
+  const lastWeek = [{ column_id: "created_at", filter_config: "last week" }];
+  const today = [{ column_id: "created_at", filter_config: "today" }];
+  const grid = (filters = lastWeek) => (
+    <SessionGrid {...props} filters={filters} />
+  );
+  const rows = (from, to) =>
+    Array.from({ length: to - from + 1 }, (_, k) => ({
+      ...row(from + k),
+      session_name: `wc-${from + k}`,
+      project_id: `project-of-${from + k}`,
+      first_message: `Question ${from + k}`,
+      total_traces_count: from + k,
+    }));
+  // One page of a longer list, or its last one.
+  const answer = (from, to, next = `after-${to}`) =>
+    getMock.mockResolvedValueOnce(
+      sessionResponse({
+        rows: rows(from, to),
+        hasMore: next !== null,
+        nextCursor: next,
+        totalRows: next === null ? to : to + 1,
+        lowerBound: next !== null,
+      }),
+    );
+  const showPage = async (number, sortModel) => {
+    const params = makeParams({ startRow: (number - 1) * 25, sortModel });
+    await getRows(params);
+    return params;
+  };
+  const press = (params, number) =>
+    act(async () =>
+      gridState.props.onRowClicked({
+        data: params.success.mock.calls[0][0].rowData.find(
+          ({ session_id: id }) => id === `session-${number}`,
+        ),
+        event: {},
+      }),
+    );
+  const walk = () => gridState.drawer.walk;
+  const shown = () => gridState.drawer.rowData.session_id;
+  const go = (id) => act(async () => walk().onOpen(id));
+  const readOn = () => act(async () => walk().readOn());
+  const asked = (call) => getMock.mock.calls[call][1].params;
+
+  beforeEach(() => {
+    getMock.mockReset();
+    enqueueSnackbarMock.mockReset();
+    gridState.drawer = null;
+  });
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it("goes up and down the rows, across the pages, without a request", async () => {
+    render(grid());
+    answer(1, 25);
+    answer(26, 30, null);
+    const first = await showPage(1);
+    await showPage(2);
+    await press(first, 24);
+    expect(walk()).toMatchObject({
+      index: 23,
+      total: 30,
+      isAtLeast: false,
+      prevId: "session-23",
+      nextId: "session-25",
+      waiting: false,
+    });
+    expect(walk().nameAt(1)).toBe("Question 25");
+
+    await go("session-25");
+    expect(walk()).toMatchObject({ index: 24, nextId: "session-26" });
+    first.api.paginationGoToPage.mockClear();
+    await go("session-26");
+    expect(shown()).toBe("session-26");
+    // What the list knows of a row goes along with it.
+    expect(gridState.drawer).toMatchObject({
+      rowData: { session_name: "wc-26" },
+      facts: { traces: 26 },
+    });
+    expect(walk()).toMatchObject({
+      index: 25,
+      prevId: "session-25",
+      nextId: "session-27",
+    });
+
+    await go("session-30");
+    expect(walk()).toMatchObject({
+      prevId: "session-29",
+      nextId: null,
+      waiting: false,
+    });
+    expect(getMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("turns the grid's page along, so that the marked row is in sight", async () => {
+    render(grid());
+    answer(1, 25);
+    const first = await showPage(1);
+    await press(first, 25);
+    answer(26, 30, null);
+    await readOn();
+    first.api.paginationGoToPage.mockClear();
+    await go("session-26");
+    expect(first.api.paginationGoToPage.mock.calls).toEqual([[1]]);
+    await go("session-25");
+    expect(first.api.paginationGoToPage.mock.calls).toEqual([[1], [0]]);
+  });
+
+  it("stays on the first page while auto refresh is on, which another page would end", async () => {
+    localStorage.setItem("autoRefresh", "true");
+    try {
+      render(grid());
+      answer(1, 25);
+      const first = await showPage(1);
+      await press(first, 25);
+      answer(26, 30, null);
+      await readOn();
+      first.api.paginationGoToPage.mockClear();
+      await go("session-26");
+      expect(walk()).toMatchObject({ index: 25, nextId: "session-27" });
+      expect(first.api.paginationGoToPage).not.toHaveBeenCalled();
+    } finally {
+      localStorage.removeItem("autoRefresh");
+    }
+  });
+
+  it("gives the focus to the marked row when the pressed one is on another page", async () => {
+    render(grid());
+    answer(1, 25);
+    const first = await showPage(1);
+    await press(first, 25);
+    answer(26, 30, null);
+    await readOn();
+    await go("session-26");
+    const cells = [{ getColId: () => "session_id" }];
+    Object.assign(first.api, {
+      getRowNode: (id) => (id === "session-26" ? { rowIndex: 25 } : null),
+      getAllDisplayedColumns: () => cells,
+      setFocusedCell: vi.fn(),
+    });
+    act(() => gridState.drawer.onClose());
+    await waitFor(() =>
+      expect(first.api.setFocusedCell).toHaveBeenCalledWith(25, cells[0]),
+    );
+  });
+
+  it("asks at the end of what is loaded for the grid's own next page, once", async () => {
+    const topic = "want:8f3a51c2-0000-4000-8000-0000000000a1";
+    window.history.replaceState(null, "", `/?topic=${topic}`);
+    render(grid());
+    answer(1, 25);
+    const sortModel = [{ colId: "total_tokens", sort: "desc" }];
+    const first = await showPage(1, sortModel);
+    await press(first, 25);
+    // Not before the open session has its words.
+    expect(getMock).toHaveBeenCalledTimes(1);
+    expect(walk()).toMatchObject({
+      index: 24,
+      total: 26,
+      isAtLeast: true,
+      prevId: "session-24",
+      nextId: null,
+      waiting: true,
+    });
+
+    answer(26, 30, null);
+    await readOn();
+    expect(getMock).toHaveBeenCalledTimes(2);
+    expect(getMock.mock.calls[1][0]).toBe("/sessions/list/");
+    expect(asked(1)).toEqual({
+      project_id: "project-1",
+      page_size: 25,
+      sort_params: JSON.stringify([
+        { column_id: "total_tokens", direction: "desc" },
+      ]),
+      filters: JSON.stringify(lastWeek),
+      interval: "day",
+      topic,
+      cursor_mode: true,
+      cursor: "after-25",
+    });
+    expect(walk()).toMatchObject({
+      nextId: "session-26",
+      total: 30,
+      isAtLeast: false,
+      waiting: false,
+    });
+
+    // The grid finds the page here when it is turned to it.
+    const second = await showPage(2, sortModel);
+    expect(second.success).toHaveBeenCalledOnce();
+    expect(getMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads on a few rows before the end, and not in the middle", async () => {
+    render(grid());
+    answer(1, 25);
+    const first = await showPage(1);
+    await press(first, 22);
+    await readOn();
+    expect(getMock).toHaveBeenCalledTimes(1);
+    await go("session-23");
+    answer(26, 50);
+    await readOn();
+    expect(getMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("says that the next page could not be read, and asks again", async () => {
+    render(grid());
+    answer(1, 25);
+    const first = await showPage(1);
+    await press(first, 25);
+    getMock.mockRejectedValueOnce(new Error("503"));
+    await readOn();
+    expect(walk()).toMatchObject({ waiting: false, failed: true });
+    expect(walk().prevId).toBe("session-24");
+    answer(26, 30, null);
+    await readOn();
+    expect(walk()).toMatchObject({ failed: false, nextId: "session-26" });
+  });
+
+  it("stays in the list it was opened from when another filter is chosen", async () => {
+    const view = render(grid());
+    answer(1, 25);
+    const first = await showPage(1);
+    await press(first, 25);
+    view.rerender(grid(today));
+    getMock.mockResolvedValueOnce(
+      sessionResponse({ rows: rows(25, 25), hasMore: false, nextCursor: null }),
+    );
+    const other = await showPage(1);
+    expect(walk()).toMatchObject({ index: 24, prevId: "session-24" });
+
+    // Its own query goes on where it ended, not the one of the grid.
+    answer(26, 50);
+    await readOn();
+    expect(asked(2)).toMatchObject({
+      filters: JSON.stringify(lastWeek),
+      cursor: "after-25",
+    });
+    expect(walk()).toMatchObject({ nextId: "session-26", isAtLeast: true });
+    other.api.paginationGoToPage.mockClear();
+    await go("session-26");
+    expect(walk()).toMatchObject({ index: 25, nextId: "session-27" });
+    // It is not in the grid, which stays where it is.
+    expect(other.api.paginationGoToPage).not.toHaveBeenCalled();
+
+    await go("session-50");
+    answer(51, 52, null);
+    await readOn();
+    expect(asked(3)).toMatchObject({ cursor: "after-50" });
+    expect(walk()).toMatchObject({ nextId: "session-51", total: 52 });
+  });
+
+  it("goes on in the rows that were read again, and past them where it is not among them", async () => {
+    render(grid());
+    answer(3, 27);
+    const first = await showPage(1);
+    await press(first, 3);
+    expect(walk()).toMatchObject({ index: 0, prevId: null });
+
+    // Two newer ones came in.
+    act(() => window.dispatchEvent(new CustomEvent("observe-refresh")));
+    answer(1, 25);
+    await showPage(1);
+    expect(shown()).toBe("session-3");
+    expect(walk()).toMatchObject({ index: 2, prevId: "session-2" });
+
+    // So many came in that it is on none of the pages that are read.
+    await go("session-25");
+    act(() => window.dispatchEvent(new CustomEvent("observe-refresh")));
+    answer(101, 125);
+    await showPage(1);
+    expect(walk()).toMatchObject({ prevId: "session-24", waiting: true });
+    answer(26, 50);
+    await readOn();
+    expect(asked(3)).toMatchObject({ cursor: "after-25" });
+    expect(walk()).toMatchObject({ nextId: "session-26" });
+  });
+
+  it("does not read the next page again with every refresh of the first one", async () => {
+    render(grid());
+    answer(1, 25);
+    const first = await showPage(1);
+    await press(first, 25);
+    answer(26, 50);
+    await readOn();
+    act(() => window.dispatchEvent(new CustomEvent("observe-refresh")));
+    answer(1, 25);
+    await showPage(1);
+    await readOn();
+    expect(getMock).toHaveBeenCalledTimes(3);
+    expect(walk()).toMatchObject({ index: 24, nextId: "session-26" });
+    // Further up the rows of the grid are enough again.
+    await go("session-20");
+    expect(walk()).toMatchObject({ index: 19, nextId: "session-21" });
+  });
+
+  it("goes on by itself when the list is read again while the next page is on its way", async () => {
+    render(grid());
+    answer(1, 25);
+    const first = await showPage(1);
+    await press(first, 25);
+    const page = deferredCompletion();
+    getMock.mockReturnValueOnce(page.promise);
+    let reading;
+    await act(async () => {
+      reading = walk().readOn();
+    });
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
+    answer(26, 50);
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("observe-refresh"));
+      await reading;
+    });
+    expect(asked(2)).toMatchObject({ cursor: "after-25" });
+    expect(walk()).toMatchObject({ nextId: "session-26", failed: false });
+  });
+
+  it("keeps the project of each session where the list holds several", async () => {
+    render(<SessionGrid {...props} projectId={null} filters={lastWeek} />);
+    answer(1, 25);
+    const first = await showPage(1);
+    await press(first, 1);
+    await go("session-2");
+    expect(gridState.drawer.projectId).toBe("project-of-2");
+  });
+});
+
 describe("SessionGrid cursor continuation", () => {
   beforeEach(() => {
     getMock.mockReset();

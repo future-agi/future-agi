@@ -91,12 +91,20 @@ export interface Walk {
   /** -1: not in this list; null: not known yet. */
   index: number | null;
   total: number;
+  /** There are more than `total`; how many is not known. */
+  isAtLeast?: boolean;
   /** Where `index` is -1: why. The neighbours are those of its old place. */
   away?: WalkAway;
   /** The part of the list that was chosen, as it stands after "3 of 21". */
   which?: string;
   prevId: string | null;
   nextId: string | null;
+  /** The next one is not read yet, or could not be. */
+  waiting?: boolean;
+  failed?: boolean;
+  /** Reads the list on where it ends near this one: called once the words are
+   * there, and by a press that can't be answered yet. */
+  readOn?(): void;
   /** What Prev (-1) and Next (1) lead to, by name; "" while not known. */
   nameAt?(step: -1 | 1): string;
   /** With it there is a list to open. */
@@ -130,10 +138,10 @@ export interface SessionScreenProps {
   /** The list it was opened from knows that it was read: the reading's place
    * is held from the first paint. */
   awaitsReading?: boolean;
-  /** Which list Prev and Next go through, one of the two or none: the server
-   * finds the neighbours in this context, ... */
+  /** The list it was opened from, for the server to find what stands beside
+   * it, ... */
   navigationContext?: object | null;
-  /** ... or the opener knows them. */
+  /** ... unless the opener knows that. Without either there is no list. */
   walk?: Walk | null;
   /** Told which session is shown, also after Prev and Next. */
   onShow?(id: string): void;
