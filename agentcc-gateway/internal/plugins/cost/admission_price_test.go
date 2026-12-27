@@ -53,6 +53,8 @@ func TestAdmissionPriceIsThePriceRecordedAfterTheCall(t *testing.T) {
 		{name: "a Bedrock inference profile with a dot", provider: "bedrock", model: "us.anthropic.claude-opus-4.5-20251101-v1:0"},
 		{name: "another vendor's model", provider: "openrouter", model: "cerebras/zai-glm-4.6"},
 		{name: "fallback to another vendor's model", provider: "openrouter", model: "cerebras/zai-glm-4.6", failed: "gpt-4o"},
+		{name: "a model that the list has for its own vendor alone", provider: "azure", model: "grok-4.7"},
+		{name: "a dotted Claude name on another vendor", provider: "azure", model: "claude-sonnet-4.5"},
 		{name: "no price", provider: "acme", model: "in-house", unpriced: true},
 		{name: "routed to a model with no price", provider: "acme", model: "deployment-7", asked: "gpt-4o-mini"},
 		{name: "routed to a listed model, custom price on the one asked for", provider: "openai", model: "gpt-4o-mini", asked: "fast", org: custom("fast", 100)},

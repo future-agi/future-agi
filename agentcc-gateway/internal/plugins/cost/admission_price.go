@@ -45,8 +45,9 @@ type Admission struct {
 // provider providerID, will be recorded at, read before it is sent so that a
 // budget holds it at the price it is charged. It runs the price lookups of
 // priceAttempt, in their order, on a request whose answer names the model it
-// was sent; but a price of the second list comes before a cost that only the
-// answer states, since it says how much to hold.
+// was sent; but a price of the second list, or the list price of the model's
+// vendor, comes before a cost that only the answer of a provider that is not a
+// trusted vendor states, since it says how much to hold.
 func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKind, providerID, model string) Admission {
 	// A copy, since attempts can start at once: only what the lookups read.
 	ahead := &models.RequestContext{
@@ -77,6 +78,11 @@ func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKi
 	// models that cost nothing, whose calls would take the room of paid ones.
 	if !unit && readsReportedCost(rc.EndpointType) && p.reportedVendor(ahead) != "" {
 		return Admission{Basis: AfterTheCall}
+	}
+	if !unit {
+		if priced, _ := p.listPricer().listedPrice(ahead, a); priced.Basis != NoPrice {
+			return priced
+		}
 	}
 	return Admission{}
 }

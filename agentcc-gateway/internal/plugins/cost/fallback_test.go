@@ -101,7 +101,7 @@ func checkPriced(t *testing.T, rc *models.RequestContext, cost, source, fallback
 	}
 }
 
-// Every response states a cost of $0.50 and, but for the last three, the
+// Every response states a cost of $0.50 and, but for the last five, the
 // model is priced differently in the second list, so a request priced one
 // step too late shows another number.
 func TestCostSourceOrder(t *testing.T) {
@@ -122,7 +122,9 @@ func TestCostSourceOrder(t *testing.T) {
 		{"4 the second list, trusted vendor stated nothing", "openrouter", "acme/new-model", `{"prompt_tokens":1000,"completion_tokens":100}`, "0.001200", "catalogue", FallbackCatalogue},
 		{"4 the second list states it is free", "acme", "free-model", usage, "", "catalogue", FallbackCatalogue},
 		{"5 the response", "acme", "nobody-lists-this", usage, "0.500000", "provider_reported", FallbackResponse},
-		{"6 no price", "acme", "nobody-lists-this", `{"prompt_tokens":1000,"completion_tokens":100}`, "", "unpriced", ""},
+		{"5 the response, though another vendor lists the model", "azure", "grok-4.7", usage, "0.500000", "provider_reported", FallbackResponse},
+		{"6 the list price of the model's vendor", "azure", "grok-4.7", `{"prompt_tokens":1000,"completion_tokens":100}`, "0.002600", "catalogue", ""},
+		{"7 no price", "acme", "nobody-lists-this", `{"prompt_tokens":1000,"completion_tokens":100}`, "", "unpriced", ""},
 	} {
 		for _, endpoint := range []string{"", "chat", "completion", "responses", "messages", "anthropic_messages", "genai_generate", "genai_stream"} {
 			t.Run(tc.name+"/"+endpoint, func(t *testing.T) {
