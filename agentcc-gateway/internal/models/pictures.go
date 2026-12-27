@@ -74,18 +74,18 @@ func MessagesFor(route ChatRoute, req *ChatCompletionRequest) []Message {
 type Added int
 
 const (
-	AddsPart   Added = 1 << iota // something in a message
+	AddsPart   Added = 1 << iota // something in a message, or a seed
 	AddsMarks                    // the marks for a prompt cache
 	AddsEffort                   // an effort
-	AddsSeed                     // a seed
 	AddsWork                     // an effort with which an answer can take longer
 
 	AddsNothing  Added = 0
-	AddsSettings       = AddsMarks | AddsEffort | AddsSeed
+	AddsSettings       = AddsMarks | AddsEffort
 )
 
-// settingOf is the setting behind each name in someSent. A schema has a rule of its own.
-var settingOf = map[string]Added{"reasoning_effort": AddsEffort, "seed": AddsSeed}
+// addedBy is what each name in someSent adds. A schema has a rule of its own. A seed is no
+// setting: no prompt cache depends on it, so nothing is lost when a try goes without.
+var addedBy = map[string]Added{"reasoning_effort": AddsEffort, "seed": AddsPart}
 
 // AddsParts says what req goes out with on route, in its messages or as a setting, that
 // the gateway used to leave out.
@@ -102,7 +102,7 @@ func AddsParts(route ChatRoute, req *ChatCompletionRequest) Added {
 	}
 	for name, sent := range someSent[route] {
 		if sent(req) && !sent(before) {
-			added |= settingOf[name]
+			added |= addedBy[name]
 		}
 	}
 	if added&AddsEffort != 0 && claudeWorksLonger(req) {

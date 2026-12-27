@@ -35,7 +35,7 @@ type attemptForms struct {
 	called   schemaSent   // the functions
 	schema   bool         // the first form adds the schema
 	tools    bool         // it says more of its functions
-	more     bool         // it adds parts to the messages
+	more     bool         // it adds parts to the messages, or a seed
 	settings models.Added // and these settings
 	// The provider's own pages have the settings, so a failure of it has another reason.
 	documented bool
@@ -156,7 +156,7 @@ func (h *Handlers) withoutSettings(rc *models.RequestContext, forms *attemptForm
 }
 
 func (forms *attemptForms) eachSetting() []models.Added {
-	return slices.DeleteFunc([]models.Added{models.AddsMarks, models.AddsEffort, models.AddsSeed}, func(one models.Added) bool { return forms.settings&one == 0 })
+	return slices.DeleteFunc([]models.Added{models.AddsMarks, models.AddsEffort}, func(one models.Added) bool { return forms.settings&one == 0 })
 }
 
 // together is all that the first form of req adds but parts of its messages: a refusal
@@ -288,8 +288,8 @@ const statusOverloaded = 529
 // that broke off. What the gateway added can be the reason for each of them, and providers
 // say it with many a status.
 //
-//   - A wrong key, no money or no right has another reason. Bedrock says so of a cache mark
-//     as well, and then its text names it.
+//   - A wrong key, no money or no right has another reason. Bedrock says no right of a cache
+//     mark as well, and then its text names it.
 //   - After a limit or an overload a retry has to wait. When one follows, it goes out in
 //     the earlier form, and else this one does.
 //   - When the attempt's time ran out there is none left. That is remembered (tookTooLong),
@@ -328,7 +328,7 @@ func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, 
 	case http.StatusUnauthorized, http.StatusPaymentRequired:
 		return false
 	case http.StatusForbidden:
-		return forms.blamed(err)&models.AddsMarks != 0
+		return forms.blamed(err) != models.AddsNothing
 	case http.StatusTooManyRequests, http.StatusServiceUnavailable, statusOverloaded:
 		return forms.blamed(err) != models.AddsNothing || !routing.TryFollows(ctx, err)
 	}
@@ -352,12 +352,19 @@ func (forms attemptForms) afterFirst(err error) attemptForms {
 	return forms
 }
 
-// named is how a provider's error names a setting that the gateway added.
-var named = map[models.Added]*regexp.Regexp{
-	models.AddsMarks:  regexp.MustCompile(`(?i)cache_control|cache ?(point|breakpoint|checkpoint)|prompt.caching`),
-	models.AddsEffort: regexp.MustCompile(`(?i)output_config|reasoning_effort|\beffort\b`),
-	models.AddsSeed:   regexp.MustCompile(`(?i)\bseed\b`),
-}
+// placed is how a provider's error names the place of a setting that the gateway added, and
+// named how it speaks of one when nothing else was added: a refused schema can have an
+// argument with the name effort, and stands in output_config itself.
+var (
+	placed = map[models.Added]*regexp.Regexp{
+		models.AddsMarks:  regexp.MustCompile(`(?i)cache_control|cache ?(point|breakpoint|checkpoint)|prompt.caching`),
+		models.AddsEffort: regexp.MustCompile(`(?i)output_config\.effort|reasoning_effort`),
+	}
+	named = map[models.Added]*regexp.Regexp{
+		models.AddsMarks:  placed[models.AddsMarks],
+		models.AddsEffort: regexp.MustCompile(`(?i)output_config|reasoning_effort|\beffort\b`),
+	}
+)
 
 // bestEffort is how a provider speaks of its service, not of a setting.
 var bestEffort = regexp.MustCompile(`(?i)\bbest[- ]efforts?\b`)
@@ -368,9 +375,12 @@ func (forms attemptForms) blamed(err error) (settings models.Added) {
 	if !errors.As(err, &refusal) {
 		return models.AddsNothing
 	}
-	text := bestEffort.ReplaceAllString(refusal.ProviderParam+" "+refusal.Message, "")
+	text, names := bestEffort.ReplaceAllString(refusal.ProviderParam+" "+refusal.Message, ""), named
+	if forms.schema || forms.tools || forms.more {
+		names = placed
+	}
 	for _, one := range forms.eachSetting() {
-		if named[one].MatchString(text) {
+		if names[one].MatchString(text) {
 			settings |= one
 		}
 	}

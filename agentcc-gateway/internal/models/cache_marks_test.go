@@ -93,7 +93,7 @@ func TestTheSameMarksAreTheSameSetting(t *testing.T) {
 func TestEverySettingThatIsSentCanBeLeftOut(t *testing.T) {
 	for route, settings := range someSent {
 		for name := range settings {
-			if name != "json_schema" && settingOf[name]&AddsSettings == 0 {
+			if name != "json_schema" && addedBy[name] == AddsNothing {
 				t.Errorf("%s on %s has no earlier form", name, route)
 			}
 		}

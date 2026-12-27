@@ -22,14 +22,15 @@ func WithoutAddedParts(req *ChatCompletionRequest) *ChatCompletionRequest {
 }
 
 // WithoutSettings is req without these of the settings that the gateway adds: the marks
-// for a prompt cache, an effort, a seed.
+// for a prompt cache, and an effort.
 func WithoutSettings(req *ChatCompletionRequest, settings Added) *ChatCompletionRequest {
 	before := *req
 	before.SettingsAsBefore |= settings & AddsSettings
 	return &before
 }
 
-// WithoutOtherParts is req without the parts that the gateway adds to its messages.
+// WithoutOtherParts is req without the parts that the gateway adds to its messages, and
+// without a seed that it used to leave out.
 func WithoutOtherParts(req *ChatCompletionRequest) *ChatCompletionRequest {
 	before := *req
 	before.AsBefore = true

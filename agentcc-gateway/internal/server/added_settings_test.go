@@ -12,7 +12,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
 	"github.com/futureagi/agentcc-gateway/internal/providers/bedrock"
-	"github.com/futureagi/agentcc-gateway/internal/providers/cohere"
 )
 
 // settingAfter is what becomes of a setting, all that the first form of req adds, after err:
@@ -44,12 +43,12 @@ func saidStatus(status int) error { return &models.APIError{Status: status, Prov
 // overload, a failure of the vendor's own server, and a lack of time for one that needs
 // none.
 func TestASettingStaysAfterWhatSaysNothingAboutIt(t *testing.T) {
-	p, err := cohere.New("own", config.ProviderConfig{BaseURL: "http://127.0.0.1:1", APIKey: "test-key"})
+	p, err := anthropic.New("own", config.ProviderConfig{BaseURL: "http://127.0.0.1:1", APIKey: "test-key"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	seed := 7
-	req := models.ChatCompletionRequest{Model: "command-a-03-2025", Seed: &seed, Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}}
+	req := models.ChatCompletionRequest{Model: "claude-sonnet-5", Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		Extra: map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"low"`)}}
 	for _, tc := range []struct {
 		name            string
 		err             error

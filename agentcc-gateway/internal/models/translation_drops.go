@@ -123,13 +123,13 @@ var someSent = map[ChatRoute]map[string]func(*ChatCompletionRequest) bool{
 // CohereTakesSeed is false for a negative seed, which Cohere refuses:
 // https://docs.cohere.com/reference/chat
 func CohereTakesSeed(r *ChatCompletionRequest) bool {
-	return r.SettingsAsBefore&AddsSeed == 0 && r.Seed != nil && *r.Seed >= 0
+	return !r.AsBefore && r.Seed != nil && *r.Seed >= 0
 }
 
 // GeminiTakesSeed is false for a seed that is no 32-bit number, which Gemini
 // refuses: https://ai.google.dev/api/generate-content (generationConfig.seed)
 func GeminiTakesSeed(r *ChatCompletionRequest) bool {
-	return r.SettingsAsBefore&AddsSeed == 0 && r.Seed != nil && *r.Seed >= math.MinInt32 && *r.Seed <= math.MaxInt32
+	return !r.AsBefore && r.Seed != nil && *r.Seed >= math.MinInt32 && *r.Seed <= math.MaxInt32
 }
 
 func claudeTakesSchema(r *ChatCompletionRequest) bool { return ClaudeAnswerSchema(r) != nil }

@@ -10,8 +10,12 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
 	"github.com/futureagi/agentcc-gateway/internal/providers/bedrock"
+	"github.com/futureagi/agentcc-gateway/internal/providers/cohere"
+	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -208,6 +212,7 @@ func TestARefusedSettingIsAskedOnce(t *testing.T) {
 		{"403 for a cache", http.StatusForbidden, noCacheHere, true, false, []string{"marks effort", ""}, []string{"effort"}, neither, noMarks, "effort", noMarks},
 		{"400 that names the mark", http.StatusBadRequest, "messages.0.content.0.cache_control: not permitted", true, false, []string{"marks effort", ""}, []string{"effort"}, neither, noMarks, "effort", noMarks},
 		{"400 that names the effort", http.StatusBadRequest, "output_config.effort: not supported", false, true, []string{"marks effort", ""}, []string{"marks"}, neither, noEffort, "marks effort, ", neither},
+		{"403 that names the effort", http.StatusForbidden, "effort is not enabled for this model", false, true, []string{"marks effort", ""}, []string{"marks"}, neither, noEffort, "marks", noEffort},
 		{"400 that names nothing", http.StatusBadRequest, "malformed input", true, false, []string{"marks effort", ""}, []string{""}, neither, neither, "marks effort, ", neither},
 		{"429 that names the mark", http.StatusTooManyRequests, "prompt caching is not available for this model", true, false, []string{"marks effort", ""}, []string{"effort"}, neither, noMarks, "effort", noMarks},
 		{"503 that names the effort", http.StatusServiceUnavailable, "effort is not supported here", false, true, []string{"marks effort", ""}, []string{"marks"}, neither, noEffort, "marks effort, ", neither},
@@ -238,6 +243,86 @@ func TestWhatIsNoRefusalOfASetting(t *testing.T) {
 		w := askBridge(a.srv, "/v1/chat/completions", question(markedAndHard, "one"))
 		if w.Code == http.StatusOK || len(a.sent) != 1 {
 			t.Errorf("%d: status %d after %q", status, w.Code, a.sent)
+		}
+	}
+}
+
+// A seed goes to Gemini and Cohere since the gateway knows their field. It counts as any
+// other part: after one failure of whatever kind the request goes out once more without it,
+// and is answered.
+func TestASeedDoesNotCostTheSecondCall(t *testing.T) {
+	const functions = `,"tools":[{"type":"function","function":{"name":"put","parameters":{"type":"object","properties":{"day":{"$ref":"#/$defs/day"}},"$defs":{"day":{"type":"string"}}}}}]`
+	for name, tc := range map[string]struct {
+		model, more, answer string
+		open                func(url string) (providers.Provider, error)
+	}{
+		"Gemini": {"gemini-3.5-flash", "", geminiAnswer, func(url string) (providers.Provider, error) {
+			return gemini.New("gemini", config.ProviderConfig{BaseURL: url, APIKey: "test-key"})
+		}},
+		"Gemini, beside functions": {"gemini-3.5-flash", functions, geminiAnswer, func(url string) (providers.Provider, error) {
+			return gemini.New("gemini", config.ProviderConfig{BaseURL: url, APIKey: "test-key"})
+		}},
+		"Cohere": {"command-a-03-2025", "", cohereAnswer, func(url string) (providers.Provider, error) {
+			return cohere.New("cohere", config.ProviderConfig{BaseURL: url, APIKey: "test-key"})
+		}},
+	} {
+		for _, status := range []int{400, 429, 500, 502, 503, 504, 529, 0} { // 0 is an answer that breaks off
+			t.Run(fmt.Sprintf("%s, %d", name, status), func(t *testing.T) {
+				var sent []string
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					body, _ := io.ReadAll(r.Body)
+					sent = append(sent, string(body))
+					w.Header().Set("Content-Type", "application/json")
+					switch {
+					case len(sent) > 1:
+						_, _ = io.WriteString(w, tc.answer)
+					case status == 0:
+						w.Header().Set("Content-Length", "500")
+						_, _ = io.WriteString(w, tc.answer[:20])
+					default:
+						w.WriteHeader(status)
+						_, _ = io.WriteString(w, `{"error":{"code":1,"message":"The service is busy.","status":"UNAVAILABLE"},"message":"The service is busy."}`)
+					}
+				}))
+				t.Cleanup(upstream.Close)
+				p, err := tc.open(upstream.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv := newSchemaBridge(t)
+				srv.registry.RegisterProvider(p.ID(), p, []string{tc.model})
+				w := askBridge(srv, "/v1/chat/completions", `{"model":"`+tc.model+`","seed":7,"messages":[{"role":"user","content":"hi"}]`+tc.more+`}`)
+				if w.Code != http.StatusOK || len(sent) != 2 || !strings.Contains(sent[0], `"seed":7`) || strings.Contains(sent[1], `"seed"`) || w.Header().Get("x-agentcc-translation-drops") == "" {
+					t.Errorf("status %d, named %q, after %q", w.Code, w.Header().Get("x-agentcc-translation-drops"), sent)
+				}
+			})
+		}
+	}
+}
+
+// A refused schema can have an argument with the name of a setting, and at Claude it stands
+// beside the effort. Only the setting's own place blames the setting then.
+func TestARefusedSchemaDoesNotBlameTheEffort(t *testing.T) {
+	refusal := func(text string) error {
+		return &models.APIError{Status: 400, ProviderStatus: 400, Message: text}
+	}
+	for _, tc := range []struct {
+		text            string
+		alone, withMore models.Added
+	}{
+		{"output_config.format.schema: properties.effort: unsupported keyword", models.AddsEffort, models.AddsNothing},
+		{"output_config: Extra inputs are not permitted", models.AddsEffort, models.AddsNothing},
+		{"output_config.effort: Input should be low", models.AddsEffort, models.AddsEffort},
+		{"messages.0.content.0.cache_control: Extra inputs are not permitted", models.AddsMarks, models.AddsMarks},
+		{"max_tokens is too large", models.AddsNothing, models.AddsNothing},
+	} {
+		forms := attemptForms{settings: models.AddsMarks | models.AddsEffort}
+		if got := forms.blamed(refusal(tc.text)); got != tc.alone {
+			t.Errorf("%s: blames %d, want %d", tc.text, got, tc.alone)
+		}
+		forms.schema = true
+		if got := forms.blamed(refusal(tc.text)); got != tc.withMore {
+			t.Errorf("%s, beside a schema: blames %d, want %d", tc.text, got, tc.withMore)
 		}
 	}
 }
