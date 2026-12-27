@@ -33,7 +33,9 @@ def stored_score(value, *, on="item-0", annotator_id=ASHA, label_type="text"):
         label=SimpleNamespace(id=LABEL, type=label_type),
         annotator_id=annotator_id,
         annotator=(
-            SimpleNamespace(name=names[annotator_id], email="") if annotator_id else None
+            SimpleNamespace(name=names[annotator_id], email="")
+            if annotator_id
+            else None
         ),
         value=value,
     )
