@@ -2961,6 +2961,23 @@ SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
 # Cross-pod publisher admission, renewal and frame p99 must be < half the TTL.
 PROMPT_JOB_DELIVERY_V1 = False
 
+
+def _platform_ai_prices_at(env, *, cloud):
+    """The last instant whose model prices the platform's own AI features
+    charge; None follows the price schedule. Unset or blank, Cloud keeps the
+    prices of 31 December 2026, a self-hosted install the current ones."""
+    name = "PLATFORM_AI_PRICES_AT"
+    value = env.get(name, "").strip()
+    if value.lower() == "current" or not (value or cloud):
+        return None
+    return env_datetime(name, env={name: value or "2026-12-31T23:59:59+00:00"})
+
+
+# The API and the workers must agree. The gateway and trace costs don't read it.
+PLATFORM_AI_PRICES_AT = _platform_ai_prices_at(
+    os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT)
+)
+
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
 # rabbitmq. With one web process the layer lives in memory and needs no broker;
 # tfc/channel_layers.py explains how auto chooses.

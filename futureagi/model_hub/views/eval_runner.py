@@ -1910,11 +1910,6 @@ class EvaluationRunner:
                 token_usage=getattr(eval_instance, "token_usage", {}),
             )
 
-            credits = (
-                billing_config.calculate_ai_credits(actual_cost)
-                if billing_config
-                else 0
-            )
             emit_org_id = str(
                 self.organization_id
                 or (
@@ -1983,9 +1978,12 @@ class EvaluationRunner:
                                 else ""
                             )
                         ),
+                        # Every plan counts the evaluation of a row as one run.
+                        "unit": "check" if _is_code_eval else "run",
+                        "count_is_runs": True,
                         **token_usage_properties(_token_usage),
                     }
-                    # The amount charged is recorded either way (the per-run fee
+                    # The model cost is recorded either way (the per-run fee
                     # alone on an unpriced model); an unknown price is flagged.
                     event_props["raw_cost_usd"] = str(actual_cost)
                     if cost_is_unknown(eval_cost):
@@ -1994,7 +1992,7 @@ class EvaluationRunner:
                         UsageEvent(
                             org_id=emit_org_id,
                             event_type=eval_event_type,
-                            amount=credits,
+                            amount=1,
                             properties=event_props,
                             **usage_event_id_kwargs(self._cell_usage_event_id(row)),
                         )

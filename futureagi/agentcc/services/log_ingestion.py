@@ -1396,11 +1396,12 @@ def _ingest_org_logs(org, logs):
         if o.api_key_id not in metering_keys and not _is_platform_funded_entry(e)
     ]
     billed_entries = [e for _, e in billed_pairs]
+    # The row of a refused try stays in the log, but its text is not paid storage.
     stored_bytes = (
         sum(
             _stored_payload_bytes(o)
             for o, e in billed_pairs
-            if not _is_refused_credit_repeat(e)
+            if not _refused_by_usage_limit(e) and not _is_refused_credit_repeat(e)
         )
         if storage_mode in STORED_LOG_MODES
         else 0
@@ -1703,7 +1704,7 @@ def _meter_requests(org, *, entries, logged, stored_bytes, storage_mode):
             org_id=str(org.id),
             stored_bytes=stored_bytes,
             storage_mode=storage_mode,
-            rows=len(entries),
+            rows=sum(1 for e in entries if not _refused_by_usage_limit(e)),
             **own_id(),
         )
         if any(_refused_by_usage_limit(e) for e in entries):
