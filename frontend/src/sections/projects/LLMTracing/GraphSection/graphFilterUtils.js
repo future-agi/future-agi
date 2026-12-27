@@ -169,3 +169,12 @@ export const toggleAgentNodeTypeFilter = (extraFilters, nodeData) => {
         },
       ];
 };
+
+/**
+ * Build a node-click handler bound to one pane's filter setter so primary and
+ * compare Agent Graph / Agent Path panes update only their own filter state.
+ */
+export const createAgentNodeClickHandler = (setPaneFilters) => (nodeData) => {
+  if (!isFilterableAgentNode(nodeData)) return;
+  setPaneFilters((prev) => toggleAgentNodeTypeFilter(prev, nodeData));
+};

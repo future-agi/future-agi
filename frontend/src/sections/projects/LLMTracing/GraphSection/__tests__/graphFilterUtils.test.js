@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FILTER_CONTRACT, COLUMN_TYPE_ALIASES } from "src/api/contracts/filter-contract.generated";
 import {
   CREATED_AT,
   buildDefaultDateEntry,
   combineGraphFilters,
+  createAgentNodeClickHandler,
   isCreatedAtFilter,
   isFilterableAgentNode,
   resolveAgentGraphProjectScopes,
@@ -484,5 +485,63 @@ describe("toggleAgentNodeTypeFilter", () => {
     expect(
       toggleAgentNodeTypeFilter(existing, { id: "__start__", type: "start" }),
     ).toBe(existing);
+  });
+});
+
+describe("createAgentNodeClickHandler", () => {
+  it("isolates primary and compare pane filter updates and ignores aggregate nodes", () => {
+    let primaryFilters = [];
+    let compareFilters = [];
+    const setPrimary = vi.fn((updater) => {
+      primaryFilters = updater(primaryFilters);
+    });
+    const setCompare = vi.fn((updater) => {
+      compareFilters = updater(compareFilters);
+    });
+
+    const onPrimaryClick = createAgentNodeClickHandler(setPrimary);
+    const onCompareClick = createAgentNodeClickHandler(setCompare);
+
+    onCompareClick({ id: "tool:search", type: "tool" });
+    expect(setCompare).toHaveBeenCalledTimes(1);
+    expect(setPrimary).not.toHaveBeenCalled();
+    expect(primaryFilters).toEqual([]);
+    expect(compareFilters).toEqual([
+      {
+        column_id: "node_type",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "in",
+          filter_value: ["tool"],
+        },
+      },
+    ]);
+
+    onPrimaryClick({ id: "agent:planner", type: "agent" });
+    expect(setPrimary).toHaveBeenCalledTimes(1);
+    expect(primaryFilters).toEqual([
+      {
+        column_id: "node_type",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "in",
+          filter_value: ["agent"],
+        },
+      },
+    ]);
+    expect(compareFilters[0].filter_config.filter_value).toEqual(["tool"]);
+
+    onCompareClick({
+      id: "aggregate:other",
+      type: "aggregate",
+      is_aggregate: true,
+    });
+    onPrimaryClick({ id: "__start__", type: "start" });
+    expect(setCompare).toHaveBeenCalledTimes(1);
+    expect(setPrimary).toHaveBeenCalledTimes(1);
+
+    onCompareClick({ id: "tool:search", type: "tool" });
+    expect(compareFilters).toEqual([]);
+    expect(primaryFilters[0].filter_config.filter_value).toEqual(["agent"]);
   });
 });
