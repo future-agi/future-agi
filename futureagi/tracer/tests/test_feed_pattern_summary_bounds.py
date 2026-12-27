@@ -158,15 +158,15 @@ def test_fetch_pattern_summary_bounds_and_deterministically_samples_large_cluste
         ids_list = list(ids)
         if not ids_list[0].startswith("base-"):
             seen_root_text_batches.append(ids_list)
-            return {tid: "checkout timeout payment gateway error" for tid in ids_list}
-        return {tid: "normal greeting weather forecast reply" for tid in ids_list}
+            return dict.fromkeys(ids_list, "checkout timeout payment gateway error")
+        return dict.fromkeys(ids_list, "normal greeting weather forecast reply")
 
     def fake_totals_batch(ids, _pid):
         ids_list = list(ids)
         if not ids_list[0].startswith("base-"):
             seen_totals_batches.append(ids_list)
-            return {tid: (5000, 1000, 500) for tid in ids_list}
-        return {tid: (500, 100, 50) for tid in ids_list}
+            return dict.fromkeys(ids_list, (5000, 1000, 500))
+        return dict.fromkeys(ids_list, (500, 100, 50))
 
     monkeypatch.setattr(feed, "_passing_baseline_trace_ids", fake_baseline)
     monkeypatch.setattr(feed, "_root_input_texts", fake_root_texts)

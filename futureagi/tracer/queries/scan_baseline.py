@@ -45,7 +45,7 @@ def find_success_trace_baseline(
             ORDER BY distance ASC
             LIMIT 1 BY trace_id
             LIMIT {limit}
-            """,
+            """,  # noqa: S608
             {"project_id": project_id},
             max_result_rows=max(1, limit),
         )
@@ -114,7 +114,7 @@ def get_cluster_trace_embeddings(
                 WHERE trace_id IN %(trace_ids)s
                 AND project_id = %(project_id)s
                 LIMIT 1
-                """,
+                """,  # noqa: S608
                 {"trace_ids": tuple(chunk), "project_id": project_id},
                 max_result_rows=1,
             )
