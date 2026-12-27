@@ -266,7 +266,7 @@ export default function useReaderPlace({
     let give = 0;
     if (here && sc.clientHeight) {
       const y = (edge) => edge - topOf(sc) + sc.scrollTop;
-      const quote = here.parentElement.querySelector(".q");
+      const quote = here.parentElement.querySelector(".q:not(.door)");
       const need = quote ? Math.max(0, bottomOf(quote) - topOf(here)) : 72;
       const place = placeBreak({
         height: root.current.clientHeight,
