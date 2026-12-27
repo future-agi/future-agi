@@ -639,6 +639,15 @@ class TestBuildDataset:
             "rows": 3,
         }
 
+    def test_marks_what_was_asked_as_its_input(self, auth_client, observe_project):
+        refunds = _topics.topic(observe_project, "Refunds")
+        made = self._build(auth_client, observe_project, refunds).json()["result"]
+
+        read = auth_client.get(f"/model-hub/dataset/columns/{made['dataset_id']}/")
+
+        [column] = read.json()["result"]["columns"]
+        assert (column["name"], column["role"]) == ("input", "input")
+
     def test_a_second_request_is_handed_the_first(self, auth_client, observe_project):
         refunds = _topics.topic(observe_project, "Refunds")
         first = self._build(auth_client, observe_project, refunds).json()["result"]

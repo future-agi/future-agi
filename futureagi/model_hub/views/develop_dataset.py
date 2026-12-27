@@ -254,6 +254,7 @@ from model_hub.services.bounded_dataset_read import (
     assert_bounded_page,
     assert_bounded_projection,
 )
+from model_hub.services.dataset_collab_translate import role as column_role
 from model_hub.services.dataset_quick_tests import without_quick_tests
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_COLUMNS,
@@ -4815,8 +4816,10 @@ class GetColumnDetailView(APIView):
                             "id": str(column.id),
                             "name": column.name,
                             "data_type": column.data_type,
+                            **({"role": role} if role else {}),
                         }
                         for column in columns
+                        for role in [column_role(dataset, column)]
                     ]
             elif exp_dataset:
                 try:

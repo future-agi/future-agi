@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { runResultsKey } from "src/api/develop/run-results";
 import { inputsPreviewChoice } from "src/sections/common/Preview/distinguishingField";
-import { displayInputs } from "../cells/displayInputs";
+import { displayInputs, markedInputNames } from "../cells/displayInputs";
 
 // HO results R10 (W5 C-H6, the compare drawer half): the drawer's Input
 // leads with the field the grid previews, the one that differs most across
@@ -35,9 +35,9 @@ export function gridRowsFor(entries, rowIds, exampleId) {
 }
 
 /** The field to show first for this row, or null (then the first filled one). */
-export function previewFieldOf(rows, inputs) {
+export function previewFieldOf(rows, inputs, marked) {
   if (!rows?.length) return null;
-  const field = inputsPreviewChoice(rows).field;
+  const field = inputsPreviewChoice(rows, marked).field;
   if (!field) return null;
   const v = inputs?.[field];
   const empty = v == null || v === "" || (Array.isArray(v) && v.length === 0);
@@ -47,9 +47,16 @@ export function previewFieldOf(rows, inputs) {
 /**
  * `{field}` for the drawer's row: the grid's preview field when the row has
  * it. `inputNames` ({column id: name}) reads a native run's input envelope
- * by column name, as the grid's Input cell does (displayInputs).
+ * by column name, as the grid's Input cell does (displayInputs), and `columns`
+ * are the dataset's, which say what it marks as its input.
  */
-export default function usePreviewField(datasetId, row, rowIds, inputNames) {
+export default function usePreviewField(
+  datasetId,
+  row,
+  rowIds,
+  inputNames,
+  columns,
+) {
   const queryClient = useQueryClient();
   const entries = queryClient.getQueriesData({
     queryKey: [...runResultsKey(datasetId), "grid"],
@@ -61,6 +68,11 @@ export default function usePreviewField(datasetId, row, rowIds, inputNames) {
       const inputs = displayInputs(r?.inputs, inputNames);
       return inputs === r?.inputs ? r : { ...r, inputs };
     };
-    return { field: previewFieldOf(rows?.map(named), named(row)?.inputs) };
-  }, [rows, row, inputNames]);
+    const field = previewFieldOf(
+      rows?.map(named),
+      named(row)?.inputs,
+      markedInputNames(columns),
+    );
+    return { field };
+  }, [rows, row, inputNames, columns]);
 }
