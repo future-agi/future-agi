@@ -18,7 +18,7 @@ Connect (``start`` then ``complete``):
    authorization server the resource named. PKCE S256 must be supported.
    The sign-in asks for the scopes the resource metadata lists; for a server
    added from a catalog record that lists its own, only those of the
-   record's the metadata also lists, in the record's order, and none at all
+   record's the vendor also offers, in the record's order, and none at all
    refuses the sign-in (``cap_scopes``). A pilot connector (``connector_k2``)
    and a vendor MCP server that takes only the organization's own OAuth app
    (``connector_org_app_oauth``) discover nothing: their authorization server
@@ -196,6 +196,8 @@ LOOK_LIMIT = 4096
 _CLIENT_ERRORS = ("invalid_client", "unauthorized_client")
 _REDIRECTS = (301, 302, 303, 307, 308)
 
+# OpenID Connect's name for "goes on working while the person is away".
+OFFLINE_ACCESS = "offline_access"
 SCOPES_NOT_OFFERED = (
     "the server offers none of the access this connector asks for, so the "
     "sign-in did not start"
@@ -237,6 +239,9 @@ class Discovery:
     auth_methods: tuple[str, ...] | None = None
     # A declared spec's extra authorize parameters (connector_k2); never core ones.
     authorize_params: tuple[tuple[str, str], ...] = ()
+    # What the authorization server's own metadata lists. It may serve more than
+    # this resource, so it is never asked for as a whole (``cap_scopes``).
+    issuer_scopes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -861,7 +866,6 @@ def discover(server_url: str) -> Discovery:
         raise _discovery("the authorization server does not support PKCE S256")
     authorize = endpoint_of(meta, "authorization_endpoint", issuer, required=True)
     token = endpoint_of(meta, "token_endpoint", issuer, required=True)
-    scopes = prm.get("scopes_supported")
     auth_methods = meta.get("token_endpoint_auth_methods_supported")
     return Discovery(
         issuer=meta["issuer"],
@@ -872,29 +876,45 @@ def discover(server_url: str) -> Discovery:
         cimd_supported=meta.get("client_id_metadata_document_supported") is True,
         iss_required=meta.get("authorization_response_iss_parameter_supported") is True,
         resource=resource,
-        scopes=tuple(s for s in scopes if isinstance(s, str))
-        if isinstance(scopes, list)
-        else (),
+        scopes=_scope_list(prm.get("scopes_supported")),
         auth_methods=tuple(m for m in auth_methods if isinstance(m, str))
         if isinstance(auth_methods, list)
         else None,
+        issuer_scopes=_scope_list(meta.get("scopes_supported")),
     )
+
+
+def _scope_list(value) -> tuple[str, ...]:
+    """The scopes a metadata document lists. One vendor writes the whole list
+    as a single item with commas."""
+    if not isinstance(value, list):
+        return ()
+    listed = tuple(scope for scope in value if isinstance(scope, str))
+    return tuple(listed[0].split(",")) if len(listed) == 1 else listed
 
 
 def cap_scopes(found: Discovery, listed) -> Discovery:
     """``found`` asking only for the scopes in ``listed`` (a catalog
-    record's own, ``connector_catalog.requested_scopes``) that the server's
-    resource metadata also lists, in the record's order. An empty ``listed``
-    asks for every scope the metadata lists. Raises ``ConnectRefused``
-    (``scopes_not_offered``, 502) when the metadata lists none of them,
-    before a client is chosen or registered and before anything is
-    stored."""
+    record's own, ``connector_catalog.requested_scopes``) that the vendor also
+    offers, in the record's order: in the server's resource metadata, or where
+    that lists none, in the authorization server's. A vendor that publishes no
+    list anywhere is asked for the record's. ``offline_access`` is added where
+    it is offered: without it the account is lost when its first token ends.
+    An empty ``listed`` asks for every scope the resource metadata lists.
+    Raises ``ConnectRefused`` (``scopes_not_offered``, 502) when none of the
+    record's is offered, before a client is chosen or registered and before
+    anything is stored."""
     if not listed:
         return found
-    offered = set(found.scopes)
+    offered = found.scopes or found.issuer_scopes or tuple(listed)
     scopes = tuple(scope for scope in listed if scope in offered)
     if not scopes:
         raise ConnectRefused("scopes_not_offered", SCOPES_NOT_OFFERED, 502)
+    if OFFLINE_ACCESS not in scopes and OFFLINE_ACCESS in (
+        *found.scopes,
+        *found.issuer_scopes,
+    ):
+        scopes = (*scopes, OFFLINE_ACCESS)
     return replace(found, scopes=scopes)
 
 
@@ -1568,8 +1588,10 @@ def _sign_in_client(
     org, server_id, entry, server_url, *, shared: bool, hosted: bool = False
 ):
     """Discover authorization server and choose client for ``server_url``.
-    Every sign-in starts here, so an app that is held back is refused here."""
+    Every sign-in starts here, so an app that is held back is refused here,
+    and one from the catalogue asks for no more than its record lists."""
     from agentcc.services import microsoft_connect_gate as microsoft
+    from agentcc.services.connector_catalog import requested_scopes
 
     if connector_k2.held_back(entry):
         raise ConnectRefused(
@@ -1579,7 +1601,7 @@ def _sign_in_client(
         connect_clients.preflight_identity(org, server_id, entry)
     except ConnectorOAuthClientError as refused:
         raise ConnectRefused(refused.code, str(refused), 409) from None
-    found = discover(server_url)
+    found = cap_scopes(discover(server_url), requested_scopes(entry or {}))
     microsoft.require_microsoft_connect_enabled(
         entry, server_id=server_id, issuer=found.issuer
     )
