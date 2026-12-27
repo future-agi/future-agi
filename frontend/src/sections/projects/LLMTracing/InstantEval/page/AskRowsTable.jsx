@@ -487,14 +487,12 @@ export default function AskRowsTable({
       )}
       {canShowMore && (
         <Box sx={{ px: 0.5, py: 1 }}>
-          {/* Its tooltip says how many rows are left, as the design does. */}
           <Button
             size="small"
             variant="outlined"
             color="inherit"
             disabled={loadingMore}
             onClick={showMore}
-            title={left > 0 ? `${left.toLocaleString()} more` : undefined}
             startIcon={
               loadingMore ? (
                 <CircularProgress size={14} color="inherit" />
@@ -502,6 +500,8 @@ export default function AskRowsTable({
             }
           >
             Show {moreCount} more
+            {left > 0 &&
+              ` · ${onScreen.toLocaleString()} of ${(onScreen + left).toLocaleString()} shown`}
           </Button>
         </Box>
       )}

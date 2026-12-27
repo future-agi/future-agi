@@ -250,6 +250,23 @@ export function sampleEstimate(run, question, focusAnswer) {
 
 const CATEGORY_ESTIMATES = 3;
 
+/**
+ * How far a sample was read: "1,000 of 184,230 sessions read, picked at
+ * random", or while rows are left (running, paused or stopped) "100 of the
+ * 1,000 picked at random have been read, out of 12,480 sessions".
+ * `sample.read` is the rows picked; those with an answer, or that Jev
+ * couldn't answer, are the ones read.
+ */
+export function sampleReadWords(run, plural) {
+  const { sample } = run;
+  const picked = sample.read.toLocaleString();
+  const all = `${sample.population.toLocaleString()}${sample.population_is_lower_bound ? "+" : ""} ${plural}`;
+  const read = run.answered + run.failed;
+  if (read < sample.read)
+    return `${read.toLocaleString()} of the ${picked} picked at random have been read, out of ${all}`;
+  return `${picked} of ${all} read, picked at random`;
+}
+
 // Past this share of a sample left unanswered, the estimate says how far the
 // unanswered rows could move it.
 export const UNANSWERED_BOUND_SHARE = 0.02;

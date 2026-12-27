@@ -111,6 +111,7 @@ import {
   rateWords,
   savedAnswerCount,
   sampleEstimate,
+  sampleReadWords,
   boundWords,
   unansweredBounds,
   UNANSWERED_BOUND_SHARE,
@@ -711,137 +712,132 @@ function SampleBanner({ run, unit, question, focusAnswer, onControl, busy }) {
   const wide = bounds && bounds.share > UNANSWERED_BOUND_SHARE;
   // How the sample reads: a paragraph on Observe, the estimate's ⓘ inside
   // the hub.
-  const plus = sample.population_is_lower_bound ? "+" : "";
   const unanswered =
     bounds && !wide
       ? ` ${bounds.failed.toLocaleString()} couldn't be answered.`
       : "";
-  const howRead = `${sample.read.toLocaleString()} of ${sample.population.toLocaleString()}${plus} ${meta.plural} read, picked at random, so shares are estimates for the whole view (ranges are 95% intervals). Counts on the charts are the rows read.${unanswered}`;
+  const howRead = `${sampleReadWords(run, meta.plural)}, so shares are estimates for the whole view (ranges are 95% intervals). Counts on the charts are the rows read.${unanswered}`;
   return (
-    <Section
-      variant="panel"
-      sx={{
-        px: 2,
-        py: 1.25,
-
-        display: "flex",
-        alignItems: "flex-start",
-        gap: 1.5,
-      }}
-    >
-      <Iconify
-        icon="solar:graph-new-linear"
-        width={18}
-        sx={{ color: "text.secondary", flexShrink: 0, mt: 0.25 }}
-      />
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        {/* The estimate gets the whole width, so three answers fit one line. */}
-        <Typography
-          variant="body2"
-          sx={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}
-        >
-          {estimate
-            ? estimate.parts.map((part, index) => (
-                <React.Fragment key={part}>
-                  {index > 0 && " · "}
-                  {/* Wrap between the answers, never inside one. */}
-                  <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                    {part}
-                  </Box>
-                </React.Fragment>
-              ))
-            : "A random sample"}
-          {inHub && (
-            <Box
-              component="span"
-              sx={{ display: "inline-flex", ml: 0.75, verticalAlign: "-2px" }}
+    <Section variant="panel">
+      {/* The panel lays its children out one below the other, so the icon and
+          the text share a row of their own. */}
+      <Stack direction="row" alignItems="flex-start" spacing={1.5}>
+        <Iconify
+          icon="solar:graph-new-linear"
+          width={18}
+          sx={{ color: "text.secondary", flexShrink: 0, mt: 0.25 }}
+        />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          {/* The estimate gets the whole width, so three answers fit one line. */}
+          <Typography
+            variant="body2"
+            sx={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}
+          >
+            {estimate
+              ? estimate.parts.map((part, index) => (
+                  <React.Fragment key={part}>
+                    {index > 0 && " · "}
+                    {/* Wrap between the answers, never inside one. */}
+                    <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                      {part}
+                    </Box>
+                  </React.Fragment>
+                ))
+              : "A random sample"}
+            {inHub && (
+              <Box
+                component="span"
+                sx={{ display: "inline-flex", ml: 0.75, verticalAlign: "-2px" }}
+              >
+                <InfoTip tip={howRead} name="How the sample reads" />
+              </Box>
+            )}
+          </Typography>
+          {wide && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1.5}
+              useFlexGap
+              flexWrap="wrap"
+              sx={{ mt: 0.5 }}
             >
-              <InfoTip tip={howRead} name="How the sample reads" />
-            </Box>
+              <Typography
+                variant="body2"
+                color="text.secondary"
+                sx={{
+                  flex: 1,
+                  minWidth: 260,
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {boundWords(bounds, question)}
+              </Typography>
+              {run.failed > 0 && !cancelled && !resumeFirst && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={busy || live}
+                  startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+                  onClick={() => onControl("retry_failed")}
+                >
+                  Retry {run.failed.toLocaleString()}{" "}
+                  {run.failed === 1 ? "row" : "rows"}
+                </Button>
+              )}
+            </Stack>
           )}
-        </Typography>
-        {wide && (
           <Stack
             direction="row"
             alignItems="center"
             spacing={1.5}
             useFlexGap
             flexWrap="wrap"
-            sx={{ mt: 0.5 }}
+            sx={{ mt: 0.25 }}
           >
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              sx={{
-                flex: 1,
-                minWidth: 260,
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {boundWords(bounds, question)}
-            </Typography>
-            {run.failed > 0 && !cancelled && !resumeFirst && (
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                disabled={busy || live}
-                startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
-                onClick={() => onControl("retry_failed")}
+            {!inHub && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ flex: 1, minWidth: 260 }}
               >
-                Retry {run.failed.toLocaleString()}{" "}
-                {run.failed === 1 ? "row" : "rows"}
-              </Button>
+                {howRead}
+              </Typography>
             )}
-          </Stack>
-        )}
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1.5}
-          useFlexGap
-          flexWrap="wrap"
-          sx={{ mt: 0.25 }}
-        >
-          {inHub ? (
-            <Box sx={{ flex: 1 }} />
-          ) : (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ flex: 1, minWidth: 260 }}
-            >
-              {howRead}
-            </Typography>
-          )}
-          {remaining > 0 && !cancelled && !resumeFirst && (
-            <Stack direction="row" spacing={1}>
-              {sample.next_size > 0 && sample.next_size < remaining && (
+            {remaining > 0 && !cancelled && !resumeFirst && (
+              <Stack
+                direction="row"
+                spacing={1}
+                sx={{ mt: inHub ? 0.75 : undefined }}
+              >
+                {sample.next_size > 0 && sample.next_size < remaining && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={busy || live || !sample.can_extend}
+                    title={live ? "When this run finishes" : undefined}
+                    onClick={() =>
+                      onControl("read_more", { more: sample.next_size })
+                    }
+                  >
+                    Read {sample.next_size.toLocaleString()} more
+                  </Button>
+                )}
                 <Button
                   size="small"
                   variant="outlined"
                   disabled={busy || live || !sample.can_extend}
                   title={live ? "When this run finishes" : undefined}
-                  onClick={() =>
-                    onControl("read_more", { more: sample.next_size })
-                  }
+                  onClick={() => onControl("read_more", {})}
                 >
-                  Read {sample.next_size.toLocaleString()} more
+                  Read all {sample.population.toLocaleString()}
                 </Button>
-              )}
-              <Button
-                size="small"
-                variant="outlined"
-                disabled={busy || live || !sample.can_extend}
-                title={live ? "When this run finishes" : undefined}
-                onClick={() => onControl("read_more", {})}
-              >
-                Read all {sample.population.toLocaleString()}
-              </Button>
-            </Stack>
-          )}
-        </Stack>
-      </Box>
+              </Stack>
+            )}
+          </Stack>
+        </Box>
+      </Stack>
     </Section>
   );
 }
@@ -931,24 +927,26 @@ function SelectionBar({
   // In the hub the bar reads as one line: "3 sessions · No: <question>".
   const shownLabel = hub && label ? `· ${label}` : label;
   return (
-    <Section
-      variant="panel"
+    <Box
       role="region"
       aria-label="Selected rows"
       sx={{
+        // A strip along the bottom of the page: the charts and rows scroll
+        // out under its edge, none is half behind a floating box.
         position: "sticky",
-        bgcolor: "background.paper",
-        bottom: 16,
+        bottom: 0,
         zIndex: 2,
-        mx: "auto",
-        px: 2,
-        py: 1.25,
-
+        mx: -3,
+        px: 3,
+        py: 1,
+        bgcolor: "background.paper",
+        borderTop: "1px solid",
+        borderColor: "divider",
         display: "flex",
         alignItems: "center",
-        gap: 1.5,
+        columnGap: 1,
+        rowGap: 0.5,
         flexWrap: "wrap",
-        maxWidth: 880,
       }}
     >
       <Typography
@@ -1017,7 +1015,7 @@ function SelectionBar({
           {notice}
         </Typography>
       )}
-    </Section>
+    </Box>
   );
 }
 
@@ -2057,9 +2055,9 @@ export default function AskRunView({
     }
   };
 
-  // While an answer is focused the selection bar floats at the bottom: the
-  // page keeps room under its last rows so the bar never covers them. It
-  // shows while a selection is counted too.
+  // While an answer is focused the selection bar is docked at the bottom,
+  // after the last rows and never over them. It shows while a selection is
+  // counted too.
   const barShown =
     Boolean(filterLabel) && (tableCounting || (tableTotal ?? 1) > 0);
   return (
@@ -2067,7 +2065,7 @@ export default function AskRunView({
       sx={{
         px: 3,
         pt: 2.5,
-        pb: barShown ? 12 : 4,
+        pb: barShown ? 0 : 4,
         maxWidth: CONTENT_WIDTH,
         mx: "auto",
       }}

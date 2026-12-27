@@ -43,6 +43,7 @@ import {
   filterParams,
   mergeFilters,
   sampleEstimate,
+  sampleReadWords,
   wilson,
   answeredSplit,
   boundWords,
@@ -331,6 +332,20 @@ describe("a sample's estimate for the whole view", () => {
     expect(
       sampleEstimate({ ...run, sample: { is_sample: false } }, question),
     ).toBeNull();
+  });
+
+  it("says a sample's rows are read only once they are", () => {
+    const run = {
+      answered: 98,
+      failed: 2,
+      sample: { read: 1000, population: 12480 },
+    };
+    expect(sampleReadWords(run, "sessions")).toBe(
+      "100 of the 1,000 picked at random have been read, out of 12,480 sessions",
+    );
+    expect(sampleReadWords({ ...run, answered: 998 }, "sessions")).toBe(
+      "1,000 of 12,480 sessions read, picked at random",
+    );
   });
 
   it("gives a category question's three most common answers", () => {
