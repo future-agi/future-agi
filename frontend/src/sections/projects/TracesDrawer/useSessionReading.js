@@ -158,7 +158,10 @@ export default function useSessionReading({
   const read = useMemo(() => {
     const found = enabled ? readingOf(query.data, from) : null;
     if (!found || !every?.length) return found;
-    return { ...found, named: namedOf(every) };
+    // The kept list may be older than the reading, whose own turns come first.
+    const own = new Set(found.named.map(({ turn }) => turn));
+    const others = namedOf(every).filter(({ turn }) => !own.has(turn));
+    return { ...found, named: [...found.named, ...others] };
   }, [enabled, query.data, from, every]);
   // Deleted a moment ago: its row may still be on the screen behind.
   const gone = query.isError && errorStatus(query.error) === 404;
