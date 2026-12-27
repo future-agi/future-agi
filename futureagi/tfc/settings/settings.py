@@ -2896,6 +2896,11 @@ ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true
 PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
     os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
 )
+# Mails to owners and workspace admins when a plan limit or used-up credits block their
+# continuous evals. Each blocked eval records why either way.
+EVAL_BLOCK_EMAILS_ENABLED = (
+    os.getenv("EVAL_BLOCK_EMAILS_ENABLED", "false").strip().lower() == "true"
+)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 AGENTCC_BILLING_REDIS_URL = os.getenv("AGENTCC_BILLING_REDIS_URL", "").strip()

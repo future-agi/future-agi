@@ -451,6 +451,12 @@ instead, and answers the same whether or not the address has an account.
     setups = ["S", "D", "H"]
     text = "Advanced: any Django email backend class path. Mailgun is the supported provider; SMTP host settings are not read from the environment."
 
+    [[part.section.row]]
+    keys = ["EVAL_BLOCK_EMAILS_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` emails organization owners, workspace admins and the creators of the affected projects when a plan rate limit or used-up credits block continuous evals, at most once every 7 days per workspace and cause. Needs email delivery. When it is first turned on, the check looks back 15 minutes, so older blocks are not reported. Helm: `config.extraEnv`."
+
 [[part]]
 heading = "3. Optional integrations"
 body = '''
