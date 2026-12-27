@@ -77,6 +77,7 @@ from accounts.services.auth_security_rate import (
     clear_signin_pair,
     login_attempt_keys,
 )
+from accounts.services.cache_after_commit import cache_after_commit
 from accounts.services.credentials_since_invite import (
     INVITE_PASSWORD_SET_AT,
     PASSWORD_RESET_AT,
@@ -615,6 +616,21 @@ def _is_sos_access_session(request) -> bool:
 
 CHANGE_PASSWORD_MAX_ATTEMPTS = 5
 CHANGE_PASSWORD_WINDOW_SECONDS = 15 * 60
+
+
+PASSWORD_NOT_CHANGED = (
+    "Your password was not changed. Please try again in a few minutes."
+)
+INVITATION_NOT_ACCEPTED = (
+    "The invitation was not accepted. Please open the link again in a few minutes."
+)
+
+
+def _forget_tokens(refresh_ids, access_ids):
+    """The steps that drop retired tokens from the cache."""
+    keys = [f"refresh_token_{pk}" for pk in refresh_ids]
+    keys += [f"access_token_{pk}" for pk in access_ids]
+    return [partial(cache.delete, key) for key in keys]
 
 
 def _change_password_attempt_key(user_id) -> str:
@@ -1513,28 +1529,26 @@ def reset_password_confirm(request, uidb64, token):
                 partial(clear_signin_pair, user.email, get_auth_peer(request))
             )
 
-        for refresh_id in refresh_ids:
-            cache.delete(f"refresh_token_{refresh_id}")
-        for access_id in access_ids:
-            cache.delete(f"access_token_{access_id}")
-        # Verification attempts counted before the reset no longer count
-        # against the account's second-factor limits. Always invalidate open
-        # challenges even if cache cleanup raises.
-        try:
-            clear_account_limits(user)
+        cache_after_commit(
+            "password_reset",
+            # A sign-in that passed the old password and still waits for its
+            # second factor cannot finish now (marked again, after the commit).
+            partial(invalidate_challenges, user),
+            *_forget_tokens(refresh_ids, access_ids),
+            # Verification attempts counted before the reset no longer count
+            # against the account's second-factor limits.
+            partial(clear_account_limits, user),
             # It also clears the account's sign-in count and block, and those of
             # this peer for the account, so the owner signs in with the new
             # password at once, from this peer as from any other.
-            cache.delete_many(
+            partial(
+                cache.delete_many,
                 [
                     *account_attempt_keys(user.email),
                     *login_attempt_keys(user.email, get_auth_peer(request)),
-                ]
-            )
-        finally:
-            # A sign-in that passed the old password and still waits for its
-            # second factor cannot finish now (marked again, after the commit).
-            invalidate_challenges(user)
+                ],
+            ),
+        )
         # Lists, by name and time, what the account made since an invite-link
         # password, if anything. Best effort: never fails the reset.
         send_password_changed_notice(user)
@@ -1548,6 +1562,10 @@ def reset_password_confirm(request, uidb64, token):
     except (ValueError, TypeError):
         # Invalid UUID format or type error
         return _gm.bad_request("Invalid reset link.")
+    except _CACHE_UNAVAILABLE_ERRORS:
+        # Only from before the commit: the reset was rolled back.
+        logger.exception("password_reset_rolled_back_cache_unavailable")
+        return _gm.internal_server_error_response(PASSWORD_NOT_CHANGED)
     except Exception as e:
         # Check if it's a base64 decoding error
         if "binascii" in str(type(e).__module__) or "Incorrect padding" in str(e):
@@ -1680,21 +1698,20 @@ def change_password(request):
                 partial(clear_signin_pair, user.email, get_auth_peer(request))
             )
 
-        for refresh_id in refresh_ids:
-            cache.delete(f"refresh_token_{refresh_id}")
-        for access_id in access_ids:
-            cache.delete(f"access_token_{access_id}")
-        cache.delete(attempt_key)
-        try:
-            clear_account_limits(user)
-            cache.delete_many(
+        cache_after_commit(
+            "password_change",
+            partial(invalidate_challenges, user),
+            *_forget_tokens(refresh_ids, access_ids),
+            partial(cache.delete, attempt_key),
+            partial(clear_account_limits, user),
+            partial(
+                cache.delete_many,
                 [
                     *account_attempt_keys(user.email),
                     *login_attempt_keys(user.email, get_auth_peer(request)),
-                ]
-            )
-        finally:
-            invalidate_challenges(user)
+                ],
+            ),
+        )
 
         return _gm.success_response(
             {
@@ -1705,6 +1722,10 @@ def change_password(request):
         )
     except User.DoesNotExist:
         return _gm.bad_request("User does not exist.")
+    except _CACHE_UNAVAILABLE_ERRORS:
+        # Only from before the commit: the change was rolled back.
+        logger.exception("password_change_rolled_back_cache_unavailable")
+        return _gm.internal_server_error_response(PASSWORD_NOT_CHANGED)
     except Exception:
         logger.exception("Error during password change")
         return _gm.internal_server_error_response("An unexpected error occurred.")
@@ -1926,17 +1947,11 @@ def accept_invitation_mail(request, uidb64, token):
                 )
 
         if activated_password:
-            try:
-                for refresh_id in retired_refresh_ids:
-                    cache.delete(f"refresh_token_{refresh_id}")
-                for access_id in retired_access_ids:
-                    cache.delete(f"access_token_{access_id}")
-                invalidate_challenges(user)
-            except (OSError, RuntimeError):
-                logger.warning(
-                    "invite_password_set_cache_cleanup_failed",
-                    user_id=str(user.pk),
-                )
+            cache_after_commit(
+                "invite_accept",
+                partial(invalidate_challenges, user),
+                *_forget_tokens(retired_refresh_ids, retired_access_ids),
+            )
 
         # Determine if user has completed onboarding (role questionnaire).
         # Invited users who haven't set a role yet should be shown the
@@ -1962,6 +1977,10 @@ def accept_invitation_mail(request, uidb64, token):
         User.DoesNotExist,
     ):
         return _gm.bad_request("Invitation link is invalid or has expired.")
+    except _CACHE_UNAVAILABLE_ERRORS:
+        # Only from before the commit: the acceptance was rolled back.
+        logger.exception("invite_accept_rolled_back_cache_unavailable")
+        return _gm.internal_server_error_response(INVITATION_NOT_ACCEPTED)
     except Exception:
         logger.exception("Error processing invitation acceptance")
         return _gm.internal_server_error_response(
