@@ -9,7 +9,6 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/config"
-	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 )
 
@@ -26,7 +25,6 @@ func TestAnthropicRoutesReleaseAccountPoolReservation(t *testing.T) {
 		name, provider, model, path, body string
 		wantStatus                        int
 		wantBody                          string
-		refused                           bool
 	}{
 		{
 			name:       "count_tokens on a native Anthropic account",
@@ -51,10 +49,9 @@ func TestAnthropicRoutesReleaseAccountPoolReservation(t *testing.T) {
 			provider:   "groq",
 			model:      chatModel,
 			path:       "/v1/messages",
-			body:       `{"model":"` + chatModel + `","max_tokens":1000,"messages":[{"role":"user","content":"hello"}]}`,
-			wantStatus: http.StatusPaymentRequired,
-			wantBody:   "managed_credits_insufficient",
-			refused:    true,
+			body:       `{"model":"` + chatModel + `","max_tokens":1000,"thread":{"type":"create"},"messages":[{"role":"user","content":"hello"}]}`,
+			wantStatus: http.StatusBadRequest,
+			wantBody:   "there is no thread for it",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -74,10 +71,6 @@ func TestAnthropicRoutesReleaseAccountPoolReservation(t *testing.T) {
 			t.Cleanup(orgCache.EvictAll)
 			srv.handlers.orgProviderCache = orgCache
 			srv.handlers.allowConfigBaseURLForOAuth = true
-			if tc.refused {
-				// Refuses the request after routing selected the account, before dispatch.
-				srv.handlers.engine = pipeline.NewEngine(refusingCredits{})
-			}
 
 			_, key := srv.keyStore.Create("reservation-member", "alice", nil, nil, map[string]string{
 				"org_id":  org,
