@@ -328,7 +328,7 @@ class CustomAIModel(BaseModel):
     def price_at(self, when=None):
         """The price effective at ``when`` (default now): the greatest
         effective_from <= when, else the earliest price; without any history,
-        the model's own input/output columns with fallback detail rates."""
+        the model's own input/output columns with null detail rates."""
         if when is None:
             when = timezone.now()
         history = self.price_history.all()
@@ -383,8 +383,9 @@ class CustomAIModel(BaseModel):
 
 class CustomAIModelPrice(models.Model):
     """Append-only, effective-dated price of a custom model, in USD per 1M
-    tokens. A NULL cache rate uses the input rate and a NULL reasoning rate
-    the output rate; 0 is an explicit free rate."""
+    tokens. Cache-read, cache-write, and reasoning rates are stored on the
+    price entry for future pricing support, but are not yet applied to trace
+    span costs; 0 is stored as an explicit zero rate."""
 
     DETAIL_RATE_FIELDS = (
         "cache_read_token_cost",
