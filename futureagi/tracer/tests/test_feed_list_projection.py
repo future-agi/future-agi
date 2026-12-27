@@ -163,10 +163,8 @@ def _load_feed_module():
         setattr(stubs["tracer.services.feed_recording_gate"], attr, None)
     import re
 
-    stubs["tracer.services.feed_recording_gate"].strict_text = (
-        lambda text: (
-            re.sub(r"https?://\S+", "", text) if isinstance(text, str) else None
-        )
+    stubs["tracer.services.feed_recording_gate"].strict_text = lambda text: (
+        re.sub(r"https?://\S+", "", text) if isinstance(text, str) else None
     )
     for attr in (
         "GroupingHumanEditUnavailable",
