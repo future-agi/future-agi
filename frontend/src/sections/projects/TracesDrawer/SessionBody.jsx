@@ -213,6 +213,7 @@ const SessionBody = React.forwardRef(function SessionBody(
     details,
     actions,
     evalCount,
+    evalsUnread = false,
     onEvalsNear,
     newTask,
     timeline = false,
@@ -740,6 +741,7 @@ const SessionBody = React.forwardRef(function SessionBody(
       exchanges={exchanges}
       total={total}
       calls={calls}
+      evalsUnread={evalsUnread}
       barred={!wide && isThere && home === null}
       told={told}
       onTold={setTold}
@@ -1027,6 +1029,8 @@ SessionBody.propTypes = {
   details: PropTypes.array.isRequired,
   actions: PropTypes.array.isRequired,
   evalCount: PropTypes.number,
+  // The whole session has, or may have, results that were not read yet.
+  evalsUnread: PropTypes.bool,
   // Somebody comes near the Evals tab.
   onEvalsNear: PropTypes.func,
   newTask: PropTypes.string,

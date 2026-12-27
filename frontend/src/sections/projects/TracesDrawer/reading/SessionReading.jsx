@@ -630,6 +630,7 @@ export default function SessionReading({
   exchanges,
   total,
   calls = null,
+  evalsUnread = false,
   wide,
   barred = false,
   told = false,
@@ -801,7 +802,17 @@ export default function SessionReading({
     exchanges,
     whole: words && (total ?? 0) <= exchanges.length,
   });
-  const evals = evalsRow({ over, reading, exchanges, session, one });
+  // Of results nobody has read, or not all, it can't say that none failed.
+  const evals = evalsUnread
+    ? null
+    : evalsRow({
+        over,
+        reading,
+        exchanges,
+        session,
+        isAll: !results.hasNextPage,
+        one,
+      });
   const { topic } = reading;
   const elsewhere = Boolean(ways?.topicId) && ways.topicId !== topic?.id;
   const review = (id) => (
@@ -924,6 +935,8 @@ SessionReading.propTypes = {
   exchanges: PropTypes.array.isRequired,
   total: PropTypes.number,
   calls: PropTypes.instanceOf(Map),
+  // There are, or may be, evals of the whole session that nobody read yet.
+  evalsUnread: PropTypes.bool,
   wide: PropTypes.bool,
   barred: PropTypes.bool,
   told: PropTypes.bool,

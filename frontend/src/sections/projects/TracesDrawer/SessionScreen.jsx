@@ -12,6 +12,7 @@ import React, {
 import { flushSync } from "react-dom";
 import PropTypes from "prop-types";
 import { Box, Button, Popover } from "@mui/material";
+import { focusManager } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { useParams } from "react-router";
 import { Link as RouterLink } from "react-router-dom";
@@ -449,18 +450,31 @@ const SessionScreen = React.forwardRef(function SessionScreen(
 
   // ---- Evals ----
   // The words say how many the session has. The results themselves are read
-  // for whoever comes near their tab, and for the AI's reading, which names
-  // them. Where nobody said how many there are, they are read for their number.
+  // for whoever comes near their tab, and at once for the AI's reading, which
+  // names them. Where the server does not say how many there are they are read
+  // for their number; where it could not count them it is not asked again.
   const [evalsNear, setEvalsNear] = useState(null);
   useEffect(() => {
     if (tab === "evals") setEvalsNear(sessionId);
   }, [tab, sessionId]);
+  // Whoever comes back to the window sees what is new: the words are not read
+  // again then, so their number would stay as it was.
+  useEffect(() => {
+    if (!open || !drawn || !isSession) return undefined;
+    return focusManager.subscribe(() => {
+      if (focusManager.isFocused()) setEvalsNear(sessionId);
+    });
+  }, [open, drawn, isSession, sessionId]);
   const said = ofSession.evalTotal;
-  const showsEvals = said === null || (said > 0 && isRead);
-  const asksEvals = evalsNear === sessionId || (isResting && showsEvals);
+  const asksEvals =
+    evalsNear === sessionId ||
+    (said > 0 && isRead) ||
+    (said === undefined && isResting);
   const { data: evalPages } = useSessionEvals(sessionId, {
-    enabled: unit === "session" && drawn && asksEvals,
+    enabled: isSession && drawn && asksEvals,
   });
+  // Until they are here the reading says nothing of evals.
+  const evalsUnread = isSession && said !== 0 && !evalPages;
   const evalTotal = (asksEvals ? evalPages?.pages[0]?.total : null) ?? said;
   const evalCount =
     (evalTotal ?? 0) +
@@ -1029,6 +1043,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
             details={details}
             actions={screenActions}
             evalCount={evalCount}
+            evalsUnread={evalsUnread}
             onEvalsNear={() => setEvalsNear(sessionId)}
             newTask={
               canEdit && projectId

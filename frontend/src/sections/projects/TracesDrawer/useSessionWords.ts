@@ -217,8 +217,9 @@ export default function useSessionWords(
   /** The words were asked for ahead, or are on the screen: the next of a list
    * may be read. */
   drawn: boolean;
-  /** How many eval results the whole session has; null where nobody said it. */
-  evalTotal: number | null;
+  /** How many eval results the whole session has: null where they could not be
+   * counted, undefined where the server does not say it. */
+  evalTotal: number | null | undefined;
   /** Resolves once they are here, or can't be had. */
   readAhead(sessionId: string | null | undefined): Promise<void>;
 } {
@@ -530,7 +531,7 @@ export default function useSessionWords(
     loadAll,
     retry,
     drawn,
-    evalTotal: metadata?.total_evals ?? null,
+    evalTotal: metadata?.total_evals,
     readAhead: useCallback(
       (id: string | null | undefined) =>
         readAhead(

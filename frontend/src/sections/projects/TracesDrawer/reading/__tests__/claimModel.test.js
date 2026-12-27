@@ -331,6 +331,9 @@ describe("what evals say", () => {
         items: [
           item({ score: 0.9 }),
           item({ detail: { output_bool: false } }),
+          // As the store has it.
+          item({ detail: { output_bool: 0 } }),
+          item({ detail: { output_bool: 1 } }),
           item({ result: '{"score": 0.5}' }),
           item({ status: "error" }),
           item({ status: "running" }),
@@ -341,6 +344,8 @@ describe("what evals say", () => {
     expect(sessionResults(pages).map((one) => one.passed)).toEqual([
       true,
       false,
+      false,
+      true,
       null,
       null,
     ]);
@@ -368,6 +373,10 @@ describe("what evals say", () => {
       missed: true,
       text: "1 eval of the whole session passed.",
     });
+    // Those that were not read may have failed it.
+    expect(
+      evalsRow({ ...withEvals(), session: whole, isAll: false }).missed,
+    ).toBe(false);
   });
 
   it("names those that failed and counts the others", () => {

@@ -263,7 +263,9 @@ export function sessionResults(pages) {
       const detail = item.detail ?? {};
       const output = readOutput(detail.output_str) ?? readOutput(item.result);
       const score = item.score ?? output?.score ?? detail.output_float ?? null;
-      let passed = detail.output_bool ?? null;
+      // The store has 1 and 0 for it.
+      const verdict = detail.output_bool ?? null;
+      let passed = verdict === null ? null : Boolean(verdict);
       if (passed === null && typeof score === "number") {
         passed = judged(`${score * 100}%`);
       }
@@ -319,13 +321,14 @@ function storedRow({ over, reading, one }) {
  * What evals say in one row: `{missed, text}` or null. `missed`: it broke, by
  * the reading, and no eval found that, which is said only where all of them
  * gave a result and one of them judged the turn that broke or the whole
- * session.
+ * session. `isAll`: `session` holds every result there is.
  */
 export function evalsRow({
   over,
   reading,
   exchanges,
   session: results,
+  isAll = true,
   one = "session",
 }) {
   const turns = exchanges.flatMap((exchange) =>
@@ -361,6 +364,7 @@ export function evalsRow({
   return {
     missed:
       isBroken({ over, reading }) &&
+      isAll &&
       saw &&
       !failed.length &&
       !mute.length &&

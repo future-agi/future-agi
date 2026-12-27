@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   app,
+  beside,
   label,
   LIST,
   page,
@@ -272,6 +273,71 @@ describe("A session that was read, opened in Observe", () => {
     await waitFor(() => expect(readings(other)).toHaveLength(1));
     await soon();
     expect(other.evalsAsked()).toBe(0);
+  });
+
+  it("says nothing of evals until the session's results are read, at once with it", async () => {
+    const whole = {
+      id: "e1",
+      eval_name: "Refund policy",
+      result: "Failed",
+      score: null,
+      status: "completed",
+      detail: { output_bool: 0 },
+      created_at: "2026-12-01T10:00:00Z",
+    };
+    // An eval of the very turn that broke passed.
+    const talk = rows(3, 2, {
+      evals_metrics: { a: { name: "Tone", score: 100 } },
+    });
+    const server = serveRead(
+      { [A]: talk, [B]: rows(2, 1) },
+      { [A]: read(A, 3, 2) },
+      { evals: [whole] },
+    );
+    const letGo = server.hold(({ path }) => path.endsWith("/eval_logs/"));
+    // The way to the next session is not known yet.
+    server.hold(beside);
+    render(drawer({ navigationContext: LIST }));
+    expect(await claim()).toBeVisible();
+    await waitFor(() => expect(server.evalsAsked()).toBe(1));
+    // What stands around the words is not asked for yet.
+    expect(app.comments.counts).toBe(false);
+    await soon();
+    const claimed = () => document.querySelector(".claimed");
+    expect(claimed()).not.toHaveTextContent(/No eval failed it|Evals|passed/);
+    await letGo();
+    await waitFor(() =>
+      expect(claimed()).toHaveTextContent(
+        "Refund policy failed. 1 passed, in turn 2.",
+      ),
+    );
+    expect(claimed()).not.toHaveTextContent("No eval failed it");
+    expect(server.evalsAsked()).toBe(1);
+  });
+
+  it("says nothing of evals where they could not be counted, and reads them for nobody", async () => {
+    const talk = rows(3, 2, {
+      evals_metrics: { a: { name: "Tone", score: 100 } },
+    });
+    const server = serveRead(
+      { [A]: { rows: talk, total_evals: null } },
+      { [A]: read(A, 3, 2) },
+    );
+    render(drawer());
+    expect(await claim()).toBeVisible();
+    await waitFor(() => expect(app.comments.counts).toBe(true));
+    await soon();
+    expect(document.querySelector(".claimed")).not.toHaveTextContent(
+      "No eval failed it",
+    );
+    expect(server.evalsAsked()).toBe(0);
+    // Read for their tab they are known, and there are none.
+    fireEvent.pointerEnter(screen.getByRole("tab", { name: /^Evals/ }));
+    await waitFor(() =>
+      expect(document.querySelector(".claimed")).toHaveTextContent(
+        "1 passed, in turn 2. No eval failed it.",
+      ),
+    );
   });
 
   it("holds the place from the first paint only where the opener knows of one", async () => {
