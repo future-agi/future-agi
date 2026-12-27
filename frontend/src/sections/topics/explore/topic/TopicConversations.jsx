@@ -373,8 +373,10 @@ export function AllConversations({
     kind: failed ? "ended_badly" : "all",
     cursor: cursors.at(-1),
     page_size: PAGE_SIZE,
-    // Each row says which words are from the reply that broke.
+    // Each row says which words are from the reply that broke: the server
+    // reads twenty conversations for it, so not again with every refresh.
     words: true,
+    refetch: false,
     enabled: isOpen,
   });
   const [opened] = useOpened(topicId);

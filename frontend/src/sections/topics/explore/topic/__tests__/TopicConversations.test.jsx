@@ -294,6 +294,8 @@ describe("every conversation of the topic", () => {
         kind: "all",
         page_size: 20,
         words: true,
+        // The texts of twenty conversations are not read again and again.
+        refetch: false,
         enabled: true,
       }),
     );
