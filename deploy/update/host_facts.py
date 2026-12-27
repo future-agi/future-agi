@@ -27,7 +27,7 @@ from .contracts import InstallationBinding, ReasonCode, VerificationSnapshot
 from .install import Installation, DISTRIBUTED_FILE, PRODUCTION_ENV, PRODUCTION_OVERLAY
 from .manifest import ManifestError, hash_path, manifest_hash, parse_image_ref, read_deployment_file_list, validate_manifest
 from .orchestrator import GuardRefused, PrerequisiteRefused, check_binding, check_deployment, fingerprints, profiles, require
-from .runner_state import RunnerStateStore, StoreError
+from .runner_state import PATH_FOREIGN_OWNER, PATH_SCOPE, PATH_WRITABLE, RunnerStateStore, StoreError
 from .trust import FetchedManifest, Verifier
 
 
@@ -35,16 +35,10 @@ def now():
     return datetime.now(timezone.utc)
 
 
-# Fixed text only: the refusal crosses to the terminal and never names the path.
-PATH_SCOPE = ('the checkout, its .env or Compose files, your home directory, the backup destination '
-              'or one of their parent directories')
+DOCKER_CONTEXT_INVALID = ('the Docker context name is empty or contains whitespace or control characters. '
+                          'Pass --docker-context NAME')
 PATH_NOT_ABSOLUTE = 'a checked path is not absolute or contains ".."'
 PATH_SYMLINK = PATH_SCOPE + ' is a symbolic link. Use the real path for the checkout and the backup destination'
-PATH_FOREIGN_OWNER = (PATH_SCOPE + ' is owned by another user (only you or root may own them). '
-                      'Run setup as the user that owns the checkout')
-PATH_WRITABLE = (PATH_SCOPE + ' is group- or world-writable. A clone made with umask 0002, the default of a login '
-                 'on Ubuntu, is. Remove group and other write permission (for example `chmod -R go-w` on the checkout) '
-                 'and check its parent directories (`namei -l` with its full path lists them), then retry')
 PATH_NOT_DIRECTORY = PATH_SCOPE + ' is not a directory where one is needed'
 
 

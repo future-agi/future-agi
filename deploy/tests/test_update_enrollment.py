@@ -10,6 +10,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -314,7 +315,12 @@ class EnrollmentTests(unittest.TestCase):
             with self.subTest(other=other), self.assertRaises(GuardRefused) as raised:
                 en.check_options(configured, other)
             self.assertEqual(raised.exception.reason_code, en.ReasonCode.CONFIGURATION_CHANGED)
-            self.assertEqual(raised.exception.prerequisite, en.OTHER_CHOICES)
+            self.assertIn('`./bin/update setup --mode apply ', raised.exception.prerequisite)
+            window = configured.as_settings().get('FUTURE_AGI_UPDATE_MAINTENANCE_WINDOW')
+            self.assertIn(' --window ' + shlex.quote(window) + ' ', raised.exception.prerequisite)
+            # Neither the backup folder nor the Docker context.
+            self.assertNotIn(str(configured.backup_destination), raised.exception.prerequisite)
+            self.assertNotIn('dedicated-context', raised.exception.prerequisite)
 
     def test_unsafe_model_or_observed_restart_policy_refuses_before_pins_or_activation(self):
         for unsafe in ('always', 'on-failure'):

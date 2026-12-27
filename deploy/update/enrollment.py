@@ -10,6 +10,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import ssl
 import stat
@@ -30,7 +31,8 @@ from .contracts import AUTOMATIC_POLICY_BOUNDS, QUALIFICATION_POLICY, ReasonCode
 from .discovery import ReleaseDiscovery
 from .envfile import render_changes
 from . import envcommit
-from .host_facts import HostInstallation, installation_binding, safe_path, valid_docker_context
+from .host_facts import (DOCKER_CONTEXT_INVALID, HostInstallation, installation_binding, safe_path,
+                         valid_docker_context)
 from .httpcache import HttpCache
 from .install import COMPONENT_VARIABLES, ComposeCommand, resolve_compose_command
 from .manifest import canonical_json, is_version, parse_image_ref
@@ -66,6 +68,8 @@ AUTOMATIC_UPDATE_DISCLOSURE = (
 SETUP_POLICY_OPTIONS = tuple(AUTOMATIC_POLICY_BOUNDS) + (
     'backup_timeout_seconds', 'wait_timeout_seconds', 'pull_timeout_seconds', 'tick_timeout_seconds',
 )
+# The recorded choices that a refusal may name. The backup folder and the Docker context stay out.
+PUBLIC_CHOICES = ('mode', 'policy', 'channel', 'window', 'timezone', 'check_interval', 'scheduler')
 
 
 def qualify_restart_policies(installation):
@@ -118,15 +122,10 @@ DOCKER_CONFIG_SET = 'DOCKER_CONFIG is set. Setup registers the default Docker co
 DOCKER_HOST_SET = ('DOCKER_HOST is set. Setup will not replace it with a Docker context: unset it, or pass '
                    '--docker-context NAME')
 DOCKER_MISSING = 'the docker command was not found on PATH'
-DOCKER_CONTEXT_INVALID = ('the Docker context name is empty or contains whitespace or control characters. '
-                          'Pass --docker-context NAME')
 DOCKER_CONTEXT_UNREADABLE = '`docker context show` failed. Check the Docker CLI configuration, or pass --docker-context NAME'
 NO_SIGNED_MANIFEST = ('the running release has no signed update manifest, so setup cannot verify the current '
                       'installation. Automatic updates need a release that publishes one; until then update by hand '
                       '(git pull, then ./bin/install)')
-
-OTHER_CHOICES = ('an earlier setup of this checkout, also one that was refused, recorded other choices, and they cannot '
-                 'be changed yet. Repeat setup with the same ones')
 
 
 def _need_prerequisite(condition, prerequisite, reason=ReasonCode.OWNERSHIP_UNCONFIRMED):
@@ -453,8 +452,18 @@ def configuration(store, options, context):
     return config, key, ca
 
 
+def _other_choices(recorded):
+    """Fixed words and the recorded choices that are not private, as the command that repeats them."""
+    flags = ' '.join('--' + name.replace('_', '-') + ' ' + shlex.quote(str(recorded[name]))
+                     for name in PUBLIC_CHOICES if recorded.get(name))
+    return ('an earlier setup of this checkout, also one that was refused, recorded other choices, and they cannot be '
+            'changed yet. To go on with those: `./bin/update setup ' + flags + ' --yes`')
+
+
 def check_options(config, options):
     """Repeated setup cannot change source/policy/ownership or silently ignore flags."""
+    def same(condition):
+        _need_prerequisite(condition, _other_choices(expected), ReasonCode.CONFIGURATION_CHANGED)
     expected = {'mode': config.policy.mode, 'policy': config.policy.version_policy, 'channel': config.policy.channel,
         'timezone': config.policy.timezone, 'check_interval': config.policy.check_interval_seconds,
         'window': config.as_settings().get('FUTURE_AGI_UPDATE_MAINTENANCE_WINDOW'),
@@ -463,15 +472,13 @@ def check_options(config, options):
     expected.update({name: getattr(config.policy, name) for name in SETUP_POLICY_OPTIONS})
     for key, value in expected.items():
         if hasattr(options, key):
-            _need_prerequisite(getattr(options, key) == value, OTHER_CHOICES, ReasonCode.CONFIGURATION_CHANGED)
+            same(getattr(options, key) == value)
     if hasattr(options, 'release_source'):
-        _need_prerequisite(_source(options.release_source) == (config.repository, config.api_origin,
-                                                               config.asset_origin, config.source_identity),
-                           OTHER_CHOICES, ReasonCode.CONFIGURATION_CHANGED)
+        same(_source(options.release_source) == (config.repository, config.api_origin, config.asset_origin,
+                                                 config.source_identity))
     for option, digest in (('public_key', config.public_key_sha256), ('ca_file', config.ca_sha256)):
         if hasattr(options, option):
-            _need_prerequisite(sha(_anchor(getattr(options, option))) == digest, OTHER_CHOICES,
-                               ReasonCode.CONFIGURATION_CHANGED)
+            same(sha(_anchor(getattr(options, option))) == digest)
 
 
 def backup_destination(path, installation, policy):
