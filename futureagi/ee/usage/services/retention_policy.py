@@ -218,6 +218,11 @@ def _current_gateway_log_storage_mode(organization, policy, *, self_hosted: bool
     if policy is not None:
         return policy.gateway_log_storage_mode
     if not self_hosted:
+        from agentcc.services.log_ingestion import stored_logs_before_the_price
+        from ee.usage.deployment import DeploymentMode
+
+        if DeploymentMode.is_cloud() and stored_logs_before_the_price(organization.pk):
+            return GatewayLogStorageModeChoices.RAW_050
         return _default_gateway_log_storage_mode(self_hosted=False)
     from agentcc.services.config_push import resolve_org_log_storage_mode
 
@@ -792,7 +797,7 @@ def get_org_retention_summary(
     )
     gw_rate = (
         Decimal("0.00")
-        if self_hosted
+        if self_hosted or gw_policy is None  # the storage price goes by a saved mode
         else GATEWAY_LOG_STORAGE_RATES_USD_PER_GB.get(gw_mode, Decimal("0.00"))
     )
     gw_gb = volumes[RetentionDataTypeChoices.GATEWAY_LOGS]

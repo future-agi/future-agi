@@ -8,6 +8,10 @@ import BulkExportScheduleDialog from "./BulkExportScheduleDialog";
 import BulkExportSchedulesDialog from "./BulkExportSchedulesDialog";
 import { fetchExportColumns } from "./bulkExportCatalog";
 import { requestErrorMessage } from "./exportScheduleAccess";
+import {
+  ATTRIBUTE_KEY_BUDGET_MESSAGE,
+  isAttributeKeyBudgetError,
+} from "./traceAttributeRequest";
 
 const isPending = (job) =>
   job?.status === "queued" || job?.status === "running";
@@ -151,12 +155,16 @@ export default function BulkExportButton({
       if (isCurrent()) setJob(data);
     } catch (e) {
       if (isCurrent()) {
-        const reason = requestErrorMessage(e, "");
-        setError(
-          reason
-            ? `Export could not be queued: ${reason}`
-            : "Export could not be queued. Please retry.",
-        );
+        if (isAttributeKeyBudgetError(e)) {
+          setError(ATTRIBUTE_KEY_BUDGET_MESSAGE);
+        } else {
+          const reason = requestErrorMessage(e, "");
+          setError(
+            reason
+              ? `Export could not be queued: ${reason}`
+              : "Export could not be queued. Please retry.",
+          );
+        }
       }
     } finally {
       if (isCurrent()) {

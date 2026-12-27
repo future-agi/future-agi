@@ -62,6 +62,18 @@ func newQuotaPlugin(cfg *config.Config, shared *redisstate.Client) (*quotaplugin
 	return plugin, nil
 }
 
+// newSpendPauseClient has connections of its own to the Redis of quotaURL, for the
+// questions of spendPauses. On those of the quota plugin they would hold up the checks of
+// requests when that Redis is slow, and a check that waits too long refuses its request.
+func newSpendPauseClient(quotaURL string) (*redis.Client, error) {
+	opts, err := quotaRedisOptions(quotaURL)
+	if err != nil {
+		return nil, err
+	}
+	opts.PoolSize, opts.MinIdleConns = spendPauseAsks, 1
+	return redis.NewClient(opts), nil
+}
+
 // unfilledVariable is a $(NAME) that Kubernetes left as it was, because no
 // variable of that name comes earlier in the container's list.
 var unfilledVariable = regexp.MustCompile(`\$\([A-Za-z_][A-Za-z0-9_.-]*\)`)

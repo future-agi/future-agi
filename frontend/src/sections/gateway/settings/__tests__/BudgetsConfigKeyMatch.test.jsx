@@ -21,7 +21,7 @@ vi.mock("../../keys/hooks/useApiKeys", () => ({
 }));
 
 describe("BudgetsConfigTab key budget match indicators", () => {
-  it("shows 'Matches key <name>' for matched keys and 'No key matches' for unmatched entries", () => {
+  it("shows 'Matches key <name>' for matched keys and says that an unmatched one is not in force", () => {
     render(
       <BudgetsConfigTab
         budgets={{
@@ -53,12 +53,12 @@ describe("BudgetsConfigTab key budget match indicators", () => {
     // gateway, so they must not show as matched.
     expect(
       screen.getByTestId("budget-key-nomatch-key-uuid-1"),
-    ).toHaveTextContent("No key matches");
+    ).toHaveTextContent("No key matches, so it is not in force");
     expect(
       screen.getByTestId("budget-key-nomatch-sk-agentcc-prod"),
-    ).toHaveTextContent("No key matches");
+    ).toHaveTextContent("No key matches, so it is not in force");
     expect(
       screen.getByTestId("budget-key-nomatch-ghost-key-id"),
-    ).toHaveTextContent("No key matches");
+    ).toHaveTextContent("No key matches, so it is not in force");
   });
 });

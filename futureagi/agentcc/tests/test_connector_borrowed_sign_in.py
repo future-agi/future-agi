@@ -1,0 +1,281 @@
+"""A server that is not a catalogue app and signs people in at that app's vendor
+needs the organization's own OAuth app: it does not get Future AGI's client."""
+
+from urllib.parse import urlsplit
+
+import pytest
+
+from agentcc.services import connector_borrowed_sign_in as borrowed
+from agentcc.services import connector_catalog_oauth as catalog
+from agentcc.services import mcp_upstream_oauth as connect
+from agentcc.tests.mcp_upstream_oauth_helpers import ISSUER, _response, seed_config
+from agentcc.tests.test_connector_registers_by_itself import (  # noqa: F401
+    APP_URL,
+    AppVendor,
+    _query,
+    _set_up,
+    _settings,
+    _start,
+    answers,
+)
+
+pytestmark = pytest.mark.django_db
+
+OTHER = "https://mcp.other.example/mcp"
+CODE = "another_vendors_sign_in"
+
+
+class Neighbours(AppVendor):
+    """The catalogue app's vendor, and beside it a server at ``OTHER`` that names
+    the sign-in at ``other_issuer``."""
+
+    def __init__(self, other_issuer=ISSUER, **kwargs):
+        super().__init__(**{"cimd": True, "dcr": False, **kwargs})
+        self.other_issuer = other_issuer
+        self.app_answers = True
+
+    def fetch(self, url, **kwargs):
+        if url.startswith("https://mcp.other.example/"):
+            return _response(
+                200, {"resource": OTHER, "authorization_servers": [self.other_issuer]}
+            )
+        if url.startswith("https://mcp.sentry.dev/") and not self.app_answers:
+            return _response(503, {})
+        if self.other_issuer != ISSUER and url.startswith(self.other_issuer):
+            page = self.other_issuer
+            return _response(
+                200,
+                {
+                    **self.metadata(),
+                    "issuer": page,
+                    "authorization_endpoint": f"{page}/authorize",
+                    "token_endpoint": f"{page}/token",
+                },
+            )
+        return super().fetch(url, **kwargs)
+
+
+@pytest.fixture
+def vendor_domains(monkeypatch):
+    """The catalogue with other domains for some apps' vendors."""
+    bundle = catalog.load_bundle()
+
+    def use(**domains):
+        apps = {
+            app_id: {**app, "vendor": {**app["vendor"], "domains": domains[app_id]}}
+            if app_id in domains
+            else app
+            for app_id, app in bundle.apps.items()
+        }
+        changed = catalog.CatalogBundle(apps, bundle.providers, bundle.providers_by_app)
+        monkeypatch.setattr(catalog, "load_bundle", lambda: changed)
+
+    return use
+
+
+def _added(url, **more):
+    return {
+        "url": url,
+        "transport": "http",
+        "credential": {"mode": "per_user"},
+        **more,
+    }
+
+
+@pytest.mark.parametrize("app_answers", [True, False])
+@pytest.mark.parametrize("moved", [False, True], ids=["added", "app moved away"])
+def test_a_server_with_an_apps_sign_in_is_refused(
+    auth_client,
+    organization,
+    answers,  # noqa: F811
+    vendor_domains,
+    moved,
+    app_answers,
+):
+    vendor = answers(Neighbours())
+    vendor.app_answers = app_answers
+    vendor_domains(sentry=["sentry.dev", "vendor.example"])
+    ref = {"catalog_ref": "sentry/mcp@1.0.1"} if moved else {}
+    seed_config(organization, {"other": _added(OTHER, **ref)})
+
+    refused = _start(auth_client, "other")
+
+    assert (refused.status_code, refused.json()["code"]) == (409, CODE)
+    assert (
+        "auth.vendor.example to sign in, which belongs to Sentry"
+        in (refused.json()["detail"])
+    )
+
+
+@pytest.mark.parametrize(
+    ("url", "issuer"),
+    [
+        # Another server of the vendor.
+        ("https://mcp.vendor.example/mcp", ISSUER),
+        # A customer's own sign-in at the vendor, as identity providers give.
+        (OTHER, "https://customer.vendor.example"),
+        # Nobody's in the catalogue.
+        (OTHER, "https://auth.other.example"),
+    ],
+    ids=["the vendor's own server", "a customer's sign-in", "an own sign-in"],
+)
+def test_other_servers_sign_in_as_before(
+    auth_client,
+    organization,
+    answers,  # noqa: F811
+    vendor_domains,
+    url,
+    issuer,
+):
+    resource = url if url != OTHER else APP_URL
+    answers(Neighbours(other_issuer=issuer, resource=resource))
+    vendor_domains(sentry=["sentry.dev", "vendor.example"])
+    seed_config(organization, {"other": _added(url)})
+    started = _start(auth_client, "other")
+    assert started.status_code == 200, started.json()
+    assert _query(started)["client_id"].startswith("https://api.example.test/")
+
+
+def test_with_the_organizations_own_app_the_server_signs_in(
+    auth_client,
+    organization,
+    user,
+    answers,  # noqa: F811
+    vendor_domains,
+):
+    from agentcc.tests.test_mcp_connections import ORG_CLIENT_ID, _org_app
+
+    answers(Neighbours(auth_methods=["client_secret_post"]))
+    vendor_domains(sentry=["sentry.dev", "vendor.example"])
+    seed_config(organization, {"issues": _added(OTHER)})
+    _org_app(organization, user)
+    assert _query(_start(auth_client, "issues"))["client_id"] == ORG_CLIENT_ID
+
+
+def test_an_app_whose_vendor_signs_in_at_another_ones_is_no_borrower(
+    auth_client,
+    answers,  # noqa: F811
+    vendor_domains,
+):
+    """As Trello does at Atlassian."""
+    answers(AppVendor())
+    vendor_domains(sentry=["sentry.dev"], linear=["linear.app", "vendor.example"])
+    assert _set_up(auth_client).status_code == 201
+    assert _start(auth_client).status_code == 200
+
+
+# As the vendors publish them: a server that signs people in where no listed domain
+# of its own vendor is. Trello does at Atlassian, Turso at a second domain.
+TRELLO = ("https://mcp.trello.com/v1", "https://auth.atlassian.com/trello")
+TURSO = ("https://mcp.turso.ai/mcp", "https://api.turso.tech")
+# On a domain where its customers have sites, so the vendor does not list it.
+NETLIFY = (
+    "https://netlify-mcp.netlify.app/mcp",
+    "https://netlify-mcp.netlify.app/netlify",
+)
+JIRA = ("https://mcp.atlassian.com/v1/mcp/authv2", "https://auth.atlassian.com/jira")
+
+
+class Web:
+    """Servers by address, each with the issuer it names. Nothing else answers."""
+
+    def __init__(self, servers):
+        self.servers = dict(servers)
+
+    def fetch(self, url, **_kwargs):
+        parts = urlsplit(url)
+        origin = f"{parts.scheme}://{parts.netloc}"
+        for server, issuer in self.servers.items():
+            at = urlsplit(server)
+            known = f"{at.scheme}://{at.netloc}/.well-known/oauth-protected-resource"
+            if url == known + at.path:
+                return _response(
+                    200, {"resource": server, "authorization_servers": [issuer]}
+                )
+            if origin == issuer.split("/", 3)[0] + "//" + issuer.split("/", 3)[2]:
+                tail = parts.path.removeprefix(
+                    "/.well-known/oauth-authorization-server"
+                )
+                page = origin + tail
+                if page not in self.servers.values():
+                    continue
+                return _response(
+                    200,
+                    {
+                        "issuer": page,
+                        "authorization_endpoint": f"{page}/authorize",
+                        "token_endpoint": f"{page}/token",
+                        "code_challenge_methods_supported": ["S256"],
+                        "client_id_metadata_document_supported": True,
+                    },
+                )
+        return _response(404, {})
+
+
+@pytest.mark.parametrize("path", ["", "/", "/sse"], ids=["its address", "slash", "sse"])
+@pytest.mark.parametrize(
+    "server", [TRELLO, TURSO, NETLIFY], ids=["trello", "turso", "netlify"]
+)
+def test_a_vendors_own_server_added_by_its_address_signs_in(
+    auth_client,
+    organization,
+    answers,  # noqa: F811
+    server,
+    path,
+):
+    url, issuer = server
+    answers(Web({url: issuer, url + path: issuer, JIRA[0]: JIRA[1]}))
+    seed_config(organization, {"added": _added(url + path)})
+    started = _start(auth_client, "added")
+    assert started.status_code == 200, started.json()
+
+
+@pytest.mark.parametrize("lent", [TURSO, NETLIFY], ids=["turso", "netlify"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        # A host of a catalogue app, on which customers have servers too.
+        "https://docs.readme.com/customer/mcp",
+        "https://mcp.trello.com:8443/v1",
+        "https://mcp.trello.com.other.example/v1",
+        "https://mcp.other.example/v1",
+    ],
+)
+def test_the_host_alone_makes_no_server_the_vendors(
+    auth_client,
+    organization,
+    answers,  # noqa: F811
+    url,
+    lent,
+):
+    server, sign_in = lent
+    answers(Web({url: sign_in, server: sign_in}))
+    seed_config(organization, {"added": _added(url)})
+    refused = _start(auth_client, "added")
+    assert (refused.status_code, refused.json()["code"]) == (409, CODE)
+
+
+def test_every_server_of_the_shipped_catalogue_is_its_vendors():
+    bundle = catalog.load_bundle()
+    urls = {
+        record["transport"]["url"]
+        for record in bundle.providers.values()
+        if record.get("kind") == "vendor_mcp"
+        and "{" not in urlsplit(record["transport"].get("url") or "{").netloc
+    }
+    assert len(urls) > 400
+    assert [
+        url for url in urls if not borrowed._is_the_vendors(url, None, bundle)
+    ] == []
+
+
+def test_the_shipped_catalogue_names_its_vendors_domains():
+    """Without them the rule would find nobody."""
+    bundle = catalog.load_bundle()
+    nameless = [
+        app_id
+        for app_id, app in bundle.apps.items()
+        if any(borrowed._sign_ins(bundle, app_id)) and not borrowed._domains(app)
+    ]
+    assert nameless == []
+    assert connect.host_of(ISSUER) == "auth.vendor.example"
