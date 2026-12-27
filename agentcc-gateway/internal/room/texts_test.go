@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -352,6 +353,7 @@ func TestAWaitForATextEndsWithItsContext(t *testing.T) {
 type bank struct {
 	free, lent int64
 	wanted     bool
+	changed    func()
 }
 
 func (l *bank) Lend(n int64) bool {
@@ -364,6 +366,75 @@ func (l *bank) Lend(n int64) bool {
 
 func (l *bank) GiveBack(n int64) { l.lent -= n }
 func (l *bank) Wanted() bool     { return l.wanted }
+func (l *bank) Notify(f func())  { l.changed = f }
+
+// Nothing happens in a room while its lender gets free memory, or needs what it has lent.
+func TestALenderWakesTheRooms(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		texts, lender := NewTexts(40, 10), &bank{}
+		texts.Borrow(lender)
+		full := texts.Text("a", 40)
+		full.Take(t.Context(), 40)
+		workLender := &bank{}
+		work := New(40, 0).Borrow(workLender, 10)
+		slow := work.Share("a")
+		slow.Grow(40)
+		slow.Keep(35)
+
+		var served atomic.Int32
+		text, share := texts.Text("b", 10), work.Share("b")
+		go func() { text.Take(t.Context(), 10); served.Add(1) }()
+		go func() { _ = share.Wait(t.Context(), 10); served.Add(1) }()
+		synctest.Wait()
+		if n := served.Load(); n != 0 {
+			t.Fatalf("%d were served in a full room", n)
+		}
+		lender.free, workLender.free = 60, 60
+		lender.changed()
+		workLender.changed()
+		synctest.Wait()
+		if n := served.Load(); n != 2 {
+			t.Fatalf("%d of 2 were served after the lenders got memory", n)
+		}
+		full.Close()
+		slow.Close()
+		text.Close()
+		share.Close()
+	})
+}
+
+// A room keeps a part of its loan for the next calls, until the lender needs it.
+func TestALenderGetsBackWhatIsFree(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lender := &bank{free: 60}
+		r := NewTexts(40, 10)
+		r.Borrow(lender)
+		var texts []*Text
+		for range 6 {
+			text := r.Text("a", 10)
+			text.Take(t.Context(), 10)
+			texts = append(texts, text)
+		}
+		before := lender.lent
+		texts[0].Close()
+		texts[1].Close()
+		kept := lender.lent
+		if before == 0 || kept == 0 || kept == before {
+			t.Fatalf("%d of %d are lent while nobody needs them", kept, before)
+		}
+		lender.wanted = true
+		lender.changed()
+		if lender.lent >= kept {
+			t.Error("the lender needs its memory and got nothing back")
+		}
+		for _, text := range texts[2:] {
+			text.Close()
+		}
+		if lender.lent != 0 {
+			t.Errorf("%d are lent at the end", lender.lent)
+		}
+	})
+}
 
 func TestTextsBorrowWhatTheyNeedAndGiveItBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

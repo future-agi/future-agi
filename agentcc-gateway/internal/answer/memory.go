@@ -80,7 +80,8 @@ type holder struct {
 	places  []place // of the provider calls that have not ended
 
 	late     time.Duration // the waits of the answers that were here
-	whenLate func(time.Duration)
+	lateNow  int           // answers that are here and wait
+	whenLate func(late time.Duration, waits bool)
 }
 
 // place is what a provider call holds of the calls that its provider may get at once.
@@ -188,7 +189,26 @@ func HasWaited(err error) bool {
 // it is paid for. The text is counted in the turn of the request of ctx, before anything
 // decodes it.
 func Read(ctx context.Context, resp *http.Response, max int64) ([]byte, error) {
+	return holderOf(ctx).read(ctx, resp, max, true)
+}
+
+// soundWeight is the Weight of an answer that nobody decodes: its pieces, and the whole.
+var soundWeight = Weight{Work: 2, Sent: 1}
+
+// ReadSound is Read for an answer that is no JSON text. Sound that the gateway has made
+// from an answer that it has read already needs no more than that answer holds.
+func ReadSound(ctx context.Context, sound io.ReadCloser, max int64) ([]byte, error) {
 	h := holderOf(ctx)
+	h.mu.Lock()
+	made := h.share != nil
+	h.mu.Unlock()
+	if made {
+		return io.ReadAll(io.LimitReader(sound, max))
+	}
+	return h.read(ctx, &http.Response{Body: sound, ContentLength: -1}, max, false)
+}
+
+func (h *holder) read(ctx context.Context, resp *http.Response, max int64, decoded bool) ([]byte, error) {
 	h.begin()
 	var share *room.Share
 	var sent int64
@@ -222,26 +242,30 @@ func Read(ctx context.Context, resp *http.Response, max int64) ([]byte, error) {
 	if a.text != nil {
 		a.text.Arrived(a.size)
 	}
-	count := &scan{}
-	InTurn(ctx, int(a.size), func() {
-		for _, piece := range a.pieces {
-			if _, err = count.Write(piece); err != nil {
-				return
+	count, weight := &scan{}, soundWeight
+	if decoded {
+		weight = h.weight
+		InTurn(ctx, int(a.size), func() {
+			for _, piece := range a.pieces {
+				if _, err = count.Write(piece); err != nil {
+					return
+				}
 			}
-		}
-	})
+		})
+	}
 	if err != nil {
 		return nil, err
 	}
-	if work := h.weight.Work*a.size + count.memory; h.memory != nil && (a.size > SmallText || work > smallWork) {
+	if work := weight.Work*a.size + count.memory; h.memory != nil && (a.size > SmallText || work > smallWork) {
 		share, work = h.memory.work.Share(h.caller), min(work, h.memory.most)
 		if !share.Grow(work) {
 			h.leaveProvider()
+			h.isLate(1, 0)
 			start = time.Now()
 			_ = share.Wait(context.WithoutCancel(ctx), work) // has no end
-			h.isLate(h.wait(start))
+			h.isLate(-1, h.wait(start))
 		}
-		sent = h.weight.Sent*a.size + count.memory
+		sent = weight.Sent*a.size + count.memory
 	}
 	h.mu.Lock()
 	h.inFull = true
@@ -329,20 +353,23 @@ func (h *holder) wait(from time.Time) time.Duration {
 	return w.time
 }
 
-// WhenLate names a function that gets the time for which the answers of the request of ctx
-// have waited after they were here. It is not called after the request has ended.
-func WhenLate(ctx context.Context, tell func(late time.Duration)) {
+// WhenLate names a function to call when an answer of the request of ctx is here and begins
+// to wait, and when none waits any more. late is how long they have waited until then. It
+// is not called after the request has ended.
+func WhenLate(ctx context.Context, tell func(late time.Duration, waits bool)) {
 	h := holderOf(ctx)
 	h.mu.Lock()
 	h.whenLate = tell
 	h.mu.Unlock()
 }
 
-func (h *holder) isLate(more time.Duration) {
+func (h *holder) isLate(answers int, more time.Duration) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.late += more; h.whenLate != nil && !h.ended {
-		h.whenLate(h.late)
+	h.lateNow += answers
+	h.late += more
+	if h.whenLate != nil && !h.ended {
+		h.whenLate(h.late, h.lateNow > 0)
 	}
 }
 

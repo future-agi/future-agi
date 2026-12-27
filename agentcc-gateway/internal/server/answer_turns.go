@@ -43,7 +43,7 @@ func answersTakeMemory(memory *answer.Memory) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx, done := answer.WithMemory(r.Context(), memory, middleware.InFlightTenant(r.Context()), answerWeight(r.URL.Path))
 			defer done()
-			answer.WhenLate(ctx, func(late time.Duration) { middleware.ExtendWriteDeadline(w, r, late) })
+			answer.WhenLate(ctx, func(late time.Duration, waits bool) { middleware.MoveWriteDeadline(w, r, late, waits) })
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

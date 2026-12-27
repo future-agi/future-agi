@@ -164,7 +164,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 		}
 		defer audioStream.Close()
 
-		data, err := io.ReadAll(io.LimitReader(audioStream, maxSpeechAnswerBytes+1))
+		data, err := answer.ReadSound(ctx, audioStream, maxSpeechAnswerBytes+1)
 		if err == nil && len(data) > maxSpeechAnswerBytes {
 			err = answer.ErrTooLarge
 		}
@@ -175,7 +175,9 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 			case errors.Is(err, context.Canceled):
 				return models.ErrInternal("speech response read canceled")
 			case common.ReadTimedOut(err):
-				return models.ErrGatewayTimeout("speech response read timed out")
+				apiErr := models.ErrGatewayTimeout("speech response read timed out")
+				apiErr.WaitedForMemory = answer.HasWaited(err)
+				return apiErr
 			default:
 				return models.ErrUpstreamProvider(http.StatusBadGateway, "failed to read speech response")
 			}

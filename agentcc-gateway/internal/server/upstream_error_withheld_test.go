@@ -617,7 +617,7 @@ func TestAssistantsErrorBodyWithRegisteredValueIsWithheld(t *testing.T) {
 			rc := orgKeyRequest(t, "assistants", false)
 			w := httptest.NewRecorder()
 
-			h.writeAssistantsAnswer(w, rc, nil, withheldStatus, []byte(tc.body), upstreamVersionHeader())
+			h.writeAssistantsAnswer(context.Background(), w, rc, nil, withheldStatus, []byte(tc.body), upstreamVersionHeader())
 
 			assertWithheldLogged(t, logged(withheldLogMessage), tc.withheld, rc, withheldStatus)
 			if got := w.Header().Get("openai-version"); got != "" {
@@ -723,7 +723,7 @@ func TestAssistantsErrorBodyWithOrgKeyIsWithheld(t *testing.T) {
 			rc := orgKeyRequest(t, "assistants", tc.carried)
 			w := httptest.NewRecorder()
 
-			h.writeAssistantsAnswer(w, rc, nil, withheldStatus, []byte(tc.body), nil)
+			h.writeAssistantsAnswer(context.Background(), w, rc, nil, withheldStatus, []byte(tc.body), nil)
 
 			assertWithheldLogged(t, logged(withheldLogMessage), tc.withheld, rc, withheldStatus)
 			assertOpenAIFailure(t, w.Code, w.Body.String(), withheldStatus, fmt.Sprintf("provider_%d", withheldStatus), tc.withheld)
@@ -751,7 +751,7 @@ func TestAssistantsWithheldErrorKeepsEachStatus(t *testing.T) {
 			rc := orgKeyRequest(t, "assistants", true)
 			w := httptest.NewRecorder()
 
-			h.writeAssistantsAnswer(w, rc, nil, status, []byte(body), nil)
+			h.writeAssistantsAnswer(context.Background(), w, rc, nil, status, []byte(body), nil)
 
 			assertWithheldLogged(t, logged(withheldLogMessage), true, rc, status)
 			assertOpenAIFailure(t, w.Code, w.Body.String(), status, fmt.Sprintf("provider_%d", status), true)
@@ -790,7 +790,7 @@ func TestNativeAuthRejectionCarriesNoUpstreamText(t *testing.T) {
 			nil},
 		{"assistants", "assistants",
 			func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p upstreamErrorProvider) {
-				h.writeAssistantsAnswer(w, rc, nil, p.status, []byte(p.body), nil)
+				h.writeAssistantsAnswer(context.Background(), w, rc, nil, p.status, []byte(p.body), nil)
 			},
 			func(t *testing.T, w *httptest.ResponseRecorder) string {
 				var payload models.ErrorResponse
@@ -987,7 +987,7 @@ func TestAssistantsSuccessBodyIsForwardedAsSent(t *testing.T) {
 	rc := orgKeyRequest(t, "assistants", true)
 	w := httptest.NewRecorder()
 
-	h.writeAssistantsAnswer(w, rc, nil, http.StatusOK, []byte(upstreamBody), upstreamVersionHeader())
+	h.writeAssistantsAnswer(context.Background(), w, rc, nil, http.StatusOK, []byte(upstreamBody), upstreamVersionHeader())
 
 	assertWithheldLogged(t, logged(withheldLogMessage), false, rc, http.StatusOK)
 	assertRelayedAsSent(t, w.Code, w.Body.String(), http.StatusOK, upstreamBody)

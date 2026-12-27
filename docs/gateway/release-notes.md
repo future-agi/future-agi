@@ -1833,12 +1833,14 @@ a time limit, raise the memory limit of the gateway, or both
 - While the gateway still reads an answer, the wait counts toward the time limit of the
   call. A call that ends for this reason does not count against the provider in its
   circuit breaker and its health, when the wait was a good part of its time.
-- An answer that has arrived in full waits also past the time limit, and it no longer
-  takes one of the calls that its provider may get at once (`max_concurrent`).
+- An answer that has arrived in full waits also past the time limit, and the caller
+  still gets it. It no longer takes one of the calls that its provider may get at once
+  (`max_concurrent`), except at Deepgram and TwelveLabs.
 - The latency that the gateway measures for a provider, for example to choose the
   fastest one, no longer counts these waits.
 - The default of `server.max_in_flight_body_bytes` leaves room for the answers, so it is
-  lower on a gateway with less than 4 GiB.
+  lower on a gateway with less than 4 GiB, or less than 5 GiB with a response cache in
+  memory.
 - Streamed answers and small answers do not wait. Without a Go memory limit nothing
   changes.
 
@@ -1846,6 +1848,9 @@ Proof: `TestAnswersBorrowWhatNoBodyNeeds`,
 `TestALargeAnswerOfKnownLengthIsNotPassedForEver`,
 `TestAnAnswerThatWaitsForMemoryHoldsNoSlot`,
 `TestTheBodyBudgetLendsWhatNoBodyNeeds`,
+`TestALoanRefusesNoRequestThatCannotWait`,
+`TestNobodyWaitsForMemoryThatIsFree`,
+`TestTheClientGetsAnAnswerThatWaited`,
 `TestMaxInFlightBodyBytesDefaultFollowsTheMemoryLimit`.
 
 **Who notices:** callers that get many large answers at the same moment can wait longer

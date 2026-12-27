@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"testing/synctest"
@@ -313,4 +314,64 @@ func TestALargeAnswerOfKnownLengthIsNotPassedForEver(t *testing.T) {
 			})
 		})
 	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// A text whose length is known needs no more than that, whatever its reader takes.
+func TestATextNeedsNoMoreThanItsLength(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewMemory(1)
+		var begun atomic.Int32
+		end := make(chan struct{})
+		for range 5 {
+			go func() {
+				ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
+				defer done()
+				first := readerFunc(func([]byte) (int, error) { begun.Add(1); <-end; return 0, io.EOF })
+				body := io.MultiReader(first, strings.NewReader(strings.Repeat("x", 4*mib)))
+				if _, err := Read(ctx, &http.Response{Body: io.NopCloser(body), ContentLength: 4 * mib}, 50*mib); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		synctest.Wait()
+		if n := begun.Load(); n < 4 {
+			t.Errorf("%d answers of 4 MiB arrive at once", n)
+		}
+		close(end)
+		synctest.Wait()
+		allFree(t, m)
+	})
+}
+
+// Sound takes memory, and its bytes are no list entries.
+func TestSoundTakesMemoryAndIsNotCounted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewMemory(1)
+		sound := bytes.Repeat([]byte("[1,"), 7*mib)
+		if _, err := (&scan{}).Write(sound); err == nil {
+			t.Fatal("as JSON the sound is no answer with too many entries")
+		}
+		ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
+		got, err := ReadSound(ctx, io.NopCloser(bytes.NewReader(sound)), 50*mib)
+		if err != nil || !bytes.Equal(got, sound) {
+			t.Fatalf("%d bytes, %v", len(got), err)
+		}
+		if held := holderOf(ctx).share.Held(); held != 2*int64(len(sound)) {
+			t.Errorf("the sound holds %d", held)
+		}
+		Sent(ctx)
+		if held := holderOf(ctx).share.Held(); held != int64(len(sound)) {
+			t.Errorf("the sound holds %d while the client reads", held)
+		}
+		// Sound that the gateway made from the answer it holds.
+		if got, err = ReadSound(ctx, io.NopCloser(bytes.NewReader(sound)), 9); err != nil || len(got) != 9 || holderOf(ctx).share.Held() == 0 {
+			t.Errorf("%d bytes, %v", len(got), err)
+		}
+		done()
+		allFree(t, m)
+	})
 }

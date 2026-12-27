@@ -160,7 +160,7 @@ func (h *Handlers) proxyAssistantsNonStream(w http.ResponseWriter, r *http.Reque
 		// Answered as this call, not as the call whose run it charged.
 		runs.answerAsCaller()
 	}
-	h.writeAssistantsAnswer(w, rc, err, statusCode, respBody, respHeaders)
+	h.writeAssistantsAnswer(ctx, w, rc, err, statusCode, respBody, respHeaders)
 }
 
 // pollGatePlugins are the plugins whose request stage decides whether a key
@@ -195,13 +195,13 @@ func (h *Handlers) pollRun(w http.ResponseWriter, r *http.Request, ctx context.C
 		h.engine.RunPostPlugins(context.WithoutCancel(ctx), rc)
 	}
 	runs.answerAsCaller()
-	h.writeAssistantsAnswer(w, rc, err, statusCode, respBody, respHeaders)
+	h.writeAssistantsAnswer(ctx, w, rc, err, statusCode, respBody, respHeaders)
 }
 
 // writeAssistantsAnswer answers a passed-through Assistants call: its
 // refusal or failure, or the provider's answer as it came, with the
 // provider's own headers.
-func (h *Handlers) writeAssistantsAnswer(w http.ResponseWriter, rc *models.RequestContext, err error, statusCode int, respBody []byte, respHeaders http.Header) {
+func (h *Handlers) writeAssistantsAnswer(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, err error, statusCode int, respBody []byte, respHeaders http.Header) {
 	if err != nil {
 		// An error quoting a credential goes out with the fixed message (see
 		// withheldProviderError), named for its provider as any other.

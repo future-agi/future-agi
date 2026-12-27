@@ -195,3 +195,150 @@ func TestAnswersBorrowWhatNoBodyNeeds(t *testing.T) {
 		t.Errorf("%d slow clients have their answer the second time, %d the first: something is still lent", again, with)
 	}
 }
+
+// deadlineWriter notes the write deadline of its request.
+type deadlineWriter struct {
+	*httptest.ResponseRecorder
+	end atomic.Pointer[time.Time]
+}
+
+func (w *deadlineWriter) SetWriteDeadline(end time.Time) error { w.end.Store(&end); return nil }
+
+// The client still gets an answer that was here in time and then waited for memory.
+func TestTheClientGetsAnAnswerThatWaited(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const limit, wait = 5 * time.Second, time.Minute
+		memory := answer.NewMemory(1)
+		free := fillWork(t, memory)
+		w, start := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}, time.Now()
+		time.AfterFunc(wait, func() {
+			if !w.end.Load().IsZero() {
+				t.Error("the time to write ends while the answer waits")
+			}
+			free()
+		})
+		handler := middleware.Timeout(limit)(answersTakeMemory(memory)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			if _, err := answer.Read(r.Context(), &http.Response{Body: io.NopCloser(bytes.NewReader(make([]byte, 5<<20))), ContentLength: -1}, 10<<20); err != nil {
+				t.Error(err)
+			}
+		})))
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil))
+		if took := time.Since(start); took != wait || w.end.Load().Sub(start) <= limit+wait {
+			t.Errorf("the answer came after %v, and it can be written until %v", took, w.end.Load().Sub(start))
+		}
+	})
+}
+
+// Memory comes back in many ways. After each of them the one that waits for it goes on at
+// once, and not when something else happens.
+func TestNobodyWaitsForMemoryThatIsFree(t *testing.T) {
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(819 << 20))
+	cfg, whole := config.DefaultConfig(), config.DefaultMaxInFlightBodyBytes(0)
+	const step = 10 * time.Second
+
+	// hold sends a body of size bytes, which its request holds until ctx or the request ends.
+	hold := func(ctx context.Context, bodies *middleware.BodyBudget, size int64) (got chan struct{}, end func()) {
+		got, over := make(chan struct{}), make(chan struct{})
+		handler := bodies.Limit(0)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { close(got); <-over }))
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", http.NoBody)
+		r.Body, r.ContentLength = io.NopCloser(strings.NewReader("")), size
+		go handler.ServeHTTP(httptest.NewRecorder(), r)
+		synctest.Wait()
+		return got, sync.OnceFunc(func() { close(over) })
+	}
+	// read reads an answer of size bytes for a caller that holds nothing.
+	read := func(t *testing.T, memory *answer.Memory, size int64) (got chan struct{}) {
+		got = make(chan struct{})
+		go func() {
+			defer close(got)
+			ctx, done := answer.WithMemory(t.Context(), memory, "waits", answer.Weight{Work: 5, Sent: 2})
+			defer done()
+			if _, err := answer.Read(ctx, &http.Response{Body: io.NopCloser(bytes.NewReader(make([]byte, size))), ContentLength: size}, size+1); err != nil {
+				t.Error(err)
+			}
+		}()
+		return got
+	}
+	for name, prepare := range map[string]func(t *testing.T, memory *answer.Memory, bodies *middleware.BodyBudget) (waits chan struct{}, comesBack, end func()){
+		"an answer ends": func(t *testing.T, memory *answer.Memory, bodies *middleware.BodyBudget) (chan struct{}, func(), func()) {
+			free := fillWork(t, memory)
+			return read(t, memory, 15<<20), free, func() {}
+		},
+		"an answer is encoded": func(t *testing.T, memory *answer.Memory, bodies *middleware.BodyBudget) (chan struct{}, func(), func()) {
+			ctx, done := answer.WithMemory(t.Context(), memory, "others", answer.Weight{Work: 1 << 20, Sent: 1})
+			if _, err := answer.Read(ctx, &http.Response{Body: io.NopCloser(strings.NewReader(largeAnswer)), ContentLength: -1}, 1<<20); err != nil {
+				t.Error(err)
+			}
+			return read(t, memory, 15<<20), func() { answer.Sent(ctx) }, done
+		},
+		"a text has arrived": func(t *testing.T, memory *answer.Memory, bodies *middleware.BodyBudget) (chan struct{}, func(), func()) {
+			_, end := hold(t.Context(), bodies, whole) // no loan
+			free := fillTexts(t, memory)
+			return read(t, memory, 1<<20), free, end
+		},
+		"a body ends": func(t *testing.T, memory *answer.Memory, bodies *middleware.BodyBudget) (chan struct{}, func(), func()) {
+			_, end := hold(t.Context(), bodies, whole)
+			free := fillTexts(t, memory)
+			return read(t, memory, 1<<20), end, free
+		},
+		"a caller leaves whose body waits": func(t *testing.T, memory *answer.Memory, bodies *middleware.BodyBudget) (chan struct{}, func(), func()) {
+			_, end := hold(t.Context(), bodies, whole/2)
+			ctx, leave := context.WithCancel(t.Context())
+			_, endOther := hold(ctx, bodies, whole)
+			free := fillTexts(t, memory)
+			return read(t, memory, 1<<20), leave, func() { free(); end(); endOther() }
+		},
+		"the bodies get their loan back": func(t *testing.T, memory *answer.Memory, bodies *middleware.BodyBudget) (chan struct{}, func(), func()) {
+			var texts []func()
+			for range 3 {
+				texts = append(texts, fillTexts(t, memory))
+			}
+			got, end := hold(t.Context(), bodies, whole)
+			return got, func() {
+				for _, free := range texts {
+					free()
+				}
+			}, end
+		},
+		"another loan is returned": func(t *testing.T, memory *answer.Memory, bodies *middleware.BodyBudget) (chan struct{}, func(), func()) {
+			ctx, done := answer.WithMemory(t.Context(), memory, "slow", answer.Weight{Work: 1 << 20, Sent: 1 << 20})
+			if _, err := answer.Read(ctx, &http.Response{Body: io.NopCloser(strings.NewReader(largeAnswer)), ContentLength: -1}, 1<<20); err != nil {
+				t.Error(err)
+			}
+			answer.Sent(ctx)
+			end := make(chan struct{})
+			for range 12 { // more than the loan for texts has
+				go func() {
+					ctx, done := answer.WithMemory(t.Context(), memory, "others", answer.Weight{Work: 5, Sent: 2})
+					defer done()
+					body := &signalReader{begun: make(chan struct{}), end: end}
+					_, _ = answer.Read(ctx, &http.Response{Body: io.NopCloser(body), ContentLength: 30 << 20}, 30<<20)
+				}()
+			}
+			synctest.Wait()
+			return read(t, memory, 15<<20), func() { close(end) }, done
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				bodies := middleware.NewBodyBudget(whole, 0, 0, 0)
+				waits, comesBack, end := prepare(t, newAnswerMemory(cfg, bodies), bodies)
+				defer func() { end(); synctest.Wait() }()
+				time.Sleep(step)
+				synctest.Wait()
+				select {
+				case <-waits:
+					t.Fatal("it did not wait")
+				default:
+				}
+				comesBack()
+				synctest.Wait()
+				select {
+				case <-waits:
+				default:
+					t.Error("it still waits")
+				}
+			})
+		})
+	}
+}
