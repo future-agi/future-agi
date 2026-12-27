@@ -15,7 +15,7 @@ def active_org_keys(org) -> list[AgentccAPIKey]:
         return []
     return list(
         AgentccAPIKey.no_workspace_objects.filter(
-            organization=org,
+            organization_id=getattr(org, "id", org),
             deleted=False,
         ).only("id", "gateway_key_id", "name", "key_prefix", "status")
     )

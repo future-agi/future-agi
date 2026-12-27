@@ -25,7 +25,7 @@ def active_org_budgets(org: Any) -> dict[str, Any]:
         return {}
     budgets = (
         AgentccOrgConfig.no_workspace_objects.filter(
-            organization=org,
+            organization_id=getattr(org, "id", org),
             is_active=True,
             deleted=False,
         )
@@ -96,7 +96,7 @@ def _has_sibling_with_name(org: Any, name: str, *, exclude_pk: Any) -> bool:
         return False
     siblings = (
         AgentccAPIKey.no_workspace_objects.filter(
-            organization=org,
+            organization_id=getattr(org, "id", org),
             deleted=False,
             status=AgentccAPIKey.ACTIVE,
         )
@@ -207,6 +207,8 @@ def prepare_key_budget_before_rename(
     gw_id = (api_key.gateway_key_id or "").strip()
     if not old_norm or old_norm == new_norm or not gw_id:
         return False
+    if old_norm not in budget_key_identifiers(active_org_budgets(org)):
+        return False
     keep_source = _has_sibling_with_name(org, old_norm, exclude_pk=api_key.pk)
     return _apply_rekey(
         org,
@@ -234,6 +236,8 @@ def follow_key_budget_after_rename(
     old_norm = (old_name or "").strip()
     new_norm = (new_name or "").strip()
     if not old_norm or not new_norm or old_norm == new_norm:
+        return False
+    if old_norm not in budget_key_identifiers(active_org_budgets(org)):
         return False
     keep_source = _has_sibling_with_name(org, old_norm, exclude_pk=api_key.pk)
     return _apply_rekey(
@@ -272,7 +276,13 @@ def follow_key_budget_on_rotation(
         )
     old_name = (source_key.name or "").strip()
     new_name = (new_key.name or "").strip()
-    if old_name and new_name and old_name != new_name and new_gw_id:
+    if (
+        old_name
+        and new_name
+        and old_name != new_name
+        and new_gw_id
+        and old_name in budget_key_identifiers(active_org_budgets(org))
+    ):
         keep_source = (not revoke_rotated_key) or _has_sibling_with_name(
             org, old_name, exclude_pk=source_key.pk
         )
