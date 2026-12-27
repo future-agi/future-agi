@@ -677,6 +677,43 @@ describe("live conversation map", () => {
     ).toHaveTextContent("Promo code");
   });
 
+  it("says which group the keyboard is on, and Enter leads into its panel and Escape back", () => {
+    view();
+    const map = screen.getByRole("group", { name: "Conversation map" });
+    const said = () => map.querySelector("[aria-live]").textContent;
+    const panel = () =>
+      screen.queryByRole("complementary", { name: "Cluster details" });
+    const press = (key) => fireEvent.keyDown(document.activeElement, { key });
+    expect(map).toHaveAccessibleDescription(/Enter opens the one you are on/);
+    map.focus();
+    // Nothing to open yet.
+    press("Enter");
+    expect(panel()).toBeNull();
+    press("Tab");
+    expect(said()).toBe(
+      "Refunds, 12,480 sessions, 100% of all, 0% failed, group 1 of 4",
+    );
+    press("Tab");
+    // The panel says 72% in its tooltip and 40% failed in its bar.
+    expect(said()).toBe(
+      "Promo code, 9,000 sessions, 72% of all, 40% failed, group 2 of 4",
+    );
+    press("Enter");
+    expect(panel()).toHaveFocus();
+    expect(panel()).toHaveTextContent("Promo code");
+    press("Escape");
+    expect(panel()).toBeNull();
+    expect(map).toHaveFocus();
+    // The one that was closed is still the one the keyboard is on.
+    press("Enter");
+    expect(panel()).toHaveFocus();
+    expect(panel()).toHaveTextContent("Promo code");
+    fireEvent.click(screen.getByRole("button", { name: "Close cluster" }));
+    expect(map).toHaveFocus();
+    press("Tab");
+    expect(said()).toMatch(/^Price match request, suggested, 1,180 sessions/);
+  });
+
   it("flies to a group on Tab, but not on a topic page's map", () => {
     // A camera flight runs on animation frames: count the ones asked for.
     const frames = vi.fn(() => 1);

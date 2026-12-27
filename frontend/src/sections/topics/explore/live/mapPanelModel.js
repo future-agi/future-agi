@@ -47,6 +47,19 @@ export function overallShare(points, key, value) {
   return all ? holding / all : 0;
 }
 
+/**
+ * A group's share of all units this week: the server's, else from the total
+ * (`sessions` of it); null where neither is known. Where AI falls short draws
+ * only sessions a topic holds, so its groups' own shares are of those: this
+ * one is of every session, as the table's is.
+ */
+export function shareOfAll(topic, { lens, meta = {}, sessions }) {
+  if (lens === "short" && meta.total_all > 0)
+    return Number.isFinite(topic?.size) ? topic.size / meta.total_all : null;
+  if (Number.isFinite(topic?.share)) return topic.share;
+  return meta.total > 0 ? sessions / meta.total : null;
+}
+
 export const attrValueName = (row) => String(row.v_label ?? row.v ?? "");
 
 /**
