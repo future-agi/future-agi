@@ -8,6 +8,7 @@ import pytest
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from accounts.models import Organization, User, Workspace
 from model_hub.models.develop_annotations import AnnotationsLabels
@@ -17,6 +18,7 @@ from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
+from tracer.models.trace_session import TraceSession
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
 )
@@ -328,3 +330,128 @@ def test_pg_revisions_enabled_bumps_revision_for_delete_traces_and_version_delet
     assert Score.all_objects.get(id=score2.id).deleted is True
     rev2 = MetricPgResponseRevision.objects.get(project_id=project.pk).revision
     assert rev2 > rev1
+
+
+_GATE = "pg_advisory_xact_lock"
+
+
+def _first(statements: list[str], *parts: str) -> int:
+    return next(i for i, sql in enumerate(statements) if all(p in sql for p in parts))
+
+
+def _assert_gate_before_project(queries) -> None:
+    statements = [q["sql"] for q in queries]
+    project_lock = _first(
+        statements, f'FROM "{Project._meta.db_table}"', "FOR NO KEY UPDATE"
+    )
+    assert _first(statements, _GATE) < project_lock
+
+
+@override_settings(FI_SESSIONS_PG_REVISIONS_ENABLED=True)
+@pytest.mark.parametrize("route", ["view", "delete_traces", "version"])
+def test_a_trace_delete_asks_clickhouse_then_takes_the_writer_then_the_project(
+    monkeypatch, auth_client, organization, workspace, user, route
+):
+    """The writer is one gate for all score writes: no ClickHouse read is
+    waited for inside it, and no row is locked before it."""
+    from tracer.services import analysis_retention
+    from tracer.services.clickhouse.v2 import collector_tombstones
+    from tracer.views import project_version as project_version_views
+
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: False)
+    project = Project.objects.create(
+        name=f"Order {route}",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        model_type="Numeric",
+        trace_type="observe",
+    )
+    version = ProjectVersion.no_workspace_objects.create(
+        project=project, name="order-v1", version="v1"
+    )
+    session = TraceSession.no_workspace_objects.create(project=project, name="order")
+    trace = Trace.no_workspace_objects.create(
+        project=project, project_version=version, session=session, name="order-trace"
+    )
+    label = _make_label(
+        name="order-label", org=organization, ws=workspace, project=project
+    )
+    score = _make_score(
+        org=organization,
+        ws=workspace,
+        user=user,
+        label=label,
+        tracer_project_id=project.id,
+        trace_id=trace.id,
+    )
+    inside_the_gate = []
+
+    def read_aliases(session_ids):
+        asked_after = queries.captured_queries
+        inside_the_gate.append(any(_GATE in q["sql"] for q in asked_after))
+        return {str(value): str(value) for value in session_ids}
+
+    monkeypatch.setattr(analysis_retention, "read_session_aliases", read_aliases)
+    monkeypatch.setattr(project_version_views, "read_session_aliases", read_aliases)
+
+    with CaptureQueriesContext(connection) as queries:
+        if route == "view":
+            response = auth_client.delete(f"/tracer/trace/{trace.id}/")
+            assert response.status_code in (200, 204), response.content
+        elif route == "delete_traces":
+            delete_traces(
+                project, [str(trace.id)], actor=user, source=SOURCE_OBSERVE_UI
+            )
+        else:
+            _soft_delete_project_version_tree([version])
+
+    assert inside_the_gate == [False]
+    _assert_gate_before_project(queries)
+    assert Score.all_objects.get(id=score.id).deleted is True
+
+
+@override_settings(FI_SESSIONS_PG_REVISIONS_ENABLED=True)
+def test_a_collector_trace_delete_takes_the_writer_first_and_retires_a_score_once(
+    monkeypatch,
+):
+    """A trace with no Postgres row: only scores that name the project and
+    were made by the deletion go, and a retry leaves their time as it was."""
+    from tracer.services import trace_delete
+
+    # What needs ClickHouse comes after the scores, in a step of its own.
+    monkeypatch.setattr(trace_delete, "finish_ch_only_cascade", lambda *a, **k: None)
+    org, ws, user, project = _make_org_project("CH")
+    label = _make_label(name="ch-label", org=org, ws=ws, project=project)
+    trace_id, span_id = uuid.uuid4(), uuid.uuid4().hex[:16]
+
+    def score(**source):
+        return _make_score(org=org, ws=ws, user=user, label=label, **source)
+
+    on_trace = score(tracer_project_id=project.id, trace_id=trace_id)
+    on_span = score(tracer_project_id=project.id, observation_span_id=span_id)
+    unstamped = score(trace_id=trace_id)
+    cutoff = timezone.now()
+    since = score(tracer_project_id=project.id, trace_id=trace_id)
+    revisions = MetricPgResponseRevision.objects.filter(project_id=project.pk)
+    before = revisions.get().revision
+
+    def retire() -> list:
+        trace_delete._retire_ch_only_dependents(
+            project, [str(trace_id)], cutoff=cutoff, span_ids=[span_id]
+        )
+        rows = Score.all_objects.in_bulk([on_trace.id, on_span.id])
+        assert all(row.deleted for row in rows.values())
+        return [(row.deleted_at, row.updated_at) for row in rows.values()]
+
+    with CaptureQueriesContext(connection) as queries:
+        times = retire()
+
+    _assert_gate_before_project(queries)
+    assert all(updated >= cutoff for _, updated in times)
+    after = revisions.get().revision
+    assert after > before
+    assert retire() == times
+    assert revisions.get().revision == after
+    for kept in (unstamped, since):
+        assert Score.all_objects.get(id=kept.id).deleted is False
