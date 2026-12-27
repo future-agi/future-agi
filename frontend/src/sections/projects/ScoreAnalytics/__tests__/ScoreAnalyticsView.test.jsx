@@ -175,6 +175,20 @@ describe("Annotation scores", () => {
     expect(screen.getByText(/Evals are not among them/)).toBeInTheDocument();
   });
 
+  it("moves the focus to the title of the score that was opened", () => {
+    renderView();
+    fireEvent.click(screen.getAllByTestId("score-row")[0]);
+    expect(address().get("score")).toBe("t");
+    const title = screen.getByRole("heading", { level: 1 });
+    expect(title).toHaveTextContent("Helpful: 75% thumbs up");
+    expect(title).toHaveFocus();
+  });
+
+  it("leaves the focus where it was when a score's own page is loaded", () => {
+    renderView(`${PAGE}?score=t`);
+    expect(screen.getByRole("heading", { level: 1 })).not.toHaveFocus();
+  });
+
   it("reads again for Reload and Auto refresh of the header", async () => {
     renderView();
     const read = vi.spyOn(queryClient, "invalidateQueries");

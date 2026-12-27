@@ -76,7 +76,9 @@ function Lead({ report, givenBy, linksOf, children }) {
       <Typography
         component="h1"
         variant="title_md"
-        sx={{ textWrap: "balance" }}
+        // Takes the focus when the score is opened.
+        tabIndex={-1}
+        sx={{ textWrap: "balance", outline: "none" }}
       >
         {answerTitle(full)}
       </Typography>

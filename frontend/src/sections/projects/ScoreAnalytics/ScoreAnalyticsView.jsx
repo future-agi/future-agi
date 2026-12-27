@@ -114,20 +114,27 @@ function useHeaderReload(observeId) {
 const scrolledTo = new Map();
 
 /** The page scrolls inside itself, so the browser does not bring back where
- * it was: this does, once there is something to scroll. */
-function useKeptScroll(isReady) {
+ * it was: this does, once there is something to scroll. A score opened from
+ * the page takes the focus to its title, or to the part the link leads to:
+ * the row that was pressed is gone. */
+function useKeptScroll(isReady, scoreId) {
   const { key, hash } = useLocation();
   const arrivedBy = useNavigationType();
   const ref = useRef(null);
+  const shown = useRef(null);
   useLayoutEffect(() => {
     if (!isReady || !ref.current) return;
+    const isOpened = shown.current !== null && shown.current !== scoreId;
+    shown.current = scoreId;
     if (arrivedBy === "POP") ref.current.scrollTop = scrolledTo.get(key) ?? 0;
     if (arrivedBy !== "PUSH") return;
     // A link can lead to one part of a score's page.
     const part = hash && ref.current.querySelector(`[id="${hash.slice(1)}"]`);
     if (part) part.scrollIntoView({ block: "start" });
     else ref.current.scrollTop = 0;
-  }, [isReady, key, hash, arrivedBy]);
+    if (isOpened && scoreId)
+      (part || ref.current.querySelector("h1"))?.focus({ preventScroll: true });
+  }, [isReady, key, hash, arrivedBy, scoreId]);
   const onScroll = (event) => {
     if (event.target === ref.current)
       scrolledTo.set(key, ref.current.scrollTop);
@@ -412,7 +419,7 @@ function ScoresPage({ observeId }) {
   const name =
     report?.distribution.label.name ??
     labels.find((label) => label.id === scoreId)?.name;
-  const scroll = useKeptScroll(Boolean(report || overview));
+  const scroll = useKeptScroll(Boolean(report || overview), scoreId);
   // Reading again in the background changes nothing on the page; other dates
   // or another giver, and a pressed Reload, are seen to be under way.
   const isBusy =

@@ -47,7 +47,8 @@ export function Part({ id, title, hint, aside, children, sx }) {
       component="section"
       id={id}
       aria-label={typeof title === "string" ? title : undefined}
-      sx={{ px: 2, pt: 1.5, pb: 2, minWidth: 0, ...sx }}
+      tabIndex={id ? -1 : undefined}
+      sx={{ px: 2, pt: 1.5, pb: 2, minWidth: 0, outline: "none", ...sx }}
     >
       <Box
         sx={{
