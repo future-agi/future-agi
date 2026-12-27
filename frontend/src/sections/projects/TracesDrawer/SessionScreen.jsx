@@ -362,17 +362,13 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   // The next one is read ahead: where the opener has the list, and for
   // whoever has gone to another one already. A run or a call is no session to
   // query: its opener reads the next one.
-<<<<<<< 174e87675df16a7998a9de3029642d42836cc705
-  const nextId = isSession && !walk?.nextIsOther ? near?.nextId : null;
-=======
   // What stands around the words is not asked for when somebody only goes by.
   // It waits until the next one's words are here, or there are none to read;
   // but never longer than a moment, whatever the way to the next one does.
-  const nextId = isSession ? near?.nextId : null;
+  const nextId = isSession && !walk?.nextIsOther ? near?.nextId : null;
   const isNextUnknown = isSession && Boolean(near?.waiting);
   const [restsAt, setRestsAt] = useState(null);
   const isResting = drawn && restsAt === sessionId;
->>>>>>> 2b2e20a17250d38ee88f0c6685a4a2425ec39c71
   useEffect(() => {
     if (!drawn) return undefined;
     const timer = setTimeout(() => setRestsAt(sessionId), REST_MS);
