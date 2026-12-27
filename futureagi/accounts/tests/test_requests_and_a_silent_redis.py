@@ -41,8 +41,9 @@ def usage(silent, monkeypatch):
     emitter = pytest.importorskip("ee.usage.services.emitter")
     monkeypatch.setattr(request_redis, "_answers_requests", True)
     monkeypatch.setattr(emitter, "_redis_client", None)
-    monkeypatch.setattr(emitter, "_request_redis_client", None)
-    return emitter
+    emitter._get_request_redis_for_url.cache_clear()
+    yield emitter
+    emitter._get_request_redis_for_url.cache_clear()
 
 
 def _seconds(call):
@@ -134,7 +135,7 @@ def test_only_a_web_process_limits_the_wait(usage, monkeypatch):
     # Ordinary request look-ups, caches, and rate limits use get_request_redis().
     assert isinstance(usage.get_request_redis(), RequestRedis)
     monkeypatch.setattr(usage, "_redis_client", None)
-    monkeypatch.setattr(usage, "_request_redis_client", None)
+    usage._get_request_redis_for_url.cache_clear()
     monkeypatch.setattr(request_redis, "_answers_requests", False)
     assert not isinstance(usage.get_request_redis(), RequestRedis)
     assert not isinstance(usage.get_redis(), RequestRedis)
@@ -331,12 +332,12 @@ def pausing_redis(settings, monkeypatch):
     settings.REDIS_CACHE_SOCKET_TIMEOUT_SECONDS = LIMIT
     monkeypatch.setattr(request_redis, "_answers_requests", True)
     monkeypatch.setattr(emitter, "_redis_client", None)
-    if hasattr(emitter, "_request_redis_client"):
-        monkeypatch.setattr(emitter, "_request_redis_client", None)
+    emitter._get_request_redis_for_url.cache_clear()
     monkeypatch.setattr(metering, "_lua_sha", None)
     try:
         yield proxy, direct, emitter, metering
     finally:
+        emitter._get_request_redis_for_url.cache_clear()
         proxy.close()
 
 

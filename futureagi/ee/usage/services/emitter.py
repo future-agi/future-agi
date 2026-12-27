@@ -34,7 +34,6 @@ logger = structlog.get_logger(__name__)
 STREAM_KEY = "usage:events"
 
 _redis_client: redis.Redis | None = None
-_request_redis_client: redis.Redis | None = None
 _consumer_started: bool = False
 _unsent = UnsentUsage.of_this_process()
 STREAM_TIMEOUT_SECONDS = 5
@@ -54,6 +53,11 @@ def get_redis() -> redis.Redis:
     return _redis_client
 
 
+@functools.cache
+def _get_request_redis_for_url(redis_url: str) -> redis.Redis:
+    return RequestRedis.at(redis_url)
+
+
 def get_request_redis() -> redis.Redis:
     """Redis client for ordinary web-request look-ups, DB-backed caches, and
     fail-open rate limits.
@@ -62,13 +66,10 @@ def get_request_redis() -> redis.Redis:
     so a silent Redis cannot hold signed-in requests. Outside web processes it
     delegates to ``get_redis()``.
     """
-    global _request_redis_client
     if not answers_requests():
         return get_redis()
-    if _request_redis_client is None:
-        redis_url = getattr(settings, "REDIS_URL", "redis://localhost:6379/0")
-        _request_redis_client = RequestRedis.at(redis_url)
-    return _request_redis_client
+    redis_url = getattr(settings, "REDIS_URL", "redis://localhost:6379/0")
+    return _get_request_redis_for_url(redis_url)
 
 
 @functools.cache
