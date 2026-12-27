@@ -4874,7 +4874,9 @@ forbids a custom tool by its name now holds, and a list that allows only some to
 name one. Before, such a list let custom tools through only with the entry `custom`, which
 still means all of them. An entry of type `builtin_function` goes by the name of its function
 in such a list too. Where a rule on tools holds, an entry that has a member twice, or more
-than 200 members, is refused; no client library writes one. **What to do:** nothing.
+than 200 members, is refused; no client library writes one. So is a request whose entries
+have more than 200,000 members together; plain functions in `tools` do not count, and ten
+thousand custom tools have about half as many. **What to do:** nothing.
 
 ### A limit refusal says which limit it is, also with a guardrail
 

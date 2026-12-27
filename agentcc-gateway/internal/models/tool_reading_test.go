@@ -163,9 +163,13 @@ func TestTheLimitOfAllEntries(t *testing.T) {
 
 // The bytes of a reading in other letters are what a provider reads that takes any letters.
 func TestTheBytesOfAReading(t *testing.T) {
-	entry := `{"Type":"custom","Custom":{"Name":"a","format":{"Type":"text"}},"Max":[1, 2]}`
-	readings, clear := new(ToolReader).Read(Tool{Raw: json.RawMessage(entry), Type: ToolTypeCustom})
-	if !clear || len(readings) != 2 || string(readings[0].Raw) != entry || string(readings[1].Raw) != `{"type":"custom","custom":{"name":"a","format":{"Type":"text"}},"Max":[1, 2]}` {
-		t.Errorf("clear %t: %+v", clear, readings)
+	for entry, want := range map[string]string{
+		`{"Type":"custom","Custom":{"Name":"a","format":{"Type":"text"}},"Max":[1, 2]}`:   `{"type":"custom","custom":{"name":"a","format":{"Type":"text"}},"Max":[1, 2]}`,
+		`{"type":"builtin_function","FUNCTION":{"Name":"a","Description":"b","Max":"c"}}`: `{"type":"builtin_function","function":{"name":"a","description":"b","Max":"c"}}`,
+	} {
+		readings, clear := new(ToolReader).Read(Tool{Raw: json.RawMessage(entry), Type: ToolTypeCustom})
+		if !clear || len(readings) != 2 || string(readings[0].Raw) != entry || string(readings[1].Raw) != want {
+			t.Errorf("clear %t: %+v", clear, readings)
+		}
 	}
 }
