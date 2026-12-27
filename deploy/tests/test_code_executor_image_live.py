@@ -282,9 +282,7 @@ class ImageInitTests(unittest.TestCase):
             self.run_code("javascript", "function evaluate() { return 1 + 2; }"), 3
         )
 
-    def test_a_run_under_the_old_files_sees_no_device_of_the_host(self):
-        """A privileged container's /dev is the host's, and some of its devices are open to
-        everybody, such as /dev/net/tun."""
+    def test_a_run_under_the_old_files_gets_a_small_dev_of_its_own(self):
         code = (
             "import os\n"
             "def evaluate():\n"

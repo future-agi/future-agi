@@ -497,9 +497,8 @@ class JailCommandTests(unittest.TestCase):
         self.check(flags, command, "/sandbox/scripts/run.js")
 
     def test_under_the_old_files_a_run_gets_a_dev_of_its_own(self):
-        """Their container is privileged, so its /dev is the host's. The run's holds the
-        plain devices only, and is not open to everybody's writes: the kernel then refuses
-        to open /dev/null for writing."""
+        """It holds the plain devices only, and the folder is not open to everybody's
+        writes: the kernel would then refuse to open /dev/null for writing."""
 
         def with_old_files(server):
             server.OLD_FILES = True

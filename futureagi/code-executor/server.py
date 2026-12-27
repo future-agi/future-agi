@@ -618,8 +618,7 @@ def _jail_mounts(script_path: str, jail_script: str) -> list:
     its own script (bound read only), and an empty /proc: the kernel refuses a fresh
     procfs over the container's masked /proc, and the container's /proc, which the
     root bind would bring in, shows the server and the other runs, which share a uid.
-    Under the old files the container is privileged and its /dev is the host's: there
-    the run gets a /dev of its own with the plain devices only."""
+    Under the old files the run gets a small /dev of its own."""
     own_dev = []
     if OLD_FILES:
         own_dev = ["-m", "none:/dev:tmpfs:size=65536,mode=0755"]
