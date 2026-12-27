@@ -146,11 +146,12 @@ func TestCompleteTextRequest_MessagesReasoningEffort(t *testing.T) {
 }
 
 type inspectedEffortOpts struct {
-	configure   func(cfg *config.Config)
-	preProbe    *inspectedAdmissionProbe
-	probe       *inspectedAdmissionProbe
-	fullPlugins bool
-	denyExpr    string
+	configure    func(cfg *config.Config)
+	customizeOrg func(org *tenant.OrgConfig)
+	preProbe     *inspectedAdmissionProbe
+	probe        *inspectedAdmissionProbe
+	fullPlugins  bool
+	denyExpr     string
 }
 
 const inspectedEffortKey = "test-inspected-effort-key-01"
@@ -200,6 +201,9 @@ func newInspectedEffortServer(t *testing.T, opts inspectedEffortOpts) *Server {
 	}
 	if opts.fullPlugins {
 		orgCfg.Cache = &tenant.CacheConfig{Enabled: true}
+	}
+	if opts.customizeOrg != nil {
+		opts.customizeOrg(orgCfg)
 	}
 	store.Set(inspectedEffortOrg, orgCfg)
 
@@ -1014,5 +1018,136 @@ func TestOrgFailoverRecordSkipsDispatchRejection(t *testing.T) {
 	of.record(context.Background(), "t1", started, models.ErrUpstreamProvider(http.StatusServiceUnavailable, "upstream down"))
 	if h := of.health.GetHealth("t1"); h.RequestCount != 1 || h.ErrorCount != 1 {
 		t.Fatalf("org health after upstream error: %d requests, %d errors; want 1, 1", h.RequestCount, h.ErrorCount)
+	}
+}
+
+func TestAnthropicMessages_Gemini3LowEffortWithKeyPolicyAndGatewayWrites(t *testing.T) {
+	hdrs := map[string]string{"Authorization": "Bearer " + inspectedEffortKey}
+
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("primary_with_gateway_output_limit/stream=%v", stream), func(t *testing.T) {
+			up := newGemini3TestUpstream(t, nil)
+			probe := &inspectedAdmissionProbe{}
+			off := false
+			limit := 200
+			srv := newInspectedEffortServer(t, inspectedEffortOpts{
+				fullPlugins: true,
+				probe:       probe,
+				customizeOrg: func(org *tenant.OrgConfig) {
+					org.ModelDatabase = &tenant.ModelDatabaseOrgConfig{
+						Overrides: map[string]*tenant.ModelOverrideOrgConfig{
+							"gemini-3.8-flash": {MaxOutputTokens: &limit},
+						},
+					}
+				},
+				configure: func(cfg *config.Config) {
+					cfg.Providers["vertex"] = config.ProviderConfig{
+						BaseURL:      up.srv.URL,
+						APIKey:       "test-key",
+						APIFormat:    "gemini",
+						Models:       []string{"gemini-3.8-flash"},
+						AutoDiscover: &off,
+					}
+				},
+			})
+
+			body := fmt.Sprintf(`{"model":"gemini-3.8-flash","max_tokens":0,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hello"}]}`, stream)
+			rec := g3PostMessages(srv, body, hdrs)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s, want 200", rec.Code, rec.Body.String())
+			}
+			reqs := up.snapshot()
+			if len(reqs) != 1 {
+				t.Fatalf("upstream calls=%d, want 1", len(reqs))
+			}
+			lvl, hasLvl, inc, _, _ := geminiThinkingDetails(reqs[0].Body)
+			if !hasLvl || lvl != "low" || inc {
+				t.Fatalf("thinking=(%q,%v) includeThoughts=%v, want low without summaries", lvl, hasLvl, inc)
+			}
+			gc, _ := reqs[0].Body["generationConfig"].(map[string]any)
+			if got, _ := gc["maxOutputTokens"].(float64); int(got) != limit {
+				t.Fatalf("maxOutputTokens=%v, want %d", gc["maxOutputTokens"], limit)
+			}
+			if got := len(probe.snapshot()); got != 0 {
+				t.Fatalf("gateway output limit triggered %d re-admissions, want 0", got)
+			}
+		})
+
+		t.Run(fmt.Sprintf("provider_failover_reasoning_off_to_on_preserves_effort/stream=%v", stream), func(t *testing.T) {
+			primaryUp := newGemini3TestUpstream(t, func(string, int) bool { return true })
+			backupUp := newGemini3TestUpstream(t, nil)
+			probe := &inspectedAdmissionProbe{}
+			off := false
+			reasoningOff := false
+			limit := 200
+
+			srv := newInspectedEffortServer(t, inspectedEffortOpts{
+				fullPlugins: true,
+				probe:       probe,
+				customizeOrg: func(org *tenant.OrgConfig) {
+					org.ModelDatabase = &tenant.ModelDatabaseOrgConfig{
+						Overrides: map[string]*tenant.ModelOverrideOrgConfig{
+							"vertex-primary/gemini-3.8-flash": {
+								MaxOutputTokens: &limit,
+								Capabilities:    &tenant.CapabilityOverrideOrg{Reasoning: &reasoningOff},
+							},
+						},
+					}
+				},
+				configure: func(cfg *config.Config) {
+					cfg.Providers["vertex-primary"] = config.ProviderConfig{
+						BaseURL:      primaryUp.srv.URL,
+						APIKey:       "test-key",
+						APIFormat:    "gemini",
+						Models:       []string{"gemini-3.8-flash"},
+						AutoDiscover: &off,
+					}
+					cfg.Providers["vertex-backup"] = config.ProviderConfig{
+						BaseURL:      backupUp.srv.URL,
+						APIKey:       "test-key",
+						APIFormat:    "gemini",
+						Models:       []string{"gemini-3.8-flash"},
+						AutoDiscover: &off,
+					}
+					cfg.Routing.Failover = config.FailoverConfig{
+						Enabled:       true,
+						MaxAttempts:   2,
+						OnStatusCodes: []int{503},
+					}
+					cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+						"gemini-3.8-flash": {
+							{Provider: "vertex-primary", Priority: 1},
+							{Provider: "vertex-backup", Priority: 2},
+						},
+					}
+				},
+			})
+
+			body := fmt.Sprintf(`{"model":"gemini-3.8-flash","max_tokens":0,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hello"}]}`, stream)
+			rec := g3PostMessages(srv, body, hdrs)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("failover status=%d body=%s, want 200", rec.Code, rec.Body.String())
+			}
+			primaryReqs := primaryUp.snapshot()
+			backupReqs := backupUp.snapshot()
+			if len(primaryReqs) != 1 || len(backupReqs) != 1 {
+				t.Fatalf("calls primary=%d backup=%d, want 1 and 1", len(primaryReqs), len(backupReqs))
+			}
+			if _, hasLvl, _, _, hasCfg := geminiThinkingDetails(primaryReqs[0].Body); hasCfg || hasLvl {
+				t.Fatalf("primary (reasoning disabled) unexpectedly received thinkingConfig: %v", primaryReqs[0].Body)
+			}
+			lvl, hasLvl, inc, _, _ := geminiThinkingDetails(backupReqs[0].Body)
+			if !hasLvl || lvl != "low" || inc {
+				t.Fatalf("backup (reasoning enabled) thinking=(%q,%v) includeThoughts=%v, want low without summaries", lvl, hasLvl, inc)
+			}
+			gc, _ := backupReqs[0].Body["generationConfig"].(map[string]any)
+			if got, _ := gc["maxOutputTokens"].(float64); int(got) != limit {
+				t.Fatalf("backup maxOutputTokens=%v, want %d", gc["maxOutputTokens"], limit)
+			}
+			recs := probe.snapshot()
+			if len(recs) != 1 || recs[0].ReasoningEffort != `"low"` || !recs[0].Complete {
+				t.Fatalf("re-admission records=%+v, want 1 complete record with reasoning_effort=\"low\"", recs)
+			}
+		})
 	}
 }
