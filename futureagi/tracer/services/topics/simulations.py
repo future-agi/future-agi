@@ -8,9 +8,13 @@ cases' pass rate before the change and with it (``target_pass_rate``). The
 Topics cards say that result ("88% with fix · was 61%") and offer the
 topic's fix plan.
 
-An import belongs to the topic of the lens that holds at least half of its
-sources; each topic shows its newest such run. Nothing is written for this:
-the link is read from the import's sources and the lens's assignments.
+An import made from a topic's page belongs to that topic, which it names. In
+another lens, and where it names none, it belongs to the topic that holds at
+least half of its sources; a result that is another topic's says so (``through``),
+for a topic's own sessions were tried only as far as the two share them. Each
+topic shows its newest run, one of its own before one through another. Nothing is
+written for this: the link is read from the import, its sources and the lens's
+assignments.
 
 Read-only, with no model call. Bounded: the project's newest ``MAX_JOBS``
 Run Epoch jobs and their retries, the newest ``MAX_RUNS`` of those runs
@@ -21,8 +25,11 @@ one assignment read for those sources.
 from __future__ import annotations
 
 from collections import Counter
+from typing import NamedTuple
 
+from tracer.models.topics import Topic
 from tracer.services.topics import store
+from tracer.services.topics.loop import TOPIC_KEY
 
 # The newest runs with a winning change read for a project.
 MAX_RUNS = 20
@@ -159,26 +166,83 @@ def _import_sources(import_ids: list[str]) -> dict[str, list[str]]:
     return sources
 
 
+class Owner(NamedTuple):
+    """The topic an import was made from, as it is now."""
+
+    topic_id: str
+    lens: str
+    name: str
+
+
+def _import_owners(project, import_ids: list[str]) -> dict[str, Owner]:
+    """``{import id: Owner}`` of the imports made from a topic's page; a merged
+    topic's belong to the one it was merged into."""
+    if not import_ids:
+        return {}
+    try:
+        from simulate.models.evidence_import import EvidenceImport
+    except ImportError:
+        return {}
+    named = {
+        str(import_id): str(((selection or {}).get(TOPIC_KEY) or {}).get("topic_id"))
+        for import_id, selection in EvidenceImport.no_workspace_objects.filter(
+            id__in=import_ids, selection__has_key=TOPIC_KEY
+        ).values_list("id", "selection")
+    }
+    if not named:
+        return {}
+    merged = store.merge_map(project)
+    live = {import_id: merged.get(old, old) for import_id, old in named.items()}
+    topics = {
+        str(topic.id): Owner(str(topic.id), topic.lens, topic.name)
+        for topic in Topic.all_objects.filter(
+            project_id=project.id, id__in=set(live.values())
+        ).only("id", "lens", "name")
+    }
+    return {
+        import_id: topics[topic_id]
+        for import_id, topic_id in live.items()
+        if topic_id in topics
+    }
+
+
 def pick_results(
-    runs: list[dict], sources: dict[str, list[str]], topic_of: dict[str, str]
+    runs: list[dict],
+    sources: dict[str, list[str]],
+    topic_of: dict[str, str],
+    owners: dict[str, Owner] | None = None,
+    lens: str = "want",
 ) -> list[dict]:
-    """Each topic's newest run (``runs`` come newest first). A run counts
-    for the topic that holds at least ``MIN_SHARE`` of its import's sources
+    """Each topic's newest run (``runs`` come newest first), one through another
+    topic only until there is one of its own. A run counts for the topic its
+    import was made from (``owners``); in another ``lens``, and where it names
+    none, for the topic that holds at least ``MIN_SHARE`` of its sources
     (``topic_of``: unit id to topic id; a unit in Other has none)."""
     results: dict[str, dict] = {}
     for run in runs:
         ids = sources.get(run["import_id"]) or []
         counted = Counter(topic_of[uid] for uid in ids if uid in topic_of)
-        if not counted:
+        owner = (owners or {}).get(run["import_id"])
+        if owner is not None and owner.lens == lens:
+            topic_id, through = owner.topic_id, None
+        elif counted:
+            topic_id, held = counted.most_common(1)[0]
+            if held < MIN_SHARE * len(ids):
+                continue
+            through = owner.name if owner is not None else None
+        else:
             continue
-        topic_id, held = counted.most_common(1)[0]
-        if held < MIN_SHARE * len(ids) or topic_id in results:
+        before = results.get(topic_id)
+        if before and (before["through"] is None or through is not None):
             continue
         results[topic_id] = {
             "topic_id": topic_id,
             "with_fix": run["with_fix"],
             "was": run["was"],
             "cases": run["cases"],
+            "tried": len(ids),
+            "held": counted[topic_id],
+            "through": through,
             "finished_at": run["finished_at"],
             "fix_run_id": run["fix_run_id"],
             "environment_id": run["environment_id"],
@@ -187,13 +251,16 @@ def pick_results(
 
 
 def simulation_results(project, lens: str) -> list[dict]:
-    """``[{topic_id, with_fix, was, cases, finished_at, fix_run_id,
-    environment_id}]``: the newest run with a winning change for each topic
-    of the lens that has one."""
+    """``[{topic_id, with_fix, was, cases, tried, held, through, finished_at,
+    fix_run_id, environment_id}]``: the newest run with a winning change for
+    each topic of the lens that has one, on how many sessions it was
+    ``tried``, how many of them the topic holds, and the name of the topic
+    whose they were, or None for its own."""
     runs = _finished_runs(project)
     if not runs:
         return []
-    sources = _import_sources(sorted({run["import_id"] for run in runs}))
+    import_ids = sorted({run["import_id"] for run in runs})
+    sources = _import_sources(import_ids)
     unit_ids = sorted({uid for ids in sources.values() for uid in ids})
     if not unit_ids:
         return []
@@ -204,4 +271,5 @@ def simulation_results(project, lens: str) -> list[dict]:
         for entry in entries
         if entry.get("lens") == lens and entry.get("topic_id")
     }
-    return pick_results(runs, sources, topic_of)
+    owners = _import_owners(project, import_ids)
+    return pick_results(runs, sources, topic_of, owners, lens)

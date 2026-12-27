@@ -1250,6 +1250,11 @@ describe("withSimulations", () => {
     ]);
   });
 
+  it("puts none there that was found on another topic's cases", () => {
+    const through = { ...tried, through: "Prompt generation" };
+    expect(withSimulations(ranked, [through])).toEqual(ranked);
+  });
+
   it("keeps the cards as they are with no result, or while they load", () => {
     expect(withSimulations(ranked, [])).toBe(ranked);
     expect(withSimulations(ranked, undefined)).toBe(ranked);

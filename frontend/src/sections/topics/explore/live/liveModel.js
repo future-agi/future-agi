@@ -755,12 +755,17 @@ export function otherTip(lensId, units = "sessions") {
 /**
  * The cards the server ranked, each with what Simulate found when it tried
  * its topic's fix (`simulation`: the newest run with a winning change), from
- * GET /tracer/topics/simulations/. A null or undefined ranking (loading,
- * off) stays as it is.
+ * GET /tracer/topics/simulations/. A run on another topic's cases (`through`)
+ * tried a few of the topic's at most: a card says nothing of it, the topic's
+ * page does. A null or undefined ranking (loading, off) stays as it is.
  */
 export function withSimulations(ranked, results) {
   if (!Array.isArray(ranked) || !results?.length) return ranked;
-  const byTopic = new Map(results.map((result) => [result.topic_id, result]));
+  const byTopic = new Map(
+    results
+      .filter((result) => !result.through)
+      .map((result) => [result.topic_id, result]),
+  );
   return ranked.map((topic) =>
     byTopic.has(topic.id)
       ? { ...topic, simulation: byTopic.get(topic.id) }

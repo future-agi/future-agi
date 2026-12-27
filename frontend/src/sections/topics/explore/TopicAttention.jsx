@@ -365,11 +365,14 @@ function axisTicks(lo, hi, unit) {
 // into a shaded test zone, with a dashed green line to the result in the
 // chart's own unit: the rate with the fix, or, for a story that counts, the
 // units a day that are left once the fix passes its share of them. Null
-// where the result has no such reading (a rate that is better lower).
+// where the result has no such reading (a rate that is better lower), and where
+// a few cases were tried: they say nothing of all the topic's.
 const FIX_DAYS = 4;
+const FIX_CASES = 30;
 const DAY_MS = 86400000;
 function fixReading(tried, unit, topic, measure) {
   if (!tried || !Number.isFinite(tried.with_fix)) return null;
+  if (!(tried.cases >= FIX_CASES)) return null;
   if (topic.countValue)
     return unit === "count" && Number.isFinite(topic.countValue.now)
       ? topic.countValue.now * (1 - tried.with_fix)
@@ -2028,7 +2031,7 @@ export default function TopicAttention({
                 {/* A hero that counts a day says what the rate is, so it
                     never reads as a count. */}
                 {perDay
-                  ? `${metric(tried.with_fix, "pct")} of its cases pass with the fix`
+                  ? `${metric(tried.with_fix, "pct")} of ${Number.isFinite(tried.cases) ? `the ${formatCount(tried.cases)} cases` : "the cases"} tried pass with the fix`
                   : `fix ${metric(tried.with_fix, "pct")}`}
               </Box>
             )}

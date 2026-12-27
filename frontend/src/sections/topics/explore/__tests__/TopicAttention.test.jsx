@@ -1231,7 +1231,7 @@ describe("a card whose fix Simulate has tried", () => {
     };
     renderCards({ topics: [counting, cancel], ranked: [counting, cancel] });
     expect(screen.getByTestId("hero-simulation")).toHaveTextContent(
-      "88% of its cases pass with the fix",
+      "88% of the 40 cases tried pass with the fix",
     );
     // Its chart draws the result in its own unit: the 12% of 1,257 a day
     // the fix leaves.
@@ -1258,6 +1258,15 @@ describe("a card whose fix Simulate has tried", () => {
       Number(zone.getAttribute("x")) + Number(zone.getAttribute("width")),
     ).toBeCloseTo(600);
     expect(fixLine.getAttribute("d").startsWith(`M${lastX}`)).toBe(true);
+  });
+
+  it("draws nothing ahead of a few cases, for they say nothing of all", () => {
+    const few = { ...tried, topic_id: "refund", cases: 20 };
+    const lead = { ...refund, simulation: few };
+    renderCards({ topics: [lead, cancel], ranked: [lead, cancel] });
+    expect(screen.getByTestId("hero-simulation")).toHaveTextContent("fix 88%");
+    expect(screen.queryByTestId("hero-test-zone")).toBeNull();
+    expect(screen.queryByTestId("hero-fix-line")).toBeNull();
   });
 
   it("says the lead's result beside its goal and leads to its fix plan", () => {

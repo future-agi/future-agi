@@ -19,6 +19,7 @@ import {
   expectedCases,
   fixLine,
   fixPlanTip,
+  fixThrough,
   fixTip,
   goalLine,
   goalTip,
@@ -91,11 +92,28 @@ describe("Close the loop's steps", () => {
   });
 
   it("says Simulate's result as a test run on the failing cases", () => {
-    const run = { with_fix: 0.84, was: 0.31, cases: 50 };
+    const run = { with_fix: 0.84, was: 0.31, cases: 33, tried: 50, held: 50 };
     expect(fixLine(run)).toBe("fix 84%");
     expect(fixLine(null)).toBeNull();
     expect(fixTip(run)).toBe(
-      "Test run in Simulate, not live: 84% of 50 of this topic's failing sessions pass with the fix, against 31% without it. Click to open it.",
+      "Test run in Simulate, not live: 84% of the 33 cases tried pass with the fix, against 31% without it. They are made from this topic's failing sessions. Click to open it.",
+    );
+    // Picked by hand, most of them this topic's.
+    expect(fixTip({ ...run, held: 41 })).toContain(
+      "41 of the 50 sessions they are made from are this topic's.",
+    );
+    expect(fixThrough(run, SESSIONS)).toBe("");
+  });
+
+  it("takes a run on another topic's cases for none of its own", () => {
+    const run = { with_fix: 0.84, was: 0.31, cases: 20, tried: 20, held: 18 };
+    const through = { ...run, through: "Prompt generation" };
+    expect(fixLine(through)).toBeNull();
+    expect(fixThrough(through, SESSIONS)).toBe(
+      "20 sessions of “Prompt generation”, 18 of them in this topic too",
+    );
+    expect(fixThrough({ ...through, held: 20 }, SESSIONS)).toBe(
+      "20 sessions of “Prompt generation”, all of them in this topic too",
     );
   });
 

@@ -32,6 +32,7 @@ import {
   counted,
   defaultTestFocus,
   environmentSituation,
+  fixThrough,
   nextTests,
   takesCases,
   testTotals,
@@ -285,21 +286,25 @@ export function useEnvironmentChoice({
         )
       : reviewPath({ environment_id: environmentId, import_id });
   // What Simulate found, or how the Epoch that looks for it stands.
+  const triedOn = fixThrough(simulation, units);
   const result = simulation
     ? [
         {
           label: "Last fix tried",
           value: (
-            <InlineLink
-              onClick={() =>
-                openIn(
-                  epochPath(simulation.environment_id, simulation),
-                  simulation.environment_id,
-                )
-              }
-            >
-              {`${metric(simulation.with_fix, "pct")} pass with it · ${metric(simulation.was, "pct")} before`}
-            </InlineLink>
+            <>
+              <InlineLink
+                onClick={() =>
+                  openIn(
+                    epochPath(simulation.environment_id, simulation),
+                    simulation.environment_id,
+                  )
+                }
+              >
+                {`${metric(simulation.with_fix, "pct")} pass with it · ${metric(simulation.was, "pct")} before`}
+              </InlineLink>
+              {triedOn && ` · tried on ${triedOn}`}
+            </>
           ),
         },
       ]

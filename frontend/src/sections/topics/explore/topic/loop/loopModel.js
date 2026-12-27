@@ -111,18 +111,38 @@ export function fixPlanTip({ route, steps }) {
     : "The plan below";
 }
 
-/** "fix 88%": what Simulate's finished run found, beside the goal. */
+/**
+ * "fix 88%": what Simulate's finished run found, beside the goal. None for a
+ * run on another topic's cases (`through` names it): the step says that one.
+ */
 export const fixLine = (simulation) =>
-  Number.isFinite(simulation?.with_fix)
+  Number.isFinite(simulation?.with_fix) && !simulation.through
     ? `fix ${formatPercent(simulation.with_fix)}`
     : null;
 
-/** The tooltip of "fix 88%": a test run, on the topic's failing cases. */
+/** The tooltip of "fix 88%": a test run, on so many of the topic's cases. */
 export function fixTip(simulation, many = "sessions") {
-  const cases = Number.isFinite(simulation?.cases)
-    ? `${formatCount(simulation.cases)} of this topic's failing ${many}`
-    : `this topic's failing ${many}`;
-  return `Test run in Simulate, not live: ${formatPercent(simulation.with_fix)} of ${cases} pass with the fix, against ${formatPercent(simulation.was)} without it. Click to open it.`;
+  const { cases, tried, held } = simulation;
+  const of = Number.isFinite(cases)
+    ? `the ${counted(cases, CASES)} tried`
+    : "the cases tried";
+  const whose =
+    held < tried
+      ? `${formatCount(held)} of the ${formatCount(tried)} ${many} they are made from are this topic's.`
+      : `They are made from this topic's failing ${many}.`;
+  return `Test run in Simulate, not live: ${formatPercent(simulation.with_fix)} of ${of} pass with the fix, against ${formatPercent(simulation.was)} without it. ${whose} Click to open it.`;
+}
+
+/**
+ * What a run on another topic's cases was tried on, after its result: "20
+ * sessions of “Prompt generation”, 18 of them in this topic too"; "" for the
+ * topic's own.
+ */
+export function fixThrough(simulation, units) {
+  if (!simulation?.through) return "";
+  const { through, tried, held } = simulation;
+  const both = held === tried ? "all of them" : `${formatCount(held)} of them`;
+  return `${counted(tried, units)} of “${through}”, ${both} in this topic too`;
 }
 
 // ---- The goal line ---------------------------------------------------------
