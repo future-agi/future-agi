@@ -2070,24 +2070,24 @@ def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -
         transaction.on_commit(lambda: emit_harness_authoring_usage(current, report))
 
 
+def authoring_is_uncharged(attempt: HostedHarnessAttempt) -> bool:
+    """Whether the attempt ended through our own fault (a lost sandbox, a time limit, a
+    storage error), on the platform's own evidence: its authoring is then free."""
+    return (
+        getattr(attempt, "failure_attribution", None) == "platform_internal"
+        and (attempt.terminal_failure or {}).get("evidence_source") == "platform"
+    )
+
+
 def emit_harness_authoring_usage(attempt: HostedHarnessAttempt, report: dict) -> None:
     try:
-        from simulate.services.harness_failure_attribution import (
-            Attribution,
-            attribution_enabled,
-        )
+        from simulate.services.harness_failure_attribution import attribution_enabled
     except ModuleNotFoundError:
-
-        class Attribution:  # type: ignore[no-redef]
-            PLATFORM_INTERNAL = "platform_internal"
 
         def attribution_enabled() -> bool:
             return False
 
-    if (
-        getattr(attempt, "failure_attribution", None) == Attribution.PLATFORM_INTERNAL
-        and (attempt.terminal_failure or {}).get("evidence_source") == "platform"
-    ):
+    if authoring_is_uncharged(attempt):
         logger.info(
             "uncharged authoring attempt=%s incident=%s",
             attempt.id,
