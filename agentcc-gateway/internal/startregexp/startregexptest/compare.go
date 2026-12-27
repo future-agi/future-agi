@@ -1,0 +1,67 @@
+// Package startregexptest compares a startregexp.Regexp with the expression that it stands for.
+package startregexptest
+
+import (
+	"math/rand/v2"
+	"strings"
+	"testing"
+)
+
+// The parts of the texts: starts of credentials in every spelling that (?i) takes for the
+// same, what can stand before and after one, and what only looks like it.
+var (
+	starts = strings.Fields("sk- AIza gsk_ xai- pplx- hf_ r8_ nvapi- AKIA ASIA bearer basic x-api api key token access secret password " +
+		"api_key x-api-key access_token access-token ba\u017fic \u017fecret pa\u017fsword acce\u017fs_token \u212aey to\u212aen api_\u212aey")
+	borders = []string{"", "", " ", "  ", "-", "_", ".", "=", "==", ":", ": ", `="`, `"`, "'", "/", "a", "Z", "7", "\t", "\n", "\r\n", `\`, `\\`, `\n`, `\r`, `\B`,
+		`\u003d`, `\U003D`, `\u00e`, `\u00zz`, "u0041", "\u00e9", "\u017f", "\u212a", "\u4e2d", "\xff", "\xc5", "\xbf", "\xe2\x84", "\x00", ",", ";", "&", "REDACTED"}
+	tokenLetters = []string{"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyzABC0189", "abcXYZ019-_", "abcXYZ019-._~+/", "abc=\\", "a\u017f\u212a"}
+	lengths      = []int{0, 1, 7, 8, 9, 15, 16, 16, 16, 17, 19, 20, 21, 29, 30, 31, 45}
+)
+
+func text(r *rand.Rand, often, letters string) string {
+	pick := func(of []string) string { return of[r.IntN(len(of))] }
+	var b strings.Builder
+	for range 1 + r.IntN(8) {
+		b.WriteString(pick(borders))
+		start, tail := pick(starts), []rune(pick(tokenLetters))
+		if r.IntN(3) > 0 {
+			start, tail = often, []rune(letters)
+		}
+		switch r.IntN(8) {
+		case 0:
+			start = strings.ToUpper(start)
+		case 1:
+			start = strings.ToLower(start)
+		case 2:
+			start = start[:r.IntN(len(start))]
+		}
+		b.WriteString(start)
+		if r.IntN(4) == 0 {
+			b.WriteString(pick(borders))
+		}
+		for range lengths[r.IntN(len(lengths))] {
+			b.WriteRune(tail[r.IntN(len(tail))])
+		}
+	}
+	return b.String()
+}
+
+// Compare fails t when got does not give what want gives, for one of n texts. Most
+// parts of them are often and some of letters, and one text in ten or more must have a match.
+func Compare(t *testing.T, n int, seed uint64, often, letters string, want, got func(string) string) {
+	t.Helper()
+	r, matches := rand.New(rand.NewPCG(seed, 1)), 0
+	for range n {
+		s := text(r, often, letters)
+		w := want(s)
+		if g := got(s); g != w {
+			t.Fatalf("text %q\nwant %q\ngot  %q", s, w, g)
+		}
+		if w != s {
+			matches++
+		}
+	}
+	if matches < n/10 {
+		t.Fatalf("only %d of %d texts have a match", matches, n)
+	}
+}

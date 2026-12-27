@@ -33,6 +33,7 @@ func TestNoToolNowAfterACall(t *testing.T) {
 		{"Claude, Anthropic's none", claude, history, tools + `,"tool_choice":{"type":"none"}`, asIs, sent, `{"tool_choice":{"type":"none"}}`},
 		{"Claude by an ARN, none", "arn:aws:bedrock:us-east-1:123456789012:inference-profile/" + claude, history, tools + none, asIs, sent, `{"tool_choice":{"type":"none"}}`},
 		{"Claude, none and one call at a time", claude, history, tools + none + `,"parallel_tool_calls":false`, asIs, sent, `{"tool_choice":{"type":"none"}}`},
+		{"Claude, none with an effort", claude, history, tools + none + `,"reasoning_effort":"low"`, asIs, sent, `{"output_config":{"effort":"low"},"tool_choice":{"type":"none"}}`},
 		{"Claude, no tools", claude, history, ``, asText, "", ""},
 		{"Claude, none without tools", claude, history, none, asText, "", ""},
 		{"Claude, auto", claude, history, tools, asIs, sent, ""},

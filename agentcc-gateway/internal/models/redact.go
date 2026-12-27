@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/futureagi/agentcc-gateway/internal/startregexp"
 )
 
 // redacted replaces a credential wherever one is found.
@@ -23,35 +25,27 @@ const redacted = "REDACTED"
 // shorter would match ordinary words in the message.
 const minSecretLen = 8
 
-// tokenStart is what may come right before a key or a bearer scheme: the start
-// of the text, a character no token contains, or a JSON escape (a backslash
-// and a letter, or a backslash, u and four hex digits), whose last character
-// would otherwise read as part of the token. It is captured, and written
-// back, because RE2 has no lookbehind.
-const tokenStart = `(^|[^A-Za-z0-9_]|\\(?:[bfnrt]|u[0-9A-Fa-f]{4}))`
-
 // keyShapes matches the provider credential formats most often quoted back in
 // an upstream's error text: sk- keys (OpenAI, Anthropic, DeepSeek and others),
 // Google, Groq, xAI, Perplexity, Hugging Face, Replicate and NVIDIA keys, and
 // AWS access key IDs. Each has a fixed prefix and a long tail, so model names
 // and ordinary words are left alone.
-var keyShapes = regexp.MustCompile(tokenStart + `(?:` +
-	`sk-[A-Za-z0-9_\-]{20,}` +
-	`|AIza[0-9A-Za-z_\-]{30,}` +
-	`|gsk_[A-Za-z0-9]{20,}` +
-	`|xai-[A-Za-z0-9]{20,}` +
-	`|pplx-[A-Za-z0-9]{20,}` +
-	`|hf_[A-Za-z0-9]{20,}` +
-	`|r8_[A-Za-z0-9]{20,}` +
-	`|nvapi-[A-Za-z0-9_\-]{20,}` +
-	`|(?:AKIA|ASIA)[0-9A-Z]{16}` +
-	`)`)
+var keyShapes = startregexp.MustCompile(startregexp.Token, []string{"sk-", "AIza", "gsk_", "xai-", "pplx-", "hf_", "r8_", "nvapi-", "AKIA", "ASIA"},
+	`sk-[A-Za-z0-9_\-]{20,}`+
+		`|AIza[0-9A-Za-z_\-]{30,}`+
+		`|gsk_[A-Za-z0-9]{20,}`+
+		`|xai-[A-Za-z0-9]{20,}`+
+		`|pplx-[A-Za-z0-9]{20,}`+
+		`|hf_[A-Za-z0-9]{20,}`+
+		`|r8_[A-Za-z0-9]{20,}`+
+		`|nvapi-[A-Za-z0-9_\-]{20,}`+
+		`|(?:AKIA|ASIA)[0-9A-Z]{16}`)
 
 // bearerToken matches an Authorization value quoted back in a message. The
 // token class is RFC 6750's b64token (letters, digits and - . _ ~ + /), so
 // base64url tokens, JWTs and Google OAuth access tokens are matched whole
 // wherever their underscores fall.
-var bearerToken = regexp.MustCompile(`(?i)` + tokenStart + `(bearer\s+)[A-Za-z0-9._~+/\-]{16,}=*`)
+var bearerToken = startregexp.MustCompile(startregexp.Token, []string{"bearer"}, `(?i)(bearer\s+)[A-Za-z0-9._~+/\-]{16,}=*`)
 
 // namedSecret matches a registered value byte for byte, as supplied, as
 // encoding/json writes it inside a string, or in the other JSON escape forms
@@ -313,8 +307,8 @@ func sortLongestFirst(secrets []namedSecret) {
 // request: operator logs, spans, audit events and the request log.
 func RedactSecrets(message string, secrets ...string) string {
 	message = removeNamed(RedactCredentials(message), namedSecrets(secrets))
-	message = bearerToken.ReplaceAllString(message, "${1}${2}"+redacted)
-	return keyShapes.ReplaceAllString(message, "${1}"+redacted)
+	message = bearerToken.ReplaceAllString(message, "${1}"+redacted)
+	return keyShapes.ReplaceAllString(message, redacted)
 }
 
 // RedactForCaller is RedactCredentials for text a response sends to the
@@ -322,7 +316,7 @@ func RedactSecrets(message string, secrets ...string) string {
 // and recognized key-shaped values in URL paths or free text are removed.
 func RedactForCaller(message string) string {
 	message = removeNamed(RedactCredentials(message), registeredSecrets())
-	return keyShapes.ReplaceAllString(message, "${1}"+redacted)
+	return keyShapes.ReplaceAllString(message, redacted)
 }
 
 // textSpan is a half-open byte range [start, end) in a message.

@@ -1,10 +1,10 @@
 package privacy
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/startregexp"
 )
 
 // CredentialPattern is one shape of credential that an upstream may echo in
@@ -13,7 +13,7 @@ import (
 // log (mcp/transport_stdio.go) use, so a new shape is added once.
 type CredentialPattern struct {
 	Name string
-	Re   *regexp.Regexp
+	Re   *startregexp.Regexp
 	// Keep is the ReplaceAllString template of the part of a match that
 	// stays readable (a key=value pair's name and separator), placed before
 	// the marker; "" replaces the whole match.
@@ -24,15 +24,20 @@ type CredentialPattern struct {
 // and key=value pairs, including URL query parameters. The key=value pattern
 // keeps the field name, so a log still says which field was removed.
 var credentialPatterns = []CredentialPattern{
-	{Name: "bearer", Re: regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+`)},
-	{Name: "sk_key", Re: regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{8,}`)},
-	{Name: "google_key", Re: regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{20,}`)},
-	{Name: "aws_key", Re: regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},
+	{Name: "bearer", Re: word([]string{"bearer"}, `(?i)bearer\s+[A-Za-z0-9._~+/=-]+`)},
+	{Name: "sk_key", Re: word([]string{"sk-"}, `sk-[A-Za-z0-9_-]{8,}`)},
+	{Name: "google_key", Re: word([]string{"AIza"}, `AIza[0-9A-Za-z_-]{20,}`)},
+	{Name: "aws_key", Re: word([]string{"AKIA", "ASIA"}, `(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},
 	{
 		Name: "secret",
-		Re:   regexp.MustCompile(`(?i)\b((?:x-)?api[_-]?key|key|token|access[_-]?token|secret|password)(["']?\s*[:=]\s*["']?)(?:[^\s"'&,;)}\\]|\\[^"\s])+`),
+		Re:   word([]string{"x-api", "api", "key", "token", "access", "secret", "password"}, `(?i)((?:x-)?api[_-]?key|key|token|access[_-]?token|secret|password)(["']?\s*[:=]\s*["']?)(?:[^\s"'&,;)}\\]|\\[^"\s])+`),
 		Keep: "${1}${2}",
 	},
+}
+
+// word is the pattern expr of whole words, and starts are what a match can start with.
+func word(starts []string, expr string) *startregexp.Regexp {
+	return startregexp.MustCompile(startregexp.Word, starts, expr)
 }
 
 // CredentialPatterns returns the shared credential patterns, in the order

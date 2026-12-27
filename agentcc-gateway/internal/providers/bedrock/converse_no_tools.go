@@ -18,11 +18,6 @@ import (
 // as AWS's own LangChain integration sends them (_convert_tool_blocks_to_text in
 // langchain_aws/chat_models/bedrock_converse.py).
 
-// converseModelFields goes to the model as it is.
-type converseModelFields struct {
-	ToolChoice *bedrockToolChoice `json:"tool_choice,omitempty"`
-}
-
 // takesClaudesNone reports whether a request that forbids tools can say so in
 // Anthropic's words: to a Claude, with tools, after a call.
 func takesClaudesNone(modelID string, req *models.ChatCompletionRequest) bool {
