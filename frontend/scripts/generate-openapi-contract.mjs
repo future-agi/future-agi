@@ -171,10 +171,12 @@ Object.keys(swagger.paths || {})
         runtimeResponseValidation: Boolean(
           operation["x-runtime-response-validation"],
         ),
-        requestBody: bodyParameter?.schema
-          ? stripDocMetadata(bodyParameter.schema)
-          : null,
-        queryParameters,
+        // Most operations take no body or no query. They leave the key out, as
+        // the file has to stay well under the size a committed file may have.
+        ...(bodyParameter?.schema && {
+          requestBody: stripDocMetadata(bodyParameter.schema),
+        }),
+        ...(Object.keys(queryParameters).length > 0 && { queryParameters }),
         responses,
       };
     });
