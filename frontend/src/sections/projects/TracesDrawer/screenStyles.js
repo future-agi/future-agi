@@ -624,9 +624,18 @@ const form = {
       typography: "s1",
       ml: "auto",
       color: "text.tertiary",
+      "& .ref": { color: "text.primary", fontWeight: 500 },
     },
   },
-  "& .fields": { display: "grid", gap: "8px" },
+  // A fieldset, so that all of it can be switched off; it looks like none.
+  "& .fields": {
+    display: "grid",
+    gap: "8px",
+    m: 0,
+    p: 0,
+    border: 0,
+    minWidth: 0,
+  },
   "& .field": {
     p: "10px 12px 12px",
     border: "1px solid",

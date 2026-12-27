@@ -61,7 +61,13 @@ const open = async (given = {}, props = {}) => {
 };
 const annotate = () =>
   fireEvent.click(screen.getByRole("button", { name: /^Annotate/ }));
-const form = () => screen.findByTestId("session-annotate-form");
+const fields = () =>
+  screen.getByTestId("session-annotate-form").querySelector(".fields");
+/** The form, once it knows what was answered. */
+const form = async () => {
+  await screen.findByTestId("session-annotate-form");
+  await waitFor(() => expect(fields()).toBeEnabled());
+};
 const card = (name) =>
   screen.getByRole("group", { name: new RegExp(`^${name}, label`) });
 const press = (name, choice) => {
@@ -269,6 +275,108 @@ describe("Answering the labels of a session", () => {
     );
     // Only the form was closed.
     expect(screen.getByTestId("session-screen")).toBeVisible();
+  });
+});
+
+describe("The answers that are stored", () => {
+  const isStored = ({ path }) => path.endsWith("/scores/for-source/");
+  const friendly = () => scoreOf(STARS, { rating: 4 }, { notes: "Friendly" });
+  const star = (n) =>
+    within(card("Rating")).getByRole("button", { name: `${n} of 5` });
+  /** The form as it opens while they are kept back. */
+  const opens = async (given, keep) => {
+    useScreenChoices.setState({ annotating: true });
+    const server = serve({
+      sessions: { [A]: traceRows(2) },
+      labels: [STARS, YES],
+      ...given,
+    });
+    const release = keep(server);
+    render(
+      <TracesDrawer
+        open
+        onClose={() => {}}
+        projectId={PROJECT}
+        rowData={{ session_id: A }}
+        navigationContext={LIST}
+      />,
+    );
+    await screen.findByTestId("session-annotate-form");
+    return { server, release };
+  };
+
+  it("are waited for: until they are here nothing is answered, and nothing lost", async () => {
+    const { server, release } = await opens({ scores: [friendly()] }, (one) =>
+      one.hold(isStored),
+    );
+    expect(kept()).toBe("Loading your answers");
+    expect(card("Rating")).toHaveFocus();
+    fireEvent.keyDown(card("Rating"), { key: "4" });
+    expect(card("Rating")).toHaveFocus();
+    fireEvent.click(star(2));
+    expect(star(2)).toHaveAttribute("aria-pressed", "false");
+    expect(star(2)).toBeDisabled();
+    await release();
+    await waitFor(() => expect(fields()).toBeEnabled());
+    expect(star(4)).toHaveAttribute("aria-pressed", "true");
+    expect(saves(server)).toEqual([]);
+    expect(removals(server)).toEqual([]);
+
+    // What was written about the one before goes along with the new one.
+    fireEvent.keyDown(card("Rating"), { key: "2" });
+    await waitFor(() =>
+      expect(server.scores).toEqual([
+        expect.objectContaining({ value: { rating: 2 }, notes: "Friendly" }),
+      ]),
+    );
+  });
+
+  it("are read again on Retry where they could not be loaded", async () => {
+    const { release } = await opens({ scores: [friendly()] }, (one) =>
+      one.refuse(isStored, 400),
+    );
+    await waitFor(() =>
+      expect(kept()).toBe("Your answers could not be loaded. Retry"),
+    );
+    expect(fields()).toBeDisabled();
+    release();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(fields()).toBeEnabled());
+    expect(star(4)).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("never replace what somebody is typing", async () => {
+    const { server } = await open({
+      labels: [WHY, STARS, YES],
+      scores: [scoreOf(WHY, { text: "Slow" }), friendly()],
+    });
+    annotate();
+    await form();
+    const text = within(card("Why")).getByRole("textbox", { name: "Why" });
+    const note = screen.getByRole("textbox", { name: "Note for Rating" });
+    fireEvent.change(text, { target: { value: "Too slow" } });
+    fireEvent.change(note, { target: { value: "Polite" } });
+    // Answered in another tab, and read here with the next answer.
+    server.scores = [
+      scoreOf(WHY, { text: "Fast" }),
+      scoreOf(STARS, { rating: 5 }, { notes: "Rude" }),
+    ];
+    press("Resolved", "Yes");
+    await waitFor(() =>
+      expect(star(5)).toHaveAttribute("aria-pressed", "true"),
+    );
+    expect(text).toHaveValue("Too slow");
+    expect(note).toHaveValue("Polite");
+    fireEvent.blur(text);
+    fireEvent.blur(note);
+    await waitFor(() =>
+      expect(server.scores).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ value: { text: "Too slow" } }),
+          expect.objectContaining({ value: { rating: 5 }, notes: "Polite" }),
+        ]),
+      ),
+    );
   });
 });
 

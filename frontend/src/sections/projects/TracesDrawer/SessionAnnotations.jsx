@@ -162,14 +162,25 @@ function Options({ label, value, onAnswer }) {
   );
 }
 
+/** What stands in a field: what is stored, until somebody types there. Then it
+ * is theirs until it is `done`, whatever is read meanwhile. */
+function useTyped(stored) {
+  const [typed, setTyped] = useState(null);
+  return {
+    text: typed ?? stored,
+    onChange: (event) => setTyped(event.target.value),
+    done: () => setTyped(null),
+  };
+}
+
 // A text or a number is kept once one leaves its field, and only when it fits
 // what the label asks for.
 function Typed({ label, value, onSet }) {
   const number = label.type === "numeric";
-  const stored = String((number ? value?.value : value?.text) ?? "");
-  const [text, setText] = useState(stored);
+  const { text, onChange, done } = useTyped(
+    String((number ? value?.value : value?.text) ?? ""),
+  );
   const [problem, setProblem] = useState("");
-  useEffect(() => setText(stored), [stored]);
   const read = () => (number ? { value: text.trim() } : { text });
   const leave = () => {
     const next = read();
@@ -179,7 +190,9 @@ function Typed({ label, value, onSet }) {
       ? null
       : valueProblem(label, next);
     setProblem(wrong?.text ?? "");
-    if (!wrong) onSet(next);
+    if (wrong) return;
+    onSet(next);
+    done();
   };
   const Tag = number ? "input" : "textarea";
   const { min, max, step } = numericRule(label.settings);
@@ -189,7 +202,7 @@ function Typed({ label, value, onSet }) {
         value={text}
         aria-label={label.name}
         aria-invalid={Boolean(problem)}
-        onChange={(event) => setText(event.target.value)}
+        onChange={onChange}
         onBlur={leave}
         {...(number
           ? {
@@ -227,9 +240,8 @@ const INPUTS = { star: Stars, thumbs_up_down: YesNo, categorical: Options };
 
 function Field({ label, place, of, held, on }) {
   const [noting, setNoting] = useState(false);
-  const [text, setText] = useState(held?.notes ?? "");
   const notes = held?.notes ?? "";
-  useEffect(() => setText(notes), [notes]);
+  const { text, onChange, done } = useTyped(notes);
   const Input = INPUTS[label.type];
   const hasNote = noting || Boolean(notes);
   return (
@@ -275,8 +287,11 @@ function Field({ label, place, of, held, on }) {
           value={text}
           placeholder="Add notes for this label..."
           aria-label={`Note for ${label.name}`}
-          onChange={(event) => setText(event.target.value)}
-          onBlur={() => on.note(label, text)}
+          onChange={onChange}
+          onBlur={() => {
+            on.note(label, text);
+            done();
+          }}
         />
       )}
       {held?.state === "failed" && (
@@ -316,6 +331,7 @@ export function AnnotationForm({
   children,
 }) {
   const box = useRef(null);
+  const isReady = answers.state === "ready";
   const fields = () => [...box.current.querySelectorAll("[data-field]")];
   // The form holds the focus: when it opens, and in the next session at its
   // first label again.
@@ -338,7 +354,7 @@ export function AnnotationForm({
     }
     const all = fields();
     const at = all.indexOf(field);
-    const digit = Number(event.key);
+    const digit = isReady ? Number(event.key) : 0;
     const choice =
       digit >= 1 && field.querySelectorAll("[data-choice]")[digit - 1];
     if (choice) {
@@ -359,7 +375,17 @@ export function AnnotationForm({
   const saving = held.some((one) => one?.state === "saving");
   const failed = held.filter((one) => one?.state === "failed").length;
   let kept = "Saved as you answer";
-  if (failed) kept = `${failed} not saved`;
+  if (answers.state === "loading") kept = "Loading your answers";
+  else if (answers.state === "failed") {
+    kept = (
+      <>
+        {"Your answers could not be loaded. "}
+        <Press className="ref" onClick={() => answers.readAgain()}>
+          Retry
+        </Press>
+      </>
+    );
+  } else if (failed) kept = `${failed} not saved`;
   else if (filled) {
     kept = `${filled} of ${labels.length} answered, ${saving ? "saving" : "saved"}`;
   }
@@ -381,7 +407,8 @@ export function AnnotationForm({
           </Tooltip>
         </div>
         <p className="lead2">{`Your answers about this ${unit}.`}</p>
-        <div className="fields">
+        {/* It takes no answer while it is not known what was answered. */}
+        <fieldset className="fields" disabled={!isReady}>
           {labels.map((label, k) => (
             <Field
               key={`${sessionId}:${label.id}`}
@@ -392,7 +419,7 @@ export function AnnotationForm({
               on={answers}
             />
           ))}
-        </div>
+        </fieldset>
         <Press className="text add" onClick={onAddLabel}>
           <Iconify icon="solar:add-linear" width={12} />
           Add label

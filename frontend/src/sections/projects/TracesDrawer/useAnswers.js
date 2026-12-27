@@ -61,6 +61,10 @@ function useLabels(projectId, wanted) {
  * `ready`: the words are drawn; nothing is asked for before. `resting`: nor
  * are the next one's on their way. `wanted`: the label form is open, which
  * does not wait for those.
+ *
+ * `state` is "loading" until the stored answers are here, or "failed" where
+ * they can't be read (`readAgain`): until it is "ready" no answer is taken, for
+ * it would be given without knowing what it replaces.
  */
 export default function useAnswers({
   sessionId,
@@ -77,9 +81,15 @@ export default function useAnswers({
     canEdit ? projectId : null,
     ready && wanted,
   );
-  const { data: scores } = useScoresForSource(SOURCE, sessionId, {
+  const stored = useScoresForSource(SOURCE, sessionId, {
     enabled: Boolean(sessionId) && ready && (wanted || resting),
   });
+  // What stands in for them while they are read is another session's.
+  const scores = stored.isPlaceholderData ? undefined : stored.data;
+  const isHere = scores !== undefined;
+  let state = "loading";
+  if (isHere) state = "ready";
+  else if (stored.isError) state = "failed";
 
   // What is being saved or was refused, by session and label, until the
   // stored answers say the same: `{value, notes, state}`.
@@ -186,6 +196,7 @@ export default function useAnswers({
   /** `value` null takes the answer back. */
   const put = useCallback(
     (label, value, notes) => {
+      if (!isHere) return;
       const key = keyOf(sessionId, label.id);
       const job = jobs.current.get(key) ?? { source: sessionId };
       jobs.current.set(key, job);
@@ -194,7 +205,7 @@ export default function useAnswers({
       draft(key, () => ({ value, notes, state: "saving" }));
       run(key);
     },
-    [draft, mine, run, sessionId],
+    [draft, isHere, mine, run, sessionId],
   );
 
   /** An answer given: the same one again takes it back. */
@@ -223,7 +234,7 @@ export default function useAnswers({
   const note = useCallback(
     (label, notes) => {
       const was = answerOf(label.id);
-      if ((was?.notes ?? "") === notes) return;
+      if (!isHere || (was?.notes ?? "") === notes) return;
       if (was?.value) put(label, was.value, notes);
       else {
         draft(keyOf(sessionId, label.id), () => ({
@@ -233,7 +244,7 @@ export default function useAnswers({
         }));
       }
     },
-    [answerOf, draft, put, sessionId],
+    [answerOf, draft, isHere, put, sessionId],
   );
   const retry = useCallback(
     (label) => {
@@ -290,5 +301,16 @@ export default function useAnswers({
     return rows;
   }, [scores, drafts, mine, labels, me, sessionId]);
 
-  return { labels, askAgain, answerOf, answer, set, note, retry, given };
+  return {
+    labels,
+    askAgain,
+    state,
+    readAgain: stored.refetch,
+    answerOf,
+    answer,
+    set,
+    note,
+    retry,
+    given,
+  };
 }
