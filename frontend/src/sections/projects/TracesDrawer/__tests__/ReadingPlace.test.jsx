@@ -109,7 +109,22 @@ describe("a reading that comes after the words", () => {
     );
     return { hook, keep, inSight };
   };
-  const over = { quotes: [] };
+  // What is said of these turns: a mark each, and `broke` with the line above.
+  const overOf = (marked, broke = null) => ({
+    turns: new Map(
+      marked.map((index) => [
+        index,
+        {
+          marks: new Map([[1, [{ q: "done", n: "A", red: true }]]]),
+          callMarks: new Map(),
+          here: index === broke ? { message: 1, notes: [] } : null,
+          answers: false,
+          above: null,
+        },
+      ]),
+    ),
+  });
+  const over = overOf([3, 4, 9]);
 
   it("only tints the turns that are in sight, until somebody goes there", async () => {
     const { hook, keep } = mountLaid(true);
@@ -121,11 +136,26 @@ describe("a reading that comes after the words", () => {
     act(() => hook.result.current.meet(3));
     expect([...hook.result.current.soft]).toEqual([4]);
     // The next one, as when a page arrives, changes nothing of that.
-    const next = { quotes: [] };
+    const next = overOf([3, 4, 9, 12]);
     await act(async () => hook.result.current.lay(next));
     expect(hook.result.current.over).toBe(next);
     expect([...hook.result.current.soft]).toEqual([4]);
     expect(keep).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves nothing either where its row told a part and the answer the rest", async () => {
+    // From a topic: what the row knows was laid over before the words came.
+    const { hook, keep } = mountLaid(false);
+    const row = overOf([3]);
+    await act(async () => hook.result.current.lay(row, true));
+    expect(hook.result.current).toMatchObject({ over: row, soft: null });
+    hook.rerender({ drawn: true });
+    // The answer says where it broke: in a turn that is in sight.
+    const whole = overOf([3, 4], 4);
+    await act(async () => hook.result.current.lay(whole));
+    expect(keep).toHaveBeenCalledTimes(1);
+    // What was laid over in full stays as it is.
+    expect([...hook.result.current.soft]).toEqual([4]);
   });
 
   it("is laid over in full where the words are not drawn yet", async () => {

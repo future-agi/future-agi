@@ -141,27 +141,30 @@ describe("the turns without a reading", () => {
 
 describe("the turns with a reading", () => {
   const late = () =>
-    answer([
-      said(1, "user", "Hello"),
-      said(1, "agent", "Hello."),
-      said(2, "user", "Refund the second charge of 49.90 please"),
-      said(
-        2,
-        "agent",
-        "Your refund is done. It will be on your card within one or two weeks.",
-      ),
-    ], {
-      diagnosis: found({
-        broke_turn: 2,
-        quotes: [
-          {
-            text: "Your refund is done. It will be on your card within one or two weeks.",
-            turn: 2,
-          },
-          { text: "the second charge", turn: 2 },
-        ],
-      }),
-    });
+    answer(
+      [
+        said(1, "user", "Hello"),
+        said(1, "agent", "Hello."),
+        said(2, "user", "Refund the second charge of 49.90 please"),
+        said(
+          2,
+          "agent",
+          "Your refund is done. It will be on your card within one or two weeks.",
+        ),
+      ],
+      {
+        diagnosis: found({
+          broke_turn: 2,
+          quotes: [
+            {
+              text: "Your refund is done. It will be on your card within one or two weeks.",
+              turn: 2,
+            },
+            { text: "the second charge", turn: 2 },
+          ],
+        }),
+      },
+    );
 
   it("say which one broke, and hold the quotes under the turn they are of", () => {
     mount(late());

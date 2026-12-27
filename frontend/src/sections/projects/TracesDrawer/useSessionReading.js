@@ -32,6 +32,11 @@ export const namedOf = (exchanges) =>
 export const isLaid = (over, exchanges) =>
   Boolean(over) && over.lookedIn === exchanges.length;
 
+/** Whether it is known by now where it broke, or that nobody knows. The row of
+ * a topic's list may not tell: then its answer, while that is `waiting`, may. */
+export const knowsBreak = ({ exchanges, over, waiting }) =>
+  isLaid(over, exchanges) && (!over.failed || over.broke !== null || !waiting);
+
 /**
  * The place of the turn that broke, where a session begins that was opened
  * from its topic; null for its beginning. While what draws the reading is on
@@ -39,7 +44,7 @@ export const isLaid = (over, exchanges) =>
  * is one trace of many turns, that is not enough.
  */
 export function breakOf({ exchanges, reading, over = null }) {
-  if (isLaid(over, exchanges)) return over.broke?.index ?? null;
+  if (isLaid(over, exchanges) && over.broke) return over.broke.index;
   const { failure_present: failed, broke_turn: broke } =
     reading?.diagnosis ?? {};
   const trace =

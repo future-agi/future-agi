@@ -110,8 +110,7 @@ describe("a conversation in Insights", () => {
     http.get.mockImplementation((url, { params }) =>
       params.words === false
         ? new Promise((resolve) => {
-            send = () =>
-              resolve({ data: { result: { ...data, turns: [] } } });
+            send = () => resolve({ data: { result: { ...data, turns: [] } } });
           })
         : Promise.resolve({ data: { result: data } }),
     );
@@ -190,7 +189,9 @@ describe("a conversation in Insights", () => {
     data = refund({ turns: [], text_missing: true });
     await mount({ topic: TOPIC, known: known() });
     expect(
-      await screen.findByText("The words of this session are no longer stored."),
+      await screen.findByText(
+        "The words of this session are no longer stored.",
+      ),
     ).toBeVisible();
     expect(screen.getByText("“Your refund is done.”")).toBeVisible();
     expect(

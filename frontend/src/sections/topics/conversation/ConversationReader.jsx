@@ -30,7 +30,10 @@ import {
 import { ReaderContext } from "src/sections/projects/TracesDrawer/reader/readerContext";
 import { Press } from "src/sections/projects/TracesDrawer/reader/ReaderParts";
 import { readerSx } from "src/sections/projects/TracesDrawer/reader/readerStyles";
-import { count, grouped } from "src/sections/projects/TracesDrawer/reader/readerText";
+import {
+  count,
+  grouped,
+} from "src/sections/projects/TracesDrawer/reader/readerText";
 import ReaderTurn, {
   Run,
 } from "src/sections/projects/TracesDrawer/reader/ReaderTurn";
@@ -47,7 +50,7 @@ import ReadingPlace, {
 } from "src/sections/projects/TracesDrawer/ReadingPlace";
 import useSessionReading, {
   breakOf,
-  isLaid,
+  knowsBreak,
 } from "src/sections/projects/TracesDrawer/useSessionReading";
 import useUnitWords from "src/sections/projects/TracesDrawer/useUnitWords";
 import WordsGone from "src/sections/projects/TracesDrawer/WordsGone";
@@ -321,7 +324,7 @@ function Body({
   const waits =
     fromTopic &&
     patient &&
-    !isLaid(over, exchanges) &&
+    !knowsBreak({ exchanges, over, waiting: session.waiting }) &&
     Boolean(reading || session.waiting);
   const home = useMemo(() => {
     if (kept.home !== undefined) return kept.home;
@@ -384,9 +387,7 @@ function Body({
     shown: inPage,
     setShown: (change) =>
       setShown((old) =>
-        typeof change === "function"
-          ? change(old ?? inPage)
-          : change,
+        typeof change === "function" ? change(old ?? inPage) : change,
       ),
     home: kept.home ?? null,
     over,
@@ -449,7 +450,9 @@ function Body({
   const toggleAll = () =>
     move.keep(() => {
       setOpen(setOf(everyOpen ? [kept.home].filter(Boolean) : all()));
-      setShown(setOf(turnsAt(model.turns, kept.home ?? null, move.reading + 1)));
+      setShown(
+        setOf(turnsAt(model.turns, kept.home ?? null, move.reading + 1)),
+      );
     });
   const listed = exchanges.length > 1 || (total ?? 0) > 1;
   const allButton = listed && (
@@ -509,7 +512,10 @@ function Body({
     }
     if (k > 0 && !inPage.has(model.turns[k - 1].n)) return;
     let last = k;
-    while (last + 1 < model.turns.length && !inPage.has(model.turns[last + 1].n))
+    while (
+      last + 1 < model.turns.length &&
+      !inPage.has(model.turns[last + 1].n)
+    )
       last += 1;
     const until = model.turns[last].n;
     let where = "between";
@@ -540,7 +546,11 @@ function Body({
   return (
     <ReaderContext.Provider value={context}>
       <div className="sheet" tabIndex={wide ? undefined : -1}>
-        <section className="claim" ref={column} aria-label={`About this ${one}`}>
+        <section
+          className="claim"
+          ref={column}
+          aria-label={`About this ${one}`}
+        >
           <div className="read">
             <ReadingPlace
               projectId={projectId}
@@ -898,8 +908,7 @@ export default function ConversationReader({ open = true, ...props }) {
         "aria-describedby": "session-reading-why session-reading-state",
         sx: {
           p: 0,
-          width:
-            width === "narrow" ? NARROW_PX : "clamp(960px, 72vw, 1400px)",
+          width: width === "narrow" ? NARROW_PX : "clamp(960px, 72vw, 1400px)",
         },
       }}
     >

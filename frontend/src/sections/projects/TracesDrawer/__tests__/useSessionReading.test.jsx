@@ -28,6 +28,7 @@ import { readingOver } from "../reading/readingModel";
 import useSessionReading, {
   breakOf,
   isLaid,
+  knowsBreak,
   readingOfRow,
 } from "../useSessionReading";
 
@@ -215,6 +216,33 @@ describe("where a session opened from its topic begins", () => {
     const over = readingOver(exchanges, reading);
     expect(isLaid(over, exchanges)).toBe(true);
     expect(breakOf({ exchanges, reading: null, over })).toBe(1);
+  });
+
+  it("is waited for while its row alone can't tell where it broke", () => {
+    const { exchanges, reading } = talkOf(broke({ broke_turn: 2 }));
+    const knows = (extra, waiting) => {
+      const quotes = [{ text: "It is not on my card", turn: 2 }];
+      const known = { ...row({ diagnosis: found({ quotes, ...extra }) }) };
+      const over = readingOver(exchanges, readingOfRow(known, TOPIC));
+      return knowsBreak({ exchanges, over, waiting });
+    };
+    expect(knows({ broke_turn: 2 }, true)).toBe(false);
+    // Nothing more is on its way: it opens at its beginning.
+    expect(knows({ broke_turn: 2 }, false)).toBe(true);
+    expect(knows({ failure_present: false }, true)).toBe(true);
+    // The words of the reply that broke tell it.
+    const quotes = [{ text: "Yes, it is done.", turn: 2 }];
+    expect(knows({ broke_turn: 2, quotes }, true)).toBe(true);
+    // What the row's words left open the answer says.
+    const over = readingOver(
+      exchanges,
+      readingOfRow(
+        row({ diagnosis: found({ broke_turn: 2, quotes: [] }) }),
+        TOPIC,
+      ),
+    );
+    expect(over.broke).toBeNull();
+    expect(breakOf({ exchanges, reading, over })).toBe(1);
   });
 
   it("is told by the quotes alone of a recorded call, which is one trace", () => {
