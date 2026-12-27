@@ -73,11 +73,12 @@ func (l *ProbeLease) Complete(ctx context.Context, err error) {
 		l.Abandon()
 		return
 	}
-	// An answer that is here in full came in time, also when it was worked on until after
-	// the end of the call.
-	inFull := err == nil && answer.InFull(ctx)
-	if ctx.Err() != nil && !inFull && !models.ProviderFailureAnswer(err) {
-		err = ctx.Err()
+	if ctx.Err() != nil && !models.ProviderFailureAnswer(err) {
+		// A provider that delivered its last byte before the deadline came in time: after
+		// that the gateway waited for memory or a turn, or ran its own work.
+		if err != nil || !answer.ProviderFinishedInTime(ctx) {
+			err = ctx.Err()
+		}
 	}
 	l.once.Do(func() {
 		if l.breaker != nil {

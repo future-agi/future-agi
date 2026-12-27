@@ -302,11 +302,12 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		var resp *models.CompletionResponse
-		err := h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
+		callCtx, _ := answer.NewProviderDoneClock(ctx)
+		err := h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
 			start := time.Now()
 			var callErr error
-			resp, callErr = provider.TextCompletion(ctx, req)
-			h.recordProviderOutcome(ctx, provider, answer.Elapsed(ctx, start), callErr)
+			resp, callErr = provider.TextCompletion(callCtx, req)
+			h.recordProviderOutcome(callCtx, provider, answer.Elapsed(callCtx, start), callErr)
 			return callErr
 		})
 		if err != nil {
@@ -401,9 +402,10 @@ func chatAnswerFromCompletion(resp *models.CompletionResponse) *models.ChatCompl
 func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider) {
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		var resp *models.ChatCompletionResponse
-		err := h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
+		callCtx, _ := answer.NewProviderDoneClock(ctx)
+		err := h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
 			var callErr error
-			resp, callErr = h.callChatProvider(ctx, provider, rc.Request)
+			resp, callErr = h.callChatProvider(callCtx, provider, rc.Request)
 			return callErr
 		})
 		if err != nil {

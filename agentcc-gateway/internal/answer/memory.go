@@ -76,8 +76,8 @@ type holder struct {
 	reading int         // answers that are read now
 	ended   bool
 	waits   []wait
-	inFull  bool    // the last answer was read to its end
-	places  []place // of the provider calls that have not ended
+	done    providerDoneStamp // when the last answer was here
+	places  []place           // of the provider calls that have not ended
 
 	late     time.Duration // the waits of the answers that were here
 	lateNow  int           // answers that are here and wait
@@ -101,7 +101,7 @@ type wait struct {
 // done gives back what the request holds.
 func WithMemory(ctx context.Context, m *Memory, caller string, weight Weight) (_ context.Context, done func()) {
 	h := &holder{memory: m, caller: caller, weight: weight}
-	return context.WithValue(ctx, holderKey{}, h), h.done
+	return context.WithValue(ctx, holderKey{}, h), h.finish
 }
 
 // WithOwnMemory returns ctx for a call that holds what it reads apart from the request
@@ -118,7 +118,7 @@ func holderOf(ctx context.Context) *holder {
 	return &holder{}
 }
 
-func (h *holder) done() {
+func (h *holder) finish() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.ended = true
@@ -144,28 +144,24 @@ func Sent(ctx context.Context) {
 	}
 }
 
-// Elapsed is time.Since(start) for a call of the request of ctx, less the time for which
-// its answers have waited for memory since then: what the provider needed.
+// Elapsed is what the provider needed for a call of the request of ctx that began at start:
+// until its last byte was here, or until now, less the time for which its answers have
+// waited for memory until then. The waits after the last byte are not in it.
 func Elapsed(ctx context.Context, start time.Time) time.Duration {
+	end, ok := ProviderDone(ctx)
+	if !ok || end.Before(start) {
+		end = time.Now()
+	}
 	h := holderOf(ctx)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	elapsed := time.Since(start)
+	elapsed := end.Sub(start)
 	for _, w := range h.waits {
-		if !w.from.Before(start) {
+		if !w.from.Before(start) && w.from.Before(end) {
 			elapsed -= w.time
 		}
 	}
 	return max(elapsed, 0) // two answers can wait at once
-}
-
-// InFull reports whether the last answer of the request of ctx was read to its end. Then
-// the provider has answered in time, also when the time of the call ended after that.
-func InFull(ctx context.Context) bool {
-	h := holderOf(ctx)
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.inFull
 }
 
 // waitedError is the error of an answer that has waited for memory before it ended.
@@ -210,6 +206,7 @@ func ReadSound(ctx context.Context, sound io.ReadCloser, max int64) ([]byte, err
 
 func (h *holder) read(ctx context.Context, resp *http.Response, max int64, decoded bool) ([]byte, error) {
 	h.begin()
+	setProviderDone(ctx, nil)
 	var share *room.Share
 	var sent int64
 	defer func() { h.end(share, sent) }()
@@ -239,6 +236,7 @@ func (h *holder) read(ctx context.Context, resp *http.Response, max int64, decod
 		}
 		return a.whole(), err // nobody decodes it
 	}
+	MarkProviderDone(ctx)
 	if a.text != nil {
 		a.text.Arrived(a.size)
 	}
@@ -267,9 +265,6 @@ func (h *holder) read(ctx context.Context, resp *http.Response, max int64, decod
 		}
 		sent = weight.Sent*a.size + count.memory
 	}
-	h.mu.Lock()
-	h.inFull = true
-	h.mu.Unlock()
 	return a.whole(), nil
 }
 
@@ -280,7 +275,6 @@ func (h *holder) begin() {
 	defer h.mu.Unlock()
 	h.drop()
 	h.reading++
-	h.inFull = false
 }
 
 // end keeps share until the request ends. When another answer is read at the same time,
@@ -307,8 +301,8 @@ func HoldsPlace(ctx context.Context, provider any, leave func()) {
 	h := holderOf(ctx)
 	h.mu.Lock()
 	h.places = append(h.places, place{provider: provider, leave: leave})
-	h.inFull = false // the answer of this call is not here yet
 	h.mu.Unlock()
+	setProviderDone(ctx, nil) // the answer of this call is not here yet
 }
 
 // LeavesPlace says that such a call has ended, and reports whether its place was given

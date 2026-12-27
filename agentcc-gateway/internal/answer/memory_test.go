@@ -58,7 +58,7 @@ func TestReadReturnsTheTextOfEveryLength(t *testing.T) {
 					if err != nil || string(got) != want {
 						t.Errorf("%s, at most %d: %d bytes and %v, want %d", name, most, len(got), err, len(want))
 					}
-					if done(); !InFull(ctx) {
+					if done(); !ProviderFinishedInTime(ctx) {
 						t.Errorf("%s: the answer was not read in full", name)
 					}
 				}
@@ -73,8 +73,8 @@ func TestReadKeepsTheErrorAndWhatCame(t *testing.T) {
 	ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
 	defer done()
 	resp := response(io.MultiReader(strings.NewReader(text), iotest.ErrReader(io.ErrUnexpectedEOF)))
-	if got, err := Read(ctx, resp, 10*mib); err != io.ErrUnexpectedEOF || string(got) != text || InFull(ctx) || HasWaited(err) {
-		t.Errorf("%d bytes and %v, in full %t", len(got), err, InFull(ctx))
+	if got, err := Read(ctx, resp, 10*mib); err != io.ErrUnexpectedEOF || string(got) != text || ProviderFinishedInTime(ctx) || HasWaited(err) {
+		t.Errorf("%d bytes and %v, in full %t", len(got), err, ProviderFinishedInTime(ctx))
 	}
 	allFree(t, m)
 }
@@ -157,8 +157,8 @@ func TestAnAnswerThatIsHereIsNotLost(t *testing.T) {
 		resp.Request = (&http.Request{}).WithContext(call)
 		start := time.Now()
 		got, err := Read(call, resp, 10*mib)
-		if len(got) != 9*mib || err != nil || !InFull(ctx) || call.Err() == nil {
-			t.Errorf("%d bytes and %v, in full %t", len(got), err, InFull(ctx))
+		if len(got) != 9*mib || err != nil || !ProviderFinishedInTime(ctx) || call.Err() == nil {
+			t.Errorf("%d bytes and %v, in full %t", len(got), err, ProviderFinishedInTime(ctx))
 		}
 		if whole, own := time.Since(start), Elapsed(ctx, start); whole != time.Minute || own != 0 {
 			t.Errorf("the call took %v, the provider %v", whole, own)
@@ -374,4 +374,56 @@ func TestSoundTakesMemoryAndIsNotCounted(t *testing.T) {
 		done()
 		allFree(t, m)
 	})
+}
+
+// The provider's time is without each wait of the gateway, once: for memory while the
+// answer arrives, for its turn, and for memory after that.
+func TestTheTimeOfTheProviderHasNoWaitOfTheGateway(t *testing.T) {
+	const arrives, memory, turn, work = 3 * time.Second, 5 * time.Second, 7 * time.Second, 11 * time.Second
+	for name, clock := range map[string]func(context.Context) context.Context{
+		"a clock for each attempt": func(ctx context.Context) context.Context { ctx, _ = NewProviderDoneClock(ctx); return ctx },
+		"no clock":                 func(ctx context.Context) context.Context { return ctx },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := NewMemory(1)
+				ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
+				defer done()
+				ctx = WithTurns(ctx, func(int) func() { time.Sleep(turn); return func() {} })
+				// attempt reads an answer that the gateway lets wait, or not, three times.
+				attempt := func(ctx context.Context, waits bool, answers int) (whole, own time.Duration) {
+					ctx = clock(ctx)
+					HoldsPlace(ctx, t, func() {})
+					defer LeavesPlace(ctx, t)
+					start := time.Now()
+					for range answers {
+						texts, others := m.texts.Text("others", 4*usualText), m.work.Share("others")
+						if waits {
+							_, _ = texts.Take(t.Context(), 4*usualText)
+							others.Grow(m.most)
+							time.AfterFunc(memory, texts.Close)
+							time.AfterFunc(memory+arrives+turn+work, others.Close)
+						}
+						resp := response(io.MultiReader(strings.NewReader(strings.Repeat("x", 9*mib)), waitUntil{t.Context(), arrives, io.EOF}))
+						if _, err := Read(ctx, resp, 10*mib); err != nil {
+							t.Error(err)
+						}
+						texts.Close()
+						others.Close()
+					}
+					return time.Since(start), Elapsed(ctx, start)
+				}
+				if whole, own := attempt(ctx, true, 1); own != arrives || whole != memory+arrives+turn+work {
+					t.Errorf("of %v the provider needed %v", whole, own)
+				}
+				if whole, own := attempt(ctx, false, 1); own != arrives || whole != arrives+turn {
+					t.Errorf("of the %v of a second attempt the provider needed %v", whole, own)
+				}
+				// Between two answers of one attempt nobody tells what was whose time.
+				if whole, own := attempt(ctx, false, 2); own != 2*arrives+turn || whole != 2*(arrives+turn) {
+					t.Errorf("of %v for two answers the provider needed %v", whole, own)
+				}
+			})
+		})
+	}
 }

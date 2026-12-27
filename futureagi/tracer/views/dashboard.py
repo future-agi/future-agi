@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from hashlib import blake2b
 from math import isfinite
@@ -41,6 +41,7 @@ from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.models.project import Project
 from tracer.serializers.dashboard import (
     DASHBOARD_EXPORT_SCHEMA_VERSION,
+    DASHBOARD_GRANULARITIES,
     DashboardCreateUpdateSerializer,
     DashboardDetailResponseSerializer,
     DashboardDetailSerializer,
@@ -1628,6 +1629,26 @@ def _dashboard_rollup_expression(metric):
             "uniqExactMerge(uniq_traces_state)",
             "hourly_exact_trace_states",
         )
+    return None
+
+
+# Widest window the widget editor offers at minute (7 days), inclusive of both ends.
+_DASHBOARD_MAX_TIME_BUCKETS = int(timedelta(days=7) / timedelta(minutes=1)) + 1
+_DASHBOARD_GRANULARITY_ORDER = DASHBOARD_GRANULARITIES  # minute..month
+
+
+def _dashboard_bounded_granularity(
+    granularity: str, window_start: datetime, window_end: datetime
+) -> str | None:
+    """Finest allowed granularity at or above the requested one within the ceiling."""
+    order = _DASHBOARD_GRANULARITY_ORDER
+    start = order.index(granularity) if granularity in order else order.index("day")
+    for candidate in order[start:]:
+        buckets = _generate_time_buckets(
+            window_start, window_end, candidate, limit=_DASHBOARD_MAX_TIME_BUCKETS
+        )
+        if len(buckets) <= _DASHBOARD_MAX_TIME_BUCKETS:
+            return candidate
     return None
 
 
@@ -7093,6 +7114,15 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             query_config["granularity"] = long_window_interval(
                 query_config.get("granularity", "day"), window_start, window_end
             )
+        if query_config.get("query_mode") != DISTRIBUTION_QUERY_MODE:
+            bounded = _dashboard_bounded_granularity(
+                query_config.get("granularity", "day"), window_start, window_end
+            )
+            if bounded is None:
+                return self._gm.bad_request(
+                    "time_range is too long for any granularity."
+                )
+            query_config["granularity"] = bounded
 
         ch_client = None
         legacy_analytics = None
