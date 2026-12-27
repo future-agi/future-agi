@@ -470,3 +470,69 @@ def test_failed_emit_stays_against_cap_and_retries_once(
     assert len(attempts) == 2 and len(set(attempts)) == 1
     assert TopicCreditEntry.objects.get().emitted
     assert billing.month_to_date(project) == first
+
+
+# ─── A charge its batch never sent ───────────────────────────────────────────
+def test_a_charge_left_behind_is_sent_once_as_it_was_recorded(
+    cloud, organization, project, emitted
+):
+    """The worker was killed once its batch was stored: the charge is
+    recorded, nothing sends it, and a repeat of the batch owes nothing, as its
+    units are read. It is sent later, also when Topics was turned off since."""
+    from tracer.models.topics import TopicCreditEntry
+
+    _config(project, enabled=False, status=TopicConfigStatus.OFF)
+    billing.owe_units(organization, project, 5, _spend(), "drain:1")
+    assert billing.send_unsent() == 0, "its batch may still send it"
+
+    spent_at = datetime.now(UTC) - timedelta(hours=1)
+    TopicCreditEntry.objects.update(occurred_at=spent_at)
+    owed = TopicCreditEntry.objects.get()
+
+    assert [billing.send_unsent() for _ in range(2)] == [1, 0]
+    [event] = emitted
+    assert (event.event_id, event.org_id) == (str(owed.pk), str(organization.pk))
+    assert event.event_type == "insights_report"
+    assert event.amount == pytest.approx(insights_billing.credits(0.05))
+    # In the month the credits were spent, whenever it is sent.
+    assert event.timestamp == spent_at
+    assert event.properties["source"] == "topics"
+    assert event.properties["project_id"] == str(project.id)
+    assert event.properties["units"] == 5
+    assert "raw_cost_usd" not in event.properties
+    sent = TopicCreditEntry.objects.get()
+    assert sent.emitted and sent.credits == owed.credits
+
+
+def test_a_charge_left_behind_waits_for_a_meter_that_is_down(
+    cloud, organization, project, monkeypatch
+):
+    from tracer.models.topics import TopicCreditEntry
+
+    _config(project)
+    billing.owe_units(organization, project, 5, _spend(), "drain:1")
+    TopicCreditEntry.objects.update(occurred_at=datetime.now(UTC) - timedelta(hours=1))
+    attempts = []
+
+    def flaky(event):
+        attempts.append(event.event_id)
+        if len(attempts) == 1:
+            raise ConnectionError("temporary outage")
+
+    monkeypatch.setattr("ee.usage.services.emitter.emit", flaky)
+    assert [billing.send_unsent() for _ in range(3)] == [0, 1, 0]
+    assert len(attempts) == 2 and len(set(attempts)) == 1
+
+
+def test_nothing_left_behind_is_sent_off_cloud(
+    cloud, organization, project, emitted, monkeypatch
+):
+    from ee.usage.deployment import DeploymentMode
+    from tracer.models.topics import TopicCreditEntry
+
+    _config(project)
+    billing.owe_units(organization, project, 5, _spend(), "drain:1")
+    TopicCreditEntry.objects.update(occurred_at=datetime.now(UTC) - timedelta(hours=1))
+    monkeypatch.setattr(DeploymentMode, "is_cloud", staticmethod(lambda: False))
+    assert billing.send_unsent() == 0
+    assert emitted == []

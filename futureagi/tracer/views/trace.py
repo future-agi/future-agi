@@ -1781,20 +1781,37 @@ def _trace_session_queryset_for_request(request):
 
 
 @primary_required
-def _soft_delete_trace_tree(traces):
+def _soft_delete_trace_tree(traces, *, session_aliases=None):
     """Soft-delete Postgres traces and their dependent spans, evals, and scores.
 
     Callers must enter ``cooperative_pg_response_writer()`` before acquiring any
     row locks so score retirement can advance PG response revisions without
     lock-order inversion.
+
+    ``session_aliases`` is ``read_session_aliases`` of the traces' sessions, a
+    ClickHouse read, for a caller that has entered that writer or holds the
+    project already; without it they are read here, before the project is
+    locked.
     """
-    from tracer.services.analysis_retention import retire_analysis_sources
-    from tracer.services.trace_delete import retire_trace_scores
+    from tracer.services.analysis_retention import (
+        merged_ids,
+        read_session_aliases,
+        retire_analysis_sources,
+        retire_session_copies,
+    )
+    from tracer.services.trace_delete import (
+        retire_merged_copies_later,
+        retire_trace_scores,
+    )
 
     traces = [trace for trace in traces if trace]
     trace_ids = [trace.id for trace in traces]
     if not trace_ids:
         return []
+    if session_aliases is None:
+        session_aliases = read_session_aliases(
+            {trace.session_id for trace in traces if trace.session_id}
+        )
 
     with transaction.atomic(using="default"):
         project_ids = sorted({trace.project_id for trace in traces})
@@ -1814,12 +1831,16 @@ def _soft_delete_trace_tree(traces):
             # buffered reconcile can no longer lock a live task. The project
             # generation alone does not fence that final task-locked write.
             retire_analysis_sources(
-                project_id=project_id,
-                trace_ids=[trace.id for trace in selected],
-                session_ids=[
-                    trace.session_id for trace in selected if trace.session_id
-                ],
+                project_id=project_id, trace_ids=[trace.id for trace in selected]
             )
+            # The sessions they were in may live on: only what was read of a
+            # session as a whole goes, never what was read of its other traces.
+            session_ids, unchecked = merged_ids(
+                {trace.session_id for trace in selected if trace.session_id},
+                session_aliases,
+            )
+            retire_session_copies(project_id=project_id, session_ids=session_ids)
+            retire_merged_copies_later(project_id, unchecked)
 
         now = timezone.now()
         # CH25: queue ClickHouse tombstones for the traces' mirrored spans on commit.
@@ -1851,9 +1872,11 @@ def _soft_delete_trace_tree(traces):
                     match_unstamped=True,
                 )
 
+            # Deleted ones too: an Ask run that read these traces has just been
+            # ended (retire_analysis_sources), and its results go with them.
             task_ids = [
                 str(task_id)
-                for task_id in EvalTask.no_workspace_objects.filter(
+                for task_id in EvalTask._base_manager.filter(
                     project_id=project_id
                 ).values_list("id", flat=True)
             ]
@@ -2755,12 +2778,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         return query_Set
 
     def perform_destroy(self, instance):
+        from tracer.services.analysis_retention import read_session_aliases
         from tracer.services.derived_metrics.pg_response_hooks import (
             cooperative_pg_response_writer,
         )
 
+        # A ClickHouse read, so before the writer: every other one waits for it.
+        session_aliases = read_session_aliases(
+            [instance.session_id] if instance.session_id else []
+        )
         with cooperative_pg_response_writer():
-            _soft_delete_trace_tree([instance])
+            _soft_delete_trace_tree([instance], session_aliases=session_aliases)
 
     def get_renderers(self):
         renderers = super().get_renderers()

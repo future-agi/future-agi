@@ -29,6 +29,7 @@ from typing import Any
 
 import numpy as np
 import structlog
+from django.db import transaction
 from django.utils import timezone
 
 from ee.agenthub.topics import embed
@@ -322,6 +323,70 @@ def _name(inside, outside, context: str, model_allowed: bool) -> tuple[str, str]
     return name, description
 
 
+def _store_item(
+    project,
+    lens: str,
+    members: list,
+    prior: list,
+    fields: dict,
+    *,
+    item_id=None,
+    **named,
+):
+    """Stores the suggestion found in ``members`` (nearest first; ``prior``
+    holds last week's near it): the open item ``item_id``, or a new one with
+    ``named``. Returns it, or None when nothing was stored.
+
+    The run loaded the units and the open items before it asked a model for
+    names, and either may have changed since. So the project is taken first,
+    as a removal takes it: a unit removed meanwhile is no longer quoted or
+    counted as one the item was found in, and an item a person has decided is
+    left as it is. Only what the run found is written."""
+    from tracer.models.topics import TopicReviewItem, TopicReviewState
+
+    with transaction.atomic():
+        store.lock_project(project)
+        ids = [fact.pk for fact in (*members, *prior)]
+        live = set(store.facts(project).filter(pk__in=ids).values_list("pk", flat=True))
+        members = [fact for fact in members if fact.pk in live]
+        if not members:
+            return None
+        first_seen = min(
+            (f.started_at for f in members if f.started_at is not None), default=None
+        )
+        fields = {**fields, "quotes": _quotes(members)}
+        if item_id is None:
+            item = TopicReviewItem.objects.create(
+                project=project,
+                lens=lens,
+                first_seen=first_seen,
+                state=TopicReviewState.OPEN,
+                **fields,
+                **named,
+            )
+        else:
+            still_open = (
+                TopicReviewItem.no_workspace_objects.select_for_update()
+                .filter(pk=item_id, state=TopicReviewState.OPEN)
+                .first()
+            )
+            if still_open is None:
+                return None
+            item = still_open
+            if first_seen is not None and (
+                item.first_seen is None or first_seen < item.first_seen
+            ):
+                fields["first_seen"] = first_seen
+            for key, value in fields.items():
+                setattr(item, key, value)
+            item.save(update_fields=[*fields, "updated_at"])
+        # The units it was found in, this week's and last week's near it:
+        # adding or merging it takes exactly these (``store.mark_suggestion``).
+        found_in = [pk for pk in ids if pk in live]
+        store.mark_suggestion(project, lens, found_in, item.id)
+    return item
+
+
 def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
     """C5 for one lens: the review items written or updated tonight."""
     from tracer.models.project import Project
@@ -422,15 +487,11 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
                 + [(fact, prior_scale) for fact in cluster["prior"]],
                 now,
             ),
-            "quotes": _quotes(ordered),
             "centroid": [float(x) for x in centre],
             "embed_model": model,
             "centroid_ref": f"{model}:{_stable(centre.round(6).tolist())[:12]}",
             "merge_suggestion": _nearest_topic(project, lens, centre, model),
         }
-        first_seen = min(
-            (f.started_at for f in ordered if f.started_at is not None), default=None
-        )
         existing = next(
             (
                 item
@@ -439,37 +500,31 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
             ),
             None,
         )
-        # The units it was found in, this week's and last week's near it:
-        # adding or merging it takes exactly these (``store.mark_suggestion``).
-        member_ids = [f.id for f in ordered] + [f.id for f in cluster["prior"]]
         if existing is not None:
-            for key, value in fields.items():
-                setattr(existing, key, value)
-            if first_seen is not None and (
-                existing.first_seen is None or first_seen < existing.first_seen
-            ):
-                existing.first_seen = first_seen
-            existing.save()
-            store.mark_suggestion(lens, member_ids, existing.id)
-            written.append(existing)
+            item = _store_item(
+                project, lens, ordered, cluster["prior"], fields, item_id=existing.id
+            )
+            if item is not None:
+                decided[decided.index(existing)] = item
+                written.append(item)
             continue
         context = context_for(lens, config, ordered)
         name, description = _name(inside, outside, context, model_allowed)
         name = " ".join(str(name or "").split())[:255]
         if not name or name.lower() == MIXED:
             continue
-        item = TopicReviewItem.objects.create(
-            project=project,
-            lens=lens,
+        item = _store_item(
+            project,
+            lens,
+            ordered,
+            cluster["prior"],
+            fields,
             proposed_name=name,
             description=description or "",
-            first_seen=first_seen,
-            state=TopicReviewState.OPEN,
-            **fields,
         )
-        store.mark_suggestion(lens, member_ids, item.id)
-        decided.append(item)
-        written.append(item)
+        if item is not None:
+            decided.append(item)
+            written.append(item)
     logger.info(
         "topics_emerging",
         project_id=str(project.id),

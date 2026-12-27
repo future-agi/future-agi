@@ -345,6 +345,36 @@ def load_turns(project_id, unit: str, unit_ids) -> dict[str, dict]:
     return out
 
 
+def was_deleted(project_id, unit: str, unit_id: str) -> bool:
+    """Whether a unit whose text is gone was deleted, rather than aged out or
+    never kept: it is marked deleted in Postgres, or every span ClickHouse
+    still holds of it is a tombstone (a trace sent by a collector has no
+    Postgres row). A session is looked for under its merged ids too. Raises
+    when either can't be read."""
+    from tracer.services.analysis_retention import (
+        deleted_source_ids,
+        equivalent_session_ids,
+    )
+    from tracer.services.clickhouse.v2 import collector_tombstones
+
+    whole_session = unit != "traces"
+    traces, sessions = deleted_source_ids(
+        project_id,
+        trace_ids=[] if whole_session else [unit_id],
+        session_ids=[unit_id] if whole_session else [],
+    )
+    if traces or sessions:
+        return True
+    if not collector_tombstones.clickhouse_reads_enabled():
+        return False
+    if not whole_session:
+        return collector_tombstones.every_span_deleted(project_id, trace_ids=[unit_id])
+    merged = {str(uuid.UUID(value)) for value in equivalent_session_ids([unit_id])}
+    return collector_tombstones.every_span_deleted(
+        project_id, session_ids=sorted(merged)
+    )
+
+
 def _stamp(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
 
