@@ -21,7 +21,7 @@ import {
   UNFINISHED_LABEL,
   vendorCleanupWarning,
 } from "./connection-cleanup";
-import { serverStartTarget } from "../connect-flow";
+import { LEAVE_WARNING, serverStartTarget } from "../connect-flow";
 import { CONNECTORS_OFF } from "../mcp-turn-on";
 import { useDisconnectAccount } from "../hooks/useConnectorCatalog";
 import {
@@ -175,6 +175,23 @@ export default function MyConnections({
         )
       : null;
   const { start, pending } = useStartConnect(startScope);
+  // The sign-in that waits for the person's yes to leave for its page. It ends
+  // with the accounts it was started from, and with this list.
+  const [departure, setDeparture] = useState(null);
+  const answer = useRef(null);
+  const answerDeparture = (leaves) => {
+    answer.current?.(leaves);
+    answer.current = null;
+    setDeparture(null);
+  };
+  useEffect(
+    () => () => {
+      answer.current?.(false);
+      answer.current = null;
+      setDeparture(null);
+    },
+    [startScope],
+  );
   const landedId = landing?.serverId || null;
   // The app's name for a server, as the catalog named it; a server no
   // catalog app owns (a custom MCP server) keeps the id its admin gave it.
@@ -218,7 +235,13 @@ export default function MyConnections({
       landedId === connection.server_id ? landing?.binding || null : null;
     setRefusals((current) => ({ ...current, [connection.server_id]: null }));
     try {
-      await start(connection, binding);
+      await start(connection, binding, {
+        mayLeave: (host) =>
+          new Promise((resolve) => {
+            answer.current = resolve;
+            setDeparture({ id: connection.server_id, host });
+          }),
+      });
     } catch (err) {
       if (binding && BINDING_REFUSALS.has(err?.code)) onBindingSpent();
       setRefusals((current) => ({
@@ -578,6 +601,18 @@ export default function MyConnections({
         </Box>
       )}
 
+      <ConfirmDialog
+        open={Boolean(departure)}
+        onClose={() => answerDeparture(false)}
+        onConfirm={() => answerDeparture(true)}
+        title={departure ? `Sign in to ${labelOf(departure.id)}?` : ""}
+        message={
+          departure
+            ? `This sign-in is for the server at ${departure.host}. ${LEAVE_WARNING}`
+            : ""
+        }
+        confirmLabel="Continue"
+      />
       <ConfirmDialog
         open={Boolean(confirming)}
         onClose={() => setConfirming(null)}
