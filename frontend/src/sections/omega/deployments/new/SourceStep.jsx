@@ -8,6 +8,7 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 
 import { OMEGA_DEPLOY_CONTROL_PLANE as controlPlane } from "src/config-global";
+import DeployFromTerminal from "src/sections/omega/code/DeployFromTerminal";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
@@ -192,14 +193,15 @@ Picker.propTypes = {
   busy: PropTypes.bool,
 };
 
-function CliSource({ onUseBundle }) {
+function CliSource({ onUseBundle, project }) {
   return (
     <Box
       data-testid="cli-source"
       sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
     >
-      <Typography typography="s1" color="text.secondary">
-        Bundle the project with the Omega CLI, then upload the file here. The
+      <DeployFromTerminal project={project} />
+      <Typography typography="s1" color="text.secondary" sx={{ mt: 1 }}>
+        Or bundle the project with the Omega CLI and upload the file here. The
         bundle leaves out local state, dependencies and files that may hold
         secrets.
       </Typography>
@@ -235,7 +237,10 @@ function CliSource({ onUseBundle }) {
   );
 }
 
-CliSource.propTypes = { onUseBundle: PropTypes.func.isRequired };
+CliSource.propTypes = {
+  onUseBundle: PropTypes.func.isRequired,
+  project: PropTypes.object,
+};
 
 /** Step 1: where the project comes from. Calls onReady(bundle) once it checks out. */
 export default function SourceStep({
@@ -247,6 +252,7 @@ export default function SourceStep({
   tracingSavedOn,
   installsPackages,
   hasPython,
+  project,
 }) {
   const cliReleased = useOmegaPart(OMEGA_PART.DEPLOY_CLI);
   const langgraphReleased = useOmegaPart(OMEGA_PART.DEPLOY_LANGGRAPH_JS);
@@ -325,7 +331,7 @@ export default function SourceStep({
         ))}
       </ToggleButtonGroup>
       {mode === "hub" ? null : mode === "cli" ? (
-        <CliSource onUseBundle={() => setMode("archive")} />
+        <CliSource onUseBundle={() => setMode("archive")} project={project} />
       ) : (
         <Picker kind={mode} onPicked={read} busy={busy} />
       )}
@@ -393,4 +399,6 @@ SourceStep.propTypes = {
   installsPackages: PropTypes.bool,
   /** Whether agents on the server have Python; undefined when it does not say. */
   hasPython: PropTypes.bool,
+  /** What the form says of this version, for the command line. */
+  project: PropTypes.object,
 };

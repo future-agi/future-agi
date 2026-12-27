@@ -14,6 +14,7 @@ import { projectWords } from "src/sections/omega/shell/switches";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
 import CodeButton from "../code/CodeButton";
+import DeployFromTerminal from "../code/DeployFromTerminal";
 import { deploymentListRequests } from "../code/deploymentRequests";
 import {
   useCredentials,
@@ -284,6 +285,7 @@ function ListBody() {
             <CodeButton
               requests={deploymentListRequests()}
               subject="Deployments"
+              lead={<DeployFromTerminal />}
             />
           )}
           <SecretsButton />

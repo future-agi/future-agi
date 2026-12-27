@@ -8,7 +8,11 @@ from rest_framework import serializers
 
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.serializers.notification_filters import NotificationFiltersSerializer
-from agentcc.services.alert_dispatcher import threshold_errors, wanted_pending
+from agentcc.services.alert_dispatcher import (
+    BUDGET_EVENTS,
+    threshold_errors,
+    wanted_pending,
+)
 from agentcc.services.email_sender import VERIFY_CERTIFICATE
 from agentcc.services.notification_filters import FilterError, normalize_filters
 from agentcc.services.url_safety import (
@@ -379,8 +383,20 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
         for attr, value in attrs.items():
             setattr(alert, attr, value)
         state["pending"] = wanted_pending(alert, state.get("pending"))
-        if not wanted_pending(alert, {"budget.exceeded": True}):
+        wanted_budgets = set(wanted_pending(alert, dict.fromkeys(BUDGET_EVENTS, True)))
+        if not wanted_budgets:
             state["sending"] = {}  # not told, and not to wait either
+        elif isinstance(state.get("sending"), dict):
+            state["sending"] = {
+                k: v
+                for k, v in state["sending"].items()
+                if (
+                    v.get("event", "budget.exceeded")
+                    if isinstance(v, dict)
+                    else "budget.exceeded"
+                )
+                in wanted_budgets
+            }
         alert.dispatch_state = state
         alert.save(update_fields=written)
         return alert

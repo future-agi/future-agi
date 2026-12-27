@@ -573,7 +573,7 @@ describe("AutoReloadSettingsCard", () => {
     ).toBeDisabled();
   });
 
-  it("displays unified single credit wallet copy mentioning $10 sign-up + $10 card-verified credits (OME-1594)", async () => {
+  it("names one credit wallet, and no sign-up credit that an organization from before does not get", async () => {
     const { default: AutoReloadSettingsCard } = await import(
       "../AutoReloadSettingsCard"
     );
@@ -584,10 +584,30 @@ describe("AutoReloadSettingsCard", () => {
     );
 
     expect(
-      screen.getByText(/\$10 sign-up \+ \$10 card-verified credits/i),
+      screen.getByText(/single credit wallet applies across all platform usage/i),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/sign-up/i)).not.toBeInTheDocument();
+  });
+
+  it("shows the server's reason when a save is refused", async () => {
+    mockPut.mockRejectedValue({
+      statusCode: 400,
+      result: "Auto-reload needs a saved card.",
+    });
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+    fireEvent.click(
+      await screen.findByLabelText("Enable automatic credit reload"),
+    );
+    fireEvent.click(screen.getByLabelText("Authorize automatic credit reload"));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Save auto-reload settings/i }),
+    );
+
     expect(
-      screen.getByText(/single credit wallet/i),
+      await screen.findByText("Auto-reload needs a saved card."),
     ).toBeInTheDocument();
   });
 

@@ -31,7 +31,9 @@ func newQuotaPlugin(cfg *config.Config, shared *redisstate.Client) (*quotaplugin
 			return nil, nil
 		}
 		slog.Info("quota enforcement enabled", "redis", "shared")
-		return quotaplugin.New(shared.Redis(), true), nil
+		plugin := quotaplugin.New(shared.Redis(), true)
+		plugin.WaitForTurn(shared.CheckTurns().Take)
+		return plugin, nil
 	}
 
 	opts, err := quotaRedisOptions(cfg.Redis.QuotaURL)
@@ -55,7 +57,9 @@ func newQuotaPlugin(cfg *config.Config, shared *redisstate.Client) (*quotaplugin
 		}
 		slog.Warn("requests are refused until the Redis of AGENTCC_QUOTA_REDIS_URL answers", "reason", reason)
 	}
-	return quotaplugin.New(client, true), nil
+	plugin := quotaplugin.New(client, true)
+	plugin.WaitForTurn(redisstate.NewCheckTurns(client.Options().PoolSize).Take)
+	return plugin, nil
 }
 
 // unfilledVariable is a $(NAME) that Kubernetes left as it was, because no

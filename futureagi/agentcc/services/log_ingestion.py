@@ -223,6 +223,8 @@ def _event_types(entry):
         events.append("guardrail.triggered")
     if entry.get("error_code") in BUDGET_ERROR_CODES:
         events.append("budget.exceeded")
+    if _budget_warnings(entry):
+        events.append("budget.warning")
     return events
 
 
@@ -288,20 +290,15 @@ def _budget_dedupe_key(entry):
     )
 
 
-def _budget_key_expiry(entry):
-    """When the key's budget period is over (None: it never ends)."""
-    refusal = _budget_refusal(entry)
-    if refusal is None:
-        day = _entry_time(entry).replace(hour=0, minute=0, second=0, microsecond=0)
-        return day + timedelta(days=1)
-    start = refusal["period_start"]
-    if refusal["period"] == "total":
+def _budget_period_expiry(period, start):
+    """When a budget period starting at ``start`` (UTC) ends (None: never)."""
+    if period == "total":
         return None
-    if refusal["period"] == "daily":
+    if period == "daily":
         return start + timedelta(days=1)
-    if refusal["period"] == "weekly":
+    if period == "weekly":
         return start + timedelta(days=7)
-    if refusal["period"] == "monthly":
+    if period == "monthly":
         year, month = divmod(start.month, 12)
         year, month = start.year + year, month + 1
         return start.replace(
@@ -313,14 +310,146 @@ def _budget_key_expiry(entry):
     return start + timedelta(days=31)
 
 
-def _claim_webhook_budget_keys(candidates):
-    """The ids (``id()``) of the budget.exceeded events to write.
+def _budget_key_expiry(entry):
+    """When the key's budget period is over (None: it never ends)."""
+    refusal = _budget_refusal(entry)
+    if refusal is None:
+        day = _entry_time(entry).replace(hour=0, minute=0, second=0, microsecond=0)
+        return day + timedelta(days=1)
+    return _budget_period_expiry(refusal["period"], refusal["period_start"])
 
-    ``candidates``: (webhook, entry, event) for each budget refusal a
-    webhook's filters route to it, in batch order. Each webhook receives one
-    budget.exceeded per budget level and period; the keys it already received
-    are kept on its row (budget_event_keys) until their period is over, so a
-    burst of refused requests, in one batch or across batches, sends one
+
+def _budget_warnings(entry):
+    """Validated budget threshold crossings stamped by the gateway on ``entry``.
+
+    Returns a list of dicts with ``level``, ``period``, ``period_start`` (UTC
+    datetime), ``threshold`` (float in (0, 1]), ``threshold_percent`` (float),
+    ``spend`` (float | None), and ``limit`` (float | None). Malformed items are
+    ignored so untrusted or partial metadata never breaks ingestion.
+    """
+    metadata = entry.get("metadata")
+    if not isinstance(metadata, dict):
+        return []
+    raw = metadata.get("budget_warnings")
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (ValueError, TypeError):
+            return []
+    if not isinstance(raw, list):
+        return []
+
+    entry_time = _entry_time(entry)
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        level = _metadata_text(item, "level")
+        if not level or len(level) > MAX_BUDGET_LEVEL_LEN:
+            continue
+        if level != "org" and not (
+            level.startswith(_BUDGET_LEVEL_PREFIXES) and level.split(":", 1)[1]
+        ):
+            continue
+        start = _parse_datetime(_metadata_text(item, "period_start"))
+        if not isinstance(start, datetime):
+            continue
+        start = (start if start.tzinfo else start.replace(tzinfo=UTC)).astimezone(UTC)
+        if start > entry_time + _BUDGET_PERIOD_SKEW:
+            continue
+        raw_threshold = item.get("threshold")
+        if isinstance(raw_threshold, bool) or raw_threshold is None:
+            continue
+        try:
+            threshold = float(raw_threshold)
+        except (TypeError, ValueError):
+            continue
+        if not (0 < threshold <= 1):
+            continue
+        period = _metadata_text(item, "period")
+        period = period if period in _BUDGET_PERIODS else None
+        spend = _optional_non_negative_float(item.get("spend"))
+        limit = _optional_non_negative_float(item.get("limit"))
+        out.append(
+            {
+                "level": level,
+                "period": period,
+                "period_start": start,
+                "threshold": threshold,
+                "threshold_percent": round(threshold * 100, 2),
+                "spend": spend,
+                "limit": limit,
+            }
+        )
+    return out
+
+
+def _optional_non_negative_float(value):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 0 else None
+
+
+def _budget_warning_dedupe_key(warning):
+    """What a budget.warning is sent once per, within a subscriber."""
+    threshold_tag = f"{warning['threshold']:.6f}".rstrip("0").rstrip(".")
+    return "|".join(
+        (
+            "warn",
+            warning["level"],
+            _utc_text(warning["period_start"]),
+            threshold_tag,
+        )
+    )
+
+
+def _budget_warning_key_expiry(warning):
+    return _budget_period_expiry(warning["period"], warning["period_start"])
+
+
+def _budget_warning_message(warning):
+    pct = f"{warning['threshold_percent']:g}%"
+    level = warning["level"]
+    period = f" {warning['period']}" if warning.get("period") else ""
+    if warning.get("spend") is not None and warning.get("limit") is not None:
+        return (
+            f"{level} budget reached {pct} "
+            f"(${warning['spend']:.2f} of ${warning['limit']:.2f}{period} limit)"
+        )
+    return f"{level} budget reached {pct} of{period} limit"
+
+
+def _budget_warning_fields(warning):
+    fields = {
+        "budget_level": warning["level"],
+        "budget_period": warning["period"],
+        "budget_period_start": _utc_text(warning["period_start"]),
+        "threshold": warning["threshold"],
+        "threshold_percent": warning["threshold_percent"],
+        "warning_message": _budget_warning_message(warning),
+    }
+    if warning.get("spend") is not None:
+        fields["spend"] = warning["spend"]
+    if warning.get("limit") is not None:
+        fields["limit"] = warning["limit"]
+    return {k: v for k, v in fields.items() if v is not None}
+
+
+def _claim_webhook_budget_keys(candidates):
+    """The ids (``id()``) of the budget events to write.
+
+    ``candidates``: (webhook, dedupe_key, expires, event) for each budget
+    exceeded/warning event a webhook's filters route to it, in batch order.
+    Each webhook receives one budget.exceeded per budget level and period, and
+    one budget.warning per budget level, period, and threshold; the keys it
+    already received are kept on its row (budget_event_keys) until their period
+    is over, so a burst of requests, in one batch or across batches, sends one
     event, not one per request. Runs inside the caller's transaction: the
     webhook rows stay locked until the events are written, so concurrent
     ingests of one org never both claim a key.
@@ -334,8 +463,14 @@ def _claim_webhook_budget_keys(candidates):
     from agentcc.services.alert_dispatcher import claim_budget_key
 
     by_webhook: dict = {}
-    for webhook, entry, event in candidates:
-        by_webhook.setdefault(webhook.id, []).append((entry, event))
+    for candidate in candidates:
+        if len(candidate) == 3:
+            webhook, entry, event = candidate
+            dedupe_key = _budget_dedupe_key(entry)
+            expires = _budget_key_expiry(entry)
+        else:
+            webhook, dedupe_key, expires, event = candidate
+        by_webhook.setdefault(webhook.id, []).append((dedupe_key, expires, event))
 
     now = timezone.now()
     claimed: set[int] = set()
@@ -347,11 +482,11 @@ def _claim_webhook_budget_keys(candidates):
     for webhook in locked:
         budget_keys = webhook.budget_event_keys
         changed = False
-        for entry, event in by_webhook[webhook.id]:
+        for dedupe_key, expires, event in by_webhook[webhook.id]:
             budget_keys, new = claim_budget_key(
                 budget_keys,
-                _budget_dedupe_key(entry),
-                _budget_key_expiry(entry),
+                dedupe_key,
+                expires,
                 now,
             )
             if new:
@@ -480,6 +615,30 @@ def _dispatch_webhook_events(org, logs, keys=None):
                 # request it was.
                 if not matches(webhook.filters, entry, event_type, key):
                     continue
+                if event_type == "budget.warning":
+                    for warning in _budget_warnings(entry):
+                        event = AgentccWebhookEvent(
+                            organization=org,
+                            webhook=webhook,
+                            event_type=event_type,
+                            payload={
+                                **base_payload,
+                                **route_fields(entry, webhook.filters, *key),
+                                **_budget_warning_fields(warning),
+                                "event": event_type,
+                            },
+                            status=AgentccWebhookEvent.PENDING,
+                        )
+                        events_to_create.append(event)
+                        budget_candidates.append(
+                            (
+                                webhook,
+                                _budget_warning_dedupe_key(warning),
+                                _budget_warning_key_expiry(warning),
+                                event,
+                            )
+                        )
+                    continue
                 events_to_create.append(
                     AgentccWebhookEvent(
                         organization=org,
@@ -494,7 +653,14 @@ def _dispatch_webhook_events(org, logs, keys=None):
                     )
                 )
                 if event_type == "budget.exceeded":
-                    budget_candidates.append((webhook, entry, events_to_create[-1]))
+                    budget_candidates.append(
+                        (
+                            webhook,
+                            _budget_dedupe_key(entry),
+                            _budget_key_expiry(entry),
+                            events_to_create[-1],
+                        )
+                    )
 
     # A webhook's budget keys are claimed and its events written in one
     # transaction, so a failed write never spends a key without an event.
@@ -506,7 +672,8 @@ def _dispatch_webhook_events(org, logs, keys=None):
                 events_to_create = [
                     event
                     for event in events_to_create
-                    if event.event_type != "budget.exceeded" or id(event) in claimed
+                    if event.event_type not in ("budget.exceeded", "budget.warning")
+                    or id(event) in claimed
                 ]
             if events_to_create:
                 AgentccWebhookEvent.no_workspace_objects.bulk_create(
@@ -560,21 +727,36 @@ def _send_email_alerts(org, logs, keys=None):
             continue
         # An alert emails only about the keys, metadata and status
         # classes its filters name.
-        events = [
-            _alert_event(event_type, entry, alert.filters, keys.of(entry))
-            for entry in logs
-            if isinstance(entry, dict)
-            for event_type in _event_types(entry)
-            if event_type in wanted
-            and matches(alert.filters, entry, event_type, keys.of(entry))
-        ]
+        events = []
+        for entry in logs:
+            if not isinstance(entry, dict):
+                continue
+            key = keys.of(entry)
+            for event_type in _event_types(entry):
+                if event_type not in wanted or not matches(
+                    alert.filters, entry, event_type, key
+                ):
+                    continue
+                if event_type == "budget.warning":
+                    for warning in _budget_warnings(entry):
+                        events.append(
+                            _alert_event(
+                                event_type,
+                                entry,
+                                alert.filters,
+                                key,
+                                budget_warning=warning,
+                            )
+                        )
+                else:
+                    events.append(_alert_event(event_type, entry, alert.filters, key))
         if events:
             events_by_alert[alert.id] = events
     if events_by_alert:
         record_request_events(org, events_by_alert)
 
 
-def _alert_event(event_type, entry, filters, key):
+def _alert_event(event_type, entry, filters, key, *, budget_warning=None):
     """One event as alert_dispatcher records it: what the email says about it."""
     from agentcc.services.notification_filters import route_fields
 
@@ -600,6 +782,8 @@ def _alert_event(event_type, entry, filters, key):
             "status_class",
         )
     }
+    if budget_warning is not None:
+        context |= _budget_warning_fields(budget_warning)
     event = {
         "event": event_type,
         "at": _entry_time(entry).isoformat(),
@@ -608,6 +792,9 @@ def _alert_event(event_type, entry, filters, key):
     if event_type == "budget.exceeded":
         event["budget_key"] = _budget_dedupe_key(entry)
         event["budget_key_expires"] = _budget_key_expiry(entry)
+    elif event_type == "budget.warning" and budget_warning is not None:
+        event["budget_key"] = _budget_warning_dedupe_key(budget_warning)
+        event["budget_key_expires"] = _budget_warning_key_expiry(budget_warning)
     return event
 
 
@@ -1396,11 +1583,12 @@ def _ingest_org_logs(org, logs):
         if o.api_key_id not in metering_keys and not _is_platform_funded_entry(e)
     ]
     billed_entries = [e for _, e in billed_pairs]
+    # The row of a refused try stays in the log, but its text is not paid storage.
     stored_bytes = (
         sum(
             _stored_payload_bytes(o)
             for o, e in billed_pairs
-            if not _is_refused_credit_repeat(e)
+            if not _refused_by_usage_limit(e) and not _is_refused_credit_repeat(e)
         )
         if storage_mode in STORED_LOG_MODES
         else 0
@@ -1703,7 +1891,7 @@ def _meter_requests(org, *, entries, logged, stored_bytes, storage_mode):
             org_id=str(org.id),
             stored_bytes=stored_bytes,
             storage_mode=storage_mode,
-            rows=len(entries),
+            rows=sum(1 for e in entries if not _refused_by_usage_limit(e)),
             **own_id(),
         )
         if any(_refused_by_usage_limit(e) for e in entries):

@@ -59,6 +59,7 @@ var chatParams = []chatParam{
 	{"parallel_tool_calls", func(r *ChatCompletionRequest) bool {
 		return r.ParallelToolCalls != nil && !*r.ParallelToolCalls && len(r.Tools) > 0 && !toolChoiceIsNone(r.ToolChoice)
 	}},
+	{"functions", offersOlderFunctions},
 	{"is_error", func(r *ChatCompletionRequest) bool {
 		return slices.ContainsFunc(r.Messages, func(m Message) bool { return m.IsError })
 	}},
@@ -66,6 +67,13 @@ var chatParams = []chatParam{
 	{"file", hasPart("file")},
 	{"image", hasPart("image_url")},
 	{"cache_control", hasCacheMarks},
+}
+
+// offersOlderFunctions reports whether r offers functions in the field from before tools. A
+// function_call beside it is nothing without them.
+func offersOlderFunctions(r *ChatCompletionRequest) bool {
+	var functions []json.RawMessage
+	return extraSet("functions")(r) && (json.Unmarshal(r.Extra["functions"], &functions) != nil || len(functions) > 0)
 }
 
 func hasPart(kind string) func(*ChatCompletionRequest) bool {
@@ -100,18 +108,18 @@ var omittedParams = map[ChatRoute]map[string]bool{
 		"prediction", "web_search_options", "data_sources", "user_security_context", "is_error", "image", "cache_control"),
 	RouteChat: names("is_error", "image", "cache_control"),
 	RouteMessages: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image", "cache_control"),
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "functions", "is_error", "image", "cache_control"),
 	RouteMiniMax: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image", "cache_control"),
+		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "functions", "is_error", "image", "cache_control"),
 	RouteBedrock: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image", "cache_control",
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "functions", "is_error", "image", "cache_control",
 		"custom_tools"),
 	RouteGemini: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "is_error", "image", "cache_control", "custom_tools"),
+		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "functions", "is_error", "image", "cache_control", "custom_tools"),
 	RouteCohere: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
-		"parallel_tool_calls", "is_error", "input_audio", "file", "image", "cache_control", "custom_tools"),
-	RouteAccount: names("n", "custom_tools"),
+		"parallel_tool_calls", "functions", "is_error", "input_audio", "file", "image", "cache_control", "custom_tools"),
+	RouteAccount: names("n", "functions", "custom_tools"),
 }
 
 // someSent holds the settings on a route's list of which the provider takes some

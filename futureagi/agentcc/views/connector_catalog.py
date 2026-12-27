@@ -24,6 +24,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import RefusesSupportSession
+from agentcc import mcp_features
 from agentcc.contracts.gateway_admin import MCPServerOrgConfig
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.permissions import IsOrgGatewayAdmin, may_change_gateway
@@ -222,10 +223,50 @@ def _server_trusts_annotations(cfg: dict[str, Any]) -> bool:
     return parsed.trusted_annotations is True
 
 
+def _sign_in_servers(
+    organization, user, configured: Mapping[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """What the page needs of the organization's servers that people sign in to,
+    by server id: how the account is held, whether this person has one, where
+    they start, and the host it is for, from the ``configured`` servers. A stored
+    key needs none of it."""
+    if user is None or not mcp_features.enabled(mcp_features.UPSTREAM_OAUTH):
+        return {}
+    from agentcc.services import connector_catalog as _catalog_service
+    from agentcc.services.mcp_upstream_oauth import host_of
+
+    hosts = {
+        server_id: host_of(entry.get("url"))
+        for server_id, entry in configured.items()
+        if isinstance(entry, dict)
+    }
+    result: dict[str, dict[str, Any]] = {}
+    for servers in _catalog_service._org_connectors(organization, user).values():
+        for server in servers:
+            mode = server["credential_mode"]
+            shared = bool(server.get("shared_oauth"))
+            if mode != "per_user" and not shared:
+                continue
+            result[server["server_id"]] = {
+                "server_host": hosts.get(server["server_id"]),
+                "credential_mode": mode,
+                "connected": server["connected"],
+                "start_url": server.get("start_url"),
+                **({"start": server["start"]} if "start" in server else {}),
+                **({"accounts": server["accounts"]} if shared else {}),
+            }
+    return result
+
+
 def _org_catalog_servers_by_app(
-    organization, apps_by_id: dict[str, dict[str, Any]] | None = None
+    organization,
+    apps_by_id: dict[str, dict[str, Any]] | None = None,
+    user=None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Return per-app configured MCP server cards enriched with live discovery status.
+
+    ``user`` is the person who reads: a server that people sign in to is
+    connected when they have an account on it, not when it is configured.
 
     With ``apps_by_id``, a server saved under a retired app id (a sunset twin
     such as ``grafana-mcp``) is also listed under the app that replaced it
@@ -233,7 +274,7 @@ def _org_catalog_servers_by_app(
     """
     try:
         config_row = (
-            AgentccOrgConfig.objects.filter(
+            AgentccOrgConfig.no_workspace_objects.filter(
                 organization=organization, is_active=True, deleted=False
             )
             .order_by("-version")
@@ -248,6 +289,7 @@ def _org_catalog_servers_by_app(
         return {}
 
     live_by_id = _live_mcp_server_status(organization)
+    sign_in = _sign_in_servers(organization, user, servers)
     by_app: dict[str, list[dict[str, Any]]] = {}
     for server_key, server_cfg in servers.items():
         if not isinstance(server_key, str) or not server_key:
@@ -301,6 +343,7 @@ def _org_catalog_servers_by_app(
             "tool_count": tool_count,
             "status": status,
             "last_discovered_at": last_discovered_at,
+            **sign_in.get(server_key, {}),
         }
         keys = [target_app]
         if server_key != target_app:
@@ -335,7 +378,10 @@ def _connected_app_ids(
     connected: set[str] = set()
     for app_id, server_cards in by_app.items():
         if any(
-            s.get("enabled") and s.get("reachable") is not False for s in server_cards
+            s.get("enabled")
+            and s.get("reachable") is not False
+            and s.get("connected") is not False
+            for s in server_cards
         ):
             connected.add(app_id)
     return connected
@@ -410,7 +456,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
 
         bundle = _load_catalog_bundle()
         apps_by_id = {app["id"]: app for app in bundle["apps"]}
-        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id)
+        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id, request.user)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         apps = [
             {
@@ -506,7 +552,7 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
         app, chain = resolve_app_alias(app_id, apps_by_id)
         if app is None or is_sunset_app(app):
             return self.gm.not_found(f"Connector app '{app_id}' not found.")
-        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id)
+        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id, request.user)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         effective_app = _apply_effective_managed_readiness(app)
         result = {
@@ -771,6 +817,39 @@ def _effective_provider_credential_card(
     return None
 
 
+def _sign_in_card(app_id: str, provider: Mapping[str, Any]) -> dict[str, Any]:
+    """What the page needs to set up a provider that people sign in to, from the
+    plan it is added with: that this deployment serves it, whose account it can
+    be, and its address. Empty for any other provider, for one that cannot be
+    added, and while upstream sign-in is switched off."""
+    if not mcp_features.enabled(mcp_features.UPSTREAM_OAUTH):
+        return {}
+    from agentcc.services import connector_catalog as _catalog_service
+
+    if not _catalog_service._mcp_oauth(provider):
+        return {}
+    if not _catalog_service._provider_visible(app_id, provider):
+        return {}
+    try:
+        entry = _catalog_service.load_bundle().apps.get(app_id)
+    except _catalog_service.ConnectorCatalogError:
+        return {}  # nothing can be added without the catalogue, so offer nothing
+    plan = entry.plans.get(str(provider.get("id"))) if entry is not None else None
+    if not isinstance(plan, _catalog_service.Plan):
+        return {}
+    return {
+        name: plan.card[name]
+        for name in (
+            "catalog_ref",
+            "account_modes",
+            "url_template",
+            "url_variables",
+            "connect",
+        )
+        if name in plan.card
+    }
+
+
 def _annotate_managed_provider_readiness(
     app_id: str,
     provider: Mapping[str, Any],
@@ -784,7 +863,7 @@ def _annotate_managed_provider_readiness(
         card = _effective_provider_credential_card(provider)
         if card is not None:
             result["credential"] = card
-        return result
+        return {**result, **_sign_in_card(app_id, provider)}
 
     problem = managed_catalog.managed_provider_readiness_problem(
         app_id,

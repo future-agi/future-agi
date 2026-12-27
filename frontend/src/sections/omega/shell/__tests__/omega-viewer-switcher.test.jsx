@@ -119,6 +119,19 @@ describe("dashboard navigation shells mount ProductSwitcher with Viewer explanat
     expect(screen.queryByTestId("omega-console-inbox-dot")).toBeNull();
   });
 
+  it("NavVertical shows an Operator the same 'Ask an admin for access'", async () => {
+    state.orgLevel = 3;
+    state.wsLevel = 2;
+    wrap(<NavVertical openNav onCloseNav={vi.fn()} />);
+
+    await userEvent.click(screen.getByTestId("omega-product-switcher"));
+
+    const menu = screen.getByRole("menu", { name: "Products" });
+    expect(
+      within(menu).getByTestId("omega-product-detail-omega-console"),
+    ).toHaveTextContent("Ask an admin for access");
+  });
+
   it("NavMini renders collapsed ProductSwitcher showing 'Ask an admin for access' after exchange refusal", async () => {
     state.orgLevel = 3;
     state.wsLevel = 3;

@@ -510,10 +510,11 @@ export default function AlertSettingsForm({
     },
   });
 
+  const isUpdate = Boolean(openSheetView && !duplicateAlertName);
+
   const buildMonitorPayload = (data) => {
     const { observation_type, span_attributes_filters } =
       convertFiltersToPayload(data?.filters);
-    const isUpdate = Boolean(openSheetView && !duplicateAlertName);
     const notificationFields = notificationPayload(
       data?.notification,
       defaultValues?.notification,
@@ -729,10 +730,18 @@ export default function AlertSettingsForm({
                     value: `__group_${group.category}`,
                     isGroup: true,
                   },
-                  ...group.options.map((opt) => ({
-                    label: opt.label,
-                    value: opt.value,
-                  })),
+                  ...group.options
+                    .filter(
+                      (opt) =>
+                        !opt.unsupported ||
+                        (isUpdate &&
+                          (alertRuleDetails?.metricType ??
+                            alertRuleDetails?.metric_type) === opt.value),
+                    )
+                    .map((opt) => ({
+                      label: opt.label,
+                      value: opt.value,
+                    })),
                   {
                     isDivider: true,
                     component:

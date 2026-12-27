@@ -25,7 +25,11 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
-from evaluations.usage_step import single_run_event_id
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    single_run_event_id,
+)
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
@@ -877,6 +881,7 @@ def process_media_batch(dataset_id, cell_ids):
 
         # Step 1: Upload all media files in parallel
         upload_results = {}
+        usage_scope = scheduled_activity()
 
         with ThreadPoolExecutor(max_workers=10) as executor:
             future_to_cell_data = {}
@@ -886,6 +891,7 @@ def process_media_batch(dataset_id, cell_ids):
                     cell_data,
                     dataset_id,
                     org_id=str(org_id) if org_id else None,
+                    usage_scope=usage_scope,
                 )
                 future_to_cell_data[future] = cell_data
 
@@ -1001,7 +1007,7 @@ def process_media_batch(dataset_id, cell_ids):
         close_old_connections()
 
 
-def upload_cell_media(cell_data, dataset_id, org_id=None):
+def upload_cell_media(cell_data, dataset_id, org_id=None, usage_scope=None):
     """
     Thread-safe function to upload media files to S3.
     Does not access Django ORM to avoid thread-safety issues.
@@ -1009,6 +1015,8 @@ def upload_cell_media(cell_data, dataset_id, org_id=None):
     Args:
         cell_data: Dict containing cell_id, cell_value, value_infos, data_type
         dataset_id: UUID of the dataset
+        usage_scope: The scheduled activity whose cells these are. This thread does
+            not see it.
 
     Returns:
         Dict containing upload results
@@ -1029,6 +1037,9 @@ def upload_cell_media(cell_data, dataset_id, org_id=None):
         "column_metadata": None,
     }
 
+    def usage_event_id(file: int = 0) -> str | None:
+        return activity_event_id(usage_scope, "cell_media", cell_id, file)
+
     try:
         # Check for empty/null values before processing
         normalized_value = normalize_cell_value(cell_value)
@@ -1046,7 +1057,11 @@ def upload_cell_media(cell_data, dataset_id, org_id=None):
             # Process image upload
             image_key = f"images/{dataset_id}/{uuid.uuid4()}"
             image_url = upload_image_to_s3(
-                cell_value, os.getenv("S3_FOR_DATA"), image_key, org_id=org_id
+                cell_value,
+                os.getenv("S3_FOR_DATA"),
+                image_key,
+                org_id=org_id,
+                usage_event_id=usage_event_id(),
             )
             result["value"] = image_url
             result["status"] = CellStatus.PASS.value
@@ -1056,7 +1071,11 @@ def upload_cell_media(cell_data, dataset_id, org_id=None):
             # Process audio upload
             audio_key = f"audio/{dataset_id}/{uuid.uuid4()}"
             audio_url, duration = upload_audio_to_s3_duration(
-                cell_value, os.getenv("S3_FOR_DATA"), audio_key, org_id=org_id
+                cell_value,
+                os.getenv("S3_FOR_DATA"),
+                audio_key,
+                org_id=org_id,
+                usage_event_id=usage_event_id(),
             )
             result["value"] = audio_url
             result["status"] = CellStatus.PASS.value
@@ -1071,6 +1090,7 @@ def upload_cell_media(cell_data, dataset_id, org_id=None):
                 bucket_name=os.getenv("S3_FOR_DATA"),
                 object_key=doc_key,
                 org_id=org_id,
+                usage_event_id=usage_event_id(),
             )
 
             if not isinstance(value_infos, dict):
@@ -1100,7 +1120,11 @@ def upload_cell_media(cell_data, dataset_id, org_id=None):
                 try:
                     image_key = f"images/{dataset_id}/{uuid.uuid4()}"
                     image_url = upload_image_to_s3(
-                        raw_url, os.getenv("S3_FOR_DATA"), image_key, org_id=org_id
+                        raw_url,
+                        os.getenv("S3_FOR_DATA"),
+                        image_key,
+                        org_id=org_id,
+                        usage_event_id=usage_event_id(i),
                     )
                     uploaded_urls.append(image_url)
                 except Exception as e:

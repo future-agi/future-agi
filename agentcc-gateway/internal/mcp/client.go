@@ -18,6 +18,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/wire"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 )
 
@@ -1481,9 +1482,14 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 	}
 	settings := c.CallSettings()
 	if timeout := firstSet(settings.Timeout, opts.Timeout); timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
+		if opts.Longest > 0 {
+			whole, cancel := context.WithTimeout(ctx, max(opts.Longest, timeout))
+			defer cancel()
+			ctx = whole
+		}
+		limited, cancel := models.WithStreamLimit(ctx, timeout) // rests while the answer waits for memory
 		defer cancel()
+		ctx = limited
 	}
 	meta := make(map[string]json.RawMessage, len(opts.Meta)+1)
 	for k, v := range opts.Meta {

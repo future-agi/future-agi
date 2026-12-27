@@ -221,7 +221,7 @@ export const alertTypes = [
     category: "Metric alerts",
     options: [
       { label: "Evaluation Metrics", value: "evaluation_metrics" },
-      { label: "Feedback score", value: "annotation_score" },
+      { label: "Feedback score", value: "annotation_score", unsupported: true },
       { label: "Token usage", value: "token_usage" },
       { label: "Daily tokens spent", value: "daily_tokens_spent" },
       { label: "Monthly tokens spent", value: "monthly_tokens_spent" },
@@ -246,10 +246,6 @@ export const scoreSourceOptions = [
   { label: "Automatic", value: "auto" },
   { label: "Imported", value: "imported" },
 ];
-
-// The source filter a feedback score alert saves, from the form's value.
-export const scoreSourceFilter = (scoreSource) =>
-  scoreSource && scoreSource !== "all" ? { score_source: scoreSource } : {};
 
 export const intervalOptions = [
   { label: "5 minute interval", value: 5 },

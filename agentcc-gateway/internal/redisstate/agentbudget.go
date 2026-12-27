@@ -40,6 +40,7 @@ type AgentBudgetState struct {
 	HeldMicros  int64
 	Stopped     bool
 	StopReason  string // the stopped key's value
+	Open        bool   // from Peek: no call was admitted under the limit yet, so a call can still change it
 }
 
 // HasLimit reports whether the scope has a limit.
@@ -125,8 +126,8 @@ func (s *AgentBudgetStore) script(ctx context.Context, sc *redis.Script, org, sc
 // Reserve holds micros on the scope under holdID until holdTTL, unless the
 // scope is stopped or the hold does not fit in its limit. limitMicros is the
 // caller's limit for the scope (AgentBudgetNoLimit for none): the first one
-// sets it, a lower one lowers it, a higher one is ignored. A hold id already
-// held reuses its hold. Every key's TTL slides to scopeTTL.
+// sets it, a lower one lowers it, a higher one is ignored unless the limit is
+// open (SetLimit). A hold id already held reuses its hold. Every key's TTL slides to scopeTTL.
 func (s *AgentBudgetStore) Reserve(ctx context.Context, org, scope, holdID string, micros, limitMicros int64, holdTTL, scopeTTL time.Duration) (AgentBudgetState, error) {
 	if holdID == "" {
 		return AgentBudgetState{}, errBadAgentBudgetKey
@@ -135,6 +136,15 @@ func (s *AgentBudgetStore) Reserve(ctx context.Context, org, scope, holdID strin
 	return s.script(ctx, agentBudgetReserveScript, org, scope,
 		holdID, max(micros, 0), now.Add(holdTTL).UnixMilli(), now.UnixMilli(), max(limitMicros, AgentBudgetNoLimit),
 		ttlSeconds(scopeTTL), billing.SweepLimit)
+}
+
+// SetLimit keeps the limit that a call sends before anything can refuse the
+// call, so that it holds for the scope's next calls too. The limit stays open
+// until RESERVE admits a call: while it is, the next limit replaces it, higher
+// or lower, and it ends after an hour (agentBudgetLua's keep). On a scope that
+// has its limit (a strict one always has), and on a stopped one, it only reads.
+func (s *AgentBudgetStore) SetLimit(ctx context.Context, org, scope string, limitMicros int64, scopeTTL time.Duration) (AgentBudgetState, error) {
+	return s.script(ctx, agentBudgetSetLimitScript, org, scope, max(limitMicros, 0), ttlSeconds(scopeTTL))
 }
 
 // Extend lets holdID's hold live for holdTTL from now, when that is longer than it
@@ -208,7 +218,7 @@ func (s *AgentBudgetStore) Peek(ctx context.Context, org, scope string) (AgentBu
 	var vals []any
 	err := s.run(ctx, func(ctx context.Context, rdb redis.UniversalClient) error {
 		var err error
-		vals, err = rdb.MGet(ctx, k[0], k[1], k[2], k[5]).Result()
+		vals, err = rdb.MGet(ctx, k[0], k[1], k[2], k[5], k[0]+":open").Result()
 		return err
 	})
 	if err != nil {
@@ -217,6 +227,8 @@ func (s *AgentBudgetStore) Peek(ctx context.Context, org, scope string) (AgentBu
 	st := AgentBudgetState{LimitMicros: AgentBudgetNoLimit, SpentMicros: asInt(vals[1]), HeldMicros: asInt(vals[2])}
 	if vals[0] != nil {
 		st.LimitMicros = asInt(vals[0])
+	} else if vals[4] != nil {
+		st.LimitMicros, st.Open = asInt(vals[4]), true
 	}
 	if vals[3] != nil {
 		st.Stopped = true
@@ -257,14 +269,18 @@ func parseAgentBudgetState(reply []any) (AgentBudgetState, error) {
 // drops one hold; slide() moves the TTL of the counters and holds (never the
 // stop marker, whose TTL is its setter's). luaInt renders a Lua number as an
 // integer string: tostring would write large values in exponent form.
+// limit() is the scope's limit, or else the open one at <limit>:open: an amount
+// under which no call was admitted yet. keep() writes that, for an hour at most.
 const agentBudgetLua = `
 local function luaInt(v) return string.format('%d', v) end
 local function num(k) return tonumber(redis.call('GET', k) or '0') or 0 end
+local function limit() return redis.call('GET', KEYS[1]) or redis.call('GET', KEYS[1]..':open') end
+local function keep(amount, ttl) redis.call('SET', KEYS[1]..':open', amount, 'EX', math.min(tonumber(ttl), 3600)) end
 local function state(status)
   local stopped, reason = 0, ''
   local stop = redis.call('GET', KEYS[6])
   if stop then stopped, reason = 1, stop end
-  return {status, redis.call('GET', KEYS[1]) or '-1', luaInt(num(KEYS[2])), luaInt(num(KEYS[3])), stopped, reason}
+  return {status, limit() or '-1', luaInt(num(KEYS[2])), luaInt(num(KEYS[3])), stopped, reason}
 end
 local function release(id)
   redis.call('ZREM', KEYS[5], id)
@@ -277,12 +293,20 @@ local function slide(ttl)
 end
 `
 
+// agentBudgetSetLimitScript is SETLIMIT: ARGV[1] is the limit, ARGV[2] the scope
+// TTL (s).
+var agentBudgetSetLimitScript = redis.NewScript(agentBudgetLua + `
+if redis.call('EXISTS', KEYS[6]) == 0 and redis.call('EXISTS', KEYS[1]) == 0 then keep(ARGV[1], ARGV[2]) end
+return state('ok')
+`)
+
 // agentBudgetReserveScript is RESERVE: sweep up to ARGV[7] expired holds; a
-// stopped scope refuses; apply the sent limit ARGV[5] (-1 for none); reuse a
+// stopped scope refuses; apply the sent limit ARGV[5] (-1 for none), which
+// replaces an open one also when it is higher; reuse a
 // hold already held under ARGV[1], else hold ARGV[2] micros until ARGV[3]
 // (ms) when it fits: refused when limit - spent <= 0 or limit - spent - held
 // < micros. A hold of 0 is not recorded. ARGV[4] is now (ms), ARGV[6] the
-// scope TTL (s).
+// scope TTL (s). The limit is open until a call is admitted under it.
 var agentBudgetReserveScript = redis.NewScript(agentBudgetLua + `
 if redis.call('EXISTS',KEYS[1]..':strict')==1 then return redis.error_reply('strict run requires strict admission') end
 for _, id in ipairs(redis.call('ZRANGEBYSCORE', KEYS[5], '-inf', ARGV[4], 'LIMIT', 0, tonumber(ARGV[7]))) do release(id) end
@@ -290,17 +314,16 @@ if redis.call('EXISTS', KEYS[6]) == 1 then
   slide(ARGV[6])
   return state('stopped')
 end
-local sent = tonumber(ARGV[5])
-if sent >= 0 then
-  local cur = redis.call('GET', KEYS[1])
-  if not cur or sent < tonumber(cur) then redis.call('SET', KEYS[1], ARGV[5]) end
+local sent, cur, limit = tonumber(ARGV[5]), redis.call('GET', KEYS[1]), limit()
+if sent >= 0 and (not cur or sent < tonumber(cur)) then
+  limit = ARGV[5]
+  if cur then redis.call('SET', KEYS[1], limit) end
 end
 local id, micros, status = ARGV[1], tonumber(ARGV[2]), 'ok'
 if redis.call('HEXISTS', KEYS[4], id) == 1 then
   local exp = tonumber(redis.call('ZSCORE', KEYS[5], id) or '0') or 0
   if exp < tonumber(ARGV[3]) then redis.call('ZADD', KEYS[5], ARGV[3], id) end
 else
-  local limit = redis.call('GET', KEYS[1])
   if limit then
     local left = tonumber(limit) - num(KEYS[2])
     if (left <= 0 and not (ARGV[8] == '1' and left == 0 and micros == 0)) or left - num(KEYS[3]) < micros then status = 'exhausted' end
@@ -310,6 +333,12 @@ else
     redis.call('ZADD', KEYS[5], ARGV[3], id)
     redis.call('INCRBY', KEYS[3], ARGV[2])
   end
+end
+if limit and not cur then
+  if status == 'ok' then
+    redis.call('SET', KEYS[1], limit)
+    redis.call('DEL', KEYS[1]..':open')
+  elseif sent >= 0 then keep(limit, ARGV[6]) end
 end
 slide(ARGV[6])
 return state(status)
