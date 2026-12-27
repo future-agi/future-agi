@@ -468,6 +468,8 @@ class JailCommandTests(unittest.TestCase):
                 ("-m", "none:/sandbox/scripts:tmpfs:size=65536"),
                 ("-R", f"{self.seen.get('host_script')}:{jail_script}"),
                 ("-m", "none:/proc:tmpfs:size=4096"),
+                ("-R", "/proc/cpuinfo"),
+                ("-R", "/proc/meminfo"),
             ],
         )
         self.assertIn("--disable_proc", flags)

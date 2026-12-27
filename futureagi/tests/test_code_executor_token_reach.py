@@ -304,12 +304,60 @@ class ReadyWithoutATokenTests(unittest.TestCase):
         self.assertEqual(resp.media["status"], "executor_token_unconfigured")
         self.assertFalse(resp.media["token_configured"])
 
-    def test_ready_with_token_answers_200_when_egress_policy_ok(self):
+    def ready(self, server, *runs):
+        """The answers to one readiness question for each run, and how many ran."""
+        with (
+            mock.patch.object(server, "_prepare_network", return_value=None),
+            mock.patch.object(server, "NSJAIL_AVAILABLE", True),
+            mock.patch.object(
+                server, "_execute_python_nsjail", side_effect=runs
+            ) as ran,
+        ):
+            answers = [
+                answer(server.ReadyResource(), "on_get", request()) for _ in range(3)
+            ]
+        return [(a.status[:3], a.media["status"]) for a in answers], ran.call_count
+
+    def test_ready_only_once_a_run_has_worked(self):
+        """A host where no run can start takes no traffic: a rolling update would
+        otherwise replace an executor that works."""
+        good, bad = {"status": "success"}, {"status": "error", "data": "no namespaces"}
+        self.assertEqual(self.ready(load_server(), good), ([("200", "ok")] * 3, 1))
+        self.assertEqual(
+            self.ready(load_server(), bad, good),
+            ([("503", "sandbox_unavailable"), ("200", "ok"), ("200", "ok")], 2),
+        )
+        self.assertEqual(
+            self.ready(load_server(), bad, bad, bad),
+            ([("503", "sandbox_unavailable")] * 3, 3),
+        )
+
+    def test_the_cause_is_in_the_log_and_not_in_the_answer(self):
         server = load_server()
-        with mock.patch.object(server, "_prepare_network", return_value=None):
+        with (
+            mock.patch.object(server, "_prepare_network", return_value=None),
+            mock.patch.object(server, "NSJAIL_AVAILABLE", True),
+            mock.patch.object(
+                server,
+                "_execute_python_nsjail",
+                return_value={"status": "error", "data": "the cause"},
+            ),
+            self.assertLogs("gunicorn.error", "ERROR") as logged,
+        ):
             resp = answer(server.ReadyResource(), "on_get", request())
-        self.assertEqual(resp.status, "200 OK")
-        self.assertEqual(resp.media, {"status": "ok", "token_configured": True})
+        self.assertEqual(
+            resp.media, {"status": "sandbox_unavailable", "token_configured": True}
+        )
+        self.assertIn("the cause", logged.output[0])
+
+    def test_never_ready_without_a_sandbox(self):
+        server = load_server()
+        with (
+            mock.patch.object(server, "_prepare_network", return_value=None),
+            mock.patch.object(server, "NSJAIL_AVAILABLE", False),
+        ):
+            resp = answer(server.ReadyResource(), "on_get", request())
+        self.assertEqual(resp.status[:3], "503")
 
 
 class ReplyRuleTests(unittest.TestCase):

@@ -614,9 +614,11 @@ def _nsjail_command(
 def _jail_mounts(script_path: str, jail_script: str) -> list:
     """nsjail flags for one run's file system. The root is the container's, read only.
     The run gets its own empty /tmp and /dev/shm, a scripts directory that holds only
-    its own script (bound read only), and an empty /proc: the kernel refuses a fresh
-    procfs over the container's masked /proc, and the container's /proc, which the
+    its own script (bound read only), and a /proc with two files: the kernel refuses a
+    fresh procfs over the container's masked /proc, and the container's /proc, which the
     root bind would bring in, shows the server and the other runs, which share a uid.
+    The two say what processor and how much memory the machine has, and nothing of a
+    process. /proc/stat stays out: it counts what the whole machine does.
     Under the old files the run gets a small /dev of its own and two empty folders in
     /sys, as the files of this release see to by themselves."""
     covers = []
@@ -642,6 +644,10 @@ def _jail_mounts(script_path: str, jail_script: str) -> list:
         "--disable_proc",
         "-m",
         "none:/proc:tmpfs:size=4096",
+        "-R",
+        "/proc/cpuinfo",
+        "-R",
+        "/proc/meminfo",
         "-D",
         "/tmp",
         "-E",
@@ -1277,6 +1283,8 @@ def _build_js_script(code: str, input_data: dict, status_fd: int | None = None) 
             'require',
             'module',
             'exports',
+            '__filename',
+            '__dirname',
             '"use strict";\\n' + _userCode
                 + '\\n;if (typeof evaluate === "function") return {{ [__marker]: true, found: true, value: evaluate(inputData) }};'
                 + '\\nif (typeof main === "function") return {{ [__marker]: true, found: true, value: main(inputData) }};'
@@ -1291,7 +1299,7 @@ def _build_js_script(code: str, input_data: dict, status_fd: int | None = None) 
     const _MARKER = Symbol('eval_outcome');
     let _outcome;
     try {{
-        _outcome = _runner(inputData, _MARKER, require, module, exports);
+        _outcome = _runner(inputData, _MARKER, require, module, exports, __filename, __dirname);
     }} catch (e) {{
         _reportStatus("script_error");
         _write(_stringify({{status: "error", data: "Runtime error: " + (e && e.message ? e.message : String(e))}}) + "\\n");
@@ -1537,8 +1545,29 @@ class HealthResource:
         }
 
 
+# Whether this process has seen a run work.
+_a_run_has_worked = False
+
+
+def _sandbox_works() -> bool:
+    """Whether a run can start on this host, found out by one. Asked again until it
+    has worked once."""
+    global _a_run_has_worked
+    if not _a_run_has_worked and NSJAIL_AVAILABLE:
+        result = _execute_python_nsjail("def evaluate():\n    return 1", {}, 5)
+        _a_run_has_worked = result.get("status") == "success"
+        if not _a_run_has_worked:
+            logging.getLogger("gunicorn.error").error(
+                "sandbox_unavailable: not ready, because no evaluation can run here: %s",
+                result.get("data"),
+            )
+    return _a_run_has_worked
+
+
 class ReadyResource:
-    """Ready to run code: token is configured and egress policy verifies."""
+    """Ready to run code: a token is configured, the egress policy verifies, and a run
+    has worked. Without the last a rolling update would replace an executor that works
+    with one on a host where no run can start."""
 
     def on_get(self, req, resp):
         if not API_TOKEN:
@@ -1552,6 +1581,10 @@ class ReadyResource:
         if refusal is not None:
             resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
             resp.media = refusal
+            return
+        if not _sandbox_works():
+            resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
+            resp.media = {"status": "sandbox_unavailable", "token_configured": True}
             return
         resp.media = {"status": "ok", "token_configured": True}
 

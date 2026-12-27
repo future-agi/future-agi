@@ -310,6 +310,39 @@ class ImageInitTests(unittest.TestCase):
         )
         self.assertEqual(self.run_code("python", code)["reason"], "2")
 
+    def test_a_run_sees_the_machine_in_proc_and_no_process(self):
+        code = (
+            "import os\n"
+            "def evaluate():\n"
+            "    lines = [open(f).readline().split(':')[0].strip() for f in ('/proc/cpuinfo', '/proc/meminfo')]\n"
+            "    return {'score': 1, 'reason': '%s %s' % (sorted(os.listdir('/proc')), lines)}\n"
+        )
+        self.assertEqual(
+            self.run_code("python", code)["reason"],
+            "['cpuinfo', 'meminfo'] ['processor', 'MemTotal']",
+        )
+
+    def test_ready_says_whether_a_run_can_start(self):
+        """Asked over the socket, as a probe inside the container does."""
+        name = self.start("server.py", "egress_guard.py", "egress_runtime.py")
+        ask = (
+            "import socket\n"
+            "s = socket.socket(socket.AF_UNIX); s.settimeout(30)\n"
+            "s.connect('/tmp/fa-code-executor.sock')\n"
+            "s.sendall(b'GET /readyz HTTP/1.0\\r\\nHost: x\\r\\n\\r\\n')\n"
+            "d = b''\n"
+            "while c := s.recv(4096): d += c\n"
+            "print(d.split()[1].decode())\n"
+        )
+        ran = subprocess.run(
+            ["docker", "exec", name, "python3", "-I", "-c", ask],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        works = "sandbox_unavailable" not in self.logs(name)
+        self.assertEqual(ran.stdout.strip(), "200" if works else "503", ran.stderr)
+
     def test_the_image_holds_compiled_python(self):
         """The server and the runs cannot write any. Without it a short run takes four
         times as long, most of it to compile the standard library."""
