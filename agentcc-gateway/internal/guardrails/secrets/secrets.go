@@ -170,13 +170,12 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 			return nil
 		}
 		err := search(extractAllText(ctx, input))
-		if err == nil {
-			rest := entryText(input)
+		if size := entryBytes(input); err == nil && size > 0 {
 			reader, done := halfTime(ctx)
 			defer done()
 			// What is found already counts: a rest that could take too long is not begun then.
-			if len(detections) == 0 || reader.fits(len(rest)) {
-				err = search(rest)
+			if len(detections) == 0 || reader.fits(size) {
+				err = search(entryText(input))
 			}
 		}
 		if err != nil {
@@ -332,18 +331,31 @@ func appendRequestText(ctx context.Context, parts *[]string, req *models.ChatCom
 	}
 }
 
+func requestsOf(input *guardrails.CheckInput) (requests []*models.ChatCompletionRequest) {
+	if input.Request != nil {
+		requests = append(requests, input.Request)
+	}
+	if input.InspectionRequest != nil && input.InspectionRequest != input.Request {
+		requests = append(requests, input.InspectionRequest)
+	}
+	return requests
+}
+
+// entryBytes is the size of the tools entries that entryText reads.
+func entryBytes(input *guardrails.CheckInput) (n int) {
+	for _, req := range requestsOf(input) {
+		for i := range req.Tools {
+			n += len(req.Tools[i].Raw)
+		}
+	}
+	return n
+}
+
 // entryText is what a provider can read in the tools entries beside the function: a custom
 // tool, and an entry whose members are written in other letters.
 func entryText(input *guardrails.CheckInput) string {
-	requests := []*models.ChatCompletionRequest{input.Request}
-	if input.InspectionRequest != input.Request {
-		requests = append(requests, input.InspectionRequest)
-	}
 	var parts []string
-	for _, req := range requests {
-		if req == nil {
-			continue
-		}
+	for _, req := range requestsOf(input) {
 		var reader models.ToolReader
 		for _, t := range req.Tools {
 			readings, _ := reader.Read(t)
