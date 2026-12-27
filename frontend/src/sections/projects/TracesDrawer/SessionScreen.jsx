@@ -333,8 +333,9 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [near]);
   // The next one is read ahead: where the opener has the list, and for
-  // whoever has gone to another one already.
-  const nextId = near?.nextId;
+  // whoever has gone to another one already. A run or a call is no session to
+  // query: its opener reads the next one.
+  const nextId = isSession ? near?.nextId : null;
   useEffect(() => {
     if (drawn && nextId && (walk || walked.current)) readAhead(nextId);
   }, [drawn, nextId, walk, readAhead]);
