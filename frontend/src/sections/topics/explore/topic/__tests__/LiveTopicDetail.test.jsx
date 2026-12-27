@@ -384,9 +384,10 @@ function mount({
   state,
   turn,
   trace,
+  only,
 } = {}) {
   const liveCohorts = store ?? createLiveCohorts("p1", "ws");
-  const preview = Object.entries({ state, turn, trace })
+  const preview = Object.entries({ state, turn, trace, only })
     .filter(([, value]) => value)
     .map(([key, value]) => `&${key}=${value}`)
     .join("");
@@ -3011,6 +3012,32 @@ describe("live topic conversations", () => {
     );
   });
 
+  it("goes on in the part of the list its address names, until it is closed", async () => {
+    h.walk.mockImplementation(walkOf(["u1", "u2"]));
+    mount({ example: "u1", only: "unresolved" });
+    const part = () => h.walk.mock.calls.at(-1)[0].only;
+    expect(part()).toBe("unresolved");
+    pressIn("Next");
+    await waitFor(() => expect(search().get("example")).toBe("u2"));
+    expect(search().get("only")).toBe("unresolved");
+    expect(part()).toBe("unresolved");
+    // Back or a link to another part counts at once.
+    const other = search();
+    other.set("only", "badly");
+    act(() => goBy({ search: `?${other}` }, { replace: true }));
+    expect(part()).toBe("badly");
+    pressIn("Close");
+    expect(search().has("only")).toBe(false);
+  });
+
+  it("goes through every conversation where the address names no part it knows", () => {
+    h.walk.mockImplementation(walkOf(["u1", "u2"]));
+    mount({ example: "u1", only: "sideways" });
+    expect(h.walk).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "u1", only: "" }),
+    );
+  });
+
   // Links sent before traces were named in them hold the turn's number.
   it.each([
     [{ turn: 6 }, { turn: 6 }],
@@ -3129,6 +3156,7 @@ describe("live topic conversations", () => {
     expect(h.walk).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: "u1", only: "badly" }),
     );
+    expect(search().get("only")).toBe("badly");
     const cards = screen.getByRole("region", {
       name: "Conversations",
       hidden: true,
@@ -3137,6 +3165,7 @@ describe("live topic conversations", () => {
     expect(h.walk).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: "u2", only: "" }),
     );
+    expect(search().has("only")).toBe(false);
   });
 
   it("goes to the fix plan from the transcript once the drawer has closed", async () => {

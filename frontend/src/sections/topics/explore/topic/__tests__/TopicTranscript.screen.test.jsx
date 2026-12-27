@@ -28,6 +28,11 @@ import { serveTopic, TOPIC } from "../../../conversation/__tests__/topicServer";
 import { useRestAhead } from "../../../conversation/readAhead";
 import TopicTranscript from "../TopicTranscript";
 
+const copied = vi.hoisted(() => vi.fn());
+vi.mock("src/utils/utils", async (original) => ({
+  ...(await original()),
+  copyToClipboard: copied,
+}));
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => true,
 }));
@@ -160,7 +165,7 @@ describe("a conversation opened from its topic", () => {
     ).toBeVisible();
     expect(button(/^Session 2 of 3/)).toBeVisible();
     // The address follows once somebody rests on it.
-    await waitFor(() => expect(handed.open).toHaveBeenLastCalledWith(B));
+    await waitFor(() => expect(handed.open).toHaveBeenLastCalledWith(B, ""));
     key("j");
     await showsSession(C);
     expect(button("Next")).toBeDisabled();
@@ -280,6 +285,25 @@ describe("a conversation opened from its topic", () => {
       expect(button(/^Session 2 of 2 unresolved/)).toHaveFocus();
     },
   );
+
+  it("tells the address the chosen part with its conversation, and a link holds both", async () => {
+    mount();
+    await wordsStand();
+    fireEvent.click(
+      await within(box()).findByRole("button", { name: /^Session 1 of 3/ }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Resolved 1" }));
+    // The first of that part stands beside the list.
+    await showsSession(C);
+    await waitFor(() =>
+      expect(handed.open).toHaveBeenLastCalledWith(C, "resolved"),
+    );
+    key("Escape");
+    press("Copy link");
+    const link = new URL(copied.mock.calls.at(-1)[0]).searchParams;
+    expect(link.get("example")).toBe(C);
+    expect(link.get("only")).toBe("resolved");
+  });
 
   it("counts as opened what was in sight for a second", async () => {
     mount();
