@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -15,12 +15,21 @@ from agentcc.services import alert_dispatcher, email_sender, log_ingestion
 
 pytestmark = pytest.mark.django_db
 
+# Use current-month timestamps so keys remain active under timezone.now().
+NOW = datetime.now(UTC).replace(microsecond=0)
+MONTH = NOW.replace(day=1, hour=0, minute=0, second=0)
+NEXT_MONTH = (MONTH + timedelta(days=32)).replace(day=1)
+
+
+def _utc_z(dt: datetime) -> str:
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
 
 def _warning_entry(
     request_id: str,
     *,
     warnings: list[dict] | None = None,
-    timestamp: str = "2026-12-15T12:00:00Z",
+    timestamp: str | None = None,
 ) -> dict:
     metadata = {}
     if warnings is not None:
@@ -31,7 +40,7 @@ def _warning_entry(
         "provider": "openai",
         "status_code": 200,
         "is_error": False,
-        "timestamp": timestamp,
+        "timestamp": timestamp or _utc_z(NOW),
         "metadata": metadata,
     }
 
@@ -40,7 +49,7 @@ def _make_warning(
     *,
     level: str = "key:ci",
     period: str = "monthly",
-    period_start: str = "2026-12-01T00:00:00Z",
+    period_start: str | None = None,
     threshold: float = 0.85,
     spend: float = 85.0,
     limit: float = 100.0,
@@ -48,7 +57,7 @@ def _make_warning(
     return {
         "level": level,
         "period": period,
-        "period_start": period_start,
+        "period_start": period_start or _utc_z(MONTH),
         "threshold": threshold,
         "spend": spend,
         "limit": limit,
@@ -69,7 +78,7 @@ def test_serializers_accept_budget_warning_event():
 
     webhook_ser = AgentccWebhookSerializer(
         data={
-            "name": "Budget Warn Webhook",
+            "name": "budget-warn-webhook",
             "url": "https://hooks.example.com/budget",
             "events": ["budget.warning"],
         }
@@ -80,7 +89,7 @@ def test_serializers_accept_budget_warning_event():
 def test_budget_warning_dedupes_per_threshold_and_rearms_on_new_period(organization):
     webhook = AgentccWebhook.objects.create(
         organization=organization,
-        name="Budget Warnings Hook",
+        name="budget-warnings-hook",
         url="https://hooks.example.com/budget-warn",
         events=["budget.warning"],
         is_active=True,
@@ -100,7 +109,7 @@ def test_budget_warning_dedupes_per_threshold_and_rearms_on_new_period(organizat
     ) as deliver_mock:
         # 1. Request below threshold (no warning metadata) -> 0 webhooks, 0 emails.
         below = [_warning_entry("req-below")]
-        log_ingestion._fire_webhooks(organization, below)
+        log_ingestion._dispatch_webhook_events(organization, below)
         log_ingestion._send_email_alerts(organization, below)
         alert_dispatcher.dispatch_pending([alert.id])
         assert AgentccWebhookEvent.objects.filter(webhook=webhook).count() == 0
@@ -109,7 +118,7 @@ def test_budget_warning_dedupes_per_threshold_and_rearms_on_new_period(organizat
         # 2. First crossing of 85% -> 1 webhook + 1 email.
         w85 = _make_warning(threshold=0.85, spend=85.0)
         at85 = [_warning_entry("req-85-a", warnings=[w85])]
-        log_ingestion._fire_webhooks(organization, at85)
+        log_ingestion._dispatch_webhook_events(organization, at85)
         log_ingestion._send_email_alerts(organization, at85)
         alert_dispatcher.dispatch_pending([alert.id])
 
@@ -126,7 +135,7 @@ def test_budget_warning_dedupes_per_threshold_and_rearms_on_new_period(organizat
 
         # 3. Repeat request above 85% in the same period -> 0 new webhooks, 0 emails.
         repeat85 = [_warning_entry("req-85-b", warnings=[w85])]
-        log_ingestion._fire_webhooks(organization, repeat85)
+        log_ingestion._dispatch_webhook_events(organization, repeat85)
         log_ingestion._send_email_alerts(organization, repeat85)
         alert_dispatcher.dispatch_pending([alert.id])
         assert AgentccWebhookEvent.objects.filter(webhook=webhook).count() == 1
@@ -135,7 +144,7 @@ def test_budget_warning_dedupes_per_threshold_and_rearms_on_new_period(organizat
         # 4. Crossing 95% in the same period -> 1 more webhook + 1 more email.
         w95 = _make_warning(threshold=0.95, spend=96.0)
         at95 = [_warning_entry("req-95", warnings=[w95])]
-        log_ingestion._fire_webhooks(organization, at95)
+        log_ingestion._dispatch_webhook_events(organization, at95)
         log_ingestion._send_email_alerts(organization, at95)
         alert_dispatcher.dispatch_pending([alert.id])
         assert AgentccWebhookEvent.objects.filter(webhook=webhook).count() == 2
@@ -144,7 +153,7 @@ def test_budget_warning_dedupes_per_threshold_and_rearms_on_new_period(organizat
 
         # 5. New period re-arms 85% -> 1 more webhook + 1 more email.
         w85_next = _make_warning(
-            period_start="2027-01-01T00:00:00Z",
+            period_start=_utc_z(NEXT_MONTH),
             threshold=0.85,
             spend=86.0,
         )
@@ -152,10 +161,10 @@ def test_budget_warning_dedupes_per_threshold_and_rearms_on_new_period(organizat
             _warning_entry(
                 "req-next-85",
                 warnings=[w85_next],
-                timestamp=datetime(2027, 1, 2, 12, 0, tzinfo=UTC).isoformat(),
+                timestamp=_utc_z(NEXT_MONTH + timedelta(days=1)),
             )
         ]
-        log_ingestion._fire_webhooks(organization, next_period)
+        log_ingestion._dispatch_webhook_events(organization, next_period)
         log_ingestion._send_email_alerts(organization, next_period)
         alert_dispatcher.dispatch_pending([alert.id])
         assert AgentccWebhookEvent.objects.filter(webhook=webhook).count() == 3

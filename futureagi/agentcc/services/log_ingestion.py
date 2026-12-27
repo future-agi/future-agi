@@ -463,7 +463,13 @@ def _claim_webhook_budget_keys(candidates):
     from agentcc.services.alert_dispatcher import claim_budget_key
 
     by_webhook: dict = {}
-    for webhook, dedupe_key, expires, event in candidates:
+    for candidate in candidates:
+        if len(candidate) == 3:
+            webhook, entry, event = candidate
+            dedupe_key = _budget_dedupe_key(entry)
+            expires = _budget_key_expiry(entry)
+        else:
+            webhook, dedupe_key, expires, event = candidate
         by_webhook.setdefault(webhook.id, []).append((dedupe_key, expires, event))
 
     now = timezone.now()
