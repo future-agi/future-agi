@@ -738,6 +738,57 @@ class TestRemoveFromDefaultQueue:
         assert item.deleted is False
         assert item.status == QueueItemStatus.PENDING.value
 
+    @pytest.mark.parametrize("answered_first", [False, True])
+    def test_an_end_users_feedback_is_taken_after_an_answer_was_taken_back(
+        self, auth_client, observation_span, star_label, queue, answered_first
+    ):
+        """The token names the item it was minted for, which then stays, also
+        when an answer had made it."""
+        if answered_first:
+            self._answer(auth_client, observation_span, star_label, 4)
+        minted = auth_client.post(
+            f"{SCORE_URL}feedback-token/",
+            {"source_type": "span", "source_id": observation_span.id, "key": "liked"},
+            format="json",
+        )
+        assert minted.status_code == status.HTTP_200_OK, minted.data
+        if not answered_first:
+            self._answer(auth_client, observation_span, star_label, 4)
+        self._take_back(auth_client, star_label)
+
+        given = auth_client.post(
+            f"{SCORE_URL}feedback/",
+            {"token": minted.data["result"]["token"], "score": 1},
+            format="json",
+        )
+
+        assert given.status_code == status.HTTP_200_OK, given.data
+        feedback = Score.no_workspace_objects.get(deleted=False)
+        assert feedback.value == {"value": 1}
+        assert feedback.queue_item_id == self._items(queue).get().pk
+
+    def test_taking_an_answer_back_locks_its_item_before_the_answer(
+        self, auth_client, observation_span, star_label, queue
+    ):
+        """As a removal of the item does, so the two never wait for each other."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self._answer(auth_client, observation_span, star_label, 4)
+
+        with CaptureQueriesContext(connection) as asked:
+            self._take_back(auth_client, star_label)
+
+        table = QueueItem._meta.db_table
+        written = f'UPDATE "{Score._meta.db_table}"'
+        steps = [
+            "item" if "FOR UPDATE" in query["sql"] else "answer"
+            for query in asked
+            if ("FOR UPDATE" in query["sql"] and table in query["sql"])
+            or query["sql"].startswith(written)
+        ]
+        assert steps[:2] == ["item", "answer"]
+
     def test_an_item_with_an_answer_left_is_done_no_more_once_one_is_missing(
         self, auth_client, observation_span, star_label, numeric_label, queue
     ):

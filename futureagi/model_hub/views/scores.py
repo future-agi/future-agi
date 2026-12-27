@@ -48,6 +48,7 @@ from model_hub.utils.annotation_queue_helpers import (
     DefaultQueueArchived,
     attach_unlinked_scores,
     get_or_create_source_queue_item,
+    keep_added_items,
     pinned_source_project_ids,
     resolve_default_queue_item_for_source,
     resolve_source_object,
@@ -653,6 +654,9 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 )
                 if item is None or str(item.project_id) != str(project.pk):
                     raise ValidationError("No feedback queue for this project.")
+                # The token names this item: it does not go with an answer that
+                # somebody takes back before the feedback is given.
+                keep_added_items(item.queue, pk=item.pk)
                 payload = {
                     "source_type": source_type,
                     "source_id": str(getattr(source, "pk", None) or source.id),
@@ -1566,6 +1570,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
         score.deleted = True
         score.deleted_at = timezone.now()
         with transaction.atomic():
+            # The item before its answer, as a removal of the item locks them.
+            QueueItem.no_workspace_objects.select_for_update(of=("self",)).filter(
+                pk=score.queue_item_id
+            ).first()
             score.save(update_fields=["deleted", "deleted_at", "updated_at"])
             _settle_default_queue_item(score.queue_item_id)
         return self._gm.success_response({"deleted": True})

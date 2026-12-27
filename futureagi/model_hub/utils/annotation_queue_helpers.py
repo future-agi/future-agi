@@ -1018,8 +1018,9 @@ def get_or_create_source_queue_item(
 
 
 def keep_added_items(queue, **sources):
-    """The items ``sources`` finds in the queue were added by a person now, and
-    stay without an answer too, also those an answer had made before."""
+    """The items ``sources`` finds in the queue were added by a person now, or
+    are named by a feedback token, and stay without an answer too, also those
+    an answer had made before."""
     from model_hub.models.annotation_queues import QueueItem
 
     if queue.is_default:
