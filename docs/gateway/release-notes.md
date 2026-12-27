@@ -224,8 +224,9 @@ key leaves them out, or uses a key without the policy.
 - On embeddings, speech, images and rerank, the organization's own checks and the rules in the
   gateway's config file read the model under the name that the caller asked for. A rule that
   denies a model by its name now holds there also for the name that the provider gets: for
-  `provider/model`, and for an alias. On the other APIs these rules read the name that is
-  sent, as before.
+  `provider/model`, and for an alias, of the routing or of an access group. On the other APIs
+  these rules read the name that is sent, as before. So do the policies of a key on
+  embeddings and speech; nothing changes for them.
 - A rule that warns or logs counts a match for such a call too, also on transcription and
   translation. (One that blocks refuses these two for their audio, as before.)
 - What a rule refuses there by the asked name stays refused. A rule that allows the asked name

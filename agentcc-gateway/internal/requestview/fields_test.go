@@ -171,8 +171,9 @@ func TestARequestOfItsOwnTypeKnowsBothNamesOfItsModel(t *testing.T) {
 		"rerank": {Rerank(&rerank), &rerank.Model}, "ocr": {OCR(&ocr), &ocr.Model}, "video": {VideoPrompt(&video, &prompt), &video},
 	} {
 		*view.model = "sent"
-		if req, _ := view.ChatRequest(t.Context()); req != nil && req.Model != "asked" || view.SentModel() != "sent" {
-			t.Errorf("%s: read as %+v, sent as %q", name, req, view.SentModel())
+		asked, sent := view.ModelNames()
+		if req, _ := view.ChatRequest(t.Context()); req != nil && req.Model != "asked" || asked != "asked" || sent != "sent" {
+			t.Errorf("%s: read as %+v, asked for as %q and sent as %q", name, req, asked, sent)
 		}
 	}
 }

@@ -60,7 +60,7 @@ type Whole struct {
 }
 
 // NewFields is a request for *model, as the caller asked for it: the handler
-// writes the name that the provider gets there (SentModel). read gives the
+// writes the name that the provider gets there (ModelNames). read gives the
 // texts the provider reads, and, when part or all of the request is not text
 // the checks can read (token ids, an audio file, a document), why. It is
 // called once when a check first reads the request, and again after a rewrite,
@@ -69,9 +69,9 @@ func NewFields(model *string, read func() ([]Field, string)) *Fields {
 	return &Fields{model: *model, sends: model, read: read}
 }
 
-// SentModel is the model that the provider gets. The checks read the one that
-// the caller asked for, and are asked about this one too.
-func (f *Fields) SentModel() string { return *f.sends }
+// ModelNames is the model that the caller asked for, which the checks read
+// here, and the one that the provider gets.
+func (f *Fields) ModelNames() (asked, sent string) { return f.model, *f.sends }
 
 // NoChatAnswer marks f (models.NoChatAnswer): every API read as Fields
 // answers with something other than model text the checks on the answer

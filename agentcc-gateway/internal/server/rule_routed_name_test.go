@@ -58,6 +58,17 @@ func ruleRouteAnswer(w http.ResponseWriter, r *http.Request) {
 // the key, of the organization or of the gateway's configuration.
 func ruleRouteServer(t *testing.T, of, format string, rules ...string) (srv *Server, audit *runtimePolicyAudit, calls func() int) {
 	t.Helper()
+	return ruleRouteServerWith(t, func(*config.Config) {}, of, format, rules...)
+}
+
+// aliasOfAGroup gives the key an access group with nick as the alias of first.
+func aliasOfAGroup(c *config.Config) {
+	c.Routing.AccessGroups = config.AccessGroupsConfig{"g": {Models: []string{"first"}, Aliases: map[string]string{"nick": "first"}}}
+	c.Auth.Keys[0].Metadata["access_groups"] = "g"
+}
+
+func ruleRouteServerWith(t *testing.T, change func(*config.Config), of, format string, rules ...string) (srv *Server, audit *runtimePolicyAudit, calls func() int) {
+	t.Helper()
 	var sent atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
@@ -86,6 +97,7 @@ func ruleRouteServer(t *testing.T, of, format string, rules ...string) (srv *Ser
 		c.Guardrails.Rules = configured
 		c.Providers["one"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "k", APIFormat: format, Models: []string{"first"}}
 		aliasOf(config.RoutingTargetConfig{Provider: "one", ModelOverride: "first"})(c)
+		change(c)
 	})
 	t.Cleanup(srv.asyncWorker.Stop)
 	return srv, audit, func() int { return int(sent.Load()) }
@@ -129,20 +141,30 @@ func TestARuleReadsTheModelByEachOfItsNames(t *testing.T) {
 // configuration read the name that the caller asked for. What they refuse by it stays
 // refused, a rule that names the routed model holds, and an allow list with the asked name
 // alone goes on and leaves one note.
+//
+// An alias of the key's access group is one like that of a routing target. There a policy of
+// the key is asked too: it reads the name that is sent on every route, so nothing is noted.
 func TestARuleOfTheOrganizationReadsTheRoutedModelToo(t *testing.T) {
 	for _, tc := range routedNameRules {
-		for _, of := range []string{"the organization", "the configuration"} {
+		for _, of := range []string{"the organization", "the configuration", "the organization, for nick", "the configuration, for nick", "the key, for nick"} {
 			for _, rt := range ruleRoutes {
+				of, change, asked, rules := of, func(*config.Config) {}, "fast", tc.rules
+				if owner, ok := strings.CutSuffix(of, ", for nick"); ok {
+					of, change, asked = owner, aliasOfAGroup, "nick"
+					rules = strings.Split(strings.NewReplacer("fast", "nick", "^fa", "^ni").Replace(strings.Join(rules, "\n")), "\n")
+				}
 				want, noted := tc.chat, false
-				if rt.name == "embeddings" || rt.name == "speech" || rt.name == "images" || rt.name == "rerank" {
+				if own := rt.name == "images" || rt.name == "rerank"; of == "the key" && (own || rt.name == "countTokens") {
+					continue // a policy that blocks is refused there
+				} else if of != "the key" && (own || rt.name == "embeddings" || rt.name == "speech") {
 					want, noted = tc.responses, tc.note
 				}
-				if strings.Contains(strings.Join(tc.rules, " "), "messages") {
+				if strings.Contains(strings.Join(rules, " "), "messages") {
 					continue // about the text, which each of these routes has in its own form
 				}
-				t.Run(strings.Join([]string{tc.name, of, rt.name}, "/"), func(t *testing.T) {
-					srv, audit, calls := ruleRouteServer(t, of, rt.format, tc.rules...)
-					w := ruleRouteSend(srv, rt.path, rt.body, "fast")
+				t.Run(strings.Join([]string{tc.name, of, asked, rt.name}, "/"), func(t *testing.T) {
+					srv, audit, calls := ruleRouteServerWith(t, change, of, rt.format, rules...)
+					w := ruleRouteSend(srv, rt.path, rt.body, asked)
 					if w.Code != want || calls() != map[int]int{200: 1}[want] {
 						t.Fatalf("HTTP %d after %d calls, want %d: %.300s", w.Code, calls(), want, w.Body)
 					}
