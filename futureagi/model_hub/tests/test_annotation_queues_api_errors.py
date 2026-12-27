@@ -1976,3 +1976,43 @@ class TestCrossTenantIsolation:
         )
         assert resp.status_code == status.HTTP_404_NOT_FOUND
         client.stop_workspace_injection()
+
+
+@pytest.mark.django_db
+class TestAnnotationQueuePaginationClamping:
+    def test_out_of_range_page_clamps_to_last_page_after_archive(self, auth_client):
+        queue_ids = [
+            _create_queue(auth_client, name=f"Clamp Queue {idx}") for idx in range(3)
+        ]
+
+        page2_resp = auth_client.get(f"{QUEUE_URL}?page=2&limit=2")
+        assert page2_resp.status_code == status.HTTP_200_OK, page2_resp.data
+        assert page2_resp.data["current_page"] == 2
+        assert page2_resp.data["total_pages"] == 2
+        assert page2_resp.data["count"] == 3
+        assert len(page2_resp.data["results"]) == 1
+
+        last_page_queue_id = page2_resp.data["results"][0]["id"]
+        assert last_page_queue_id in queue_ids
+        del_resp = auth_client.delete(f"{QUEUE_URL}{last_page_queue_id}/")
+        assert del_resp.status_code == status.HTTP_200_OK, del_resp.data
+
+        clamped_resp = auth_client.get(f"{QUEUE_URL}?page=2&limit=2")
+        assert clamped_resp.status_code == status.HTTP_200_OK, clamped_resp.data
+        assert clamped_resp.data["current_page"] == 1
+        assert clamped_resp.data["total_pages"] == 1
+        assert clamped_resp.data["count"] == 2
+        assert len(clamped_resp.data["results"]) == 2
+
+    def test_out_of_range_page_clamps_to_page_one_when_empty(self, auth_client):
+        resp = auth_client.get(f"{QUEUE_URL}?page=3&limit=2&status=completed")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["current_page"] == 1
+        assert resp.data["total_pages"] == 1
+        assert resp.data["count"] == 0
+        assert resp.data["results"] == []
+
+    @pytest.mark.parametrize("bad_page", ["0", "-1", "abc"])
+    def test_invalid_page_numbers_still_return_404(self, auth_client, bad_page):
+        resp = auth_client.get(f"{QUEUE_URL}?page={bad_page}&limit=2")
+        assert resp.status_code == status.HTTP_404_NOT_FOUND
