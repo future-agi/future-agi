@@ -1650,9 +1650,9 @@ again.
   limit is not counted. At most 128 bodies wait, half of them from one
   organization; the next ones get the 503 at once. So do calls with a license
   token and delegated chat calls, which do not wait.
-- The default follows the memory of the gateway: 24 MiB in a 512 MiB container,
-  75 MiB with `GOMEMLIMIT=768MiB` as in `docker-compose.yml` and the Helm chart,
-  200 MiB in a 2 GiB container and 256 MiB in 4 GiB or more. It can be less when
+- The default follows the memory of the gateway: 16 MiB in a 512 MiB container,
+  54 MiB with `GOMEMLIMIT=768MiB` as in `docker-compose.yml` and the Helm chart,
+  150 MiB in a 2 GiB container and 256 MiB in 4 GiB or more. It can be less when
   the memory response cache is on. `0` turns the limit off, also the one per
   organization unless you set that yourself.
 - One organization holds at most three eighths of the limit, at least 64 MiB.
@@ -1824,6 +1824,35 @@ a slow line.
 **What to do:** nothing in most cases. If a very large image or audio answer now ends at
 a time limit, raise the memory limit of the gateway, or both
 `server.default_request_timeout` and the `default_timeout` of that provider.
+
+### Large answers share a part of the memory
+
+- The gateway now limits the memory that large answers of models take together while it
+  reads them, works on them and sends them. An answer that finds no room waits. The
+  gateway refuses no answer because of this.
+- While the gateway still reads an answer, the wait counts toward the time limit of the
+  call. A call that ends for this reason does not count against the provider in its
+  circuit breaker and its health, when the wait was a good part of its time.
+- An answer that has arrived in full waits also past the time limit, and it no longer
+  takes one of the calls that its provider may get at once (`max_concurrent`).
+- The latency that the gateway measures for a provider, for example to choose the
+  fastest one, no longer counts these waits.
+- The default of `server.max_in_flight_body_bytes` leaves room for the answers, so it is
+  lower on a gateway with less than 4 GiB.
+- Streamed answers and small answers do not wait. Without a Go memory limit nothing
+  changes.
+
+Proof: `TestAnswersBorrowWhatNoBodyNeeds`,
+`TestALargeAnswerOfKnownLengthIsNotPassedForEver`,
+`TestAnAnswerThatWaitsForMemoryHoldsNoSlot`,
+`TestTheBodyBudgetLendsWhatNoBodyNeeds`,
+`TestMaxInFlightBodyBytesDefaultFollowsTheMemoryLimit`.
+
+**Who notices:** callers that get many large answers at the same moment can wait longer
+for some of them.
+**What to do:** nothing in most cases. If such calls now end at a time limit, or large
+request bodies get more `503 server_overloaded` than before, give the gateway more
+memory.
 
 ### Long lists count for the memory they use
 
