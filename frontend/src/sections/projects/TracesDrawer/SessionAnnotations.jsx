@@ -300,8 +300,9 @@ Field.propTypes = {
 
 /**
  * The label form. A digit answers the label one is on and goes to the next;
- * the arrows go from label to label. `children` stands above the labels: what
- * is said there of a reading that is hidden meanwhile.
+ * the arrows go from label to label. `children` stands under the labels, where
+ * it moves none of them when it comes later: what is said there of a reading
+ * that is hidden meanwhile.
  */
 export function AnnotationForm({
   sessionId,
@@ -380,7 +381,6 @@ export function AnnotationForm({
           </Tooltip>
         </div>
         <p className="lead2">{`Your answers about this ${unit}.`}</p>
-        {children}
         <div className="fields">
           {labels.map((label, k) => (
             <Field
@@ -397,6 +397,7 @@ export function AnnotationForm({
           <Iconify icon="solar:add-linear" width={12} />
           Add label
         </Press>
+        {children}
       </div>
       <div className="ways">
         <div className="actions">

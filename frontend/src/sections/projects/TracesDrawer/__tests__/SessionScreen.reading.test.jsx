@@ -282,6 +282,28 @@ describe("A session that was read, opened in Observe", () => {
     ).toBeVisible();
     await waitFor(() => expect(here(2)).toHaveTextContent("Broke here"));
   });
+
+  it("moves no label when the reading comes after the form", async () => {
+    app.canEdit = true;
+    useScreenChoices.setState({ annotating: true });
+    const server = serveRead(
+      { [A]: rows(3, 2) },
+      { [A]: read(A, 3, 2) },
+      { labels: [label(1, "Resolved", "thumbs_up_down")] },
+    );
+    let letGo;
+    server.gate = new Promise((resolve) => {
+      letGo = resolve;
+    });
+    render(drawer({ navigationContext: LIST }));
+    const form = await screen.findByTestId("session-annotate-form");
+    await act(async () => letGo());
+    const line = await within(form).findByText(/reading is hidden/);
+    const fields = form.querySelector(".fields");
+    expect(
+      fields.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
 });
 
 describe("A session opened from its topic", () => {
