@@ -5817,15 +5817,22 @@ status. **What to do:** try again on a 503.
   the part that came, as with the other providers. So on `/v1/chat/completions`, in Google's
   format, and on `/v1/messages` when the gateway translates the answer. A Messages answer that
   goes through as Anthropic wrote it had the error before.
-- An answer that has its reason to stop is complete, also when the last event after it is
-  missing. A stream that brought nothing of the answer is an error before it starts, as before.
-- What such a call costs does not change.
+- An answer that the gateway translates is complete when it has its reason to stop, also when
+  the last event after it is missing. A Messages answer that goes through as Anthropic wrote it
+  is not: it needs its `message_stop`, as before.
+- A stream that brought nothing of the answer is an error before it starts, as before, but not
+  on `/v1/completions`: there it still is an empty answer.
+- What one such call costs does not change. When a stream breaks right at its start, before the
+  client got a word, a retry or a fallback that you have turned on can answer now. That is a
+  second call, and it costs what it uses.
 
 Proof: `TestAStreamThatBrokeDoesNotEndAsComplete`, `TestABrokenStreamCostsWhatItDid`,
-`TestAStreamIsBrokenWhenItBroughtOutputAndNoEnd`.
+`TestAStreamIsBrokenWhenItBroughtOutputAndNoEnd`, `TestABrokenStreamGivesEveryWordBeforeTheError`.
 
-**Who notices:** callers who took a half answer for a whole one. **What to do:** nothing, or
-send the request again on this error.
+**Who notices:** callers who took a half answer for a whole one. Also callers of a server of
+your own in Anthropic's format that never sends a reason to stop and just closes: each of its
+streams ends with an error now. **What to do:** send the request again on this error. Let such
+a server send `message_delta` with its `stop_reason`, or `message_stop`.
 
 ### A stream that broke off ends with an error
 
