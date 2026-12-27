@@ -283,6 +283,19 @@ describe("A session that was read, opened in Observe", () => {
     expect(document.querySelectorAll(".reply.open")).toHaveLength(3);
   });
 
+  it("says the outcome in the same words wherever it was opened", async () => {
+    serveRead(
+      { [A]: rows(3, 2) },
+      { [A]: read(A, 3, 2, { outcome: "partial" }) },
+    );
+    const labels = { partial: "Partly" };
+    render(drawer({ topic: TOPIC, awaitsReading: true, labels }));
+    expect(await claim()).toBeVisible();
+    expect(document.querySelector(".claimed")).toHaveTextContent(
+      /Partly resolved/,
+    );
+  });
+
   it("only tints a turn in sight, until somebody goes to it", async () => {
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
       top: 0,

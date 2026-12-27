@@ -967,7 +967,9 @@ const SessionScreen = React.forwardRef(function SessionScreen(
             fromTopic={fromTopic}
             awaitsReading={awaits}
             drawn={drawn}
-            labels={outcomeLabels}
+            // The opener's words are short ones, made for a legend. A session
+            // is opened from many places, and says the same in all of them.
+            labels={isSession ? undefined : outcomeLabels}
             can={canJudge}
             judges={judges}
             removal={removal}
