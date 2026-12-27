@@ -2,7 +2,13 @@ import React, { useRef } from "react";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import process from "node:process";
-import { act, render, renderHook, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const part = vi.hoisted(() => ({ broken: false }));
@@ -70,29 +76,63 @@ describe("the place of the reading", () => {
 });
 
 describe("a reading that comes after the words", () => {
+  const section = document.createElement("section");
+  document.body.append(section);
   const mountWelcome = (props) =>
     renderHook(
       (now) => {
-        const box = useRef(document.createElement("section"));
+        const box = useRef(section);
         box.current.matches = () => now.busy;
         return useWelcome({ id: "u1", column: box, late: true, ...now });
       },
       { initialProps: { busy: false, reading: null, ...props } },
     );
+  // The mouse comes to this place of the screen, or is told to be there still.
+  const mouseAt = (x) => fireEvent.mouseMove(section, { screenX: x });
+  const wait = (ms) => act(() => vi.advanceTimersByTime(ms));
 
-  it("waits until the hand has left the column it steps into", () => {
+  it("waits while a hand is at work in the column it steps into", () => {
     vi.useFakeTimers();
     const hook = mountWelcome({ busy: true });
+    mouseAt(1);
+    mouseAt(2);
     hook.rerender({ busy: true, reading: READING });
-    act(() => vi.advanceTimersByTime(5000));
+    [3, 4, 5].forEach((x) => {
+      wait(1500);
+      mouseAt(x);
+    });
     expect(hook.result.current).toBeNull();
+    // It has left.
     hook.rerender({ busy: false, reading: READING });
-    act(() => vi.advanceTimersByTime(250));
+    wait(250);
     expect(hook.result.current).toBe(READING);
     // From then on it is there: what changes in it is shown at once.
     const next = { ...READING, verdicts: [] };
     hook.rerender({ busy: true, reading: next });
     expect(hook.result.current).toBe(next);
+  });
+
+  it("does not wait for a mouse that only lies there after the click", () => {
+    vi.useFakeTimers();
+    const hook = mountWelcome({ busy: true });
+    // The screen slid under it: the browser tells its place, and no move.
+    mouseAt(7);
+    mouseAt(7);
+    hook.rerender({ busy: true, reading: READING });
+    wait(250);
+    expect(hook.result.current).toBe(READING);
+  });
+
+  it("comes a moment after the last move of a hand that stays there", () => {
+    vi.useFakeTimers();
+    const hook = mountWelcome({ busy: true });
+    mouseAt(1);
+    mouseAt(2);
+    hook.rerender({ busy: true, reading: READING });
+    wait(1500);
+    expect(hook.result.current).toBeNull();
+    wait(1000);
+    expect(hook.result.current).toBe(READING);
   });
 
   it("waits for nothing where it was there from the start", () => {

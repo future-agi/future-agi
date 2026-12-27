@@ -86,18 +86,45 @@ export function HeldPlace({ bar = false }) {
 HeldPlace.propTypes = { bar: PropTypes.bool };
 
 const LOOK_MS = 200;
-// Whether a hand or the keyboard is in the column: what stands in it does not
-// step down under them.
-const isBusy = (column) =>
+// So long after its last move a hand is still at work where it was.
+const HAND_MS = 2000;
+// Whether a hand or the keyboard is at work in the column: what stands in it
+// does not step down under them. A mouse that only lies there, as after the
+// click on a row this opened over, is no hand at work.
+const isBusy = (column, moved) =>
   Boolean(column) &&
-  (column.matches(":hover") ||
+  ((column.matches(":hover") && Date.now() - moved < HAND_MS) ||
     (column.contains(document.activeElement) &&
       document.activeElement.matches(":focus-visible")));
 
+/** When a hand last moved, pressed or scrolled in the column, as a ref. */
+function useHand(column) {
+  const moved = useRef(0);
+  useEffect(() => {
+    if (!column) return undefined;
+    let was = null;
+    const note = (event) => {
+      // What slides under a mouse at rest is told as a move as well.
+      const at = `${event.screenX}:${event.screenY}`;
+      const isMove = event.type === "mousemove";
+      const isStill = isMove && (was === null || was === at);
+      if (isMove) was = at;
+      if (isStill || !column.current?.contains(event.target)) return;
+      moved.current = Date.now();
+    };
+    const kinds = ["mousemove", "mousedown", "wheel"];
+    const how = { capture: true, passive: true };
+    kinds.forEach((kind) => document.addEventListener(kind, note, how));
+    return () =>
+      kinds.forEach((kind) => document.removeEventListener(kind, note, how));
+  }, [column]);
+  return moved;
+}
+
 /**
  * The reading that may be shown now: one that comes after the words waits
- * until the mouse and the keyboard have left the column it steps into. One
- * that was there from the start, or that follows another one, waits for
+ * until neither a hand nor the keyboard is at work in the column it steps into.
+ * One that was there from the start, or that follows another one, waits for
  * nothing. In one column there is nothing to wait for (`column` null): its line
  * comes in over the words, and `keep(change)` holds them still.
  */
@@ -107,12 +134,13 @@ export function useWelcome({ id, reading, column, late, keep = null }) {
   const waits = Boolean(reading) && late && !there;
   const hold = useRef(keep);
   hold.current = keep;
+  const hand = useHand(column);
   useEffect(() => {
     if (!waits) return undefined;
     let live = true;
     const show = () => live && setShown({ id, reading });
     const look = () => {
-      if (column && isBusy(column.current)) return false;
+      if (column && isBusy(column.current, hand.current)) return false;
       // After what is being drawn now, and before it is painted.
       if (hold.current) queueMicrotask(() => live && hold.current(show));
       else show();
@@ -124,7 +152,7 @@ export function useWelcome({ id, reading, column, late, keep = null }) {
       live = false;
       clearInterval(timer);
     };
-  }, [waits, id, reading, column]);
+  }, [waits, id, reading, column, hand]);
   if (waits) return null;
   if (reading && shown.reading !== reading) setShown({ id, reading });
   return reading;
