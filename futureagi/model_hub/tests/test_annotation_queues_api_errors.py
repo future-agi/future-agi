@@ -794,6 +794,52 @@ class TestAnalyticsStatusBreakdown:
         assert breakdown["in_review"] == 1
         assert breakdown["resubmitted"] == 1
 
+    def test_analytics_partial_annotation_is_in_progress_not_in_review(
+        self, auth_client, organization, workspace
+    ):
+        label = _create_label(organization, workspace, name="Quality")
+        queue_id = _create_queue(
+            auth_client,
+            name="Partial Progress Q",
+            requires_review=False,
+            annotations_required=2,
+            label_ids=[str(label.id)],
+        )
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        submit_resp = auth_client.post(
+            _submit_url(queue_id, item.id),
+            {"annotations": [{"label_id": str(label.id), "value": "Positive"}]},
+            format="json",
+        )
+        assert submit_resp.status_code == status.HTTP_200_OK, submit_resp.data
+
+        analytics_resp = auth_client.get(_analytics_url(queue_id))
+        assert analytics_resp.status_code == status.HTTP_200_OK, analytics_resp.data
+        analytics = _result(analytics_resp)
+        breakdown = analytics["status_breakdown"]
+        assert breakdown["in_progress"] == 1
+        assert breakdown["in_review"] == 0
+        assert sum(breakdown.values()) == analytics["total"] == 1
+
+        progress_resp = auth_client.get(_progress_url(queue_id))
+        assert progress_resp.status_code == status.HTTP_200_OK, progress_resp.data
+        progress = _result(progress_resp)
+        assert progress["in_progress"] == 1
+        assert progress["in_review"] == 0
+
+        items_resp = auth_client.get(f"{QUEUE_URL}{queue_id}/items/")
+        assert items_resp.status_code == status.HTTP_200_OK, items_resp.data
+        items_body = _result(items_resp)
+        rows = (
+            items_body["results"]
+            if isinstance(items_body, dict) and "results" in items_body
+            else items_body
+        )
+        assert len(rows) == 1
+        assert rows[0]["workflow_status"] == "in_progress"
+
 
 # NOTE: per-annotator + user_progress aggregation is already covered by
 # test_annotation_workflow_api.py::test_progress_per_annotator_stats and
