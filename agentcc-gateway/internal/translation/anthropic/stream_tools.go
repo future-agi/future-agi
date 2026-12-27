@@ -120,13 +120,18 @@ func finishTools(ctx context.Context, state *streamState, events chan<- []byte) 
 // it: the tool runners of the SDKs run the calls of an answer that says tool_use.
 func streamStopReason(state *streamState, finishReason string) string {
 	reason := reverseMapFinishReasonForStream(finishReason)
-	if reason == "refusal" {
-		return reason
-	}
-	for _, tool := range state.tools {
-		if tool.read.CutOff() {
-			return "max_tokens"
-		}
+	if reason != "refusal" && state.cutInACall() {
+		return "max_tokens"
 	}
 	return reason
+}
+
+// cutInACall reports whether the arguments of a call end in the middle.
+func (s *streamState) cutInACall() bool {
+	for _, tool := range s.tools {
+		if tool.read.CutOff() {
+			return true
+		}
+	}
+	return false
 }

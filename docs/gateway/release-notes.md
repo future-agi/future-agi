@@ -92,20 +92,29 @@ Proof: `TestCallIsMarkedWhileItsProviderWorks`, `TestAnsweredCallWithoutASettlem
   write, and Google's own SDK ran it. The text and the whole calls beside it stay. When
   nothing else is left, the answer has an empty text, so that the chats of Google's SDKs keep
   the question in their history. (The one for Python does so from version 1.57.0 on.)
-- One case is as before: an answer of a Claude model that is not streamed. Anthropic and
-  Bedrock send the parameters of a cut call that came whole, and nothing in the call shows
-  that one is missing. Google's client gets that call, with `finishReason` `MAX_TOKENS`.
+- That holds for Claude, and for all models on Amazon Bedrock, too. In an answer that is not
+  streamed they send the parameters of a cut call that came whole, and nothing in the call
+  shows that one is missing. So when such an answer ends at its limit, its last call is left
+  out.
 - A call whose arguments cannot be read, and that was not cut, is left out there too, with
   `finishReason` `MALFORMED_FUNCTION_CALL`, as Google names it. It had empty `args` as well. A
-  call that has no parameters keeps its empty `args`.
+  call that has no parameters keeps its empty `args`, unless it is the last one of an answer
+  that ended at its limit: its parameters can be what is missing.
 - A streamed call that the provider gives a higher number than there are calls reaches a
   client in Google's format. It was lost.
+- A stream in Google's format for a request with `candidateCount` above 1 has the first
+  candidate alone, as the answer that is not streamed. The texts and the calls of all of them
+  were mixed into one.
+- A Messages stream that ends in the middle of a call, and for which the provider gave no
+  reason at all, says `max_tokens`. It had no `stop_reason`.
 - Nothing else of these answers changes. Chat and Responses clients get the provider's own
   words, as before.
 
 Proof: `TestAStreamSaysWhenACallWasCut`, `TestACallThatCannotBeReadIsLeftOut`,
 `TestAClientHearsThatAToolCallWasCut`, `TestCallArgumentsSayWhatTheDecoderSays`,
-`TestARepeatedEndKeepsTheReasonOfACutCall`, `TestACallWithAHighNumberIsNotLost`.
+`TestARepeatedEndKeepsTheReasonOfACutCall`, `TestACallWithAHighNumberIsNotLost`,
+`TestAStreamHasOneCandidate`, `TestAClientInGooglesFormatGetsNoCutCallOfClaude`,
+`TestACachedCutCallOfClaudeStaysOutOfGooglesFormat`.
 
 **Who notices:** applications on the SDKs of Anthropic or Google that use tools with a model of
 another provider, also one whose server only leaves out the last brace of a call. LiteLLM in

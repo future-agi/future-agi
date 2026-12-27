@@ -152,6 +152,7 @@ type toolCallAccum struct {
 // never longer than longestWait, as some leave the stream open after their last text.
 type streamAccumulator struct {
 	toolArgs map[int]*toolCallAccum
+	from     *int             // the index of the one candidate that the answer has
 	usage    *models.Usage    // of the stream so far
 	unsent   bool             // usage has not gone out yet
 	blank    bool             // a chunk had an empty finish_reason, as some servers write it on each
@@ -176,8 +177,7 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([]byte, error
 		a.usage, a.unsent = models.MergeUsage(a.usage, chunk.Usage), true
 	}
 	text, held, ends := a.held, "", false
-	if len(chunk.Choices) > 0 {
-		sc := chunk.Choices[0]
+	if sc := a.choice(chunk); sc != nil {
 		if content := sc.Delta.Content; content != nil && sc.FinishReason != nil {
 			held = *content
 		} else if content != nil {
@@ -210,6 +210,21 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([]byte, error
 		return nil, nil // what this chunk brought goes out with the next one, or the end
 	}
 	return a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: []geminiPart{{Text: text}}}}, false)
+}
+
+// choice is what chunk brings of the candidate that came first, or nil. The pieces of
+// others, which come in turn with it, are left out, as in an answer that is not streamed.
+func (a *streamAccumulator) choice(chunk models.StreamChunk) *models.StreamChoice {
+	for i := range chunk.Choices {
+		c := &chunk.Choices[i]
+		if a.from == nil {
+			a.from = &c.Index
+		}
+		if c.Index == *a.from {
+			return c
+		}
+	}
+	return nil
 }
 
 // textLeft is the event of the text that still waits, or nil.
@@ -254,9 +269,9 @@ func (a *streamAccumulator) addCalls(deltas []models.ToolCallDelta) {
 // cannot be read is left out, and the end of the answer says why.
 func (a *streamAccumulator) calls() []geminiPart {
 	var parts []geminiPart
-	for _, i := range slices.Sorted(maps.Keys(a.toolArgs)) {
-		acc := a.toolArgs[i]
-		parts, a.last.FinishReason = addCall(parts, a.last.FinishReason, acc.id, acc.name, acc.args.String())
+	for i, index := range slices.Sorted(maps.Keys(a.toolArgs)) {
+		acc := a.toolArgs[index]
+		parts, a.last.FinishReason = addCall(parts, a.last.FinishReason, i == len(a.toolArgs)-1, acc.id, acc.name, acc.args.String())
 	}
 	a.toolArgs = make(map[int]*toolCallAccum)
 	return parts
