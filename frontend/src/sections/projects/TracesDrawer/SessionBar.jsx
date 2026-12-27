@@ -45,7 +45,7 @@ export function SessionDetails({ rows }) {
         <div key={label}>
           <dt>{label}</dt>
           <dd>
-            <Tooltip title="Copy" arrow placement="top">
+            <Tooltip title="Copy" arrow placement="top" describeChild>
               <button
                 type="button"
                 className="val"

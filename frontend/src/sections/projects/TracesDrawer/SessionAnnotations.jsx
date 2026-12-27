@@ -401,7 +401,7 @@ export function AnnotationForm({
       <div className="ways">
         <div className="actions">
           {hasNext ? (
-            <Tooltip title="Next session (J, or ⌘ Enter)" arrow>
+            <Tooltip title="J, or ⌘ Enter" arrow describeChild>
               <Button
                 variant="contained"
                 color="primary"
