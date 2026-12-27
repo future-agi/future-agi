@@ -68,9 +68,9 @@ test('INSIGHTSHUB-E2E-027: close a topic\'s loop with an eval, tests in a linked
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // SPAN_VISIBLE 15 + EVAL_RESULT 90 + the seeds 90 + the builder's stand-in 240 + sign-in 2 UI_READY 120 +
-  // the eleven steps in the page 660 = 1,215 s.
-  test.setTimeout(1_215_000);
+  // 2 SPAN_VISIBLE 30 + EVAL_RESULT 90 + the seeds 90 + the builder's stand-in 240 + sign-in 2 UI_READY 120 +
+  // the eleven steps in the page 660 = 1,230 s.
+  test.setTimeout(1_230_000);
   page.setDefaultTimeout(UI_READY);
   // The sessions' text goes through redaction on its way into the environment.
   const suffix = redactionSafeSuffix(testInfo.workerIndex);

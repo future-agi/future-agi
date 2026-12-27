@@ -76,8 +76,9 @@ test('INSIGHTSHUB-E2E-028: get to a new environment from a topic, connecting the
 }, async ({ page, actor, probe }, testInfo) => {
   test.skip(process.env.E2E_STACK === 'standalone',
     'agent reading runs on worker-reading and mock-daytona in the distributed E2E stack');
-  // SPAN_VISIBLE 15 + ASYNC_JOB 60 + the seeds 90 + sign-in 2 UI_READY 120 + the ten steps in the page 660 = 945 s.
-  test.setTimeout(945_000);
+  // 2 SPAN_VISIBLE 30 + 2 ASYNC_JOB 120 + the seeds 90 + sign-in 2 UI_READY 120 + the eleven steps in the page
+  // 660 = 1,020 s.
+  test.setTimeout(1_020_000);
   page.setDefaultTimeout(UI_READY);
   // The sessions' text goes through redaction on its way into the environment.
   const suffix = redactionSafeSuffix(testInfo.workerIndex);

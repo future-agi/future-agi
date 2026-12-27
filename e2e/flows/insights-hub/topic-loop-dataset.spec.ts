@@ -101,9 +101,9 @@ test('INSIGHTSHUB-E2E-026: close a topic\'s loop with an eval, a dataset and an 
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // 2 SPAN_VISIBLE 30 + 3 EVAL_RESULT 270 + ASYNC_JOB 60 + the seed 60 + sign-in 2 UI_READY 120 + the
-  // eleven steps in the page 660 = 1,200 s.
-  test.setTimeout(1_200_000);
+  // 3 SPAN_VISIBLE 45 + 3 EVAL_RESULT 270 + ASYNC_JOB 60 + the seed 60 + sign-in 2 UI_READY 120 + the
+  // eleven steps in the page 660 = 1,215 s.
+  test.setTimeout(1_215_000);
   page.setDefaultTimeout(UI_READY);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const loop = await test.step('seed: 9 sessions, sorted into topics', () =>
