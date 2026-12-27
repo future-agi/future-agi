@@ -38,6 +38,7 @@ from simulate.tests.test_agent_fix_services import (
 from simulate.tests.test_agent_fix_services import source_run as source_run
 from simulate.tests.test_agent_fix_services import temporal as temporal
 from simulate.tests.test_agent_fix_services import versioning_on as versioning_on
+from simulate.tests.test_evidence_import_api import _evidence, _observe
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
 )
@@ -351,21 +352,28 @@ class TestTopicTests:
         """So the step does not offer it: restoring the test is how it comes
         back."""
         refunds = _topic(project)
-        made = _sent(environment, project, refunds, [Status.ADDED])
-        original = made.cases.get()
+        session_id = str(uuid.uuid4())
+
+        def send():
+            with _observe({session_id: evidence}):
+                made, _ = create_evidence_import(
+                    environment=environment,
+                    project=project,
+                    source_kind=EvidenceImport.SourceKind.SESSION,
+                    source_ids=[session_id],
+                    user=user,
+                    selection={loop.TOPIC_KEY: loop.topic_reference(refunds)},
+                )
+            return made.cases.get()
+
+        evidence = _evidence(session_id)
+        original = send()
+        assert original.status == Status.PENDING
+        original.status, original.scenario_key = Status.ADDED, KEYS[0]
+        original.save(update_fields=["status", "scenario_key"])
         _archive(environment, KEYS[0])
 
-        again, _ = create_evidence_import(
-            environment=environment,
-            project=project,
-            source_kind=EvidenceImport.SourceKind.SESSION,
-            source_ids=[original.source_id],
-            user=user,
-            evidence={},
-            selection={loop.TOPIC_KEY: loop.topic_reference(refunds)},
-        )
-
-        repeated = again.cases.get()
+        repeated = send()
         assert (repeated.status, repeated.duplicate_of_id) == (
             Status.DUPLICATE,
             original.id,
