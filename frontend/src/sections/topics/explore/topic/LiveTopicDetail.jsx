@@ -10,6 +10,7 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
+import { FAB_CLEARANCE_PB } from "src/sections/common/ux/useFabGutter";
 import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
 import { HUB_DATE_PILL_WIDTH } from "src/sections/insights-hub/hubContext";
 import {
@@ -1804,7 +1805,10 @@ function ScopedTopic({
   const order = storyOrder(data.story, lens);
   const changed = strip.some((item) => item.hint);
   return (
-    <Stack spacing={2} sx={{ px: { xs: 1.5, sm: 3 }, py: 2 }}>
+    <Stack
+      spacing={2}
+      sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, pb: FAB_CLEARANCE_PB }}
+    >
       <Stack {...row}>
         <Crumbs
           back={back}

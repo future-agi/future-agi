@@ -21,6 +21,7 @@ import { ThemeProvider, alpha, createTheme } from "@mui/material/styles";
 import { enqueueSnackbar } from "notistack";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
+import { roomAtEnd } from "src/sections/common/ux/__tests__/roomAtEnd";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { createLiveCohorts } from "../../live/liveCohort";
 import { liveTopicPath } from "../../live/liveModel";
@@ -609,6 +610,12 @@ describe("the topic page's state previews", () => {
 });
 
 describe("live topic page header", () => {
+  it("ends above the chat button, whose top is 124 px above the bottom", () => {
+    mount();
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(roomAtEnd(crumb)).toBeGreaterThanOrEqual(124);
+  });
+
   it("shows the Topics / lens / topic crumb with both levels linked", () => {
     mount();
     const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });

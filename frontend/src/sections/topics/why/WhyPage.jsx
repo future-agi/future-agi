@@ -39,6 +39,7 @@ import Section from "src/components/section";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
+import { FAB_CLEARANCE_PB } from "src/sections/common/ux/useFabGutter";
 import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { Events, trackEvent } from "src/utils/Mixpanel";
@@ -448,7 +449,7 @@ function Frame({
       sx={{
         px: { xs: 2, md: 3 },
         pt: 2,
-        pb: 5,
+        pb: FAB_CLEARANCE_PB,
         maxWidth: 2400,
         mx: "auto",
         containerType: "inline-size",

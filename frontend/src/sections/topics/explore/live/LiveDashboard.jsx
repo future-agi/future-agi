@@ -14,6 +14,7 @@ import {
   useOutletContext,
   useSearchParams,
 } from "react-router-dom";
+import { FAB_CLEARANCE_PB } from "src/sections/common/ux/useFabGutter";
 import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
 import { HUB_DATE_PILL_WIDTH } from "src/sections/insights-hub/hubContext";
 import {
@@ -2049,7 +2050,12 @@ function ReadyDashboard({
     <Stack
       ref={top}
       gap={2}
-      sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, pb: 4, minWidth: 0 }}
+      sx={{
+        px: { xs: 1.5, sm: 3 },
+        pt: 2,
+        pb: map ? 4 : FAB_CLEARANCE_PB,
+        minWidth: 0,
+      }}
     >
       <Stack gap={1}>
         <Stack {...row}>
