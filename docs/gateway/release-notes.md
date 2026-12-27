@@ -82,8 +82,8 @@ with at most `top_k` tools, so entries of the catalogue that no key can call may
 - As with Anthropic itself, the block of the cut call is in the answer. Some clients and older
   SDKs run every `tool_use` block, whatever `stop_reason` says, and then without the parameter
   that was cut. Before, they got the error and ran nothing.
-- Streams, and clients in the formats of OpenAI and Google, got such an answer before too.
-  Nothing changes for them.
+- Streams, and clients in the formats of OpenAI and Google, got an answer before too. What
+  changes for them is under "A client hears that a tool call was cut".
 
 Proof: `TestAnAnswerCutInAToolCallReachesTheClient`,
 `TestACutToolCallKeepsTheParametersThatCameWhole`, `TestACallCutAnywhereHasNoHalfParameter`,
@@ -123,17 +123,35 @@ Proof: `TestCallIsMarkedWhileItsProviderWorks`, `TestAnsweredCallWithoutASettlem
   runners of Anthropic's SDKs ran the call without the parameter that was cut. It gets
   `max_tokens` now when the arguments of a call end in the middle.
 - A client in Google's format gets `finishReason` `MAX_TOKENS` instead of `STOP`, streamed or
-  not. Google's own SDK does not look at it when it runs functions by itself: it runs a cut
-  call, whose `args` are empty, as before.
+  not.
+- **An answer changes:** a client in Google's format does not get the cut call any more, also
+  when the provider says `length`. It got it with empty `args`, which the model did not
+  write, and Google's own SDK ran it. The text and the whole calls beside it stay. When
+  nothing else is left, the answer has an empty text, so that the chats of Google's SDKs keep
+  the question in their history. (The one for Python does so from version 1.57.0 on.)
+- One case is as before: an answer of a Claude model that is not streamed. Anthropic and
+  Bedrock send the parameters of a cut call that came whole, and nothing in the call shows
+  that one is missing. Google's client gets that call, with `finishReason` `MAX_TOKENS`.
+- A call whose arguments cannot be read, and that was not cut, is left out there too, with
+  `finishReason` `MALFORMED_FUNCTION_CALL`, as Google names it. It had empty `args` as well. A
+  call that has no parameters keeps its empty `args`.
+- A streamed call that the provider gives a higher number than there are calls reaches a
+  client in Google's format. It was lost.
 - Nothing else of these answers changes. Chat and Responses clients get the provider's own
   words, as before.
 
-Proof: `TestAStreamSaysWhenACallWasCut`, `TestTheEndSaysWhenACallWasCut`,
-`TestAClientHearsThatAToolCallWasCut`, `TestCallArgumentsSayWhatTheDecoderSays`.
+Proof: `TestAStreamSaysWhenACallWasCut`, `TestACallThatCannotBeReadIsLeftOut`,
+`TestAClientHearsThatAToolCallWasCut`, `TestCallArgumentsSayWhatTheDecoderSays`,
+`TestARepeatedEndKeepsTheReasonOfACutCall`, `TestACallWithAHighNumberIsNotLost`.
 
 **Who notices:** applications on the SDKs of Anthropic or Google that use tools with a model of
-another provider. **What to do:** nothing for this. An application that runs functions by
-itself looks at the reason first.
+another provider, also one whose server only leaves out the last brace of a call. LiteLLM in
+Google's format raises an error for `MALFORMED_FUNCTION_CALL` when the answer has nothing else.
+**What to do:** an application that looks for a function call in each answer in Google's format
+looks at `finishReason` when there is none, and before it runs the last call: with `MAX_TOKENS`
+it asks again with a higher limit, with `MALFORMED_FUNCTION_CALL` it asks again. One that runs
+the calls of a Messages answer by itself looks at `stop_reason` first. Bring Anthropic's SDK up
+to date: the tool runners of older ones run each `tool_use` block, whatever the reason is.
 
 ### A budget counts a stopped stream once, also after a restart
 
