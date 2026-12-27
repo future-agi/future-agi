@@ -677,7 +677,7 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
                       ON ing.project_id = sv.project_id
                      AND toString(ing.id) = sv.entity_id"""
 
-    def _span_own_tags_condition(self, values: list[Any]) -> str:
+    def _span_own_tags_condition(self, values: tuple[tuple[str, object], ...]) -> str:
         """Match span tags, honoring live saved_tags overrides when enabled."""
         if not saved_tags_joinable():
             return super()._span_own_tags_condition(values)

@@ -3594,7 +3594,10 @@ class ClickHouseFilterBuilder:
     _TRACE_TAGS_DELETED = "(_peerdb_is_deleted OR deleted)"
 
     def _tags_contains_predicate(
-        self, tags_sql: str, values: list[Any], param_prefix: str
+        self,
+        tags_sql: str,
+        values: tuple[tuple[str, object], ...],
+        param_prefix: str,
     ) -> str:
         """Build the JSON array membership predicate for tag strings/objects."""
         from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
@@ -3626,7 +3629,7 @@ class ClickHouseFilterBuilder:
             predicate = predicate.replace(f"%({name})s", f"%({param})s")
         return predicate
 
-    def _span_own_tags_condition(self, values: list[Any]) -> str:
+    def _span_own_tags_condition(self, values: tuple[tuple[str, object], ...]) -> str:
         """Match tags stored directly on the span row."""
         exists = "toString(JSONType(tags)) = 'Array'"
         predicate = self._tags_contains_predicate("tags", values, "span_tags")
