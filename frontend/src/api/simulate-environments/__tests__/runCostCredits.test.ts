@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  CREDIT_LIMIT_INPUT_ERROR,
+  CREDIT_LIMIT_NOT_A_NUMBER_ERROR,
+  CREDIT_LIMIT_TOO_LARGE_ERROR,
+  CREDIT_LIMIT_TOO_MANY_DECIMALS_ERROR,
+  CREDIT_LIMIT_TOO_SMALL_ERROR,
+  MAX_RUN_CREDITS,
   SIMULATION_CREDIT_RATE_LABEL,
   SIMULATION_CREDIT_USD,
   creditLimitInputValue,
@@ -96,13 +100,19 @@ describe("reading a typed credit limit", () => {
     expect(parseCreditLimitInput("  ")).toEqual({ value: null, error: null });
   });
 
-  it.each(["0", "0.00", "1.234", "-3", "abc", "1e3", "12,5"])(
-    "refuses %j",
-    (typed) => {
-      expect(parseCreditLimitInput(typed)).toEqual({
-        value: null,
-        error: CREDIT_LIMIT_INPUT_ERROR,
-      });
-    },
-  );
+  it.each([
+    ["0", CREDIT_LIMIT_TOO_SMALL_ERROR],
+    ["0.00", CREDIT_LIMIT_TOO_SMALL_ERROR],
+    ["-3", CREDIT_LIMIT_TOO_SMALL_ERROR],
+    ["1.234", CREDIT_LIMIT_TOO_MANY_DECIMALS_ERROR],
+    ["abc", CREDIT_LIMIT_NOT_A_NUMBER_ERROR],
+    ["1e3", CREDIT_LIMIT_NOT_A_NUMBER_ERROR],
+    ["12,5", CREDIT_LIMIT_NOT_A_NUMBER_ERROR],
+    [String(MAX_RUN_CREDITS + 1), CREDIT_LIMIT_TOO_LARGE_ERROR],
+  ])("refuses %j with a specific error", (typed, expectedError) => {
+    expect(parseCreditLimitInput(typed)).toEqual({
+      value: null,
+      error: expectedError,
+    });
+  });
 });

@@ -29,8 +29,12 @@ from agentic_eval.core_evals.fi_evals.llm.custom_prompt_evaluator.evaluator impo
 from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
 from evaluations.engine.instance import create_eval_instance
 from integrations.services.credentials import CredentialManager
+from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import OwnerChoices
-from tfc.middleware.workspace_context import clear_workspace_context
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -154,6 +158,46 @@ def test_saved_gateway_key_never_crosses_organizations():
         )
         is None
     )
+
+
+def test_gateway_listing_hides_nothing_where_the_organization_key_is_used():
+    """An organization-wide key serves every workspace, so a gateway provider's
+    listing must not replace that key's models in any of them."""
+    org = Organization.objects.create(name="Proxy Listing Org")
+    _workspace(org, "Default Workspace", is_default=True)
+    other_ws = _workspace(org, "Other Workspace")
+    cred = _save_gateway_key(org, "openai", "synthetic-proxy-key")
+    AgentccProviderCredential.no_workspace_objects.filter(pk=cred.pk).update(
+        extra_config={
+            "discovered_models": ["gpt-4o-mini", "gpt-only-on-proxy"],
+            "models_catalog_authoritative": True,
+        }
+    )
+
+    def model_names(workspace_id):
+        manager = LiteLLMModelManager(
+            "", organization_id=org.id, workspace_id=workspace_id
+        )
+        return {model["model_name"] for model in manager.models}
+
+    set_workspace_context(workspace=other_ws, organization=org)
+    # Without a key of the organization's own, the listing is the catalog.
+    names = model_names(other_ws.id)
+    assert "gpt-only-on-proxy" in names and "gpt-4o" not in names
+
+    clear_workspace_context()
+    key = ApiKey.objects.create(
+        organization=org, provider="openai", key="synthetic-org-key"
+    )
+    key.refresh_from_db()
+    assert key.workspace_id is None
+
+    set_workspace_context(workspace=other_ws, organization=org)
+    # Some callers name only the organization.
+    for workspace_id in (other_ws.id, None):
+        names = model_names(workspace_id)
+        assert "gpt-4o" in names
+        assert "gpt-only-on-proxy" not in names
 
 
 def test_eval_judge_instance_binds_saved_gateway_key_from_db():

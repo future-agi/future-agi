@@ -26,6 +26,7 @@ from tracer.services.eval_tasks.entries import (
     running_entry_epoch,
     writing_onto_entry,
 )
+from tracer.services.eval_tasks.webhook import notify_eval_task_result
 
 if TYPE_CHECKING:
     pass
@@ -246,6 +247,8 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
         # another claim's result.
         return RECLAIMED
     if status == EvalEntryStatus.COMPLETED:
+        fresh.status = status
+        notify_eval_task_result(task, fresh, config)
         # The clustering gate reads the entry's config: hand it the one loaded
         # above from the primary, not a lazy load from a replica that may not
         # have a config created moments ago.

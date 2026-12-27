@@ -306,6 +306,31 @@ describe("SecretRotationSection", () => {
     expect(screen.getByText("sk-agentcc-a...")).toBeInTheDocument();
   });
 
+  it("says the previous secret's use is unknown when there is no count", () => {
+    const unused = { ...rotated, previousSecretLastUsedAt: null };
+    const { rerender } = render(
+      <SecretRotationSection
+        keyData={{ ...unused, previousSecretRequestCount: null }}
+        live
+        canEndGrace
+      />,
+    );
+    // Last used, and the number of requests.
+    expect(screen.getAllByText("Unknown")).toHaveLength(2);
+    expect(screen.queryByText(/since the rotation/)).not.toBeInTheDocument();
+
+    rerender(
+      <SecretRotationSection
+        keyData={{ ...unused, previousSecretRequestCount: 0 }}
+        live
+        canEndGrace
+      />,
+    );
+    expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
+    expect(screen.getByText("Not since the rotation")).toBeInTheDocument();
+    expect(screen.getByText("0 since the rotation")).toBeInTheDocument();
+  });
+
   it("ends the grace period after a confirm step", async () => {
     const user = userEvent.setup();
     const onChanged = vi.fn();

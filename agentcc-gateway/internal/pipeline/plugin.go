@@ -21,6 +21,11 @@ type PluginResult struct {
 	Action   Action
 	Response *models.ChatCompletionResponse
 	Error    *models.APIError
+	// FinalizeResponse is optional for sequential post hooks. The engine calls
+	// it once after all response checks and before publication or parallel
+	// observers. Accepted hooks run in order; denied hooks unwind in reverse
+	// order so earlier state can be restored.
+	FinalizeResponse func(accepted bool) `json:"-"`
 }
 
 // ResultContinue returns a result that continues the pipeline.
@@ -96,6 +101,14 @@ type PostPriority interface {
 // PostParallel observers after them.
 type PostCommit interface {
 	IsPostCommit() bool
+}
+
+// PreCommit is an optional interface for a plugin whose request-side state
+// commit must run only after every pre-plugin has admitted the request and
+// immediately before the provider call. It does not run for refused,
+// short-circuited, or timed-out requests.
+type PreCommit interface {
+	CommitRequest(ctx context.Context, rc *models.RequestContext) PluginResult
 }
 
 func postPriority(p Plugin) int {

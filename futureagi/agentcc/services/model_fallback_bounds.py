@@ -127,3 +127,80 @@ def dump_stored_org_config(payload):
             target = target[part]
         target["model_fallbacks"][name] = chain
     return dumped
+
+
+def validate_routing_fallbacks(routing, stored=None):
+    """Reject unworkable fallback status codes and model fallback chains.
+
+    Preserves unchanged legacy stored entries so pre-existing configurations
+    can still be re-saved when unrelated fields change.
+    """
+    previous = {path: section for path, section, _ in _sections(stored)}
+    for path, section, _ in _sections(routing):
+        before = previous.get(path, {})
+        prefix = ".".join(path)
+        for spelling in ("fallback_on_status_codes", "fallbackOnStatusCodes"):
+            if spelling not in section or section[spelling] is None:
+                continue
+            codes = section[spelling]
+            old_codes = before.get(spelling)
+            if old_codes is None and spelling == "fallback_on_status_codes":
+                old_codes = before.get("fallbackOnStatusCodes")
+            if old_codes is not None and codes == old_codes:
+                continue
+            if not isinstance(codes, list):
+                raise ValueError(
+                    f"{prefix}.{spelling}: must be a list of HTTP error status codes."
+                )
+            for code in codes:
+                if (
+                    isinstance(code, bool)
+                    or not isinstance(code, int)
+                    or not (400 <= code <= 599)
+                ):
+                    raise ValueError(
+                        f"{prefix}.{spelling}: status codes must be HTTP error "
+                        "codes between 400 and 599."
+                    )
+
+        for spelling in ("model_fallbacks", "modelFallbacks"):
+            if spelling not in section or section[spelling] is None:
+                continue
+            mapping = section[spelling]
+            if not isinstance(mapping, dict):
+                continue
+            old = _chains(before, spelling)
+            if spelling == "model_fallbacks" and spelling not in before:
+                old = _chains(before, "modelFallbacks")
+            for primary, chain in mapping.items():
+                if primary in old and chain == old[primary]:
+                    continue
+                if not isinstance(primary, str) or not primary.strip():
+                    raise ValueError(
+                        f"{prefix}.{spelling}: primary model name must not be empty."
+                    )
+                primary_clean = primary.strip()
+                if not isinstance(chain, list) or len(chain) == 0:
+                    raise ValueError(
+                        f"{prefix}.{spelling}.{primary_clean}: fallback chain must "
+                        "contain at least one model."
+                    )
+                seen: set[str] = set()
+                for target in chain:
+                    if not isinstance(target, str) or not target.strip():
+                        raise ValueError(
+                            f"{prefix}.{spelling}.{primary_clean}: fallback model "
+                            "name must not be empty."
+                        )
+                    target_clean = target.strip()
+                    if target_clean == primary_clean:
+                        raise ValueError(
+                            f"{prefix}.{spelling}.{primary_clean}: a model cannot "
+                            "fall back to itself."
+                        )
+                    if target_clean in seen:
+                        raise ValueError(
+                            f"{prefix}.{spelling}.{primary_clean}: duplicate "
+                            f"fallback model '{target_clean}'."
+                        )
+                    seen.add(target_clean)

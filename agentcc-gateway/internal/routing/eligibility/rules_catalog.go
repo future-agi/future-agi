@@ -13,14 +13,15 @@ import (
 
 // StatusFor is the HTTP status of an explicit route refused with code: 410
 // for an expired model, 404 when no provider matches the caller's filters,
-// 403 for every other refusal.
+// 400 for a routing preference or a server tool the route cannot honour, 403
+// for every other refusal.
 func StatusFor(code string) int {
 	switch code {
 	case CodeModelExpired:
 		return http.StatusGone
 	case CodeNoProviderMatches:
 		return http.StatusNotFound
-	case CodeProviderPreferenceUnavailable:
+	case CodeProviderPreferenceUnavailable, CodeServerToolUnsupported:
 		return http.StatusBadRequest
 	}
 	return http.StatusForbidden
@@ -73,12 +74,12 @@ const ThoughtSignatureFromGeneration = 3
 // checkToolHistory is rule 10: Gemini refuses a transcript whose earlier
 // assistant tool calls lack a thought signature, as calls another model made
 // do, so a candidate in the thought-signature family is refused when any
-// assistant tool call in the request is unsigned.
+// assistant message in the request has tool calls and none of them is signed.
 func checkToolHistory(c *checker) (string, string) {
 	if !needsThoughtSignature(c.in.Model, c.in.ThoughtSignatureModels) || !hasUnsignedToolCall(c.in.Request, c.in.Aggregator) {
 		return "", ""
 	}
-	return CodeToolHistoryIncompatible, "model " + c.in.Model + " needs a thought signature on every earlier tool call, and this transcript's tool calls have none"
+	return CodeToolHistoryIncompatible, "model " + c.in.Model + " needs a thought signature in every earlier assistant message that calls tools, and this transcript has a message without one"
 }
 
 // needsThoughtSignature reports whether model is in the thought-signature
@@ -133,28 +134,24 @@ func hasUnsignedToolCall(req *models.ChatCompletionRequest, aggregator bool) boo
 	}
 	for i := range req.Messages {
 		m := &req.Messages[i]
-		if m.Role != "assistant" || len(m.ToolCalls) == 0 {
+		if m.Role != "assistant" || !m.HasCalls() {
 			continue
 		}
-		if aggregator {
-			// Gemini signs a parallel-call group, not every sibling. Never
-			// carry that signature across separate assistant messages.
-			signed := hasOpenRouterGeminiReasoning(m.ReasoningDetails)
-			for _, tc := range m.ToolCalls {
-				signed = signed || hasOpenRouterGeminiSignature(tc.ExtraContent)
-			}
-			if !signed {
-				return true
-			}
-			continue
-		}
-		// The native Gemini adapter restores the thought signature from the
-		// tool call id it signed, in either of its id forms. OpenRouter instead
-		// restores opaque extra_content or reasoning_details, never these ids.
+		// Gemini signs a parallel-call group, not every sibling. Never carry
+		// that signature across separate assistant messages. The native Gemini
+		// adapter restores it from the tool call id it signed, in either of its
+		// id forms. OpenRouter instead restores opaque extra_content or
+		// reasoning_details, never these ids.
+		signed := aggregator && hasOpenRouterGeminiReasoning(m.ReasoningDetails)
 		for _, tc := range m.ToolCalls {
-			if !gemini.IsSignedToolCallID(tc.ID) {
-				return true
+			if aggregator {
+				signed = signed || hasOpenRouterGeminiSignature(tc.ExtraContent)
+			} else {
+				signed = signed || gemini.IsSignedToolCallID(tc.ID)
 			}
+		}
+		if !signed {
+			return true
 		}
 	}
 	return false

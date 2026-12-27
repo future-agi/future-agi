@@ -83,10 +83,14 @@ from simulate.models import (
 from simulate.models.harness_versioning import VersionStatus
 from simulate.selectors.agent_environments import (
     AGENT_VERSION_PATHS,
-    AUTO_FAILED,
-    UNSTARTED_AUTO,
-    deduplicate_environment_rows,
+    AUTO_FAILED_BIT,
+    AUTO_FAILED_CLASSES,
+    LISTED_BIT,
+    NOT_AUTOMATIC_CLASSES,
+    UNSTARTED_AUTO_BIT,
+    UNSTARTED_AUTO_CLASSES,
     metadata_uuid,
+    with_listing_class,
 )
 from simulate.selectors.environment_documents import (
     RUN_CONTRACT_VERSION,
@@ -177,8 +181,6 @@ _ROW_STAGE_KINDS = ("contract", "sub_goals")
 
 def annotate_for_list(
     queryset: QuerySet[HostedHarnessJob],
-    *,
-    predicates: EnvironmentStatusPredicates | None = None,
 ) -> QuerySet[HostedHarnessJob]:
     """Annotate an already-scoped job queryset for the list, without N+1 reads.
 
@@ -235,7 +237,6 @@ def annotate_for_list(
             approval_requested=Exists(
                 _asked_to_approve().filter(job_id=OuterRef("pk"))
             ),
-            **(predicates or EnvironmentStatusPredicates()).sources,
             last_execution_id=Subquery(
                 user_executions()
                 .filter(run_test=OuterRef("run_test"))
@@ -244,8 +245,14 @@ def annotate_for_list(
             ),
         )
         .annotate(
-            listed_live_contract=_contract_facts(_live_output("contract")),
-            listed_live_sub_goal_names=_sub_goal_names(_live_output("sub_goals")),
+            listed_live_contract=_live_unless(
+                Q(Exists(_recorded_output("contract"))),
+                _contract_facts(_live_output("contract")),
+            ),
+            listed_live_sub_goal_names=_live_unless(
+                Q(Exists(_recorded_output("sub_goals"))),
+                _sub_goal_names(_live_output("sub_goals")),
+            ),
         )
         .select_related("agent_version", "environment_version")
         .defer(
@@ -263,16 +270,69 @@ def annotate_for_list(
                 queryset=HostedHarnessStageOutput.no_workspace_objects.filter(
                     kind__in=_ROW_STAGE_KINDS, deleted=False
                 )
-                .order_by("-created_at", "-id")
+                .order_by("job_id", "kind", "-created_at", "-id")
+                .distinct("job_id", "kind")
                 .annotate(
-                    listed_contract=_contract_facts(F("data")),
-                    listed_sub_goal_names=_sub_goal_names(F("data")),
+                    listed_contract=_of_kind("contract", _contract_facts(F("data"))),
+                    listed_sub_goal_names=_of_kind(
+                        "sub_goals", _sub_goal_names(F("data"))
+                    ),
                 )
                 .defer("data"),
                 to_attr="row_outputs",
             )
         )
         .order_by("-created_at")
+    )
+
+
+def _recorded_output(kind: str) -> QuerySet[HostedHarnessStageOutput]:
+    return HostedHarnessStageOutput.no_workspace_objects.filter(
+        job_id=OuterRef("pk"), kind=kind, deleted=False
+    )
+
+
+def _live_unless(recorded: Q, live: Func) -> Case:
+    return Case(
+        When(recorded, then=Value(None, output_field=JSONField())),
+        default=live,
+        output_field=JSONField(),
+    )
+
+
+def _of_kind(kind: str, facts: Func) -> Case:
+    return Case(
+        When(kind=kind, then=facts),
+        default=Value(None, output_field=JSONField()),
+        output_field=JSONField(),
+    )
+
+
+def _version_contract(documents: Any) -> Func:
+    return Func(
+        documents,
+        template=(
+            "(SELECT CASE WHEN picked.docs -> 'run_contract_version' = "
+            f"'{json.dumps(RUN_CONTRACT_VERSION)}'::jsonb "
+            "THEN COALESCE(picked.docs -> 'run_contract', picked.docs -> 'contract') "
+            "ELSE picked.docs -> 'contract' END "
+            "FROM (SELECT jsonb_object_agg(entry ->> 'key', entry -> 'value') AS docs "
+            "FROM jsonb_path_query((%(expressions)s), 'strict $.keyvalue() ? "
+            '(@.key == "run_contract_version" || @.key == "run_contract" '
+            "|| @.key == \"contract\")', '{}', true) AS entry) AS picked)"
+        ),
+        output_field=JSONField(),
+    )
+
+
+def _non_empty_object(document: Any) -> Func:
+    return Func(
+        document,
+        template=(
+            "(SELECT jsonb_typeof(doc) = 'object' AND doc <> '{}'::jsonb "
+            "FROM (SELECT (%(expressions)s) AS doc OFFSET 0) AS version)"
+        ),
+        output_field=BooleanField(),
     )
 
 
@@ -357,7 +417,7 @@ def filter_for_list(
             list_repository=KT("payload__source__repository"),
         ).filter(matches)
     if status:
-        queryset = queryset.filter(_status_q(status, predicates))
+        queryset = with_listing_class(queryset).filter(_status_q(status, predicates))
     if agent_type:
         # ``list_agent_type`` is the annotation ``_with_agent_type`` adds; a Q, as for
         # ``list_name`` above, since its declared return type does not carry it.
@@ -440,41 +500,52 @@ def _blank_as_null(expression: Any) -> NullIf:
     return NullIf(Trim(expression), Value(""))
 
 
-def status_counts(
+def listed_status_counts(
     queryset: QuerySet[HostedHarnessJob],
     *,
     predicates: EnvironmentStatusPredicates | None = None,
-) -> dict[str, int]:
-    """Count list statuses, including automatic jobs waiting for dispatch."""
+) -> tuple[dict[str, int], int]:
+    """Count list statuses, including automatic jobs waiting for dispatch, and their total."""
     from simulate.services.harness_build_checkpoint import AWAITING_USER_INPUT_STAGE
 
-    queryset = deduplicate_environment_rows(queryset)
+    classified = with_listing_class(queryset)
     parked = HostedHarnessJob.State.PARKED
-    state_rows = list(
-        queryset.order_by()
-        .values("state")
+    by_state: dict[str, int] = {}
+    automatic_failed = 0
+    automatic_building = 0
+    parked_awaiting_input = 0
+    total = 0
+    state_rows = (
+        classified.order_by()
+        .values("state", list_code=F("list_class"))
         .annotate(
-            total=Count("id"),
-            automatic=Count("id", filter=UNSTARTED_AUTO),
-            automatic_failed=Count("id", filter=AUTO_FAILED),
+            rows=Count("id"),
+            awaiting_input=Count(
+                "id", filter=Q(current_stage=AWAITING_USER_INPUT_STAGE)
+            ),
         )
     )
-    by_state = {row["state"]: row["total"] - row["automatic"] for row in state_rows}
-    automatic_failed = sum(row["automatic_failed"] for row in state_rows)
-    automatic_building = sum(
-        row["automatic"] - row["automatic_failed"] for row in state_rows
-    )
+    for row in state_rows:
+        code = row["list_code"]
+        if not code & LISTED_BIT:
+            continue
+        total += row["rows"]
+        if row["state"] == parked:
+            parked_awaiting_input += row["awaiting_input"]
+        if code & UNSTARTED_AUTO_BIT:
+            if code & AUTO_FAILED_BIT:
+                automatic_failed += row["rows"]
+            else:
+                automatic_building += row["rows"]
+        else:
+            by_state[row["state"]] = by_state.get(row["state"], 0) + row["rows"]
     completed = by_state.get(HostedHarnessJob.State.COMPLETED, 0)
     failed = (
         sum(by_state.get(state, 0) for state in _TERMINAL_FAILED) + automatic_failed
     )
     running = sum(by_state.get(state, 0) for state in _RUN_STATES)
     parked_count = by_state.get(parked, 0)
-    needs_input_count = (
-        queryset.filter(state=parked, current_stage=AWAITING_USER_INPUT_STAGE).count()
-        if parked_count
-        else 0
-    )
+    needs_input_count = parked_awaiting_input if parked_count else 0
     parked_approval_count = max(0, parked_count - needs_input_count)
     counts = {
         STATUS_READING: 0,
@@ -489,20 +560,22 @@ def status_counts(
         STATUS_FAILED: failed,
         STATUS_BUILDING: automatic_building,
     }
-    if not any(by_state[state] for state in by_state.keys() - _KNOWN_STATES):
-        return counts
+    in_flight_states = [
+        state for state, rows in by_state.items() if rows and state not in _KNOWN_STATES
+    ]
+    if not in_flight_states:
+        return counts, total
 
-    # Automatic jobs were counted above. Missing JSON keys must stay in the normal set.
+    normal_classes = tuple(code for code in NOT_AUTOMATIC_CLASSES if code & LISTED_BIT)
     rows = (
-        queryset.exclude(state__in=_KNOWN_STATES)
-        .exclude(_automatic_q())
+        classified.filter(Q(list_class__in=normal_classes), state__in=in_flight_states)
         .order_by()
         .values(list_status=(predicates or EnvironmentStatusPredicates()).in_flight)
         .annotate(total=Count("id"))
     )
     for row in rows:
         counts[row["list_status"]] += row["total"]
-    return counts
+    return counts, total
 
 
 def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
@@ -757,21 +830,6 @@ def _source_review_status_for_job(
         )
     if sources_reading is not None:
         return STATUS_READING_SOURCES if sources_reading else None
-    if (
-        hasattr(job, "sources_applying")
-        or hasattr(job, "sources_reading")
-        or hasattr(job, "sources_failed")
-        or hasattr(job, "sources_needs_review")
-    ):
-        if getattr(job, "sources_applying", False):
-            return STATUS_APPLYING_SOURCES
-        if getattr(job, "sources_reading", False):
-            return STATUS_READING_SOURCES
-        if getattr(job, "sources_failed", False):
-            return STATUS_SOURCE_FAILED
-        if getattr(job, "sources_needs_review", False):
-            return STATUS_NEEDS_REVIEW
-        return None
     review = _active_source_review(job)
     if review is None:
         return None
@@ -792,9 +850,6 @@ def _sources_are_accepting(
             source_review is not None
             and source_review.state == HarnessSourceReview.State.ACCEPTING
         )
-    annotated = getattr(job, "sources_accepting", None)
-    if annotated is not None:
-        return bool(annotated)
     review = _active_source_review(job)
     return review is not None and review.state == HarnessSourceReview.State.ACCEPTING
 
@@ -916,14 +971,13 @@ class EnvironmentStatusPredicates:
         )
 
 
-def _automatic_q() -> Q:
-    return Q(Case(When(UNSTARTED_AUTO, then=True), default=False))
-
-
-def _status_q(status: str, predicates: EnvironmentStatusPredicates | None = None) -> Q:
-    automatic = _automatic_q()
+def _status_q(
+    status: str,
+    predicates: EnvironmentStatusPredicates | None = None,
+) -> Q:
+    automatic = Q(list_class__in=UNSTARTED_AUTO_CLASSES)
+    failed = Q(list_class__in=AUTO_FAILED_CLASSES)
     normal = ~automatic & _normal_status_q(status, predicates)
-    failed = Q(Case(When(AUTO_FAILED, then=True), default=False))
     if status == STATUS_BUILDING:
         return normal | (automatic & ~failed)
     if status == STATUS_FAILED:
@@ -1058,18 +1112,20 @@ def with_version_contract(
             output_field=JSONField(),
         )
     ).annotate(
-        listed_version_contract=_contract_facts(F("version_contract")),
+        listed_version_contract=_contract_facts(
+            _version_contract(F("environment_version__documents"))
+        ),
     )
     if "listed_live_contract" in qs.query.annotations:
-        # Skip detoasting stage_outputs for contract facts when the version already carries one.
         qs = qs.annotate(
-            listed_live_contract=Case(
-                When(
-                    _has_version_contract_q(),
-                    then=Value(None, output_field=JSONField()),
+            listed_live_contract=_live_unless(
+                Q(Exists(_recorded_output("contract")))
+                | Q(
+                    _non_empty_object(
+                        _version_contract(F("environment_version__documents"))
+                    )
                 ),
-                default=_contract_facts(_live_output("contract")),
-                output_field=JSONField(),
+                _contract_facts(_live_output("contract")),
             )
         )
     return qs
@@ -1901,11 +1957,6 @@ def status_for(
         if not isinstance(source_review, _Unset)
         else _active_source_review(job)
         if sources_reading is None
-        and not hasattr(job, "sources_reading")
-        and not hasattr(job, "sources_applying")
-        and not hasattr(job, "sources_failed")
-        and not hasattr(job, "sources_needs_review")
-        and not hasattr(job, "sources_accepting")
         else _UNSET
     )
     phase = (

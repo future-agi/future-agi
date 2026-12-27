@@ -67,8 +67,13 @@ func TestWebSearchNeverToBedrock(t *testing.T) {
 			claudeOn("org-bedrock", "anthropic", "https://bedrock-runtime.us-east-1.amazonaws.com/anthropic", toolReq(t, v)), CodeServerToolUnsupported)
 	}
 	in := claudeOn("bedrock", "bedrock", "", toolReq(t, "web_search_20250305"))
-	if v := Check(&in); StatusFor(v.Code) != 403 || !strings.Contains(v.Reason, "web_search_20250305") || !strings.Contains(v.Reason, "bedrock") {
-		t.Errorf("refusal = %+v, want a 403 naming the tool and the source", v)
+	if v := Check(&in); StatusFor(v.Code) != 400 || v.Reason != "model claude-sonnet-5.5 on bedrock (bedrock) cannot run the server tool web_search_20250305" {
+		t.Errorf("refusal = %+v, want a 400 naming the tool and the source", v)
+	}
+	// A provider that runs no server tool at all has no source to name.
+	in = claudeOn("org-vertex", "vertex", "", toolReq(t, "web_search_20250305"))
+	if v := Check(&in); v.Reason != "model claude-sonnet-5.5 on org-vertex cannot run the server tool web_search_20250305" {
+		t.Errorf("refusal = %+v, want no source", v)
 	}
 	// Function tools and requests without tools are untouched.
 	judgeAll(t, "bedrock function tool", claudeOn("bedrock", "bedrock", "", toolReq(t, "function")), "")

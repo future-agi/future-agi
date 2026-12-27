@@ -460,6 +460,14 @@ function SummaryRow({
           row.passRate != null ? (
             <>
               <span>{format(row.passRate, "percent")}</span>
+              {row.passMeasured > 0 ? (
+                <Typography
+                  component="span"
+                  sx={{ typography: "s3", color: "text.secondary", ml: 0.5 }}
+                >
+                  {`${row.passPassed ?? 0}/${row.passMeasured}`}
+                </Typography>
+              ) : null}
               <Change delta={callPassDelta} unit=" pts" vs={againstLabel} />
             </>
           ) : row.status === "no_score" ? (

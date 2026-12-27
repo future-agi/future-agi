@@ -23,7 +23,7 @@ import { GENERATE_PROMPT_BUTTONS } from "src/utils/constants";
 import { usePromptStreamUrl } from "src/sections/workbench/createPrompt/hooks/usePromptStreamUrl";
 import {
   handleAuthFailClose,
-  handleWsErrorFrame,
+  handleDirectPromptTerminal,
   runPromptOverSocket,
 } from "src/sections/workbench/createPrompt/common";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
@@ -109,6 +109,7 @@ export default function GeneratePromptDrawer({
           settled = true;
         };
         const resetGenerationState = () => {
+          setStreamedText("");
           setIsGeneratingPrompt(false);
           setLoadingStage("");
           setGeneratedPrompt("");
@@ -133,8 +134,9 @@ export default function GeneratePromptDrawer({
             const wsData = data;
             // Surface top-level BE error frames (permission, workspace, etc.)
             // before the type filter so the spinner doesn't hang on 4003/4004.
-            const handled = handleWsErrorFrame({
+            const handled = handleDirectPromptTerminal({
               wsData,
+              expectedType: "generate_prompt",
               isSettled,
               markSettled,
               cleanup: resetGenerationState,
@@ -149,18 +151,6 @@ export default function GeneratePromptDrawer({
               setLoadingStage(current_activity);
             }
             const status = generatePromptData?.status;
-            if (status === "error") {
-              enqueueSnackbar(
-                generatePromptData?.error || "Failed to generate prompt",
-                {
-                  variant: "error",
-                },
-              );
-              setIsGeneratingPrompt(false);
-              setLoadingStage("");
-              setGeneratedPrompt("");
-              return;
-            }
             if (
               status === "running" &&
               current_activity === "generate_initial_prompt"
@@ -194,6 +184,9 @@ export default function GeneratePromptDrawer({
             }
           },
           onError: (err) => {
+            if (settled) return;
+            markSettled();
+            resetGenerationState();
             enqueueSnackbar(
               typeof err === "string"
                 ? err
@@ -209,13 +202,13 @@ export default function GeneratePromptDrawer({
               event,
               isSettled,
               markSettled,
-              cleanup: () => setIsGeneratingPrompt(false),
+              cleanup: resetGenerationState,
               reject,
             });
             if (handled) return;
             if (settled) return;
             settled = true;
-            setIsGeneratingPrompt(false);
+            resetGenerationState();
             reject(
               new Error("WebSocket closed before prompt generation completed"),
             );

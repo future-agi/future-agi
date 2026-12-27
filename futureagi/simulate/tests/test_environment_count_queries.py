@@ -47,6 +47,30 @@ def test_list_evaluates_each_contract_expression_once():
     assert versioned_sql.upper().count("COALESCE") == 1
 
 
+def test_list_page_reads_each_large_document_once_per_projected_field():
+    from simulate.services.harness_environment import with_version_contract
+
+    page = with_version_contract(
+        annotate_for_list(HostedHarnessJob.no_workspace_objects.all())
+    )[:2]
+    sql, _ = page.query.sql_with_params()
+
+    assert sql.count('"stage_outputs"') == 2
+    assert sql.count('"documents"') == 2
+    assert sql.count("jsonb_path_query_first") == 2
+
+
+def test_list_prefetches_only_the_latest_output_of_each_kind():
+    listed = annotate_for_list(HostedHarnessJob.no_workspace_objects.all())
+    (lookup,) = listed._prefetch_related_lookups
+    outputs = cast("Any", lookup).queryset
+    sql, _ = outputs.query.sql_with_params()
+
+    assert outputs.query.distinct_fields == ("job_id", "kind")
+    assert sql.count('"data"') == 2
+    assert sql.count('"kind" = %s THEN') == 2
+
+
 def test_identity_lookup_does_not_build_a_list_projection():
     view = HarnessEnvironmentViewSet()
     identifier = uuid4()
@@ -141,3 +165,21 @@ def test_a_page_job_whose_every_scenario_was_removed_lists_none():
         result = environment_rows(jobs)
 
     assert [row["scenario_count"] for row in result] == [0, 7]
+
+
+def test_listing_class_reads_the_payload_once():
+    from simulate.selectors.agent_environments import (
+        LISTED_CLASSES,
+        environment_jobs,
+        with_listing_class,
+    )
+
+    listed = (
+        with_listing_class(environment_jobs())
+        .filter(list_class__in=LISTED_CLASSES)
+        .values("id")
+    )
+    sql, _ = listed.query.sql_with_params()
+
+    assert sql.count('"payload"') == 1
+    assert "EXISTS" not in sql

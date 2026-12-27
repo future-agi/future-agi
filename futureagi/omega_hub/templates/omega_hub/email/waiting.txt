@@ -1,0 +1,9 @@
+This waits for a Hub maintainer:
+{% for line in lines %}
+- {{ line }}{% endfor %}
+
+Reports: {{ app_url }}/review/reports
+Publishers: {{ app_url }}/review/publishers
+Queue: {{ app_url }}/review
+
+You get this email once a working day while a report or a request is open.

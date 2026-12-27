@@ -9886,5 +9886,276 @@ class ExecutorAppArmorProfileTests(PlanTestCase):
         )
 
 
+class EmptyVersionKeyTests(PlanTestCase):
+    """An empty or unset version key in .env uses the running image's version, not the new compose default."""
+
+    def test_empty_env_key_with_new_compose_default_uses_running_version(self):
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{TARGET}",
+                "postgres": "postgres:16-alpine",
+            },
+            env={"FUTURE_AGI_VERSION": "", "SECRET_KEY": "not-a-real-secret-value"},
+        ).run("app", PREVIOUS)
+        plan = self.plan(installation)
+        self.assertEqual(plan["decision"], UPDATE_AVAILABLE, plan["reasons"])
+        item = self.component(plan, "standalone")
+        self.assertEqual(item["current_version"], PREVIOUS)
+        self.assertEqual(
+            item["current_source"],
+            "running image (FUTURE_AGI_VERSION unset in .env)",
+        )
+        self.assertEqual(item["action"], "update")
+        self.assertEqual(plan["current_versions"], [PREVIOUS])
+        self.assertEqual(plan["env_changes"], {"FUTURE_AGI_VERSION": TARGET})
+
+    def test_absent_env_key_with_new_compose_default_uses_running_version(self):
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{TARGET}",
+                "postgres": "postgres:16-alpine",
+            },
+            env={"SECRET_KEY": "not-a-real-secret-value"},
+        ).run("app", PREVIOUS)
+        # Keep .env.example from adding a missing-key refusal for FUTURE_AGI_VERSION here.
+        self.write(".env.example", "SECRET_KEY=\n")
+        plan = self.plan(installation)
+        self.assertEqual(plan["decision"], UPDATE_AVAILABLE, plan["reasons"])
+        self.assertEqual(self.component(plan, "standalone")["current_version"], PREVIOUS)
+        self.assertEqual(plan["env_changes"], {"FUTURE_AGI_VERSION": TARGET})
+
+    def test_empty_env_key_already_running_target_is_up_to_date(self):
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{TARGET}",
+                "postgres": "postgres:16-alpine",
+            },
+            env={"FUTURE_AGI_VERSION": "", "SECRET_KEY": "not-a-real-secret-value"},
+        ).run("app", TARGET)
+        plan = self.plan(installation)
+        self.assertEqual(plan["decision"], UP_TO_DATE, plan["reasons"])
+        self.assertEqual(self.component(plan, "standalone")["action"], "keep")
+        self.assertEqual(plan["env_changes"], {})
+
+    def test_empty_env_key_with_mixed_running_versions_is_still_blocked(self):
+        installation = self.distributed(
+            TARGET,
+            extra_env={"FUTURE_AGI_VERSION": ""},
+            labels={"backend": PREVIOUS, "worker": TARGET},
+        )
+        plan = self.plan(installation)
+        self.assertBlocked(plan)
+        self.assertReasonContaining(
+            plan, "backend containers run different versions (v1.51.0, v1.52.0)"
+        )
+        self.assertNoReasonContaining(plan, "without restarting")
+
+    def test_empty_env_key_with_newer_running_container_refuses_downgrade(self):
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{TARGET}",
+                "postgres": "postgres:16-alpine",
+            },
+            env={"FUTURE_AGI_VERSION": "", "SECRET_KEY": "not-a-real-secret-value"},
+        ).run("app", "v1.53.0")
+        plan = self.plan(installation)
+        self.assertBlocked(plan)
+        self.assertReasonContaining(
+            plan, "standalone runs v1.53.0, newer than this release (v1.52.0)"
+        )
+        self.assertNoReasonContaining(plan, "without restarting")
+
+    def test_empty_env_key_for_newly_added_service_without_container_uses_compose_default(
+        self,
+    ):
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{TARGET}",
+                "code-executor": f"futureagi/code-executor:{TARGET}",
+                "postgres": "postgres:16-alpine",
+                "clickhouse": "clickhouse/clickhouse-server:25.3",
+            },
+            env={
+                "FUTURE_AGI_VERSION": "",
+                "CODE_EXECUTOR_VERSION": "",
+                "SECRET_KEY": "not-a-real-secret-value",
+            },
+        ).run("app", PREVIOUS)
+        plan = self.plan(installation)
+        self.assertEqual(plan["decision"], UPDATE_AVAILABLE, plan["reasons"])
+        self.assertEqual(self.component(plan, "standalone")["current_version"], PREVIOUS)
+        self.assertEqual(self.component(plan, "standalone")["action"], "update")
+        self.assertEqual(
+            self.component(plan, "code_executor")["current_source"],
+            "compose default (CODE_EXECUTOR_VERSION unset in .env)",
+        )
+        self.assertEqual(plan["env_changes"], {"FUTURE_AGI_VERSION": TARGET})
+
+    def test_explicitly_changed_non_empty_env_key_is_still_refused(self):
+        plan = self.plan(self.standalone(TARGET, label=PREVIOUS))
+        self.assertBlocked(plan)
+        self.assertReasonContaining(
+            plan,
+            "service app runs v1.51.0, but FUTURE_AGI_VERSION in .env is v1.52.0: "
+            "the env file was changed without restarting the stack",
+        )
+
+
+class NewlyAddedDefaultServiceLayoutTests(PlanTestCase):
+    """Keeping an older compose file when a release adds a new default service is a layout change."""
+
+    def _retained_authorization(self, manifest, retained_files):
+        from deploy.update.compatibility import DeploymentAuthorization
+        from deploy.update.manifest import canonical_json
+
+        raw = canonical_json(manifest)
+        auth = DeploymentAuthorization(
+            target_manifest_sha256=hashlib.sha256(raw).hexdigest(),
+            predecessor_raw_sha256="a" * 64,
+            execution_deployment={"files": dict(retained_files)},
+            row={},
+        )
+        return auth, raw
+
+    def test_retained_compose_missing_new_default_service_is_blocked(self):
+        # Installed checkout stays on the older compose file (app, postgres, clickhouse; no code-executor).
+        self.write("docker-compose.yml", "services:\n  app:\n    image: old\n")
+        retained_files = deployment_hashes(self.root, list(DEFAULT_FILES))
+        manifest = self.manifest()
+        # Target release changed docker-compose.yml (adding code-executor as a default service).
+        manifest["deployment"]["files"]["docker-compose.yml"] = "f" * 64
+        auth, raw = self._retained_authorization(manifest, retained_files)
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{PREVIOUS}",
+                "postgres": "postgres:16-alpine",
+                "clickhouse": "clickhouse/clickhouse-server:25.3",
+            },
+            env={"FUTURE_AGI_VERSION": PREVIOUS, "SECRET_KEY": "x"},
+        ).run("app", PREVIOUS)
+        plan = self.plan(
+            installation,
+            manifest=manifest,
+            deployment_authorization=auth,
+            raw_manifest=raw,
+        )
+        self.assertBlocked(plan)
+        self.assertEqual(plan["deployment_drift"], [])
+        reason = self.assertReasonContaining(plan, "code-executor")
+        self.assertIn("layout change", reason)
+        self.assertIn("manual update", reason)
+        self.assertIn("changing only the image version is not supported", reason)
+
+    def test_retained_compose_with_new_default_service_present_is_allowed(self):
+        self.write("docker-compose.yml", "services:\n  app:\n    image: with-ce\n")
+        retained_files = deployment_hashes(self.root, list(DEFAULT_FILES))
+        manifest = self.manifest()
+        manifest["deployment"]["files"]["docker-compose.yml"] = "f" * 64
+        auth, raw = self._retained_authorization(manifest, retained_files)
+        installation = (
+            FakeInstallation(
+                self.root,
+                services={
+                    "app": f"futureagi/standalone:{PREVIOUS}",
+                    "code-executor": f"futureagi/code-executor:{PREVIOUS}",
+                    "postgres": "postgres:16-alpine",
+                    "clickhouse": "clickhouse/clickhouse-server:25.3",
+                },
+                env={
+                    "FUTURE_AGI_VERSION": PREVIOUS,
+                    "CODE_EXECUTOR_VERSION": PREVIOUS,
+                    "SECRET_KEY": "x",
+                },
+            )
+            .run("app", PREVIOUS)
+            .run("code-executor", PREVIOUS)
+        )
+        plan = self.plan(
+            installation,
+            manifest=manifest,
+            deployment_authorization=auth,
+            raw_manifest=raw,
+        )
+        self.assertEqual(plan["decision"], UPDATE_AVAILABLE, plan["reasons"])
+
+    def test_retained_compose_unchanged_between_releases_is_not_blocked(self):
+        retained_files = deployment_hashes(self.root, list(DEFAULT_FILES))
+        manifest = self.manifest()
+        # Only .env.example changed between releases; docker-compose.yml did not.
+        manifest["deployment"]["files"][".env.example"] = "e" * 64
+        auth, raw = self._retained_authorization(manifest, retained_files)
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{PREVIOUS}",
+                "postgres": "postgres:16-alpine",
+                "clickhouse": "clickhouse/clickhouse-server:25.3",
+            },
+            env={"FUTURE_AGI_VERSION": PREVIOUS, "SECRET_KEY": "x"},
+        ).run("app", PREVIOUS)
+        plan = self.plan(
+            installation,
+            manifest=manifest,
+            deployment_authorization=auth,
+            raw_manifest=raw,
+        )
+        self.assertEqual(plan["decision"], UPDATE_AVAILABLE, plan["reasons"])
+
+    def test_manual_check_with_older_standalone_compose_names_missing_default_service(
+        self,
+    ):
+        manifest = self.manifest()
+        self.write("docker-compose.yml", "services:\n  app:\n    image: older\n")
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{PREVIOUS}",
+                "postgres": "postgres:16-alpine",
+                "clickhouse": "clickhouse/clickhouse-server:25.3",
+            },
+            env={"FUTURE_AGI_VERSION": PREVIOUS, "SECRET_KEY": "x"},
+        ).run("app", PREVIOUS)
+        plan = self.plan(installation, manifest=manifest)
+        self.assertBlocked(plan)
+        self.assertEqual(plan["deployment_drift"], ["docker-compose.yml"])
+        reason = self.assertReasonContaining(plan, "code-executor")
+        self.assertIn("layout change", reason)
+        self.assertIn("manual update", reason)
+
+    def test_missing_default_services_helper_names_any_new_default_service(self):
+        from deploy.update.plan import (
+            _missing_default_services_reason,
+            missing_default_services,
+        )
+
+        layout = self.write(
+            "layout.json",
+            json.dumps(
+                {
+                    "services": {
+                        "app": {"profiles": []},
+                        "code-executor": {"profiles": []},
+                        "new-worker": {"profiles": []},
+                        "serving": {"profiles": ["ml"]},
+                    }
+                }
+            ),
+        )
+        missing = missing_default_services(
+            "standalone", {"app": {}}, layout_path=layout
+        )
+        self.assertEqual(missing, ["code-executor", "new-worker"])
+        reason = _missing_default_services_reason(missing, TARGET)
+        self.assertIn("code-executor, new-worker", reason)
+        self.assertIn("default services", reason)
+        self.assertIn("manual update", reason)
+
+
 if __name__ == "__main__":
     unittest.main()

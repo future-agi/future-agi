@@ -1110,8 +1110,8 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
       await expect(page.getByText(userFacts.find(f => f.seeded.traceId === firstTrace)!.seeded.spanIds[0], { exact: true }).filter({ visible: true }).first()).toBeVisible({ timeout: UI_READY });
       // Return through the actual user detail and choose its Traces tab.
       await page.goto(`/dashboard/users/${encodeURIComponent(shared)}`, { waitUntil: 'domcontentloaded' });
-      // FixedTab's inactive tooltip sets aria-label="Press 2"; match its exact visible Trace label within MAIN.
-      await page.getByRole('main').getByRole('button').filter({ hasText: /^Trace$/ }).click();
+      // FixedTab renders role="tab" with aria-label="Trace" within MAIN.
+      await page.getByRole('main').getByRole('tab', { name: 'Trace', exact: true }).click();
       const traces = await pastWeek(TRACES); expect(traces.status).toBe(200);
       expect(JSON.parse(traces.bodyJSON).result.table.map((t: { trace_id: string }) => t.trace_id).sort()).toEqual(userFacts.map(f => f.seeded.traceId).sort());
       const traceQuery = JSON.parse(traces.requestJSON) as Wire;

@@ -11,10 +11,10 @@ from omega_hub import rules
 from omega_hub.api.base import MaintainerView, body, bytes_response
 from omega_hub.api.lookups import submission as find_submission
 from omega_hub.api.serializers.cards import version_row
-from omega_hub.api.serializers.submissions import for_submitter, queue_row
+from omega_hub.api.serializers.submissions import for_submitter, queue_rows
 from omega_hub.errors import HubError
 from omega_hub.models import Entry, Report, Submission
-from omega_hub.services import bundles, review, storage
+from omega_hub.services import bundles, checker_presence, review, storage
 from omega_hub.services.checks import latest_job
 from omega_hub.services.publish import flag_ids, report_step
 
@@ -40,7 +40,7 @@ class ReviewQueueView(MaintainerView):
             rows = rows.filter(previous_version__isnull=False)
         if params.get("update") in ("0", "false"):
             rows = rows.filter(previous_version__isnull=True)
-        out = [queue_row(row) for row in rows]
+        out = queue_rows(rows)
         if params.get("kind"):
             out = [row for row in out if row["kind"] == params["kind"]]
         if params.get("flags") in ("1", "true"):
@@ -92,6 +92,8 @@ class ReviewSubmissionView(MaintainerView):
                 "job": {"id": str(job.pk), "status": job.status, "attempt": job.attempt}
                 if job
                 else None,
+                # False: `recheck` answers 503, so the page keeps its button off.
+                "checkerRunning": checker_presence.alive(),
                 "flags": flag_ids(job.report if job else None),
                 "observed": report_step(
                     job.report if job else None, "capabilities"
@@ -127,8 +129,11 @@ class ReviewDiffView(MaintainerView):
 
 
 class ReviewFileView(MaintainerView):
-    """A submission file as plain text; never rendered as HTML (SPEC §5.2)."""
+    """A submission file: a picture with its own type, anything else as plain text; never
+    rendered as HTML (SPEC §5.2)."""
 
+    # The whole file: the bundle's own caps bound its size, so nothing is cut here. A picture goes
+    # out with its own type so that the review page can show it.
     def get(self, request, submission_id, path):
         clean = posixpath.normpath(path)
         if clean != path or clean.startswith(("/", "..")):
@@ -138,8 +143,8 @@ class ReviewFileView(MaintainerView):
         if data is None:
             raise HubError("OMEGA_HUB_NOT_FOUND", 404)
         return bytes_response(
-            data[: 64 * 1024],
-            "text/plain; charset=utf-8",
+            data,
+            bundles.content_type_of(path),
             {
                 "Content-Security-Policy": "default-src 'none'",
                 "Cache-Control": "no-store",
@@ -155,7 +160,7 @@ class ReviewStartView(MaintainerView):
         submission = review.start_review(
             request.user, find_submission(submission_id), take_over=self.take_over
         )
-        return Response(queue_row(submission))
+        return Response(queue_rows([submission])[0])
 
 
 class ReviewTakeOverView(ReviewStartView):

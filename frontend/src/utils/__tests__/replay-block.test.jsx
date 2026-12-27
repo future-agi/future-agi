@@ -6,7 +6,10 @@ import { replayIntegration } from "@sentry-internal/replay";
 import {
   REPLAY_BLOCK_ATTRIBUTE,
   REPLAY_BLOCK_SELECTOR,
+  needsReplayBlock,
   replayBlockProps,
+  replayBlockPropsForUrl,
+  withoutUrlUserinfo,
 } from "../replay-block";
 import { REPLAY_BLOCK_CLASS } from "../sessionReplayPolicy";
 import { createSentryReplay, REPLAY_MASK_ATTRIBUTES } from "../sentry-replay";
@@ -81,5 +84,42 @@ describe("Sentry Replay attribute masking", () => {
     ]);
     // Replay applies the list only with maskAllText.
     expect(options.maskAllText).toBe(true);
+  });
+});
+
+describe("needsReplayBlock / replayBlockPropsForUrl / withoutUrlUserinfo", () => {
+  it("blocks external, mailto, userinfo, and credential/signed URLs", () => {
+    expect(needsReplayBlock("https://external.example/doc")).toBe(true);
+    expect(needsReplayBlock("mailto:team@example.com")).toBe(true);
+    expect(
+      needsReplayBlock(`${window.location.origin}/dashboard?sig=secret`),
+    ).toBe(true);
+    expect(
+      needsReplayBlock(`${window.location.origin}/shared/secret-token`),
+    ).toBe(true);
+    expect(
+      needsReplayBlock(
+        `https://user:pass@${window.location.host}/dashboard/observe`,
+      ),
+    ).toBe(true);
+    expect(replayBlockPropsForUrl("https://external.example/doc")).toEqual({
+      [REPLAY_BLOCK_ATTRIBUTE]: "",
+      className: REPLAY_BLOCK_CLASS,
+    });
+  });
+
+  it("allows clean same-origin app links without blocking", () => {
+    expect(needsReplayBlock("/dashboard/observe")).toBe(false);
+    expect(needsReplayBlock(`${window.location.origin}/dashboard/evals`)).toBe(
+      false,
+    );
+    expect(replayBlockPropsForUrl("/dashboard/observe")).toBeUndefined();
+  });
+
+  it("strips userinfo from URLs while leaving ordinary URLs intact", () => {
+    expect(
+      withoutUrlUserinfo("https://alice:secret@docs.example/page?a=1"),
+    ).toBe("https://docs.example/page?a=1");
+    expect(withoutUrlUserinfo("/dashboard/observe")).toBe("/dashboard/observe");
   });
 });

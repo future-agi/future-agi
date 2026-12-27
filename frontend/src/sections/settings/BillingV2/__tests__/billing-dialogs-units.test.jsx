@@ -220,9 +220,9 @@ describe("Billing confirm dialogs keep 24 px above their buttons", () => {
 });
 
 describe("Remove and Delete dialogs keep naming their target while they close", () => {
-  const REMOVE_VISA = "Remove Visa •••• 4242? This cannot be undone.";
+  const REMOVE_VISA = "Remove Visa •••• 4242? This is your default card. Choose another default, or future payments may fail. This cannot be undone.";
   const deleteText = (name) =>
-    `Delete "${name}"? This will remove the budget rule and clear any pause flags.`;
+    `Delete "${name}"? This will remove the budget rule. If it paused usage, usage continues unless another budget pauses it too.`;
 
   it("still names the card after Cancel, and names the next card it opens for", async () => {
     mount(<PaymentMethods />);
@@ -344,7 +344,7 @@ describe("Card brands read as names", () => {
     fireEvent.click(screen.getAllByTitle("Remove card")[0]);
     expect(
       within(screen.getByRole("dialog")).getByText(
-        "Remove Visa •••• 4242? This cannot be undone.",
+        "Remove Visa •••• 4242? This is your default card. Choose another default, or future payments may fail. This cannot be undone.",
       ),
     ).toBeInTheDocument();
   });

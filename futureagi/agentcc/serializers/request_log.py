@@ -1,7 +1,21 @@
+from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
-from agentcc.models import AgentccRequestLog
+from agentcc.models import AgentccRequestAttempt, AgentccRequestLog
 from agentcc.serializers.request_queries import GatewayRequestLogQuerySerializer
+
+# Landed cost is what a managed request cost FutureAGI, upstream and card fees
+# included. It is never returned to customers.
+STAFF_ONLY_ATTEMPT_FIELDS = (
+    "landed_cost_micros",
+    "upstream_fee_bps",
+    "processing_fee_bps",
+)
+
+
+def _is_staff(context):
+    user = getattr(context.get("request"), "user", None)
+    return bool(getattr(user, "is_staff", False))
 
 
 def _extract_cache_status(obj) -> str | None:
@@ -140,12 +154,60 @@ class AgentccRequestRoutingSerializer(serializers.Serializer):
     auto_routed = serializers.BooleanField(allow_null=True)
 
 
+class AgentccRequestAttemptSerializer(serializers.ModelSerializer):
+    """One upstream attempt; landed cost is staff-only."""
+
+    class Meta:
+        model = AgentccRequestAttempt
+        fields = [
+            "attempt_id",
+            "index",
+            "kind",
+            "reason",
+            "provider",
+            "model",
+            "endpoint_id",
+            "upstream_provider",
+            "served_upstream_provider",
+            "upstream_key_id",
+            "credential_type",
+            "status_code",
+            "outcome",
+            "error_class",
+            "error_origin",
+            "error_message",
+            "started_at",
+            "latency_ms",
+            "ttfb_ms",
+            "prompt_tokens",
+            "completion_tokens",
+            "cached_tokens",
+            "cache_write_tokens",
+            "reasoning_tokens",
+            "upstream_cost_micros",
+            "billed_cost_micros",
+            *STAFF_ONLY_ATTEMPT_FIELDS,
+            "cost_source",
+            "usage_estimated",
+            "billable",
+        ]
+        read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not _is_staff(self.context):
+            for field in STAFF_ONLY_ATTEMPT_FIELDS:
+                data.pop(field, None)
+        return data
+
+
 class AgentccRequestLogDetailSerializer(serializers.ModelSerializer):
-    """Full serializer for detail views — includes request/response bodies
-    and the billing, agent and routing blocks."""
+    """Full serializer for detail views — includes request/response bodies,
+    the attempts in order, and the billing, agent and routing blocks."""
 
     cache_status = serializers.SerializerMethodField()
     cache_similarity = serializers.SerializerMethodField()
+    attempts = serializers.SerializerMethodField()
     billing = AgentccRequestBillingSerializer(source="*", read_only=True)
     agent = AgentccRequestAgentSerializer(source="*", read_only=True)
     routing = AgentccRequestRoutingSerializer(source="*", read_only=True)
@@ -155,6 +217,23 @@ class AgentccRequestLogDetailSerializer(serializers.ModelSerializer):
 
     def get_cache_similarity(self, obj) -> float | None:
         return _extract_cache_similarity(obj)
+
+    @staticmethod
+    def get_attempts_queryset(log):
+        """The log's attempts, matched on (organization, request_id), by index."""
+        if not log.request_id:
+            return AgentccRequestAttempt.objects.none()
+        return AgentccRequestAttempt.objects.filter(
+            organization_id=log.organization_id, request_id=log.request_id
+        ).order_by("index", "attempt_id")
+
+    @swagger_serializer_method(
+        serializer_or_field=AgentccRequestAttemptSerializer(many=True)
+    )
+    def get_attempts(self, obj):
+        return AgentccRequestAttemptSerializer(
+            self.get_attempts_queryset(obj), many=True, context=self.context
+        ).data
 
     class Meta:
         model = AgentccRequestLog
@@ -205,6 +284,7 @@ class AgentccRequestLogDetailSerializer(serializers.ModelSerializer):
             "app_referer",
             "end_user",
             "tags",
+            "attempts",
             "billing",
             "agent",
             "routing",

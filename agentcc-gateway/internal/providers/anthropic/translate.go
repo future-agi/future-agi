@@ -7,9 +7,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -28,10 +30,12 @@ type anthropicRequest struct {
 	Tools         []json.RawMessage      `json:"tools,omitempty"`
 	ToolChoice    *anthropicToolChoice   `json:"tool_choice,omitempty"`
 	OutputConfig  *anthropicOutputConfig `json:"output_config,omitempty"`
+	Thinking      json.RawMessage        `json:"thinking,omitempty"`
 }
 
 type anthropicOutputConfig struct {
 	Format *anthropicOutputFormat `json:"format,omitempty"`
+	Effort string                 `json:"effort,omitempty"`
 }
 
 type anthropicOutputFormat struct {
@@ -52,6 +56,7 @@ type anthropicContentBlock struct {
 	Input        json.RawMessage `json:"input,omitempty"`
 	ToolUseID    string          `json:"tool_use_id,omitempty"`
 	Content      json.RawMessage `json:"content,omitempty"`
+	IsError      bool            `json:"is_error,omitempty"`
 	Source       *imageSource    `json:"source,omitempty"`
 	Thinking     string          `json:"thinking,omitempty"`
 	Citations    json.RawMessage `json:"citations,omitempty"`
@@ -71,6 +76,7 @@ type anthropicTool struct {
 	InputSchema    json.RawMessage `json:"input_schema"`
 	AllowedCallers []string        `json:"allowed_callers,omitempty"`
 	Strict         *bool           `json:"strict,omitempty"`
+	CacheControl   json.RawMessage `json:"cache_control,omitempty"`
 }
 
 type anthropicToolChoice struct {
@@ -92,11 +98,28 @@ type anthropicResponse struct {
 type anthropicUsage struct {
 	// InputTokens counts only the input after the last cache breakpoint; the
 	// cache reads and writes are counted apart.
-	InputTokens              *int                 `json:"input_tokens"`
-	CacheReadInputTokens     int                  `json:"cache_read_input_tokens,omitempty"`
-	CacheCreationInputTokens int                  `json:"cache_creation_input_tokens,omitempty"`
-	OutputTokens             *int                 `json:"output_tokens"`
-	ServerToolUse            *anthropicServerTool `json:"server_tool_use,omitempty"`
+	InputTokens              *int `json:"input_tokens"`
+	CacheReadInputTokens     int  `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int  `json:"cache_creation_input_tokens,omitempty"`
+	// CacheCreation splits the cache writes by lifetime. It is read apart, so
+	// a malformed split does not fail the answer.
+	CacheCreation json.RawMessage      `json:"cache_creation,omitempty"`
+	OutputTokens  *int                 `json:"output_tokens"`
+	ServerToolUse *anthropicServerTool `json:"server_tool_use,omitempty"`
+	// Speed and InferenceGeo have prices of their own (models.AnthropicServiceTier).
+	Speed        json.RawMessage `json:"speed,omitempty"`
+	InferenceGeo json.RawMessage `json:"inference_geo,omitempty"`
+}
+
+// cacheSplit is the split of u's cache writes by lifetime: a 1-hour write
+// costs more than a 5-minute one. Nil means none was stated, or not a usable
+// one, and the writes are priced at the 5-minute rate.
+func (u *anthropicUsage) cacheSplit() *models.CacheCreation {
+	var split *models.CacheCreation
+	if json.Unmarshal(u.CacheCreation, &split) != nil {
+		return nil
+	}
+	return split
 }
 
 // toUsage maps Anthropic's usage to the OpenAI shape: prompt tokens count
@@ -112,6 +135,8 @@ func (u *anthropicUsage) toUsage() *models.Usage {
 	usage.ServerToolUse = serverToolUsage(u.ServerToolUse)
 	usage.PromptDetails.CachedTokens = u.CacheReadInputTokens
 	usage.PromptDetails.CacheWriteTokens = u.CacheCreationInputTokens
+	usage.CacheCreation = u.cacheSplit()
+	usage.ServiceTier = models.AnthropicServiceTier(u.Speed, u.InferenceGeo)
 	usage.MergeDetails()
 	return usage
 }
@@ -176,7 +201,8 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	var systemStrings []string
 	var systemBlocks []anthropicContentBlock
 	hasSystemCacheControl := false
-	for _, msg := range req.Messages {
+	messages := models.MessagesFor(models.RouteMessages, req)
+	for _, msg := range messages {
 		if msg.Role == "system" {
 			parts := extractTextParts(msg.Content)
 			if len(parts) > 0 {
@@ -234,12 +260,17 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 			return nil, models.ErrToolRefusal("invalid_tool_policy", "allowed_callers must not be empty")
 		}
 		if t.Type == "function" {
+			var mark json.RawMessage
+			if models.TakesCacheMarks(models.RouteMessages, req) {
+				mark = t.CacheMark.Control()
+			}
 			encoded, err := json.Marshal(anthropicTool{
 				Name:           t.Function.Name,
 				Description:    t.Function.Description,
-				InputSchema:    t.Function.Parameters,
+				InputSchema:    models.FunctionSchema(t.Function.Parameters, t.Function.Strict),
 				AllowedCallers: t.AllowedCallers,
 				Strict:         t.Function.Strict,
+				CacheControl:   mark,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("encoding tool %q: %w", t.Function.Name, err)
@@ -273,7 +304,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 		ar.ToolChoice.DisableParallelToolUse = true
 	}
 
-	if schema := extractResponseFormatSchema(req.ResponseFormat); len(schema) > 0 {
+	if schema := models.ClaudeAnswerSchema(req); len(schema) > 0 {
 		ar.OutputConfig = &anthropicOutputConfig{
 			Format: &anthropicOutputFormat{
 				Type:   "json_schema",
@@ -281,21 +312,14 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 			},
 		}
 	}
+	if effort := models.ClaudeEffort(req); effort != "" {
+		if ar.OutputConfig == nil {
+			ar.OutputConfig = &anthropicOutputConfig{}
+		}
+		ar.OutputConfig.Effort = effort
+	}
 
 	return ar, nil
-}
-
-func extractResponseFormatSchema(rf *models.ResponseFormat) json.RawMessage {
-	if rf == nil || rf.Type != "json_schema" || len(rf.JSONSchema) == 0 {
-		return nil
-	}
-	var wrapper struct {
-		Schema json.RawMessage `json:"schema"`
-	}
-	if json.Unmarshal(rf.JSONSchema, &wrapper) == nil && len(wrapper.Schema) > 0 {
-		return wrapper.Schema
-	}
-	return rf.JSONSchema
 }
 
 func translateMessage(msg models.Message) (anthropicMessage, error) {
@@ -307,14 +331,24 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 	if msg.Role == "tool" {
 		am.Role = "user"
 		block := anthropicContentBlock{
-			Type:      "tool_result",
-			ToolUseID: msg.ToolCallID,
+			Type:         "tool_result",
+			ToolUseID:    msg.ToolCallID,
+			CacheControl: msg.BlockMark(0).Control(),
 		}
-		if parts := extractTextParts(msg.Content); len(parts) > 0 {
-			if blocks := textBlocksPreservingCacheControl(parts); len(blocks) > 0 {
-				raw, _ := json.Marshal(blocks)
-				block.Content = raw
+		blocks := slices.DeleteFunc(translateVisionContent(msg.Content), func(b anthropicContentBlock) bool { return b.Type == "text" && b.Text == "" })
+		if len(blocks) == 0 {
+			blocks = textBlocksPreservingCacheControl(extractTextParts(msg.Content))
+		}
+		if msg.IsError {
+			// A result with is_error has to have content, and text only.
+			media := slices.ContainsFunc(blocks, func(b anthropicContentBlock) bool { return b.Type != "text" })
+			if media || len(blocks) == 0 {
+				blocks = slices.Insert(blocks, 0, anthropicContentBlock{Type: "text", Text: "The tool reported an error."})
 			}
+			block.IsError = !media
+		}
+		if len(blocks) > 0 {
+			block.Content, _ = json.Marshal(blocks)
 		}
 		content, _ := json.Marshal([]anthropicContentBlock{block})
 		am.Content = content
@@ -331,7 +365,7 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 		}
 
 		// Add tool use blocks.
-		for _, tc := range msg.ToolCalls {
+		for i, tc := range msg.ToolCalls {
 			input := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
 			// Empty or malformed arguments must not discard the assistant's
 			// content when the tool use blocks are marshaled below.
@@ -344,6 +378,8 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 				ID:    tc.ID,
 				Name:  tc.Function.Name,
 				Input: input,
+
+				CacheControl: msg.BlockMark(i + 1).Control(),
 			})
 		}
 
@@ -766,7 +802,8 @@ func translateResponse(resp *anthropicResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: resp.Usage.toUsage(),
+		Usage:        resp.Usage.toUsage(),
+		SchemaMissed: resp.StopReason == schemaMissed,
 	}
 }
 
@@ -827,6 +864,11 @@ func serverToolUsage(u *anthropicServerTool) *models.ServerToolUsage {
 	return &models.ServerToolUsage{WebSearchRequests: u.WebSearchRequests}
 }
 
+// schemaMissed ends an answer that never matched the schema it was asked for. Its JSON can
+// be cut short or absent, and the same request can succeed.
+// https://platform.claude.com/docs/en/build-with-claude/structured-outputs/output-that-never-matches
+const schemaMissed = "schema_enforcement_failed"
+
 func mapStopReason(reason string) string {
 	switch reason {
 	case "end_turn":
@@ -842,6 +884,12 @@ func mapStopReason(reason string) string {
 		// be handed back. It is not finished, so do not report "stop" — the
 		// nearest honest OpenAI reason is a truncated generation.
 		return "length"
+	case "model_context_window_exceeded":
+		return "length"
+	case schemaMissed: // Anthropic's own API for OpenAI's clients says "length" too
+		return "length"
+	case "refusal":
+		return "content_filter"
 	default:
 		return "stop"
 	}
@@ -862,6 +910,7 @@ func parseAnthropicError(status int, body []byte, secrets ...string) *models.API
 			Code:           code,
 			Message:        common.RedactProviderText(errResp.Error.Message, secrets...),
 			ProviderStatus: status,
+			DetailCode:     anthropicfmt.DetailCode(body),
 		}
 	}
 

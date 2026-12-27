@@ -7,6 +7,7 @@ import secrets
 import time
 from urllib.parse import urlencode
 
+import redis
 import structlog
 from django.conf import settings
 from django.core.cache import cache
@@ -24,8 +25,10 @@ logger = structlog.get_logger(__name__)
 SIGNIN_UNLOCK_TOKEN_PREFIX = "signin_unlock_token_v1:"
 SIGNIN_UNLOCK_USED_PREFIX = "signin_unlock_used_v1:"
 SIGNIN_UNLOCK_COOLDOWN_PREFIX = "signin_unlock_cooldown_v1:"
+SIGNIN_UNLOCK_PASS_PREFIX = "signin_unlock_pass_v1:"
 DEFAULT_SIGNIN_UNLOCK_TOKEN_TTL_SECONDS = 900
 DEFAULT_SIGNIN_UNLOCK_COOLDOWN_SECONDS = 300
+DEFAULT_SIGNIN_UNLOCK_PASS_TTL_SECONDS = 300
 
 
 def _normalize_email(email: str) -> str:
@@ -64,6 +67,67 @@ def _cooldown_seconds() -> int:
             )
         ),
     )
+
+
+def _pass_ttl_seconds() -> int:
+    return max(
+        60,
+        int(
+            getattr(
+                settings,
+                "SIGNIN_UNLOCK_PASS_TTL_SECONDS",
+                DEFAULT_SIGNIN_UNLOCK_PASS_TTL_SECONDS,
+            )
+        ),
+    )
+
+
+def _unlock_pass_key(email: str, client_ip: str) -> str:
+    raw = f"{_normalize_email(email)}|{client_ip.strip()}"
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    return f"{SIGNIN_UNLOCK_PASS_PREFIX}{digest}"
+
+
+def grant_owner_signin_pass(email: str, client_ip: str) -> None:
+    """Grant a short-lived single-use sign-in pass for ``(email, client_ip)``.
+
+    Stores a fresh random nonce so a subsequent unlock link can immediately
+    grant a new single-use pass for the same ``(email, client_ip)`` pair while
+    an account-wide block remains active for all other peers.
+    """
+    if not email or not client_ip:
+        return
+    pass_id = secrets.token_urlsafe(16)
+    cache.set(_unlock_pass_key(email, client_ip), pass_id, _pass_ttl_seconds())
+
+
+def has_owner_signin_pass(email: str, client_ip: str) -> bool:
+    """Return True if an active owner sign-in pass exists for ``(email, client_ip)``."""
+    if not email or not client_ip:
+        return False
+    try:
+        pass_id = cache.get(_unlock_pass_key(email, client_ip))
+    except (redis.RedisError, OSError, RuntimeError):
+        return False
+    return isinstance(pass_id, str) and bool(pass_id)
+
+
+def consume_owner_signin_pass(email: str, client_ip: str) -> bool:
+    """Atomically claim a granted single-use sign-in pass for ``(email, client_ip)``."""
+    if not email or not client_ip:
+        return False
+    pass_key = _unlock_pass_key(email, client_ip)
+    try:
+        pass_id = cache.get(pass_key)
+        if not isinstance(pass_id, str) or not pass_id:
+            return False
+        used_key = f"{SIGNIN_UNLOCK_USED_PREFIX}pass:{pass_id}"
+        if not cache.add(used_key, 1, _pass_ttl_seconds()):
+            return False
+        cache.delete(pass_key)
+    except (redis.RedisError, OSError, RuntimeError):
+        return False
+    return True
 
 
 def is_account_signin_blocked(email: str) -> bool:
@@ -159,13 +223,16 @@ def consume_signin_unlock_token(
     raw_token: str,
     *,
     client_ip: str | None = None,
+    keep_account_block: bool = False,
 ) -> tuple[bool, str | None]:
-    """Consume a one-time unlock token and clear sign-in blocks for its account.
+    """Consume a one-time unlock token for its account.
 
     Uses an atomic single-use claim key so concurrent requests presenting the
-    same token cannot both succeed. Returns ``(True, normalized_email)`` on
-    success or ``(False, None)`` when the token is missing, invalid, expired,
-    or already consumed.
+    same token cannot both succeed. When ``keep_account_block`` is True and
+    ``client_ip`` is provided, clears only this peer's block and grants a
+    single-use owner sign-in pass for ``(email, client_ip)`` so the account-wide
+    block stays in force for all other peers. Returns ``(True, normalized_email)``
+    on success or ``(False, None)`` when invalid, expired, or already consumed.
     """
     if not isinstance(raw_token, str) or not raw_token.strip():
         return False, None
@@ -183,12 +250,15 @@ def consume_signin_unlock_token(
     cache.delete(token_key)
 
     email = _normalize_email(str(payload["email"]))
-    keys_to_clear = [
-        *account_attempt_keys(email),
+    keys_to_clear: list[str] = [
         f"{SIGNIN_UNLOCK_COOLDOWN_PREFIX}{_email_digest(email)}",
     ]
+    if not keep_account_block:
+        keys_to_clear.extend(account_attempt_keys(email))
     if client_ip:
         keys_to_clear.extend(login_attempt_keys(email, client_ip))
+        if keep_account_block:
+            grant_owner_signin_pass(email, client_ip)
     cache.delete_many(keys_to_clear)
     logger.info("signin_unlock_token_consumed", user_id=str(payload.get("user_id", "")))
     return True, email

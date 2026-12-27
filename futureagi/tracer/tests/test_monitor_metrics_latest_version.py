@@ -221,6 +221,32 @@ def test_eval_membership_reads_the_newest_live_version() -> None:
         assert {"final_scan_start_time", "final_scan_end_time"} <= set(params)
 
 
+@pytest.mark.parametrize("builder_cls", BUILDERS)
+@pytest.mark.parametrize("filters", [None, ATTR_FILTER], ids=["plain", "attribute"])
+def test_eval_membership_holds_only_spans_the_scanned_evals_name(builder_cls, filters):
+    # The join's table is built from the span side, so it is narrowed to the
+    # ids of the very eval rows the join scans, before the merge: ``id`` is a
+    # sorting-key column. Any other predicate would change what joins.
+    assert "id" in _SORTING_KEY_PARTS
+    b = builder_cls(
+        project_id=PROJECT_ID,
+        filters=filters,
+        eval_config_id=EVAL_CONFIG_ID,
+        eval_output_type="SCORE",
+    )
+    for family in FAMILIES:
+        sql, params = _build(b, family, MonitorMetricTypeChoices.EVALUATION_METRICS)
+        before = _flat(_before_merge(sql))
+        ids = before.split("AND id IN ( SELECT candidate_eval.observation_span_id ")[1]
+        narrowed_by = ids.split("PREWHERE ", 1)[1].split(" )", 1)[0]
+        joined = _flat(sql).split("ON eval_scan.observation_span_id = sp.id ", 1)[1]
+        scanned_by = joined.split("PREWHERE ", 1)[1].split(" ORDER BY", 1)[0]
+        assert narrowed_by == scanned_by.replace("eval_scan.", "candidate_eval.")
+        table = _flat(sql).split(" AS eval_scan", 1)[0].rsplit(" ", 1)[1]
+        assert ids.startswith(f"FROM {table} AS candidate_eval ")
+        assert params["eval_config_id"] == EVAL_CONFIG_ID
+
+
 def test_final_scan_reads_whole_hours_around_the_window() -> None:
     # Every version of a span shares its key's toStartOfHour(start_time).
     _, params = MonitorMetricsQueryBuilder(

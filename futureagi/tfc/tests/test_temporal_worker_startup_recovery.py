@@ -214,6 +214,25 @@ def test_queued_product_events_are_flushed_before_the_forced_exit(
     assert namespace.exits == [0]
 
 
+@pytest.mark.parametrize("error", [None, RuntimeError("synthetic")])
+def test_waiting_usage_is_sent_before_the_forced_exit(
+    worker_command, monkeypatch, error
+):
+    """os._exit skips atexit, where the queue is closed elsewhere."""
+    namespace, run = worker_command
+    exits_seen = []
+
+    def close():
+        exits_seen.append(list(namespace.exits))
+        if error is not None:
+            raise error
+
+    monkeypatch.setattr("ee.usage.services.emitter.close_unsent_usage", close)
+    run()
+    assert exits_seen == [[]]
+    assert namespace.exits == [0]
+
+
 def test_a_failed_flush_neither_blocks_exit_nor_hides_the_worker_error(
     worker_command, monkeypatch
 ):

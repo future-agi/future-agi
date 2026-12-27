@@ -36,9 +36,9 @@ TOKENS = {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}
 NOT_COLLECTED = {"total_cost": None, "pricing_source": "not_collected"}
 
 
-def _assert_fee_only(event):
-    """The event charges the per-run fee alone."""
-    assert event.amount == pytest.approx(PER_RUN_FEE * 100)
+def _assert_fee_only(event, amount=PER_RUN_FEE * 100):
+    """The event carries the per-run fee alone as its cost."""
+    assert event.amount == pytest.approx(amount)
     assert float(event.properties["raw_cost_usd"]) == pytest.approx(PER_RUN_FEE)
 
 
@@ -79,13 +79,13 @@ def _cell_event(cost, token_usage=None):
 def test_a_cell_whose_cost_nobody_collected_is_not_flagged_unknown(cost):
     event = _cell_event(dict(cost))
     assert "pricing_source" not in event.properties
-    _assert_fee_only(event)
+    _assert_fee_only(event, amount=1)  # the row is sent as one run
 
 
 def test_a_cell_with_an_unknown_cost_is_flagged_and_bills_the_fee_alone():
     event = _cell_event(dict(UNKNOWN))
     assert event.properties["pricing_source"] == "unknown"
-    _assert_fee_only(event)
+    _assert_fee_only(event, amount=1)  # the row is sent as one run
 
 
 # --- the sender in views/utils/evals.py -------------------------------------
@@ -364,7 +364,7 @@ def test_a_tracer_eval_with_an_unknown_cost_is_flagged_and_bills_the_fee_alone()
     _assert_fee_only(uncollected)
 
 
-def test_the_gateway_logs_an_unknown_price_and_charges_nothing_for_it():
+def test_the_gateway_reports_an_unknown_price_and_charges_nothing_for_it():
     from agentcc.services import log_ingestion
 
     entry = {
@@ -374,9 +374,8 @@ def test_the_gateway_logs_an_unknown_price_and_charges_nothing_for_it():
         "prompt_tokens": 100,
         "completion_tokens": 20,
     }
-    logger = Mock()
+    unpriced_models = set()
     with (
-        patch.object(log_ingestion, "logger", logger),
         patch(
             "agentic_eval.core_evals.fi_utils.token_count_helper.calculate_total_cost",
             return_value=dict(UNKNOWN),
@@ -386,7 +385,5 @@ def test_the_gateway_logs_an_unknown_price_and_charges_nothing_for_it():
             return_value=None,
         ),
     ):
-        assert log_ingestion._compute_cost(entry) == 0
-    logger.warning.assert_called_once()
-    assert logger.warning.call_args.args[0].startswith("gateway_unknown_model_pricing")
-    assert logger.warning.call_args.args[1] == UNPRICED_MODEL
+        assert log_ingestion._compute_cost(entry, unpriced_models) == 0
+    assert unpriced_models == {UNPRICED_MODEL}

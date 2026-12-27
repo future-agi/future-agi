@@ -121,6 +121,10 @@ class TestWebAuthnOriginResolution:
                 return_value=b"challenge",
             ),
             patch(
+                "accounts.views.webauthn_views.cache.delete",
+                return_value=True,
+            ),
+            patch(
                 "accounts.views.webauthn_views.verify_registration",
                 side_effect=ValueError(
                     "Unexpected clientDataJSON origin: http://localhost:3080"

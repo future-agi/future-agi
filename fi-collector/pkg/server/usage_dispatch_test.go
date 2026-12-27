@@ -983,3 +983,138 @@ func TestDefaultConfigNeverBillsDedupedStorage(t *testing.T) {
 		t.Fatalf("default config emitted %v", entries)
 	}
 }
+
+// TestServerClaimsIsolatedByOrgSameTraceID verifies that two organisations
+// sending the same client-chosen trace id produce distinct event_ids and
+// distinct Redis billed claims, and neither organisation's duplicate affects
+// the other.
+func TestServerClaimsIsolatedByOrgSameTraceID(t *testing.T) {
+	e := newBillingEnv(t)
+	const (
+		orgA = "00000000-0000-4000-8000-0000000000a1"
+		orgB = "00000000-0000-4000-8000-0000000000b2"
+		pidA = "11111111-1111-4111-8111-1111111111a1"
+		pidB = "11111111-1111-4111-8111-1111111111b2"
+	)
+	pod := e.pod(t, auth.NewUsageEmitter(e.rdb, nil, e.log, 1000), storageCfg())
+	postTrajOTLP(t, pod, orgA, pidA, billingTrace(t, 0xaa, 0x01, billingHistory(), "reply A", nil))
+	postTrajOTLP(t, pod, orgB, pidB, billingTrace(t, 0xaa, 0x02, billingHistory(), "reply B", nil))
+	pod.drainNow(context.Background())
+
+	entries := e.stream(t)
+	if len(entries) != 2 {
+		t.Fatalf("events %d, want 2", len(entries))
+	}
+	if entries[0].Values["event_id"] == entries[1].Values["event_id"] {
+		t.Fatalf("two orgs with the same trace_id shared event_id %v", entries[0].Values["event_id"])
+	}
+	claimKeys := 0
+	for _, k := range e.mr.Keys() {
+		if strings.HasPrefix(k, trajectory.BilledKeyPrefix) {
+			claimKeys++
+		}
+	}
+	if claimKeys != 2 {
+		t.Fatalf("claim keys %d, want 2 (one per org)", claimKeys)
+	}
+}
+
+// TestServerUnconfirmedRowBillsOnlyAffectedOrgRaw verifies that when one
+// organisation's span row in a shared drain is unconfirmed (dead-lettered),
+// only that organisation bills raw_fallback while another organisation's
+// confirmed row in the same drain keeps deduped_storage billing.
+func TestServerUnconfirmedRowBillsOnlyAffectedOrgRaw(t *testing.T) {
+	e := newBillingEnv(t)
+
+	const (
+		orgA = "00000000-0000-4000-8000-0000000000a1"
+		orgB = "00000000-0000-4000-8000-0000000000b2"
+		pidA = "11111111-1111-4111-8111-1111111111a1"
+		pidB = "11111111-1111-4111-8111-1111111111b2"
+	)
+	// Seed history for both projects so both requests get dedup savings.
+	seed := e.pod(t, &recordingTrajUsage{}, storageCfg())
+	postTrajOTLP(t, seed, orgB, pidB, billingTrace(t, 0x12, 0x01, billingHistory(), "seed B", nil))
+	postTrajOTLP(t, seed, orgA, pidA, billingTrace(t, 0x11, 0x01, billingHistory(), "seed A", nil))
+	seed.drainNow(context.Background())
+
+	e.ch.mu.Lock()
+	e.ch.failStrictSpansWith = "fail-org-a-only"
+	e.ch.mu.Unlock()
+
+	u := &attemptUsage{}
+	pod := e.pod(t, u, storageCfg())
+	// Configure one insert per row after server.New (which resets writer limits),
+	// so orgB's row confirms while orgA's row fails in the same drain.
+	e.writer.SetMaxInsertBytes(1)
+	e.writer.SetMaxConcurrentInserts(1)
+	postTrajOTLP(t, pod, orgB, pidB, billingTrace(t, 0xc2, 0x01, withQuestion("qB"), "reply ok org B", nil))
+	postTrajOTLP(t, pod, orgA, pidA, billingTrace(t, 0xc1, 0x01, withQuestion("qA"), "reply fail-org-a-only", nil))
+	pod.drainNow(context.Background())
+
+	if len(u.attempted) != 2 {
+		t.Fatalf("storage records %d, want 2", len(u.attempted))
+	}
+	byOrg := map[string]auth.StorageUsageProperties{}
+	for _, r := range u.attempted {
+		byOrg[r.OrgID] = r.Properties
+	}
+	pA, okA := byOrg[orgA]
+	pB, okB := byOrg[orgB]
+	if !okA || !okB {
+		t.Fatalf("missing org records: %+v", byOrg)
+	}
+	if pA.BillingBasis != auth.BasisRawFallback || pA.Amount() != pA.RawBytes || pA.DedupSavedBytes != 0 {
+		t.Fatalf("orgA with unconfirmed row must bill raw_fallback: %+v", pA)
+	}
+	if pB.BillingBasis != auth.BasisDedupedStorage || pB.Amount() != pB.StoredBytes || pB.StoredBytes >= pB.RawBytes {
+		t.Fatalf("orgB with confirmed row in same drain must keep deduped_storage: %+v", pB)
+	}
+}
+
+// TestServerDeduplicatedBytesBillingPaths verifies every defined billing path
+// for deduplicated bytes: default unset FI_BILL_DEDUPED_BYTES (deduped_storage),
+// explicit false kill switch (raw_shadow), and Redis BillRawKey (raw).
+func TestServerDeduplicatedBytesBillingPaths(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		billDeduped *bool
+		setBillRaw  bool
+		wantBasis   string
+	}{
+		{"unset defaults to deduped_storage", nil, false, auth.BasisDedupedStorage},
+		{"explicit false bills raw_shadow", boolPtr(false), false, auth.BasisRawShadow},
+		{"BillRawKey forces raw", nil, true, auth.BasisRaw},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newBillingEnv(t)
+			seedHistory(t, e)
+			if tc.setBillRaw {
+				if err := e.rdb.Set(context.Background(), auth.BillRawKey, "1", 0).Err(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := trajectory.Config{Mode: trajectory.ModeOn, BillDedupedBytes: tc.billDeduped}.Normalize()
+			pod := e.pod(t, auth.NewUsageEmitter(e.rdb, nil, e.log, 1000), cfg)
+			postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xd1, 0x01, withQuestion("billing path check"), "ok", nil))
+			pod.drainNow(context.Background())
+			entries := e.stream(t)
+			if len(entries) != 1 {
+				t.Fatalf("events %d, want 1", len(entries))
+			}
+			amount, p := entryProps(t, entries[0])
+			if p.BillingBasis != tc.wantBasis {
+				t.Fatalf("basis %q, want %q", p.BillingBasis, tc.wantBasis)
+			}
+			if tc.wantBasis == auth.BasisDedupedStorage {
+				if amount != p.StoredBytes || p.StoredBytes >= p.RawBytes {
+					t.Fatalf("deduped_storage: amount=%d stored=%d raw=%d", amount, p.StoredBytes, p.RawBytes)
+				}
+			} else {
+				if amount != p.RawBytes || p.StoredBytes >= p.RawBytes {
+					t.Fatalf("%s: amount=%d stored=%d raw=%d", tc.wantBasis, amount, p.StoredBytes, p.RawBytes)
+				}
+			}
+		})
+	}
+}

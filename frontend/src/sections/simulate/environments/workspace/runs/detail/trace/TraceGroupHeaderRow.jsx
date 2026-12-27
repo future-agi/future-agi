@@ -22,6 +22,7 @@ import {
   evalGrading,
   formatBackgroundNoise,
   isBad,
+  metricColWidthSx,
   neutralCheckboxSx,
   pinnedEdgeSx,
   pinnedLeftSx,
@@ -77,7 +78,7 @@ export function GroupMetricValue({
       })
     : false;
   return (
-    <Stack alignItems="flex-start" spacing={0.25}>
+    <Stack alignItems="flex-end" spacing={0.25}>
       <Stack direction="row" alignItems="center" spacing={0.5}>
         {bad && (
           <Iconify
@@ -512,7 +513,7 @@ export default function TraceGroupHeaderRow({
   };
 
   const numCell = (key, value, suffix = "", metric, aggregation = "Avg") => (
-    <TableCell key={key} sx={numCellSx}>
+    <TableCell key={key} sx={{ ...numCellSx, ...metricColWidthSx(key) }}>
       {value == null && loading ? (
         <CellSkeleton />
       ) : (

@@ -15,6 +15,7 @@ import { typingInto } from "../shortcutGuards";
 import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
+import { useTabStore } from "src/sections/projects/LLMTracing/tabStore";
 
 // Creating a view needs edit rights on Observe projects in this workspace.
 const workspace = vi.hoisted(() => ({
@@ -38,6 +39,10 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   useFeatureDenied: (feature) => capabilities.denied.has(feature),
 }));
 vi.mock("src/api/project/saved-views", () => ({
+  useGetWorkspaceSavedViews: () => ({ data: undefined }),
+  useRefreshSavedViews: () => vi.fn(),
+  classifySavedViewError: () => ({ kind: "unavailable_record" }),
+  resolveExpectedRevision: vi.fn(),
   useGetSavedViews: () => ({ data: { custom_views: mockSavedViewsList } }),
   useCreateSavedView: () => ({ mutate: mockCreateSavedView }),
   useUpdateSavedView: () => ({ mutate: vi.fn() }),
@@ -127,18 +132,18 @@ describe("ObserveTabBar — Query integration", () => {
         { id: "saved", name: "Saved traces", tab_type: "traces" },
       ];
       renderWithCtx({ projectSource, onTabChange });
-      fireEvent.click(screen.getByRole("button", { name: /^Query/ }));
+      fireEvent.click(screen.getByRole("tab", { name: /^Query/ }));
       expect(onTabChange).toHaveBeenLastCalledWith("query");
       onTabChange.mockClear();
       fireEvent.keyDown(document, { key: "2" });
       if (projectSource === "simulator") {
         expect(onTabChange).not.toHaveBeenCalled();
-        expect(screen.queryByRole("button", { name: /^Sessions/ })).toBeNull();
-        expect(screen.queryByRole("button", { name: /^Users/ })).toBeNull();
-        expect(screen.queryByRole("button", { name: /^Insights/ })).toBeNull();
+        expect(screen.queryByRole("tab", { name: /^Sessions/ })).toBeNull();
+        expect(screen.queryByRole("tab", { name: /^Users/ })).toBeNull();
+        expect(screen.queryByRole("tab", { name: /^Insights/ })).toBeNull();
       } else {
         expect(onTabChange).toHaveBeenLastCalledWith("sessions");
-        expect(screen.getByRole("button", { name: /^Users/ })).toBeVisible();
+        expect(screen.getByRole("tab", { name: /^Users/ })).toBeVisible();
       }
       onTabChange.mockClear();
       fireEvent.keyDown(document, { key: "a" });
@@ -299,7 +304,7 @@ describe("ObserveTabBar — Insights tab", () => {
   // By role and name: with the insightsHub flag on, the "Insights" link-out
   // beside it shows the same text.
   const insightsTab = () =>
-    screen.getByRole("button", { name: /^Insights(, Enterprise feature)?$/ });
+    screen.getByRole("tab", { name: /^Insights(, Enterprise feature)?$/ });
 
   it("locks the Insights tab when the deployment doesn't include it", () => {
     capabilities.denied = new Set(["insights"]);
@@ -312,7 +317,7 @@ describe("ObserveTabBar — Insights tab", () => {
     expect(onTabChange).toHaveBeenCalledWith("insights");
     // Named by the tab, not by its tooltip ("Enterprise feature · Press 4").
     expect(
-      screen.getByRole("button", { name: "Insights, Enterprise feature" }),
+      screen.getByRole("tab", { name: "Insights, Enterprise feature" }),
     ).toBe(insightsTab());
   });
 
@@ -383,17 +388,15 @@ describe("ObserveTabBar — Insights hub link-out", () => {
   it("drops the bar's own Insights tab, leaving the link", () => {
     setInsightsHubOverride(true);
     renderWithCtx();
-    expect(screen.queryByRole("button", { name: /^Insights/ })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /^Insights/ })).toBeNull();
     expect(screen.getAllByText("Insights")).toHaveLength(1);
     expect(within(hubLink()).getByText("Insights")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Trace" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Trace" })).toBeInTheDocument();
   });
 
   it("keeps the bar's own Insights tab while the flag is off", () => {
     renderWithCtx();
-    expect(
-      screen.getByRole("button", { name: "Insights" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Insights" })).toBeInTheDocument();
     expect(hubLink()).toBeNull();
   });
 
@@ -401,7 +404,7 @@ describe("ObserveTabBar — Insights hub link-out", () => {
     setInsightsHubOverride(true);
     capabilities.denied = new Set(["insights"]);
     renderWithCtx();
-    expect(screen.queryByRole("button", { name: /^Insights/ })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /^Insights/ })).toBeNull();
     expect(hubLink()).toBeNull();
     const locked = screen.getByRole("link", {
       name: "Open in Insights hub, Enterprise feature",
@@ -733,12 +736,18 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
 });
 
 describe("typingInto, the guard of the tab shortcuts", () => {
+  const hosts = [];
   const el = (html) => {
     const host = document.createElement("div");
     host.innerHTML = html;
     document.body.appendChild(host);
+    hosts.push(host);
     return host.firstElementChild;
   };
+
+  afterEach(() => {
+    while (hosts.length) hosts.pop().remove();
+  });
 
   it("skips fields, editable elements and open menus", () => {
     expect(typingInto(el("<input />"))).toBe(true);
@@ -773,5 +782,40 @@ describe("ObserveTabBar — bulk selection toolbar wrapping", () => {
     expect(window.getComputedStyle(toolbarGroup).flexWrap).toBe("wrap");
     expect(window.getComputedStyle(toolbarGroup).marginLeft).toBe("auto");
     expect(window.getComputedStyle(slot).flexWrap).toBe("wrap");
+  });
+});
+
+describe("ObserveTabBar — saveAsNewRequested handling", () => {
+  beforeEach(() => {
+    mockSavedViewsList = [];
+    capabilities.denied = new Set();
+    workspace.currentWorkspaceRole = "workspace_member";
+    useTabStore.setState({ saveAsNewRequested: false });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("drops a stale saveAsNewRequested flag present before mount without opening the popover", () => {
+    useTabStore.setState({ saveAsNewRequested: true });
+
+    renderWithCtx({ activeTab: "traces", canSaveView: true });
+
+    expect(screen.queryByText("Save a view")).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(useTabStore.getState().saveAsNewRequested).toBe(false);
+  });
+
+  it("opens the Save view popover when requestSaveAsNew fires while mounted", async () => {
+    renderWithCtx({ activeTab: "traces", canSaveView: true });
+
+    act(() => {
+      useTabStore.getState().requestSaveAsNew();
+    });
+
+    expect(await screen.findByText("Save a view")).toBeInTheDocument();
+    expect(await screen.findByRole("textbox")).toBeInTheDocument();
+    expect(useTabStore.getState().saveAsNewRequested).toBe(false);
   });
 });

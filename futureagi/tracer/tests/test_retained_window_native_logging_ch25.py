@@ -82,8 +82,13 @@ def test_only_retained_driver_call_omits_query_logs(monkeypatch, caplog, server_
             ordinary_error,
         ]
         assert spans[-1].status.status_code is StatusCode.ERROR
-        assert "ordinary-error-control" in spans[-1].status.description
-        assert "ordinary-error-control" in spans[-1].attributes["error.message"]
+        # The error is traced by class and server code (395 is throwIf), never by
+        # its text, which can quote the statement and the values bound into it.
+        assert spans[-1].status.description == "ServerException"
+        assert spans[-1].attributes["error.type"] == "ServerException"
+        assert spans[-1].attributes["error.code"] == 395
+        assert "error.message" not in spans[-1].attributes
+        assert not spans[-1].events
 
         query_messages = [
             record.getMessage()

@@ -32,6 +32,7 @@ from tracer.services.clickhouse.bounded_graph_reads import (
 )
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
 from tracer.services.clickhouse.exact_graph_reads import (
+    AnnotationLabelNotAvailableError,
     ExactGraphReadError,
     _annotation_label_ids_for_filters,
     read_exact_all_system_metrics,
@@ -57,7 +58,13 @@ from tracer.services.clickhouse.graph_read_cost import (
 from tracer.services.clickhouse.query_builders.agent_graph import (
     AGENT_GRAPH_PATH_ORDERING_BASIS,
 )
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    long_window_interval,
+)
+from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
+    hours_to_replay,
+)
 from tracer.services.clickhouse.query_builders.time_series import (
     TimeSeriesQueryBuilder,
     graph_cost_flags_sql,
@@ -88,8 +95,9 @@ GRAPH_RESULT_BYTES = settings.DASHBOARD_ROLLUP_MAX_RESULT_BYTES
 # ``path_edges`` were always empty, before observed sibling order was published.
 # An older worker taking a version-8 job mid-deploy ignores the version, so a
 # snapshot is also served only when it carries ``path_ordering_basis``
-# (``_snapshot_publishes_path_order``).
-AGENT_GRAPH_PAYLOAD_VERSION = 8
+# (``_snapshot_publishes_path_order``). 9: retires snapshots whose nodes
+# carried blank span names.
+AGENT_GRAPH_PAYLOAD_VERSION = 9
 # The same, for the exact system-metric snapshots (observe-system-graph,
 # observe-session-system-graph, observe-user-system-graph). The version
 # rotates the identity, and with it the cache, alias, refresh-lock and
@@ -99,10 +107,12 @@ AGENT_GRAPH_PAYLOAD_VERSION = 8
 # (graph_metric_statistic.snapshot_names_its_statistic), which covers an
 # older worker taking a current-version job mid-deploy. 4: retires snapshots
 # whose fractional-second window bounds were read truncated to the second (a
-# default "now" window counted the wrong second at each edge). 5: retires
+# default "now" window counted the wrong second at each edge). An older worker
+# that takes a current-version job is covered by EXACT_WINDOW_BOUNDS_FIELD. 5: retires
 # Sessions cost and token snapshots that summed root spans only; those charts
 # now sum the billable usage of every live member span.
-OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 5
+# 6: retires snapshots where Month on windows over 90 days was bucketed weekly.
+OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 6
 # A short-window selector may prove as many as 4,096 trace matches. Decoration
 # fans each trace set into child-span reads, so keep the same finite 40-trace
 # envelope used by the long-window sampler before any decoration query runs.
@@ -127,6 +137,10 @@ _TRACE_ROLLUP_RESULT_COLUMNS = frozenset(
         "error_rate",
     }
 )
+_DELETED_HOURS_RESULT_COLUMNS = frozenset({"deleted_hour", "stored_spans"})
+# The most an unfiltered graph spends looking for hours that hold deleted spans.
+# A window without any is answered by index analysis.
+_DELETED_HOURS_QUERY_MS = 2_000
 # Optional raw trace-ID pruning is worthwhile only for genuinely selective
 # positive scalar witnesses. EXPLAIN ESTIMATE is metadata-only and bounded so
 # a missing/old ClickHouse capability simply retains the ordinary one-pass
@@ -789,12 +803,7 @@ def _validated_raw_graph_interval(
     of refused and wait for a worker that raises the same refusal.
     """
 
-    effective = (
-        "week"
-        if end_date - start_date
-        > timedelta(days=settings.DASHBOARD_WEEKLY_AGGREGATION_AFTER_DAYS)
-        else str(interval)
-    )
+    effective = long_window_interval(str(interval), start_date, end_date)
     _ensure_point_budget(
         start_date=start_date,
         end_date=end_date,
@@ -973,6 +982,208 @@ def graph_payload_is_publishable(
 _EXACT_REFRESH_TRANSPORT_ERRORS = (ConnectionInterrupted, RedisError, OSError)
 
 
+# Payload field a refresh worker writes into the snapshots it computes through
+# the exact graph builders, which read a fractional-second request window at
+# microsecond precision (exact_datetime_bound_sql). During a rolling deploy an
+# older worker can take a refresh job keyed by the current identity (it ignores
+# payload_version) and read such a window truncated to the second. It writes
+# no field, so its snapshot is a miss for these namespaces and a current worker
+# recomputes it. The field is internal: it is removed before a hit is served.
+EXACT_WINDOW_BOUNDS_FIELD = "window_bound_precision"
+EXACT_WINDOW_BOUNDS_MICROSECOND = "microsecond"
+_EXACT_WINDOW_BOUNDS_NAMESPACES = frozenset(
+    {"observe-system-graph", "observe-all-system-graphs", "observe-agent-graph"}
+)
+
+
+def stamp_exact_window_bounds(namespace: str, payload: Any) -> Any:
+    """Mark a payload a current worker computed, before it is cached."""
+
+    if namespace not in _EXACT_WINDOW_BOUNDS_NAMESPACES or not isinstance(
+        payload, dict
+    ):
+        return payload
+    return {**payload, EXACT_WINDOW_BOUNDS_FIELD: EXACT_WINDOW_BOUNDS_MICROSECOND}
+
+
+def _snapshot_reads_exact_window_bounds(namespace: str, payload: Any) -> bool:
+    """Whether a cached snapshot was computed with microsecond window bounds."""
+
+    if namespace not in _EXACT_WINDOW_BOUNDS_NAMESPACES:
+        return True
+    return (
+        isinstance(payload, dict)
+        and payload.get(EXACT_WINDOW_BOUNDS_FIELD) == EXACT_WINDOW_BOUNDS_MICROSECOND
+    )
+
+
+def _without_exact_window_bounds(payload: Any) -> Any:
+    if isinstance(payload, dict) and EXACT_WINDOW_BOUNDS_FIELD in payload:
+        return {
+            key: value
+            for key, value in payload.items()
+            if key != EXACT_WINDOW_BOUNDS_FIELD
+        }
+    return payload
+
+
+EVAL_CHOICE_DENOMINATOR_FIELD = "choice_denominator"
+EVAL_CHOICE_DENOMINATOR_COMPLETED = "completed"
+_EVAL_CHART_NAMESPACES = frozenset({"observe-eval-graph", "observe-eval-chart-series"})
+
+
+def stamp_eval_choice_denominator(namespace: str, payload: Any) -> Any:
+    """Mark eval-chart payloads computed with completed-choice denominators."""
+
+    if namespace == "observe-eval-graph" and isinstance(payload, dict):
+        return {
+            **payload,
+            EVAL_CHOICE_DENOMINATOR_FIELD: EVAL_CHOICE_DENOMINATOR_COMPLETED,
+        }
+    if namespace == "observe-eval-chart-series" and isinstance(payload, list):
+        return [
+            (
+                {
+                    **item,
+                    EVAL_CHOICE_DENOMINATOR_FIELD: EVAL_CHOICE_DENOMINATOR_COMPLETED,
+                }
+                if isinstance(item, dict)
+                else item
+            )
+            for item in payload
+        ]
+    return payload
+
+
+def _snapshot_counts_completed_choices(namespace: str, payload: Any) -> bool:
+    """Whether a cached eval-chart snapshot uses completed-choice denominators."""
+
+    if namespace not in _EVAL_CHART_NAMESPACES:
+        return True
+    if namespace == "observe-eval-graph":
+        return (
+            isinstance(payload, dict)
+            and payload.get(EVAL_CHOICE_DENOMINATOR_FIELD)
+            == EVAL_CHOICE_DENOMINATOR_COMPLETED
+        )
+    return isinstance(payload, list) and all(
+        isinstance(item, dict)
+        and item.get(EVAL_CHOICE_DENOMINATOR_FIELD) == EVAL_CHOICE_DENOMINATOR_COMPLETED
+        for item in payload
+    )
+
+
+def _without_eval_choice_denominator(payload: Any) -> Any:
+    if isinstance(payload, dict) and EVAL_CHOICE_DENOMINATOR_FIELD in payload:
+        return {
+            key: value
+            for key, value in payload.items()
+            if key != EVAL_CHOICE_DENOMINATOR_FIELD
+        }
+    if isinstance(payload, list):
+        return [
+            (
+                {
+                    key: value
+                    for key, value in item.items()
+                    if key != EVAL_CHOICE_DENOMINATOR_FIELD
+                }
+                if isinstance(item, dict) and EVAL_CHOICE_DENOMINATOR_FIELD in item
+                else item
+            )
+            for item in payload
+        ]
+    return payload
+
+
+EXACT_BUCKET_INTERVAL_FIELD = "bucket_interval_rule"
+EXACT_BUCKET_INTERVAL_COARSE_KEPT = "coarse-kept"
+_EXACT_BUCKET_INTERVAL_NAMESPACES = frozenset(
+    {
+        "observe-system-graph",
+        "observe-all-system-graphs",
+        "observe-session-system-graph",
+        "observe-user-system-graph",
+        "observe-eval-graph",
+        "observe-eval-chart-series",
+        "observe-annotation-graph",
+    }
+)
+
+
+def stamp_exact_bucket_interval(namespace: str, interval: Any, payload: Any) -> Any:
+    """Mark coarse-interval observe payloads with coarse-interval preservation."""
+
+    if namespace not in _EXACT_BUCKET_INTERVAL_NAMESPACES:
+        return payload
+    if str(interval or "").strip().lower() not in {"month", "year"}:
+        return payload
+    if namespace == "observe-eval-chart-series" and isinstance(payload, list):
+        return [
+            (
+                {
+                    **item,
+                    EXACT_BUCKET_INTERVAL_FIELD: EXACT_BUCKET_INTERVAL_COARSE_KEPT,
+                }
+                if isinstance(item, dict)
+                else item
+            )
+            for item in payload
+        ]
+    if isinstance(payload, dict):
+        return {
+            **payload,
+            EXACT_BUCKET_INTERVAL_FIELD: EXACT_BUCKET_INTERVAL_COARSE_KEPT,
+        }
+    return payload
+
+
+def _snapshot_keeps_coarse_interval(
+    namespace: str, identity: dict[str, Any], payload: Any
+) -> bool:
+    """Reject unstamped month/year snapshots during rolling deploys."""
+
+    if namespace not in _EXACT_BUCKET_INTERVAL_NAMESPACES:
+        return True
+    if str(identity.get("interval") or "").strip().lower() not in {"month", "year"}:
+        return True
+    if namespace == "observe-eval-chart-series":
+        return isinstance(payload, list) and all(
+            isinstance(item, dict)
+            and item.get(EXACT_BUCKET_INTERVAL_FIELD)
+            == EXACT_BUCKET_INTERVAL_COARSE_KEPT
+            for item in payload
+        )
+    return (
+        isinstance(payload, dict)
+        and payload.get(EXACT_BUCKET_INTERVAL_FIELD)
+        == EXACT_BUCKET_INTERVAL_COARSE_KEPT
+    )
+
+
+def _without_exact_bucket_interval(payload: Any) -> Any:
+    if isinstance(payload, dict) and EXACT_BUCKET_INTERVAL_FIELD in payload:
+        return {
+            key: value
+            for key, value in payload.items()
+            if key != EXACT_BUCKET_INTERVAL_FIELD
+        }
+    if isinstance(payload, list):
+        return [
+            (
+                {
+                    key: value
+                    for key, value in item.items()
+                    if key != EXACT_BUCKET_INTERVAL_FIELD
+                }
+                if isinstance(item, dict) and EXACT_BUCKET_INTERVAL_FIELD in item
+                else item
+            )
+            for item in payload
+        ]
+    return payload
+
+
 def _snapshot_has_monetary_coverage(
     namespace: str, metric_id: str | None, payload: Any
 ) -> bool:
@@ -1044,7 +1255,7 @@ def _read_or_refresh_exact_graph(
     if workspace_id is not None:
         identity["workspace_id"] = str(workspace_id)
     metric_id = identity.get("metric_id")
-    return read_or_schedule_exact_snapshot(
+    served = read_or_schedule_exact_snapshot(
         namespace,
         identity,
         refresh=refresh,
@@ -1057,7 +1268,13 @@ def _read_or_refresh_exact_graph(
             snapshot_names_its_statistic(namespace, metric_id, payload)
             and _snapshot_has_monetary_coverage(namespace, metric_id, payload)
             and _snapshot_publishes_path_order(namespace, payload)
+            and _snapshot_reads_exact_window_bounds(namespace, payload)
+            and _snapshot_counts_completed_choices(namespace, payload)
+            and _snapshot_keeps_coarse_interval(namespace, identity, payload)
         ),
+    )
+    return _without_exact_bucket_interval(
+        _without_eval_choice_denominator(_without_exact_window_bounds(served))
     )
 
 
@@ -1520,6 +1737,77 @@ def _fetch_trace_system_metric_graph(
     return enforce_exact_graph_data_contract(response)
 
 
+def _hours_holding_deleted_spans(
+    *,
+    analytics: Any,
+    builder: TimeSeriesQueryBuilder,
+    timeout_ms: int,
+) -> tuple[datetime, ...]:
+    """The hours of an unfiltered graph to read from the latest live spans.
+
+    The hourly states count a deleted span, and a moved one at both its old and
+    its new hour (``hourly_aggregate_states``). A look that fails or runs out of
+    time leaves the graph on the states alone, as approximate as its payload
+    says, instead of failing it.
+    """
+
+    query, params = builder.build_deleted_hours_query()
+    cap_ms = max(1, min(int(timeout_ms), _DELETED_HOURS_QUERY_MS))
+    try:
+        # The server holds this one to its cap: ``timeout_ms`` alone does not
+        # stop an application read.
+        result = analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=cap_ms,
+            settings=GRAPH_READ_SETTINGS,
+            server_execution_cap_ms=cap_ms,
+        )
+    except _GRAPH_SEED_PROBE_ERRORS as exc:
+        logger.warning(
+            "graph_deleted_hours_unavailable",
+            error_type=type(exc).__name__,
+        )
+        return ()
+    if not _DELETED_HOURS_RESULT_COLUMNS.issubset(result.columns or ()):
+        logger.warning("graph_deleted_hours_unavailable", error_type="result_shape")
+        return ()
+    return hours_to_replay(result.data or ())
+
+
+def _rollup_with_hours_replayed(
+    *,
+    analytics: Any,
+    builder: TimeSeriesQueryBuilder,
+    exact_hours: tuple[datetime, ...],
+    timeout_ms: int,
+) -> Any | None:
+    """The unfiltered graph with ``exact_hours`` read from the latest live spans.
+
+    Unlike the hourly states, those hours cost what they hold, so the server is
+    held to ``timeout_ms``. ``None`` where the read fails or runs out of it: the
+    caller then reads the states alone.
+    """
+
+    builder.exact_hours = exact_hours
+    query, params = builder.build()
+    try:
+        return analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=timeout_ms,
+            settings=GRAPH_READ_SETTINGS,
+            server_execution_cap_ms=timeout_ms,
+        )
+    except _GRAPH_SEED_PROBE_ERRORS as exc:
+        logger.warning(
+            "graph_deleted_hours_replay_unavailable",
+            hours=len(exact_hours),
+            error_type=type(exc).__name__,
+        )
+        return None
+
+
 def _fetch_rollup_system_metric_graph(
     *,
     analytics: Any,
@@ -1545,13 +1833,8 @@ def _fetch_rollup_system_metric_graph(
     # only emit the bounded aggregate-state query and can never fall back to
     # an unbounded per-row ``spans`` scan.
     start_date, end_date = BaseQueryBuilder.parse_time_range(filters, strict=True)
-    if (
-        start_date is not None
-        and end_date is not None
-        and end_date - start_date
-        > timedelta(days=settings.DASHBOARD_WEEKLY_AGGREGATION_AFTER_DAYS)
-    ):
-        interval = "week"
+    if start_date is not None and end_date is not None:
+        interval = long_window_interval(interval, start_date, end_date)
     builder = TimeSeriesQueryBuilder(
         project_id=project_id,
         filters=[],
@@ -1570,16 +1853,38 @@ def _fetch_rollup_system_metric_graph(
         columns: list[str] = []
         query_count = 0
     else:
-        result = analytics.execute_ch_query(
-            query,
-            params,
-            timeout_ms=_remaining_timeout_ms(
-                started,
-                interactive_deadline_ms,
-                wall_deadline_ms=interactive_deadline_ms,
-            ),
-            settings=GRAPH_READ_SETTINGS,
+        exact_hours = _hours_holding_deleted_spans(
+            analytics=analytics,
+            builder=builder,
+            timeout_ms=interactive_deadline_ms // 4,
         )
+        query_count = 1
+        result = None
+        if exact_hours:
+            # At most half the wall, so the states alone can still be read.
+            result = _rollup_with_hours_replayed(
+                analytics=analytics,
+                builder=builder,
+                exact_hours=exact_hours,
+                timeout_ms=_remaining_timeout_ms(
+                    started,
+                    max(1, interactive_deadline_ms // 2),
+                    wall_deadline_ms=interactive_deadline_ms,
+                ),
+            )
+            query_count += 1
+        if result is None:
+            result = analytics.execute_ch_query(
+                query,
+                params,
+                timeout_ms=_remaining_timeout_ms(
+                    started,
+                    interactive_deadline_ms,
+                    wall_deadline_ms=interactive_deadline_ms,
+                ),
+                settings=GRAPH_READ_SETTINGS,
+            )
+            query_count += 1
         rows = list(result.data or [])
         columns = list(result.columns or [])
         _require_rollup_result_shape(
@@ -1587,7 +1892,6 @@ def _fetch_rollup_system_metric_graph(
             columns,
             expected_columns=_TRACE_ROLLUP_RESULT_COLUMNS,
         )
-        query_count = 1
     response = format_system_metric_graph(
         builder.format_result(rows, columns),
         metric_id,
@@ -1602,10 +1906,10 @@ def _fetch_rollup_system_metric_graph(
     response.update(
         {
             # ``spans``'s aggregate projections are built per physical part,
-            # with no latest-version reduction and no ``is_deleted``
-            # predicate: unmerged versions and retained tombstones are both
-            # counted. No series on this route is the latest-live answer, so
-            # none is published as exact.
+            # with no latest-version reduction: unmerged versions are counted,
+            # and so are deleted spans in hours the replay could not take. No
+            # series on this route is proven latest-live, so none is
+            # published as exact.
             "query_provenance": "materialized_rollup",
             "query_exact": False,
         }
@@ -2133,7 +2437,8 @@ def fetch_system_metric_graph_ch(
     Cost also takes the bounded path: hourly states do not carry monetary
     coverage or latest winners. Trace Traffic also uses the bounded path:
     hourly states count spans, not roots. Span Traffic and other metrics keep
-    the rollup, with its known over-count of re-versioned rows.
+    the rollup, with its known over-count of re-versioned rows; the hours that
+    hold a deleted span are read from the latest live spans instead.
     """
 
     project_id = _validated_project_id(project_id)
@@ -3011,6 +3316,7 @@ def fetch_eval_graph_ch(
                 "req_data_config": req_data_config,
                 "observe_type": normalized_observe_type,
                 "aggregation_context": normalized_aggregation_context,
+                "payload_version": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
             },
             pending_payload=_pending_graph_payload(metric_id),
             refresh=refresh,
@@ -3071,6 +3377,7 @@ def fetch_eval_chart_series_ch(
         "interval": interval,
         "req_data_config": req_data_config,
         "eval_name": eval_name,
+        "payload_version": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
     }
     return _read_or_refresh_exact_graph(
         namespace="observe-eval-chart-series",
@@ -3312,7 +3619,15 @@ def fetch_annotation_graph_ch(
     filters = list(filters or [])
     label_id = str(req_data_config.get("id") or "")
     if not label_id:
-        raise ValueError("Annotation label ID is required")
+        raise AnnotationLabelNotAvailableError(
+            "Annotation label is not available for this project"
+        )
+    try:
+        UUID(label_id)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise AnnotationLabelNotAvailableError(
+            "Annotation label is not available for this project"
+        ) from exc
     normalized_observe_type = str(observe_type or "trace").strip().lower()
     normalized_aggregation_context = str(aggregation_context or "trace").strip().lower()
     if normalized_aggregation_context not in {"trace", "session", "user"}:
@@ -3344,6 +3659,7 @@ def fetch_annotation_graph_ch(
                 "req_data_config": req_data_config,
                 "observe_type": normalized_observe_type,
                 "aggregation_context": normalized_aggregation_context,
+                "payload_version": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
             },
             pending_payload=_pending_graph_payload(label_id),
             refresh=refresh,
@@ -3373,6 +3689,7 @@ def fetch_annotation_graph_ch(
 
 
 __all__ = [
+    "AnnotationLabelNotAvailableError",
     "GRAPH_READ_SETTINGS",
     "GRAPH_WALL_DEADLINE_MS",
     "annotation_output_type",

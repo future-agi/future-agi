@@ -29,8 +29,10 @@ import {
 } from "src/api/contracts/openapi-contract-lazy";
 import { findReadQueryPostTemplate } from "src/api/contracts/read-query-routes";
 import { resetPostHogUser } from "./PostHog/posthog";
+import { API_ERROR_STARTED_AT, trackApiError } from "./apiErrorEvent";
 import logger from "./logger";
 import { RESPONSE_CODES } from "./constants";
+import { readBlobJson } from "./readBlob";
 import { retryAfterSeconds } from "./retryAfter";
 import { parseRefusal, refusalMessage } from "./refusal";
 import { SS_KEY_ORG_ID, SS_KEY_WORKSPACE_ID } from "./sessionKeys";
@@ -81,17 +83,15 @@ export const readQuery = (url, { params = {}, ...config } = {}) => {
       throw new Error("Duplicate read query parameter.");
     data[key] = value;
   }
-  return axiosInstance.post(path, data, config).catch((error) => {
-    // Older backends expose these picker reads through GET only.
-    if (
-      error.statusCode !== 405 ||
-      ![
-        "/tracer/dashboard/metrics/",
-        "/tracer/dashboard/filter_values/",
-      ].includes(template)
-    ) {
-      throw error;
-    }
+  // Older backends expose these picker reads through GET only.
+  const supportsLegacyGet = [
+    "/tracer/dashboard/metrics/",
+    "/tracer/dashboard/filter_values/",
+  ].includes(template);
+  if (!supportsLegacyGet) {
+    return axiosInstance.post(path, data, config);
+  }
+  const getOn405 = (postError) => {
     // Keep the legacy picker's wire URL and its length check in sync. Axios
     // 1.5 left brackets literal (including the [] on repeated parameters).
     const getConfig = {
@@ -112,11 +112,16 @@ export const readQuery = (url, { params = {}, ...config } = {}) => {
       axiosInstance.getUri({ ...getConfig, url: path }).length >
       MAX_PICKER_GET_URL_LENGTH
     ) {
+      reportApiError(postError);
       throw new Error(
         "This picker request is too large for legacy GET compatibility. Upgrade the backend or reduce the selected projects and filters.",
       );
     }
     return axiosInstance.get(path, getConfig);
+  };
+  return axiosInstance.post(path, data, {
+    ...config,
+    _readQueryGetOn405: getOn405,
   });
 };
 
@@ -227,7 +232,39 @@ export const usesCookieTokenTransport = (config) => {
   );
 };
 
+// Reports a request's final failure to analytics (src/utils/apiErrorEvent.js).
+// Called once per request, where the interceptor gives up on it; a retry
+// reports its own outcome. Analytics never replaces the caller's error.
+const reportApiError = (error) => {
+  try {
+    trackApiError(error);
+  } catch {
+    // Ignored: the request's own error is what the caller receives.
+  }
+};
+
+// Every run credit limit this app sends is in $1.00 credits. The API refuses a
+// browser's limit that does not say so: a page loaded before credits changed
+// still counts 100 per dollar (futureagi/simulate/services/run_limit_unit.py).
+export const CREDIT_UNIT_HEADER = "X-FI-Credit-Unit";
+const DOLLAR_CREDIT_UNIT = "usd_1";
+// The address first: no other request's body is looked at here.
+const carriesRunLimit = (config) =>
+  String(config.url || "").includes("/simulate/") &&
+  (config.data?.max_credits != null || config.data?.max_run_credits != null);
+
 axiosInstance.interceptors.request.use((config) => {
+  // Start time for the error event's duration. A retried request keeps the
+  // first attempt's start, so the duration includes a token refresh.
+  if (!Number.isFinite(config[API_ERROR_STARTED_AT])) {
+    config[API_ERROR_STARTED_AT] = performance.now();
+  }
+  if (carriesRunLimit(config)) {
+    config.headers = AxiosHeaders.from(config.headers).set(
+      CREDIT_UNIT_HEADER,
+      DOLLAR_CREDIT_UNIT,
+    );
+  }
   if (usesCookieTokenTransport(config)) {
     config.headers = AxiosHeaders.from(config.headers).set(
       TOKEN_TRANSPORT_HEADER,
@@ -415,6 +452,7 @@ axiosInstance.interceptors.response.use(
 
       // 🚫 No refresh token or remember me: force logout
       if (!rememberMe || !canRefresh) {
+        reportApiError(error);
         setSession(null);
         resetPostHogUser();
         clearTokens();
@@ -428,10 +466,17 @@ axiosInstance.interceptors.response.use(
       if (getIsRefreshing()) {
         return new Promise((resolve, reject) => {
           addToQueue({ resolve, reject });
-        }).then((token) => {
-          originalRequest.headers.Authorization = `Bearer ${token}`;
-          return axiosInstance(originalRequest);
-        });
+        }).then(
+          (token) => {
+            originalRequest.headers.Authorization = `Bearer ${token}`;
+            return axiosInstance(originalRequest);
+          },
+          (refreshError) => {
+            // The refresh this request waited for failed: its 401 is final.
+            reportApiError(error);
+            return Promise.reject(refreshError);
+          },
+        );
       }
 
       // ✅ Set refreshing flag immediately to block duplicates
@@ -476,6 +521,8 @@ axiosInstance.interceptors.response.use(
         originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
         return axiosInstance(originalRequest);
       } catch (err) {
+        // No retry follows: the original 401 is this request's final error.
+        reportApiError(error);
         if (err?.message === "session replaced") {
           return Promise.reject(err);
         }
@@ -552,12 +599,21 @@ axiosInstance.interceptors.response.use(
       window.location.href = "/auth/jwt/login";
     }
 
-    const errData = (error.response && error.response.data) || {
-      // Request interceptors (including the development OpenAPI guard) fail
-      // before Axios has a response. Preserve their actual explanation rather
-      // than replacing it with a generic error that cannot be diagnosed.
-      message: error?.message || "Something went wrong",
-    };
+    if (
+      status === 405 &&
+      typeof originalRequest?._readQueryGetOn405 === "function"
+    ) {
+      return originalRequest._readQueryGetOn405(error);
+    }
+
+    const decoded = await readBlobJson(error.response?.data);
+    const errData = decoded ||
+      (error.response && error.response.data) || {
+        // Request interceptors (including the development OpenAPI guard) fail
+        // before Axios has a response. Preserve their actual explanation rather
+        // than replacing it with a generic error that cannot be diagnosed.
+        message: error?.message || "Something went wrong",
+      };
 
     const customError = {
       ...errData,
@@ -608,6 +664,7 @@ axiosInstance.interceptors.response.use(
       }
     }
 
+    reportApiError(error);
     return Promise.reject(customError);
   },
 );
@@ -712,6 +769,52 @@ export const endpoints = {
       }),
     workspaceRuns: apiPath("/simulate/api/rl-ui/workspace/runs/"),
   },
+  rlTrainingReady: {
+    support: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/support/", {
+        suite_release_id,
+      }),
+    runs: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/runs/", {
+        suite_release_id,
+      }),
+    run: (suite_release_id, run_ref) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/runs/{run_ref}/", {
+        suite_release_id,
+        run_ref,
+      }),
+    runLogs: (suite_release_id, run_ref) =>
+      apiPath(
+        "/simulate/api/rl-ui/ready/{suite_release_id}/runs/{run_ref}/logs/",
+        { suite_release_id, run_ref },
+      ),
+    scenarios: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/scenarios/", {
+        suite_release_id,
+      }),
+    passRules: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/pass-rules/", {
+        suite_release_id,
+      }),
+    attempts: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/attempts/", {
+        suite_release_id,
+      }),
+    attempt: (suite_release_id, attempt_ref) =>
+      apiPath(
+        "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/{attempt_ref}/",
+        { suite_release_id, attempt_ref },
+      ),
+    attemptLog: (suite_release_id, attempt_ref) =>
+      apiPath(
+        "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/{attempt_ref}/log/",
+        { suite_release_id, attempt_ref },
+      ),
+    compare: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/compare/", {
+        suite_release_id,
+      }),
+  },
   accounts: {
     clients: apiPath("/accounts/clients/"),
   },
@@ -747,6 +850,7 @@ export const endpoints = {
     create_org: apiPath("/accounts/team/users/"),
     ssoLogin: (email) =>
       withQuery(apiPath("/saml2_auth/idp-login/"), { email }),
+    ssoProviders: apiPath("/saml2_auth/idp-uploads/"),
     logout: apiPath("/accounts/logout/"),
     refreshToken: apiPath("/accounts/token/refresh/"),
     handoffRedeem: apiPath("/accounts/handoff/redeem/"),
@@ -806,7 +910,9 @@ export const endpoints = {
         uidb64,
         token,
       }),
-    accept_existing_invitation: apiPath("/accounts/organization/invite/accept/"),
+    accept_existing_invitation: apiPath(
+      "/accounts/organization/invite/accept/",
+    ),
   },
   model: {
     list: apiPath("/model-hub/custom-models/"),
@@ -1056,6 +1162,9 @@ export const endpoints = {
       addAddon: apiPath("/usage/v2/add-addon/"),
       removeAddon: apiPath("/usage/v2/remove-addon/"),
       reinstateAddon: apiPath("/usage/v2/reinstate-addon/"),
+      packs: apiPath("/usage/v2/packs/"),
+      packAttach: (slug) => apiPath("/usage/v2/packs/{slug}/attach/", { slug }),
+      packDetach: (slug) => apiPath("/usage/v2/packs/{slug}/detach/", { slug }),
       paymentMethods: apiPath("/usage/v2/payment-methods/"),
       paymentMethodSetupIntent: apiPath(
         "/usage/v2/payment-methods/setup-intent/",
@@ -1106,6 +1215,7 @@ export const endpoints = {
         workspace_id: workspaceId,
       }),
     auditLog: apiPath("/model-hub/audit/"),
+    decisionModels: apiPath("/agentcc/decisions/models/"),
     getCellData: apiPath("/model-hub/develops/get-cell-data/"),
     getRowsDiff: apiPath("/model-hub/experiments/v2/row-diff/"),
     getDatasetColumns: (datasetId) =>
@@ -1704,6 +1814,8 @@ export const endpoints = {
           dataset_id: datasetId,
         }),
       validateName: apiPath("/model-hub/experiments/v2/validate-name/"),
+      carryOverPreview: () =>
+        apiPath("/model-hub/experiments/v2/carry-over-preview/"),
       getExperimentJSONSchema: (expId) =>
         apiPath("/model-hub/experiments/v2/{experiment_id}/json-schema/", {
           experiment_id: expId,
@@ -1776,6 +1888,16 @@ export const endpoints = {
         apiPath("/model-hub/datasets/{dataset_id}/results/analysis/", {
           dataset_id: datasetId,
         }),
+      // POST E2 resume selected runs of an experiment
+      resume: (experimentId) =>
+        apiPath("/model-hub/experiments/v2/{experiment_id}/resume/", {
+          experiment_id: experimentId,
+        }),
+      // POST V2 submit pairwise or rubric result review votes
+      resultReviews: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/result-reviews/", {
+          dataset_id: datasetId,
+        }),
     },
     w5: {
       // GET · PUT a dataset's custom result columns
@@ -1845,6 +1967,13 @@ export const endpoints = {
         apiPath("/model-hub/datasets/{dataset_id}/task-compare/review/", {
           dataset_id: datasetId,
         }),
+      // GET · POST saved views (grid, leaderboard, row layouts)
+      savedViews: apiPath("/model-hub/r3/saved-views/"),
+      // PUT · DELETE one saved view
+      savedView: (viewId) =>
+        apiPath("/model-hub/r3/saved-views/{view_id}/", {
+          view_id: viewId,
+        }),
     },
     apiKey: {
       create: apiPath("/model-hub/api-keys/"),
@@ -1904,6 +2033,25 @@ export const endpoints = {
         apiPath(
           "/model-hub/datasets/{dataset_id}/sources/{source_id}/refresh/",
           { dataset_id: datasetId, source_id: sourceId },
+        ),
+      // POST I1 iterate a run on an experiment
+      iterate: (experimentId) =>
+        apiPath("/model-hub/experiments/v2/{experiment_id}/runs/", {
+          experiment_id: experimentId,
+        }),
+      // POST quick test on one dataset row
+      quickTests: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/quick-tests/", {
+          dataset_id: datasetId,
+        }),
+      // GET · POST live code-run session control
+      codeSession: (experimentId, runId) =>
+        apiPath(
+          "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/session/",
+          {
+            experiment_id: experimentId,
+            run_id: runId,
+          },
         ),
     },
     // Dataset versions: list, one version (read / tag / description), the
@@ -2018,6 +2166,17 @@ export const endpoints = {
           item_id: itemId,
         }),
     },
+    // Run recording visibility mutations (sections/common/RecordRuns/NotRecordedLink.jsx).
+    kh: {
+      recordRun: (experimentId, runId) =>
+        apiPath(
+          "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/record/",
+          {
+            experiment_id: experimentId,
+            run_id: runId,
+          },
+        ),
+    },
     w7: {
       // Decision trees: POST create, GET · PATCH, Test on a row, a run's paths
       createDag: apiPath("/model-hub/eval-templates/create-dag/"),
@@ -2050,6 +2209,15 @@ export const endpoints = {
       remoteJob: (jobId) =>
         apiPath("/model-hub/eval-templates/remote/jobs/{job_id}/", {
           job_id: jobId,
+        }),
+      // Eval agreement and judge improvement (sections/evals/alignment/)
+      agreement: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/agreement/", {
+          template_id: templateId,
+        }),
+      improve: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/improve/", {
+          template_id: templateId,
         }),
     },
   },
@@ -3215,6 +3383,8 @@ export const endpoints = {
       }),
     requestLogExport: apiPath("/agentcc/request-logs/export/"),
     requestLogVolume: apiPath("/agentcc/request-logs/volume/"),
+    agentRuns: apiPath("/agentcc/agent-runs/"),
+    agentRunSummary: apiPath("/agentcc/agent-runs/summary/"),
     analyticsOverview: apiPath("/agentcc/analytics/overview/"),
     analyticsUsage: apiPath("/agentcc/analytics/usage-timeseries/"),
     analyticsCost: apiPath("/agentcc/analytics/cost-breakdown/"),
@@ -3222,6 +3392,14 @@ export const endpoints = {
     analyticsErrors: apiPath("/agentcc/analytics/error-breakdown/"),
     analyticsModels: apiPath("/agentcc/analytics/model-comparison/"),
     managedCredits: apiPath("/agentcc/managed-credits/"),
+    managedCreditEntries: apiPath("/agentcc/managed-credits/entries/"),
+    managedCreditStatement: apiPath("/agentcc/managed-credits/statement/"),
+    managedCreditCheckout: apiPath("/agentcc/managed-credits/checkout/"),
+    managedCreditCheckoutStatus: (sessionId) =>
+      apiPath("/agentcc/managed-credits/checkout/{session_id}/", {
+        session_id: sessionId,
+      }),
+    managedCreditSettings: apiPath("/agentcc/managed-credits/settings/"),
     providerCredentialTest: (id) =>
       apiPath("/agentcc/provider-credentials/{id}/test/", { id: id }),
     providerCredentialRotate: (id) =>
@@ -3553,6 +3731,13 @@ export const endpoints = {
   orgPolicy: {
     twoFactor: apiPath("/accounts/organization/2fa-policy/"),
     affectedKeys: apiPath("/accounts/organization/2fa-policy/affected-keys/"),
+  },
+  // Functions: these paths join the generated contract when it next
+  // regenerates, and apiPath throws for a path it does not list yet.
+  credentialsSinceInvite: {
+    list: () => apiPath("/accounts/credentials-since-invite/"),
+    revoke: () => apiPath("/accounts/credentials-since-invite/revoke/"),
+    revokeAll: () => apiPath("/accounts/credentials-since-invite/revoke-all/"),
   },
   falconAI: {
     conversations: apiPath("/falcon-ai/conversations/"),

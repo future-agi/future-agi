@@ -1,5 +1,5 @@
 {
-  "description": "Shared cases for keys whose own name is in the file-read namespace, or is a container key, nested under an outer key whose path does not lead into the namespace, and for JSON text under an ordinary key that names the namespace. The Go adapter (Split) and Python ingestion (file_attributes_as_sent, directly and after OTLP conversion) load the same attributes and must store the expected attributes. Values are text only, so both sides read them alike; a top-level value stored as JSON text compares as the object it reads as. JSON text under an ordinary key is cleaned when it reads as an object or a list, and dropped when it only looks like JSON (its first character after whitespace is {, [ or \"); in a list such text becomes null. The cases named control: are stored as sent: keys outside the namespace that only contain the letters files_read, prose that mentions it, and JSON text without it. A case's long_text values are built by both loaders (head, then unit repeated times, then tail) and added to both its attributes and its expected attributes; each is over max_escaped_length and holds a backslash.",
+  "description": "Shared cases for keys whose own name is in the file-read namespace, or is a container key, nested under an outer key whose path does not lead into the namespace, and for JSON text under an ordinary key that names the namespace. The Go adapter (Split) and Python ingestion (file_attributes_as_sent, directly and after OTLP conversion) load the same attributes and must store the expected attributes. Values are text only, so both sides read them alike; a top-level value stored as JSON text compares as the object it reads as. JSON text under an ordinary key is cleaned when it reads as an object or a list, and dropped when it only looks like JSON (its first character after whitespace is {, [ or \") and it or its key path names the containers (fi, then skill); in a list such text becomes null. The cases named control: are stored as sent: keys outside the namespace that only contain the letters files_read, prose that mentions it, text that only looks like JSON and holds files_read under no container, and JSON text without it. A case's long_text values are built by both loaders (head, then unit repeated times, then tail) and added to both its attributes and its expected attributes; each is over max_escaped_length and holds a backslash.",
   "cases": [
     {
       "name": "a dotted evidence key under a dotted container",
@@ -156,12 +156,34 @@
       "attributes": {
         "custom.cut": "{\"fi.skill.files_read.path\":\"/Users/example/private/notes.md",
         "custom.cut_list": "  [{\"fi.skill.files_read.path\": \"/Users/example/private/notes.md\"",
-        "custom.quoted_note": "\"see files_read\"",
+        "custom.cut_nested": "{\"fi\": {\"skill\": {\"name\": \"pdf\", \"files_read\": {\"path\": \"/Users/example/private/notes.md",
+        "custom.cut_repr": "{'fi': {'skill': {'files_read': {'path': '/Users/example/private/notes.md'}}}}",
+        "custom.escaped_container": "{\"\\u0066i\": {\"skill\": {\"files_read\": {\"path\": \"/Users/example/private/notes.md",
+        "x.fi.skill": "{\"files_read\": {\"path\": \"/Users/example/private/notes.md",
+        "x.fi": "{\"skill\": {\"files_read\": {\"path\": \"/Users/example/private/notes.md",
+        "custom.quoted_note": "\"see fi.skill.files_read\"",
         "custom.items": ["{\"fi.skill.files_read.path\": \"/Users/example/private/notes.md", "text-item-kept"],
         "kept": "span-kept"
       },
       "expected": {
         "custom.items": [null, "text-item-kept"],
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "control: text that only looks like JSON and holds files_read outside the containers",
+      "attributes": {
+        "input.value": "{'files_read': ['a.py'], 'query': 'x'}",
+        "output.value": "{\"skill\": \"pdf\", \"files_read\": [\"a.py\", \"b.p",
+        "custom.quoted_note": "\"how many files_read so far?\"",
+        "custom.items": ["[{\"files_read\": \"a.py\"", "text-item-kept"],
+        "kept": "span-kept"
+      },
+      "expected": {
+        "input.value": "{'files_read': ['a.py'], 'query': 'x'}",
+        "output.value": "{\"skill\": \"pdf\", \"files_read\": [\"a.py\", \"b.p",
+        "custom.quoted_note": "\"how many files_read so far?\"",
+        "custom.items": ["[{\"files_read\": \"a.py\"", "text-item-kept"],
         "kept": "span-kept"
       }
     },

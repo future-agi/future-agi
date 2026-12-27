@@ -484,3 +484,63 @@ def test_a_recheck_that_fails_never_fails_the_marker(
     }
     created = client.post(MARKERS, body, format="json")
     assert created.status_code == status.HTTP_201_CREATED, created.content
+
+
+@pytest.mark.django_db
+def test_relane_bumps_why_lookup_generation_only_when_changed(
+    observe_project, monkeypatch, django_capture_on_commit_callbacks
+):
+    from tracer.services.why import lookup
+
+    bumped = []
+    monkeypatch.setattr(lookup, "saved_changed", lambda pid: bumped.append(pid))
+
+    start, onset, end = _times()
+    saved = WhyExplanation.no_workspace_objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        status=COMPLETED,
+        request={
+            "metric": {"type": "system_metric", "id": "latency_p95"},
+            "window": {
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "bucket": "day",
+            },
+            "scope": {},
+        },
+        result=explanations.plain(
+            {
+                "series": {"points": [{"t": start, "value": 100.0, "n": 50}]},
+                "change": _change(start, onset, end),
+                "events": [],
+                "lanes": lanes.source_states({}),
+                "sources": [],
+                "comparisons": {},
+                "verdict": {"kind": explain.NOISE},
+            }
+        ),
+    )
+
+    monkeypatch.setattr(
+        explanations.events,
+        "collect",
+        lambda *_a, **_kw: {"events": [], "sources": lanes.source_states({})},
+    )
+    monkeypatch.setattr(
+        explanations.events,
+        "recorded",
+        lambda *_a, **_kw: {"events": [], "sources": []},
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        changed_first = explanations.relane(str(saved.pk))
+    assert changed_first is True
+    assert bumped == [observe_project.id]
+
+    bumped.clear()
+    with django_capture_on_commit_callbacks(execute=True):
+        changed_second = explanations.relane(str(saved.pk))
+    assert changed_second is False
+    assert bumped == []

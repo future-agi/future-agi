@@ -20,6 +20,11 @@ from tracer.selectors import trace_filter_reads
 from tracer.selectors.trace_filter_reads import BoundedFilterPage, FilterReadAttempt
 from tracer.services.clickhouse import list_request_deadline
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.clickhouse.skill_replay_errors import (
+    SKILL_LIST_TOO_LARGE_MESSAGE,
+    SKILL_REPLAY_OVERFLOW_MESSAGE,
+    SkillReplayBudgetExceeded,
+)
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
     TraceEvidenceUnavailable,
@@ -275,6 +280,43 @@ def test_prototype_shape_error_keeps_existing_status(request_list, page_read):
     page_read.side_effect = ServerException(PRIVATE, code=386)
     response, logs = request_list("prototype")
     assert response.status_code == 400
+    assert not any(e["event"] == "span_list_unavailable" for e in logs)
+    assert PRIVATE not in repr(response.data)
+
+
+@pytest.mark.parametrize("route", ["observe", "prototype"])
+@pytest.mark.parametrize(
+    ("error", "ch_code"),
+    [
+        (ServerException(SKILL_REPLAY_OVERFLOW_MESSAGE, code=395), 395),
+        (SkillReplayBudgetExceeded(SKILL_REPLAY_OVERFLOW_MESSAGE), None),
+    ],
+    ids=["throw-if", "paged"],
+)
+def test_skill_replay_overflow_asks_to_narrow(
+    request_list, page_read, route, error, ch_code
+):
+    # A fixed size refusal: the answer names the way out, not a retry.
+    page_read.side_effect = error
+    assert_unavailable(
+        request_list(route),
+        route,
+        "skill_replay_too_large",
+        "page",
+        type(error).__name__,
+        ch_code,
+        message=SKILL_LIST_TOO_LARGE_MESSAGE,
+        code="runtime_read_too_large",
+    )
+
+
+@pytest.mark.parametrize(("route", "expected"), [("observe", 500), ("prototype", 400)])
+def test_unrelated_throw_if_keeps_existing_status(
+    request_list, page_read, route, expected
+):
+    page_read.side_effect = ServerException(PRIVATE, code=395)
+    response, logs = request_list(route)
+    assert response.status_code == expected
     assert not any(e["event"] == "span_list_unavailable" for e in logs)
     assert PRIVATE not in repr(response.data)
 

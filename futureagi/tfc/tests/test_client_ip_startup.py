@@ -116,11 +116,9 @@ def test_app_startup_is_quiet_when_configured(settings):
     "middleware,field",
     [(CallbackRequestMiddleware, "ip"), (OTelContextMiddleware, "client_ip")],
 )
-@pytest.mark.parametrize(
-    "cidrs,expected", [("", "10.0.0.1"), ("10.0.0.0/24", "198.51.100.4")]
-)
-def test_request_middleware_binds_the_resolved_address(
-    settings, middleware, field, cidrs, expected
+@pytest.mark.parametrize("cidrs", ["", "10.0.0.0/24"], ids=["unset", "proxies"])
+def test_request_middleware_never_binds_client_address(
+    settings, middleware, field, cidrs
 ):
     settings.AUTH_TRUSTED_PROXY_CIDRS = cidrs
     request = RequestFactory().get(
@@ -131,7 +129,10 @@ def test_request_middleware_binds_the_resolved_address(
     request.user = AnonymousUser()
 
     def get_response(request):
-        assert structlog.contextvars.get_contextvars()[field] == expected
+        bound = structlog.contextvars.get_contextvars()
+        assert field not in bound
+        assert "10.0.0.1" not in repr(bound)
+        assert "198.51.100.4" not in repr(bound)
         return HttpResponse()
 
     structlog.contextvars.clear_contextvars()

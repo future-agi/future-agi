@@ -53,6 +53,12 @@ listener (rendered only while dedup is on). */}}
 {{- $_ := set $out "FI_TRAJECTORY_DEDUP_MODE" $mode -}}
 {{- with (dig "canaryProjects" "" $collector | toString | trim) }}{{ $_ := set $out "FI_TRAJECTORY_DEDUP_PROJECTS" . }}{{ end -}}
 {{- with (dig "maxReuseAge" "" $collector | toString | trim) }}{{ $_ := set $out "FI_TRAJECTORY_MAX_REUSE_AGE" . }}{{ end -}}
+{{- /* The seen store's own Redis. Its password is secret-backed only, in
+futureagi.env.collector; it is never a plain value here. */ -}}
+{{- with (dig "seenRedis" "address" "" $collector | toString | trim) -}}
+{{- $_ := set $out "FI_TRAJECTORY_SEEN_REDIS_ADDR" . -}}
+{{- if dig "seenRedis" "tls" false $collector }}{{ $_ := set $out "FI_TRAJECTORY_SEEN_REDIS_TLS" "true" }}{{ end -}}
+{{- end -}}
 {{- end -}}
 {{- /* false is the billing kill switch: render it whenever it is set. */ -}}
 {{- $bill := dig "billDedupedBytes" "" $collector | toString | lower | trim -}}
@@ -129,6 +135,16 @@ dig needs a plain map: .Values itself is chartutil.Values, so start from .Values
 {{- $secretEnv = append $secretEnv (dict "name" "OMEGA_EE_INTERNAL_TOKEN" "secret" (dig "internalToken" "existingSecret" "" $omegaValues) "key" (dig "internalToken" "secretKey" "token" $omegaValues)) -}}
 {{- else if $v.secrets.omegaEeInternalToken -}}
 {{- $secretEnv = append $secretEnv (dict "name" "OMEGA_EE_INTERNAL_TOKEN" "secret" $chartSecret "key" "OMEGA_EE_INTERNAL_TOKEN") -}}
+{{- end -}}
+{{- if and (include "futureagi.omega.enabled" $root) (dig "osApiKey" "existingSecret" "" $omegaValues) -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_OS_API_KEY" "secret" (dig "osApiKey" "existingSecret" "" $omegaValues) "key" (dig "osApiKey" "secretKey" "key" $omegaValues)) -}}
+{{- else if $v.secrets.omegaOsApiKey -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_OS_API_KEY" "secret" $chartSecret "key" "OMEGA_OS_API_KEY") -}}
+{{- end -}}
+{{- if and (include "futureagi.omega.enabled" $root) (dig "triggerAssertion" "existingSecret" "" $omegaValues) -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_TRIGGER_ASSERTION_SECRET" "secret" (dig "triggerAssertion" "existingSecret" "" $omegaValues) "key" (dig "triggerAssertion" "secretKey" "secret" $omegaValues)) -}}
+{{- else if $v.secrets.omegaTriggerAssertionSecret -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_TRIGGER_ASSERTION_SECRET" "secret" $chartSecret "key" "OMEGA_TRIGGER_ASSERTION_SECRET") -}}
 {{- end -}}
 {{- /* license, email and SSO clients: _enterprise.tpl */ -}}
 {{- $secretEnv = concat $secretEnv (include "futureagi.env.enterpriseSecrets" (dict "root" $root) | fromJsonArray) -}}
@@ -337,6 +353,7 @@ variables (_enterprise.tpl); every extraEnv wins over them. */ -}}
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
+{{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "python") }}
 {{- end -}}
 
 {{/* LLM provider keys: dict "root" $ "overrides" <map> ["gateway" true].
@@ -433,6 +450,12 @@ Redis stays unconfigured, as before. */ -}}
 {{- if and $collectorRedis (eq (include "futureagi.redis.auth" $root) "true") (not (hasKey $overrides "FI_AUTH_REDIS_PASSWORD")) }}
 {{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" "FI_AUTH_REDIS_PASSWORD") }}
 {{- end }}
+{{- /* The seen store's own Redis password, only from its Secret and only with
+dedup on and an address (futureagi.env.trajectoryCollector renders both). */ -}}
+{{- $seenRedis := dig "trajectory" "seenRedis" dict ($v.fiCollector | default dict) -}}
+{{- if and $trajectoryOn (dig "address" "" $seenRedis | toString | trim) (dig "existingSecret" "" $seenRedis) (not (hasKey $overrides "FI_TRAJECTORY_SEEN_REDIS_PASSWORD")) }}
+{{ include "futureagi.secretEnv" (dict "name" "FI_TRAJECTORY_SEEN_REDIS_PASSWORD" "secret" (dig "existingSecret" "" $seenRedis) "key" (dig "passwordKey" "password" $seenRedis | default "password")) }}
+{{- end }}
 {{- if and (eq $observedMode "direct") (not (hasKey $overrides "FI_OBSERVED_CATALOG_CH_PASSWORD")) }}
 {{ include "futureagi.secretEnv" (dict "name" "FI_OBSERVED_CATALOG_CH_PASSWORD" "secret" (include "futureagi.appSecretName" $root) "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") }}
 {{- end }}
@@ -490,11 +513,7 @@ fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT overrides it. */ -}}
 {{- if $collectorRedis }}{{ $_ := set $plain "FI_AUTH_REDIS_ADDR" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) }}{{ end -}}
 {{- if and $redisTls $trajectoryOn }}{{ $_ := set $plain "FI_REDIS_TLS" "true" }}{{ end -}}
 {{- /* Match backend/worker REDIS_URL DB so collector usage:events reach the billing consumer in every mode. */ -}}
-{{- $usageRedisUrl := dig "extraEnv" "REDIS_URL" "" ($v.worker | default dict) -}}
-{{- if not $usageRedisUrl }}{{- $usageRedisUrl = dig "extraEnv" "REDIS_URL" "" ($v.backend | default dict) -}}{{- end -}}
-{{- if not $usageRedisUrl }}{{- $usageRedisUrl = dig "extraEnv" "REDIS_URL" "" ($v.config | default dict) -}}{{- end -}}
-{{- if not $usageRedisUrl }}{{- $usageRedisUrl = include "futureagi.redis.url" (dict "root" $root "db" 0) -}}{{- end -}}
-{{- $usageRedisNoQuery := regexReplaceAll "[?#].*$" (toString $usageRedisUrl) "" -}}
+{{- $usageRedisNoQuery := regexReplaceAll "[?#].*$" (include "futureagi.redis.usageUrl" $root) "" -}}
 {{- $usageRedisDbMatch := regexFind "/[0-9]+$" $usageRedisNoQuery -}}
 {{- $billingDB := ternary (trimPrefix "/" $usageRedisDbMatch) "0" (ne $usageRedisDbMatch "") -}}
 {{- $_ := set $plain "FI_AUTH_REDIS_DB" (toString $billingDB) -}}
@@ -520,6 +539,7 @@ backend serves their recordings. fiCollector.extraEnv still wins. */ -}}
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
+{{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "collector") }}
 {{- end -}}
 
 {{/* =====================================================================
@@ -660,5 +680,25 @@ starting without it (ephemeral vault key, NOTES warns); cloud requires it. */ -}
 {{- range $name := keys $plain | sortAlpha }}
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}
+{{- end }}
+{{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "gateway") }}
+{{- /* The backend writes usage pauses and free limits to its own Redis. Last in
+the list, and after each variable that its address uses: Kubernetes fills in
+only the variables that come earlier. */ -}}
+{{- if and (eq (include "futureagi.usageEvents" $root) "true") (not (hasKey $overrides "AGENTCC_QUOTA_REDIS_URL")) }}
+{{- $usageUrl := include "futureagi.redis.usageUrl" $root -}}
+{{- $backendEnv := merge (dict) ($v.worker.extraEnv | default dict) ($v.backend.extraEnv | default dict) ($v.config.extraEnv | default dict) -}}
+{{- range $ref := regexFindAll "\\$\\([A-Za-z_][A-Za-z0-9_]*\\)" $usageUrl -1 | uniq }}
+{{- $name := $ref | trimPrefix "$(" | trimSuffix ")" }}
+{{- if hasKey $plain $name }}
+{{- else if hasKey $backendEnv $name }}
+- name: {{ $name }}
+  value: {{ get $backendEnv $name | toString | quote }}
+{{- else if and (eq $name "REDIS_PASSWORD") (eq (include "futureagi.redis.auth" $root) "true") }}
+{{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" $name) }}
+{{- end }}
+{{- end }}
+- name: AGENTCC_QUOTA_REDIS_URL
+  value: {{ $usageUrl | quote }}
 {{- end }}
 {{- end -}}

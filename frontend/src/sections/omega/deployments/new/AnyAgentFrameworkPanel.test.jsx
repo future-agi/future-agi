@@ -70,9 +70,7 @@ describe("AnyAgentFrameworkPanel detectFromInput", () => {
     fireEvent.change(input, { target: { value: '{"graphs":{}}' } });
 
     expect(screen.getByTestId("any-agent-detect-needs-info")).toBeInTheDocument();
-    expect(
-      screen.getByText(/Need more info to auto-detect runtime/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Need more info/i)).toBeInTheDocument();
     expect(screen.queryByTestId("any-agent-detect-evidence")).toBeNull();
   });
 
@@ -88,8 +86,6 @@ describe("AnyAgentFrameworkPanel detectFromInput", () => {
       runMax: "8 hr",
       conc: "100",
       replicas: "0→10",
-      ha: "Single AZ",
     });
-    expect(teamRow.ha).not.toMatch(/Multi-AZ/i);
   });
 });

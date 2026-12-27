@@ -23,8 +23,10 @@ from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace import Trace
 from tracer.serializers.observability_provider import ObservabilityProviderSerializer
 from tracer.services.observability_providers import (
+    PULL_PROVIDER_FIRST_POLL_LOOKBACK,
     RETELL_LIST_PAGE_LIMIT,
     ObservabilityService,
+    ProviderFetchTruncated,
     RetellConfigurationError,
     RetellCursorRejected,
     VapiConfigurationError,
@@ -151,7 +153,7 @@ def fetch_observability_logs(
             # Primary, not a replica: a lagging copy can miss a committed reset
             # and raise a false stale alert below.
             enabled = ObservabilityProvider.objects.using("default").filter(
-                enabled=True
+                enabled=True, project__deleted=False
             )
             rows = enabled.values_list(
                 "id",
@@ -254,7 +256,9 @@ def fetch_logs_for_provider(
         )
         return None
     try:
-        provider = ObservabilityProvider.objects.get(id=provider_id)
+        provider = ObservabilityProvider.objects.get(
+            id=provider_id, project__deleted=False
+        )
     except ObservabilityProvider.DoesNotExist:
         if scheduled:
             logger.error(
@@ -289,10 +293,11 @@ def fetch_logs_for_provider(
                 )
             )
         else:
-            # F1: the activity deadline only bounds Retell's own page loop; other
-            # providers' single-request polls ignore it.
             outcome = _poll_other_provider(
-                provider, start_time=start_time, end_time=end_time
+                provider,
+                start_time=start_time,
+                end_time=end_time,
+                deadline=deadline if scheduled else None,
             )
         key_error = getattr(provider, "_last_key_validation_error", None)
         if isinstance(key_error, str) and key_error:
@@ -1431,9 +1436,20 @@ def _manual_retell_run(
     return outcome
 
 
+_BOUNDED_FIRST_POLL_PROVIDERS = {
+    ProviderChoices.BLAND,
+    ProviderChoices.TWILIO,
+    ProviderChoices.ELEVEN_LABS,
+}
+
+
 def _poll_other_provider(
-    provider, *, start_time: datetime | None, end_time: datetime | None
-) -> StoreOutcome:
+    provider,
+    *,
+    start_time: datetime | None,
+    end_time: datetime | None,
+    deadline: datetime | None = None,
+) -> StoreOutcome | None:
     provider_id = provider.id
     vapi = (
         ObservabilityService.resolve_vapi_configuration(provider)
@@ -1448,19 +1464,36 @@ def _poll_other_provider(
             provider_id, now, now - RETELL_FUTURE_WATERMARK_LOOKBACK
         )
         start = now - RETELL_FUTURE_WATERMARK_LOOKBACK
+    elif start_time is not None:
+        start = start_time
+    elif provider.last_fetched_at is not None:
+        start = provider.last_fetched_at
+    elif provider.provider in _BOUNDED_FIRST_POLL_PROVIDERS:
+        start = end - PULL_PROVIDER_FIRST_POLL_LOOKBACK
     else:
-        start = (
-            start_time if start_time is not None else provider.last_fetched_at
-        )  # today's precedence: explicit start wins
+        start = None
     logger.info(
         "provider_log_fetch_started",
         provider_type=provider.provider,
         start_time=str(start) if start else None,
         end_time=str(end),
     )
-    logs = ObservabilityService.get_call_logs(
-        provider=provider, start_time=start, end_time=end, vapi_configuration=vapi
-    )  # HTTPError propagates to fetch_logs_for_provider
+    truncated: ProviderFetchTruncated | None = None
+    try:
+        logs = ObservabilityService.get_call_logs(
+            provider=provider,
+            start_time=start,
+            end_time=end,
+            vapi_configuration=vapi,
+            deadline=deadline,
+        )  # HTTPError propagates to fetch_logs_for_provider
+    except ProviderFetchTruncated as cut:
+        truncated = cut
+        logs = cut.logs
+    # Must run before process_and_store_logs: its own key check can reset the flag.
+    if provider.__dict__.get("_last_key_validation_error"):
+        # The listing was skipped: keep the watermark so the gap is fetched later.
+        return None
     try:
         outcome = process_and_store_logs(
             logs, provider, api_key=vapi.api_key if vapi else None
@@ -1473,9 +1506,26 @@ def _poll_other_provider(
             error_type=type(exc).__name__,
         )
         raise  # CHANGED from today: no advance and the run counts as failed (today it advanced before storing and reported success)
-    _advance_watermark(
-        provider_id, end
-    )  # after the store (today it is before); not gated on the outcome counts
+    if truncated is not None:
+        if truncated.resume_at is not None:
+            _advance_watermark(provider_id, truncated.resume_at)
+        log_fn = logger.error if truncated.resume_at is None else logger.warning
+        log_fn(
+            "provider_poll_truncated",
+            provider_id=str(provider_id),
+            provider_type=provider.provider,
+            reason=truncated.reason,
+            logs_count=len(logs) if logs else 0,
+            resume_at=(
+                truncated.resume_at.isoformat()
+                if truncated.resume_at is not None
+                else None
+            ),
+        )
+    else:
+        _advance_watermark(
+            provider_id, end
+        )  # after the store (today it is before); not gated on the outcome counts
     logger.info(
         "Successfully fetched and stored logs for provider",
         provider_id=str(provider_id),
@@ -1568,6 +1618,55 @@ def _provider_collector_trace_id(
     return uuid.uuid5(
         _PROVIDER_SPAN_NS, f"trace:{str(project_id)}:{provider}:{provider_log_id}"
     )
+
+
+# The collector stores these two as a pulled call's ``service_name`` and
+# ``observation_type``, which follow the project in the ``spans`` sort key.
+_PROVIDER_SERVICE_NAME = "fi-provider"
+_PROVIDER_OBSERVATION_TYPE = "conversation"
+# Trace ids bound to one read of the calls an earlier poll stored.
+_STORED_CALLS_CHUNK = 500
+
+
+def _stored_call_changes(
+    project, provider: str, call_ids: list[str]
+) -> tuple[set[str], dict[str, list[str]]]:
+    """What people did to the traces of calls that an earlier poll stored.
+
+    A call keeps one trace id on every poll, and each export outranks the rows
+    already stored for it. So a call whose trace was deleted must not be sent
+    again, and the tags saved on a trace must be sent along with it, because
+    the collector writes the trace row whole. Returns the call ids whose trace
+    is deleted, and the saved tag names by call id.
+
+    A read that fails raises: the run then counts as failed and fetches the
+    same calls again later, instead of bringing a deleted trace back.
+    """
+    from tracer.services import trace_tags
+    from tracer.services.clickhouse.v2 import collector_tombstones
+
+    if not call_ids or not collector_tombstones.clickhouse_reads_enabled():
+        return set(), {}
+    calls = {
+        str(_provider_collector_trace_id(project.id, provider, call_id)): call_id
+        for call_id in call_ids
+    }
+    trace_ids = list(calls)
+    deleted: set[str] = set()
+    tags: dict[str, list[str]] = {}
+    for start in range(0, len(trace_ids), _STORED_CALLS_CHUNK):
+        chunk = trace_ids[start : start + _STORED_CALLS_CHUNK]
+        gone = collector_tombstones.deleted_trace_ids(
+            project.id,
+            chunk,
+            observation_type=_PROVIDER_OBSERVATION_TYPE,
+            service_name=_PROVIDER_SERVICE_NAME,
+        )
+        deleted.update(calls[trace_id] for trace_id in gone)
+        kept = [trace_id for trace_id in chunk if trace_id not in gone]
+        saved = trace_tags.collector_trace_tag_names(project.id, kept)
+        tags.update({calls[trace_id]: names for trace_id, names in saved.items()})
+    return deleted, tags
 
 
 def _to_epoch_ns(value) -> int | None:
@@ -1688,7 +1787,7 @@ def _export_provider_call_to_collector(
                 project_type=project.trace_type,
                 organization_id=organization_id,
                 workspace_id=workspace_id,
-                service_name="fi-provider",
+                service_name=_PROVIDER_SERVICE_NAME,
                 workspace_key=True,
                 resource_attributes=resource_attributes,
             )
@@ -1698,7 +1797,7 @@ def _export_provider_call_to_collector(
             project_type=project.trace_type,
             organization_id=organization_id,
             workspace_id=workspace_id,
-            service_name="fi-provider",
+            service_name=_PROVIDER_SERVICE_NAME,
             workspace_key=True,
         )
         # collectTrace is sole `traces` writer (derives it from this root span); no app-side mirror, a second row would never merge.
@@ -2239,6 +2338,50 @@ def _lookup_simulated_call_executions(project, logs: list) -> dict[str, str]:
         return {}
 
 
+def _pulled_simulation_keeps_recordings(
+    matched_call_exec_id: Any,
+    organization_id: str | None,
+    memo: dict[Any, Any] | None = None,
+) -> bool:
+    """Return True only when the pulled simulation call belongs to a run that
+    explicitly keeps call recordings (fail-closed otherwise)."""
+    if not matched_call_exec_id or not organization_id:
+        return False
+    from django.db import DatabaseError
+
+    from simulate.utils.recording_visibility import linked_call_recordings_kept
+    from tracer.services.simulation_recordings import RecordingLookupUnavailable
+
+    try:
+        return bool(
+            linked_call_recordings_kept(matched_call_exec_id, organization_id, memo)
+        )
+    except (DatabaseError, RecordingLookupUnavailable):
+        return False
+
+
+def _withhold_pulled_simulation_recordings(normalized_data: dict[str, Any]) -> None:
+    """Strip recording URLs and inline audio data URIs from a pulled simulation
+    call whose run keeps no recordings, in place."""
+    from simulate.utils.recording_visibility import (
+        EVERY_URL_KEYS,
+        recording_urls_in,
+        withhold_every_url,
+        withhold_span_payload,
+    )
+
+    preserved_id = normalized_data.get("id")
+    withhold_span_payload(
+        normalized_data,
+        urls=EVERY_URL_KEYS | recording_urls_in(normalized_data),
+    )
+    withhold_every_url(normalized_data)
+    if preserved_id is not None:
+        normalized_data["id"] = preserved_id
+    if "rehost_uploads" in normalized_data:
+        normalized_data["rehost_uploads"] = {}
+
+
 def process_and_store_logs(
     logs: list,
     provider: ObservabilityProvider,
@@ -2317,10 +2460,28 @@ def process_and_store_logs(
     if redact and not pii_scrubber._ensure_engines():
         raise PIIScrubError(_PII_ENGINES_UNAVAILABLE)
 
+    # Read before any normaliser runs, so nothing of a deleted call (its
+    # recording included) is fetched or stored again.
+    deleted_calls, saved_tags = _stored_call_changes(
+        project, provider.provider, _extract_candidate_provider_call_ids(list(logs))
+    )
+    if deleted_calls:
+        logs = [
+            log
+            for log in logs
+            if deleted_calls.isdisjoint(_extract_candidate_provider_call_ids([log]))
+        ]
+        logger.info(
+            "provider_deleted_calls_not_stored_again",
+            provider_type=provider.provider,
+            n_calls=len(deleted_calls),
+        )
+
     stored = 0
     malformed = 0
     export_failed = 0
     sim_call_executions = _lookup_simulated_call_executions(project, list(logs))
+    recording_memo: dict[Any, Any] = {}
 
     for log in logs:
         provider_log_id = None
@@ -2374,6 +2535,10 @@ def process_and_store_logs(
                 continue
 
         if is_simulated:
+            if not _pulled_simulation_keeps_recordings(
+                matched_call_exec_id, mirror_organization_id, recording_memo
+            ):
+                _withhold_pulled_simulation_recordings(normalized_data)
             span_attrs = normalized_data.get("span_attributes")
             if not isinstance(span_attrs, dict):
                 span_attrs = {}
@@ -2386,6 +2551,12 @@ def process_and_store_logs(
             "provider": provider.provider,
             "provider_log_id": provider_log_id,
         }
+        call_tags = saved_tags.get(str(provider_log_id))
+        if call_tags:
+            tagged = dict(normalized_data.get("span_attributes") or {})
+            # The attribute the collector fills the trace's tags from.
+            tagged["tag.tags"] = json.dumps(call_tags, ensure_ascii=False)
+            normalized_data["span_attributes"] = tagged
 
         try:
             # CH25: no PG span/trace store; the fi-collector owns CH `spans` and

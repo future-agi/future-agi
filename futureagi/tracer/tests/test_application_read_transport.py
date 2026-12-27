@@ -190,6 +190,32 @@ def test_service_native_unlimited_read_restores_pool_and_keeps_diagnostics_bound
     owner._read_admission.release()
 
 
+def test_the_read_state_probe_has_a_server_limit_and_a_socket_timeout(monkeypatch):
+    """The span readers' schema probe runs inside a live application read, whose
+    own statements have neither, and must still end."""
+    from tracer.services.clickhouse.v2 import query_service, trajectory_hydration
+
+    owner, native, connection, socket = native_client(
+        monkeypatch, receive=300, socket_timeout=300
+    )
+    monkeypatch.setattr(query_service, "get_v2_query_client", lambda: owner)
+    limit = trajectory_hydration.READ_STATE_PROBE_TIMEOUT_MS / 1000
+
+    def execute(*args, **kwargs):
+        assert not is_application_read()
+        assert kwargs["settings"]["max_execution_time"] == limit
+        assert 0 < socket.gettimeout() <= limit
+        return [("payload_encoding",)], [("name", "String")]
+
+    native.execute.side_effect = execute
+    probe = trajectory_hydration._default_probe()
+    with application_read_context():
+        assert probe.run("SELECT 1", {}, ("name",)) == [("payload_encoding",)]
+        assert is_application_read()
+    native.execute.assert_called_once()
+    assert socket.gettimeout() == connection.send_receive_timeout == 300
+
+
 @pytest.mark.parametrize("failure", [RuntimeError("read failed"), KeyboardInterrupt()])
 def test_native_application_failure_restores_transport_and_admission(
     monkeypatch, failure

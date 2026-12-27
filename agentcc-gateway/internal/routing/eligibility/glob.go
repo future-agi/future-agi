@@ -1,6 +1,10 @@
 package eligibility
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/futureagi/agentcc-gateway/internal/auth"
+)
 
 // globMatch matches s against pattern, case-insensitively, where "*" matches
 // any run of characters, "/" included ("anthropic/*", "google/gemini-3*").
@@ -37,18 +41,14 @@ func anyGlob(patterns []string, s string) bool {
 	return false
 }
 
-// CSVContains reports whether the comma list holds item exactly, ignoring
-// spaces around entries, without allocating. The key ACL is recorded on the
-// request as comma lists (auth_allowed_providers, auth_allowed_models).
+// CSVContains reports whether the comma-separated pattern list permits item,
+// supporting '*' wildcards and leading '-' excludes (exclude wins over
+// include), without allocating. An empty list returns false.
 func CSVContains(list, item string) bool {
-	for list != "" {
-		var entry string
-		entry, list, _ = strings.Cut(list, ",")
-		if strings.TrimSpace(entry) == item {
-			return true
-		}
+	if strings.TrimSpace(list) == "" {
+		return false
 	}
-	return false
+	return auth.MatchesPatternCSV(list, item)
 }
 
 // vendorOf is the part of a model id before the first "/", or "".

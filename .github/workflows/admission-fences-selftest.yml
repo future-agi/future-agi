@@ -1,0 +1,30 @@
+name: Admission Fences self-test
+
+on:
+  pull_request:
+    paths:
+      - ".github/scripts/admission-fences.cjs"
+      - ".github/scripts/admission-fences.test.mjs"
+      - ".github/workflows/admission.yml"
+      - ".github/workflows/admission-fences-selftest.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: admission-fences-selftest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  self-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Admission fence parser tests
+        run: node --test .github/scripts/admission-fences.test.mjs

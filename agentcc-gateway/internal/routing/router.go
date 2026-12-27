@@ -162,6 +162,9 @@ func (r *Router) Snapshot(model string) TargetSnapshot {
 // Len is the number of routing targets in s.
 func (s TargetSnapshot) Len() int { return len(s.targets) }
 
+// Targets are the routing targets in s, in target order.
+func (s TargetSnapshot) Targets() []RoutingTarget { return s.targets }
+
 // Pickable is PickableTargets judged from s instead of a fresh read.
 func (s TargetSnapshot) Pickable(requireExactModel bool, independent func(string) bool) []string {
 	exact := exactModelRequired(s.targets, s.model, requireExactModel)
@@ -172,6 +175,18 @@ func (s TargetSnapshot) Pickable(requireExactModel bool, independent func(string
 		}
 	}
 	return ids
+}
+
+// DownExcept reports whether a target outside exclude offers the model and is
+// left out by its health alone.
+func (s TargetSnapshot) DownExcept(exclude map[string]bool, requireExactModel bool) bool {
+	exact := exactModelRequired(s.targets, s.model, requireExactModel)
+	for _, t := range s.targets {
+		if !t.Healthy && !exclude[t.ProviderID] && offersModel(t, s.model, exact) {
+			return true
+		}
+	}
+	return false
 }
 
 // SelectFromSnapshot is SelectForScope judged from s instead of a fresh read

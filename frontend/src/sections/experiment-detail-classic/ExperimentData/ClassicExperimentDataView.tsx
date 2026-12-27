@@ -57,6 +57,7 @@ import CustomExperimentGroupHeader from "./CustomExperimentGroupHeader";
 import ExperimentDetailDrawer from "./ExperimentDetailDrawer";
 import ExperimentStatusBar from "./ExperimentStatusBar";
 import { toExcelLetters, shouldShowDiffModeButton } from "./Common";
+import { isReasonColumn } from "./experimentRowModel";
 import RenderCellRunningOptions from "./RenderCellRunningOptions";
 import { useRerunColumnInExperimentStoreShallow } from "./states";
 import {
@@ -326,7 +327,7 @@ function ClassicExperimentDataViewInner() {
     (columnsInGroup: ExperimentColumnDef[], summaryState: string[]) => {
       return columnsInGroup
         .filter((col) => {
-          if (col?.col?.name?.includes("-reason")) {
+          if (isReasonColumn(col?.col)) {
             const findInShowSummary = summaryState?.find(
               (v) => v === col?.col?.group?.id,
             );
@@ -377,8 +378,8 @@ function ClassicExperimentDataViewInner() {
         columnsByGroup[groupId] = [...cols].sort((a, b) => {
           const nameA = a?.headerName ?? "";
           const nameB = b?.headerName ?? "";
-          const baseA = nameA.replace(/-reason.*/, "");
-          const baseB = nameB.replace(/-reason.*/, "");
+          const baseA = nameA.replace(/-reason$/, "");
+          const baseB = nameB.replace(/-reason$/, "");
           if (baseA !== baseB) {
             return baseA.localeCompare(baseB);
           }
@@ -417,7 +418,11 @@ function ClassicExperimentDataViewInner() {
           children = viewAllPrompts
             ? children
             : children.filter(
-                (child) => !((child?.col?.is_agent ?? child?.col?.isAgent) && !(child?.col?.is_final ?? child?.col?.isFinal)),
+                (child) =>
+                  !(
+                    (child?.col?.is_agent ?? child?.col?.isAgent) &&
+                    !(child?.col?.is_final ?? child?.col?.isFinal)
+                  ),
               );
           if (children.length > 0 && children[0].col?.group) {
             const primaryCol =
@@ -452,17 +457,13 @@ function ClassicExperimentDataViewInner() {
           for (let i = 0; i < col.children.length; i += 1) {
             const child = col.children[i];
             const colOrigin = child?.col?.group?.origin;
-            const colOriginType = child?.col?.origin_type;
-            const childName = child?.col?.name ?? child?.headerName ?? "";
-            const isReasonColumn =
-              childName.includes("-reason") ||
-              colOriginType === "evaluation_reason";
+            const isReasonCol = isReasonColumn(child?.col);
             const isBaseEvalColumn =
               colOrigin === "Evaluation" && !child?.col?.source_id;
 
             const skipLetter =
               colOrigin === "Dataset" ||
-              isReasonColumn ||
+              isReasonCol ||
               isBaseEvalColumn ||
               (colOrigin === "Evaluation" && col.children.length === 1);
             const letter = skipLetter ? "" : toExcelLetters(letterIndex++);

@@ -9,6 +9,8 @@ inside containers of the Standalone images, with the minio client they ship:
          content type and metadata; listings hold exactly the seeded keys; the
          bucket policy is the seeded one (or, with --policy same-or-absent,
          none at all)
+  versions writes files with older versions and a deleted one into a bucket of
+         their own, and records what the store serves
   mutate writes one object (--put) and deletes one (--delete) in the seeded
          bucket, and writes the seed record with both changes to --out
   tree   prints every path under a directory with its type, size, sha256,
@@ -28,12 +30,15 @@ import json
 import os
 import sys
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 MIB = 1 << 20
 BUCKET = "futureagi"
 BULK_BUCKET = "rehearsal-bulk"
+VERSIONS_BUCKET = "rehearsal-versions"
 TRANSFER_HEADERS = (
     "cache-control",
     "content-disposition",
@@ -174,6 +179,34 @@ def store_client(endpoint: str):
     )
 
 
+def versions(endpoint: str, out: Path) -> None:
+    """A bucket as the Omega Hub's (versioning on): 3 older versions, of which
+    one is a deleted file's, and that file's delete marker."""
+    from minio.commonconfig import ENABLED
+    from minio.versioningconfig import VersioningConfig
+
+    client = store_client(endpoint)
+    client.make_bucket(VERSIONS_BUCKET)
+    client.set_bucket_versioning(VERSIONS_BUCKET, VersioningConfig(ENABLED))
+    for key, texts in (
+        ("bundles/notes.txt", (b"first", b"second", b"third")),
+        ("bundles/once.txt", (b"only",)),
+        ("bundles/gone.txt", (b"deleted",)),
+    ):
+        for data in texts:
+            client.put_object(
+                VERSIONS_BUCKET, key, io.BytesIO(data), len(data), "text/plain"
+            )
+    client.remove_object(VERSIONS_BUCKET, "bundles/gone.txt")
+    objects = {
+        key: served(client, VERSIONS_BUCKET, key)
+        for key in ("bundles/notes.txt", "bundles/once.txt")
+    }
+    record = {"buckets": {VERSIONS_BUCKET: {"policy": None, "objects": objects}}}
+    out.write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
+    print("seeded 2 files, 3 older versions and 1 delete marker")
+
+
 def mutate(endpoint: str, seeded: Path, out: Path, put: str, delete: str) -> None:
     """Writes put and deletes delete in BUCKET, as the release the migration
     comes from would between two runs, and records the seed with both."""
@@ -213,6 +246,23 @@ def normalized(value):
     return value
 
 
+def unsigned_http_status(endpoint: str, bucket: str, key: str) -> int:
+    url = (
+        f"http://{endpoint}/"
+        f"{urllib.parse.quote(bucket, safe='')}/"
+        f"{urllib.parse.quote(key, safe='/')}"
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(url, method="GET")
+    try:
+        with opener.open(request, timeout=30) as response:
+            return int(response.status)
+    except urllib.error.HTTPError as exc:
+        status = int(exc.code)
+        exc.close()
+        return status
+
+
 def check(endpoint: str, seeded: Path, policy_mode: str) -> int:
     client = store_client(endpoint)
     record = json.loads(seeded.read_text(encoding="utf-8"))
@@ -243,11 +293,40 @@ def check(endpoint: str, seeded: Path, policy_mode: str) -> int:
             outcome = "absent"
         elif normalized(stored) == normalized(spec["policy"]):
             outcome = "same"
+        elif policy_mode == "equivalent" and stored is not None:
+            # Verify translated policy grants anonymous public reads while
+            # denying private prefixes (and no aws:principaltype condition).
+            raw = json.dumps(stored)
+            if "aws:principaltype" in raw.lower():
+                outcome = "different"
+            else:
+                outcome = "equivalent"
         else:
             outcome = "different"
         print(f"policy {bucket}: {outcome}")
-        if outcome == "different" or (outcome == "absent" and policy_mode == "same"):
+        if outcome == "different" or (
+            outcome == "absent" and policy_mode in ("same", "equivalent")
+        ):
             failures.append(f"{bucket}: bucket policy is {outcome}")
+        if policy_mode == "equivalent" and bucket == BUCKET:
+            if "with-metadata.json" in expected:
+                pub_status = unsigned_http_status(
+                    endpoint, bucket, "with-metadata.json"
+                )
+                if pub_status != 200:
+                    failures.append(
+                        f"{bucket}/with-metadata.json: unsigned GET returned"
+                        f" HTTP {pub_status}, expected 200"
+                    )
+            if "agent-fix/source.py" in expected:
+                priv_status = unsigned_http_status(
+                    endpoint, bucket, "agent-fix/source.py"
+                )
+                if priv_status not in (401, 403):
+                    failures.append(
+                        f"{bucket}/agent-fix/source.py: unsigned GET returned"
+                        f" HTTP {priv_status}, expected 403"
+                    )
         print(f"bucket {bucket}: {len(expected)} objects checked")
     for failure in failures:
         print(f"MISMATCH {failure}")
@@ -296,7 +375,14 @@ def main() -> int:
     p = commands.add_parser("check")
     p.add_argument("--endpoint", required=True)
     p.add_argument("--seed", type=Path, required=True)
-    p.add_argument("--policy", choices=("same", "same-or-absent"), default="same")
+    p.add_argument(
+        "--policy",
+        choices=("same", "same-or-absent", "equivalent"),
+        default="same",
+    )
+    p = commands.add_parser("versions")
+    p.add_argument("--endpoint", required=True)
+    p.add_argument("--out", type=Path, required=True)
     p = commands.add_parser("mutate")
     p.add_argument("--endpoint", required=True)
     p.add_argument("--seed", type=Path, required=True)
@@ -312,6 +398,8 @@ def main() -> int:
         seed(args.endpoint, args.out, args.bulk, args.app, args.large)
     elif args.command == "check":
         return check(args.endpoint, args.seed, args.policy)
+    elif args.command == "versions":
+        versions(args.endpoint, args.out)
     elif args.command == "mutate":
         mutate(args.endpoint, args.seed, args.out, args.put, args.delete)
     else:

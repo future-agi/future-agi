@@ -32,8 +32,18 @@ type OwnedAttempt struct {
 	Binding     *models.InclusiveIdentity `json:"binding,omitempty"`
 	Model       string                    `json:"model"`
 	Micros      int64                     `json:"micros"`
-	Expires     int64                     `json:"expires"`
-	Dispatched  bool                      `json:"dispatched"`
+	// UnansweredMicros is what the attempt is charged when it was sent and its
+	// usage is not known. nil, also in an entry of an older gateway, is Micros.
+	UnansweredMicros *int64 `json:"unanswered_micros,omitempty"`
+	Expires          int64  `json:"expires"`
+	Dispatched       bool   `json:"dispatched"`
+}
+
+func (a OwnedAttempt) withoutUsage() int64 {
+	if a.UnansweredMicros != nil {
+		return min(*a.UnansweredMicros, a.Micros)
+	}
+	return a.Micros
 }
 
 func (o *OwnedRequest) UnmarshalJSON(data []byte) error {
@@ -92,7 +102,8 @@ func OwnedQuarantines(rec Settlement) []string {
 	return out
 }
 
-// RecoveryRecord conservatively charges every dispatched attempt's full hold.
+// RecoveryRecord charges every dispatched attempt without a known outcome its
+// hold, or the lower amount stored for a call without usage.
 // Undispatched reservations are released, never billed. Missing identity remains
 // pending indefinitely and quarantined; absence is not proof of zero liability.
 func (o OwnedRequest) RecoveryRecord(org, request string, now time.Time) Settlement {
@@ -148,7 +159,7 @@ func (o OwnedRequest) RecoveryRecord(org, request string, now time.Time) Settlem
 		if !a.Dispatched {
 			continue
 		}
-		summary := AttemptSummary{AttemptID: id, Model: a.Model, Provider: rec.Provider, CredentialType: "managed", Kind: "primary", Outcome: "error", UpstreamMicros: a.Micros, BilledMicros: a.Micros}
+		summary := AttemptSummary{AttemptID: id, Model: a.Model, Provider: rec.Provider, CredentialType: "managed", Kind: "primary", Outcome: "error"}
 		if metadata, ok := recorded[id]; ok {
 			// A zero monetary summary is not proof of zero liability, but its
 			// provider, hop kind and outcome remain original attempt evidence.
@@ -159,7 +170,7 @@ func (o OwnedRequest) RecoveryRecord(org, request string, now time.Time) Settlem
 			summary = *a.Summary
 			reported = &Liability{UpstreamMicros: summary.UpstreamMicros, BilledMicros: summary.BilledMicros}
 		}
-		resolved := ResolveLiability(a.Dispatched, false, true, reported, a.Micros)
+		resolved := ResolveLiability(a.Dispatched, false, true, reported, a.withoutUsage())
 		summary.UpstreamMicros, summary.BilledMicros = resolved.UpstreamMicros, resolved.BilledMicros
 		rec.BilledMicros += summary.BilledMicros
 		rec.UpstreamMicros += summary.UpstreamMicros

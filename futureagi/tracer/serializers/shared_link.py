@@ -97,6 +97,17 @@ class SharedLinkCreateSerializer(serializers.Serializer):
         default=list,
         help_text="Emails to grant access to (for restricted links).",
     )
+    project_id = serializers.UUIDField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        if (
+            attrs.get("project_id")
+            and attrs["resource_type"] != ResourceType.TRACE.value
+        ):
+            raise serializers.ValidationError(
+                {"project_id": "Only trace links take a project."}
+            )
+        return attrs
 
 
 class SharedLinkUpdateSerializer(serializers.Serializer):

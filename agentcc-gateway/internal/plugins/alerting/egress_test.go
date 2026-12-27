@@ -56,11 +56,12 @@ func orgWithChannel(chType, url string) *tenant.OrgConfig {
 	}}
 }
 
-func runOneRequest(store *tenant.Store, dialer *egress.Dialer) {
+func runOneRequest(t *testing.T, store *tenant.Store, dialer *egress.Dialer) {
 	p := New(nil, false, store, dialer)
 	rc := newTestRC()
 	rc.Metadata[tenant.MetadataKeyOrgID] = "org-a"
 	p.ProcessResponse(context.Background(), rc)
+	settle(t, p)
 }
 
 type reqRecorder struct {
@@ -90,7 +91,7 @@ func TestOrgAlertWebhookLoopbackRefused(t *testing.T) {
 	rec := newReqRecorder(t)
 	store := tenant.NewStore()
 	store.Set("org-a", orgWithChannel("webhook", rec.srv.URL+"/internal-only/admin"))
-	runOneRequest(store, egressGuard(t))
+	runOneRequest(t, store, egressGuard(t))
 	if n := rec.hits.Load(); n != 0 {
 		t.Fatalf("the org webhook reached the loopback listener %d times; the guard did not refuse it", n)
 	}
@@ -101,7 +102,7 @@ func TestOrgAlertSlackLoopbackRefused(t *testing.T) {
 	rec := newReqRecorder(t)
 	store := tenant.NewStore()
 	store.Set("org-a", orgWithChannel("slack", rec.srv.URL+"/internal-only/slack"))
-	runOneRequest(store, egressGuard(t))
+	runOneRequest(t, store, egressGuard(t))
 	if n := rec.hits.Load(); n != 0 {
 		t.Fatalf("the org slack channel reached the loopback listener %d times", n)
 	}
@@ -119,7 +120,7 @@ func TestOrgAlertWebhookRedirectToLoopbackRefused(t *testing.T) {
 	// The first hop is loopback too (httptest), so list it; the redirect
 	// target is a different loopback port, which is not listed.
 	store.Set("org-a", orgWithChannel("webhook", first.URL+"/hook"))
-	runOneRequest(store, egressGuard(t, strings.TrimPrefix(first.URL, "http://")))
+	runOneRequest(t, store, egressGuard(t, strings.TrimPrefix(first.URL, "http://")))
 	if n := second.hits.Load(); n != 0 {
 		t.Fatalf("the redirect to an unlisted loopback target was followed %d times", n)
 	}
@@ -131,7 +132,7 @@ func TestOrgAlertWebhookListedTargetDelivers(t *testing.T) {
 	rec := newReqRecorder(t)
 	store := tenant.NewStore()
 	store.Set("org-a", orgWithChannel("webhook", rec.srv.URL+"/hook"))
-	runOneRequest(store, egressGuard(t, strings.TrimPrefix(rec.srv.URL, "http://")))
+	runOneRequest(t, store, egressGuard(t, strings.TrimPrefix(rec.srv.URL, "http://")))
 	if n := rec.hits.Load(); n != 1 {
 		t.Fatalf("the listed org webhook was reached %d times, want 1", n)
 	}
@@ -148,7 +149,7 @@ func TestOrgAlertNilDialerRefusesLoopback(t *testing.T) {
 	rec := newReqRecorder(t)
 	store := tenant.NewStore()
 	store.Set("org-a", orgWithChannel("webhook", rec.srv.URL+"/hook"))
-	runOneRequest(store, nil)
+	runOneRequest(t, store, nil)
 	if n := rec.hits.Load(); n != 0 {
 		t.Fatalf("a nil dialer reached a loopback org webhook %d times", n)
 	}
@@ -163,6 +164,7 @@ func TestOperatorGlobalChannelsStayPlain(t *testing.T) {
 	p := New(mgr, true, nil, egressGuard(t)) // guard set, but global channels bypass it
 	rc := newTestRC()
 	p.ProcessResponse(context.Background(), rc)
+	settle(t, p)
 	if n := rec.hits.Load(); n != 1 {
 		t.Fatalf("the operator's global webhook was reached %d times, want 1", n)
 	}

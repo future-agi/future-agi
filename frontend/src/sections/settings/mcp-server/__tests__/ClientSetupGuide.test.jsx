@@ -3,6 +3,7 @@ import { enqueueSnackbar } from "notistack";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import ClientSetupGuide from "../ClientSetupGuide";
+import { buildMcpClientConfigs } from "../clientSetupSnippets";
 
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/utils/copyToClipboard", () => ({
@@ -29,8 +30,12 @@ describe("ClientSetupGuide", () => {
         expectedBlocks: 2,
         snippet: "codex mcp login futureagi",
       },
-      { label: "VS Code", expectedBlocks: 1, snippet: '"mcp.servers"' },
-      { label: "Claude Desktop", expectedBlocks: 1, snippet: '"mcpServers"' },
+      { label: "VS Code", expectedBlocks: 1, snippet: '"servers"' },
+      {
+        label: "Claude Desktop",
+        expectedBlocks: 1,
+        snippet: "https://mcp.example.test/mcp",
+      },
       { label: "Windsurf", expectedBlocks: 1, snippet: '"serverUrl"' },
     ];
 
@@ -43,6 +48,28 @@ describe("ClientSetupGuide", () => {
         .join("\n");
       expect(text).toContain(snippet);
     });
+  });
+
+  it("uses .vscode/mcp.json for VS Code and Settings > Connectors URL for Claude Desktop", () => {
+    const mcpUrl = "https://mcp.example.test/mcp";
+    render(<ClientSetupGuide config={{ mcp_url: mcpUrl }} />);
+
+    fireEvent.click(screen.getByRole("tab", { name: "VS Code" }));
+    expect(screen.getByText(".vscode/mcp.json")).toBeInTheDocument();
+    expect(screen.queryByText(".vscode/settings.json")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Claude Desktop" }));
+    expect(screen.getByText("MCP server URL")).toBeInTheDocument();
+    expect(screen.getByText(/Settings > Connectors/)).toBeInTheDocument();
+    expect(
+      screen.queryByText("claude_desktop_config.json"),
+    ).not.toBeInTheDocument();
+
+    const configs = buildMcpClientConfigs(mcpUrl);
+    expect(JSON.parse(configs.vscode)).toEqual({
+      servers: { futureagi: { type: "http", url: mcpUrl } },
+    });
+    expect(configs.claudeDesktop).toBe(mcpUrl);
   });
 
   it("copies code through the shared CodeBlock control and shows a confirmation snackbar", async () => {

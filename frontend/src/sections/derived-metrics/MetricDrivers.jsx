@@ -118,6 +118,7 @@ export default function MetricDrivers({ metric, scope, window }) {
           key={selected.unitId}
           open={sourceOpen}
           onClose={() => setSelected(null)}
+          projectId={selected.projectId}
           rowData={{ session_id: selected.unitId }}
           navigationContext={{
             workspace_id: scope.workspaceId,

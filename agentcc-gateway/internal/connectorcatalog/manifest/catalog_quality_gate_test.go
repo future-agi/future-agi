@@ -47,8 +47,8 @@ func TestShippedCatalogRESTProvidersSatisfyHostKindSpecAndLivenessGates(t *testi
 					t.Errorf("self_hosted active REST provider %s/%s lacks host_selector", app.ID, p.ID)
 				}
 			}
-			if p.Upstream == nil || p.Upstream.Spec == nil || manifest.IsLikelyHTMLDocsURL(p.Upstream.Spec.URL) {
-				t.Errorf("active REST provider %s/%s has missing or HTML/root upstream.spec.url", app.ID, p.ID)
+			if p.Upstream == nil || p.Upstream.Spec == nil || manifest.HasDisallowedHTMLDocsSpecURL(app.ID, p.ID, p.Upstream.Spec.URL) {
+				t.Errorf("active REST provider %s/%s has missing or disallowed HTML/root upstream.spec.url (%v)", app.ID, p.ID, p.Upstream)
 			}
 		}
 	}
@@ -371,6 +371,90 @@ func TestRestSpecFixtureGateRejectsUnbackedActiveProviders(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cat, err := manifest.LoadDir(restFixtureGateCatalogFS(tc.status, tc.withGenerated, tc.extraFiles))
+			if err != nil {
+				t.Fatalf("LoadDir: %v", err)
+			}
+			l1Err := manifest.CheckL1(cat)
+			rep := manifest.AuditQuality(cat)
+			if tc.wantErrSubstr == "" {
+				if l1Err != nil {
+					t.Fatalf("CheckL1 unexpected error: %v", l1Err)
+				}
+				if len(rep.RestSpecIssues) != 0 {
+					t.Fatalf("AuditQuality RestSpecIssues = %v, want empty", rep.RestSpecIssues)
+				}
+				return
+			}
+			if l1Err == nil || !strings.Contains(l1Err.Error(), tc.wantErrSubstr) {
+				t.Errorf("CheckL1 err = %v, want substring %q", l1Err, tc.wantErrSubstr)
+			}
+			joined := strings.Join(rep.RestSpecIssues, "\n")
+			if !strings.Contains(joined, tc.wantErrSubstr) {
+				t.Errorf("AuditQuality RestSpecIssues = %q, want substring %q", joined, tc.wantErrSubstr)
+			}
+		})
+	}
+}
+
+func TestRestSpecQualityRejectsHTMLDocsURLsEvenWithToolsOverlay(t *testing.T) {
+	overlayFiles := map[string]string{
+		"apps/acme/providers/futureagi-rest/tools.yaml": "schema: connector-gen/rest-overlay/v1\n",
+	}
+	cases := []struct {
+		name          string
+		specURL       string
+		extraFiles    map[string]string
+		wantErrSubstr string
+	}{
+		{
+			name:          "HTML docs URL with /docs/ path fails even with mirrored tools.yaml overlay",
+			specURL:       "https://backstage.io/docs/features/software-catalog/software-catalog-api/",
+			extraFiles:    overlayFiles,
+			wantErrSubstr: "a mirrored tools.yaml overlay alone does not satisfy the spec requirement",
+		},
+		{
+			name:          "HTML docs URL with configure-swagger under /docs/ fails with mirrored tools.yaml overlay",
+			specURL:       "https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/",
+			extraFiles:    overlayFiles,
+			wantErrSubstr: "a mirrored tools.yaml overlay alone does not satisfy the spec requirement",
+		},
+		{
+			name:          "docs subdomain HTML page fails even with mirrored tools.yaml overlay",
+			specURL:       "https://docs.moodle.org/dev/Web_services",
+			extraFiles:    overlayFiles,
+			wantErrSubstr: "a mirrored tools.yaml overlay alone does not satisfy the spec requirement",
+		},
+		{
+			name:          "HTML docs URL without tools.yaml fails both HTML docs and spec backing checks",
+			specURL:       "https://prometheus.io/docs/prometheus/latest/querying/api/",
+			wantErrSubstr: "site root or HTML docs page",
+		},
+		{
+			name:       "valid OpenAPI JSON URL with tools.yaml overlay passes",
+			specURL:    "https://api.acme.test/openapi.json",
+			extraFiles: overlayFiles,
+		},
+		{
+			name:       "valid OpenAPI YAML URL on docs host with tools.yaml overlay passes",
+			specURL:    "https://docs.acme.test/reference/openapi.yaml",
+			extraFiles: overlayFiles,
+		},
+		{
+			name:       "valid Google Discovery spec URL with tools.yaml overlay passes",
+			specURL:    "https://acme.googleapis.com/$discovery/rest?version=v1",
+			extraFiles: overlayFiles,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fsys := restFixtureGateCatalogFS("active", true, tc.extraFiles)
+			pf := fsys["apps/acme/providers/futureagi-rest.yaml"]
+			pf.Data = []byte(strings.ReplaceAll(string(pf.Data), "https://api.acme.test/openapi.json", tc.specURL))
+			gf := fsys["apps/acme/providers/futureagi-rest/tools.generated.json"]
+			gf.Data = []byte(strings.ReplaceAll(string(gf.Data), "https://api.acme.test/openapi.json", tc.specURL))
+
+			cat, err := manifest.LoadDir(fsys)
 			if err != nil {
 				t.Fatalf("LoadDir: %v", err)
 			}

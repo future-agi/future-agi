@@ -39,6 +39,8 @@ import VolumeBarChart from "src/sections/project/VolumeBarChart";
 import ErrorRateSparkline from "./ErrorRateSparkline";
 import ListLoadError from "src/sections/common/ux/ListLoadError";
 import { EVAL_TAGS, TAG_LOOKUP } from "../constant";
+import TierFilterChips from "./TierFilterChips";
+import { toggleTierFilterTags } from "../evalCatalogTiers";
 
 // ── TagsCell ──
 // Renders tags in a single non-wrapping row, showing as many as fit in
@@ -1016,6 +1018,24 @@ const EvalsListView = () => {
           )}
         </Box>
       </ListToolbar>
+
+      {/* Catalog tier filter chips (Tiers 1–21) */}
+      <TierFilterChips
+        activeTags={/** @type {string[]} */ (filters?.tags || [])}
+        onToggleTier={(tier) => {
+          setFilters((prev) => {
+            const safe = prev || {};
+            const nextTags = toggleTierFilterTags(safe.tags || [], tier);
+            if (!nextTags.length) {
+              const next = { ...safe };
+              delete next.tags;
+              return Object.keys(next).length ? next : null;
+            }
+            return { ...safe, tags: nextTags };
+          });
+          setPage(0);
+        }}
+      />
 
       {/* Quick tag filters */}
       <Box

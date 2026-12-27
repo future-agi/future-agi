@@ -840,6 +840,10 @@ const ExperimentDetailDrawer = ({
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
+          borderRadius: 0,
+          borderLeft: "1px solid",
+          borderColor: "divider",
+          boxShadow: (theme) => theme.customShadows?.z16 ?? theme.shadows[8],
           overflowX: "hidden",
         },
       }}

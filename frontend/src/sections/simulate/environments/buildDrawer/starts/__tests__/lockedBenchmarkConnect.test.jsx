@@ -138,6 +138,17 @@ vi.mock("src/api/simulate-environments/environment", () => ({
   }),
 }));
 
+const mintRlTrainerKeyMock = vi.fn();
+const getReadyRlAccessMock = vi.fn();
+vi.mock("src/api/simulate-environments/rlAccess", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    mintRlTrainerKey: (...args) => mintRlTrainerKeyMock(...args),
+    getReadyRlAccess: (...args) => getReadyRlAccessMock(...args),
+  };
+});
+
 const RAW_BENCHMARK_RELEASE = {
   is_locked: true,
   source: "public_benchmark",
@@ -260,6 +271,9 @@ describe("Locked public benchmark connect-agent flow", () => {
     });
     createHarnessAdaptationMock.mockReset();
     createHarnessCustomizationMock.mockReset();
+    mintRlTrainerKeyMock.mockReset();
+    getReadyRlAccessMock.mockReset();
+    getReadyRlAccessMock.mockRejectedValue({ statusCode: 404 });
   });
 
   afterEach(() => {
@@ -855,5 +869,179 @@ describe("Locked public benchmark connect-agent flow", () => {
       expect.objectContaining({ entry_key: "release:retail" }),
       "start",
     );
+  });
+
+  it("ReadyEnvironmentPanel shows RL training tab when ready RL access returns trainable, uses server env_name/base_url, omits hosted run way, and mints a workspace key", async () => {
+    getReadyRlAccessMock.mockResolvedValue({
+      suite_release_id: "suite-retail-base",
+      ready: true,
+      release: {
+        environment: { name: "retail", digest: `sha256:${"33".repeat(32)}` },
+        suite: { name: "retail_base", digest: `sha256:${"44".repeat(32)}` },
+      },
+      train_tasks: 70,
+      test_tasks: 30,
+      env_name: "retail@retail_base",
+      base_url: "https://rl.example.test/simulate/api/rl/v1",
+      reward_version: "futureagi.reward.v1",
+      sessions: [],
+    });
+    mintRlTrainerKeyMock.mockResolvedValueOnce({
+      api_key: "fi-ready-api",
+      secret_key: "fi-ready-secret",
+    });
+
+    const lockedReadyWorld = readyEnvironmentFrom({
+      id: "rel-retail-1",
+      digest: `sha256:${"33".repeat(32)}`,
+      name: "retail",
+      system: true,
+      tools: [],
+      policy: { parameters: [], agent_rules: [] },
+      suites: [
+        {
+          id: "suite-retail-base",
+          name: "retail_base",
+          scenario_count: 100,
+          lock: { train: 70, test: 30 },
+        },
+      ],
+      catalogue: {
+        title: "Retail",
+        summary: "Retail support environment.",
+        channel: "chat",
+        records: {},
+        apps: [],
+        example_requests: [],
+      },
+    });
+
+    wrap(
+      <ReadyEnvironmentPanel
+        item={{ world: lockedReadyWorld, initialTab: "world" }}
+      />,
+    );
+
+    const rlTab = await screen.findByRole("tab", { name: "RL training" });
+    expect(getReadyRlAccessMock).toHaveBeenCalledWith("suite-retail-base");
+    fireEvent.click(rlTab);
+
+    expect(
+      screen.getByText("Trains on retail@retail_base"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/alk\.trainer\.tasks\("retail@retail_base"\)/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("https://rl.example.test/simulate/api/rl/v1"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /https:\/\/rl\.example\.test\/simulate\/api\/rl\/v1\/evaluations/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Your agent loop" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "With TRL" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Agent hosted with us" }),
+    ).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+
+    await waitFor(() =>
+      expect(mintRlTrainerKeyMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          scope: "workspace",
+          environmentId: "",
+          keyName: expect.stringMatching(/^rl-trainer-workspace-/),
+        }),
+      ),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+    expect(screen.getByText(/FI_API_KEY="fi-ready-api"/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/FI_SECRET_KEY="fi-ready-secret"/),
+    ).toBeInTheDocument();
+  });
+
+  it("ReadyEnvironmentPanel hides RL training tab when ready RL access returns 404 or train_tasks is 0", async () => {
+    const lockedWithheldWorld = readyEnvironmentFrom({
+      id: "rel-withheld-1",
+      digest: `sha256:${"44".repeat(32)}`,
+      name: "retail",
+      system: true,
+      tools: [],
+      policy: { parameters: [], agent_rules: [] },
+      suites: [
+        {
+          id: "suite-withheld-base",
+          name: "retail_base",
+          scenario_count: 20,
+          lock: { train: 14, test: 6 },
+        },
+      ],
+      catalogue: null,
+    });
+
+    const { unmount } = wrap(
+      <ReadyEnvironmentPanel
+        item={{ world: lockedWithheldWorld, initialTab: "world" }}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(getReadyRlAccessMock).toHaveBeenCalledWith("suite-withheld-base"),
+    );
+    expect(screen.getByRole("tab", { name: "World" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Use with my agent" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Customize" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "RL training" })).toBeNull();
+    unmount();
+
+    getReadyRlAccessMock.mockResolvedValueOnce({
+      suite_release_id: "suite-eval-only",
+      ready: true,
+      train_tasks: 0,
+      test_tasks: 20,
+      env_name: "gsm8k@gsm8k_base",
+      base_url: "https://rl.example.test/simulate/api/rl/v1",
+      reward_version: "futureagi.reward.v1",
+      sessions: [],
+    });
+
+    const evalOnlyWorld = readyEnvironmentFrom({
+      id: "rel-eval-1",
+      digest: `sha256:${"55".repeat(32)}`,
+      name: "gsm8k",
+      system: true,
+      tools: [],
+      policy: { parameters: [], agent_rules: [] },
+      suites: [
+        {
+          id: "suite-eval-only",
+          name: "gsm8k_base",
+          scenario_count: 20,
+          lock: { train: 0, test: 20 },
+        },
+      ],
+      catalogue: null,
+    });
+
+    wrap(
+      <ReadyEnvironmentPanel
+        item={{ world: evalOnlyWorld, initialTab: "world" }}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(getReadyRlAccessMock).toHaveBeenCalledWith("suite-eval-only"),
+    );
+    expect(screen.queryByRole("tab", { name: "RL training" })).toBeNull();
   });
 });

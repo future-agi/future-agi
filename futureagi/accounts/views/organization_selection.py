@@ -29,7 +29,9 @@ logger = logging.getLogger(__name__)
 def _org_role_label(membership: OrganizationMembership) -> str | None:
     """Return the organization role label derived from the membership level."""
     if membership.level is not None:
-        label = Level.LEVEL_TO_ORG_STRING.get(membership.level, membership.role)
+        label = Level.LEVEL_TO_ORG_STRING.get(
+            membership.level_or_legacy, membership.role
+        )
         return str(label) if label is not None else None
     return str(membership.role) if membership.role is not None else None
 

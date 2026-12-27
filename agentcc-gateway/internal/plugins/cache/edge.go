@@ -105,10 +105,10 @@ func (e *EdgeCacheHandler) IsEligible(rc *models.RequestContext) bool {
 	// Pre-v2 edge workers (x-agentcc-edge-region without the current version marker)
 	// or unrecognized worker versions use legacy keys and are not eligible for edge
 	// caching or conditional revalidation until regenerated and redeployed.
-	if v, ok := rc.Metadata["edge_worker_version"]; ok && v != EdgeWorkerVersion {
+	if v, ok := rc.Metadata["edge_cache_worker_version"]; ok && v != EdgeWorkerVersion {
 		return false
 	}
-	if rc.Metadata["edge_region"] != "" && rc.Metadata["edge_worker_version"] != EdgeWorkerVersion {
+	if rc.Metadata["edge_cache_region"] != "" && rc.Metadata["edge_cache_worker_version"] != EdgeWorkerVersion {
 		return false
 	}
 
@@ -149,10 +149,10 @@ func (e *EdgeCacheHandler) CheckConditional(rc *models.RequestContext, ifNoneMat
 	if !e.enabled || ifNoneMatch == "" || !e.IsEligible(rc) {
 		return false
 	}
-	if v, ok := rc.Metadata["edge_worker_version"]; ok && v != EdgeWorkerVersion {
+	if v, ok := rc.Metadata["edge_cache_worker_version"]; ok && v != EdgeWorkerVersion {
 		return false
 	}
-	if rc.Metadata["edge_region"] != "" && rc.Metadata["edge_worker_version"] != EdgeWorkerVersion {
+	if rc.Metadata["edge_cache_region"] != "" && rc.Metadata["edge_cache_worker_version"] != EdgeWorkerVersion {
 		return false
 	}
 	cacheKey, ok := rc.Metadata["cache_key"]

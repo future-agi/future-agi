@@ -32,6 +32,9 @@ func (h *Handlers) SetRunBudget(rb RunBudget) {
 		runBudgets.Delete(h)
 		return
 	}
+	if p, ok := rb.(*agentbudget.Plugin); ok {
+		p.UseModelFacts(h.ModelFacts)
+	}
 	runBudgets.Store(h, rb)
 }
 

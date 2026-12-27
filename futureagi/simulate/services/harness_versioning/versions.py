@@ -27,7 +27,12 @@ from simulate.models import (
     HostedHarnessScenario,
     HostedHarnessStageOutput,
 )
-from simulate.models.harness_versioning import ArchiveLayout, HashKind, VersionStatus
+from simulate.models.harness_versioning import (
+    ArchiveLayout,
+    HashKind,
+    VersionOrigin,
+    VersionStatus,
+)
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
 from simulate.services.harness_versioning import archives, diffs, hashing
 from simulate.services.hosted_harness import HostedHarnessError
@@ -669,13 +674,35 @@ def retired_keys(job: HostedHarnessJob, documents: list[dict[str, Any]]) -> list
         }
     if not keys:
         return []
-    return sorted(
-        key
-        for key in HostedHarnessScenario._base_manager.filter(
-            job=job, deleted=True
-        ).values_list("scenario_key", flat=True)
-        if scenario_token(key) in keys
+    deleted_rows = list(
+        HostedHarnessScenario._base_manager.filter(job=job, deleted=True).values_list(
+            "id", "scenario_key"
+        )
     )
+    matching = [
+        (row_id, key) for row_id, key in deleted_rows if scenario_token(key) in keys
+    ]
+    if not matching:
+        return []
+    matching_ids = [row_id for row_id, _key in matching]
+    evidence_check_ids = set(
+        HarnessSuiteMember.no_workspace_objects.filter(
+            scenario_id__in=matching_ids,
+            suite_version__origin=VersionOrigin.EVIDENCE_CHECK,
+        ).values_list("scenario_id", flat=True)
+    )
+    if evidence_check_ids:
+        published_ids = set(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                scenario_id__in=evidence_check_ids,
+            )
+            .exclude(suite_version__origin=VersionOrigin.EVIDENCE_CHECK)
+            .values_list("scenario_id", flat=True)
+        )
+        private_only_ids = evidence_check_ids - published_ids
+    else:
+        private_only_ids = set()
+    return sorted(key for row_id, key in matching if row_id not in private_only_ids)
 
 
 def archived_keys(job: HostedHarnessJob, documents: list[dict[str, Any]]) -> list[str]:
@@ -1680,7 +1707,10 @@ def _rollback_unavailable(piece: str) -> HostedHarnessError:
 def _default_runtime(
     job: HostedHarnessJob, *, agent_version_id: Any = None
 ) -> HarnessAgentVersionRuntime | None:
-    """The target agent's side row (defaulting to the environment's), with the facts it runs with in ``job``."""
+    """The target agent's side row (defaulting to the environment's), with the facts
+    it runs with in ``job``; a row a build recorded is none unless ``job`` is the build
+    made from it."""
+    from simulate.services.harness_agent_versions import lent_side_row
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     target_id = agent_version_id or job.agent_version_id
@@ -1688,9 +1718,12 @@ def _default_runtime(
         return None
     return effective_runtime(
         job,
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=target_id
-        ).first(),
+        lent_side_row(
+            job,
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=target_id
+            ).first(),
+        ),
     )
 
 

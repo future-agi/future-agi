@@ -32,6 +32,9 @@ from tracer.services.clickhouse.query_builders.filter_seed_witness import (
     floor_hour,
     witness_envelope_sql,
 )
+from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
+    trace_count_state_source,
+)
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _TRACE_ANY_SPAN_COLUMNS,
     _rendered_literal_bytes,
@@ -2972,17 +2975,26 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         raw path scales linearly with row count while the rollup stays
         O(hours × projects); the rollup is the only path that survives.
 
-        Slow path (with filters): fall back to v1's uniq over spans. The
-        rollup can't answer filtered counts because it doesn't know about
-        attribute-level filter predicates.
+        Slow path (with filters, or ``exact``): fall back to v1's uniq over
+        spans. The rollup can't answer filtered counts because it doesn't know
+        about attribute-level filter predicates, and it never gives back a root
+        deleted after it was counted, so it can't answer an exact count.
         """
         # Fast-path: rollup-backed count is safe whenever the only filters
-        # the caller supplied are time bounds (the rollup is itself keyed by
-        # hour so the time range applies natively). Search/project_version
-        # and any attribute filter still require raw scan.
+        # the caller supplied are time bounds (whole hours come from the
+        # rollup, the partial hours at the edges from raw roots). Exclusions
+        # such as ``not_between`` cut inside the hours, so like search,
+        # project_version and any attribute filter they require a raw scan.
         non_time_filters = self._active_non_time_filters()
+        excludes_time = any(
+            self.is_datetime_complement_filter(item)
+            for item in self.filters
+            if isinstance(item, dict)
+        )
         if (
-            not non_time_filters
+            not exact
+            and not non_time_filters
+            and not excludes_time
             and not self.search
             and not self.project_version_id
             and self.simulation_filter == SIMULATION_FILTER_INCLUDE
@@ -2995,17 +3007,13 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
             params = dict(self.params)
             params["start_date"] = start_date
             params["end_date"] = end_date
-            # toStartOfHour requires DateTime, not String — explicitly cast
-            # the bound %(start_date)s / %(end_date)s. CH's clickhouse-connect
-            # binds Python datetime as ISO-8601 String which would otherwise
-            # fail toStartOfHour with ILLEGAL_TYPE_OF_ARGUMENT.
-            sql = """
+            # The window is the list's own ``[start, end)``: the rollup alone
+            # would count the whole hours the window starts and ends in.
+            source = trace_count_state_source(self.project_filter_sql())
+            sql = f"""
         SELECT uniqExactMerge(uniq_traces_state) AS total
-        FROM trace_count_rollup
-        WHERE project_id = %(project_id)s
-          AND hour >= toStartOfHour(toDateTime(%(start_date)s))
-          AND hour <  toStartOfHour(toDateTime(%(end_date)s)) + INTERVAL 1 HOUR
-            """
+        FROM {source}
+            """  # noqa: S608 - fragments built in code; values are bound
             # V2RewriteMixin appends the v2 SETTINGS to the returned SQL.
             return sql, params
 

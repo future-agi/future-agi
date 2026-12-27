@@ -1,7 +1,8 @@
 import {
   Box,
+  ButtonBase,
   Chip,
-  IconButton,
+  Collapse,
   Stack,
   Switch,
   Typography,
@@ -10,19 +11,18 @@ import {
   Skeleton,
   Button,
 } from "@mui/material";
-import { AgGridReact } from "src/components/ag-grid/AgGridReact";
-import "src/utils/ag-grid-setup";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
-import { useAgThemeWith } from "src/hooks/use-ag-theme";
-import ExperimentDescriptionCell from "./ExperimentDescriptionCell";
+import { PanelIconButton } from "src/sections/common/RowPanel/RowPanelShell";
+import { isTextInput } from "src/utils/keyboard-guards";
+import ExperimentRowResults from "./ExperimentRowResults";
+import { buildExperimentRow, previewText } from "./experimentRowModel";
 import DatapointCard from "src/sections/common/DatapointCard";
 import AudioDatapointCard from "src/components/custom-audio/AudioDatapointCard";
 import ViewDetailsModal from "./ViewDetailsModal";
-import { LoadingButton } from "@mui/lab";
-import { getUniqueColorPalette, copyToClipboard } from "src/utils/utils";
+import { copyToClipboard } from "src/utils/utils";
 import { enqueueSnackbar } from "notistack";
 import {
   getStatusColor,
@@ -38,6 +38,36 @@ import DocumentDatapointCard from "src/sections/common/DocumentDatapointCard";
 import AgentFlowRenderer from "./AgentFlowRenderer";
 import { useParams } from "react-router";
 import ExperimentFeedbackDialog from "../ExperimentFeedbackDialog";
+import ClampedInputText from "./ClampedInputText";
+
+// The drawer is a side panel over the grid, like the dataset row panel.
+const PANEL_WIDTH = "min(880px, 100vw)";
+
+// Inputs longer than this fold to three lines with a "Show all" toggle.
+
+/** Whether an open MUI modal sits above (was opened after) `el`'s own. */
+const overlayAbove = (el) => {
+  const own = el?.closest?.(".MuiModal-root") ?? null;
+  return [
+    ...document.querySelectorAll(".MuiModal-root:not(.MuiModal-hidden)"),
+  ].some(
+    (m) =>
+      m !== own &&
+      !m.contains(el) &&
+      (!own ||
+        Boolean(
+          own.compareDocumentPosition(m) & Node.DOCUMENT_POSITION_FOLLOWING,
+        )),
+  );
+};
+
+/** Elements that use ↑ / ↓ themselves. */
+const ownsArrows = (el) =>
+  Boolean(
+    el?.closest?.(
+      'input[type="radio"], [role="radio"], [role="radiogroup"], [role="listbox"], [role="menu"], [role="option"], select',
+    ),
+  );
 
 // Skeleton loader for loading states
 const SkeletonLoader = () => (
@@ -150,12 +180,6 @@ StatusCellRenderer.propTypes = {
   }),
 };
 
-const EXPERIMENT_DRAWER_THEME_PARAMS = {
-  headerColumnBorder: { width: "0px" },
-  headerBackgroundColor: "background.paper",
-  fontSize: "13px",
-};
-
 export default function ExperimentDetailDrawerContent({
   onClose,
   row,
@@ -173,10 +197,8 @@ export default function ExperimentDetailDrawerContent({
   showDiffModeButton = false,
 }) {
   // State management
-  const [height, setHeight] = useState(250);
   const [indColsDifTracker, setIndColsDifTracker] = useState({});
   const [activeTab, setActiveTab] = useState("");
-  const [isDragging, setIsDragging] = useState(false);
   const [openDetailRow, setOpenDetailRow] = useState(null);
   const [feedbackRow, setFeedbackRow] = useState(null);
   const { experimentId } = useParams();
@@ -187,10 +209,15 @@ export default function ExperimentDetailDrawerContent({
     copyToClipboard(rowId);
     enqueueSnackbar("Copied to clipboard", { variant: "success" });
   };
-  const [showDescription, setShowDescription] = useState(false);
-  const theme = useTheme();
-  const agTheme = useAgThemeWith(EXPERIMENT_DRAWER_THEME_PARAMS);
-  const resizableRowRef = useRef(null);
+  // Setups whose full output is open; kept while paging rows.
+  const [expanded, setExpanded] = useState([]);
+  const [openInputs, setOpenInputs] = useState([]);
+  const rootRef = useRef(null);
+  const [inputsOpen, setInputsOpen] = useState(false);
+  const { inputs, setups, evalNames } = useMemo(
+    () => buildExperimentRow(columnConfig),
+    [columnConfig],
+  );
 
   // Column grouping logic - separates individual columns from dataset columns
   const { individualCols: _individualCols, datasetCols } = useMemo(() => {
@@ -240,8 +267,8 @@ export default function ExperimentDetailDrawerContent({
           rest.sort((a, b) => {
             const nameA = a?.name || "";
             const nameB = b?.name || "";
-            const baseA = nameA.replace(/-reason.*/, "");
-            const baseB = nameB.replace(/-reason.*/, "");
+            const baseA = nameA.replace(/-reason$/, "");
+            const baseB = nameB.replace(/-reason$/, "");
             if (baseA !== baseB) return baseA.localeCompare(baseB);
             if (nameA.endsWith("-reason") && !nameB.endsWith("-reason"))
               return 1;
@@ -257,93 +284,6 @@ export default function ExperimentDetailDrawerContent({
     return { individualCols, datasetCols };
   }, [columnConfig]);
 
-  // Evaluation table column definitions
-
-  const TabColumnDefs = useMemo(() => {
-    const tabs = [
-      {
-        headerName: "Evaluation Metrics",
-        field: "group.name",
-        flex: 1,
-        minWidth: 150,
-      },
-      {
-        headerName: "Score",
-        flex: 1,
-        minWidth: 100,
-        cellRenderer: StatusCellRenderer,
-        cellStyle: {
-          display: "flex",
-          alignItems: "center",
-        },
-        valueGetter: (params) => row?.[params?.data?.id],
-      },
-    ];
-
-    if (showDescription) {
-      tabs.push({
-        headerName: "Description",
-        field: "id",
-        flex: 1,
-        valueGetter: () => "View Description",
-        cellRenderer: ExperimentDescriptionCell,
-        resizable: false,
-        minWidth: 100,
-      });
-    }
-
-    return tabs;
-  }, [showDescription, row]);
-  // Custom overlay for empty evaluation data
-  const CustomNoRowsOverlay = () => (
-    <Box
-      sx={{
-        padding: 2,
-        textAlign: "center",
-        color: "text.primary",
-        fontSize: 13,
-        fontWeight: 400,
-      }}
-    >
-      No Evaluations Applied
-    </Box>
-  );
-
-  // Default column configuration for AG Grid
-  const defaultColDef = {
-    lockVisible: true,
-    sortable: false,
-    filter: false,
-    resizable: true,
-    suppressHeaderMenuButton: true,
-    suppressHeaderContextMenu: true,
-  };
-
-  // Filter and group evaluation data by dataset ID, excluding summary/reason columns
-  const evalsData = useMemo(() => {
-    const datasetEvaluations = {};
-    const evaluations = columnConfig?.filter((i) => {
-      // Only include evaluation columns, but exclude summary/reason columns
-      const originType = i?.origin_type;
-      return originType === "evaluation" && !i?.name?.includes("-reason");
-    });
-
-    if (evaluations && evaluations?.length > 0) {
-      for (const item of evaluations) {
-        const dsId = item?.dataset_id;
-        if (datasetEvaluations[dsId]) {
-          datasetEvaluations[dsId].push(item);
-        } else {
-          datasetEvaluations[dsId] = [item];
-        }
-      }
-    }
-    // Sort each dataset array by name once
-    for (const key in datasetEvaluations) {
-      datasetEvaluations[key].sort((a, b) => a?.name?.localeCompare(b?.name));
-    }
-    return datasetEvaluations;
-  }, [columnConfig]);
   // Effect to handle diff tracking for dataset columns
   useEffect(() => {
     if (isPending) return;
@@ -385,48 +325,60 @@ export default function ExperimentDetailDrawerContent({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [indColsDifTracker]);
 
-  // Handle mouse events for resizable table row
-  const handleMouseDown = (e) => {
-    e.preventDefault();
-    setTimeout(() => {
-      setIsDragging(true);
-    }, 0);
-  };
-
-  // Effect to handle mouse events for resizing
+  // J / ↓ next row, K / ↑ previous row (not while typing or in a dialog).
   useEffect(() => {
-    if (!isDragging) return;
-    if (!resizableRowRef.current) return;
-
-    const handleMouseMove = (e) => {
-      if (!resizableRowRef.current) return;
-      const rect = resizableRowRef.current.getBoundingClientRect();
-      let newHeight = e.clientY - rect.y;
-      newHeight = Math.max(0, Math.round(newHeight));
-      setHeight(newHeight);
+    const onKey = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || isTextInput(e.target)) return;
+      // A dialog or drawer opened over this one (eval details, Add feedback)
+      // owns the keys. MUI portals each modal to the end of <body>, so one
+      // opened later sits after this drawer's own modal.
+      if (overlayAbove(rootRef.current)) return;
+      const k = e.key.toLowerCase();
+      // ↑ / ↓ stay with radios, lists and menus.
+      if ((k === "arrowdown" || k === "arrowup") && ownsArrows(e.target))
+        return;
+      if ((k === "j" || k === "arrowdown") && !nextRowId && !isPending) {
+        e.preventDefault();
+        handleFetchNextRow?.();
+      } else if ((k === "k" || k === "arrowup") && !prevRowId && !isPending) {
+        e.preventDefault();
+        handleFetchPrevRow?.();
+      }
     };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [nextRowId, prevRowId, isPending, handleFetchNextRow, handleFetchPrevRow]);
 
-    const handleMouseUp = () => {
-      setIsDragging(false);
-    };
+  const toggleInput = (id) =>
+    setOpenInputs((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
 
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
+  const toggleSetup = (id) =>
+    setExpanded((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
 
-    return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [isDragging]);
-
-  const isTwoDataset = datasetCols?.length === 2;
+  const openEval = (evalCol, setupCol) => {
+    const evalData = row?.[evalCol?.id];
+    if (!evalData) return;
+    setOpenDetailRow({
+      ...evalCol,
+      ...evalData,
+      headerName: `${setupCol?.name}-${evalCol?.group?.name}`,
+      evalName: evalCol?.group?.name,
+      evalId: evalCol?.id,
+      rowId: evalData?.cellRowId,
+      sourceId: evalCol?.sourceId,
+    });
+  };
 
   // Show loading state when data is being fetched
   if (isPending && !row) {
     return (
       <Box
         sx={{
-          width: "100vw",
+          width: PANEL_WIDTH,
           padding: "16px",
           height: "100%",
           display: "flex",
@@ -591,539 +543,268 @@ export default function ExperimentDetailDrawerContent({
     );
   };
 
+  const toggleAllDiff = () => {
+    setIndColsDifTracker((prev) => {
+      const updated = {};
+      for (const key in prev) {
+        updated[key] = !showDiff;
+      }
+      return updated;
+    });
+    setActiveTab(showDiff ? "raw" : "");
+    handleToggleDiff();
+  };
+
   return (
     <>
       <Box
+        ref={rootRef}
+        data-testid="experiment-row-drawer"
         sx={{
-          width: "100vw",
-          padding: "16px",
+          width: PANEL_WIDTH,
           height: "100%",
           display: "flex",
-          gap: 1,
           flexDirection: "column",
+          bgcolor: "background.paper",
         }}
       >
-        <Box
+        {/* Header: ▲ ▼ · Row n · copy ID … diff · ✕ (the row panel's) */}
+        <Stack
+          direction="row"
+          alignItems="center"
+          gap={0.5}
           sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
+            px: 1.5,
+            py: 0.75,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            flexShrink: 0,
           }}
         >
-          <Box sx={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <Typography variant="m3" fontWeight={600} color="text.primary">
-              Experiments
-            </Typography>
-            <ShowComponent condition={!!rowId}>
+          <PanelIconButton
+            title="Previous row"
+            hintTitle="Previous row (K)"
+            icon="solar:alt-arrow-up-linear"
+            onClick={handleFetchPrevRow}
+            disabled={Boolean(prevRowId || isPending)}
+          />
+          <PanelIconButton
+            title="Next row"
+            hintTitle="Next row (J)"
+            icon="solar:alt-arrow-down-linear"
+            onClick={handleFetchNextRow}
+            disabled={Boolean(nextRowId || isPending)}
+          />
+          <Typography
+            typography="s1"
+            fontWeight="fontWeightMedium"
+            color="text.primary"
+            sx={{ ml: 0.5 }}
+          >
+            {typeof row?.index === "number" ? `Row ${row.index + 1}` : "Row"}
+          </Typography>
+          <ShowComponent condition={!!rowId}>
+            <PanelIconButton
+              title="Copy row ID"
+              icon="solar:copy-linear"
+              onClick={handleCopyRowId}
+            />
+          </ShowComponent>
+          <Box sx={{ flex: 1 }} />
+          <ShowComponent condition={showDiff}>
+            <Stack direction="row" gap={1} sx={{ mr: 0.5 }}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                <SvgColor
+                  src="/icons/datasets/diff_pencil.svg"
+                  sx={{
+                    height: "12px",
+                    width: "12px",
+                    color: "status.danger.fg",
+                  }}
+                />
+                <Typography typography="s3" color="status.danger.fg">
+                  Missing text
+                </Typography>
+              </Box>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                <SvgColor
+                  src="/icons/datasets/diff_pencil.svg"
+                  sx={{
+                    height: "12px",
+                    width: "12px",
+                    color: "status.success.fg",
+                  }}
+                />
+                <Typography typography="s3" color="status.success.fg">
+                  New text
+                </Typography>
+              </Box>
+            </Stack>
+          </ShowComponent>
+          <ShowComponent condition={showDiffModeButton}>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={toggleAllDiff}
+              sx={{ color: "text.primary", gap: 0.5, pr: 0.5 }}
+            >
+              Show diff
+              <Switch size="small" checked={Boolean(showDiff)} />
+            </Button>
+          </ShowComponent>
+          <PanelIconButton
+            title="Close"
+            hintTitle="Close (Esc)"
+            icon="solar:close-linear"
+            onClick={onClose}
+          />
+        </Stack>
+
+        {isPending && <LinearProgress sx={{ height: 2, flexShrink: 0 }} />}
+
+        <Box sx={{ flex: 1, overflowY: "auto", minHeight: 0 }}>
+          {/* Inputs: the dataset fields this row ran on, shown once */}
+          <ShowComponent condition={inputs.length > 0}>
+            <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }}>
+              <ButtonBase
+                onClick={() => setInputsOpen((v) => !v)}
+                aria-expanded={inputsOpen}
+                data-testid="experiment-row-inputs-toggle"
+                sx={{
+                  width: "100%",
+                  justifyContent: "flex-start",
+                  gap: 0.75,
+                  px: 2,
+                  py: 1,
+                }}
+              >
+                <Iconify
+                  icon={
+                    inputsOpen
+                      ? "solar:alt-arrow-down-linear"
+                      : "solar:alt-arrow-right-linear"
+                  }
+                  width={14}
+                  sx={{ color: "text.disabled" }}
+                />
+                <Typography typography="s2" fontWeight="fontWeightMedium">
+                  Inputs
+                </Typography>
+                <Typography typography="s3" color="text.secondary">
+                  {inputs.length} {inputs.length === 1 ? "field" : "fields"}
+                </Typography>
+              </ButtonBase>
+              <Collapse in={inputsOpen} unmountOnExit>
+                <Box
+                  data-testid="experiment-row-inputs"
+                  sx={{
+                    display: "grid",
+                    gridTemplateColumns: "160px minmax(0, 1fr)",
+                    columnGap: 2,
+                    rowGap: 0.75,
+                    px: 2,
+                    pb: 1.5,
+                  }}
+                >
+                  {inputs.map((col) => {
+                    const text = previewText(row?.[col.id]);
+                    return (
+                      <React.Fragment key={col.id}>
+                        <Typography
+                          typography="s2"
+                          color="text.secondary"
+                          noWrap
+                          title={col.name}
+                        >
+                          {col.name}
+                        </Typography>
+                        {["audio", "image", "images", "document"].includes(
+                          col?.data_type,
+                        ) ? (
+                          <Box>{renderDatapoint(col, row)}</Box>
+                        ) : (
+                          <ClampedInputText
+                            text={text}
+                            open={openInputs.includes(col.id)}
+                            onToggle={() => toggleInput(col.id)}
+                          />
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </Box>
+              </Collapse>
+            </Box>
+          </ShowComponent>
+
+          {/* Results: every setup's output and scores in one table */}
+          <Box sx={{ px: 1 }}>
+            {setups.length ? (
+              <ExperimentRowResults
+                row={row}
+                columnConfig={columnConfig}
+                setups={setups}
+                evalNames={evalNames}
+                expanded={expanded}
+                onToggle={toggleSetup}
+                renderScore={(evalCol) => (
+                  <StatusCellRenderer
+                    value={row?.[evalCol.id]}
+                    data={evalCol}
+                  />
+                )}
+                onOpenEval={openEval}
+                renderOutput={(col) => renderDatapoint(col, row)}
+              />
+            ) : (
+              <Typography typography="s2" color="text.secondary" sx={{ p: 2 }}>
+                No experiment outputs for this row
+              </Typography>
+            )}
+          </Box>
+        </Box>
+
+        {/* Key hints, as on the dataset row panel */}
+        <Stack
+          direction="row"
+          gap={1.5}
+          sx={{
+            px: 2,
+            py: 0.75,
+            borderTop: "1px solid",
+            borderColor: "divider",
+            flexShrink: 0,
+            color: "text.secondary",
+            typography: "s3",
+          }}
+        >
+          {[
+            ["J", "next"],
+            ["K", "prev"],
+            ["Esc", "close"],
+          ].map(([k, label]) => (
+            <Box
+              key={k}
+              component="span"
+              sx={{ display: "inline-flex", gap: 0.5, alignItems: "center" }}
+            >
               <Box
+                component="kbd"
                 sx={{
                   border: "1px solid",
                   borderColor: "divider",
-                  display: "flex",
-                  gap: "8px",
-                  alignItems: "center",
-                  borderRadius: "8px",
-                  padding: "2px 8px",
-                  maxWidth: "320px",
+                  borderRadius: 0.5,
+                  px: 0.5,
+                  fontFamily: "inherit",
+                  fontSize: "inherit",
                 }}
               >
-                <Typography
-                  variant="s2"
-                  fontWeight={"fontWeightRegular"}
-                  color="text.primary"
-                  noWrap
-                >
-                  Row ID: {rowId}
-                </Typography>
-                <SvgColor
-                  src="/assets/icons/ic_copy.svg"
-                  alt="Copy"
-                  sx={{
-                    width: "11px",
-                    height: "11px",
-                    color: "text.disabled",
-                    cursor: "pointer",
-                    flexShrink: 0,
-                  }}
-                  onClick={handleCopyRowId}
-                />
+                {k}
               </Box>
-            </ShowComponent>
-          </Box>
-          <Stack direction={"row"} gap={"12px"} alignItems={"center"}>
-            <ShowComponent condition={showDiff}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                <SvgColor
-                  src="/icons/datasets/diff_pencil.svg"
-                  sx={{ height: "14px", width: "14px", color: "status.danger.fg" }}
-                />
-                <Typography
-                  variant="s3"
-                  color="status.danger.fg"
-                  fontWeight={"fontWeightRegular"}
-                >
-                  Missing Text
-                </Typography>
-              </Box>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                <SvgColor
-                  src="/icons/datasets/diff_pencil.svg"
-                  sx={{ height: "14px", width: "14px", color: "status.success.fg" }}
-                />
-                <Typography
-                  variant="s3"
-                  color="status.success.fg"
-                  fontWeight={"fontWeightRegular"}
-                >
-                  New Text
-                </Typography>
-              </Box>
-            </ShowComponent>
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={() => setShowDescription(!showDescription)}
-            >
-              {"Show Descriptions"}
-              <Switch
-                size="small"
-                sx={{
-                  "& .Mui-checked+.MuiSwitch-track": {
-                    backgroundColor: (theme) =>
-                      `${theme.palette.primary[500]} !important`,
-                  },
-                }}
-                checked={showDescription}
-              />
-            </Button>
-            {/* <Box sx={{ display: "flex", alignItems: "center" }}>
-              <Switch
-                size="small"
-                color="success"
-                checked={showDiff}
-                disabled={isPending}
-                onChange={() => {
-                  setIndColsDifTracker((prev) => {
-                    const updated = {};
-                    for (const key in prev) {
-                      updated[key] = !showDiff;
-                    }
-                    return updated;
-                  });
-                  if (showDiff) {
-                    setActiveTab("raw");
-                  } else {
-                    setActiveTab("");
-                  }
-                  handleToggleDiff();
-                }}
-              />
-              <Typography variant="caption" fontWeight={400}>
-                Show Diff
-              </Typography>
-              <CustomTooltip
-                show
-                title="Shows the difference between original column vs configured columns of the dataset "
-                placement="bottom"
-                arrow
-              >
-                <Iconify
-                  width={14}
-                  icon="solar:info-circle-linear"
-                  sx={{ color: "text.disabled", marginLeft: 0.5 }}
-                />
-              </CustomTooltip>
-            </Box> */}
-            <ShowComponent condition={showDiffModeButton}>
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => {
-                  setIndColsDifTracker((prev) => {
-                    const updated = {};
-                    for (const key in prev) {
-                      updated[key] = !showDiff;
-                    }
-                    return updated;
-                  });
-                  if (showDiff) {
-                    setActiveTab("raw");
-                  } else {
-                    setActiveTab("");
-                  }
-                  handleToggleDiff();
-                }}
-                padding={"8px 12px"}
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  color: "text.primary",
-                  cursor: "pointer",
-                }}
-              >
-                <Typography
-                  typography={"s1"}
-                  fontWeight={"fontWeightMedium"}
-                  sx={{
-                    color: "text.primary",
-                  }}
-                >
-                  Show Diff
-                </Typography>
-                <Switch
-                  size="small"
-                  sx={{
-                    "& .Mui-checked+.MuiSwitch-track": {
-                      backgroundColor: (theme) =>
-                        `${theme.palette.primary[500]} !important`,
-                    },
-                  }}
-                  checked={showDiff}
-                />
-              </Button>
-            </ShowComponent>
-
-            <LoadingButton
-              loading={isPending}
-              onClick={handleFetchPrevRow}
-              disabled={Boolean(prevRowId || isPending)}
-              variant="outlined"
-              size="small"
-              sx={{
-                py: "2px",
-                px: "16px",
-                "&.Mui-disabled": {
-                  opacity: 0.4,
-                },
-              }}
-            >
-              <Typography
-                variant="s1"
-                color={"text.primary"}
-                fontWeight={"fontWeightRegular"}
-              >
-                Prev
-              </Typography>
-              <Iconify
-                sx={{
-                  marginLeft: "8px",
-                  color: "text.primary",
-                  fontWeight: "fontWeightRegular",
-                }}
-                icon="solar:alt-arrow-up-linear"
-              />
-            </LoadingButton>
-            <LoadingButton
-              loading={isPending}
-              onClick={handleFetchNextRow}
-              disabled={Boolean(nextRowId || isPending)}
-              variant="outlined"
-              size="small"
-              sx={{
-                py: "2px",
-                px: "16px",
-                "&.Mui-disabled": {
-                  opacity: 0.4,
-                },
-              }}
-            >
-              <Typography
-                variant="s1"
-                color={"text.primary"}
-                fontWeight={"fontWeightRegular"}
-              >
-                Next
-              </Typography>
-              <Iconify
-                sx={{
-                  marginLeft: "8px",
-                  color: "text.primary",
-                  fontWeight: "fontWeightRegular",
-                }}
-                icon="solar:alt-arrow-down-linear"
-              />
-            </LoadingButton>
-            <IconButton onClick={onClose} size="small">
-              <Iconify icon="solar:close-linear" />
-            </IconButton>
-          </Stack>
-        </Box>
-
-        {/* Show loading indicator when fetching data */}
-        {isPending && <LinearProgress sx={{ mb: 1 }} />}
-
-        <Box
-          style={{
-            overflowX: "auto",
-          }}
-        >
-          <table
-            style={{
-              width: "100%",
-              borderCollapse: "collapse",
-              tableLayout: "auto",
-            }}
-          >
-            <thead>
-              <tr>
-                {datasetCols?.map((col, index) => (
-                  <th
-                    key={index}
-                    style={{
-                      minWidth: "33vw",
-                      width: isTwoDataset ? "48vw" : "unset",
-                      borderTop: "1px solid",
-                      borderBottom: "1px solid",
-                      borderRight:
-                        index !== datasetCols?.length - 1
-                          ? "1px solid"
-                          : "none",
-                      borderColor: theme.palette.divider,
-                    }}
-                  >
-                    <Box
-                      key={index}
-                      sx={{
-                        minWidth: "33vw",
-                        width: isTwoDataset ? "48vw" : "unset",
-                        display: "flex",
-                        gap: "12px",
-                        alignItems: "center",
-                        padding: "16px",
-                        position: "sticky",
-                        top: 0,
-                        zIndex: 15,
-                        backgroundColor: "background.paper",
-                      }}
-                    >
-                      {col?.group?.origin !== "Dataset" && (
-                        <Box
-                          sx={{
-                            height: "24px",
-                            width: "24px",
-                            borderRadius: "4px",
-                            backgroundColor:
-                              index > 0
-                                ? getUniqueColorPalette(index).tagBackground
-                                : "unset",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <Typography
-                            color={
-                              index > 0
-                                ? getUniqueColorPalette(index).tagForeground
-                                : "unset"
-                            }
-                            variant="s2"
-                            fontWeight={"fontWeightSemiBold"}
-                          >
-                            {String.fromCharCode(
-                              65 + (index > 0 ? index - 1 : 0),
-                            )}
-                          </Typography>
-                        </Box>
-                      )}
-                      <Typography
-                        variant="s1"
-                        fontWeight={"fontWeightSemiBold"}
-                        color="text.primary"
-                      >
-                        {" "}
-                        {col?.group?.name}
-                      </Typography>
-                    </Box>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                ref={resizableRowRef}
-                style={{
-                  height: `${height}px`,
-                  overflow: "hidden",
-                  position: "relative",
-                }}
-              >
-                {datasetCols?.map((col, index) => (
-                  <td
-                    key={index}
-                    style={{
-                      verticalAlign: "top",
-                      height: `${height}px`,
-                      overflow: "hidden",
-                      borderTop: "1px solid",
-                      borderBottom: "1px solid",
-                      borderRight:
-                        index !== datasetCols?.length - 1
-                          ? "1px solid"
-                          : "none",
-                      borderColor: theme.palette.divider,
-                    }}
-                  >
-                    <Box
-                      component={"div"}
-                      key={index}
-                      className="ag-theme-alpine"
-                      sx={{
-                        minWidth: "33vw",
-                        width: isTwoDataset ? "48vw" : "unset",
-                        overflowY: "auto",
-                        height: `100%`,
-                        pt: "16px",
-                        px: "8px",
-                        pb: "12px",
-                      }}
-                    >
-                      <AgGridReact
-                        theme={agTheme}
-                        suppressContextMenu={true}
-                        columnDefs={TabColumnDefs}
-                        defaultColDef={defaultColDef}
-                        rowData={evalsData?.[col?.dataset_id] ?? []}
-                        domLayout="normal"
-                        suppressRowDrag={true}
-                        noRowsOverlayComponent={CustomNoRowsOverlay}
-                        onCellClicked={(event) => {
-                          if (event.colDef.headerName === "Description") {
-                            const evalData = row?.[event?.data?.id];
-                            if (evalData) {
-                              setOpenDetailRow({
-                                ...event.data,
-                                ...evalData,
-                                headerName: `${col?.name}-${event?.data?.group?.name}`,
-                                evalName: event?.data?.group?.name,
-                                evalId: event?.data?.id,
-                                rowId: evalData?.cellRowId,
-                                sourceId: event?.data?.sourceId,
-                              });
-                            }
-                          }
-                        }}
-                      />
-                    </Box>
-                  </td>
-                ))}
-                <td style={{ padding: 0, margin: 0 }}>
-                  <div
-                    style={{
-                      position: "absolute",
-                      bottom: "-10px",
-                      left: "8px",
-                      right: "0",
-                      zIndex: 1,
-                    }}
-                  >
-                    <Box
-                      className="resizer"
-                      sx={{
-                        position: "sticky",
-                        bottom: "10px",
-                        left: "0",
-                        borderRadius: "50%",
-                        zIndex: 10,
-                        display: "flex",
-                        justifyContent: "center",
-                        alignItems: "center",
-                        border: "1px solid",
-                        borderColor: "divider",
-                        backgroundColor: "background.paper",
-                        height: "20px",
-                        width: "20px",
-                        cursor: isDragging ? "grabbing" : "grab",
-                      }}
-                      component={"img"}
-                      onMouseDown={handleMouseDown}
-                      src="/assets/icons/ic_dragger.svg"
-                    />
-                  </div>
-                </td>
-              </tr>
-
-              <tr>
-                {datasetCols.map((col, index) => (
-                  <td
-                    key={index}
-                    style={{
-                      verticalAlign: "top",
-                      height: "100%",
-                      borderTop: "1px solid",
-                      borderRight:
-                        index !== datasetCols?.length - 1
-                          ? "1px solid"
-                          : "none",
-                      borderColor: theme.palette.divider,
-                    }}
-                  >
-                    <Stack
-                      sx={{
-                        minWidth: "33vw",
-                        width: isTwoDataset ? "48vw" : "unset",
-                        padding: "8px",
-                        rowGap: "8px",
-                      }}
-                      key={index}
-                    >
-                      <ShowComponent condition={!col?.is_agent}>
-                        <Typography
-                          variant="s1"
-                          color={"text.primary"}
-                          fontWeight={"fontWeightMedium"}
-                        >
-                          {col?.group?.origin === "Dataset"
-                            ? "Dataset details"
-                            : "Experiment details"}
-                        </Typography>
-                      </ShowComponent>
-
-                      {renderDatapoint(col, row)}
-                      {/* {individualCols.map((eachCol) => {
-                        const value = row?.[eachCol?.id];
-
-                        return eachCol?.dataType === "audio" ? (
-                          <AudioDatapointCard
-                            key={eachCol?.id}
-                            value={value}
-                            column={{
-                              dataType: eachCol?.dataType,
-                              headerName: eachCol?.name,
-                            }}
-                          />
-                        ) : (
-                          <DatapointCard
-                            key={eachCol?.id}
-                            value={value}
-                            showDiff={value?.cellDiffValue}
-                            column={{
-                              dataType: eachCol?.dataType,
-                              headerName: eachCol?.group?.name,
-                            }}
-                            onDiffClick={(tabValue) =>
-                              handleToggleDiffForSingleCol(
-                                eachCol?.id,
-                                tabValue,
-                              )
-                            }
-                            activeTab={
-                              !activeTab && indColsDifTracker[eachCol?.id]
-                                ? "difference"
-                                : indColsDifTracker[eachCol?.id] === false
-                                  ? activeTab
-                                  : ""
-                            }
-                          />
-                        );
-                      })} */}
-                    </Stack>
-                  </td>
-                ))}
-              </tr>
-            </tbody>
-          </table>
-        </Box>
+              {label}
+            </Box>
+          ))}
+        </Stack>
       </Box>
       {openDetailRow && (
         <ViewDetailsModal

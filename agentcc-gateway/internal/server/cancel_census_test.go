@@ -44,27 +44,26 @@ var censusDirs = []string{".", "../routing", "../middleware", "../pipeline"}
 var cancelCensus = map[string]int{
 	// The request's own time limits. Each cancel runs when its handler
 	// returns, after the handler's records; the limit itself ends the context
-	// as DeadlineExceeded, which the record sites still count.
+	// as DeadlineExceeded, which the record sites count unless the client set
+	// that limit (models.EndedByCaller).
 	"middleware/timeout.go TimeoutSkipping time limit":                              1,
-	"server/handlers.go Handlers.ChatCompletion time limit":                         1,
-	"server/handlers_completion.go Handlers.TextCompletion time limit":              1,
-	"server/handlers_anthropic.go Handlers.AnthropicMessages time limit":            1,
 	"server/handlers_anthropic.go Handlers.AnthropicCountTokens time limit":         1,
 	"server/handlers_audio.go Handlers.CreateSpeech time limit":                     1,
 	"server/handlers_audio.go Handlers.CreateTranscription time limit":              1,
 	"server/handlers_audio.go Handlers.CreateTranslation time limit":                1,
-	"server/handlers_audio.go Handlers.StreamSpeech time limit":                     1,
 	"server/handlers_capability_echo.go Handlers.CapabilityEcho time limit":         1,
 	"server/handlers_decision.go Handlers.serveDecision time limit":                 1,
 	"server/handlers_embedding.go Handlers.CreateEmbedding time limit":              1,
-	"server/handlers_genai.go Handlers.GenAIHandler time limit":                     1,
 	"server/handlers_image.go Handlers.CreateImage time limit":                      1,
 	"server/handlers_ocr.go Handlers.OCR time limit":                                1,
 	"server/handlers_rerank.go Handlers.Rerank time limit":                          1,
-	"server/handlers_responses.go Handlers.CreateResponse time limit":               1,
 	"server/handlers_search.go Handlers.Search time limit":                          1,
-	"server/handlers_speech.go Handlers.relaySpeech time limit":                     1,
+	"server/handlers_speech.go Handlers.relaySpeech time limit":                     2, // session pipeline + upstream WebSocket dial
 	"server/handlers_vector_stores.go Handlers.proxyVectorStoresChecked time limit": 1,
+	// The routes that can stream (chat, completions, Messages, generateContent,
+	// Responses, speech streams and Assistants runs) take theirs from this one:
+	// for an answer that is not streamed, and the caller's own for one that is.
+	"server/handlers.go withRequestTimeout time limit": 2,
 	// The Connected Account test run (POST /v1/account-pools/test): one time
 	// limit per run, cancelled when the handler returns. It calls the pooled
 	// account's adapter directly and records only account-pool quota, never
@@ -74,31 +73,35 @@ var cancelCensus = map[string]int{
 	// the Django control plane and never call provider record sites.
 	"server/routes_account_pools.go Server.initAccountPools time limit":                     1,
 	"server/routes_account_pools.go pushRefreshedOAuthCredentialsToControlPlane time limit": 1,
+	// The background removal of expired stored responses, stopped at the
+	// shutdown. It only deletes files of the state folder.
+	"server/state_dir.go Server.startCleaningResponses cancel": 1,
+	// The booking of a background response's cost, on a GET: only the steps
+	// cost, budget, keyscope and logging get this context. No provider is
+	// called with it, and its limit does not end the GET.
+	"server/responses_background_cost.go Handlers.bookBackgroundAnswer time limit": 1,
 	// The Assistants API proxy: one time limit per call, cancelled when the
 	// call returns; it records nothing about a provider.
-	"server/handlers_assistants.go Handlers.CancelRun time limit":          1,
-	"server/handlers_assistants.go Handlers.CreateAssistant time limit":    1,
-	"server/handlers_assistants.go Handlers.CreateMessage time limit":      1,
-	"server/handlers_assistants.go Handlers.CreateRun time limit":          1,
-	"server/handlers_assistants.go Handlers.CreateThread time limit":       1,
-	"server/handlers_assistants.go Handlers.CreateThreadAndRun time limit": 1,
-	"server/handlers_assistants.go Handlers.DeleteAssistant time limit":    1,
-	"server/handlers_assistants.go Handlers.DeleteMessage time limit":      1,
-	"server/handlers_assistants.go Handlers.DeleteThread time limit":       1,
-	"server/handlers_assistants.go Handlers.GetAssistant time limit":       1,
-	"server/handlers_assistants.go Handlers.GetMessage time limit":         1,
-	"server/handlers_assistants.go Handlers.GetRun time limit":             1,
-	"server/handlers_assistants.go Handlers.GetRunStep time limit":         1,
-	"server/handlers_assistants.go Handlers.GetThread time limit":          1,
-	"server/handlers_assistants.go Handlers.ListAssistants time limit":     1,
-	"server/handlers_assistants.go Handlers.ListMessages time limit":       1,
-	"server/handlers_assistants.go Handlers.ListRunSteps time limit":       1,
-	"server/handlers_assistants.go Handlers.ListRuns time limit":           1,
-	"server/handlers_assistants.go Handlers.SubmitToolOutputs time limit":  1,
-	"server/handlers_assistants.go Handlers.UpdateAssistant time limit":    1,
-	"server/handlers_assistants.go Handlers.UpdateMessage time limit":      1,
-	"server/handlers_assistants.go Handlers.UpdateRun time limit":          1,
-	"server/handlers_assistants.go Handlers.UpdateThread time limit":       1,
+	"server/handlers_assistants.go Handlers.CancelRun time limit":       1,
+	"server/handlers_assistants.go Handlers.CreateAssistant time limit": 1,
+	"server/handlers_assistants.go Handlers.CreateMessage time limit":   1,
+	"server/handlers_assistants.go Handlers.CreateThread time limit":    1,
+	"server/handlers_assistants.go Handlers.DeleteAssistant time limit": 1,
+	"server/handlers_assistants.go Handlers.DeleteMessage time limit":   1,
+	"server/handlers_assistants.go Handlers.DeleteThread time limit":    1,
+	"server/handlers_assistants.go Handlers.GetAssistant time limit":    1,
+	"server/handlers_assistants.go Handlers.GetMessage time limit":      1,
+	"server/handlers_assistants.go Handlers.GetRun time limit":          1,
+	"server/handlers_assistants.go Handlers.GetRunStep time limit":      1,
+	"server/handlers_assistants.go Handlers.GetThread time limit":       1,
+	"server/handlers_assistants.go Handlers.ListAssistants time limit":  1,
+	"server/handlers_assistants.go Handlers.ListMessages time limit":    1,
+	"server/handlers_assistants.go Handlers.ListRunSteps time limit":    1,
+	"server/handlers_assistants.go Handlers.ListRuns time limit":        1,
+	"server/handlers_assistants.go Handlers.UpdateAssistant time limit": 1,
+	"server/handlers_assistants.go Handlers.UpdateMessage time limit":   1,
+	"server/handlers_assistants.go Handlers.UpdateRun time limit":       1,
+	"server/handlers_assistants.go Handlers.UpdateThread time limit":    1,
 	// An attempt's own contexts: children of the context the record sites
 	// read. Failover's per-attempt limit is cancelled after the attempt's
 	// call returns, so orgFailover.record, inside the call, reads it live.
@@ -108,10 +111,11 @@ var cancelCensus = map[string]int{
 	"server/attempt_budget.go withRequestDeadline time limit":  1,
 	"server/attempt_budget.go streamAttemptContext time limit": 1,
 	"server/attempt_budget.go streamAttemptContext cancel":     1,
-	// Stream and race contexts: children made after the routing run that
-	// records, or around calls that record nothing (a race keeps its winner
-	// and records no loser).
-	"routing/race.go RaceExecutor.Execute cancel":                                    1,
+	// The wait for the first words of a stream: a child of the stream's context that
+	// only this wait reads. It ends with the wait, and the stream's context goes on.
+	"server/managed_stream_start.go waitForStreamStart time limit": 1,
+	// Stream contexts: children made after the routing run that records, or
+	// around calls that record nothing.
 	"server/chat_stream.go Handlers.handleStream cancel":                             1,
 	"server/handlers_completion.go Handlers.handleCompletionStream cancel":           1,
 	"server/handlers_anthropic.go Handlers.handleAnthropicStreamViaCanonical cancel": 1,
@@ -131,12 +135,33 @@ var cancelCensus = map[string]int{
 	"server/scheduled_auth.go Server.executeScheduled time limit":              1,
 	"server/server.go Server.readyHandler time limit":                          1,
 	"server/openrouter_routing.go Handlers.withModelAttemptTimeout time limit": 1,
+
+	// The first of the two streams of an attempt that carries a schema the gateway
+	// added: a child of the attempt's context, which the record sites read. It is
+	// ended when the provider refused it, and the attempt's error is the second's. The
+	// next call gets the attempt's context, and not this child.
+	"server/added_parts.go Handlers.streamForms cancel": 1,
+	// The readiness check's one read of the usage pauses: only /readyz runs
+	// it, and no request to a provider runs under it.
+	"server/usage_state_ready.go Server.usageStateReady time limit": 1,
 	// Responses streaming: cancels the upstream stream only on client write error
 	// or function exit after open, never before failover/breaker recording.
 	"server/handlers_responses.go Handlers.handleResponseStream cancel": 1,
 	// Video start-up: the kill switch and the Redis policy read, bounded once
 	// before the gateway serves; no request runs under it.
 	"server/video_setup.go Server.configureVideo time limit": 1,
+	// Graceful-shutdown cancellation: reqBaseCtx is cancelled only once the
+	// server's shutdown drain deadline has elapsed (process exit), and
+	// trackInFlight's defer cancel runs only after next.ServeHTTP returns.
+	// Neither cancels a live request during normal serving, and aborting an
+	// in-flight call at process shutdown must not be recorded as a provider failure.
+	"server/internal_listener.go Server.trackInFlight cancel": 1,
+	"server/server.go NewWithStartupContext cancel":           1,
+	// Reads the stored results of a batch that has ended, off every provider call.
+	"server/server.go writeBatch cancel": 1,
+	// The time limit of the close at the end of a shutdown: no request runs
+	// under it.
+	"server/internal_listener.go Server.shutdownListeners time limit": 1,
 }
 
 var cancelCtors = map[string]string{

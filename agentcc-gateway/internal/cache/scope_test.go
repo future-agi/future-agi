@@ -42,19 +42,19 @@ func TestOrgScope_TokensAreDistinctFixedAndAlphanumeric(t *testing.T) {
 }
 
 func TestSemanticStore_SearchNeverCrossesScope(t *testing.T) {
-	s := NewSemanticStore(0.8, 256, 100)
-	vec := Vectorize("what is the capital of France", 256)
+	s := NewSemanticStore(100)
+	const text = "what is the capital of France"
 	a, b := OrgScope("org-a"), OrgScope("org-b")
 
-	s.Set(a, "k1", vec, "gpt-4o", testResponse("a"), time.Minute)
+	s.Set(a, "k1", text, "gpt-4o", testResponse("a"), time.Minute)
 
-	if r := s.Search(b, vec, "gpt-4o"); r != nil {
-		t.Fatalf("scope b found scope a's entry %q", r.Response.ID)
+	if r := s.Search(b, text, "gpt-4o"); r != nil {
+		t.Fatalf("scope b found scope a's entry %q", r.ID)
 	}
-	if r := s.Search(NoOrgScope, vec, "gpt-4o"); r != nil {
-		t.Fatalf("no-org scope found scope a's entry %q", r.Response.ID)
+	if r := s.Search(NoOrgScope, text, "gpt-4o"); r != nil {
+		t.Fatalf("no-org scope found scope a's entry %q", r.ID)
 	}
-	if r := s.Search(a, vec, "gpt-4o"); r == nil || r.Response.ID != "resp-a" {
+	if r := s.Search(a, text, "gpt-4o"); r == nil || r.ID != "resp-a" {
 		t.Fatalf("scope a lost its own entry: %+v", r)
 	}
 }
@@ -62,20 +62,20 @@ func TestSemanticStore_SearchNeverCrossesScope(t *testing.T) {
 // Dedup is by key within a scope: the same key written under two scopes is
 // two entries, and neither overwrites the other.
 func TestSemanticStore_DedupStaysInsideScope(t *testing.T) {
-	s := NewSemanticStore(0.8, 256, 100)
-	vec := Vectorize("hello there", 256)
+	s := NewSemanticStore(100)
+	const text = "hello there"
 	a, b := OrgScope("org-a"), OrgScope("org-b")
 
-	s.Set(a, "same-key", vec, "gpt-4o", testResponse("a"), time.Minute)
-	s.Set(b, "same-key", vec, "gpt-4o", testResponse("b"), time.Minute)
+	s.Set(a, "same-key", text, "gpt-4o", testResponse("a"), time.Minute)
+	s.Set(b, "same-key", text, "gpt-4o", testResponse("b"), time.Minute)
 
 	if s.Len() != 2 {
 		t.Fatalf("Len = %d, want 2 (one entry per scope)", s.Len())
 	}
-	if r := s.Search(a, vec, "gpt-4o"); r == nil || r.Response.ID != "resp-a" {
+	if r := s.Search(a, text, "gpt-4o"); r == nil || r.ID != "resp-a" {
 		t.Fatalf("scope a: %+v, want its own entry", r)
 	}
-	if r := s.Search(b, vec, "gpt-4o"); r == nil || r.Response.ID != "resp-b" {
+	if r := s.Search(b, text, "gpt-4o"); r == nil || r.ID != "resp-b" {
 		t.Fatalf("scope b: %+v, want its own entry", r)
 	}
 }

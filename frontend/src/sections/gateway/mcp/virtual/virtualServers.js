@@ -21,6 +21,28 @@ export function mcpEndpoint(baseUrl, slug) {
   return slug ? `${root}/mcp/v/${slug}` : `${root}/mcp`;
 }
 
+// Whether the gateway's default address, /mcp, lists no tools to a key that is
+// not bound to a virtual server. It serves the virtual server that is the
+// Organization default. Without one it serves the servers that the
+// organization's access default allows (Deny until it is set), and never those
+// added from the connector catalog. Without any server there is nothing to
+// serve, which is not for this rule to say.
+export function orgDefaultServesNone(mcp) {
+  const values = (part) => Object.values(mcp?.[part] || {});
+  if (
+    values("virtual_servers").some(
+      (server) => server?.access?.default_for_org === true,
+    )
+  )
+    return false;
+  if (mcp?.access?.default !== "allow") return true;
+  const servers = values("servers");
+  return (
+    servers.length > 0 &&
+    servers.every((server) => Boolean(server?.catalog_ref))
+  );
+}
+
 // Organization MCP status is independent of a virtual server's candidate
 // inventory. Candidates do not prove this endpoint is serving: composition,
 // retained-name quarantine and caller access are resolved by the gateway.

@@ -17,7 +17,9 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 	"github.com/futureagi/agentcc-gateway/internal/keyscope"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
 // KeyRevocationPublisher can broadcast key revocations to other replicas.
@@ -31,10 +33,22 @@ type keyRevocationErrorPublisher interface {
 	PublishWithError(ctx context.Context, keyID string) error
 }
 
+// keyRevocationVersionedPublisher adds optional sync-version propagation to
+// ID-only revocation broadcasts without breaking existing mocks.
+type keyRevocationVersionedPublisher interface {
+	PublishVersionedWithError(ctx context.Context, keyID string, version int64) error
+}
+
 // keyRevocationCredentialPublisher persists the captured credential identity,
 // not the potentially reusable administrative/configuration slot ID.
 type keyRevocationCredentialPublisher interface {
 	PublishCredentialWithError(ctx context.Context, keyID, keyHash string) error
+}
+
+// keyRevocationVersionedCredentialPublisher adds optional sync-version
+// propagation to durable credential revocation broadcasts.
+type keyRevocationVersionedCredentialPublisher interface {
+	PublishCredentialVersionedWithError(ctx context.Context, keyID, keyHash string, version int64) error
 }
 
 // keyRevocationUnheldPublisher records, durably and by ID, the revocation of a
@@ -43,12 +57,34 @@ type keyRevocationUnheldPublisher interface {
 	TombstoneUnheldKeyID(ctx context.Context, keyID string) error
 }
 
+// keyRevocationVersionedUnheldPublisher adds optional sync-version propagation
+// to unheld-key ID revocation broadcasts while keeping the raw ID tombstone.
+type keyRevocationVersionedUnheldPublisher interface {
+	TombstoneUnheldKeyIDVersioned(ctx context.Context, keyID string, version int64) error
+}
+
+// SharedCreatedKeyStore replicates newly created key metadata across replicas
+// so a key minted on one replica can immediately authenticate on another.
+type SharedCreatedKeyStore interface {
+	Save(ctx context.Context, key *auth.APIKey) error
+	Delete(ctx context.Context, keyHash string) error
+}
+
+// SharedKeyCreditStore persists prepaid managed-key top-ups in Redis so
+// top-ups survive subsequent balance checks and are visible across replicas.
+type SharedKeyCreditStore interface {
+	// TopUpMicros adds amount once for each idempotencyKey (redisstate.CreditStore).
+	TopUpMicros(ctx context.Context, keyID string, amount int64, idempotencyKey string) (int64, error)
+}
+
 // KeyHandlers provides admin CRUD for API keys.
 type KeyHandlers struct {
 	keyStore            *auth.KeyStore
 	adminToken          string
 	adminAuth           adminBearerCheck
 	revocationPublisher KeyRevocationPublisher // nil = single-instance mode
+	sharedCreatedKeys   SharedCreatedKeyStore  // nil = single-instance mode
+	creditStore         SharedKeyCreditStore   // nil = single-instance mode
 	spend               *keyscope.Spend        // the keyscope plugin's; nil = budgets not wired
 	authoringMeterReady bool
 }
@@ -99,6 +135,18 @@ func (h *KeyHandlers) SetAdminAuth(check adminBearerCheck) {
 // SetRevocationPublisher attaches a pub/sub broadcaster for multi-replica revocation.
 func (h *KeyHandlers) SetRevocationPublisher(pub KeyRevocationPublisher) {
 	h.revocationPublisher = pub
+}
+
+// SetSharedCreatedKeyStore attaches a shared store for newly minted keys so
+// every replica can authenticate them immediately.
+func (h *KeyHandlers) SetSharedCreatedKeyStore(store SharedCreatedKeyStore) {
+	h.sharedCreatedKeys = store
+}
+
+// SetCreditStore attaches a shared Redis credit store so prepaid managed-key
+// top-ups update Redis atomically and are visible across all replicas.
+func (h *KeyHandlers) SetCreditStore(store SharedKeyCreditStore) {
+	h.creditStore = store
 }
 
 func (h *KeyHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
@@ -152,6 +200,16 @@ func (h *KeyHandlers) ListKeys(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// validateAllowedIPs checks that every entry in raw is a valid IPv4, IPv6,
+// or CIDR address string.
+func validateAllowedIPs(raw []string) ([]string, *models.APIError) {
+	cleaned, err := auth.ValidateAllowedIPs(raw)
+	if err != nil {
+		return nil, models.ErrBadRequest("invalid_allowed_ips", err.Error())
+	}
+	return cleaned, nil
+}
+
 // CreateKey handles POST /-/keys.
 func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 	if !h.requireAdmin(w, r) {
@@ -201,15 +259,31 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, apiErr)
 		return
 	}
+	validatedAllowedIPs, ipErr := validateAllowedIPs(req.AllowedIps)
+	if ipErr != nil {
+		models.WriteError(w, ipErr)
+		return
+	}
 	key, rawKey := h.keyStore.CreateExpiring(req.Name, owner, req.Models, req.Providers, req.Metadata, mode, expiresAt)
 	if key == nil {
 		models.WriteError(w, models.ErrBadRequest("person_required", "org_id and user_id are required"))
 		return
 	}
+	if len(validatedAllowedIPs) > 0 {
+		if updated, err := h.keyStore.SetAllowedIPs(key.ID, validatedAllowedIPs); err == nil {
+			key = updated
+		}
+	}
+
+	key = h.keyStore.Snapshot(key)
+	if h.sharedCreatedKeys != nil {
+		if err := h.sharedCreatedKeys.Save(r.Context(), key); err != nil {
+			slog.Warn("shared created key save failed", "key_id", key.ID, "error", err)
+		}
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	key = h.keyStore.Snapshot(key)
 	resp := map[string]interface{}{
 		"id":                   key.ID,
 		"key":                  rawKey, // Full key shown only on creation.
@@ -220,6 +294,7 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		"status":               key.Status,
 		"models":               key.AllowedModels,
 		"providers":            key.AllowedProviders,
+		"allowed_ips":          key.AllowedIPs,
 		"created_at":           key.CreatedAt,
 	}
 	if key.ExpiresAt != nil {
@@ -333,6 +408,9 @@ func (h *KeyHandlers) GetKey(w http.ResponseWriter, r *http.Request) {
 	if len(key.AllowedProviders) > 0 {
 		resp["allowed_providers"] = key.AllowedProviders
 	}
+	if len(key.AllowedIPs) > 0 {
+		resp["allowed_ips"] = key.AllowedIPs
+	}
 	if len(key.Metadata) > 0 {
 		resp["metadata"] = key.Metadata
 	}
@@ -353,13 +431,26 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, models.ErrBadRequest("missing_key_id", "key_id is required"))
 		return
 	}
+	version, ok := syncVersion(r)
+	if !ok {
+		models.WriteError(w, models.ErrBadRequest("invalid_sync_version", "sync_version must be a whole number of 1 or more"))
+		return
+	}
 
 	if h.keyStore.ConfigKeyNotRevocable(keyID) {
 		models.WriteError(w, &models.APIError{Status: http.StatusConflict, Type: models.ErrTypeInvalidRequest,
 			Code: "config_key_not_revocable", Message: "Remove deployment keys from operator configuration"})
 		return
 	}
-	revoked, keyHash, prevHash := h.keyStore.RevokeWithIdentities(keyID)
+	revoked, keyHash, prevHash := h.keyStore.RevokeVersionedWithIdentities(keyID, version)
+	if h.sharedCreatedKeys != nil {
+		if keyHash != "" {
+			_ = h.sharedCreatedKeys.Delete(r.Context(), keyHash)
+		}
+		if prevHash != "" {
+			_ = h.sharedCreatedKeys.Delete(r.Context(), prevHash)
+		}
+	}
 
 	// A replica that does not hold the key has no credential identity to persist.
 	// It writes the key ID to the durable ID tombstone set every replica reads at
@@ -369,8 +460,21 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 	// so a caller that does not know the code keeps treating it as a failure. A
 	// replica that holds the key (revoked here, even on a retry) takes the path below.
 	if !revoked {
-		if pub, ok := h.revocationPublisher.(keyRevocationUnheldPublisher); ok &&
-			pub.TombstoneUnheldKeyID(r.Context(), keyID) == nil {
+		var unheldErr error
+		hasUnheld := false
+		if version > 0 {
+			if pub, ok := h.revocationPublisher.(keyRevocationVersionedUnheldPublisher); ok {
+				hasUnheld = true
+				unheldErr = pub.TombstoneUnheldKeyIDVersioned(r.Context(), keyID, version)
+			}
+		}
+		if !hasUnheld {
+			if pub, ok := h.revocationPublisher.(keyRevocationUnheldPublisher); ok {
+				hasUnheld = true
+				unheldErr = pub.TombstoneUnheldKeyID(r.Context(), keyID)
+			}
+		}
+		if hasUnheld && unheldErr == nil {
 			models.WriteError(w, &models.APIError{Status: http.StatusServiceUnavailable, Type: models.ErrTypeServer,
 				Code: "key_not_held_tombstoned", Message: "key not held here; revocation recorded for every replica"})
 			return
@@ -381,13 +485,20 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 	// this replica does not hold the key: the replica that created it may be
 	// the only one that does until the next sync. Unknown IDs are a no-op there.
 	var publishErr error
-	if pub, ok := h.revocationPublisher.(keyRevocationCredentialPublisher); ok {
+	if pub, ok := h.revocationPublisher.(keyRevocationVersionedCredentialPublisher); ok && version > 0 {
+		publishErr = pub.PublishCredentialVersionedWithError(r.Context(), keyID, keyHash, version)
+		if publishErr == nil && prevHash != "" {
+			publishErr = pub.PublishCredentialVersionedWithError(r.Context(), keyID, prevHash, version)
+		}
+	} else if pub, ok := h.revocationPublisher.(keyRevocationCredentialPublisher); ok {
 		publishErr = pub.PublishCredentialWithError(r.Context(), keyID, keyHash)
 		// A rotated key's previous secret is tombstoned too, so a replica that
 		// has not pulled the rotation stops accepting it now (TH-14033).
 		if publishErr == nil && prevHash != "" {
 			publishErr = pub.PublishCredentialWithError(r.Context(), keyID, prevHash)
 		}
+	} else if pub, ok := h.revocationPublisher.(keyRevocationVersionedPublisher); ok && version > 0 {
+		publishErr = pub.PublishVersionedWithError(r.Context(), keyID, version)
 	} else if pub, ok := h.revocationPublisher.(keyRevocationErrorPublisher); ok {
 		publishErr = pub.PublishWithError(r.Context(), keyID)
 	} else if h.revocationPublisher != nil {
@@ -432,8 +543,28 @@ func syncVersion(r *http.Request) (int64, bool) {
 	return v, true
 }
 
+// updatedExpiry reads the key's expiry from an update's expires_at query parameter, for
+// the reason that syncVersion gives: an RFC 3339 time, or empty for none. nil without
+// the parameter. A time that has passed is taken: the key has expired.
+func updatedExpiry(r *http.Request) (*auth.KeyExpiry, *models.APIError) {
+	values, ok := r.URL.Query()["expires_at"]
+	if !ok {
+		return nil, nil
+	}
+	if len(values) == 1 && values[0] == "" {
+		return &auth.KeyExpiry{}, nil
+	}
+	at, err := time.Parse(time.RFC3339, values[0])
+	if err != nil || len(values) != 1 {
+		return nil, models.ErrBadRequest("invalid_expires_at",
+			"expires_at must be an RFC 3339 timestamp, such as 2030-01-02T15:04:05Z, or empty")
+	}
+	at = at.UTC()
+	return &auth.KeyExpiry{At: &at}, nil
+}
+
 // UpdateKey handles PUT /-/keys/{key_id}, with sync_version, the control
-// plane's version of the key, as an optional query parameter. A versioned
+// plane's version of the key, and expires_at as optional query parameters. A versioned
 // update applies only when it is newer than the version this gateway holds
 // for the key, and answers with the key as kept either way (see
 // auth.KeyStore.UpdateVersioned).
@@ -471,7 +602,26 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 		}
 		mode = *req.MetadataEnforcement
 	}
-	key, err := h.keyStore.UpdateVersioned(keyID, version, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, mode)
+	var allowedIPsUpdate []string
+	if req.AllowedIps != nil {
+		validatedAllowedIPs, ipErr := validateAllowedIPs(req.AllowedIps)
+		if ipErr != nil {
+			models.WriteError(w, ipErr)
+			return
+		}
+		if len(validatedAllowedIPs) == 0 {
+			// Non-nil empty slice signals explicit clear to UpdateVersionedWithAllowedIPs.
+			allowedIPsUpdate = []string{}
+		} else {
+			allowedIPsUpdate = validatedAllowedIPs
+		}
+	}
+	expiry, apiErr := updatedExpiry(r)
+	if apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
+	key, err := h.keyStore.UpdateVersionedWithExpiry(keyID, version, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, allowedIPsUpdate, expiry, mode)
 	var reserved *auth.ReservedMetadataError
 	switch {
 	case errors.As(err, &reserved):
@@ -487,11 +637,18 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key = h.keyStore.Snapshot(key)
+	if h.sharedCreatedKeys != nil && key.KeyHash != "" {
+		if err := h.sharedCreatedKeys.Save(r.Context(), key); err != nil {
+			_ = h.sharedCreatedKeys.Delete(r.Context(), key.KeyHash)
+			slog.Warn("shared created key refresh failed", "key_id", key.ID, "error", err)
+		}
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	resp := map[string]interface{}{
 		"id":                   key.ID,
+		"allowed_ips":          key.AllowedIPs,
 		"key_prefix":           key.KeyPrefix,
 		"metadata_enforcement": key.MetadataEnforcement,
 		"name":                 key.Name,
@@ -513,6 +670,9 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 	if len(key.AllowedProviders) > 0 {
 		resp["allowed_providers"] = key.AllowedProviders
 	}
+	if len(key.AllowedIPs) > 0 {
+		resp["allowed_ips"] = key.AllowedIPs
+	}
 	if len(key.Metadata) > 0 {
 		resp["metadata"] = key.Metadata
 	}
@@ -532,7 +692,8 @@ func (h *KeyHandlers) AddCredits(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Amount float64 `json:"amount"` // USD
+		Amount         float64 `json:"amount"`          // USD
+		IdempotencyKey string  `json:"idempotency_key"` // optional retry guard
 	}
 	if tooLarge, err := decodeBoundedJSON(w, r, maxAdminSmallBodyBytes, &req, false); err != nil {
 		if tooLarge {
@@ -546,16 +707,57 @@ func (h *KeyHandlers) AddCredits(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, models.ErrBadRequest("invalid_amount", "amount must be positive"))
 		return
 	}
-
-	newBalance, ok := h.keyStore.AddCredits(keyID, req.Amount)
-	if !ok {
-		key := h.keyStore.Get(keyID)
-		if key == nil {
-			models.WriteError(w, models.ErrNotFound("key_not_found", "Key not found: "+keyID))
-		} else {
-			models.WriteError(w, models.ErrBadRequest("not_managed", "Key is not a managed key"))
-		}
+	amountMicros := auth.USDToMicros(req.Amount)
+	if amountMicros <= 0 {
+		models.WriteError(w, models.ErrBadRequest("invalid_amount", "amount must be positive"))
 		return
+	}
+
+	key := h.keyStore.Get(keyID)
+	if key == nil {
+		models.WriteError(w, models.ErrNotFound("key_not_found", "Key not found: "+keyID))
+		return
+	}
+	if key.KeyType != "managed" {
+		models.WriteError(w, models.ErrBadRequest("not_managed", "Key is not a managed key"))
+		return
+	}
+
+	var newBalance float64
+	if h.creditStore != nil {
+		idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+		if idemKey == "" {
+			idemKey = strings.TrimSpace(req.IdempotencyKey)
+		}
+		again := "Send it again with the same Idempotency-Key."
+		if idemKey == "" {
+			// The Redis client sends a command again after a lost connection.
+			idemKey = middleware.NewID()
+			again = "Send it again with Idempotency-Key " + idemKey + "."
+		}
+		newMicros, err := h.creditStore.TopUpMicros(r.Context(), keyID, amountMicros, idemKey)
+		if err != nil {
+			switch {
+			case errors.Is(err, redisstate.ErrBalanceAbsent):
+				models.WriteError(w, models.ErrServiceUnavailable("Key credit balance is absent in Redis; top-up refused"))
+			case errors.Is(err, redisstate.ErrTopUpKeyReused):
+				models.WriteError(w, models.ErrIdempotencyReused("Idempotency-Key was used for a top-up with another amount"))
+			case errors.Is(err, redisstate.ErrCreditStoreUnavailable):
+				models.WriteError(w, models.ErrServiceUnavailable("Redis credit store is unavailable; top-up was not applied"))
+			default:
+				models.WriteError(w, models.ErrServiceUnavailable("Redis did not confirm the top-up. It may have been applied. "+again))
+			}
+			return
+		}
+		key.SetBalanceMicros(newMicros)
+		newBalance = auth.MicrosToUSD(newMicros)
+	} else {
+		var ok bool
+		newBalance, ok = h.keyStore.AddCredits(keyID, req.Amount)
+		if !ok {
+			models.WriteError(w, models.ErrBadRequest("not_managed", "Key is not a managed key"))
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")

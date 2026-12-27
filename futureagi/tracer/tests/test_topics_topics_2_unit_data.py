@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import uuid
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -299,6 +299,59 @@ def test_evals_of_traces_are_read_as_they_are(monkeypatch):
     assert unit_data.evals_for_units("p1", "traces", ["tr1"], WINDOW) == {
         "tr1": {"e1": {"passed": True, "score": 0.9, "label": "ok"}}
     }
+
+
+@pytest.fixture
+def eval_reads(monkeypatch):
+    """The statements ``_eval_rows`` sends, as (sql, params, options)."""
+    from tracer.services.clickhouse.v2 import query_service
+
+    sent = []
+
+    class Service:
+        def execute_ch_query(self, sql, params, **options):
+            sent.append((sql, params, options))
+            return SimpleNamespace(data=[])
+
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
+    return sent
+
+
+@pytest.mark.parametrize("table", ["tracer_eval_logger", "tracer_eval_logger_v2"])
+def test_evals_are_read_by_their_newest_version(eval_reads, settings, table):
+    settings.CH25_EVAL_LOGGER_TABLE = table
+    trace, config = str(uuid.uuid4()), str(uuid.uuid4())
+    ist = timezone(timedelta(hours=5, minutes=30))
+    window = (WINDOW[0].astimezone(ist), WINDOW[1].astimezone(ist))
+    unit_data._eval_rows([trace], [config], window, unit_data._deadline())
+
+    [(sql, params, options)] = eval_reads
+    inner, outer = sql.split("LIMIT 1 BY id")
+    # Live and completed are asked of the newest version only.
+    version = "_version" if table.endswith("_v2") else "_peerdb_version"
+    assert f"ORDER BY {version} DESC" in inner
+    assert "WHERE" not in inner.replace("PREWHERE", "")
+    assert "WHERE row_live AND row_completed" in outer
+    assert ("_peerdb_is_deleted = 0" in inner) is (table == "tracer_eval_logger")
+    # The ids reach the sort key as they are stored.
+    assert "toString(trace_id) IN" not in sql
+    assert params["tu_ids"] == (trace,) and params["tu_configs"] == (config,)
+    # The window is two instants, whatever zone it came in.
+    assert params["tu_start_us"] == int(WINDOW[0].timestamp()) * 1_000_000
+    assert params["tu_end_us"] == int(WINDOW[1].timestamp()) * 1_000_000
+    # The unit read's own deadline stops the statement on the server.
+    assert 0 < options["server_execution_cap_ms"] <= unit_data.DEADLINE_MS
+
+
+def test_trace_ids_that_are_not_uuids_have_no_evals_to_read(eval_reads):
+    trace, config = str(uuid.uuid4()), str(uuid.uuid4())
+    deadline = unit_data._deadline()
+    assert unit_data._eval_rows(["tr-1"], [config], WINDOW, deadline) == []
+    assert eval_reads == []
+    unit_data._eval_rows(["tr-1", trace], [config], None, deadline)
+    [(sql, params, _)] = eval_reads
+    assert params == {"tu_ids": (trace,), "tu_configs": (config,)}
+    assert "created_at >=" not in sql
 
 
 def test_no_eval_configs_no_read(monkeypatch):

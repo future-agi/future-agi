@@ -50,6 +50,7 @@ func NativeHTTPError(status int, body []byte, secrets ...string) *models.APIErro
 		_ = json.Unmarshal(envelope.Error.Code, &e.Code)
 	}
 	if e.Message == "" {
+		e.RecordRemovedSecrets(string(body), secrets...)
 		// Redact before the cut: a cut inside a URL or token can leave part of a
 		// credential that no longer reads as one.
 		e.Message = RedactProviderText(string(body), secrets...)
@@ -57,8 +58,11 @@ func NativeHTTPError(status int, body []byte, secrets ...string) *models.APIErro
 			e.Message = e.Message[:500] + "..."
 		}
 	} else {
+		e.RecordRemovedSecrets(e.Message, secrets...)
 		e.Message = RedactProviderText(e.Message, secrets...)
 	}
+	e.RecordRemovedSecrets(e.Type, secrets...)
+	e.RecordRemovedSecrets(e.Code, secrets...)
 	e.Type = RedactProviderText(e.Type, secrets...)
 	e.Code = RedactProviderText(e.Code, secrets...)
 	e.MarkUpstreamRejection()

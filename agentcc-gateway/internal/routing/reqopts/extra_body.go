@@ -34,7 +34,7 @@ func hoistExtraBody(req *models.ChatCompletionRequest) *models.APIError {
 		return nil
 	}
 	var extra map[string]json.RawMessage
-	if !isJSONObject(raw) || json.Unmarshal(raw, &extra) != nil {
+	if !isJSONObject(raw) || json.Unmarshal(models.ChatOneKey(raw), &extra) != nil {
 		return fieldError(CodeInvalidExtraBody, extraBodyKey, "extra_body must be a JSON object")
 	}
 	if _, nested := extra[extraBodyKey]; nested {
@@ -69,7 +69,7 @@ func hoistExtraBody(req *models.ChatCompletionRequest) *models.APIError {
 	}
 	var out models.ChatCompletionRequest
 	if err := json.Unmarshal(merged, &out); err != nil {
-		return fieldError(CodeInvalidExtraBody, extraBodyKey, "extra_body does not fit the request: "+err.Error())
+		return fieldError(CodeInvalidExtraBody, extraBodyKey, "extra_body does not fit the request: "+models.DescribeJSONError(err))
 	}
 	*req = out
 	return nil

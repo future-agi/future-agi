@@ -1,10 +1,12 @@
 """Per-run model credentials for the agent reading and scenario-writer sandboxes.
 
-These sandboxes run next to a customer's source, so they never hold a platform gateway
-key. Each run gets its own token for the platform's model endpoint
-(``simulate.views.reading_model``) instead. The endpoint keeps the platform key on the
-server and checks every call against the token: its organization, its model allow-list,
-its spend cap and its expiry. The token is revoked when the run ends.
+These sandboxes run next to a customer's source, so they never hold the shared
+platform gateway key. Each run gets its own token for the platform's model endpoint
+(``simulate.views.reading_model``), which keeps the shared gateway key on the server
+and checks every call against the token: its organization, its model allow-list, its
+spend cap and its expiry. A reading's launch may also place a temporary, scoped
+gateway key in ``simulator-secrets.json``; both credentials are revoked when the run
+ends.
 
 The token, what it has spent and its calls in flight live in the shared cache. Spend is
 held per call in integer micro-USD with ``cache.incr``, so concurrent calls on several
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import secrets
 import threading
@@ -133,6 +136,14 @@ def _in_flight_key(digest: str) -> str:
     return f"agent-reading-model:{digest}:in-flight"
 
 
+def _direct_route_key(digest: str) -> str:
+    return f"agent-reading-model:{digest}:direct-route"
+
+
+def _direct_route_fallback_logged_key(digest: str) -> str:
+    return f"agent-reading-model:{digest}:direct-route-logged"
+
+
 @dataclass(frozen=True)
 class Grant:
     """What one token may do."""
@@ -207,12 +218,61 @@ def mint(
     return token, expires_at
 
 
+def mark_direct_route(token: str, *, expires_at: float | None = None) -> bool:
+    """Record beside ``token`` that its launch started with a temporary gateway key.
+
+    TTL matches the token's remaining lifetime so the mark expires with the token.
+    """
+    if not token or not token.startswith(TOKEN_PREFIX):
+        return False
+    digest = _digest(token)
+    try:
+        resolved_expiry = expires_at
+        if resolved_expiry is None:
+            record = cache.get(_record_key(digest))
+            if not isinstance(record, dict) or "expires_at" not in record:
+                return False
+            resolved_expiry = float(record["expires_at"])
+        remaining = resolved_expiry - time.time()
+        if remaining <= 0:
+            return False
+        timeout = max(1, int(math.ceil(remaining)))
+        cache.set(_direct_route_key(digest), 1, timeout)
+    except Exception:  # noqa: BLE001 - best-effort observability mark
+        logger.warning("reading_model_direct_route_mark_failed", exc_info=True)
+        return False
+    return True
+
+
+def claim_direct_route_backend_log(grant: Grant) -> bool:
+    """Atomically claim the one-shot backend-route log for a direct-marked token."""
+    try:
+        if not cache.get(_direct_route_key(grant.digest)):
+            return False
+        remaining = grant.expires_at - time.time()
+        if remaining <= 0:
+            return False
+        timeout = max(1, int(math.ceil(remaining)))
+        return bool(
+            cache.add(_direct_route_fallback_logged_key(grant.digest), 1, timeout)
+        )
+    except Exception:  # noqa: BLE001 - observability never blocks a model call
+        logger.warning("reading_model_direct_route_log_claim_failed", exc_info=True)
+        return False
+
+
 def revoke(token: str) -> None:
     """End the token now; calls on it are refused from here on."""
     digest = _digest(token)
     try:
         cache.delete_many(
-            [_record_key(digest), _spent_key(digest), _in_flight_key(digest)]
+            [
+                _record_key(digest),
+                _spent_key(digest),
+                _in_flight_key(digest),
+                _direct_route_key(digest),
+                _direct_route_fallback_logged_key(digest),
+            ]
         )
     except Exception:  # noqa: BLE001 - it still expires on its own
         logger.warning("reading_model_credential_revoke_failed", exc_info=True)

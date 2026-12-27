@@ -87,7 +87,7 @@ func TestFrontierModelsBundledCompletenessAndPricing(t *testing.T) {
 		minCtx          int
 	}{
 		{"gpt-6.2-sol", 2.00, 10.00, 1048576},
-		{"gpt-6.2-astra", 4.00, 20.00, 1048576},
+		{"gpt-6.2-astra", 8.00, 40.00, 1048576},
 		{"gpt-5.6-sol", 5.00, 30.00, 922000},
 		{"claude-opus-5-5", 4.00, 20.00, 1000000},
 		{"claude-opus-5.5", 4.00, 20.00, 1000000},
@@ -299,5 +299,39 @@ func TestFrontierCatalogDeprecationsAndUnsourcedFallbackIsolation(t *testing.T) 
 		if cost, ok := db.CalculateProviderCost(tc.model, tc.provider, "", 10_000, 10_000, CostOptions{}); !ok || math.Abs(cost-tc.wantCost) > 1e-6 {
 			t.Errorf("CalculateProviderCost(%q, %q) = (%v, %t), want %v", tc.model, tc.provider, cost, ok, tc.wantCost)
 		}
+	}
+}
+
+// A database that lends list prices answers for each provider the price of the
+// model's vendor, keeps a provider's own price and what is stated free, and
+// leaves the database it comes from as strict as it was.
+func TestWithListPricesLendsTheVendorsPrice(t *testing.T) {
+	db := New(BundledModels, nil)
+	lent := db.WithListPrices()
+	for _, tc := range []struct{ model, provider, vendor string }{
+		{"grok-4.7", "azure", "xai"},
+		{"claude-sonnet-4.5", "azure", "anthropic"},
+		{"claude-sonnet-4-5", "openai", "anthropic"},
+		{"gpt-6.2-sol", "groq", "openai"},
+	} {
+		want, ok := db.ProviderPricing(tc.model, tc.vendor, "")
+		if !ok {
+			t.Fatalf("%s has no price at %s", tc.model, tc.vendor)
+		}
+		if got, ok := lent.ProviderPricing(tc.model, tc.provider, ""); !ok || got.InputPerToken != want.InputPerToken || got.OutputPerToken != want.OutputPerToken {
+			t.Errorf("%s at %s = %+v (%t), want %s's list price %+v", tc.model, tc.provider, got, ok, tc.vendor, want)
+		}
+		if got, ok := db.ProviderPricing(tc.model, tc.provider, ""); ok {
+			t.Errorf("%s at %s = %+v without list prices, want none", tc.model, tc.provider, got)
+		}
+	}
+	if _, ok := lent.ProviderPricing("ollama/llama3", "ollama", ""); ok {
+		t.Error("a model stated free has a price")
+	}
+	if _, ok := lent.ProviderPricing("nobody-lists-this", "azure", ""); ok {
+		t.Error("a model that nobody lists has a price")
+	}
+	if (*ModelDB)(nil).WithListPrices() != nil {
+		t.Error("no database lends no prices")
 	}
 }

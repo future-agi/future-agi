@@ -19,6 +19,10 @@ type streamState struct {
 	// and writes, which inputTokens does not count.
 	cacheReadTokens  int
 	cacheWriteTokens int
+	// cacheSplit is message_start's split of the cache writes by lifetime.
+	cacheSplit *models.CacheCreation
+	// speed and geo are the last ones stated: they set the service tier.
+	speed, geo json.RawMessage
 
 	// toolCallIndex tracks the current tool call index for streaming tool calls.
 	// Each content_block_start of type "tool_use" increments this.
@@ -28,6 +32,8 @@ type streamState struct {
 	blockIsToolUse bool
 	// currentBlockIndex records the Anthropic content block index for the active block.
 	currentBlockIndex int
+	// begun is set when the model has begun, if only to think, which gives no chunk.
+	begun bool
 	// secrets are the provider's own keys, removed exactly from a stream
 	// error's text.
 	secrets []string
@@ -86,6 +92,7 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 		return nil, false, err
 	}
 
+	s.begun = s.begun || strings.HasPrefix(event.Type, "content_block")
 	switch event.Type {
 	case "message_start":
 		return s.handleMessageStart(event)
@@ -128,6 +135,8 @@ func (s *streamState) handleMessageStart(event streamEvent) (*models.StreamChunk
 		s.inputTokens = msg.Usage.InputTokens
 		s.cacheReadTokens = msg.Usage.CacheReadInputTokens
 		s.cacheWriteTokens = msg.Usage.CacheCreationInputTokens
+		s.cacheSplit = msg.Usage.cacheSplit()
+		s.speed, s.geo = msg.Usage.Speed, msg.Usage.InferenceGeo
 		inputOnly := *msg.Usage
 		inputOnly.OutputTokens = nil // message_start is not the final output count.
 		startUsage = inputOnly.toUsage()
@@ -303,16 +312,31 @@ func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk
 	// newer streams repeat the input counts there too. Every count is
 	// cumulative, so the larger of message_start's and message_delta's wins.
 	if event.Usage != nil {
+		s.speed, s.geo = models.LaterText(s.speed, event.Usage.Speed), models.LaterText(s.geo, event.Usage.InferenceGeo)
 		u := anthropicUsage{
 			InputTokens:              models.MaxTokenCount(s.inputTokens, event.Usage.InputTokens),
 			CacheReadInputTokens:     max(s.cacheReadTokens, event.Usage.CacheReadInputTokens),
 			CacheCreationInputTokens: max(s.cacheWriteTokens, event.Usage.CacheCreationInputTokens),
 			OutputTokens:             event.Usage.OutputTokens,
+			ServerToolUse:            event.Usage.ServerToolUse,
+			Speed:                    s.speed,
+			InferenceGeo:             s.geo,
 		}
 		chunk.Usage = u.toUsage()
+		chunk.Usage.CacheCreation = largerSplit(s.cacheSplit, event.Usage.cacheSplit())
 	}
 
 	return chunk, false, nil
+}
+
+// largerSplit is the split that covers more cache writes: the counts are
+// cumulative, like the others of a stream. Writes that a stream adds without
+// a split are priced as 5-minute writes.
+func largerSplit(start, end *models.CacheCreation) *models.CacheCreation {
+	if end == nil || (start != nil && start.FiveMinuteTokens+start.OneHourTokens > end.FiveMinuteTokens+end.OneHourTokens) {
+		return start
+	}
+	return end
 }
 
 // parseSSELines processes raw SSE lines from the stream.

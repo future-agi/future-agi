@@ -677,9 +677,13 @@ class AccountPoolsDetailView(APIView):
             "DELETE", f"/-/account-pools/{account_id}", caller
         )
         if 200 <= gw_status < 300 or gw_status == status.HTTP_404_NOT_FOUND:
-            soft_delete_persisted_account(
+            disconnected = soft_delete_persisted_account(
                 caller[0], account_id, caller_user_id=caller[1], role=caller[2]
             )
+            if gw_status == status.HTTP_404_NOT_FOUND and disconnected:
+                # The gateway had lost it already. Here it was still connected,
+                # and this request has disconnected it.
+                return Response({"id": account_id, "status": "deleted"})
         return Response(body or {}, status=gw_status)
 
 
@@ -1140,7 +1144,7 @@ def _resolve_oauth_cookie_caller(request, state_param):
         not isinstance(expected_state, str)
         or not isinstance(org_id, str)
         or not isinstance(user_id, str)
-        or not hmac.compare_digest(expected_state, state_param)
+        or not hmac.compare_digest(expected_state.encode(), state_param.encode())
     ):
         return None
 

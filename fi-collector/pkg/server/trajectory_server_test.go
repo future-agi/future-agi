@@ -1353,14 +1353,15 @@ func TestUnconfirmedSpanRowBillsDrainRaw(t *testing.T) {
 			}
 			for i, rec := range recs {
 				p := rec.Properties
-				if tc.wantLost == 0 {
+				rowLost := tc.failPID != "" && tc.sessions[i].pid == tc.failPID
+				if !rowLost {
 					if p.BillingBasis != auth.BasisDedupedStorage || p.Amount() >= p.RawBytes || p.DedupSavedBytes <= 0 {
-						t.Errorf("control: turn 3 request %d must bill below raw with the dedup discount: %+v", i, p)
+						t.Errorf("confirmed org: turn 3 request %d must bill below raw with the dedup discount: %+v", i, p)
 					}
 					continue
 				}
 				if p.BillingBasis != auth.BasisRawFallback || p.Amount() != p.RawBytes || p.StoredBytes != p.RawBytes || p.DedupSavedBytes != 0 {
-					t.Errorf("turn 3 request %d of a drain with a lost row must bill raw: %+v", i, p)
+					t.Errorf("turn 3 request %d of an org with a lost row must bill raw: %+v", i, p)
 				}
 			}
 		})

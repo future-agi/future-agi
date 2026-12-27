@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -55,7 +56,7 @@ func newMemStore() *memStore {
 		leases:  map[string]string{},
 		cancels: map[string]bool{},
 		down:    map[string]bool{},
-		events:  make(chan storeEvent, 1024),
+		events:  make(chan storeEvent, 4096),
 	}
 }
 
@@ -139,6 +140,20 @@ func (r *memReplica) Save(_ context.Context, w Write) (bool, error) {
 		m.report(storeEvent{replica: r.name, op: "save", final: w.Final})
 		return false, nil
 	}
+	for index, raw := range w.Results {
+		m.results[w.ID][index] = raw
+	}
+	if w.Final {
+		var missing MissingResults
+		for i := range w.Total {
+			if m.results[w.ID][i] == nil {
+				missing = append(missing, i)
+			}
+		}
+		if missing != nil {
+			return false, missing
+		}
+	}
 	record, kept := w.Record, true
 	if m.leases[w.ID] != w.Owner {
 		switch status := statusOf(stored); {
@@ -150,9 +165,6 @@ func (r *memReplica) Save(_ context.Context, w Write) (bool, error) {
 	}
 	if record != nil {
 		m.records[w.ID] = record
-	}
-	for index, raw := range w.Results {
-		m.results[w.ID][index] = raw
 	}
 	if w.Final {
 		delete(m.leases, w.ID)
@@ -194,7 +206,8 @@ func (r *memReplica) Load(_ context.Context, id string) (StoredBatch, bool, erro
 		results[index] = raw
 	}
 	_, held := m.leases[id]
-	return StoredBatch{Record: record, Results: results, LeaseHeld: held}, true, nil
+	from := func(_ context.Context, _, total int) (map[int][]byte, int, error) { return results, total, nil }
+	return StoredBatch{Record: record, ResultsFrom: from, LeaseHeld: held}, true, nil
 }
 
 func (r *memReplica) RequestCancel(_ context.Context, id string, _ time.Duration) error {
@@ -384,7 +397,7 @@ func TestSharedBatchReadsTheSameOnAnotherReplica(t *testing.T) {
 	if got, want := marshalledShared(t, read.Snapshot()), marshalledShared(t, b.Snapshot()); got != want {
 		t.Fatalf("another replica reads\n%s\nwant the owner's\n%s", got, want)
 	}
-	if got, want := marshalledShared(t, read.Summary()), marshalledShared(t, b.Summary()); got != want {
+	if got, want := marshalledShared(t, read.Summary()), marshalledShared(t, readShared(t, owner, b.ID).Summary()); got != want || read.Summary().Completed != 2 {
 		t.Fatalf("another replica's summary %s, want the owner's %s", got, want)
 	}
 	if ran, idled := gate.ran.Load(), idle.ran.Load(); ran != 2 || idled != 0 {
@@ -466,6 +479,14 @@ func TestSharedCancelWhileOnlyTheOwnersStoreIsDownIsNeverReadAsCancelled(t *test
 	if s := b.Snapshot(); s.Status != "failed" || s.ErrorCode != OwnerLost {
 		t.Fatalf("the owner, unable to renew, holds the batch %s (%s), want failed (%s)", s.Status, s.ErrorCode, OwnerLost)
 	}
+	// The item that was running says that its replica lost the batch. The other
+	// one never started.
+	waitFor(t, "both items' results", func() bool { r := b.GetResults(); return r[0].Status != "pending" && r[1].Status != "pending" })
+	r := b.GetResults()
+	texts := map[string]bool{r[0].Error: true, r[1].Error: true}
+	if len(texts) != 2 || !texts[""] || !texts[interruptedMessage] {
+		t.Fatalf("the items of the lost batch say %v, want one %q", texts, interruptedMessage)
+	}
 	if _, err := owner.GetFor(b.ID, sharedOrg); !errors.Is(err, ErrStateUnavailable) {
 		t.Fatalf("the owner answers a stop it could not store with %v, want ErrStateUnavailable", err)
 	}
@@ -522,8 +543,8 @@ func TestSharedBatchFinishedWhileItsOwnerIsCutOffStaysOwnerLost(t *testing.T) {
 		if s.Status != "failed" || s.ErrorCode != OwnerLost || s.CompletedAt == nil {
 			t.Fatalf("%s reads %s (%s), ended %v; want failed (%s) and ended", name, s.Status, s.ErrorCode, s.CompletedAt, OwnerLost)
 		}
-		if len(s.Results) != 1 || s.Results[0].Status != "success" || read.CompletedCount() != 1 {
-			t.Fatalf("%s reads results %+v and %d completed, want the item's result", name, s.Results, read.CompletedCount())
+		if results := read.GetResults(); len(results) != 1 || results[0].Status != "success" || read.CompletedCount() != 1 {
+			t.Fatalf("%s reads results %+v and %d completed, want the item's result", name, results, read.CompletedCount())
 		}
 	}
 }
@@ -531,7 +552,7 @@ func TestSharedBatchFinishedWhileItsOwnerIsCutOffStaysOwnerLost(t *testing.T) {
 // An answer the owner gives while its batch runs shows the batch as every
 // replica reads it at that moment: when the run then completes but its
 // outcome cannot be stored, that answer, serialized afterwards, still shows
-// the batch processing with its item pending and nothing completed.
+// the batch processing and nothing completed.
 func TestSharedOwnersAnswerWhileItsBatchRunsNeverShowsAnOutcomeItCouldNotStore(t *testing.T) {
 	store, clock := newMemStore(), newOwnerTicks()
 	gate := newItemGate()
@@ -552,21 +573,20 @@ func TestSharedOwnersAnswerWhileItsBatchRunsNeverShowsAnOutcomeItCouldNotStore(t
 	var answer struct {
 		Status      string     `json:"status"`
 		CompletedAt *time.Time `json:"completed_at"`
-		Results     []Result   `json:"results"`
 	}
 	if err := json.Unmarshal([]byte(marshalledShared(t, read)), &answer); err != nil {
 		t.Fatal(err)
 	}
-	if answer.Status != "processing" || answer.CompletedAt != nil || len(answer.Results) != 1 || answer.Results[0].Status != "pending" {
-		t.Fatalf("the answer read while the batch ran, serialized after its unstored end, is %+v; want it processing with its item pending", answer)
+	if answer.Status != "processing" || answer.CompletedAt != nil {
+		t.Fatalf("the answer read while the batch ran, serialized after its unstored end, is %+v; want it processing", answer)
 	}
-	if s := read.Summary(); s.Completed != 0 {
-		t.Fatalf("the answer read while the batch ran counts %d completed after its unstored end, want 0", s.Completed)
+	if n := read.CompletedCount(); n != 0 {
+		t.Fatalf("the answer read while the batch ran counts %d completed after its unstored end, want 0", n)
 	}
 }
 
-// A processor that stops ends the batches it runs as failed with
-// owner_lost, and every replica reads them so at once.
+// A gateway that ends ends the batches it runs as failed with owner_lost,
+// and every replica reads them so at once.
 func TestSharedStoppedOwnerEndsItsBatchAsOwnerLost(t *testing.T) {
 	store, clock := newMemStore(), newOwnerTicks()
 	gate, idle := newItemGate(), newItemGate()
@@ -575,7 +595,7 @@ func TestSharedStoppedOwnerEndsItsBatchAsOwnerLost(t *testing.T) {
 	b := submitShared(t, owner, 2)
 	gate.awaitArrival(t, "the first item")
 
-	owner.Stop()
+	stopNow(t, owner)
 	if e := store.await(t, "the stopping owner's final write", isSave("a", true)); e.err != nil || e.status != "failed" || !e.kept {
 		t.Fatalf("the stopping owner's final write: %+v", e)
 	}
@@ -729,7 +749,7 @@ func TestReplicatedBatchesAppearInListForListForKeyAndClusterInventory(t *testin
 			}
 
 			// 2. ListForKey("org-a", "key-a1"): unkeyedA1 + keyedA1 only (not key-a2 or org-b).
-			keyRows, err := proc.ListForKey("org-a", "key-a1")
+			keyRows, err := proc.ListForKey(auth.Identity{KeyID: "key-a1", OrgID: "org-a"})
 			if err != nil {
 				t.Fatalf("%s ListForKey(org-a, key-a1): %v", name, err)
 			}
@@ -739,7 +759,7 @@ func TestReplicatedBatchesAppearInListForListForKeyAndClusterInventory(t *testin
 			}
 
 			// 3. ListForKey("", "key-standalone"): standalone non-org keyed batch only.
-			noOrgRows, err := proc.ListForKey("", callerNoOrg.KeyID)
+			noOrgRows, err := proc.ListForKey(auth.Identity{KeyID: callerNoOrg.KeyID})
 			if err != nil {
 				t.Fatalf("%s ListForKey('', standalone): %v", name, err)
 			}
@@ -787,7 +807,7 @@ func TestListingFailsClosedWhenReplicatedStoreErrors(t *testing.T) {
 	if _, err := p.ListFor(sharedOrg); !errors.Is(err, ErrStateUnavailable) {
 		t.Errorf("ListFor err = %v, want ErrStateUnavailable", err)
 	}
-	if _, err := p.ListForKey(sharedOrg, sharedCaller.KeyID); !errors.Is(err, ErrStateUnavailable) {
+	if _, err := p.ListForKey(auth.Identity{KeyID: sharedCaller.KeyID, OrgID: sharedOrg}); !errors.Is(err, ErrStateUnavailable) {
 		t.Errorf("ListForKey err = %v, want ErrStateUnavailable", err)
 	}
 	if _, err := p.ClusterInventory(); !errors.Is(err, ErrStateUnavailable) {

@@ -51,3 +51,15 @@ export function migrateColumnState(fromKey, toKey, transform) {
   }
   clearColumnState(fromKey);
 }
+
+const WIDTH_AND_PIN_KEYS = new Set(["width", "flex", "pinned"]);
+
+export function withoutWidthsAndPins(state) {
+  return state
+    .filter((col) => col && typeof col === "object")
+    .map((col) =>
+      Object.fromEntries(
+        Object.entries(col).filter(([key]) => !WIDTH_AND_PIN_KEYS.has(key)),
+      ),
+    );
+}

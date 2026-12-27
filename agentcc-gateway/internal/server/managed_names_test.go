@@ -9,6 +9,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -84,8 +85,8 @@ func TestManagedExactCatalogueIDWins(t *testing.T) {
 }
 
 // TestManagedAmbiguousNameRefused: a bare name more than one catalogue id
-// ends in is refused with a 400 naming every candidate, and no upstream is
-// called.
+// ends in is refused with a 400 naming the candidates, here both of them, and no
+// upstream is called.
 func TestManagedAmbiguousNameRefused(t *testing.T) {
 	g := newManagedTestGateway(t, managedOptIn())
 	g.ledger.SetMicros("org-m", auth.USDToMicros(5))
@@ -118,6 +119,79 @@ func TestManagedAmbiguousNameRefused(t *testing.T) {
 	}
 	if w := g.chat(t, chatBody("mistralai/foo-7b"), nil); w.Code != http.StatusOK || g.managed.lastModel() != "mistralai/foo-7b" {
 		t.Errorf("a full id must still resolve: status %d, upstream %q", w.Code, g.managed.lastModel())
+	}
+}
+
+// TestManagedAmbiguousNameKeepsTheKeysLimits: the refusal of an ambiguous name
+// gives only the ids that the key may call and the org's policy allows.
+func TestManagedAmbiguousNameKeepsTheKeysLimits(t *testing.T) {
+	const allowed, other = "mistralai/foo-7b", "nousresearch/foo-7b"
+	deny := managedOptIn()
+	deny.ManagedModels.DenyVendors = []string{"nousresearch"}
+	for name, tc := range map[string]struct {
+		org       *tenant.OrgConfig
+		keyModels []string
+		named     bool
+	}{
+		"key's models":            {org: managedOptIn(), keyModels: []string{"foo-7b", allowed}, named: true},
+		"org's vendor list":       {org: deny, named: true},
+		"key may call no such id": {org: managedOptIn(), keyModels: []string{"foo-7b"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newManagedTestGatewayWith(t, tc.org, managedGatewayOptions{configure: func(cfg *config.Config) {
+				cfg.Auth.Keys[0].Models = tc.keyModels
+			}, authPlugin: true})
+			g.ledger.SetMicros("org-m", auth.USDToMicros(5))
+			withCatalogModels(t, g, allowed, other)
+
+			w := g.chat(t, chatBody("foo-7b"), nil)
+			body := w.Body.String()
+			if w.Code != http.StatusBadRequest || !strings.Contains(body, "model_ambiguous") {
+				t.Fatalf("status %d body %s, want 400 model_ambiguous", w.Code, body)
+			}
+			if strings.Contains(body, other) {
+				t.Errorf("the error names %s, which the key cannot call: %s", other, body)
+			}
+			if strings.Contains(body, allowed) != tc.named {
+				t.Errorf("the error names %s: %v, want %v: %s", allowed, !tc.named, tc.named, body)
+			}
+			if g.managed.calls() != 0 {
+				t.Error("an ambiguous name reached the managed upstream")
+			}
+		})
+	}
+}
+
+// TestManagedAmbiguousNameAsksTheProviderThatWouldServe: two managed providers
+// sell both ids and the first one would serve them. A key that may use only the
+// second cannot call either id, so the refusal names none.
+func TestManagedAmbiguousNameAsksTheProviderThatWouldServe(t *testing.T) {
+	ids := []string{"mistralai/foo-7b", "nousresearch/foo-7b"}
+	for provider, named := range map[string]bool{"openrouter": true, "second": false} {
+		t.Run(provider, func(t *testing.T) {
+			g := newManagedTestGatewayWith(t, managedOptIn(), managedGatewayOptions{configure: func(cfg *config.Config) {
+				cfg.Providers["second"] = cfg.Providers["openrouter"]
+				cfg.Auth.Keys[0].Providers = []string{provider}
+			}, authPlugin: true})
+			g.ledger.SetMicros("org-m", auth.USDToMicros(5))
+			withCatalogModels(t, g, ids...)
+			g.srv.handlers.catalog.Put(&catalog.Snapshot{ProviderID: "second", Source: "bundled",
+				CatalogSource: catalog.SourceOpenRouter, FetchedAt: time.Now(),
+				Models: map[string]*catalog.Model{ids[0]: sellableModel(ids[0]), ids[1]: sellableModel(ids[1])}})
+
+			w := g.chat(t, chatBody("foo-7b"), nil)
+			body := w.Body.String()
+			if w.Code != http.StatusBadRequest || !strings.Contains(body, "model_ambiguous") {
+				t.Fatalf("status %d body %s, want 400 model_ambiguous", w.Code, body)
+			}
+			full := g.chat(t, chatBody(ids[0]), nil)
+			if served := full.Code == http.StatusOK; served != named {
+				t.Fatalf("setup: %s got %d, want served %v: %s", ids[0], full.Code, named, full.Body)
+			}
+			if strings.Contains(body, ids[0]) != named {
+				t.Errorf("the error names %s: %v, want %v: %s", ids[0], !named, named, body)
+			}
+		})
 	}
 }
 

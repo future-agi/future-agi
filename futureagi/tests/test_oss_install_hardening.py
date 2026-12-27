@@ -835,7 +835,7 @@ case "$1" in
           file=$(inventory_file)
           if [ -n "$file" ]; then
             n=0
-            while IFS= read -r line; do n=$((n + 1)); printf 'cid-inv-%s\n' "$n"; done < "$file"
+            while IFS= read -r line; do n=$((n + 1)); printf 'a0b1c2d3%04x\n' "$n"; done < "$file"
           fi
         fi ;;
     esac
@@ -2741,8 +2741,8 @@ def _power_shell_write_secrets(
             f"$containerEnv = '{container_env}'",
             "function docker {",
             "  if ($args[0] -eq 'ps' -and $containerEnv) { 'cid-clickhouse' }",
-            "  elseif ($args[0] -eq 'inspect' -and $args[2] -eq '{{json .Config.Env}}') {",
-            "    ConvertTo-Json -InputObject @($containerEnv -split ' ') -Compress",
+            "  elseif ($args[0] -eq 'inspect' -and $args[2] -like '*CLICKHOUSE_PASSWORD=*') {",
+            "    @($containerEnv -split ' ' | Where-Object { $_.StartsWith('CLICKHOUSE_PASSWORD=', [StringComparison]::Ordinal) } | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress }) + @('END')",
             "  } elseif ($args[0] -eq 'inspect') { $containerEnv -split '[ \\n]' }",
             "}",
             f"Write-Secrets ${str(fresh).lower()} $false 'futureagi'",
@@ -2886,7 +2886,7 @@ def _published_ports(compose: Path, profile: str) -> set[str]:
             continue
         for mapping in service.get("ports", []):
             found = re.fullmatch(
-                r"(?:(?:127\.0\.0\.1|\$\{[A-Z_]+:-127\.0\.0\.1\}):)?\$\{([A-Z_]+):-(\d+)\}:\d+",
+                r"(?:(?:127\.0\.0\.1|\$\{[A-Z_]+:?-127\.0\.0\.1\}):)?\$\{([A-Z_]+):-(\d+)\}:\d+",
                 mapping,
             )
             assert found, (
@@ -6516,7 +6516,11 @@ COMPOSE_STATE_POWER_SHELL = "\n".join(
         'foreach ($dir in ($env:FAGI_DIRS -split "`n")) {',
         "  $env:FAGI_STUB_STATE = $dir",
         "  Set-Location -LiteralPath $dir",
-        "  if ($env:FAGI_MODE -eq 'inventory') { $got = Get-ComposeInventory $project }",
+        "  if ($env:FAGI_MODE -eq 'inventory') {",
+        "    $got = Get-ComposeInventory $project",
+        "    $reader = if ($null -ne (Get-ComposeStateHelper)) { 'helper' } else { 'fallback' }",
+        "    Write-Output ('reader=' + $reader)",
+        "  }",
         "  else { $got = Get-ComposeRender $env:FAGI_SETTING }",
         "  if ($null -ne $got.Records) {",
         "    $state = Get-ComposeTelemetryState $got.Records",
@@ -6877,6 +6881,32 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
                 "embeddings": _service(
                     "registry.example.com:5000/futureagi/serving:1.2",
                     FUTURE_AGI_TELEMETRY_DISABLED="false",
+                ),
+            }
+        ),
+        {"state": "off", "on": "", "not_checked": ""},
+    ),
+    (
+        "the-model-server-image-built-locally-is-not-excluded",
+        _render(
+            {
+                "app": _service(**OFF),
+                "embeddings": {
+                    "image": "futureagi/serving:custom",
+                    "build": {"context": "./custom-sender"},
+                    "environment": {"FUTURE_AGI_ANALYTICS": "true"},
+                },
+            }
+        ),
+        {"state": "unknown", "unresolved": "embeddings"},
+    ),
+    (
+        "worker-prefixed-model-server-is-not-a-sender",
+        _render(
+            {
+                "app": _service(**OFF),
+                "worker-serving": _service(
+                    "futureagi/serving:latest", FUTURE_AGI_ANALYTICS="true"
                 ),
             }
         ),
@@ -7383,10 +7413,48 @@ INVENTORY_CASES: list[tuple[str, object, dict[str, object]]] = [
             "records": [f"S app {APP_IMAGE} 0 0 off absent absent futureagi-app-1"],
         },
     ),
+    (
+        "keyed-prefixed-non-shipped-container",
+        APP_OFF
+        + "\n"
+        + _container(
+            "temporal-backfill",
+            "mycorp/backend:1",
+            OPTED_IN,
+            "FUTURE_AGI_TELEMETRY_DISABLED=false",
+        )
+        + "\n",
+        {
+            "state": "on",
+            "on": "temporal-backfill",
+            "containers": "futureagi-temporal-backfill-1",
+        },
+    ),
+    (
+        "worker-prefixed-model-server-container",
+        APP_OFF
+        + "\n"
+        + _container("worker-serving", "futureagi/serving:latest", OPTED_IN)
+        + "\n",
+        {"state": "off", "on": "", "containers": ""},
+    ),
+    # Container IDs must match ^[0-9a-f]{12,64}$ before docker inspect runs.
+    (
+        "unexpected-container-id-rejected",
+        (("inventory", APP_OFF + "\n"), ("inventory.ids", "not-a-hex-id\n")),
+        {
+            "state": "unknown",
+            "cause": "docker ps printed an unexpected container id",
+            "records": [],
+        },
+    ),
     # Every listed container must come back as one record.
     (
         "two-ids-and-one-record",
-        (("inventory", APP_OFF + "\n"), ("inventory.ids", "cid-a\ncid-b\n")),
+        (
+            ("inventory", APP_OFF + "\n"),
+            ("inventory.ids", "0123456789ab\nfedcba987654\n"),
+        ),
         {"state": "unknown", "cause": "docker inspect failed", "records": []},
     ),
     (
@@ -7396,7 +7464,7 @@ INVENTORY_CASES: list[tuple[str, object, dict[str, object]]] = [
                 "inventory",
                 APP_OFF + "\n" + _container("postgres", "postgres:16") + "\n",
             ),
-            ("inventory.ids", "cid-a\n"),
+            ("inventory.ids", "0123456789ab\n"),
         ),
         {"state": "unknown", "cause": "docker inspect failed", "records": []},
     ),
@@ -7448,8 +7516,17 @@ def test_power_shell_reads_the_containers_as_bash_with_and_without_its_helper(
         for shell in ("bash", "pwsh", "pwsh-without-helper")
     }
 
-    assert results["pwsh"] == results["bash"]
-    assert results["pwsh-without-helper"] == results["bash"]
+    assert all(b.get("reader") == "helper" for b in results["pwsh"])
+    assert all(b.get("reader") == "fallback" for b in results["pwsh-without-helper"])
+    pwsh_clean = [
+        {k: v for k, v in b.items() if k != "reader"} for b in results["pwsh"]
+    ]
+    fb_clean = [
+        {k: v for k, v in b.items() if k != "reader"}
+        for b in results["pwsh-without-helper"]
+    ]
+    assert pwsh_clean == results["bash"]
+    assert fb_clean == results["bash"]
 
 
 def test_without_the_power_shell_helper_the_render_is_unknown(tmp_path: Path) -> None:
@@ -7483,7 +7560,15 @@ SENTINEL_RENDER = _render(
         },
     }
 )
-SENTINEL_INVENTORY = _container("app", APP_IMAGE, f"DO_NOT_TRACK={SENTINEL}") + "\n"
+SENTINEL_INVENTORY = (
+    _container(
+        "app",
+        APP_IMAGE,
+        f"DO_NOT_TRACK={SENTINEL}",
+        f"UNSELECTED_CANARY={SENTINEL}",
+    )
+    + "\n"
+)
 
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh", "pwsh-without-helper"])
@@ -7515,15 +7600,24 @@ def test_tracing_never_shows_a_rendered_or_inspected_value(
         )
         result = _run_compose_state(shell.split("-")[0], [directory], environment)
 
-        assert result.returncode == 0, result.stdout + result.stderr
+        combined = result.stdout + result.stderr
+        leaked = SENTINEL in combined
+        assert not leaked, f"sentinel value appeared in {shell}/{mode} output or trace"
+        assert result.returncode == 0, f"{shell}/{mode} exited with {result.returncode}"
         # The values were read: DO_NOT_TRACK turns telemetry off.
         assert "state=off" in result.stdout
         assert "keys=DO_NOT_TRACK" in result.stdout
-        assert SENTINEL not in result.stdout + result.stderr
-        if shell == "pwsh-without-helper":
+        if shell == "bash":
+            assert "compose_state_" in result.stderr
+        elif shell == "pwsh":
+            assert "DEBUG:" in combined
+            if mode == "inventory":
+                assert "reader=helper" in result.stdout
+        else:
             # The trace ran and was captured: its source lines name the
             # function that starts the runspace.
-            assert "Get-ComposeInventoryWithoutHelper" in result.stdout + result.stderr
+            assert "Get-ComposeInventoryWithoutHelper" in combined
+            assert "reader=fallback" in result.stdout
 
 
 SERVICE_LIST_BASH = r"""set -uo pipefail
@@ -9314,6 +9408,8 @@ def test_the_render_follows_what_compose_hands_the_containers(
     blocks = _compose_state(shell, [project], _real_docker_environment(**exported))
 
     assert blocks[0]["state"] == state, blocks
+    if state == "on":
+        assert blocks[0]["on"] == "app", blocks
 
 
 def _probe_compose_file(disabled: str) -> str:
@@ -9357,7 +9453,16 @@ def test_the_render_reads_the_files_an_exported_compose_file_selects(
         shell, directories, _real_docker_environment(COMPOSE_FILE="selected.yml")
     )
 
-    assert [block["state"] for block in blocks] == ["on", "off"], blocks
+    expected_states = []
+    for directory in directories:
+        rendered = _real_config(directory, COMPOSE_FILE="selected.yml")
+        app_env = rendered["services"]["app"]["environment"]
+        disabled = str(app_env.get("FUTURE_AGI_TELEMETRY_DISABLED", "")).strip().lower()
+        expected_states.append(
+            "off" if disabled in {"1", "true", "yes", "on"} else "on"
+        )
+    assert [block["state"] for block in blocks] == expected_states, blocks
+    assert blocks[0]["on"] == "app", blocks
 
 
 WRITER_THEN_COMPOSE = r"""set -Eeuo pipefail

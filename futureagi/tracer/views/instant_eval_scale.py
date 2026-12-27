@@ -44,6 +44,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import workspace_read_only
+from accounts.permissions import RefusesMcpKey
 from accounts.stream_access import (
     IncrementalStreamingHttpResponse,
     stream_while_member,
@@ -719,8 +720,9 @@ CREDIT_CHECK_UNAVAILABLE = (
 )
 
 # Refusals that say what is left, so a smaller run may fit: the free tier's
-# credits, or a pause budget the run would cross.
-CAP_CODES = ("FREE_TIER_LIMIT", "BUDGET_LIMIT")
+# credits (none, once the Developer plan's are used up), or a pause budget the
+# run would cross.
+CAP_CODES = ("FREE_TIER_LIMIT", "DEVELOPER_CREDITS_EXHAUSTED", "BUDGET_LIMIT")
 
 
 def credit_check_unavailable(gm):
@@ -781,6 +783,12 @@ def _credit_count(credits: float) -> str:
 
 
 def _credit_message(result, credits: float, left: float | None, fits, unit) -> str:
+    if result.error_code == "DEVELOPER_CREDITS_EXHAUSTED":
+        # Sign-up and added credits: none of them come back next month.
+        return (
+            f"This run needs about {_credit_count(credits)}; your credits are used "
+            "up. Add credits or upgrade your plan in billing to run it."
+        )
     if result.error_code in CAP_CODES and left is not None:
         budget = result.error_code == "BUDGET_LIMIT"
         some = left >= 0.05
@@ -1809,7 +1817,7 @@ class InstantEvalSummaryView(InstantEvalLicenseRequired, APIView):
         if run.last_tz != view.tz.key:
             InstantEvalRun.objects.filter(id=run.id).update(last_tz=view.tz.key)
         status = _status(task, run)
-        live = status in ACTIVE
+        live = view.live
         split = params.get("split")
         if split is not None:
             return self._split(request, task, run, view, questions, price, split)
@@ -1972,6 +1980,9 @@ class InstantEvalRowsView(_InstantEvalSelectionView):
 
 
 class InstantEvalExportView(_InstantEvalSelectionView):
+    # Streams traced inputs and outputs, which can be simulation transcripts.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
+
     @validated_request(
         read_post=True,
         query_serializer=InstantEvalExportQuerySerializer,

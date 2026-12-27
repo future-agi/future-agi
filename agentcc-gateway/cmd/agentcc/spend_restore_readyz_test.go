@@ -50,6 +50,14 @@ func TestSpendRestoreHoldVisibleOnReadyzAndFailClosedUntilSeeded(t *testing.T) {
 	defer cp.Close()
 
 	store := tenant.NewStore()
+	// The first org config load has been applied; /readyz waits for it.
+	orgs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"status":true,"result":{}}`)
+	}))
+	defer orgs.Close()
+	if err := tenant.SyncFromControlPlane(context.Background(), orgs.URL, "", store); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.Set("org-over", &tenant.OrgConfig{
 		Budgets: &tenant.BudgetsConfig{
 			Enabled:       true,

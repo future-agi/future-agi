@@ -47,6 +47,10 @@ from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
     HostedHarnessError,
 )
+from simulate.services.hosted_harness_ingestion import (
+    _assert_current_attempt,
+    lock_current_attempt,
+)
 from simulate.services.voice_billing import (
     billable_voice_sim_seconds,
     has_verified_system_engine_costs,
@@ -792,6 +796,46 @@ def pending_eval_hold_usd(
     per_eval_usd = Decimal(
         str(getattr(settings, "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"))
     )
+    payload = getattr(job, "payload", None)
+    if isinstance(payload, dict):
+        turn_candidates: list[int] = []
+        raw_turns = payload.get("max_turns")
+        if isinstance(raw_turns, int) and not isinstance(raw_turns, bool):
+            turn_candidates.append(raw_turns)
+        cfg = payload.get("config")
+        if isinstance(cfg, dict):
+            cfg_turns = cfg.get("max_turns")
+            if isinstance(cfg_turns, int) and not isinstance(cfg_turns, bool):
+                turn_candidates.append(cfg_turns)
+        scenarios = payload.get("scenarios")
+        if isinstance(scenarios, list):
+            for sc in scenarios:
+                if isinstance(sc, dict):
+                    sc_turns = sc.get("max_turns")
+                    if isinstance(sc_turns, int) and not isinstance(sc_turns, bool):
+                        turn_candidates.append(sc_turns)
+        max_turns = max(turn_candidates, default=0)
+        if max_turns > 20:
+            # Cap at harness_call_context.MAX_TURNS (200) so hold scales with
+            # the judge's transcript budget (20-turn baseline, up to 10x).
+            capped_turns = min(max_turns, 200)
+            turn_scale = (capped_turns + 19) // 20
+            per_eval_usd = per_eval_usd * Decimal(turn_scale)
+    eval_cost = getattr(job, "fix_eval_cost_usd", None)
+    completed_count = getattr(job, "completed_count", 0)
+    if (
+        eval_cost is not None
+        and isinstance(completed_count, int)
+        and not isinstance(completed_count, bool)
+    ):
+        eval_cost_dec = Decimal(str(eval_cost))
+        graded_calls = completed_count - pending_count
+        if eval_cost_dec > 0 and graded_calls > 0:
+            observed_per_eval = eval_cost_dec / Decimal(
+                graded_calls * runnable_eval_count
+            )
+            if observed_per_eval > per_eval_usd:
+                per_eval_usd = observed_per_eval
     return (Decimal(pending) * Decimal(runnable_eval_count) * per_eval_usd).quantize(
         Decimal("0.0001")
     )
@@ -803,7 +847,13 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
     # HostedHarnessJob row so concurrent eval cost accruals do not stall behind
     # receipt scans. Acquire FOR UPDATE only when metadata or limit_reached_at
     # actually needs to be written.
-    job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
+    current = (
+        HostedHarnessAttempt.no_workspace_objects.using("default")
+        .select_related("job")
+        .get(id=attempt.id)
+    )
+    _assert_current_attempt(current)
+    job = current.job
     max_credits = job_dollar_cap(job)
     limit_hit = False
     if decision["allowed"] and max_credits is not None and is_cloud_billing_active():
@@ -848,9 +898,7 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
     if not needs_write:
         return decision
     with transaction.atomic():
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
-        )
+        job = lock_current_attempt(attempt).job
         metadata = dict(job.payload.get("metadata") or {})
         update_fields: list[str] = []
         if not decision["allowed"]:
@@ -1398,7 +1446,11 @@ def require_harness_source_call_usage(
 
 
 def record_harness_usage(
-    attempt: HostedHarnessAttempt, report: dict, *, emit: bool = True
+    attempt: HostedHarnessAttempt,
+    report: dict,
+    *,
+    emit: bool = True,
+    guest: bool = False,
 ) -> dict:
     normalized = json.loads(json.dumps(report, cls=DjangoJSONEncoder))
     records = normalized["records"]
@@ -1409,8 +1461,12 @@ def record_harness_usage(
         )
 
     with transaction.atomic():
-        current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
-            id=attempt.id
+        current = (
+            lock_current_attempt(attempt)
+            if guest
+            else HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+                id=attempt.id
+            )
         )
         old = current.usage_report
         if old is None:
@@ -1685,6 +1741,7 @@ def emit_harness_usage(
 
     job = attempt.job
     expected_call_action = _expected_harness_call_action(job)
+    is_model_cost_counted = _org_uses_v2_pricing(str(job.organization_id))
     emitted_ids: list[str] = []
     try:
         for item, receipt in _billable_records_with_receipts(
@@ -1730,10 +1787,12 @@ def emit_harness_usage(
                 raw_provider_cost is not None
                 and str(item.get("funding") or "").lower() != "byok"
                 and Decimal(str(raw_provider_cost)) > 0
+                and is_model_cost_counted
             ):
                 # Platform-funded RL model call with measured provider cost: emit
                 # rl_environment_model_micros only so the call is never double-billed
-                # as both text_call tokens and RL environment model usage.
+                # as both text_call tokens and RL environment model usage. A plan from
+                # before Pricing V2 counts the call itself, below.
                 emit_rl_environment_model_usage(
                     org_id=job.organization_id,
                     provider_cost_usd=raw_provider_cost,
@@ -1793,12 +1852,17 @@ def emit_harness_usage(
 
 def _authoring_stage_record(item: dict, at: datetime | None = None) -> dict | None:
     """Price one authoring stage at ``at``, the start of the attempt or turn it
-    belongs to (the clock when None)."""
+    belongs to (the clock when None), or earlier when PLATFORM_AI_PRICES_AT
+    holds the prices."""
     from agentic_eval.core_evals.fi_utils.token_count_helper import (
         calculate_total_cost,
     )
-    from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
+    from agentic_eval.core_evals.run_prompt.model_pricing import (
+        get_model_pricing,
+        platform_price_instant,
+    )
 
+    at = platform_price_instant(at)
     counts = {}
     for field in ("tokens_in", "tokens_out", "tokens_cached"):
         value = item.get(field, 0)
@@ -2009,24 +2073,24 @@ def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -
         transaction.on_commit(lambda: emit_harness_authoring_usage(current, report))
 
 
+def authoring_is_uncharged(attempt: HostedHarnessAttempt) -> bool:
+    """Whether the attempt ended through our own fault (a lost sandbox, a time limit, a
+    storage error), on the platform's own evidence: its authoring is then free."""
+    return (
+        getattr(attempt, "failure_attribution", None) == "platform_internal"
+        and (attempt.terminal_failure or {}).get("evidence_source") == "platform"
+    )
+
+
 def emit_harness_authoring_usage(attempt: HostedHarnessAttempt, report: dict) -> None:
     try:
-        from simulate.services.harness_failure_attribution import (
-            Attribution,
-            attribution_enabled,
-        )
+        from simulate.services.harness_failure_attribution import attribution_enabled
     except ModuleNotFoundError:
-
-        class Attribution:  # type: ignore[no-redef]
-            PLATFORM_INTERNAL = "platform_internal"
 
         def attribution_enabled() -> bool:
             return False
 
-    if (
-        getattr(attempt, "failure_attribution", None) == Attribution.PLATFORM_INTERNAL
-        and (attempt.terminal_failure or {}).get("evidence_source") == "platform"
-    ):
+    if authoring_is_uncharged(attempt):
         logger.info(
             "uncharged authoring attempt=%s incident=%s",
             attempt.id,

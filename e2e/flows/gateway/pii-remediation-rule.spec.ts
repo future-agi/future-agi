@@ -51,7 +51,7 @@ async function openRulesView(page: Page): Promise<void> {
   await page.getByRole('menuitem', { name: /AI Gateway/i }).click({ timeout: UI_READY });
   await page.getByRole('link', { name: 'Guardrails', exact: true }).click({ timeout: UI_READY });
   await page.getByRole('tab', { name: 'Rules', exact: true }).click({ timeout: UI_READY });
-  await expect(page).toHaveURL(/\/dashboard\/gateway\/guardrails\/rules\/?$/, { timeout: UI_READY });
+  await expect(page).toHaveURL(/\/dashboard\/gateway\/guardrails(?:\/rules)?\/?$/, { timeout: UI_READY });
 }
 
 test('GW-E2E-057: the gateway reports guardrails on and the PII rule saves Redact, then None removes remediation', {

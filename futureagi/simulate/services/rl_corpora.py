@@ -26,7 +26,7 @@ import re
 import tarfile
 import tempfile
 from bisect import bisect_right
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn, overload
@@ -844,6 +844,7 @@ def byo_corpus_suites(
     *,
     environment_name_filter: str | None = None,
     suite_name_filter: str | None = None,
+    suite_ids: Collection[Any] | None = None,
 ) -> Iterator[HarnessSuiteRelease]:
     """Yield caller's own BYO corpus suites that pass ``require_corpus_source`` and split minimums."""
     if not getattr(settings, "RL_BYO_CORPORA", False) or organization is None:
@@ -862,6 +863,11 @@ def byo_corpus_suites(
         filters["environment__name"] = environment_name_filter
     if suite_name_filter is not None:
         filters["name"] = suite_name_filter
+    if suite_ids is not None:
+        wanted = list(suite_ids)
+        if not wanted:
+            return
+        filters["id__in"] = wanted
 
     queryset = (
         HarnessSuiteRelease.no_workspace_objects.filter(**filters)

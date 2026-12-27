@@ -12,12 +12,15 @@ const maxUsageScanBytes = 16 << 10
 // buffering it. Priced at zero, a stream would be logged as if that were its
 // real cost — worse than not billing it.
 type StreamUsageScanner struct {
-	tail []byte
+	tail  []byte
+	media bool // an event had inline data or a file, such as an image
 }
 
-// Write feeds a relayed chunk to the scanner.
+// Write feeds a relayed chunk, a whole event, to the scanner.
 func (s *StreamUsageScanner) Write(chunk []byte) {
-	s.tail = append(s.tail, chunk...)
+	s.media = s.media || holdsMedia(chunk)
+	// The rest of a large event would stay in the memory behind the tail.
+	s.tail = append(s.tail, chunk[max(len(chunk)-maxUsageScanBytes, 0):]...)
 	if len(s.tail) > maxUsageScanBytes {
 		s.tail = s.tail[len(s.tail)-maxUsageScanBytes:]
 	}

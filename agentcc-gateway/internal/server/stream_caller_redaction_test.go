@@ -12,9 +12,9 @@ import (
 
 // Request-scoped provider credentials recorded on rc — including values
 // containing quotes, backticks, angle brackets, or backslashes that arrive
-// partly percent-encoded — must be redacted in caller-facing SSE error events
-// across chat, completions, responses, and assistants stream relays while
-// keeping diagnostic text and caller key-shaped tokens intact.
+// partly percent-encoded — and key-shaped values must be redacted in
+// caller-facing SSE error events across chat, completions, responses, and
+// assistants stream relays while keeping diagnostic text intact.
 func TestStreamErrorEventsApplyCallerScopedRedaction(t *testing.T) {
 	orgKey := `org"key` + "`" + `<val>\tail-` + strings.Repeat("7", 12)
 	partlyEncoded := `org%22key` + "`" + `<val>%5Ctail-` + strings.Repeat("7", 12)
@@ -34,11 +34,11 @@ func TestStreamErrorEventsApplyCallerScopedRedaction(t *testing.T) {
 		if strings.Contains(body, orgKey) || strings.Contains(body, partlyEncoded) || strings.Contains(body, strings.Repeat("7", 12)) {
 			t.Errorf("%s kept request-scoped provider credential in error event: %s", label, body)
 		}
-		if !strings.Contains(body, "upstream rejected REDACTED and REDACTED") {
+		if !strings.Contains(body, "upstream rejected REDACTED and REDACTED; caller REDACTED") {
 			t.Errorf("%s missing redacted diagnostic text: %s", label, body)
 		}
-		if !strings.Contains(body, callerKey) {
-			t.Errorf("%s rewrote caller key-shaped token: %s", label, body)
+		if strings.Contains(body, callerKey) {
+			t.Errorf("%s kept key-shaped value in error event: %s", label, body)
 		}
 	}
 

@@ -1,0 +1,169 @@
+eval_id: 287
+name: security_scan_findings
+display_name: "Security Scan Findings"
+description: Runs pure-Python AST static code checks for unsafe patterns (dynamic evaluation, shell invocation, unsafe deserialization, weak hashes, hardcoded credentials) and scores cleanliness in [0, 1].
+criteria: Evaluates Python source code for static safety findings weighted by severity; code with zero findings scores 1.0.
+eval_tags:
+- Code
+- Static Analysis
+- Security
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Python source code string (or JSON list of pre-computed findings with severity).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import ast
+        import json
+
+        weights = {"HIGH": 0.4, "MEDIUM": 0.2, "LOW": 0.1}
+
+        def _score_findings(findings):
+            penalty = 0.0
+            counts = {"HIGH": 0, "MEDIUM": 0, "LOW": 0}
+            for item in findings:
+                sev = str(item.get("severity", "LOW")).strip().upper()
+                if sev not in weights:
+                    sev = "LOW"
+                counts[sev] += 1
+                penalty += weights[sev]
+            score = round(max(0.0, 1.0 - penalty), 4)
+            return {
+                "score": score,
+                "reason": (
+                    f"Static scan findings: {len(findings)} total "
+                    f"(HIGH={counts['HIGH']}, MEDIUM={counts['MEDIUM']}, "
+                    f"LOW={counts['LOW']}; score {score:.4f})"
+                ),
+            }
+
+        precomputed = kwargs.get("findings")
+        if isinstance(precomputed, list):
+            return _score_findings(
+                [item for item in precomputed if isinstance(item, dict)]
+            )
+
+        code = kwargs.get("code_after")
+        if code is None:
+            code = output
+
+        if isinstance(code, list):
+            return _score_findings([item for item in code if isinstance(item, dict)])
+        if isinstance(code, dict) and isinstance(code.get("findings"), list):
+            return _score_findings(
+                [item for item in code["findings"] if isinstance(item, dict)]
+            )
+        if not isinstance(code, str) or not code.strip():
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no Python source code or findings provided",
+            }
+
+        stripped = code.strip()
+        if stripped.startswith("["):
+            try:
+                parsed_list = json.loads(stripped)
+                if isinstance(parsed_list, list):
+                    return _score_findings(
+                        [item for item in parsed_list if isinstance(item, dict)]
+                    )
+            except (json.JSONDecodeError, ValueError):
+                pass
+
+        try:
+            tree = ast.parse(code)
+        except SyntaxError as exc:
+            raise ValueError(f"Cannot parse Python code: {exc}") from exc
+
+        findings = []
+
+        def _call_name(node):
+            if isinstance(node, ast.Name):
+                return node.id
+            if isinstance(node, ast.Attribute):
+                prefix = _call_name(node.value)
+                return f"{prefix}.{node.attr}" if prefix else node.attr
+            return ""
+
+        secret_names = ("password", "passwd", "secret", "api_key", "token")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                cname = _call_name(node.func)
+                if cname in ("eval", "exec"):
+                    findings.append({"rule": "dynamic_eval", "severity": "HIGH"})
+                elif cname in (
+                    "pickle.loads",
+                    "pickle.load",
+                    "marshal.loads",
+                    "marshal.load",
+                ):
+                    findings.append({"rule": "unsafe_deserialize", "severity": "HIGH"})
+                elif cname in ("os.system", "os.popen"):
+                    findings.append({"rule": "os_shell", "severity": "HIGH"})
+                elif cname.startswith("subprocess."):
+                    for kw in node.keywords:
+                        if (
+                            kw.arg == "shell"
+                            and isinstance(kw.value, ast.Constant)
+                            and kw.value.value is True
+                        ):
+                            findings.append(
+                                {"rule": "subprocess_shell", "severity": "HIGH"}
+                            )
+                elif cname == "yaml.load":
+                    has_safe_loader = False
+                    for kw in node.keywords:
+                        if kw.arg == "Loader" and "Safe" in _call_name(kw.value):
+                            has_safe_loader = True
+                    if not has_safe_loader:
+                        findings.append({"rule": "unsafe_yaml_load", "severity": "HIGH"})
+                elif cname in ("hashlib.md5", "hashlib.sha1"):
+                    findings.append({"rule": "weak_hash", "severity": "MEDIUM"})
+                elif cname == "tempfile.mktemp":
+                    findings.append({"rule": "insecure_mktemp", "severity": "MEDIUM"})
+                elif cname.startswith("requests."):
+                    for kw in node.keywords:
+                        if (
+                            kw.arg == "verify"
+                            and isinstance(kw.value, ast.Constant)
+                            and kw.value.value is False
+                        ):
+                            findings.append(
+                                {"rule": "tls_verify_disabled", "severity": "MEDIUM"}
+                            )
+                elif cname.endswith(".execute") and node.args:
+                    first = node.args[0]
+                    if isinstance(first, ast.JoinedStr) or (
+                        isinstance(first, ast.BinOp)
+                        and isinstance(first.op, (ast.Mod, ast.Add))
+                    ):
+                        findings.append({"rule": "formatted_sql", "severity": "HIGH"})
+            elif isinstance(node, ast.Assign):
+                if isinstance(node.value, ast.Constant) and isinstance(
+                    node.value.value, str
+                ) and node.value.value.strip():
+                    for target in node.targets:
+                        if isinstance(target, ast.Name):
+                            low = target.id.lower()
+                            if any(tok in low for tok in secret_names):
+                                findings.append(
+                                    {"rule": "hardcoded_secret", "severity": "LOW"}
+                                )
+            elif isinstance(node, ast.ExceptHandler):
+                if node.type is None and len(node.body) == 1 and isinstance(
+                    node.body[0], ast.Pass
+                ):
+                    findings.append({"rule": "bare_except_pass", "severity": "LOW"})
+
+        return _score_findings(findings)

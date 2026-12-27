@@ -9,10 +9,11 @@
 
 import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Box,
   Button,
+  Link,
   Stack,
   Table,
   TableBody,
@@ -25,7 +26,9 @@ import { enqueueSnackbar } from "notistack";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
 import axios from "src/utils/axios";
+import { RouterLink } from "src/routes/components";
 import { useOrganization } from "src/contexts/OrganizationContext";
+import { logStorageHref } from "src/sections/gateway/settings/settingsLinks";
 import {
   formatUsdCents,
   moneySign,
@@ -45,6 +48,7 @@ import {
   normalizeLogStorageMode,
   resolveGatewayLogStorageOptions,
 } from "./retentionConstants";
+import { useRetentionReadAgain, wasRefused } from "./useRetentionReadAgain";
 import RetentionChangeDialog from "./RetentionChangeDialog";
 
 const ORG_ADMIN_LEVEL = 8;
@@ -79,7 +83,8 @@ function logModeLabel(mode, modeOptions) {
       : opt.label;
 }
 
-function formatRowStatus(row, modeOptions) {
+/** The status of a row. ``canChange``: its dialog can end the storage. */
+function formatRowStatus(row, modeOptions, canChange) {
   const days = finiteNumber(row.days);
   const included = finiteNumber(row.included_days);
   const rate = row.extension_usd_per_gb_month ?? row.rate_usd_per_gb_mo ?? null;
@@ -92,6 +97,25 @@ function formatRowStatus(row, modeOptions) {
   }
 
   if (row.data_type === "gateway_logs") {
+    if (row.mode_of_gateway_config) {
+      const [{ label }] = resolveGatewayLogStorageOptions([
+        row.mode_of_gateway_config,
+      ]);
+      if (canChange) return `${label} · stored, set in the gateway config`;
+      return (
+        <>
+          {`${label} · stored, set in the `}
+          <Link
+            component={RouterLink}
+            href={logStorageHref()}
+            color="text.link"
+            underline="hover"
+          >
+            gateway config
+          </Link>
+        </>
+      );
+    }
     const modeText = logModeLabel(
       row.gateway_log_storage_mode ?? row.log_storage_mode,
       modeOptions,
@@ -132,6 +156,9 @@ function buildRows(apiData, normalizedPlan) {
     apiData?.gateway_log_storage?.mode ||
     apiData?.log_storage_mode ||
     null;
+  // Logs are stored in this mode while none is saved here.
+  const modeOfGatewayConfig =
+    apiData?.gateway_log_storage?.mode_of_gateway_config || undefined;
   const topLevelAllowCustomDays = Boolean(apiData?.allow_custom_days);
 
   if (serverRows && serverRows.length > 0) {
@@ -146,7 +173,8 @@ function buildRows(apiData, normalizedPlan) {
         row.extension_usd_per_gb_month ?? row.rate_usd_per_gb_mo ?? defaultRate;
       const rowLogMode =
         dataType === "gateway_logs"
-          ? row.gateway_log_storage_mode ||
+          ? modeOfGatewayConfig ||
+            row.gateway_log_storage_mode ||
             row.log_storage_mode ||
             topLevelLogMode
           : undefined;
@@ -162,6 +190,8 @@ function buildRows(apiData, normalizedPlan) {
         rate_usd_per_gb_mo: rowRate,
         gateway_log_storage_mode: rowLogMode,
         log_storage_mode: rowLogMode,
+        mode_of_gateway_config:
+          dataType === "gateway_logs" ? modeOfGatewayConfig : undefined,
         allow_custom_days: Boolean(
           row.allow_custom_days ?? topLevelAllowCustomDays,
         ),
@@ -191,7 +221,7 @@ function buildRows(apiData, normalizedPlan) {
   }));
 }
 
-function computeCostBreakdown(retentionData, includedDays) {
+function computeCostBreakdown(retentionData) {
   if (!retentionData || typeof retentionData !== "object") {
     return {
       showRetentionLine: false,
@@ -206,21 +236,9 @@ function computeCostBreakdown(retentionData, includedDays) {
   const serverRows = Array.isArray(retentionData.data_types)
     ? retentionData.data_types
     : [];
-  const hasExplicitRowCosts = serverRows.some(
-    (r) => r.monthly_cost_usd != null || r.measured === false,
-  );
   const measuredRowCosts = serverRows
     .map((r) => r.monthly_cost_usd)
     .filter((v) => v != null && v !== "");
-  const anyRowUnmeasured = serverRows.some(
-    (r) =>
-      r.measured === false ||
-      (finiteNumber(r.days) != null &&
-        finiteNumber(r.days) >
-          (finiteNumber(r.included_days) ?? includedDays) &&
-        r.monthly_cost_usd == null &&
-        hasExplicitRowCosts),
-  );
 
   const gwStorage = retentionData.gateway_log_storage;
   const gwCost = gwStorage?.monthly_cost_usd ?? null;
@@ -230,8 +248,7 @@ function computeCostBreakdown(retentionData, includedDays) {
   const gwHasPositiveCost = gwCost != null && moneySign(gwCost) > 0;
   const showGatewayLogLine = gwHasPositiveCost || gwUnmeasured;
 
-  const costCompleteFlag = retentionData.cost_complete;
-  const retentionUnmeasured = costCompleteFlag === false || anyRowUnmeasured;
+  const retentionUnmeasured = retentionData.cost_complete === false;
 
   let retentionAmount = null;
   if (measuredRowCosts.length > 0) {
@@ -259,7 +276,6 @@ function computeCostBreakdown(retentionData, includedDays) {
 
 export default function DataRetentionSection({ plan }) {
   const headingId = useId();
-  const queryClient = useQueryClient();
   const { orgLevel } = useOrganization();
   const canEdit = isOrgAdminLevel(orgLevel);
   const [editingRow, setEditingRow] = useState(null);
@@ -284,6 +300,7 @@ export default function DataRetentionSection({ plan }) {
     meta: { errorHandled: true },
   });
 
+  const { readAgain, readWhatIsSaved } = useRetentionReadAgain();
   const cancelPendingMutation = useMutation({
     mutationFn: (row) =>
       axios.post(updateUrl, {
@@ -291,12 +308,11 @@ export default function DataRetentionSection({ plan }) {
         days: row.days,
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-retention"] });
-      queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
-      queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+      readAgain();
       enqueueSnackbar("Scheduled shortening cancelled", { variant: "success" });
     },
     onError: (err) => {
+      if (!wasRefused(err)) return readWhatIsSaved();
       const reason =
         err?.response?.data?.result ??
         err?.result ??
@@ -308,6 +324,7 @@ export default function DataRetentionSection({ plan }) {
           : "Could not cancel scheduled shortening",
         { variant: "error" },
       );
+      return undefined;
     },
   });
 
@@ -345,7 +362,7 @@ export default function DataRetentionSection({ plan }) {
     showGatewayLogLine,
     gatewayLogAmount,
     gatewayLogUnmeasured,
-  } = computeCostBreakdown(retentionData, includedDays);
+  } = computeCostBreakdown(retentionData);
   const planMinUsd = retentionData?.plan_minimum_usd ?? null;
   const hasPlanMin = planMinUsd != null && moneySign(planMinUsd) > 0;
   const countsTowardMinimum = retentionData?.counts_toward_minimum;
@@ -479,7 +496,11 @@ export default function DataRetentionSection({ plan }) {
                         color="text.secondary"
                         sx={TABULAR}
                       >
-                        {formatRowStatus(row, gatewayLogModeOptions)}
+                        {formatRowStatus(
+                          row,
+                          gatewayLogModeOptions,
+                          canChangeRow,
+                        )}
                       </Typography>
                     </TableCell>
                     <TableCell align="right" sx={cellSx}>

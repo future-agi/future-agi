@@ -3,6 +3,7 @@ Tests for the spend-summary endpoint used by the gateway to seed
 budget counters on startup.
 """
 
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -11,7 +12,13 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from agentcc.models import AgentccAPIKey, AgentccRequestLog
+from accounts.models.organization import Organization
+from agentcc.models import (
+    AgentccAPIKey,
+    AgentccRequestLog,
+    AgentccRequestMetricBucket,
+    AgentccSpendLedger,
+)
 
 ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 
@@ -223,6 +230,217 @@ class TestSpendSummary:
         assert orgs[str(org2.id)]["total_spend"] == pytest.approx(99.0, abs=0.01)
         assert orgs[str(org2.id)]["per_key"] == {}
 
+    @pytest.fixture
+    def spending_organizations(self, db, now):
+        """Five organizations with spend, two of them only in metric buckets."""
+        spend = {}
+        for number in range(1, 8):
+            org = Organization.objects.create(name=f"Org {number}")
+            cost = Decimal(number)
+            if number <= 3:
+                AgentccRequestLog.objects.create(
+                    organization=org,
+                    request_id=f"req-page-{number}",
+                    model="gpt-4o",
+                    user_id="alice",
+                    cost=cost,
+                    started_at=now,
+                    status_code=200,
+                )
+                spend[str(org.id)] = float(cost)
+            elif number <= 5:
+                AgentccRequestMetricBucket.no_workspace_objects.create(
+                    organization=org,
+                    bucket_start=now.replace(second=0, microsecond=0),
+                    model="gpt-4o",
+                    provider="openai",
+                    request_count=1,
+                    cost=cost,
+                )
+                spend[str(org.id)] = float(cost)
+        return spend
+
+    @pytest.mark.parametrize("page_size", [1, 2, 4, 5, 6])
+    def test_the_pages_together_are_the_whole_summary(
+        self, admin_client, spending_organizations, page_size
+    ):
+        whole = admin_client.get("/agentcc/spend-summary/").json()["result"]
+        assert "next_cursor" not in whole
+        assert {
+            org_id: org["total_spend"] for org_id, org in whole["orgs"].items()
+        } == spending_organizations
+
+        joined, sizes, cursor = {}, [], None
+        while cursor != "":
+            query = {"period": "monthly", "page_size": page_size}
+            if cursor:
+                query["cursor"] = cursor
+            response = admin_client.get("/agentcc/spend-summary/", query)
+            assert response.status_code == status.HTTP_200_OK, response.json()
+            page = response.json()["result"]
+            assert page["period_start"] == whole["period_start"]
+            assert not joined.keys() & page["orgs"].keys()
+            joined.update(page["orgs"])
+            sizes.append(len(page["orgs"]))
+            cursor = page["next_cursor"]
+
+        assert joined == whole["orgs"]
+        full, rest = divmod(5, page_size)
+        assert sizes == [page_size] * full + ([rest] if rest else [])
+
+    @pytest.mark.parametrize("paging", [{}, {"page_size": 2}])
+    def test_one_organization_can_be_asked_for(
+        self, admin_client, spending_organizations, paging
+    ):
+        def orgs(org_id):
+            query = {"period": "total", "org_id": org_id, **paging}
+            response = admin_client.get("/agentcc/spend-summary/", query)
+            assert response.status_code == status.HTTP_200_OK, response.json()
+            assert not response.json()["result"].get("next_cursor")
+            return response.json()["result"]["orgs"]
+
+        for org_id, spend in spending_organizations.items():
+            assert {k: v["total_spend"] for k, v in orgs(org_id).items()} == {
+                org_id: spend
+            }
+        assert orgs("00000000-0000-0000-0000-000000000000") == {}
+
+    @pytest.mark.parametrize("paging", [{}, {"page_size": 1}])
+    @pytest.mark.parametrize("of_one", [False, True])
+    def test_the_windows_together_are_the_whole_summary(
+        self, admin_client, organization, workspace, now, paging, of_one
+    ):
+        """A caller can read a period in pieces: each request is in one of them."""
+        other = Organization.objects.create(name="Other")
+        edges = [now - timedelta(days=days) for days in (400, 40, 2)]
+        edges[1] = edges[1].replace(hour=0, minute=0, second=0, microsecond=0)
+        for org in (organization, other):
+            for number, at in enumerate(
+                [edges[0] - timedelta(days=900), *edges]
+                + [edge - timedelta(microseconds=1) for edge in edges]
+                + [now]
+            ):
+                AgentccRequestLog.objects.create(
+                    organization=org,
+                    workspace=workspace if org == organization else None,
+                    request_id=f"req-{number}",
+                    model=f"model-{number % 2}",
+                    metadata={"auth_key_name": f"key-{number % 3}"},
+                    user_id="alice",
+                    started_at=at,
+                    cost=Decimal(2**number),
+                    status_code=200,
+                )
+                AgentccRequestMetricBucket.objects.create(
+                    organization=org,
+                    bucket_start=at,
+                    model=f"model-{number}",
+                    request_count=1,
+                    cost=Decimal(2 ** (number + 8)),
+                )
+                AgentccSpendLedger.no_workspace_objects.create(
+                    organization=org,
+                    spend_date=at.date(),
+                    key_name=f"key-{number % 3}",
+                    user_id="alice",
+                    model=f"model-{number}",
+                    request_count=1,
+                    cost=Decimal(2 ** (number + 16)),
+                )
+
+        def read(**query):
+            if of_one:
+                query["org_id"] = str(organization.id)
+            orgs, cursor = {}, None
+            while cursor != "":
+                page = {"cursor": cursor} if cursor else {}
+                response = admin_client.get(
+                    "/agentcc/spend-summary/",
+                    {"period": "total", **query, **paging, **page},
+                )
+                assert response.status_code == status.HTTP_200_OK, response.json()
+                result = response.json()["result"]
+                assert {k: v for k, v in result.items() if k in ("since", "until")} == {
+                    k: v for k, v in query.items() if k in ("since", "until")
+                }
+                orgs.update(result["orgs"])
+                cursor = result.get("next_cursor", "")
+            return orgs
+
+        bounds = [None, *(edge.isoformat() for edge in edges), None]
+        added: dict = {}
+        for since, until in zip(bounds, bounds[1:], strict=False):
+            window = {"since": since, "until": until}
+            piece = read(**{k: v for k, v in window.items() if v})
+            assert len(piece) == (1 if of_one else 2)
+            for org_id, spend in piece.items():
+                total = added.setdefault(org_id, {"total_spend": 0.0})
+                total["total_spend"] += spend["total_spend"]
+                for level in ("per_key", "per_user", "per_model"):
+                    for name, cost in spend[level].items():
+                        names = total.setdefault(level, {})
+                        names[name] = names.get(name, 0.0) + cost
+
+        whole = read()
+        assert added == whole
+        assert whole[str(organization.id)]["total_spend"] == 2**24 - 1
+
+    def test_a_day_of_the_ledger_is_in_one_of_its_hours(
+        self, admin_client, organization
+    ):
+        day = datetime(2026, 1, 5, tzinfo=UTC)
+        AgentccSpendLedger.no_workspace_objects.create(
+            organization=organization, spend_date=day.date(), cost=Decimal("7")
+        )
+        spent = []
+        for hour in range(-1, 25):
+            window = {
+                "since": (day + timedelta(hours=hour)).isoformat(),
+                "until": (day + timedelta(hours=hour + 1)).isoformat(),
+            }
+            response = admin_client.get(
+                "/agentcc/spend-summary/", {"period": "total", **window}
+            )
+            if orgs := response.json()["result"]["orgs"]:
+                spent.append((hour, orgs[str(organization.id)]["total_spend"]))
+        assert spent == [(0, 7.0)]
+
+    def test_a_window_does_not_widen_the_period(
+        self, admin_client, organization, workspace, now
+    ):
+        AgentccRequestLog.objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="req-old",
+            model="gpt-4o",
+            started_at=now - timedelta(days=400),
+            cost=Decimal("3"),
+            status_code=200,
+        )
+        query = {"since": (now - timedelta(days=500)).isoformat()}
+        for period, orgs in (("daily", 0), ("total", 1)):
+            response = admin_client.get(
+                "/agentcc/spend-summary/", {"period": period, **query}
+            )
+            assert len(response.json()["result"]["orgs"]) == orgs
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            {"page_size": 0},
+            {"page_size": 1001},
+            {"page_size": 2, "cursor": "not-an-id"},
+            {"cursor": "00000000-0000-0000-0000-000000000000"},
+            {"org_id": "not-an-id"},
+            {"since": "yesterday"},
+            {"since": "2026-01-02T00:00:00Z", "until": "2026-01-01T00:00:00Z"},
+            {"since": "2026-01-01T00:00:00Z", "until": "2026-01-01T00:00:00Z"},
+        ],
+    )
+    def test_an_unusable_page_request_is_refused(self, admin_client, db, query):
+        response = admin_client.get("/agentcc/spend-summary/", query)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
     def test_zero_cost_logs_excluded(
         self, admin_client, organization, workspace, now, db
     ):
@@ -292,6 +510,14 @@ class TestSpendSummary:
         assert str(organization.id) in orgs
         assert str(second_organization.id) not in orgs
         assert orgs[str(organization.id)]["total_spend"] == pytest.approx(0.094)
+
+        paged = auth_client.get("/agentcc/spend-summary/?period=daily&page_size=1")
+        assert paged.json()["result"]["orgs"] == orgs
+        assert paged.json()["result"]["next_cursor"] == ""
+        other = auth_client.get(
+            f"/agentcc/spend-summary/?org_id={second_organization.id}"
+        )
+        assert other.json()["result"]["orgs"] == {}
 
     def test_console_user_bearer_jwt_receives_only_own_org_spend(
         self, user, db, organization

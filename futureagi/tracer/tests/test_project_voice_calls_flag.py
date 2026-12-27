@@ -9,6 +9,7 @@ import pytest
 from rest_framework import status
 
 from model_hub.models.ai_model import AIModel
+from tracer.models.attachment import AttachmentScope
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.serializers.project import ProjectDetailResponseSerializer
 from tracer.services.clickhouse.read_budget import ReadDeadline
@@ -222,3 +223,83 @@ def test_retrieve_text_project_and_probe_error_fail_open_to_false(
         )
     assert resp_err.status_code == status.HTTP_200_OK
     assert resp_err.json()["result"]["has_voice_calls"] is False
+
+
+def test_retrieve_attachment_enabled_observe_project_keeps_trace_grid_mode(
+    auth_client, organization, workspace
+):
+    project = _make_project(
+        organization,
+        workspace,
+        "SDK Voice With Attachments",
+        source=ProjectSourceChoices.PROTOTYPE.value,
+    )
+    scope = AttachmentScope.objects.create(
+        organization=organization,
+        workspace=workspace,
+        project=project,
+        enabled=True,
+    )
+    with (
+        patch("tracer.views.project._project_has_traces", return_value=True),
+        patch(
+            "tracer.views.trace._has_recent_voice_only_roots", return_value=True
+        ) as probe,
+    ):
+        response = auth_client.get(
+            f"/tracer/project/{project.id}/",
+            {"include_has_traces": "true"},
+        )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["result"]["has_voice_calls"] is False
+    probe.assert_not_called()
+
+    # Disabled attachment scope keeps SDK voice-call grid detection active.
+    AttachmentScope.objects.filter(pk=scope.pk).update(
+        enabled=False,
+        policy_version=scope.policy_version + 1,
+    )
+    with (
+        patch("tracer.views.project._project_has_traces", return_value=True),
+        patch(
+            "tracer.views.trace._has_recent_voice_only_roots", return_value=True
+        ) as probe,
+    ):
+        response_disabled = auth_client.get(
+            f"/tracer/project/{project.id}/",
+            {"include_has_traces": "true"},
+        )
+
+    assert response_disabled.status_code == status.HTTP_200_OK
+    assert response_disabled.json()["result"]["has_voice_calls"] is True
+    probe.assert_called_once()
+
+
+def test_retrieve_simulator_project_with_attachments_stays_in_voice_call_mode(
+    auth_client, organization, workspace
+):
+    project = _make_project(
+        organization,
+        workspace,
+        "Simulator With Attachments",
+        source=ProjectSourceChoices.SIMULATOR.value,
+    )
+    AttachmentScope.objects.create(
+        organization=organization,
+        workspace=workspace,
+        project=project,
+        enabled=True,
+    )
+    with (
+        patch("tracer.views.project._project_has_traces", return_value=True),
+        patch("tracer.views.trace._has_recent_voice_only_roots") as probe,
+    ):
+        response = auth_client.get(
+            f"/tracer/project/{project.id}/",
+            {"include_has_traces": "true"},
+        )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["result"]["has_voice_calls"] is True
+    probe.assert_not_called()

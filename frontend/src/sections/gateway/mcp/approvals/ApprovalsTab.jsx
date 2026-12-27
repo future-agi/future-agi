@@ -28,6 +28,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import { Link as RouterLink } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import { buildMcpCallLogsHref } from "../calls/mcpAnalyticsData";
+import { virtualServerNames } from "../calls/toolCalls";
 import { FAB_GUTTER_VAR } from "src/sections/common/ux/useFabGutter";
 import { GatewayStatusChip } from "../../components/frame";
 import EventTime from "../../components/EventTime";
@@ -45,6 +46,8 @@ import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { useMCPStatus } from "../hooks/useMCPConfig";
 import { toolCallFeatures } from "../hooks/useMCPToolCallFeatures";
 import ActionPreview, { ExactApprovalArguments } from "./ActionPreview.jsx";
+import { ApprovalStoreLink } from "./ApprovalStoreNotice";
+import { NO_STORE_UNAVAILABLE } from "./approvalStore";
 import { hasPrivateArgument } from "./actionPreview";
 import {
   approvalRoutesReady,
@@ -70,6 +73,10 @@ const UNAVAILABLE = {
   503: "Approvals need Redis, and this deployment's gateway has no working Redis connection. If you run this deployment, give the gateway process its Redis connection (AGENTCC_REDIS_ADDRESS, and AGENTCC_REDIS_PASSWORD if your Redis needs one), then restart the gateway. Approval state could not be refreshed. Decisions are disabled until Refresh succeeds.",
 };
 const unavailableText = (error) => {
+  // The gateway was started without any Redis, so a working connection is not
+  // what it lacks.
+  if (error?.statusCode === 503 && error?.message === NO_STORE_UNAVAILABLE)
+    return NO_STORE_UNAVAILABLE;
   const copy = UNAVAILABLE[error?.statusCode];
   return typeof copy === "string" && error?.message === copy ? copy : null;
 };
@@ -199,19 +206,11 @@ function requesterLabel(row, keyNames) {
 
 function VirtualServerLabel({ id, config }) {
   if (!id) return "Virtual server not identified";
-  const servers = config?.mcp?.virtual_servers || {};
-  // A keyed server wins over another server's stored ID. Like Tool calls,
-  // fall back to the configured slug when the matching entry has no title.
-  const match = Object.hasOwn(servers, id)
-    ? [id, servers[id]]
-    : Object.entries(servers).find(([, entry]) => entry?.id === id);
-  if (match) {
-    const [slug, entry] = match;
-    if ((entry?.title == null || entry.title === "") && slug !== id)
-      return `Virtual server: ${slug}`;
-    const title = typeof entry?.title === "string" ? entry.title.trim() : "";
-    if (title && title !== id) return `Virtual server: ${title}`;
-  }
+  // The same lookup as Tool calls: a stored id first, then the server's name,
+  // and its title when it has one, else its name.
+  const name = virtualServerNames(config?.mcp)[id];
+  const match = name !== undefined;
+  if (match) return `Virtual server: ${name}`;
   return (
     <Tooltip describeChild title="This server was removed or you can't see it.">
       <Box
@@ -818,7 +817,9 @@ export default function ApprovalsTab({ gatewayId }) {
             {endUser}
           </Typography>
         )}
-        {!reviewable(row) && (
+        {/* Another person's request comes without its fingerprint to a person
+            who cannot decide it, so only an Owner or Admin is told. */}
+        {canEdit && !reviewable(row) && (
           <Alert severity="warning">
             Request identity is incomplete. Refresh before deciding.
           </Alert>
@@ -939,6 +940,12 @@ export default function ApprovalsTab({ gatewayId }) {
         (unavailable ? (
           <Alert severity="error" action={tryAgain}>
             {unavailable}
+            {unavailable === NO_STORE_UNAVAILABLE && (
+              <>
+                {" "}
+                <ApprovalStoreLink />
+              </>
+            )}
           </Alert>
         ) : (
           <Alert severity="error" action={tryAgain}>

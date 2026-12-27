@@ -39,13 +39,13 @@ func (a *Admission) ActualSpend(rc *models.RequestContext) (int64, bool) {
 	// provider_busy refusal. It describes the last completed attempt, not an
 	// entire chain; skipped fallback entries do not overwrite that evidence.
 	last := len(attempts) - 1
-	for last >= 0 && attempts[last].Outcome == models.OutcomeSkipped {
+	for last >= 0 && (attempts[last].Outcome == models.OutcomeSkipped || attempts[last].NotSent) {
 		last--
 	}
 	var actual int64
 	metered := false
 	for i, attempt := range attempts {
-		if attempt.Outcome == models.OutcomeSkipped {
+		if attempt.Outcome == models.OutcomeSkipped || attempt.NotSent {
 			continue
 		}
 		if i == last && capUndispatchedBusy(attempt, rc.Billing.BusyCredential) {

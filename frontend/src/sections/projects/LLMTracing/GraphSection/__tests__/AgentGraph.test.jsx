@@ -1415,3 +1415,56 @@ describe("AgentGraph folded node member count", () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+
+describe("AgentGraph aggregate node non-filterability", () => {
+  it("uses default cursor on folded aggregate and sentinel nodes and pointer on ordinary nodes", () => {
+    const { unmount } = render(<AgentNode data={foldedNode(37)} />);
+    const aggregateBox =
+      screen.getByText("Other nodes").parentElement.parentElement.parentElement;
+    expect(getComputedStyle(aggregateBox).cursor).toBe("default");
+    unmount();
+
+    const { unmount: unmountSentinel } = render(
+      <AgentNode data={canonicalNode("__start__", "start", { name: "Start" })} />,
+    );
+    const sentinelBox =
+      screen.getByText("Start").parentElement.parentElement.parentElement;
+    expect(getComputedStyle(sentinelBox).cursor).toBe("default");
+    unmountSentinel();
+
+    render(<AgentNode data={canonicalNode("agent:a")} />);
+    const normalBox =
+      screen.getByText("a").parentElement.parentElement.parentElement;
+    expect(getComputedStyle(normalBox).cursor).toBe("pointer");
+  });
+
+  it("ignores clicks on aggregate and sentinel nodes while forwarding normal nodes", () => {
+    const onNodeClick = vi.fn();
+    render(
+      <AgentGraph
+        data={collapsedGraph()}
+        isLoading={false}
+        isError={false}
+        onNodeClick={onNodeClick}
+      />,
+    );
+
+    const flowNodes = reactFlowProps.last.nodes;
+    const aggregateFlowNode = flowNodes.find(
+      (node) => node.id === "aggregate:other",
+    );
+    const normalFlowNode = flowNodes.find((node) => node.id === "agent:a");
+
+    reactFlowProps.last.onNodeClick({}, aggregateFlowNode);
+    reactFlowProps.last.onNodeClick(
+      {},
+      { data: { id: "aggregate:type-only", type: "aggregate" } },
+    );
+    reactFlowProps.last.onNodeClick({}, { data: { id: "__start__", type: "start" } });
+    expect(onNodeClick).not.toHaveBeenCalled();
+
+    reactFlowProps.last.onNodeClick({}, normalFlowNode);
+    expect(onNodeClick).toHaveBeenCalledTimes(1);
+    expect(onNodeClick).toHaveBeenCalledWith(normalFlowNode.data);
+  });
+});

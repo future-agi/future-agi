@@ -544,6 +544,7 @@ describe("AI Gateway overview", () => {
     ["Cost", "/dashboard/gateway/analytics/cost"],
     ["Avg latency", "/dashboard/gateway/analytics/latency"],
     ["Error rate", "/dashboard/gateway/analytics/errors"],
+    ["Cache hit rate", "/dashboard/gateway/providers/cache"],
   ])("opens Analytics from the %s figure", async (label, href) => {
     renderPage();
     const kpis = within(screen.getByTestId("overview-kpis"));
@@ -1435,7 +1436,7 @@ describe("GatewayOverviewPage request logging banner", () => {
     );
     expect(
       within(banner).getByRole("link", { name: "Gateway settings" }),
-    ).toHaveAttribute("href", "/dashboard/gateway/settings");
+    ).toHaveAttribute("href", "/dashboard/gateway/settings?section=logging");
   });
 
   it("shows RequestLoggingOffBanner when only gateway_log_storage_mode is off", () => {

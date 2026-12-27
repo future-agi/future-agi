@@ -41,6 +41,8 @@ import { formatPercent } from "../utils/formatters";
 import { DetailRow, DetailSection } from "../providers/ui/DetailRows";
 import FaIcon from "../providers/ui/FaIcon";
 import { copyText } from "../models/copyText";
+import { API_KEY_ENV } from "../overview/quickstart";
+import { PLACEHOLDER_BASE_URL, trimBaseUrl } from "../utils/snippetBaseUrl";
 import { RESERVED_KEY_METADATA, canRotate } from "./rotate";
 import {
   KEY_STATUS,
@@ -68,9 +70,21 @@ const METADATA_LABELS = {
   log_content: "Log content",
   rate_limit_rpm: "Rate limit (requests per minute)",
   rate_limit_tpm: "Rate limit (tokens per minute)",
-  allowed_ips: "Allowed IP addresses",
 };
 const LOG_CONTENT_WORDS = { metadata_only: "Metadata only" };
+
+// The limits that the gateway holds the key to are named beside them. A key made
+// before it did has the numbers alone, and nothing limits it.
+const LIMITS = ["rate_limit_rpm", "rate_limit_tpm"];
+const HELD_LIMITS = "rate_limits_enforced";
+const isHeld = (metadata, name) =>
+  String(metadata[HELD_LIMITS] || "")
+    .split(",")
+    .includes(name);
+const limitWords = (metadata, name) => {
+  if (!isHeld(metadata, name)) return `${metadata[name]} (not enforced)`;
+  return String(metadata[name]) === "0" ? "None" : String(metadata[name]);
+};
 
 // Raw ids are never content (A6): a setting named "..._id", or whose value is
 // a uuid, a long hex string or a prefixed id, is not printed.
@@ -85,6 +99,9 @@ function metadataRowsFor(metadata) {
     .filter(
       ([name, value]) =>
         name !== "org_id" &&
+        // Shown as Allowed IP addresses, from the list the gateway applies.
+        name !== "allowed_ips" &&
+        name !== HELD_LIMITS &&
         !RESERVED_KEY_METADATA.has(name) &&
         value !== null &&
         value !== undefined &&
@@ -92,14 +109,17 @@ function metadataRowsFor(metadata) {
         typeof value !== "object" &&
         !isIdLike(name, value),
     )
-    .map(([name, value]) => ({
-      name,
-      label: METADATA_LABELS[name] || sentenceCase(name),
-      value:
-        name === "log_content"
-          ? LOG_CONTENT_WORDS[value] || sentenceCase(value)
-          : String(value),
-    }));
+    .map(([name, value]) => {
+      let words = String(value);
+      if (name === "log_content")
+        words = LOG_CONTENT_WORDS[value] || sentenceCase(value);
+      else if (LIMITS.includes(name)) words = limitWords(metadata, name);
+      return {
+        name,
+        label: METADATA_LABELS[name] || sentenceCase(name),
+        value: words,
+      };
+    });
   // Two settings that read the same keep their own name to tell them apart.
   const count = {};
   rows.forEach((row) => {
@@ -146,6 +166,7 @@ const KeyDetailDrawer = ({
   open,
   onClose,
   gatewayId,
+  requestBaseUrl,
   onEdit,
   onRotate,
   onRotateSecret,
@@ -460,6 +481,11 @@ const KeyDetailDrawer = ({
               emptyText="All providers"
             />
           </DetailSection>
+          {keyData.allowedIps && (
+            <DetailSection title="Allowed IP addresses">
+              <ChipList items={keyData.allowedIps} emptyText="Any address" />
+            </DetailSection>
+          )}
 
           {metadataRows.length > 0 && (
             <DetailSection title="Settings">
@@ -630,11 +656,19 @@ const KeyDetailDrawer = ({
               Call GET /v1/key with this virtual key to inspect live spend,
               budget limits, expiry, and allowed models or providers.
             </Typography>
-            <CodeBlock
-              code={`curl -s "$GATEWAY_URL/v1/key" \\\n  -H "Authorization: Bearer $GATEWAY_API_KEY"`}
-              copyText={`curl -s "$GATEWAY_URL/v1/key" -H "Authorization: Bearer $GATEWAY_API_KEY"`}
-              ariaLabel="Copy self-check command"
-            />
+            {(() => {
+              const originUrl = (
+                trimBaseUrl(requestBaseUrl) || PLACEHOLDER_BASE_URL
+              ).replace(/\/v1\/?$/, "");
+              const selfCheckUrl = `${originUrl}/v1/key`;
+              return (
+                <CodeBlock
+                  code={`curl -s "${selfCheckUrl}" \\\n  -H "Authorization: Bearer $${API_KEY_ENV}"`}
+                  copyText={`curl -s "${selfCheckUrl}" -H "Authorization: Bearer $${API_KEY_ENV}"`}
+                  ariaLabel="Copy self-check command"
+                />
+              );
+            })()}
           </DetailSection>
         </Stack>
       ) : (
@@ -651,6 +685,7 @@ KeyDetailDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   gatewayId: PropTypes.string,
+  requestBaseUrl: PropTypes.string,
   onEdit: PropTypes.func,
   onRotate: PropTypes.func,
   onRotateSecret: PropTypes.func,

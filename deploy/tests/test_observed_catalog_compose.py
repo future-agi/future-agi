@@ -751,7 +751,7 @@ class ProductionCatalogContractTests(unittest.TestCase):
             "peerdb-temporal-init",
             "post-rollout-reconcile",
         ]
-        apps = ["backend", "serving", "agentcc-gateway"]
+        apps = ["backend", "agentcc-gateway"]
         for name in [*apps, *workers, *bootstrap_jobs]:
             self.assertEqual(services[name]["environment"].get("BASE_URL"), url, name)
 
@@ -849,7 +849,7 @@ class ProductionCatalogContractTests(unittest.TestCase):
                     env_file=env_file.name,
                     **self.env,
                 )["services"]
-                for name in ("backend", "worker", "serving"):
+                for name in ("backend", "worker"):
                     self.assertEqual(
                         services[name]["environment"].get(key), expected, name
                     )

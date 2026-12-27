@@ -118,6 +118,8 @@ services:
       ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://127.0.0.1:8000}
       OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-}
       OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
+      OMEGA_OS_API_KEY: ${OMEGA_OS_API_KEY:-}
+      OMEGA_TRIGGER_ASSERTION_SECRET: ${OMEGA_TRIGGER_ASSERTION_SECRET:-}
       # Dedicated non-privileged code-executor container.
       CODE_EXECUTOR_URL: ${CODE_EXECUTOR_URL:-http://code-executor:8060}
       # Never fall back to running eval code inside the API process when the
@@ -269,6 +271,8 @@ services:
       # gateways read it:
       # https://docs.futureagi.com/docs/self-hosting/configuration/reference#application-behaviour
       AGENTCC_SYNC_INTERVAL: ${AGENTCC_SYNC_INTERVAL:-60s}
+      # The most bytes of org settings in one load (empty: 500 MiB).
+      AGENTCC_ORG_SYNC_MAX_BYTES: ${AGENTCC_ORG_SYNC_MAX_BYTES:-}
       # Provider base URLs on private networks (a local Ollama or vLLM); read
       # by the gateway and the API. Off: ClickHouse and the rest of the Docker
       # network would be reachable through a provider URL. Which gateways and
@@ -386,11 +390,11 @@ services:
       OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
     ports:
-      - "${FI_UI_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
+      - "${FI_UI_BIND-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
       - "${BACKEND_PORT:-8000}:8000"
       - "127.0.0.1:${FI_COLLECTOR_OTLP_PORT:-4317}:4317"
       - "127.0.0.1:${FI_COLLECTOR_OTLP_HTTP_PORT:-4318}:4318"
-      - "${FI_GATEWAY_BIND:-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
+      - "${FI_GATEWAY_BIND-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
       - "127.0.0.1:${MINIO_API_PORT:-9005}:9005"
     volumes:
       # Temporal (SQLite), object storage and the collector's dead-letter file.
@@ -554,7 +558,6 @@ services:
           memory: 1G
           cpus: "2"
     restart: unless-stopped
-
 
 volumes:
   app-data:

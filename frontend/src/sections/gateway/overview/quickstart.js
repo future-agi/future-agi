@@ -145,18 +145,20 @@ export function quickstartSnippets(baseUrl, model) {
       key: "omega",
       label: "Omega SDK",
       code: [
-        "// Install: npm install @future-agi/omega",
-        'import { createAgent } from "@future-agi/omega";',
+        "// Install: npm install @future-agi/omega-sdk",
+        `// Set ${API_KEY_ENV} (and AGENTCC_BASE_URL=${url}) before running.`,
+        'import { agent, runAgent } from "@future-agi/omega-sdk";',
         "",
-        "const agent = createAgent({",
-        `  model: ${name},`,
-        `  baseURL: ${JSON.stringify(url)},`,
-        `  apiKey: process.env.${API_KEY_ENV},`,
+        `const model = ${name};`,
+        "const assistant = agent({",
+        '  name: "Assistant",',
+        '  instructions: "You are a helpful assistant.",',
+        "  model: `futureagi:${model}`,",
         "});",
         "",
         ...inAsyncMain([
-          'const result = await agent.run("Hello");',
-          "console.log(result.output);",
+          'const result = await runAgent(assistant, "Hello");',
+          "console.log(result.content);",
         ]),
       ].join("\n"),
     },
@@ -216,6 +218,15 @@ export function discoverySnippets(baseUrl) {
   ];
 }
 
+const READINESS_LABEL = {
+  healthy: "Configured; provider measured healthy",
+  degraded: "Configured; some recent requests to this provider failed",
+};
+
+// Measured healthy first, then unmeasured, a provider with failures last.
+const routeOrder = ({ health }) =>
+  health === "healthy" ? 0 : health === "degraded" ? 2 : 1;
+
 const modelName = (model) =>
   typeof model === "string" ? model : model?.id || model?.name;
 
@@ -241,7 +252,7 @@ export function configuredRouteCandidates(providers) {
     if (
       provider?.pushed !== true ||
       provider.healthy === false ||
-      ["unhealthy", "degraded", "not_pushed"].includes(health)
+      ["unhealthy", "not_pushed"].includes(health)
     )
       return [];
     const providerId = String(provider.id || provider.name || "");
@@ -262,17 +273,25 @@ export function configuredRouteCandidates(providers) {
             healthLabel: PROVIDER_STATUS[health].label,
             readiness: "configured",
             readinessLabel:
-              health === "healthy"
-                ? "Configured; provider measured healthy"
-                : "Configured; health is unmeasured",
+              READINESS_LABEL[health] || "Configured; health is unmeasured",
             compatibility: type === "chat" ? "reported-chat" : "unverified",
           },
         ];
       },
     );
   });
-  return candidates.sort(
-    (a, b) => Number(b.health === "healthy") - Number(a.health === "healthy"),
+  return candidates.sort((a, b) => routeOrder(a) - routeOrder(b));
+}
+
+/**
+ * Whether an own provider the gateway has is left out of the routes above
+ * because most of its recent requests failed, so that a page without a route
+ * can say so and not ask for a provider that is already there.
+ */
+export function hasUnhealthyProvider(providers) {
+  return (Array.isArray(providers) ? providers : []).some(
+    (provider) =>
+      provider?.pushed === true && providerStatusKey(provider) === "unhealthy",
   );
 }
 

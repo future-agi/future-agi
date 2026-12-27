@@ -2,11 +2,13 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import { HOST_API } from "src/config-global";
+import { RL_COPY } from "../rl.constants";
 
 const state = { canEdit: true, canUnlockVersion: true };
 const unlocked = [];
 const support = { current: { isPending: true } };
 const created = { key: undefined };
+const createdScopes = [];
 
 vi.mock("src/api/simulate-environments/versions", () => ({
   useLockVersion: () => ({ isPending: false, mutate: vi.fn() }),
@@ -21,7 +23,10 @@ vi.mock("src/api/rl-training/support", () => ({
 vi.mock("src/api/rl-training/trainerKey", () => ({
   useCreateTrainerKey: () => ({
     isPending: false,
-    mutateAsync: async () => created.key,
+    mutateAsync: async (variables) => {
+      createdScopes.push(variables);
+      return created.key;
+    },
   }),
 }));
 vi.mock("../../../hooks/useSimulationAccess", () => ({
@@ -80,6 +85,7 @@ beforeEach(() => {
   state.canEdit = true;
   state.canUnlockVersion = true;
   unlocked.length = 0;
+  createdScopes.length = 0;
   support.current = { isPending: true };
   onGo.mockClear();
 });
@@ -120,6 +126,9 @@ describe("RlTrainingGuide", () => {
     renderGuide();
 
     expect(screen.getByText("https://rl.example.test")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Agent hosted with us" }),
+    ).toBeInTheDocument();
   });
 
   it("shows a viewer no unlock or key controls", () => {
@@ -296,5 +305,36 @@ describe("RlTrainingGuide", () => {
       await screen.findByRole("option", { name: /^All RL/ }),
     );
     expect(screen.getByText(/FI_API_KEY="fi-api-full"/)).toBeInTheDocument();
+  });
+
+  it("allows creating a workspace key when unlocked, and gates environment-scoped keys on Lock versions first", async () => {
+    created.key = {
+      apiKey: "fi-ws-api",
+      secretKey: "fi-ws-secret",
+    };
+    renderGuide({ locked: false, lock: null, trainerKey: null });
+
+    const createBtn = screen.getByRole("button", { name: "Create key" });
+    expect(createBtn).toBeEnabled();
+
+    await userEvent.click(createBtn);
+    expect(createdScopes).toEqual([{ scope: "workspace" }]);
+    await userEvent.click(await screen.findByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText(/FI_API_KEY="fi-ws-api"/)).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Key works on" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: /^Only / }),
+    );
+
+    const gatedBtn = screen.getByRole("button", { name: "Create key" });
+    expect(gatedBtn).toBeDisabled();
+    await userEvent.hover(gatedBtn.parentElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      RL_COPY.key.lockFirst,
+    );
   });
 });

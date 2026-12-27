@@ -559,7 +559,7 @@ describe("LLMTracingView mounts Bookmarked filter, Score Analytics, and Bulk Exp
       />,
       { route: "/dashboard/observe/project-1/llm-tracing" },
     );
-    const tabBtn = screen.getByRole("button", { name: /^Score Analytics/i });
+    const tabBtn = screen.getByRole("tab", { name: /^Score Analytics/i });
     fireEvent.click(tabBtn);
     expect(onTabChange).toHaveBeenCalledWith("score-analytics");
 

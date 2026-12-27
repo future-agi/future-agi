@@ -139,6 +139,22 @@ const (
 	SeenContractTTL     = 24 * time.Hour
 	SeenContractRefresh = time.Hour
 
+	// SeenStoreIDKey holds a random id of the Redis the seen store lives on
+	// (SET NX, no TTL). SeenStoreLocationKey is a HASH on the collector's own
+	// Redis (FI_AUTH_REDIS_ADDR, SeenStore.PublishLocationTo): field = writer
+	// id, value = SeenLocation JSON naming that id (or "" when the id could
+	// not be read), stamped with that Redis's TIME, written every
+	// SeenLocationRefresh and removed on shutdown. SeenStoreLastKey, on the
+	// same Redis with no TTL, keeps the last id a collector named, so it
+	// outlives a shutdown. The backend's trajectory_seen_reset and
+	// trajectory_store_gate compare them with the id on the Redis they act
+	// on, so neither acts on a seen store the collectors do not use, running
+	// or stopped. No address is written.
+	SeenStoreIDKey       = "traj:store:id"
+	SeenStoreLocationKey = "traj:store:location"
+	SeenStoreLastKey     = "traj:store:last"
+	SeenLocationRefresh  = time.Minute
+
 	// SeenDefaultRedisMaxFraction reserves at most this share of maxmemory
 	// for shared seen data. Unrelated keys do not consume the store budget.
 	SeenDefaultRedisMaxFraction = 0.7
@@ -168,7 +184,7 @@ const (
 	seenLogInterval    = 30 * time.Second
 	seenScanCount      = 1000
 	seenLocalEpoch     = "local"
-	seenProbeProjectID = "__probe__"
+	seenProbeProjectID = "00000000-0000-0000-0000-000000000000"
 	seenContractVer    = 2
 )
 
@@ -382,6 +398,7 @@ type lruEntry struct {
 // Shared seen writes require a usable memory sample when a budget is enabled.
 type SeenStore struct {
 	rdb      *redis.Client
+	location *redis.Client // the collector's Redis, for SeenStoreLocationKey
 	rSession time.Duration // generation length for session/trace scopes
 	rProject time.Duration // generation length for __project__
 	nowFn    func() time.Time
@@ -586,16 +603,51 @@ func SeenKey(projectID, storeEpoch, scopeID string, gen int64) string {
 	return seenKey(projectID, storeEpoch, scopeID, gen, 12*time.Hour)
 }
 
+// canonicalProjectUUID validates and normalizes a 36-character hyphenated UUID
+// (8-4-4-4-12 lowercase hex). Non-UUID strings (including empty strings,
+// unhyphenated hex, or colon-delimited values) are rejected.
+func canonicalProjectUUID(id string) (string, bool) {
+	if len(id) != 36 {
+		return "", false
+	}
+	if id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' {
+		return "", false
+	}
+	upper := false
+	for i := 0; i < 36; i++ {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			continue
+		}
+		c := id[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'f':
+		case c >= 'A' && c <= 'F':
+			upper = true
+		default:
+			return "", false
+		}
+	}
+	if !upper {
+		return id, true
+	}
+	return strings.ToLower(id), true
+}
+
 // seenKey includes the generation length in the namespace. A numeric generation
 // is not portable across collectors configured with different reuse windows.
+// Returns "" if projectID is not a canonical UUID.
 func seenKey(projectID, storeEpoch, scopeID string, gen int64, r time.Duration) string {
+	canonical, ok := canonicalProjectUUID(projectID)
+	if !ok {
+		return ""
+	}
 	// Preserve the established namespace for the default generation length;
 	// non-default configurations get an explicit length component so their
 	// numeric generations cannot alias.
 	if r == 12*time.Hour {
-		return seenKeyPrefix + projectID + ":" + storeEpoch + ":" + scopeID + ":" + strconv.FormatInt(gen, 10)
+		return seenKeyPrefix + canonical + ":" + storeEpoch + ":" + scopeID + ":" + strconv.FormatInt(gen, 10)
 	}
-	return seenKeyPrefix + projectID + ":" + storeEpoch + ":" + scopeID + ":r" + strconv.FormatInt(int64(r/time.Second), 10) + ":" + strconv.FormatInt(gen, 10)
+	return seenKeyPrefix + canonical + ":" + storeEpoch + ":" + scopeID + ":r" + strconv.FormatInt(int64(r/time.Second), 10) + ":" + strconv.FormatInt(gen, 10)
 }
 
 func seenExpireAt(gen int64, r time.Duration) time.Time {
@@ -789,6 +841,13 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 	s.mu.Lock()
 	for i, it := range items {
 		d := &res.Decisions[i]
+		canonical, validPID := canonicalProjectUUID(it.ProjectID)
+		if !validPID {
+			d.Item = it
+			d.Class, d.Write = SeenNew, true
+			continue
+		}
+		it.ProjectID = canonical
 		d.Item = it
 		k := it.Key()
 		if _, dup := inSlice[k]; dup {
@@ -826,7 +885,8 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 		misses = append(misses, i)
 	}
 	for _, i := range misses {
-		fence[items[i].ProjectID] = s.projFence[items[i].ProjectID]
+		pid, _ := canonicalProjectUUID(items[i].ProjectID)
+		fence[pid] = s.projFence[pid]
 	}
 	s.mu.Unlock()
 	if len(misses) == 0 {
@@ -838,7 +898,8 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 	order := make([]scopeKey, 0)
 	for _, i := range misses {
 		it := items[i]
-		sk := scopeKey{it.ProjectID, it.ScopeID}
+		pid, _ := canonicalProjectUUID(it.ProjectID)
+		sk := scopeKey{pid, it.ScopeID}
 		if _, ok := groups[sk]; !ok {
 			order = append(order, sk)
 		}
@@ -924,7 +985,7 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 			if !hit {
 				// Redis had no state: a denied local entry may classify the
 				// item, but it is never promoted without fresh admission.
-				if elem, ent := s.liveEntryLocked(items[i].Key(), epoch); ent != nil && !ent.confirmed && ent.gen >= gens[gi]-3 {
+				if elem, ent := s.liveEntryLocked(d.Item.Key(), epoch); ent != nil && !ent.confirmed && ent.gen >= gens[gi]-3 {
 					s.touchLocked(elem)
 					if ent.gen >= gens[gi]-1 {
 						d.Class, d.Write = classifySeen(caller, []string{ent.value}, nil)
@@ -937,7 +998,7 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 			d.Class, d.Write = classifySeen(caller, recent, older)
 			if hit {
 				// Warm the LRU with the generation the hit was committed in, never now.
-				s.mergeLocked(items[i].Key(), newestGen, newestVal, epoch, true)
+				s.mergeLocked(d.Item.Key(), newestGen, newestVal, epoch, true)
 			}
 		}
 	}
@@ -955,6 +1016,12 @@ func CheckWithinRequest(items []Item, committer string) SeenCheck {
 	res := SeenCheck{Decisions: make([]SeenDecision, len(items)), committer: c}
 	seen := make(map[ItemKey]struct{}, len(items))
 	for i, it := range items {
+		canonical, validPID := canonicalProjectUUID(it.ProjectID)
+		if !validPID {
+			res.Decisions[i] = SeenDecision{Item: it, Class: SeenNew, Write: true}
+			continue
+		}
+		it.ProjectID = canonical
 		k := it.Key()
 		if _, dup := seen[k]; dup {
 			res.Decisions[i] = SeenDecision{Item: it, Class: SeenDuplicate}
@@ -1018,6 +1085,11 @@ func (s *SeenStore) commit(ctx context.Context, cs []seenCommit, at time.Time) {
 			// Never credited to a later request: record nothing.
 			continue
 		}
+		canonical, validPID := canonicalProjectUUID(c.item.ProjectID)
+		if !validPID {
+			continue
+		}
+		c.item.ProjectID = canonical
 		k := c.item.Key()
 		if _, dup := seenInCall[k]; dup {
 			continue
@@ -1188,15 +1260,19 @@ func (s *SeenStore) logRateLimited(kind string, level slog.Level, msg string, ar
 // check reads them again. Erasure must also remove those keys
 // (EraseProjectSeenKeys).
 func (s *SeenStore) InvalidateProject(projectID string) int {
-	if s == nil || projectID == "" {
+	if s == nil {
+		return 0
+	}
+	canonical, ok := canonicalProjectUUID(projectID)
+	if !ok {
 		return 0
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := s.projCount[projectID]
-	delete(s.projCount, projectID)
-	s.projEpoch[projectID]++
-	s.projFence[projectID]++
+	n := s.projCount[canonical]
+	delete(s.projCount, canonical)
+	s.projEpoch[canonical]++
+	s.projFence[canonical]++
 	return n
 }
 
@@ -1323,7 +1399,11 @@ func (s *SeenStore) Forget(ctx context.Context, items []Item) {
 	groups := make(map[scopeKey][]string)
 	order := make([]scopeKey, 0)
 	for _, it := range items {
-		sk := scopeKey{it.ProjectID, it.ScopeID}
+		canonical, validPID := canonicalProjectUUID(it.ProjectID)
+		if !validPID {
+			continue
+		}
+		sk := scopeKey{canonical, it.ScopeID}
 		if _, ok := groups[sk]; !ok {
 			order = append(order, sk)
 		}
@@ -1458,6 +1538,106 @@ type SeenContract struct {
 	KeyLifetimeSeconds int64 `json:"key_lifetime_s"`
 }
 
+// SeenLocation is the value of one writer's field in SeenStoreLocationKey.
+type SeenLocation struct {
+	// Store is the SeenStoreIDKey value of the Redis the writer's store uses.
+	Store string `json:"store"`
+	// WrittenAt is when the field was last written (unix seconds).
+	WrittenAt int64 `json:"written_at"`
+}
+
+// PublishLocationTo makes Run write this collector's SeenStoreLocationKey
+// field on shared, the collector's own Redis (which holds the dedup gate
+// key), whether or not the store has a Redis of its own. Call it before Run.
+func (s *SeenStore) PublishLocationTo(shared *redis.Client) {
+	if s != nil {
+		s.location = shared
+	}
+}
+
+// WriteLocation writes this collector's SeenStoreLocationKey field naming the
+// store's SeenStoreIDKey (creating it once), with SeenStoreLastKey when the
+// id was read, refreshes the key's TTL, and removes fields older than
+// SeenContractTTL (collectors that stopped without removing theirs). When
+// the id cannot be read the field still goes out, naming no store, which the
+// backend refuses, and the read error is returned. It does nothing without
+// both clients.
+func (s *SeenStore) WriteLocation(ctx context.Context) error {
+	if s == nil || s.rdb == nil || s.location == nil {
+		return nil
+	}
+	rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	id, storeErr := s.storeID(rctx)
+	// The collector's Redis clock, which the backend reads too, so pod and
+	// backend clock skew cannot make a field look fresh or stale.
+	now, err := s.location.Time(rctx).Result()
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(SeenLocation{Store: id, WrittenAt: now.Unix()})
+	if err != nil {
+		return err
+	}
+	pipe := s.location.TxPipeline()
+	pipe.HSet(rctx, SeenStoreLocationKey, s.writerID, string(body))
+	pipe.Expire(rctx, SeenStoreLocationKey, SeenContractTTL)
+	if id != "" {
+		pipe.Set(rctx, SeenStoreLastKey, id, 0)
+	}
+	all := pipe.HGetAll(rctx, SeenStoreLocationKey)
+	if _, err := pipe.Exec(rctx); err != nil {
+		return err
+	}
+	var stale []string
+	for field, raw := range all.Val() {
+		var l SeenLocation
+		if json.Unmarshal([]byte(raw), &l) != nil || now.Sub(time.Unix(l.WrittenAt, 0)) > SeenContractTTL {
+			stale = append(stale, field)
+		}
+	}
+	if len(stale) > 0 {
+		if err := s.location.HDel(rctx, SeenStoreLocationKey, stale...).Err(); err != nil {
+			return err
+		}
+	}
+	return storeErr
+}
+
+// storeID returns the store Redis's SeenStoreIDKey, creating it the first
+// time, or "" with the error when it cannot be read. It reads before it
+// writes, so a store at its memory limit (noeviction) still names its id.
+func (s *SeenStore) storeID(ctx context.Context) (string, error) {
+	id, err := s.rdb.Get(ctx, SeenStoreIDKey).Result()
+	if err == nil {
+		return nonEmptyStoreID(id)
+	}
+	if !errors.Is(err, redis.Nil) {
+		return "", err
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	if err := s.rdb.SetNX(ctx, SeenStoreIDKey, hex.EncodeToString(b[:]), 0).Err(); err != nil {
+		return "", err
+	}
+	if id, err = s.rdb.Get(ctx, SeenStoreIDKey).Result(); err != nil {
+		return "", err
+	}
+	return nonEmptyStoreID(id)
+}
+
+// nonEmptyStoreID refuses an empty SeenStoreIDKey (only a hand-written SET
+// leaves one): it names no store, and SET NX would never replace it, so it is
+// returned as an error on every write until someone removes it.
+func nonEmptyStoreID(id string) (string, error) {
+	if id == "" {
+		return "", errors.New("trajectory: the seen store's id (" + SeenStoreIDKey + ") is empty; delete it so a collector writes a new one")
+	}
+	return id, nil
+}
+
 // WriteContract writes this collector's field of SeenContractKey with the
 // store's own reuse age, refreshes the key's TTL, and removes fields whose
 // written_at is older than SeenContractTTL (collectors that stopped without
@@ -1503,8 +1683,10 @@ func (s *SeenStore) WriteContract(ctx context.Context) error {
 // Run does the store's background work until ctx ends: a startup Redis check
 // (a WARN when it fails), this collector's SeenContractKey field written at
 // once and every SeenContractRefresh (with Stats logged), and the field
-// removed on shutdown. It returns at once for an LRU-only store. The server
-// starts it only when the trajectory store is active.
+// removed on shutdown. With PublishLocationTo it also writes this collector's
+// SeenStoreLocationKey field at once and every SeenLocationRefresh, and
+// removes it on shutdown. It returns at once for an LRU-only store. The
+// server starts it only when the trajectory store is active.
 func (s *SeenStore) Run(ctx context.Context) {
 	s.run(ctx, SeenContractRefresh)
 }
@@ -1521,16 +1703,31 @@ func (s *SeenStore) run(ctx context.Context, interval time.Duration) {
 			s.logRateLimited("contract", slog.LevelWarn, "trajectory_seen_redis_error", "op", "contract", "err", err.Error())
 		}
 	}
+	// The location write touches the collector's Redis too, so its failures
+	// are logged, not counted as seen-store Redis errors.
+	locate := func() {
+		if err := s.WriteLocation(ctx); err != nil && ctx.Err() == nil {
+			s.logRateLimited("location", slog.LevelWarn, "trajectory_seen_redis_error", "op", "location", "err", err.Error())
+		}
+	}
 	write()
+	locate()
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	lt := time.NewTicker(SeenLocationRefresh)
+	defer lt.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 			_ = s.rdb.HDel(dctx, SeenContractKey, s.writerID).Err()
+			if s.location != nil {
+				_ = s.location.HDel(dctx, SeenStoreLocationKey, s.writerID).Err()
+			}
 			cancel()
 			return
+		case <-lt.C:
+			locate()
 		case <-t.C:
 			write()
 			st := s.Stats()

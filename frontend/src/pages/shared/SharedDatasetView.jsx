@@ -310,7 +310,11 @@ export default function SharedDatasetView({ token, shared }) {
         </Typography>
       </Box>
       <Box sx={{ px: 3 }}>
-        <Tabs value={tab} onChange={(_, v) => setTab(v)}>
+        <Tabs
+          value={tab}
+          onChange={(_, v) => setTab(v)}
+          sx={{ boxShadow: "none" }}
+        >
           {tabs.map((t) => (
             <Tab key={t.key} value={t.key} label={t.label} />
           ))}

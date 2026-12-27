@@ -28,10 +28,11 @@ import (
 // Text under any other key is read as container text is when it names the
 // namespace (textNamesFileRead), and cleaned when it reads as an object or a
 // list. Text that reads as neither is dropped when it looks like JSON (cut
-// short, quoted, or encoded more than twice), and kept as sent otherwise, as
-// prose or code that only mentions the namespace is, and so is text whose
-// escapes are too long to resolve and that never shows the mark. Text that
-// does not name the namespace is stored as it was sent and is never decoded.
+// short, quoted, or encoded more than twice) and names the containers
+// (namesContainers), and kept as sent otherwise, as prose or code that only
+// mentions the namespace is, and so is text whose escapes are too long to
+// resolve and that never shows the mark. Text that does not name the namespace
+// is stored as it was sent and is never decoded.
 
 // isFileReadHolder reports whether key holds the namespace as a nested value.
 // NUL characters are removed first: the Postgres copy drops them from jsonb
@@ -121,6 +122,43 @@ func findFileReadMark(text string) markSearch {
 // still holds escapes after many passes, counts as naming it.
 func textNamesFileRead(text string) bool {
 	return findFileReadMark(text) != markAbsent
+}
+
+// The two container segments of a key path into the namespace, each standing on
+// its own: not part of a longer word, and possibly right after an escaped line
+// break or tab.
+var (
+	fiSegment    = regexp.MustCompile(`(?:^|[^A-Za-z0-9_]|\\[nrt])fi(?:$|[^A-Za-z0-9_])`)
+	skillSegment = regexp.MustCompile(`(?:^|[^A-Za-z0-9_]|\\[nrt])skill(?:$|[^A-Za-z0-9_])`)
+)
+
+// namesContainers reports whether text, given with the key path that leads to
+// it, can place files_read under the containers: it holds fi.skill, or fi and
+// later skill, as written or with its JSON escapes resolved one layer per pass.
+// files_read under any other key is the sender's own. Text whose escapes are
+// too long or too deep to resolve counts as naming them.
+func namesContainers(text string) bool {
+	text = strings.ReplaceAll(text, "\x00", "")
+	for i := 0; i <= maxUnescapes; i++ {
+		if strings.Contains(text, "fi.skill") {
+			return true
+		}
+		if at := fiSegment.FindStringIndex(text); at != nil && skillSegment.MatchString(text[at[1]:]) {
+			return true
+		}
+		if !strings.Contains(text, `\`) {
+			return false
+		}
+		if len(text) > maxEscapedLength {
+			return true
+		}
+		resolved := strings.ReplaceAll(jsonEscape.ReplaceAllStringFunc(text, unescapeJSON), "\x00", "")
+		if resolved == text {
+			return false
+		}
+		text = resolved
+	}
+	return true
 }
 
 // decodeJSON decodes one JSON value, keeping numbers as json.Number, and
@@ -491,12 +529,13 @@ func ordinaryValue(v any, inner string) (any, bool, bool) {
 // text when anything was taken out or the text repeats a key, so no earlier
 // copy of a repeated key stays, and is kept as sent otherwise; an object
 // left with nothing else is not kept. Text that reads as neither is not kept
-// when it looks like JSON (looksLikeJSON), since it cannot be shown free of
-// the namespace, and is kept as sent when it does not: prose or code that
-// only mentions the namespace. Text that only counts as naming the namespace
+// when it looks like JSON (looksLikeJSON) and it or its key path names the
+// containers (namesContainers), since it cannot be shown free of the
+// namespace. It is kept as sent otherwise: prose or code that only mentions
+// the namespace, or an input cut short or written as a Python repr that has a
+// files_read key of its own. Text that only counts as naming the namespace
 // because its escapes are too long or too deep to resolve (markUnresolved) is
-// kept as sent too when it reads as neither: a long prompt cut short or
-// written as a Python repr is not evidence. Holder text keeps the fail-closed
+// kept as sent too when it reads as neither. Holder text keeps the fail-closed
 // rule (holderText).
 func ordinaryText(text, inner string) (any, bool, bool) {
 	search := findFileReadMark(text)
@@ -505,7 +544,7 @@ func ordinaryText(text, inner string) (any, bool, bool) {
 	}
 	value, repeated, ok := readJSONText(text)
 	if !ok {
-		if looksLikeJSON(text) && search == markFound {
+		if looksLikeJSON(text) && search == markFound && namesContainers(inner+text) {
 			return nil, false, true
 		}
 		return text, true, false

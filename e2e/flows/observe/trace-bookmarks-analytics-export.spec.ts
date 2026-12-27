@@ -267,17 +267,20 @@ test(
       });
 
       await test.step('Export options and Manage schedules open cleanly', async () => {
+        const exportMenuItem = page.getByRole('button', { name: 'Export all rows' });
         await page.keyboard.press('Escape');
+        await expect(exportMenuItem).toBeHidden({ timeout: 10_000 });
         for (const name of ['Export options', 'Manage schedules']) {
-          if (!(await page.getByRole('button', { name: 'Export all rows' }).isVisible())) {
-            await page.getByRole('button', { name: 'Export', exact: true }).click();
-          }
-          await page.getByRole('button', { name }).click();
+          await page.getByRole('button', { name: 'Export', exact: true }).click();
+          const menuButton = page.getByRole('button', { name });
+          await expect(menuButton).toBeVisible({ timeout: UI_READY });
+          await menuButton.click();
           const dialog = page.getByRole('dialog').last();
           await expect(dialog).toBeVisible({ timeout: UI_READY });
           await expect(dialog.getByRole('alert')).toHaveCount(0);
           await page.keyboard.press('Escape');
           await expect(dialog).toBeHidden({ timeout: 10_000 });
+          await expect(exportMenuItem).toBeHidden({ timeout: 10_000 });
         }
       });
 
@@ -328,9 +331,7 @@ test(
         await expect(page.getByText('No scores in this project yet')).toHaveCount(0);
         await expect(page.getByText('Score analytics could not be loaded')).toHaveCount(0);
         await expect(
-          page
-            .getByRole('tab', { name: /Score Analytics/ })
-            .or(page.getByText('Score Analytics').first()),
+          page.getByRole('tab', { name: /Score Analytics/ }),
         ).toBeVisible();
 
         await page.goto(`/dashboard/observe/${pid}/score-analytics?tab=score-analytics`, {

@@ -233,7 +233,9 @@ def count_population(
     project_id: str, unit: str, filters: list[dict], *, search: str | None = None
 ) -> Population:
     """How many rows the view holds, from the grid's own count query (for
-    users, the Users list's: ``instant_eval_users``, with its search text)."""
+    users, the Users list's: ``instant_eval_users``, with its search text).
+    Traces are counted exactly, from the root rows ``pick_rows`` reads: the
+    grid's quick total keeps counting a trace deleted since."""
     if unit == "users":
         from tracer.services.instant_eval_users import count_users
 
@@ -245,7 +247,8 @@ def count_population(
         # The grids build their page first; that binds the window the count
         # query reads.
         builder.build()
-        sql, params = builder.build_count_query()
+        exact = {"exact": True} if row_type == "traces" else {}
+        sql, params = builder.build_count_query(**exact)
     except PopulationUnavailable:
         raise
     except ValueError as exc:

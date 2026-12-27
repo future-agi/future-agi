@@ -3,17 +3,9 @@ import threading
 from datetime import datetime
 from typing import Any
 
+import structlog
 from opentelemetry.trace.status import Status, StatusCode
 
-from ee.agenthub.traceerroragent.analysis_service import (
-    TraceErrorAnalysisService,
-)
-from ee.agenthub.traceerroragent.chauffeur import ChauffeurAgent
-from ee.agenthub.traceerroragent.judge import JudgeAgent
-from ee.agenthub.traceerroragent.memory import EpisodicMemory, SemanticMemory
-import structlog
-
-logger = structlog.get_logger(__name__)
 from agentic_eval.observability.project_registrations import (
     get_user_attributes,
     get_user_id_from_trace,
@@ -21,7 +13,19 @@ from agentic_eval.observability.project_registrations import (
     set_user_attributes,
     toggle_instrumentation,
 )
+from ee.agenthub.traceerroragent.analysis_service import (
+    TraceErrorAnalysisService,
+)
+from ee.agenthub.traceerroragent.chauffeur import ChauffeurAgent
+from ee.agenthub.traceerroragent.judge import JudgeAgent
+from ee.agenthub.traceerroragent.memory import EpisodicMemory, SemanticMemory
 from tracer.queries.error_analysis import TraceErrorAnalysisDB
+from tracer.services.analysis_result_completion import (
+    CompletionWitness,
+    IncompleteAnalysis,
+)
+
+logger = structlog.get_logger(__name__)
 
 
 class TraceErrorAnalysisAgent:
@@ -32,6 +36,7 @@ class TraceErrorAnalysisAgent:
         enable_memory=True,
         save_to_db=True,
         token_budget: int | None = None,
+        completion_witness: CompletionWitness | None = None,
         *,
         project_id,
     ):
@@ -50,6 +55,7 @@ class TraceErrorAnalysisAgent:
         self.cluster_counter = 1
         self.enable_memory = enable_memory
         self.save_to_db = save_to_db
+        self.completion_witness = completion_witness
         self._counter_lock = threading.Lock()
         self._memory_context = None
         self._memory_context_saved = False
@@ -328,6 +334,7 @@ class TraceErrorAnalysisAgent:
             return self._summarize_logic()
 
         tracer = tracer_provider.get_tracer(__name__)
+        analysis_started = False
 
         try:
             toggle_instrumentation(
@@ -345,6 +352,7 @@ class TraceErrorAnalysisAgent:
                     set_user_attributes(span, user_attributes)
                 try:
                     # THIS IS WHERE AGENT IS CALLED
+                    analysis_started = True
                     result = self._summarize_logic()
 
                     if result:
@@ -356,10 +364,17 @@ class TraceErrorAnalysisAgent:
                 except Exception as e:
                     logger.error(f"Error summarizing trace: {str(e)}")
                     raise
+        except IncompleteAnalysis:
+            # Never restart a failed or truncated analysis as an instrumentation fallback.
+            raise
         except Exception as e:
             logger.error(
                 f"Error during trace summarization with instrumentation: {str(e)}"
             )
+            if analysis_started and (
+                self.save_to_db or self.completion_witness is not None
+            ):
+                raise
             return self._summarize_logic()
 
         finally:
@@ -463,7 +478,13 @@ class TraceErrorAnalysisAgent:
         # STEP 1: Chauffeur — read full trace cheaply with Haiku
         logger.info("V2 Step 1: Running Chauffeur (Haiku) to group spans")
         trace_execution = self.create_trace_execution_summary()
-        chauffeur = ChauffeurAgent(trace_execution_summary=trace_execution)
+        witness = self.completion_witness
+        if witness is None and self.save_to_db:
+            witness = CompletionWitness()
+        chauffeur = ChauffeurAgent(
+            trace_execution_summary=trace_execution,
+            completion_witness=witness,
+        )
         chauffeur_report = chauffeur.run()
         chauffeur_failed = not chauffeur_report.get("sub_flows")
         logger.info(
@@ -489,7 +510,10 @@ class TraceErrorAnalysisAgent:
             span_map=self.span_map,
             parent_map=parent_map,
             chauffeur=chauffeur if not chauffeur_failed else None,
+            completion_witness=witness,
         )
+        if witness is not None and witness.max_calls is None:
+            witness.max_calls = max(judge.max_turns + len(self.spans) + 5, 64)
         result = judge.run(
             trace_outline=trace_outline,
             chauffeur_report=chauffeur_report,
@@ -499,6 +523,8 @@ class TraceErrorAnalysisAgent:
             user_query=user_query,
             chauffeur_failed=chauffeur_failed,
         )
+        if witness is not None:
+            witness.require()
 
         self.errors = result["errors"]
         self.scores = result["scores"]

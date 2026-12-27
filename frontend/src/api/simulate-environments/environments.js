@@ -1,8 +1,10 @@
+import { useEffect, useState } from "react";
 import {
+  keepPreviousData,
+  notifyManager,
   useMutation,
   useQuery,
   useQueryClient,
-  keepPreviousData,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import {
@@ -109,9 +111,12 @@ export function useMyEnvironments({
   page = 0,
   pageSize = 25,
   filters = EMPTY_ENV_FILTERS,
+  enabled = true,
 } = {}) {
   const queryClient = useQueryClient();
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled,
+    dedupeKey: myEnvironmentsListKey(),
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.BENCHMARK_IMPORT ||
@@ -128,6 +133,7 @@ export function useMyEnvironments({
         buildEnvironmentListParams({ page, pageSize, filters }),
       ),
     select: toPage,
+    enabled,
     placeholderData: keepPreviousData,
     staleTime: ENVIRONMENTS_TABLE_STALE_TIME_MS,
     refetchOnWindowFocus: false,
@@ -143,6 +149,66 @@ export function useMyEnvironments({
   });
 }
 
+const UNFILTERED_PARAM_KEYS = new Set(["page", "limit"]);
+
+const listedTotalOf = (query) => {
+  const data = query.state.data;
+  if (Number.isInteger(data?.listed_total)) return data.listed_total;
+  const params = query.queryKey[myEnvironmentsListKey().length] || {};
+  const unfiltered = Object.keys(params).every((key) =>
+    UNFILTERED_PARAM_KEYS.has(key),
+  );
+  return unfiltered && Number.isInteger(data?.count) ? data.count : null;
+};
+
+export const readListedEnvironmentsTotal = (queryClient) => {
+  const queries = queryClient
+    .getQueryCache()
+    .findAll({ queryKey: myEnvironmentsListKey() });
+  let latest = null;
+  let latestAt = -1;
+  queries.forEach((query) => {
+    const total = listedTotalOf(query);
+    if (total !== null && query.state.dataUpdatedAt > latestAt) {
+      latest = total;
+      latestAt = query.state.dataUpdatedAt;
+    }
+  });
+  return {
+    total: latest,
+    isError:
+      latest === null &&
+      queries.some((query) => query.state.status === "error"),
+  };
+};
+
+export function useListedEnvironmentsTotal() {
+  const queryClient = useQueryClient();
+  const [listed, setListed] = useState(() =>
+    readListedEnvironmentsTotal(queryClient),
+  );
+  useEffect(() => {
+    const refresh = () => {
+      const next = readListedEnvironmentsTotal(queryClient);
+      setListed((current) =>
+        current.total === next.total && current.isError === next.isError
+          ? current
+          : next,
+      );
+    };
+    refresh();
+    return queryClient
+      .getQueryCache()
+      .subscribe(notifyManager.batchCalls(refresh));
+  }, [queryClient]);
+  return listed;
+}
+
+export const refreshAfterEnvironmentDelete = (queryClient) => {
+  queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+  queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
+};
+
 export function useDeleteEnvironment() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -151,9 +217,7 @@ export function useDeleteEnvironment() {
     mutationFn: (id) => deleteHarnessEnvironment(id),
     // Refetch the visible page (its rows shift up from later pages), rather than
     // filtering one page in place — which server pagination can't do correctly.
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-    },
+    onSuccess: () => refreshAfterEnvironmentDelete(queryClient),
   });
 }
 
@@ -177,9 +241,7 @@ export function useDeleteEnvironments() {
       });
       return { deleted, failed };
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-    },
+    onSettled: () => refreshAfterEnvironmentDelete(queryClient),
   });
 }
 

@@ -203,7 +203,17 @@ describe("the live rows table with real paging and handoff", () => {
             ),
       );
     });
-    renderRun(runOf());
+    renderRun(
+      runOf({
+        summary: {
+          ...runOf().summary,
+          window: {
+            from: "2026-10-01T00:00:00Z",
+            to: "2026-11-01T00:00:00Z",
+          },
+        },
+      }),
+    );
     const table = screen.getByRole("region", { name: "Sessions asked about" });
     await waitFor(() =>
       expect(within(table).getAllByRole("row")).toHaveLength(ROWS_PAGE + 1),
@@ -248,6 +258,10 @@ describe("the live rows table with real paging and handoff", () => {
       "s50",
       "s51",
       "s52",
+    ]);
+    expect(handoff.sourceWindow?.map((t) => new Date(t).getTime())).toEqual([
+      new Date("2026-10-01T00:00:00Z").getTime(),
+      new Date("2026-11-01T00:00:00Z").getTime(),
     ]);
     expect(
       http.get.mock.calls.filter(([, { params }]) => params.compact),

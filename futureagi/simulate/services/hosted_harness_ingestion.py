@@ -67,10 +67,12 @@ from simulate.services.harness_storage import (
     TRIAL_MEDIA_PREFIX,
     presigned_private_url,
 )
+from simulate.services.harness_workers import attempt_reset, reset_token
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     _resolve_scenario_modality,
     accepts_late_run_ending,
+    attempt_displaced,
     canonical_digest,
     canonical_json_bytes,
     settle_late_run_delivery,
@@ -1225,12 +1227,7 @@ def ingest_result_receipt(
         attempt_id=attempt.id,
         scenario_key=body.get("scenario_key"),
     ):
-        attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
-            .select_related("job")
-            .get(id=attempt.id)
-        )
-        _assert_current_attempt(attempt)
+        attempt = lock_current_attempt(attempt)
         execution = (
             HostedHarnessExecution.no_workspace_objects.select_related(
                 "source_scenario", "call_execution"
@@ -3227,10 +3224,22 @@ def _assert_body_binding(attempt: HostedHarnessAttempt, body: dict[str, Any]) ->
         )
 
 
+def lock_current_attempt(attempt: HostedHarnessAttempt) -> HostedHarnessAttempt:
+    """Read the writable attempt and its job inside the caller's transaction."""
+    current: HostedHarnessAttempt = (
+        HostedHarnessAttempt.no_workspace_objects.select_for_update()
+        .select_related("job")
+        .get(id=attempt.id)
+    )
+    _assert_current_attempt(current)
+    return current
+
+
 def _assert_current_attempt(attempt: HostedHarnessAttempt) -> None:
-    if (
-        getattr(attempt, "state", None) == HostedHarnessAttempt.State.SUPERSEDED
-        or attempt.attempt_number < attempt.job.current_attempt_number
+    if getattr(
+        attempt, "state", None
+    ) == HostedHarnessAttempt.State.SUPERSEDED or attempt_displaced(
+        attempt, attempt.job
     ):
         raise HostedHarnessError(
             "attempt_superseded", "attempt has been superseded", status_code=409
@@ -3902,13 +3911,24 @@ def _apply_receipt_to_call(
     if resolved_modality == CallExecution.SimulationCallType.VOICE:
         _ensure_run_agent_is_voice(job)
     # Every trial that ended, however it ended: a worker's end state is what the trial's ending made it.
-    finished_id = call.id
-    transaction.on_commit(lambda: dispatch_worker_read(finished_id), robust=True)
+    call_id = call.id
+    expected_reset = None
+    if transaction.get_connection().in_atomic_block:
+        # The receipt's write holds the call lock until commit. Bind deferred work here.
+        expected_reset = reset_token(attempt_reset(call_id))
+        transaction.on_commit(
+            lambda: dispatch_worker_read(call_id, attempt=expected_reset), robust=True
+        )
+    else:
+        # In autocommit mode on_commit runs inline; the worker binds its read immediately.
+        transaction.on_commit(lambda: dispatch_worker_read(call_id), robust=True)
     if call.status == CallExecution.CallStatus.COMPLETED:
-        call_id = call.id
         run_test_id = getattr(call.test_execution, "run_test_id", None)
         transaction.on_commit(
-            lambda: _dispatch_csat_once(CallExecution.objects.get(id=call_id))
+            lambda: _dispatch_csat_once(
+                CallExecution.objects.using("default").get(id=call_id),
+                expected_reset=expected_reset,
+            )
         )
         # A hosted receipt never travels the SDK result path, so dispatch here, after commit.
         lookup_failed = False
@@ -3936,8 +3956,9 @@ def _apply_receipt_to_call(
         if selected or tool_on:
             transaction.on_commit(
                 lambda: _dispatch_evaluations_once(
-                    CallExecution.objects.get(id=call_id),
+                    CallExecution.objects.using("default").get(id=call_id),
                     eval_config_ids=selected,  # [] stays [], never None
+                    expected_reset=expected_reset,
                 )
             )
         else:
@@ -3953,7 +3974,9 @@ def _apply_receipt_to_call(
                 return True
 
             transaction.on_commit(
-                lambda: locked_call_metadata_update(call_id, _mark_eval_side),
+                lambda: locked_call_metadata_update(
+                    call_id, _mark_eval_side, expected_reset=expected_reset
+                ),
                 robust=True,
             )
 

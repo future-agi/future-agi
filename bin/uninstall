@@ -7,8 +7,8 @@
 #   ./bin/uninstall --wipe-data        # also remove all <project>_* volumes
 #                                      # (PERMANENTLY DELETES YOUR DATA)
 #   ./bin/uninstall --purge            # also remove .env, install-*.log,
-#                                      # built images and the futureagi/*
-#                                      # images this project uses
+#                                      # key files, built images and the
+#                                      # futureagi/* images this project uses
 #   ./bin/uninstall -y                 # skip per-step confirms (unattended);
 #                                      # keeps shared --from-source builds
 #
@@ -178,19 +178,21 @@ if (( PURGE == 1 )); then
     CONFIG_IMAGES=$($DC -p "$PROJECT_NAME" config --images 2>/dev/null | awk 'NF' | sort -u || true)
   fi
 
-  step "Remove .env and install-*.log"
+  step "Remove .env, install-*.log and generated key files"
   declare -a FILES_TO_RM=()
   [[ -f .env ]] && FILES_TO_RM+=(".env")
   for f in install-*.log uninstall-*.log; do
     [[ -f "$f" && "$f" != "$(basename "$LOG_FILE")" ]] && FILES_TO_RM+=("$f")
   done
+  # The key files bin/install --with-omega made.
+  if [[ -d .futureagi-omega ]]; then FILES_TO_RM+=(".futureagi-omega"); fi
   if (( ${#FILES_TO_RM[@]} == 0 )); then
     ok "Nothing to remove."
   else
     say "  Will remove:"
     for f in "${FILES_TO_RM[@]}"; do say "    • $f"; done
     if confirm "Proceed?" ""; then
-      rm -f "${FILES_TO_RM[@]}"
+      rm -rf "${FILES_TO_RM[@]}"
       ok "Files removed"
     else
       warn "Skipped — files preserved."

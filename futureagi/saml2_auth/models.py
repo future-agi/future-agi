@@ -165,3 +165,27 @@ class MicrosoftIdentityLink(models.Model):
                 name="microsoft_identity_link_tid_oid_uniq",
             )
         ]
+
+
+class GitHubIdentityLink(models.Model):
+    """A GitHub account, named by its numeric GitHub user id, that signs in as
+    one user. Once linked, the GitHub user id is the identity regardless of
+    later email changes."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="github_identity_links",
+    )
+    github_user_id = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "github_identity_link"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["github_user_id"],
+                name="github_identity_link_github_user_id_uniq",
+            )
+        ]

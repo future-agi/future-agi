@@ -30,6 +30,7 @@ from agentcc.models.routing_policy import AgentccRoutingPolicy
 from agentcc.serializers.org_config import AgentccOrgConfigWriteSerializer
 from agentcc.services import (
     config_push,
+    connector_catalog,
     connector_virtual_bundles,
     managed_tool_usage,
     mcp_revisions,
@@ -40,7 +41,7 @@ from agentcc.services.config_push import clear_last_bulk_sync
 from agentcc.services.credential_manager import decrypt_token
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.org_config_writer import write_config_version
-from agentcc.views import connector_catalog
+from agentcc.tests.test_mcp_console_server_token import tool_listing
 from agentcc.views.gateway import AgentccGatewayViewSet
 
 ASSEMBLE = "agentcc.services.managed_upstream_keys.assemble_for_push"
@@ -632,19 +633,23 @@ def _sync_routing_policies(org, user, client):
 
 
 def _connect_server(org, user, client):
-    connector_catalog._persist_org_mcp_server(
-        org,
-        server_id="linear",
-        server_entry={"url": "https://mcp.linear.app/mcp"},
-        actor=user,
-        change_description="Add connector linear",
-    )
+    with patch(
+        "agentcc.services.gateway_admin.mcp_probe.probe",
+        return_value=tool_listing("search"),
+    ):
+        connector_catalog.add_connector(
+            org,
+            "linear",
+            provider_id="api-key",
+            mode=None,
+            url_variables={},
+            actor=user,
+            credential="synthetic-connector-value-0001",
+        )
 
 
 def _remove_server(org, user, client):
-    connector_catalog._remove_org_mcp_servers(
-        org, canonical_app_id="github", raw_app_id="github", actor=user
-    )
+    connector_catalog.remove_connector(org, "github", actor=user)
 
 
 def _save_bundle(org, user, client):
@@ -664,7 +669,7 @@ def _edit_mcp(org, user, client):
 
 KEPT_SECTIONS = {
     "managed_models": {"enabled": True, "deny_models": ["example-model"]},
-    "tools": {"policy": {"default": "allow"}},
+    "tools": {"policy": {"zdr_required": True}},
     "identity": {"require_human_sponsor": True},
 }
 
@@ -691,7 +696,12 @@ class TestUnrelatedSavesKeepTheOptIn:
             is_active=True,
             mcp={
                 "enabled": True,
-                "servers": {"github": {"url": "https://api.github.com/mcp"}},
+                "servers": {
+                    "github": {
+                        "url": "https://api.github.com/mcp",
+                        "catalog_ref": "github/remote@1.0.0",
+                    }
+                },
             },
             **copy.deepcopy(KEPT_SECTIONS),
         )
@@ -724,7 +734,9 @@ class TestUnrelatedSavesKeepTheOptIn:
 
         active = _active_config(organization)
         assert active.version == 2
-        assert {name: getattr(active, name) for name in KEPT_SECTIONS} == KEPT_SECTIONS
+        assert active.managed_models == KEPT_SECTIONS["managed_models"]
+        assert active.identity == KEPT_SECTIONS["identity"]
+        assert active.tools == {**KEPT_SECTIONS["tools"], "managed": {"enabled": True}}
 
 
 def _call(*args):

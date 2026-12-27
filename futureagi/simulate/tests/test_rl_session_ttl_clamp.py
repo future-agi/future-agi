@@ -118,9 +118,8 @@ def test_boot_uses_clamped_ttl_for_sandbox_spec_slot_and_preview(settings):
         run_id,
         models,
         ttl_seconds,
-        organization_id=None,
-        workspace_id=None,
-        user_id=None,
+        customer_organization_id=None,
+        customer_workspace_id=None,
         extra_metadata=None,
     ):
         captured["key_ttl"] = ttl_seconds
@@ -140,7 +139,7 @@ def test_boot_uses_clamped_ttl_for_sandbox_spec_slot_and_preview(settings):
         patch.object(rl_sessions, "RlSession") as mock_session_cls,
         patch("simulate.models.SandboxSlot") as mock_slot_cls,
         patch(
-            "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
+            "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
             side_effect=_capture_key,
         ),
         patch.object(

@@ -468,8 +468,9 @@ def test_org_member_and_admin_keep_key_write_and_sync_access(
     assert put_resp.status_code == status.HTTP_200_OK
     revoke_resp = member_client.post(f"{API_KEYS_URL}{key.id}/revoke/")
     assert revoke_resp.status_code == status.HTTP_200_OK
+    # Org-wide sync is restricted to organization Admins and Owners.
     sync_resp = member_client.post(f"{API_KEYS_URL}sync/")
-    assert sync_resp.status_code == status.HTTP_200_OK
+    assert sync_resp.status_code == status.HTTP_403_FORBIDDEN
     delete_resp = member_client.delete(f"{API_KEYS_URL}{key.id}/")
     assert delete_resp.status_code == status.HTTP_204_NO_CONTENT
 
@@ -576,6 +577,7 @@ def test_member_cannot_lift_the_limits_of_their_own_key(
         {"allowed_models": []},
         {"allowed_providers": []},
         {"metadata_enforcement": "off"},
+        {"expires_at": None},
         {"name": "renamed", "allowed_models": ["openai/gpt-4o"]},
     ):
         for method in (client.patch, client.put):

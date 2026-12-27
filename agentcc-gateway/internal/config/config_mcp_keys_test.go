@@ -157,7 +157,7 @@ auth:
 	if files.Command != "npx" || files.ToolsCacheTTL != 5*time.Minute || search.Auth.Token != "plain-token" || search.URL != "https://mcp.example.com" {
 		t.Errorf("existing server keys changed: files %+v, search %+v", files, search)
 	}
-	if c.MCP.MaxResultBytes != 8<<20 || !c.MCP.Protocol.LegacySessions || c.MCP.Stdio.Grace != 5*time.Second || c.MCP.FairUse.OrgRPM != 600 {
+	if c.MCP.MaxResultBytes != 8<<20 || !c.MCP.Protocol.LegacySessions || c.MCP.Stdio.Grace != 5*time.Second || c.MCP.FairUse != (MCPFairUseConfig{}) {
 		t.Errorf("a partial mcp block lost new defaults: %+v", c.MCP)
 	}
 	if k := c.Auth.Keys[0]; !reflect.DeepEqual(k.MCPAllowedTools, []string{"files_*"}) || !reflect.DeepEqual(k.MCPDeniedTools, []string{"files_delete"}) {
@@ -348,14 +348,14 @@ mcp:
 
 func TestFairUseDefaults(t *testing.T) {
 	f := DefaultConfig().MCP.FairUse
-	if f != (MCPFairUseConfig{OrgRPM: 600, KeyRPM: 300, MaxConcurrent: 32}) {
-		t.Errorf("fair_use defaults = %+v", f)
+	if f != (MCPFairUseConfig{}) {
+		t.Errorf("fair_use limits %+v apply to a gateway that set none", f)
 	}
 	c, err := loadYAML(t, "mcp:\n  fair_use:\n    org_rpm: 120\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.MCP.FairUse != (MCPFairUseConfig{OrgRPM: 120, KeyRPM: 300, MaxConcurrent: 32}) {
+	if c.MCP.FairUse != (MCPFairUseConfig{OrgRPM: 120}) {
 		t.Errorf("a partial fair_use block = %+v", c.MCP.FairUse)
 	}
 	if _, err := loadYAML(t, "mcp:\n  fair_use:\n    key_rpm: -1\n"); err == nil {
@@ -478,6 +478,7 @@ func TestPKeysDefaultsAdditive(t *testing.T) {
 		"budgets.hold.enabled":                        {c.Budgets.Hold.Enabled, true},
 		"budgets.hold.unpriced":                       {c.Budgets.Hold.Unpriced, "reserve_default"},
 		"budgets.hold.unpriced_reserve_usd":           {c.Budgets.Hold.UnpricedReserveUSD, 0.10},
+		"budgets.default_hold_usd":                    {c.Budgets.DefaultHoldUSD, 0.10},
 		"runs.envelopes.max_tree_depth":               {c.Runs.Envelopes.MaxTreeDepth, 8},
 		"runs.envelopes.loop_window":                  {c.Runs.Envelopes.LoopWindow, 50},
 		"runs.envelopes.loop_threshold":               {c.Runs.Envelopes.LoopThreshold, 5},
@@ -521,27 +522,29 @@ otel:
 	if !c.Budgets.Enabled || c.Budgets.DefaultPeriod != "monthly" || c.Budgets.Org == nil || c.Budgets.Org.Limit != 100 {
 		t.Errorf("existing budget keys changed: %+v", c.Budgets)
 	}
-	if !c.Budgets.Hold.Enabled || c.Responses.Hollow.Mode != "shadow" || c.Runs.Envelopes.MaxTreeDepth != 8 || !c.Telemetry.OverheadHeader {
+	if c.Budgets.DefaultHoldUSD != DefaultBudgetHoldUSD || !c.Budgets.Hold.Enabled || c.Responses.Hollow.Mode != "shadow" || c.Runs.Envelopes.MaxTreeDepth != 8 || !c.Telemetry.OverheadHeader {
 		t.Errorf("an old file lost the P defaults: hold %+v hollow %+v", c.Budgets.Hold, c.Responses.Hollow)
 	}
-	c, err = loadYAML(t, "budgets:\n  hold:\n    unpriced: refuse\nresponses:\n  hollow:\n    mode: retry\nsecurity:\n  admin_listen_addr: 127.0.0.1:9091\n  trusted_hosts: [gw.example]\n")
+	c, err = loadYAML(t, "budgets:\n  hold:\n    unpriced: refuse\nresponses:\n  hollow:\n    mode: retry\nsecurity:\n  internal_listen_addr: 127.0.0.1:9091\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Budgets.Hold.Unpriced != "refuse" || !c.Budgets.Hold.Enabled || c.Responses.Hollow.Mode != "retry" || c.Responses.Hollow.BYOK != "flag" ||
-		c.Security.AdminListenAddr != "127.0.0.1:9091" || !c.Security.RequestShield {
+		c.Security.InternalListenAddr != "127.0.0.1:9091" || !c.Security.RequestShield {
 		t.Errorf("P keys from YAML: hold %+v hollow %+v security %+v", c.Budgets.Hold, c.Responses.Hollow, c.Security)
 	}
 
 	// Shaping above the transport ceiling is a load error; at it is fine.
 	for name, body := range map[string]string{
-		"budget above ceiling": "mcp:\n  max_result_bytes: 100000\n  shaping:\n    default_budget_bytes: 100001\n    spill_max_bytes: 100000\n",
-		"spill above ceiling":  "mcp:\n  shaping:\n    spill_max_bytes: 8388609\n",
-		"hold unpriced":        "budgets:\n  hold:\n    unpriced: allow\n",
-		"hollow mode":          "responses:\n  hollow:\n    mode: always\n",
-		"hollow byok":          "responses:\n  hollow:\n    byok: absorb\n",
-		"admin listen addr":    "security:\n  admin_listen_addr: localhost\n",
-		"negative hops":        "identity:\n  chain_max_hops: -1\n",
+		"budget above ceiling":   "mcp:\n  max_result_bytes: 100000\n  shaping:\n    default_budget_bytes: 100001\n    spill_max_bytes: 100000\n",
+		"spill above ceiling":    "mcp:\n  shaping:\n    spill_max_bytes: 8388609\n",
+		"hold unpriced":          "budgets:\n  hold:\n    unpriced: allow\n",
+		"default hold":           "budgets:\n  default_hold_usd: -0.01\n",
+		"default hold no number": "budgets:\n  default_hold_usd: .nan\n",
+		"hollow mode":            "responses:\n  hollow:\n    mode: always\n",
+		"hollow byok":            "responses:\n  hollow:\n    byok: absorb\n",
+		"admin listen addr":      "security:\n  admin_listen_addr: localhost\n",
+		"negative hops":          "identity:\n  chain_max_hops: -1\n",
 	} {
 		_, err := loadYAML(t, body)
 		if err == nil {
