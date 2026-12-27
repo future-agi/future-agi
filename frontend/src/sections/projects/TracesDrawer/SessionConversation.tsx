@@ -27,7 +27,10 @@ import { callsOf, type TraceDetailResult } from "./sessionView";
 
 // The JS parts, typed here for what this stream passes them.
 const Press = PressJs as unknown as ComponentType<Record<string, unknown>>;
-const ReaderTurn = ReaderTurnJs as unknown as ComponentType<TurnProps>;
+const ReaderTurn = ReaderTurnJs as unknown as ComponentType<
+  // `shares`: its trace holds other turns as well.
+  TurnProps & { shares?: boolean }
+>;
 const Run = RunJs as unknown as ComponentType<{
   from: number;
   to: number;
@@ -60,6 +63,7 @@ interface TurnRowProps {
   current: boolean;
   home: boolean;
   prior: boolean;
+  shares: boolean;
   soft: boolean;
   find: TurnFind | null;
   callsOpen: boolean;
@@ -120,13 +124,13 @@ const Grey = ({ width, height = 12 }: { width: string; height?: number }) => (
 );
 
 /** What stands where the words will be: the lines of two turns. */
-function WaitingWords() {
+function WaitingWords({ unit }: { unit: ConversationUnit }) {
   return (
     <div
       className="col waiting"
       role="status"
       aria-busy="true"
-      aria-label="Loading session"
+      aria-label={`Loading ${unit}`}
       data-testid="session-conversation-loading"
     >
       <div className="headline">
@@ -261,8 +265,9 @@ function SessionConversation({
   const next = useRef<() => void>(() => {});
   next.current = () => {
     if (!rest || full || loadingMore || loadingAll || pageFailed) return;
-    if (loaded.length > 1) words.loadAt(last + 1);
-    else words.loadNext();
+    // By its place: those after a second stretch are not the next page of the
+    // first one, also once the two have met. One that fails is `pageFailed`.
+    words.loadAt(last + 1).catch(() => {});
   };
   const more = status === "ready" && rest && !full;
   useEffect(() => {
@@ -283,7 +288,18 @@ function SessionConversation({
     // A page that came in without filling the room asks for the next one.
   }, [more, wide, last]);
 
-  if (status === "waiting") return <WaitingWords />;
+  // A recorded call is one trace of many turns: what is known of its trace is
+  // not known of one of them.
+  const sharing = useMemo(() => {
+    const once = new Set<string>();
+    const more = new Set<string>();
+    exchanges.forEach(({ traceId }) => {
+      (once.has(traceId) ? more : once).add(traceId);
+    });
+    return more;
+  }, [exchanges]);
+
+  if (status === "waiting") return <WaitingWords unit={unit} />;
   if (status === "failed") {
     return (
       <NoWords
@@ -306,12 +322,17 @@ function SessionConversation({
     );
   }
   if (!exchanges.length) {
+    const isSession = unit === "session";
     return (
       <NoWords
-        title="No traces in this session"
+        title={
+          isSession
+            ? "No traces in this session"
+            : `No messages in this ${unit}`
+        }
         data-testid="session-conversation-empty"
       >
-        Traces sent with this session.id appear here.
+        {isSession && "Traces sent with this session.id appear here."}
       </NoWords>
     );
   }
@@ -367,6 +388,7 @@ function SessionConversation({
             current={index === reading}
             home={index + 1 === home}
             prior={home !== null && index + 2 === home}
+            shares={sharing.has(exchange.traceId)}
             soft={soft?.has(index) ?? false}
             find={finds?.get(index) ?? null}
             callsOpen={callsOpen.has(index)}

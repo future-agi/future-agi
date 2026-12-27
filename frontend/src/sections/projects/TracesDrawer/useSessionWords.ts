@@ -130,8 +130,17 @@ export function readAhead(
 ): void {
   const { sessionId, navigationContext } = asked;
   if (!sessionId || !isInScope(navigationContext, workspaceId)) return;
+  const queryKey = keyOf(asked, workspaceId);
+  // What has just failed is asked for again once it is opened, not before.
+  const state = client.getQueryState(queryKey);
+  if (
+    state?.status === "error" &&
+    Date.now() - state.errorUpdatedAt < FRESH_MS
+  ) {
+    return;
+  }
   client.prefetchInfiniteQuery({
-    queryKey: keyOf(asked, workspaceId),
+    queryKey,
     queryFn: ({ pageParam }) => readPage(sessionId, pageParam),
     initialPageParam: 0,
     getNextPageParam: nextPage,
@@ -251,6 +260,14 @@ export default function useSessionWords(
     refetchOnWindowFocus: false,
     meta,
   });
+  // The page asked for by its place that could not be loaded.
+  const [lost, setLost] = useState<{ sessionId: string; page: number } | null>(
+    null,
+  );
+  const lostPage =
+    lost && lost.sessionId === sessionId && lost.page >= firstPages
+      ? lost.page
+      : null;
   const farPages = far ? range(Math.max(far.from, firstPages), far.to) : [];
   const farData = useQueries({
     queries: farPages.map((page) => ({
@@ -298,7 +315,15 @@ export default function useSessionWords(
     return { exchanges: turns, loaded: parts as Stretch[] };
   }, [pages, farKey, farData.pages]);
   const count = exchanges.length;
-  const farCount = count - countRows(pages);
+  // How many turns of the second stretch the first one does not hold when it
+  // is that many pages long. The newest, for a run that lasts.
+  const beyond = useRef<(firstPages: number) => number>(() => 0);
+  beyond.current = (reached) =>
+    farPages.reduce(
+      (sum, page, k) =>
+        page < reached ? sum : sum + rowsOf(farData.pages[k]).length,
+      0,
+    );
 
   // ---- Every page there is ----
   // The id of the only run that may go on; each page asks for it, so a new
@@ -322,6 +347,7 @@ export default function useSessionWords(
     if (loadingAll || !data || !sessionId || count >= MAX_LOADED_TRACES) return;
     const run = lastRun.current + 1;
     lastRun.current = run;
+    setLost(null);
     setRunning({ run, sessionId });
     try {
       // cancelRefetch: false joins a page that is on its way.
@@ -330,7 +356,9 @@ export default function useSessionWords(
         run === lastRun.current &&
         !result?.isError &&
         result?.hasNextPage &&
-        countRows(result?.data?.pages) + farCount < MAX_LOADED_TRACES
+        countRows(result?.data?.pages) +
+          beyond.current(result?.data?.pages.length ?? 0) <
+          MAX_LOADED_TRACES
       ) {
         result = await fetchNextPage({ cancelRefetch: false });
       }
@@ -353,17 +381,22 @@ export default function useSessionWords(
     }
     fetchNextPage();
   };
-  const loadAt = async (index: number) => {
-    const page = Math.floor(index / PAGE_SIZE);
+  const loadPage = async (page: number) => {
     if (!data || !sessionId || page < firstPages || farPages.includes(page)) {
       return;
     }
+    setLost(null);
     if (page === firstPages) {
       await fetchNextPage({ cancelRefetch: false });
       return;
     }
     if (count >= MAX_LOADED_TRACES) return;
-    await client.fetchQuery(pageQuery(page));
+    try {
+      await client.fetchQuery(pageQuery(page));
+    } catch (failure) {
+      setLost({ sessionId, page });
+      throw failure;
+    }
     setStretch((was) => {
       const beside =
         was?.sessionId === sessionId &&
@@ -378,9 +411,21 @@ export default function useSessionWords(
         : { sessionId, from: page, to: page };
     });
   };
+  const loadAt = async (index: number) => {
+    // The turn after the last one that is here is on the page after the last
+    // one, however many turns that held, and nowhere when it was the last.
+    const isNext = index === (loaded.at(-1)?.[1] ?? -1) + 1;
+    if (!isNext) await loadPage(Math.floor(index / PAGE_SIZE));
+    else if (!far) await loadPage(firstPages);
+    else if (resultOf(farData.pages.at(-1))?.next) await loadPage(far.to + 1);
+  };
   // refetch() reads the pages again that are here. Where a later one failed
   // that one is asked for again.
   const retry = () => {
+    if (lostPage !== null) {
+      loadPage(lostPage).catch(() => {});
+      if (!isError) return;
+    }
     if (count > 0 && canLoadMore) {
       fetchNextPage({ cancelRefetch: false });
       return;
@@ -450,7 +495,9 @@ export default function useSessionWords(
       prevId: beside?.previous_session_id ?? null,
       nextId: beside?.next_session_id ?? null,
     },
-    pageFailed: Boolean(data) && (Boolean(isError) || farData.failed),
+    pageFailed:
+      Boolean(data) &&
+      (Boolean(isError) || farData.failed || lostPage !== null),
     loadingMore: isFetchingNextPage || farData.fetching,
     loadingAll,
     full: count >= MAX_LOADED_TRACES,

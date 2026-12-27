@@ -3,14 +3,12 @@ import {
   asJson,
   charactersIn,
   codeLines,
-  dirOf,
   find,
   lengthOf,
   repeats,
   shapeOf,
   shared,
   sizeOf,
-  tied,
 } from "../readerText";
 
 const place = (text, quote) => {
@@ -80,6 +78,22 @@ describe("finding a quote in a text", () => {
     // The two halves must stand near each other.
     const far = `Write to ${"x ".repeat(200)} today`;
     expect(find(far, "Write to <EMAIL_ADDRESS> today")).toBeNull();
+  });
+
+  it("takes whole words around what was replaced", () => {
+    const text = "History: the refund was created. Hi Ana, it is done.";
+    const hi = text.indexOf("Hi Ana");
+    expect(find(text, "Hi <PERSON>")).toMatchObject({ a: hi, b: hi + 2 });
+    expect(find(text, "Hi <PERSON>, it is done.")).toMatchObject({
+      a: hi,
+      b: text.length,
+    });
+    expect(find("History only.", "Hi <PERSON>")).toBeNull();
+    // Where it touches the value there is no end of a word.
+    expect(find("Use ref4711 now", "Use ref<NUMBER> now")).toMatchObject({
+      a: 0,
+      b: 15,
+    });
   });
 });
 
@@ -194,21 +208,6 @@ describe("the code of a reply", () => {
   });
 });
 
-describe("what follows the end of a text", () => {
-  it("is tied to its last words, of one long word to its last letters", () => {
-    expect(tied("The agent gave a wrong answer.")).toEqual([
-      "The agent gave a ",
-      "wrong answer.",
-    ]);
-    expect(tied("Frustrated.", 1)).toEqual(["", "Frustrated."]);
-    const address = `https://docs.example.com/${"a".repeat(200)}.`;
-    const [before, end] = tied(`It leads to ${address}`);
-    expect(before + end).toBe(`It leads to ${address}`);
-    expect(end).toHaveLength(6);
-    expect(tied("")).toEqual(["", ""]);
-  });
-});
-
 describe("what a text is", () => {
   it("names its code, its table, its list, else its length", () => {
     expect(shapeOf("```js\na\nb\nc\nd\n```")).toBe("4 lines of code");
@@ -225,12 +224,9 @@ describe("what a text is", () => {
     expect(charactersIn(" ab c ")).toBe(4);
   });
 
-  it("counts wide letters twice and tells which way a text runs", () => {
+  it("counts wide letters twice", () => {
     expect(sizeOf("abc")).toBe(3);
     expect(sizeOf("请问")).toBe(4);
-    expect(dirOf("1. مرحبا hello")).toBe("rtl");
-    expect(dirOf("hello مرحبا")).toBe("ltr");
-    expect(dirOf("123")).toBeNull();
   });
 
   it("sets out a reply that is one piece of JSON, and no other", () => {

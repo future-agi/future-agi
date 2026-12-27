@@ -2,7 +2,7 @@ import { memo, useMemo } from "react";
 import type { ComponentType, CSSProperties, ReactElement } from "react";
 import CustomTooltipJs from "src/components/tooltip";
 import { Press as PressJs } from "./reader/ReaderParts";
-import type { Exchange, SessionFacts } from "./screenTypes";
+import type { Exchange, ReadingOver, SessionFacts } from "./screenTypes";
 import { clock, count, dateOf, dayOf, lasted } from "./screenWords";
 import { buildTimeline } from "./sessionModel";
 
@@ -16,6 +16,8 @@ export interface SessionTimelineProps {
   reading: number | null;
   /** While a search runs: how often it was found, by the turn's place. */
   found?: Map<number, number> | null;
+  /** The reading over the words: the turn that broke is red here as well. */
+  over?: Pick<ReadingOver, "turns"> | null;
   onGo(index: number): void;
   /** One column: shown only when it was asked for. */
   asked?: boolean;
@@ -52,14 +54,15 @@ function lanesOf(bars: { startedAt: string; latencyMs: number | null }[]) {
 }
 
 /** The turns on one line of time over the words, each as long as it took: a
- * dot where nothing was recorded. It shows the turn one reads and where the
- * search found something. */
+ * dot where nothing was recorded. It shows the turn one reads, the one that
+ * broke and where the search found something. */
 function SessionTimeline({
   turns,
   total,
   facts,
   reading,
   found = null,
+  over = null,
   onGo,
   asked = false,
 }: SessionTimelineProps) {
@@ -111,8 +114,11 @@ function SessionTimeline({
           const turn = turns[bar.traceIndex];
           const hits = found?.get(turn.index) ?? 0;
           const at = new Date(bar.startedAt);
+          // The same words and colour as in the list of the turns.
+          const tag = over?.turns.get(turn.index)?.tag;
           const label = [
             `Turn ${turn.index + 1}`,
+            tag?.text,
             at.toLocaleTimeString("en-GB"),
             turn.latencyMs && lasted(turn.latencyMs),
             hits && count(hits, "match", "matches"),
@@ -127,7 +133,9 @@ function SessionTimeline({
               placement="bottom"
             >
               <Press
-                className={hits ? "has" : ""}
+                className={[tag?.red && "red", hits && "has"]
+                  .filter(Boolean)
+                  .join(" ")}
                 data-testid="session-timeline-bar"
                 data-trace-id={bar.traceId}
                 data-trace-index={turn.index}

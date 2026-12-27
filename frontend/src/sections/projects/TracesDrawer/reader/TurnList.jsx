@@ -155,10 +155,11 @@ function Line({
   const isUser = turn.first === "user";
   const letters = lettersOf(over);
   const said = over?.said;
-  const failed = failedToolCount > 0;
-  const calls = failed
-    ? callsWords(toolCount ?? failedToolCount, failedToolCount, failedTools)
-    : "";
+  // Of a turn that lists only some of its calls the number is not known, but
+  // those that failed among them are.
+  const failures = failedToolCount ?? failedTools.length;
+  const failed = failures > 0;
+  const calls = failed ? callsWords(toolCount, failures, failedTools) : "";
   const name = [
     choosing ? `It broke in turn ${n}` : `Turn ${n}`,
     over?.tag?.text,
@@ -372,14 +373,10 @@ export default function TurnList({
     () => gapsOf(loaded, total ?? exchanges.length),
     [loaded, total, exchanges.length],
   );
-  const onPress = useCallback(
-    (index, stay) => {
-      if (onChoose) onChoose(index);
-      else onGo(index, { stay });
-    },
-    [onChoose, onGo],
-  );
-  const onKeyDown = useArrows(reading, onChoose ? onGo : onPress);
+  const go = useCallback((index, stay) => onGo(index, { stay }), [onGo]);
+  // While one chooses only a press is the choice; the arrows still only go.
+  const onPress = onChoose ? (index) => onChoose(index) : go;
+  const onKeyDown = useArrows(reading, go);
   // The line of the turn one reads stays in sight: only the list scrolls for
   // it, and not under a hand that is about to press one.
   useLayoutEffect(() => {
@@ -563,9 +560,11 @@ export function TurnRail({
     observer.observe(list);
     return () => observer.disconnect();
   }, []);
-  const onPress = (index, stay) =>
-    onChoose ? onChoose(index) : onGo(index, { stay });
-  const onKeyDown = useArrows(reading, onPress);
+  // While one chooses only a press on a number is the choice: the arrows and
+  // what leads to the turns that are left out still only go there.
+  const go = (index, stay) => onGo(index, { stay });
+  const onPress = onChoose ? (index) => onChoose(index) : go;
+  const onKeyDown = useArrows(reading, go);
   const { gaps, rest } = gapsOf(loaded, total ?? model.of);
   const brokeAt = over?.brokeAt ?? null;
   const items = chooseTurns(model.turns, {
@@ -610,9 +609,7 @@ export function TurnRail({
       <ol ref={ref} onKeyDown={onKeyDown}>
         {items.map((n, k) => {
           if (n < 0) {
-            return skip(n, gapName(model.turns, items, k), () =>
-              onPress(-n - 1),
-            );
+            return skip(n, gapName(model.turns, items, k), () => go(-n - 1));
           }
           const turn = model.at(n - 1);
           const mine = over?.turns.get(turn.index);

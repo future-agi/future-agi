@@ -209,13 +209,6 @@ export function isBrief(text, quoted = false) {
   return sizeOf(words) <= limit.chars && lineCount(words) <= limit.lines;
 }
 
-/** Whether a turn holds a reply that can be folded to one line. */
-export const folds = (turn, over = null) =>
-  turn.exchange.messages.some(
-    (one, message) =>
-      one.role === "agent" && !isBrief(one.text, isQuoted(over, message)),
-  );
-
 /** As many characters of one message are drawn before somebody asks for the
  * rest: more would stand still for seconds. */
 export const DRAWN = 40_000;
@@ -423,9 +416,11 @@ export function callsWords(n, failed, names = []) {
   const own = [...new Set(names)];
   let rest = "";
   if (failed && own.length === 1) rest = `, ${own[0]} failed`;
+  // How many there are is not known, so neither is how many of them failed.
+  else if (n === null) rest = failed ? ", some failed" : "";
   else if (failed && failed === n) rest = n > 1 ? ", all failed" : ", failed";
   else if (failed) rest = `, ${failed} failed`;
-  return `${count(n, "tool call")}${rest}`;
+  return `${n === null ? "Tool calls" : count(n, "tool call")}${rest}`;
 }
 
 /**

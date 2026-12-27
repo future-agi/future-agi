@@ -482,11 +482,9 @@ const rail = {
     "& ol .pick": {
       boxShadow: (theme) => `inset 0 0 0 1px ${theme.palette.border.strong}`,
     },
-    "& .red .no1, & .red em": {
-      color: "status.danger.fg",
-      fontWeight: 600,
-      fontStyle: "normal",
-    },
+    // "broke" is red only where something in that turn bears it out.
+    "& em": { fontStyle: "normal" },
+    "& .red .no1, & .red em": { color: "status.danger.fg", fontWeight: 600 },
     "& ol .sq": { width: 14, height: 14, lineHeight: "14px" },
   },
   "& .lab": { color: "text.tertiary" },
@@ -674,6 +672,8 @@ const words = {
     width: 16,
     height: 16,
     color: "status.danger.fg",
+    // As the line itself: red only where something in the turn supports it.
+    "&.off": { color: strongIcon },
     "&::after": spread("-5px"),
   },
   // The row of turns stands under the claim's line while that is there.

@@ -272,6 +272,13 @@ const head = {
       "&::after": { content: '""', position: "absolute", inset: "-9px -3px" },
       "&:hover": { bgcolor: icon },
       "&[aria-pressed='true']": { bgcolor: "text.primary" },
+      // The turn that broke; while one reads it, with a ring around it.
+      "&.red, &.red:hover": { bgcolor: "status.danger.solid" },
+      "&.red[aria-pressed='true']": {
+        bgcolor: "status.danger.solid",
+        boxShadow: ({ palette }) =>
+          `0 0 0 1.5px ${palette.background.paper}, 0 0 0 3px ${palette.status.danger.solid}`,
+      },
     },
     "& .has::before": {
       content: '""',
@@ -482,9 +489,12 @@ const facts = {
   },
   "&:not([data-wide]) .given": { p: "4px 0 8px" },
   // Where the bar has no room for the facts they are this line; where it has,
-  // the line would say them twice.
+  // the line would say them twice. It stays where people answered labels: in
+  // one column their answers stand in it alone.
   "&[data-slim] .bar .fline": { display: "none" },
-  "&:not([data-slim]) .slim:not([open])": { display: "none" },
+  "&:not([data-slim]) .slim:not([open]):not(:has(.given))": {
+    display: "none",
+  },
   "& .slim": {
     pb: "4px",
     "& > summary": { listStyle: "none", cursor: "pointer" },
@@ -870,6 +880,7 @@ const media = {
   },
   [CONTRAST]: {
     "& .axis button": { background: "CanvasText" },
+    "& .axis .red": { outline: "2px solid" },
     "& .tabs2 [aria-selected='true']::after": { background: "Highlight" },
     "& .on, & .opts [aria-checked='true']": {
       outline: "1px solid",

@@ -77,7 +77,6 @@ export const time = (date) => date.toLocaleTimeString("en-GB");
 export const dayOf = (date) =>
   date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 export const sameDay = (a, b) => a.toDateString() === b.toDateString();
-export const dayAndClock = (date) => `${dayOf(date)}, ${clock(date)}`;
 
 /** The full moment, to find it again in one's own logs. */
 export function moment(date) {

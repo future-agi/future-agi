@@ -49,7 +49,7 @@ vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
 // The session drawer says which topic it was handed, and where it stands.
 vi.mock("../../../../TracesDrawer/TracesDrawer", () => ({
   /* eslint-disable react/prop-types -- a stand-in */
-  default: ({ topic, projectId, rowData, walk }) => (
+  default: ({ topic, projectId, rowData, walk, onClose }) => (
     <div role="dialog" aria-label="Session">
       {topic ? `Topic: ${topic.name} at ${topic.href}` : "No topic"}
       <p>
@@ -62,6 +62,9 @@ vi.mock("../../../../TracesDrawer/TracesDrawer", () => ({
         onClick={() => walk.onOpen(walk.nextId)}
       >
         Next
+      </button>
+      <button type="button" onClick={onClose}>
+        Close
       </button>
     </div>
   ),
@@ -372,6 +375,49 @@ describe("a session opened from its answer, in the hub", () => {
       expect(drawer).toHaveTextContent("s2 of project-1, 2 of 2"),
     );
     expect(next).toBeDisabled();
+  });
+
+  it("goes on past the rows that are loaded, and gives the focus back", async () => {
+    const rowOf = (n) => ({
+      id: `s${n}`,
+      time: "2026-11-30T10:00:00Z",
+      excerpt: `Question ${n}`,
+      answers: { [CONFIG]: { answer: "No", confidence: 0.9, status: "done" } },
+    });
+    const all = Array.from({ length: 8 }, (_, k) => rowOf(k + 1));
+    const cursors = [];
+    http.get.mockImplementation((url, { params = {} } = {}) => {
+      if (!url.includes("instant-eval/rows")) return ok({});
+      cursors.push(params.cursor);
+      const from = params.cursor ? 5 : 0;
+      return ok({
+        rows: all.slice(from, from + 5),
+        total: 8,
+        next_cursor: from ? null : "after-5",
+      });
+    });
+    http.post.mockImplementation(() => ok({}));
+    renderRun(runOf());
+    const row = (await screen.findByText("Question 1")).closest("tr");
+    row.focus();
+    fireEvent.keyDown(row, { key: "Enter" });
+    const drawer = await screen.findByRole("dialog", { name: "Session" });
+    const next = screen.getByRole("button", { name: "Next" });
+    expect(drawer).toHaveTextContent("s1 of project-1, 1 of 8");
+    // Far from the last row that is here no more are read.
+    expect(cursors).toEqual([undefined]);
+    for (let n = 2; n <= 8; n += 1) {
+      fireEvent.click(next);
+      // eslint-disable-next-line no-await-in-loop
+      await waitFor(() =>
+        expect(drawer).toHaveTextContent(`s${n} of project-1, ${n} of 8`),
+      );
+    }
+    expect(cursors).toEqual([undefined, "after-5"]);
+    expect(next).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Session" })).toBeNull();
+    expect(row).toHaveFocus();
   });
 });
 

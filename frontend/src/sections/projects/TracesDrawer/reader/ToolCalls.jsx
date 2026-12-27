@@ -193,6 +193,7 @@ export function ToolList({
   tight = false,
   rests = false,
   all = false,
+  part = false,
   opened,
   onAll,
   onToggle,
@@ -240,7 +241,7 @@ export function ToolList({
         <div
           className="tools"
           role="group"
-          aria-label={callsWords(list.length, failed.size, names)}
+          aria-label={callsWords(part ? null : list.length, failed.size, names)}
         >
           {rows.map((run) => {
             const [k] = run;
@@ -300,6 +301,8 @@ ToolList.propTypes = {
   tight: PropTypes.bool,
   rests: PropTypes.bool,
   all: PropTypes.bool,
+  // The turn may hold more calls than these: how many is not known.
+  part: PropTypes.bool,
   opened: PropTypes.instanceOf(Set).isRequired,
   onAll: PropTypes.func.isRequired,
   onToggle: PropTypes.func.isRequired,
@@ -311,7 +314,7 @@ export function CallsLine({ n, failed, names, open, ...props }) {
     <Fold className="folded calls" open={open} {...props}>
       <span className={`line${failed ? " bad" : ""}`}>
         <Iconify icon="solar:toolbox-linear" width={14} />
-        {n === null ? "Tool calls" : callsWords(n, failed ?? 0, names)}
+        {callsWords(n, failed ?? 0, names)}
       </span>
     </Fold>
   );

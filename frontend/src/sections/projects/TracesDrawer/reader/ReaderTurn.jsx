@@ -601,7 +601,7 @@ function Reply({
         <IconPress
           icon="solar:danger-circle-linear"
           size={16}
-          className="sign"
+          className={here.red ? "sign" : "sign off"}
           name={here.text}
           onClick={() => act.go(turn.index, "reply")}
         />
@@ -831,13 +831,15 @@ function Turn({
   calls,
   callsState,
   callsOpen,
+  shares,
   on,
 }) {
   const { model } = useReader();
   const { exchange, n, at, before } = turn;
   // What came while the turn was in sight tints its words and nothing else.
   const laid = soft ? null : over;
-  const { messages, traceId, index } = exchange;
+  // `omitted`: what a long run or call left out for its size before this turn.
+  const { messages, traceId, index, omittedBefore: omitted = 0 } = exchange;
   const view = useView(`${traceId}:${index}`);
   const [drawn, setDrawn] = useState({});
   const parts = useMemo(() => partsOf(messages), [messages]);
@@ -848,6 +850,20 @@ function Turn({
   // The calls came with the words, or are asked for: then they stand between
   // the question and the reply.
   const listed = messages.some((one) => one.role === "tool");
+  // They came, but perhaps not all: no number is said, and where the rest is.
+  // The calls of a trace that holds other turns too are not read as this one's.
+  const partial = (listed || shares) && exchange.toolCount === null;
+  const lastCalls = parts.findLast((part) => part.calls);
+  const elsewhere = partial && (
+    <p className="note">
+      {listed
+        ? "This turn may hold more tool calls than are listed here. "
+        : "This turn may hold tool calls that are not listed here. "}
+      <Press className="ref" onClick={on.trace}>
+        Open trace
+      </Press>
+    </p>
+  );
   const here = laid?.here ?? null;
   const rests = Boolean(here) && here.message !== null;
   // The turn is known, the reply is not: the line stands where that reply
@@ -884,15 +900,17 @@ function Turn({
     );
   const steps = !listed && (
     <>
-      <LoadedCalls
-        exchange={exchange}
-        calls={calls}
-        state={callsState}
-        over={laid}
-        view={view}
-        rests={rests}
-        onCalls={on.calls}
-      />
+      {elsewhere || (
+        <LoadedCalls
+          exchange={exchange}
+          calls={calls}
+          state={callsState}
+          over={laid}
+          view={view}
+          rests={rests}
+          onCalls={on.calls}
+        />
+      )}
       {failed && <OwnStep said={failure || null} />}
     </>
   );
@@ -922,7 +940,14 @@ function Turn({
       {before && at && at - before > GAP && (
         <p className="later">{later(at - before)}</p>
       )}
-      {laid?.above && <p className="later">{laid.above}</p>}
+      {/* What was laid over the turn says this as well; until then the line
+          stands here, so that nothing moves when it comes. */}
+      {(laid?.above || omitted > 0) && (
+        <p className="later">
+          {laid?.above ??
+            `${count(omitted, shares ? "message" : "turn")} before this ${omitted > 1 ? "are" : "is"} not shown here.`}
+        </p>
+      )}
       <TurnHead
         turn={turn}
         current={current}
@@ -951,7 +976,7 @@ function Turn({
             <React.Fragment key={`calls-${from}`}>
               {!rests && !quoted && tools.length > 0 && (
                 <CallsLine
-                  n={tools.length}
+                  n={partial ? null : tools.length}
                   failed={names.length}
                   names={names}
                   open={shown}
@@ -965,11 +990,13 @@ function Turn({
                   tight={rests}
                   rests={rests && here.message === from + own.length}
                   all={view.steps}
+                  part={partial}
                   opened={view.tools}
                   onAll={view.showSteps}
                   onToggle={(at1) => view.toggle("tools", at1)}
                 />
               )}
+              {shown && part === lastCalls && elsewhere}
             </React.Fragment>
           );
         }
@@ -1049,6 +1076,7 @@ Turn.propTypes = {
   calls: PropTypes.array,
   callsState: PropTypes.string,
   callsOpen: PropTypes.bool,
+  shares: PropTypes.bool,
   // {open, fold, calls, trace, link}: the same functions for its whole life.
   on: PropTypes.object.isRequired,
 };
@@ -1071,6 +1099,7 @@ export default function ReaderTurn({
   calls = null,
   callsState,
   callsOpen = false,
+  shares = false,
   onOpen,
   onCalls,
   onOpenTrace,
@@ -1106,6 +1135,7 @@ export default function ReaderTurn({
       calls={calls}
       callsState={callsState}
       callsOpen={callsOpen}
+      shares={shares}
       on={on}
     />
   );
@@ -1123,6 +1153,8 @@ ReaderTurn.propTypes = {
   calls: PropTypes.array,
   callsState: PropTypes.oneOf(["loading", "failed", "toomany"]),
   callsOpen: PropTypes.bool,
+  // Its trace holds other turns as well, as that of a recorded call does.
+  shares: PropTypes.bool,
   onOpen: PropTypes.func.isRequired,
   onCalls: PropTypes.func,
   onOpenTrace: PropTypes.func,

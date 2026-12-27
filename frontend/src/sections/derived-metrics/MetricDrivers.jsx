@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -105,12 +105,23 @@ export default function MetricDrivers({ metric, scope, window }) {
   // this drawer mounted so refetches do not reset its session or tab.
   const sourceAt = valid.findIndex((row) => row.unit_id === selected?.unitId);
   const sourceOpen = Boolean(metric && sourceAt >= 0);
+  const openedFrom = useRef(null);
   const openSource = (unitId) =>
     setSelected((was) => ({
       unitId,
       level: definition?.level ?? was?.level,
       projectId: metric?.project_id ?? was?.projectId,
     }));
+  // The drawer is gone with its row, so the focus is given back here: to what
+  // was pressed in the page.
+  const openFromPage = (unitId) => {
+    openedFrom.current = document.activeElement;
+    openSource(unitId);
+  };
+  const closeSource = () => {
+    setSelected(null);
+    openedFrom.current?.focus?.({ preventScroll: true });
+  };
   // Prev and Next in a conversation's screen go through the drivers in their
   // order, as far as they are on this page.
   const walk = {
@@ -131,7 +142,7 @@ export default function MetricDrivers({ metric, scope, window }) {
       {selected.level === "conversation" ? (
         <TracesDrawer
           open={sourceOpen}
-          onClose={() => setSelected(null)}
+          onClose={closeSource}
           projectId={selected.projectId}
           rowData={{ session_id: selected.unitId }}
           walk={walk}
@@ -255,7 +266,7 @@ export default function MetricDrivers({ metric, scope, window }) {
                                   color: "text.disabled",
                                 },
                               }}
-                              onClick={() => openSource(row.unit_id)}
+                              onClick={() => openFromPage(row.unit_id)}
                             >
                               <Box component="span" sx={ellipsis}>
                                 {row.unit_id}

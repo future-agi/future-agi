@@ -9,6 +9,9 @@ import {
   screen,
   waitFor,
 } from "src/utils/test-utils";
+// The page loads the drawer once it is opened: read here, the first test does
+// not wait for all of its files.
+import "src/sections/projects/TracesDrawer/TracesDrawer";
 import MetricDetailPage from "../MetricDetailPage";
 import { driver, field, kpi, metric, trend } from "./metricPageFixtures";
 

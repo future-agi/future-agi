@@ -24,6 +24,7 @@ export function Talk({
   soft = null,
   home = null,
   wide = true,
+  shares = false,
   kept = {},
   say = () => {},
   onTurn = () => {},
@@ -107,6 +108,7 @@ export function Talk({
           home={turn.n === home}
           prior={turn.n === home - 1}
           current={index === place.reading}
+          shares={shares}
           callsOpen={calls.has(index)}
           calls={calls.has(index) ? turn.exchange.calls ?? null : null}
           onOpen={(on) => put(turn.n, on)}
@@ -180,6 +182,7 @@ Talk.propTypes = {
   soft: PropTypes.instanceOf(Set),
   home: PropTypes.number,
   wide: PropTypes.bool,
+  shares: PropTypes.bool,
   kept: PropTypes.object,
   say: PropTypes.func,
   onTurn: PropTypes.func,

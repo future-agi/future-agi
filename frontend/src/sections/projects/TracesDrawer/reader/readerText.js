@@ -3,16 +3,7 @@
 // text is measured, named and shortened. Everything here only counts and
 // compares; nothing guesses what a text means.
 
-// ---- Letters, length and direction ----
-
-const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
-
-/** Which way a text runs, by its first letter: "rtl", "ltr" or null. */
-export function dirOf(text) {
-  const letter = /\p{L}/u.exec(text)?.[0];
-  if (!letter) return null;
-  return RTL.test(letter) ? "rtl" : "ltr";
-}
+// ---- Letters and length ----
 
 const WIDER =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uff60]/gu;
@@ -70,20 +61,6 @@ export const plain = (text) =>
     .replace(/\*\*|__|`|^#+\s/gm, "")
     .replace(/\s+/g, " ")
     .trim();
-
-const TIED = 24;
-/** A text in two, so that what follows its end never stands alone on the next
- * line: `[before, end]`, the end its last words, of one very long word the
- * last few letters. */
-export function tied(text, most = 2) {
-  const starts = [...text.matchAll(/\S+/g)].map((word) => word.index);
-  for (let n = Math.min(most, starts.length); n > 0; n -= 1) {
-    const at = starts.at(-n);
-    if (text.length - at <= TIED) return [text.slice(0, at), text.slice(at)];
-  }
-  const end = [...text].slice(-6).join("");
-  return [text.slice(0, text.length - end.length), end];
-}
 
 // ---- Finding a quote ----
 // First sign for sign: only spaces, line breaks and signs that are Markdown
@@ -200,22 +177,38 @@ function places(text, form1, wanted) {
 const REPLACED = /<[A-Z_]+(?:>|$)/;
 const REPLACED_CHARS = 200;
 function findAround(text, quote) {
+  const shown = once(FORMS[0], text);
+  // Each part stands there as whole words ("Hi" is not in "History"), but for
+  // an end that touches what was replaced ("ref<NUMBER>").
   const parts = quote
     .split(REPLACED)
-    .map((part) => part.replace(/\s+/g, " ").trim())
-    .filter((part) => WORDY.test(part));
+    .map((part, k, all) => ({
+      s: part.replace(/\s+/g, " ").trim(),
+      from: k > 0 && WORDY.test(part[0] ?? ""),
+      to: k < all.length - 1 && WORDY.test(part.at(-1) ?? ""),
+    }))
+    .filter(({ s }) => WORDY.test(s));
   if (!parts.length) return null;
-  const shown = once(FORMS[0], text);
+  const next = ({ s, from, to }, start) => {
+    let at = shown.s.indexOf(s, start);
+    const isWhole = () => {
+      const a = shown.map[at];
+      const b = shown.map[at + s.length - 1] + 1;
+      return (from || apart(text, a, a)) && (to || apart(text, b, b));
+    };
+    while (at >= 0 && !isWhole()) at = shown.s.indexOf(s, at + 1);
+    return at;
+  };
   for (
-    let first = shown.s.indexOf(parts[0]);
+    let first = next(parts[0], 0);
     first >= 0;
-    first = shown.s.indexOf(parts[0], first + 1)
+    first = next(parts[0], first + 1)
   ) {
-    let end = first + parts[0].length;
+    let end = first + parts[0].s.length;
     const all = parts.slice(1).every((part) => {
-      const at = shown.s.indexOf(part, end);
+      const at = next(part, end);
       if (at < 0 || at - end > REPLACED_CHARS) return false;
-      end = at + part.length;
+      end = at + part.s.length;
       return true;
     });
     if (all) {
