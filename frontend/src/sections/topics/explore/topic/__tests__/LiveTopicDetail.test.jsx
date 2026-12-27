@@ -22,6 +22,7 @@ import { ThemeProvider, alpha, createTheme } from "@mui/material/styles";
 import { enqueueSnackbar } from "notistack";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
+import { roomAtEnd } from "src/sections/common/ux/__tests__/roomAtEnd";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { createLiveCohorts } from "../../live/liveCohort";
 import { liveTopicPath } from "../../live/liveModel";
@@ -613,6 +614,12 @@ describe("the topic page's state previews", () => {
 });
 
 describe("live topic page header", () => {
+  it("ends above the chat button, whose top is 124 px above the bottom", () => {
+    mount();
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(roomAtEnd(crumb)).toBeGreaterThanOrEqual(124);
+  });
+
   it("shows the Topics / lens / topic crumb with both levels linked", () => {
     mount();
     const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
@@ -2936,13 +2943,17 @@ describe("live topic conversations", () => {
     });
     expect(body).not.toHaveProperty("into");
     const moved = await within(section).findByTestId("topic-card-moved");
-    expect(within(moved).getByText("Moved out")).toBeVisible();
+    expect(within(moved).getByText("Removed")).toBeVisible();
     expect(within(section).queryByText("Where is my refund?")).toBeNull();
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Moved out. Topics learns from this.",
-      expect.objectContaining({ variant: "success" }),
+      "Removed from Refund status. Future sorting learns from this.",
+      expect.objectContaining({ variant: "success", autoHideDuration: 20000 }),
     );
     fireEvent.click(within(moved).getByRole("button", { name: "Undo" }));
+    // It says so until the server answers, and is pressed once.
+    const undoing = within(moved).getByRole("button", { name: "Undoing…" });
+    expect(undoing).toBeDisabled();
+    fireEvent.click(undoing);
     await waitFor(() =>
       expect(h.undo).toHaveBeenCalledWith({
         project_id: "p1",
@@ -2954,6 +2965,7 @@ describe("live topic conversations", () => {
       expect(within(section).queryByTestId("topic-card-moved")).toBeNull(),
     );
     expect(within(section).getByText("Where is my refund?")).toBeVisible();
+    expect(h.undo).toHaveBeenCalledTimes(1);
   });
 
   it("offers no × to someone who can't change topics", () => {

@@ -67,7 +67,7 @@ from tracer.serializers.topics_edit_tools import (
 from tracer.services.topics import alerts as topic_alerts
 from tracer.services.topics import night
 from tracer.services.topics.gate import topics_gated
-from tracer.services.topics.store import lock_project
+from tracer.services.topics.store import TOOK, lock_project
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
     ERROR_RESPONSES,
@@ -122,10 +122,12 @@ def _sorting_progress(progress) -> bool:
 
 
 def _edit_item(edit: TopicEdit) -> dict:
+    # Where a move's sessions were is kept for its undo alone, and can be long.
+    payload = {k: v for k, v in (edit.payload or {}).items() if k != TOOK}
     return {
         "id": edit.id,
         "op": edit.op,
-        "payload": edit.payload or {},
+        "payload": payload,
         "actor": actor(edit.actor),
         "at": edit.at,
         "taxonomy_version": edit.taxonomy_version,
@@ -439,6 +441,15 @@ class _Change:
             taxonomy_version=version,
         )
 
+    def places_of(self, unit_ids, rows) -> dict[str, tuple]:
+        """Where each of ``unit_ids`` is by its assignment in ``rows``, as
+        ``store.note_took`` notes it (UNPLACED: it has none)."""
+        from tracer.services.topics import store
+
+        placed = store.placed_now(rows)
+        unplaced = (None, None, store.UNPLACED, None)
+        return {unit_id: placed.get(unit_id, unplaced) for unit_id in unit_ids}
+
     def seed(self, topic, unit_ids, version: int) -> int:
         """Places the sessions ``unit_ids`` in an added ``topic`` as a
         person's, and notes where each was, so undoing the add or removing
@@ -449,12 +460,10 @@ class _Change:
         if not facts:
             return 0
         found = [str(fact.unit_id) for fact in facts]
-        before = store.placed_now(
-            store.assignments(self.project, self.lens, unit_ids=set(found))
+        moves = self.places_of(
+            found, store.assignments(self.project, self.lens, unit_ids=set(found))
         )
         self.place(facts, topic.id, version)
-        unplaced = (None, None, store.UNPLACED, None)
-        moves = {unit_id: before.get(unit_id, unplaced) for unit_id in found}
         topic.origin_ref = store.note_took(topic.origin_ref, moves, self.now)
         self._save(topic, "origin_ref")
         return len(facts)
@@ -783,10 +792,14 @@ class _Change:
         from tracer.services.topics import store
 
         found = [str(fact.unit_id) for fact in facts]
+        rows = list(store.assignments(self.project, self.lens, unit_ids=set(found)))
         held = {
             str(row.unit_id): (str(row.topic_id) if row.topic_id else None)
-            for row in store.assignments(self.project, self.lens, unit_ids=set(found))
+            for row in rows
         }
+        # The whole place of each, with its subtopic, placer and distance, so
+        # Undo gives it back as it was, not as a person's.
+        was = self.places_of(found, rows)
         version = self.current_version()
         self.place(facts, target.id if target else None, version)
         placed = set(found)
@@ -796,6 +809,7 @@ class _Change:
             "into_name": target.name if target else None,
             "from": {unit_id: held.get(unit_id) for unit_id in found},
             "skipped": [u for u in unit_ids if u not in placed],
+            **store.note_took({}, was, self.now, at_most=len(was)),
         }
         affected = _unique([payload["into"], *payload["from"].values()])
         return _Done(payload, affected, version)
@@ -1076,14 +1090,24 @@ class _Change:
         )
 
     def _undo_move_session(self, payload):
+        from tracer.services.topics import store
+
         before = payload.get("from") or {}
         facts = self.facts(list(before))
         version = self.current_version()
-        by_topic: dict = {}
-        for fact in facts:
-            by_topic.setdefault(before.get(str(fact.unit_id)), []).append(fact)
-        for topic_id, group in by_topic.items():
-            self.place(group, topic_id, version)
+        note = store.took_note(payload)
+        if note is not None:
+            store.give_back(
+                self.project, self.lens, payload.get("into"), note, version, self.now
+            )
+        else:
+            # A move from before the whole place was noted knows the topic
+            # alone, so it is given back as a person's.
+            by_topic: dict = {}
+            for fact in facts:
+                by_topic.setdefault(before.get(str(fact.unit_id)), []).append(fact)
+            for topic_id, group in by_topic.items():
+                self.place(group, topic_id, version)
         return {"unit_ids": [str(fact.unit_id) for fact in facts]}, []
 
     def _undo_reorder(self, payload):

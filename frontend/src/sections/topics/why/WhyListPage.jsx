@@ -33,6 +33,7 @@ import StatusBadge from "src/components/status-badge";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
+import { FAB_CLEARANCE_PB } from "src/sections/common/ux/useFabGutter";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import {
   HUB_TAB_LABELS,
@@ -242,7 +243,13 @@ function Frame({ observeId, line, action, titleTip = "", children }) {
         };
   return (
     <Box
-      sx={{ px: { xs: 2, md: 3 }, pt: 2, pb: 5, maxWidth: 2400, mx: "auto" }}
+      sx={{
+        px: { xs: 2, md: 3 },
+        pt: 2,
+        pb: FAB_CLEARANCE_PB,
+        maxWidth: 2400,
+        mx: "auto",
+      }}
     >
       <Button
         {...(origin

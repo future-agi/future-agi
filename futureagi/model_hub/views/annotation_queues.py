@@ -172,6 +172,7 @@ from model_hub.utils.annotation_queue_helpers import (
     _ensure_default_queue_member_can_manage,
     _queue_item_source_project_ids,
     assign_items_to_all_annotators,
+    attach_unlinked_scores,
     auto_assign_items,
     automation_rule_entitlement_check,
     calculate_agreement,
@@ -184,6 +185,7 @@ from model_hub.utils.annotation_queue_helpers import (
     filter_available_source_ids_for_annotation,
     get_fk_field_name,
     is_source_available_for_annotation,
+    keep_added_items,
     pinned_source_project_ids,
     preview_payload_for_source,
     resolve_source_object,
@@ -6652,14 +6654,35 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             }
         )
 
-    def _soft_delete_items_and_children(self, items_qs):
+    def _soft_delete_items_and_children(self, items_qs, queue, *, dry_run=False):
+        """Removes the items with everything given on them. Returns how many
+        items and answers that takes, and how many answers stay; ``dry_run``
+        only counts.
+
+        A default queue's items also hold the answers people gave in the trace
+        and session screens, and older ones that belonged to no item. Nothing
+        on them tells which of them came from the queue, so all of them stay,
+        without an item.
+        """
         item_ids = list(items_qs.values_list("id", flat=True))
-        if not item_ids:
-            return 0
+        scores = Score.no_workspace_objects.filter(
+            queue_item_id__in=item_ids, deleted=False
+        )
+        votes = PairwiseAnnotation.no_workspace_objects.filter(
+            queue_item_id__in=item_ids, deleted=False
+        )
+        answers = scores.count()
+        counts = {
+            "removed": len(item_ids),
+            "answers_removed": votes.count() + (0 if queue.is_default else answers),
+            "answers_kept": answers if queue.is_default else 0,
+        }
+        if dry_run or not item_ids:
+            return counts
 
         now = timezone.now()
         with transaction.atomic():
-            removed = QueueItem.objects.filter(
+            counts["removed"] = QueueItem.objects.filter(
                 id__in=item_ids,
                 deleted=False,
             ).update(
@@ -6678,14 +6701,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 queue_item_id__in=item_ids,
                 deleted=False,
             ).update(deleted=True, deleted_at=now)
-            PairwiseAnnotation.no_workspace_objects.filter(
-                queue_item_id__in=item_ids,
-                deleted=False,
-            ).update(deleted=True, deleted_at=now)
-            Score.no_workspace_objects.filter(
-                queue_item_id__in=item_ids,
-                deleted=False,
-            ).update(deleted=True, deleted_at=now)
+            votes.update(deleted=True, deleted_at=now)
+            if queue.is_default:
+                scores.update(queue_item=None)
+            else:
+                scores.update(deleted=True, deleted_at=now)
             QueueItemReviewComment.no_workspace_objects.filter(
                 queue_item_id__in=item_ids,
                 deleted=False,
@@ -6695,7 +6715,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 deleted=False,
             ).update(deleted=True, deleted_at=now)
 
-        return removed
+        return counts
 
     def update(self, request, *args, **kwargs):
         # partial_update delegates here, so PUT and PATCH share these checks.
@@ -6727,7 +6747,8 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 queue=item.queue,
                 organization=request.organization,
                 deleted=False,
-            )
+            ),
+            item.queue,
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -6984,6 +7005,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     lookup["project_id__in"] = {
                         scope for scope, _ in keys if scope is not None
                     }
+                keep_added_items(queue, **lookup)
                 existing_by_fk[fk_field] = {
                     (str(pid) if scoped else None, str(pk))
                     for pid, pk in QueueItem.objects.filter(
@@ -7264,6 +7286,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         source_lookup = {f"{fk_field}_id__in": available_ids}
         if fk_field in PROJECT_SCOPED_QUEUE_FKS:
             source_lookup["project_id"] = project_id
+        keep_added_items(queue, **source_lookup)
         existing_ids = {
             str(source_id)
             for source_id in QueueItem.objects.filter(
@@ -7358,9 +7381,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             organization=request.organization,
             deleted=False,
         )
-        removed = self._soft_delete_items_and_children(items_qs)
-
-        return self._gm.success_response({"removed": removed})
+        return self._gm.success_response(
+            self._soft_delete_items_and_children(
+                items_qs, queue, dry_run=request.validated_data["dry_run"]
+            )
+        )
 
     # ------------------------------------------------------------------
     # Phase 3A: Annotation actions
@@ -7696,6 +7721,13 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 organization=request.organization,
                 workspace=request_workspace,
             )
+            if queue.is_default:
+                # The answers these replace may belong to no item yet.
+                attach_unlinked_scores(
+                    item,
+                    [label.pk for _, label, _ in annotations_to_save],
+                    project_id=tracer_project_id,
+                )
             # Scoped by queue_item so each queue review context owns its own Score
             # row even when the same annotator scores the same label across queues.
             existing_by_label = {

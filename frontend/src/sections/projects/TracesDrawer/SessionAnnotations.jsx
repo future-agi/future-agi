@@ -313,6 +313,8 @@ Field.propTypes = {
   on: PropTypes.object.isRequired,
 };
 
+// The longest a double click takes.
+const DOUBLE_CLICK_MS = 600;
 /**
  * The label form. A digit answers the label one is on and goes to the next;
  * the arrows go from label to label. `children` stands under the labels, where
@@ -338,6 +340,7 @@ export function AnnotationForm({
   useEffect(() => {
     fields()[0]?.focus({ preventScroll: true });
   }, [sessionId]);
+  const openedAt = useRef(Date.now());
   const onKeyDown = (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
       event.preventDefault();
@@ -441,7 +444,13 @@ export function AnnotationForm({
                 variant="contained"
                 color="primary"
                 size="medium"
-                onClick={onNext}
+                onClick={(event) => {
+                  // The second click of a double click on Annotate, which
+                  // stood here until the form opened.
+                  const late = Date.now() - openedAt.current;
+                  if (event.detail > 1 && late < DOUBLE_CLICK_MS) return;
+                  onNext();
+                }}
               >
                 Next session
               </Button>

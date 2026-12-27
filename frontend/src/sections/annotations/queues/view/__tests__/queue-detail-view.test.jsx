@@ -115,6 +115,11 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
     data: { total: 1, skipped: 0 },
   }),
   useRemoveQueueItem: () => ({ mutate: vi.fn() }),
+  useQueueRemovalCounts: () => ({
+    data: { removed: 1, answers_removed: 3, answers_kept: 0 },
+    isError: false,
+    isFetching: false,
+  }),
   useBulkRemoveQueueItems: () => ({
     mutate: mocks.bulkRemove,
     isPending: false,
@@ -568,14 +573,22 @@ describe("QueueDetailView bulk assignment", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("still removes selected items when clicked without changing filter or sort", async () => {
+  it("asks before it removes the selected items, and says how many answers go", async () => {
     const user = userEvent.setup();
     render(<QueueDetailView />);
 
     await user.click(screen.getByLabelText("Item 1"));
-    await user.click(
-      screen.getByRole("button", { name: /remove selected \(1\)/i }),
+    const removeSelected = screen.getByRole("button", {
+      name: /remove selected \(1\)/i,
+    });
+    await user.click(removeSelected);
+
+    const dialog = screen.getByRole("dialog", { name: "Remove Item" });
+    expect(dialog).toHaveTextContent(
+      "3 answers given in this queue are deleted with the item.",
     );
+    expect(mocks.bulkRemove).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
 
     expect(mocks.bulkRemove).toHaveBeenCalledWith(
       { queueId: "queue-1", itemIds: ["item-1"] },

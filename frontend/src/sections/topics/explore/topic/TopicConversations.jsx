@@ -169,6 +169,12 @@ const twoLines = {
 // A conversation moved out of the topic: it stays as a card that says so,
 // with Undo, while the counts refresh.
 function MovedCard({ onUndo }) {
+  const [busy, setBusy] = useState(false);
+  const undo = async () => {
+    setBusy(true);
+    await onUndo();
+    setBusy(false);
+  };
   return (
     <Stack
       direction="row"
@@ -190,10 +196,10 @@ function MovedCard({ onUndo }) {
         sx={{ color: "success.main", flexShrink: 0 }}
       />
       <Typography variant="s1" sx={{ flex: 1 }}>
-        Moved out
+        Removed
       </Typography>
-      <Button size="small" variant="text" onClick={onUndo}>
-        Undo
+      <Button size="small" variant="text" disabled={busy} onClick={undo}>
+        {busy ? "Undoing…" : "Undo"}
       </Button>
     </Stack>
   );

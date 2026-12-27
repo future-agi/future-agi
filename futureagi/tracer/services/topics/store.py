@@ -682,11 +682,12 @@ def took_note(origin_ref) -> dict | None:
     return note if isinstance(note, dict) else None
 
 
-def note_took(origin_ref, moves: dict, now) -> dict:
+def note_took(origin_ref, moves: dict, now, *, at_most: int | None = None) -> dict:
     """``origin_ref`` with ``moves`` added to what its topic took: {unit id:
     (topic id, sub-topic id, placed by, distance)} of where each session was
-    (placed by UNPLACED: it had no place). A session noted already keeps its
-    first place."""
+    (placed by UNPLACED: it had no place), of ``at_most`` sessions (MAX_NOTED
+    unless given). A session noted already keeps its first place."""
+    at_most = MAX_NOTED if at_most is None else at_most
     ref = dict(origin_ref) if isinstance(origin_ref, dict) else {}
     note = took_note(ref) or {}
     groups: list[dict] = [
@@ -706,7 +707,7 @@ def note_took(origin_ref, moves: dict, now) -> dict:
         unit_id = str(raw_id)
         if unit_id in seen:
             continue
-        if len(seen) >= MAX_NOTED:
+        if len(seen) >= at_most:
             break
         seen.add(unit_id)
         key = (topic_id or None, sub_id or None, by or UNPLACED)

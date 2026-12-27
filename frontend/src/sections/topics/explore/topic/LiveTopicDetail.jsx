@@ -10,6 +10,7 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
+import { FAB_CLEARANCE_PB } from "src/sections/common/ux/useFabGutter";
 import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
 import { HUB_DATE_PILL_WIDTH } from "src/sections/insights-hub/hubContext";
 import {
@@ -1431,7 +1432,7 @@ function ScopedTopic({
   const alertable =
     canRun && !cohort && (topic.sessions > 0 || Boolean(data.alert));
   // Moving a conversation out keeps the cards in place (their read is left
-  // as it is) so its card can say "Moved out" while the counts refresh.
+  // as it is) so its card can say "Removed" while the counts refresh.
   const forget = (unitId) =>
     setMoved((current) => {
       const next = { ...current };
@@ -1442,7 +1443,8 @@ function ScopedTopic({
     edit(
       { op: "move_session", unit_ids: [item.unit_id] },
       {
-        message: "Moved out. Topics learns from this.",
+        message: `Removed from ${topic.name}. Future sorting learns from this.`,
+        lasting: true,
         skip: ["sessions"],
         onDone: (result) =>
           setMoved((current) => ({
@@ -1454,8 +1456,8 @@ function ScopedTopic({
     );
   const undoMove = (unitId) => {
     const editId = moved[unitId];
-    if (typeof editId !== "string") return;
-    undoTopicChange({
+    if (typeof editId !== "string") return null;
+    return undoTopicChange({
       client,
       projectId,
       lens,
@@ -1844,7 +1846,10 @@ function ScopedTopic({
   const order = storyOrder(data.story, lens);
   const changed = strip.some((item) => item.hint);
   return (
-    <Stack spacing={2} sx={{ px: { xs: 1.5, sm: 3 }, py: 2 }}>
+    <Stack
+      spacing={2}
+      sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, pb: FAB_CLEARANCE_PB }}
+    >
       <Stack {...row}>
         <Crumbs
           back={back}
