@@ -136,24 +136,32 @@ function contrastModel(groups, contrast) {
   const statements = (
     Array.isArray(contrast.statements) ? contrast.statements : []
   )
-    .filter((statement) => statement?.headline)
+    // A report saved before the run kept to the differences that hold also
+    // has those that chance alone can give: they are no findings.
+    .filter(
+      (statement) =>
+        statement?.headline &&
+        differences.get(statement.difference_id)?.notable === true,
+    )
     .map((statement) => ({
       id: String(statement.difference_id ?? statement.headline),
       headline: String(statement.headline),
       detail: statement.detail ? String(statement.detail) : "",
       refsA: ids(statement.refs_a),
       refsB: ids(statement.refs_b),
-      notable: Boolean(differences.get(statement.difference_id)?.notable),
     }));
-  return { a, b, rows, statements };
+  // Both groups were read and no gap between them holds.
+  const alike = rows.length > 0 && !statements.length;
+  return { a, b, rows, statements, alike };
 }
 
 /**
  * Each category's share in either group: `{a: {label, window?, n}, b: {…},
  * rows: [{id, name, a, b, shareA, shareB, delta}], statements: [{id,
- * headline, detail, refsA, refsB, notable}]}`, the rows that differ most
- * first. A split is read from the run's contrast; groups by days from the
- * run's daily counts, with no statements. Null for a report that compares
+ * headline, detail, refsA, refsB}], alike?}`, the rows that differ most
+ * first; `alike` when the run found no difference larger than chance. A split
+ * is read from the run's contrast; groups by days from the run's daily
+ * counts, with no statements. Null for a report that compares
  * nothing, or a split run with no contrast yet; `rows` is empty when a
  * group read no units.
  */
