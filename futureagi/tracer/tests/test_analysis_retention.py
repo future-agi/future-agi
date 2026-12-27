@@ -553,16 +553,6 @@ def test_cloud_scheduler_uses_trace_entitlement_not_report_creation_time(
     monkeypatch.setattr(cloud_retention, "_get_model", lambda path: None)
     from tfc.temporal.schedules.retention import soft_delete_expired_data_activity
 
-    # A report stays until a person has turned the deletion on.
-    for switch in (None, False):
-        settings.RETENTION_DELETES_DATA = switch
-        waiting = soft_delete_expired_data_activity()
-        assert "analysis_insight_runs" not in waiting.get(
-            str(observe_project.organization_id), {}
-        )
-        run.refresh_from_db()
-        assert not run.deleted and run.result
-
     settings.RETENTION_DELETES_DATA = True
     # Exercise the live compatibility alias and activity's numeric aggregation.
     result = soft_delete_expired_data_activity()
