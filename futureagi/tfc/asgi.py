@@ -68,6 +68,7 @@ from simulate.views.alk_recording_upload_asgi import RecordingBodyLimit  # noqa:
 from sockets.routing import websocket_urlpatterns  # noqa: E402
 from tfc.asgi_startup import warm_http_urlconf, warm_migration_modules  # noqa: E402
 from tfc.middleware.jwt_auth import JWTAuthMiddleware  # noqa: E402
+from tfc.middleware.saved_links_asgi import SavedLinksApp  # noqa: E402
 from tfc.temporal.embedded import get_embedded_worker  # noqa: E402
 from tfc.utils.api_errors import build_error_envelope  # noqa: E402
 from tfc.utils.client_ip import is_trusted_proxy_peer  # noqa: E402
@@ -367,12 +368,15 @@ async def lifespan_handler(scope, receive, send):
         await _shutdown_async_clients()
 
 
-# Channels ProtocolTypeRouter for http + websocket
-_channels_app = ProtocolTypeRouter(
-    {
-        "http": http_router,
-        "websocket": JWTAuthMiddleware(URLRouter(websocket_urlpatterns)),
-    }
+# Channels ProtocolTypeRouter for http + websocket. SavedLinksApp is outermost:
+# it reads what goes out after everything else is done with it.
+_channels_app = SavedLinksApp(
+    ProtocolTypeRouter(
+        {
+            "http": http_router,
+            "websocket": JWTAuthMiddleware(URLRouter(websocket_urlpatterns)),
+        }
+    )
 )
 
 

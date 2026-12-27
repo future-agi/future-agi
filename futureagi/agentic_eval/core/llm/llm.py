@@ -104,6 +104,7 @@ from tfc.utils.storage import (
     read_own_storage_audio,
     upload_image_to_s3,
 )
+from tfc.utils.storage_client import relink_saved_urls_in
 
 logger = structlog.get_logger(__name__)
 
@@ -1520,6 +1521,7 @@ class LLM:
         """
         if self.provider == "xai" and not self._managed_route_active():
             self._require_direct_client("llm_client")
+        messages = relink_saved_urls_in(messages)
         tried_alternate_format = False
         payload = self._prepare_completion_payload(
             messages,
@@ -1896,6 +1898,7 @@ class LLM:
             self._require_direct_client("llm_client_async")
         direct_job = direct_metering.active_job(ws_manager)
         direct_metering.check_live(direct_job)
+        messages = relink_saved_urls_in(messages)
         tried_alternate_format = False
         payload = self._prepare_completion_payload(
             messages,
@@ -3306,6 +3309,7 @@ class LLM:
         Returns:
             The LLM response text.
         """
+        prompt = relink_saved_urls_in(prompt)
         logger.info(
             "llm_call_start",
             model=self.model_name,

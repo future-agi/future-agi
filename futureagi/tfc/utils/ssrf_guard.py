@@ -784,6 +784,16 @@ def safe_fetch(
             "Redirects are only followed for HEAD or GET without a body; "
             "pass follow_redirects=False."
         )
+    if (
+        method in _REDIRECTABLE_METHODS
+        and allowed_hosts is None
+        and allowed_urls is None
+    ):
+        # A saved file URL may name the store uploads have moved from. Imported
+        # here because storage_client imports this module.
+        from tfc.utils.storage_client import relink_saved_urls
+
+        url = relink_saved_urls(url)
     current_url = url
     caller_headers = headers or {}
     try:

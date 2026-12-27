@@ -21,6 +21,7 @@ from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
 from tfc.utils.storage import download_image_from_url
+from tfc.utils.storage_client import relink_saved_urls
 
 logger = structlog.get_logger(__name__)
 
@@ -660,9 +661,8 @@ def detect_and_build_media_blocks(
     if image_urls:
         for url in image_urls:
             if isinstance(url, str) and url.strip():
-                media_blocks.append(
-                    {"type": "image_url", "image_url": {"url": url.strip()}}
-                )
+                url = relink_saved_urls(url.strip())
+                media_blocks.append({"type": "image_url", "image_url": {"url": url}})
 
     return media_blocks, key_media_types
 

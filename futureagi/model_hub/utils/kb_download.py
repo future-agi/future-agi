@@ -149,6 +149,7 @@ def download_knowledge_base_file(request, kb_id, file_id):
     disposition = content_disposition_header(True, filename)
     assert disposition is not None  # The sanitized filename is nonempty.
     response["Content-Disposition"] = disposition
-    response["Cache-Control"] = "private, no-store"
+    # no-transform: the stored bytes, with no saved URL in them rewritten.
+    response["Cache-Control"] = "private, no-store, no-transform"
     response["X-Content-Type-Options"] = "nosniff"
     return response

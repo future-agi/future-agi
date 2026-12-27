@@ -897,6 +897,8 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             f'attachment; filename="fix-{candidate.fix_run_id}-attempt-{candidate.attempt}.patch"'
         )
         response["X-Content-Type-Options"] = "nosniff"
+        # A patch with a rewritten URL in it would no longer apply.
+        response["Cache-Control"] = "no-transform"
         return response
 
     @validated_request(

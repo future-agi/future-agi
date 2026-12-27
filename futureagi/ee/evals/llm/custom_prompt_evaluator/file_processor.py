@@ -13,6 +13,7 @@ import structlog
 
 from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 from tfc.utils.ssrf_guard import safe_fetch
+from tfc.utils.storage_client import relink_saved_urls
 
 logger = structlog.get_logger(__name__)
 
@@ -78,7 +79,7 @@ def process_file_urls(file_urls: list[str]) -> dict:
         if not isinstance(url, str) or not url.strip():
             continue
 
-        url = url.strip()
+        url = relink_saved_urls(url.strip())
         file_type = classify_url(url)
 
         if file_type == "image":
