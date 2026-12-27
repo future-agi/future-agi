@@ -263,9 +263,9 @@ class OldFilesTests(unittest.TestCase):
         init = load_init()
         monitor = mock.Mock()
         monitor.fileno.return_value = monitor.detach.return_value = 5
-        rights = {
-            key: "1000" for key in ("CapEff", "CapPrm", "CapInh", "CapAmb", "CapBnd")
-        }
+        rights = dict.fromkeys(
+            ("CapEff", "CapPrm", "CapInh", "CapAmb", "CapBnd"), "1000"
+        )
         ran = SimpleNamespace(stdout='{"nftables": []}', returncode=0)
         with (
             mock.patch.dict(os.environ, {"CODE_EXECUTOR_OLD_FILES": value}),
@@ -297,6 +297,7 @@ class OldFilesTests(unittest.TestCase):
         (said,) = self.said("1")
         self.assertIn("The files are older than the images", said)
         self.assertIn("`git pull`, then `./bin/install`", said)
+        self.assertIn("on Kubernetes, upgrade the chart", said)
 
     def test_nothing_is_said_under_the_files_of_this_release(self):
         self.assertEqual(self.said(""), [])
@@ -376,14 +377,11 @@ class SandboxFailureCauseTests(unittest.TestCase):
         self.assertIn("CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor", data)
         self.assertNotIn("userns-remap", data)
 
-    def test_names_the_old_files_that_load_no_profile(self):
-        # Under them the setting named above does not exist: the update of the files loads
-        # the profile and sets it.
+    def test_the_advice_about_old_files_is_not_in_the_answer_to_an_evaluation(self):
+        """It is for the operator, and the log has it. A sentence that the backend does not
+        know would also count as a fault of the evaluation."""
         data = self.message(restrict="1\n", label="unconfined\n", old_files="1")
-        self.assertTrue(data.startswith(self.FIRST))
-        self.assertIn("new images under the Compose files of an older release", data)
-        self.assertIn("`git pull`, then `./bin/install`", data)
-        self.assertNotIn("CODE_EXECUTOR_APPARMOR_PROFILE", data)
+        self.assertEqual(data, load_server().SANDBOX_UNAVAILABLE_MESSAGE)
 
     def test_does_not_blame_the_restriction_under_the_profile(self):
         # The enforcing default, the relaxed opt-out, and the unconfined profile an
@@ -496,18 +494,23 @@ class JailCommandTests(unittest.TestCase):
         )
         self.check(flags, command, "/sandbox/scripts/run.js")
 
-    def test_under_the_old_files_a_run_gets_a_dev_of_its_own(self):
+    def test_under_the_old_files_a_run_gets_a_dev_and_empty_folders_of_its_own(self):
         """It holds the plain devices only, and the folder is not open to everybody's
         writes: the kernel would then refuse to open /dev/null for writing."""
 
         def with_old_files(server):
             server.OLD_FILES = True
+            here = mock.patch.object(
+                server.os.path, "isdir", lambda p: p != "/sys/firmware"
+            )
+            here.start()
+            self.addCleanup(here.stop)
             return server._execute_python_nsjail("def evaluate():\n    return 1", {}, 5)
 
         flags, _ = self.jail_flags(with_old_files)
         mounts = self.pairs(flags)
         self.assertEqual(
-            mounts[:8],
+            mounts[:9],
             [
                 ("-R", "/"),
                 ("-m", "none:/dev:tmpfs:size=65536,mode=0755"),
@@ -516,10 +519,12 @@ class JailCommandTests(unittest.TestCase):
                 ("-R", "/dev/full"),
                 ("-R", "/dev/random"),
                 ("-R", "/dev/urandom"),
+                # /sys/firmware is not there, and a missing folder would stop every run.
+                ("-m", "none:/sys/fs/cgroup:tmpfs:size=4096,mode=0555"),
                 ("-m", "none:/tmp:tmpfs:size=16777216"),
             ],
         )
-        self.assertIn(("-m", "none:/dev/shm:tmpfs:size=16777216"), mounts[8:])
+        self.assertIn(("-m", "none:/dev/shm:tmpfs:size=16777216"), mounts[9:])
 
     def test_the_javascript_jail_gives_node_the_address_space_it_needs_to_start(self):
         """node 22 maps about 730 MB of address space before it runs anything and

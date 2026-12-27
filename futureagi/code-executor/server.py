@@ -163,14 +163,10 @@ RESTRICT_CAUSE = (
     "and later): load the fa-code-executor AppArmor profile on the Docker host and "
     "set CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor."
 )
-# The launcher (executor_init.c) sets this under the Compose files up to v1.68, which
-# start the container without a profile of its own.
+# The launcher (executor_init.c) sets this under the files up to v1.68, which start the
+# container without a profile of its own. What to do then stands in the log, where
+# executor_init.py writes it at each start, and not in the answer to an evaluation.
 OLD_FILES = bool(os.environ.pop("CODE_EXECUTOR_OLD_FILES", ""))
-OLD_FILES_CAUSE = (
-    "This install runs new images under the Compose files of an older release, "
-    "which do not load the AppArmor profile that this host needs for code "
-    "evaluations: in the install's folder run `git pull`, then `./bin/install`."
-)
 
 
 def _read_first_line(path: str) -> str:
@@ -185,13 +181,14 @@ def _host_blocker() -> str:
     """The host setting that stops this container's jails, when it is visible from inside:
     a uid map that is not the host's identity map means Docker's userns-remap; the
     user-namespace restriction counts only when the container does not run under the
-    fa-code-executor profile, which lifts it. An empty string when neither shows."""
+    fa-code-executor profile, which lifts it. An empty string when neither shows, and
+    under the old files, where the profile alone is not what is missing."""
     uid_map = _read_first_line(UID_MAP_PATH).split()
     if uid_map and uid_map != ["0", "0", "4294967295"]:
         return REMAP_CAUSE
     restricted = _read_first_line(USERNS_RESTRICT_PATH) == "1"
     if restricted and "fa-code-executor" not in _read_first_line(APPARMOR_LABEL_PATH):
-        return OLD_FILES_CAUSE if OLD_FILES else RESTRICT_CAUSE
+        return "" if OLD_FILES else RESTRICT_CAUSE
     return ""
 
 
@@ -585,9 +582,11 @@ def _allow_network_setting() -> bool:
 # Returning ENOSYS (38) for clone3 (SYSCALL[435] on amd64 & aarch64) lets glibc
 # fall back to clone, where CLONE_NEWUSER | CLONE_NEWNET (0x50000000) is denied
 # with EPERM (1) while regular thread and child-process creation continues to work.
+# Nor may it use the kernel's keyrings, which are not a run's own.
 _NSJAIL_SECCOMP_POLICY = (
     "POLICY eval_sandbox { "
-    "ERRNO(1) { unshare, setns, clone { (clone_flags & 0x50000000) != 0 } }, "
+    "ERRNO(1) { unshare, setns, add_key, request_key, keyctl, "
+    "clone { (clone_flags & 0x50000000) != 0 } }, "
     "ERRNO(38) { SYSCALL[435] } "
     "} "
     "USE eval_sandbox DEFAULT ALLOW"
@@ -618,16 +617,20 @@ def _jail_mounts(script_path: str, jail_script: str) -> list:
     its own script (bound read only), and an empty /proc: the kernel refuses a fresh
     procfs over the container's masked /proc, and the container's /proc, which the
     root bind would bring in, shows the server and the other runs, which share a uid.
-    Under the old files the run gets a small /dev of its own."""
-    own_dev = []
+    Under the old files the run gets a small /dev of its own and two empty folders in
+    /sys, as the files of this release see to by themselves."""
+    covers = []
     if OLD_FILES:
-        own_dev = ["-m", "none:/dev:tmpfs:size=65536,mode=0755"]
+        covers = ["-m", "none:/dev:tmpfs:size=65536,mode=0755"]
         for name in ("null", "zero", "full", "random", "urandom"):
-            own_dev += ["-R", f"/dev/{name}"]
+            covers += ["-R", f"/dev/{name}"]
+        for folder in ("/sys/fs/cgroup", "/sys/firmware"):
+            if os.path.isdir(folder):
+                covers += ["-m", f"none:{folder}:tmpfs:size=4096,mode=0555"]
     return [
         "-R",
         "/",
-        *own_dev,
+        *covers,
         "-m",
         "none:/tmp:tmpfs:size=16777216",  # -T takes a mount point only
         "-m",

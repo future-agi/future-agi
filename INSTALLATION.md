@@ -492,6 +492,11 @@ nftables egress policy allowing only `CODE_EXECUTOR_EGRESS_PORTS` (default
 `80,443`) and blocking loopback, RFC1918, link-local, cloud metadata and any
 `CODE_EXECUTOR_INTERNAL_CIDRS`.
 
+When the log of `code-executor` says at its start that it was started by the files of
+a release up to v1.68, the images are newer than the Compose files or the chart: run
+`git pull`, then `./bin/install`, or upgrade the chart. Until then code evals fail on
+a host that restricts user namespaces, such as Ubuntu 23.10 and later.
+
 Distributed (`docker-compose.distributed.yml`) places `code-executor` on the
 dedicated `executor` network alongside only the backend and worker services
 that invoke it, keeping Postgres, ClickHouse, Redis, MinIO and Temporal on

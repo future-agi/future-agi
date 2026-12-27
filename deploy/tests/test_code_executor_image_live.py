@@ -27,6 +27,9 @@ ROOT = Path(__file__).resolve().parents[2]
 EXECUTOR = ROOT / "futureagi" / "code-executor"
 NSJAIL = shutil.which("nsjail")
 SYNTHETIC_TOKEN = "synthetic-test-token-0123456789abcdef0123456789"
+# A host that restricts user namespaces runs no jail under "unconfined": load
+# deploy/apparmor/fa-code-executor-relaxed there and name it here.
+APPARMOR = os.environ.get("CODE_EXECUTOR_TEST_APPARMOR", "unconfined")
 PYTHON = {"code": "def evaluate():\n    return True\n", "language": "python", "timeout": 5}
 
 
@@ -122,7 +125,7 @@ class ImageInitTests(unittest.TestCase):
         "--security-opt",
         "seccomp=unconfined",
         "--security-opt",
-        "apparmor=unconfined",
+        f"apparmor={APPARMOR}",
         "--tmpfs",
         "/tmp:rw,nosuid,nodev,mode=1777",
         "--tmpfs",
@@ -238,6 +241,8 @@ class ImageInitTests(unittest.TestCase):
         "--privileged",
         "--security-opt",
         "label=disable",
+        "--security-opt",
+        f"apparmor={APPARMOR}",
         "-e",
         "CODE_EXECUTOR_API_TOKEN=" + TOKEN,
     )
@@ -282,17 +287,21 @@ class ImageInitTests(unittest.TestCase):
             self.run_code("javascript", "function evaluate() { return 1 + 2; }"), 3
         )
 
-    def test_a_run_under_the_old_files_gets_a_small_dev_of_its_own(self):
+    def test_a_run_under_the_old_files_gets_folders_of_its_own(self):
         code = (
-            "import os\n"
+            "import ctypes, os\n"
             "def evaluate():\n"
             "    with open('/dev/null', 'w') as null:\n"
             "        null.write('x')\n"
-            "    return ' '.join(sorted(os.listdir('/dev')))\n"
+            "    libc = ctypes.CDLL(None, use_errno=True)\n"
+            "    made = libc.syscall(248 if os.uname().machine == 'x86_64' else 217,\n"
+            "        b'user', b'a', b'b', ctypes.c_size_t(1), ctypes.c_int(-3))\n"
+            "    folders = [os.path.isdir(f) and os.listdir(f) or [] for f in ('/sys/fs/cgroup', '/sys/firmware')]\n"
+            "    return {'score': 1, 'reason': '%s %s %s' % (sorted(os.listdir('/dev')), folders, made)}\n"
         )
         self.assertEqual(
             self.run_code("python", code, options=self.OLD_FILES)["reason"],
-            "full null random shm urandom zero",
+            "['full', 'null', 'random', 'shm', 'urandom', 'zero'] [[], []] -1",
         )
 
     def run_code(self, language, code, options=OPTIONS):
@@ -666,14 +675,13 @@ class LiveTokenReachTests(unittest.TestCase):
 
     @classmethod
     def options(cls, seccomp="unconfined"):
-        apparmor = os.environ.get("CODE_EXECUTOR_TEST_APPARMOR", "unconfined")
         mounts = []
         for name in MOUNTED:
             mounts += ["-v", f"{EXECUTOR / name}:/sandbox/{name}:ro"]
         return [
             "--user", "65534:65534", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
             "--read-only", "--security-opt", f"seccomp={seccomp}",
-            "--security-opt", f"apparmor={apparmor}",
+            "--security-opt", f"apparmor={APPARMOR}",
             "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777",
             "--tmpfs", "/sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700",
             "-e", "CODE_EXECUTOR_EGRESS_PORTS=80,443", "-e", "CODE_EXECUTOR_INTERNAL_CIDRS=",
@@ -914,7 +922,6 @@ class LiveProcessBudgetTests(unittest.TestCase):
     @classmethod
     def start(cls, network):
         name = f"executor-budget-{os.getpid()}-{network}"
-        apparmor = os.environ.get("CODE_EXECUTOR_TEST_APPARMOR", "unconfined")
         seccomp = ROOT / "deploy" / "seccomp" / "fa-code-executor.json"
         mounts = []
         for file in MOUNTED:
@@ -925,7 +932,7 @@ class LiveProcessBudgetTests(unittest.TestCase):
             ["docker", "run", "-d", "--name", name,
              "--user", "65534:65534", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
              "--read-only", "--security-opt", f"seccomp={seccomp}",
-             "--security-opt", f"apparmor={apparmor}",
+             "--security-opt", f"apparmor={APPARMOR}",
              "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777",
              "--tmpfs", "/sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700",
              "-e", "CODE_EXECUTOR_EGRESS_PORTS=80,443", "-e", "CODE_EXECUTOR_INTERNAL_CIDRS=",

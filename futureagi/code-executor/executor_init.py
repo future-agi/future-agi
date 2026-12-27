@@ -169,11 +169,11 @@ def require_sandbox():
 
 # The launcher (executor_init.c) found more capabilities than this image asks for.
 OLD_FILES = (
-    "This container was started privileged, by the Compose files of a release up to "
-    "v1.68, and gave up the rights that it does not need. The files are older than "
-    "the images: in the install's folder run `git pull`, then `./bin/install`. Until "
-    "then code evals do not run on a host that restricts user namespaces, such as "
-    "Ubuntu 23.10 and later."
+    "This container was started privileged, by the Compose files or the chart of a "
+    "release up to v1.68, and gave up the rights that it does not need. The files are "
+    "older than the images. With Docker, in the install's folder run `git pull`, then "
+    "`./bin/install`; on Kubernetes, upgrade the chart. Until then code evals do not "
+    "run on a host that restricts user namespaces, such as Ubuntu 23.10 and later."
 )
 
 
