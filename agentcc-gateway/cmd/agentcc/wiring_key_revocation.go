@@ -6,7 +6,7 @@ import (
 )
 
 // checkRevokedKeys makes keys ask the shared Redis on each use whether a key is revoked.
-// client is nil when Redis was not reachable at the start: then no key is admitted.
+// client is nil when the settings of Redis cannot be used: then no key is admitted.
 func checkRevokedKeys(keys *auth.KeyStore, client *redisstate.Client) *redisstate.KeyRevocationBroadcaster {
 	broadcaster := redisstate.NewKeyRevocationBroadcaster(client)
 	keys.SetRevocationCheckTurn(client.CheckTurns().Take)
