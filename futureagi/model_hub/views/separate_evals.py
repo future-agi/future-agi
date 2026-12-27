@@ -9292,9 +9292,7 @@ class EvalPlayGroundAPIView(APIView):
                 if not Project.objects.filter(
                     id=_project_id, organization=org
                 ).exists():
-                    return self._gm.bad_request(
-                        "The selected project is unavailable."
-                    )
+                    return self._gm.bad_request("The selected project is unavailable.")
                 _pinned_project_id = str(_project_id)
             # A span_context or trace_context the client built from a detail
             # whose content was not all read carries the marker. As for a
