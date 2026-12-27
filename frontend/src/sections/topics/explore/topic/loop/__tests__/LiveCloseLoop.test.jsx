@@ -2088,6 +2088,28 @@ describe("Track", () => {
     );
   });
 
+  it.each([
+    [
+      [
+        { id: "a2", kind: "volume_jump", status: "on" },
+        { id: "a3", kind: "measure_below", status: "muted" },
+      ],
+      "This removes this alert from Alerts. 1 other alert on “Refund status” stays on.",
+    ],
+    [
+      [],
+      "This removes it from Alerts. Nobody is told about “Refund status” any more.",
+    ],
+  ])("says before Undo who is still told (%#)", async (others, words) => {
+    const alert = { ...ON, threshold: 0.85 };
+    h.alerts.mockReturnValue({ data: { alerts: [alert, ...others] } });
+    mount();
+    fireEvent.click(tile("Track"));
+    const view = await drawer("Alert: Refund status is back above 85%");
+    click(view, "Undo");
+    expect(view).toHaveTextContent(words);
+  });
+
   it("leads from the alert to Alerts", async () => {
     mount({ alert: { ...ON, threshold: 0.85 } });
     fireEvent.click(tile("Track"));

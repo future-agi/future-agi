@@ -287,7 +287,7 @@ export default function LiveCloseLoop({
         count={count}
         alert={watched}
         muted={mutedAlert(alerts.data?.alerts, watched)}
-        others={othersOn(alerts.data?.alerts, watched)}
+        others={alerts.data ? othersOn(alerts.data.alerts, watched) : null}
         filtered={filtered}
       />
     );

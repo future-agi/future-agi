@@ -21,6 +21,7 @@ import {
   JUDGED_UNITS,
   VIEW_MS,
   capital,
+  counted,
   daysWords,
   emailsOf,
   isEmail,
@@ -49,6 +50,7 @@ import { GoalBullet } from "./LoopVisuals";
 // watches, whatever the page measures now.
 
 const HTTPS = /^https:\/\/\S+$/i;
+const OTHERS = { one: "other alert", many: "other alerts" };
 
 /** Why the alert wasn't saved, in the server's words where it has some. */
 function saveError(failure) {
@@ -84,7 +86,7 @@ export default function WatchStep({
   count = null,
   alert = null,
   muted = null,
-  others = [],
+  others = null,
   filtered = false,
   open,
   onOpen,
@@ -232,7 +234,9 @@ export default function WatchStep({
   const taken =
     Boolean(shownAlert) &&
     fits !== shownAlert.kind &&
-    others.some((other) => other.kind === fits && watches(other) === shows);
+    (others ?? []).some(
+      (other) => other.kind === fits && watches(other) === shows,
+    );
   const kind = taken ? shownAlert.kind : fits;
   const crossed =
     taken && value !== savedLine
@@ -620,7 +624,11 @@ export default function WatchStep({
             )
           }
           onUndo={undo}
-          undoText={`${makerWords(shownAlert?.made_by, user)}This removes it from Alerts. Nobody is told about “${topic.name}” any more.`}
+          undoText={`${makerWords(shownAlert?.made_by, user)}${
+            others?.length
+              ? `This removes this alert from Alerts. ${counted(others.length, OTHERS)} on “${topic.name}” ${others.length === 1 ? "stays" : "stay"} on.`
+              : `This removes it from Alerts.${others ? ` Nobody is told about “${topic.name}” any more.` : ""}`
+          }`}
         >
           {(tooFew || lineNote) && (
             <Typography variant="s1" color="text.secondary">
@@ -654,7 +662,7 @@ WatchStep.propTypes = {
   alert: PropTypes.object,
   // Another of the topic's that is muted (`mutedAlert`), or null.
   muted: PropTypes.object,
-  // The topic's other alerts that are on (`othersOn`).
+  // The topic's other alerts that are on (`othersOn`); null until read.
   others: PropTypes.array,
   filtered: PropTypes.bool,
   open: PropTypes.bool.isRequired,
