@@ -163,6 +163,9 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   const goTo = (id, stay) => {
     walked.current = true;
     takesFocus.current = !stay;
+    // Until its words are there the screen itself holds it, so that a key
+    // pressed meanwhile is not the page's.
+    if (!stay) root.current?.focus({ preventScroll: true });
     setTrace(null);
     if (walk) walk.onOpen(id);
     else setMoved({ opening, id });
@@ -192,8 +195,8 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   // ---- What is switched on ----
   const [tab, setTab] = useState(memory?.tab ?? "words");
   useEffect(() => {
-    if (memory) memory.tab = tab;
-  }, [memory, tab]);
+    if (memory && open) memory.tab = tab;
+  }, [memory, open, tab]);
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
   const [timeline, setTimeline] = useState(false);
@@ -355,14 +358,20 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     takesFocus.current = false;
     body.current?.focusWords();
   }, [isReady, sessionId, showsForm]);
-  useImperativeHandle(ref, () => ({
-    /** The words take the focus, at once or when they are there. */
-    focusWords: () => {
-      takesFocus.current = !isReady;
-      if (isReady) body.current?.focusWords();
-      else root.current?.focus({ preventScroll: true });
-    },
-  }));
+  const toWords = useRef(null);
+  toWords.current = () => {
+    takesFocus.current = !isReady;
+    if (isReady) body.current?.focusWords();
+    else root.current?.focus({ preventScroll: true });
+  };
+  useImperativeHandle(
+    ref,
+    () => ({
+      /** The words take the focus, at once or when they are there. */
+      focusWords: () => toWords.current(),
+    }),
+    [],
+  );
   const total = words.total ?? 0;
   useEffect(() => {
     if (!drawn || !walked.current) return;
@@ -395,8 +404,6 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     const { target } = event;
     const box = root.current;
     if (!open || !box || event.defaultPrevented || isCovered(box)) return;
-    // The page behind is alive: while the focus is there its keys are its own.
-    if (target !== document.body && !box.contains(target)) return;
     if (hasDialog()) return;
     const take = () => {
       event.preventDefault();
@@ -477,12 +484,25 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     take();
     box.scrollBy?.({ top: by });
   };
+  // The page behind is alive, and has keys of its own. Those pressed in the
+  // screen never reach it, also the ones that mean nothing here; while the
+  // focus is in the page all of them are its own.
+  const onKeyInside = (event) => {
+    if (!root.current?.contains(event.target)) return;
+    onKey(event);
+    const isPlain = !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (isPlain && event.key.length === 1) event.stopPropagation();
+  };
+  // With the focus nowhere, as after what held it is gone, a key is the
+  // screen's first and the page's second.
   const newest = useRef(onKey);
   newest.current = onKey;
   useEffect(() => {
-    const listener = (event) => newest.current(event);
-    document.addEventListener("keydown", listener);
-    return () => document.removeEventListener("keydown", listener);
+    const listener = (event) => {
+      if (event.target === document.body) newest.current(event);
+    };
+    document.addEventListener("keydown", listener, true);
+    return () => document.removeEventListener("keydown", listener, true);
   }, []);
 
   // Pressed with the mouse a button in the words or the bar gives the focus
@@ -615,6 +635,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
       tabIndex={-1}
       sx={[readerSx, screenSx]}
       onClick={onClick}
+      onKeyDown={onKeyInside}
     >
       {children}
       <SessionBar

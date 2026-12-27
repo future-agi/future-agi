@@ -86,7 +86,8 @@ Grip.propTypes = {
  * `width="narrow"`: beside a panel, 480 px.
  */
 const TracesDrawer = ({ open, onClose, rowData, width = "wide", ...props }) => {
-  const screen = useRef(null);
+  // The screen, once it is there: it comes a moment after the drawer.
+  const [screen, setScreen] = useState(null);
   // The assistant's panel keeps its place at the right edge of the window.
   const assistant = useFalconStore((state) => state.isSidebarOpen);
   const taken = assistant ? FalconAISidebar.SIDEBAR_WIDTH : 0;
@@ -105,8 +106,8 @@ const TracesDrawer = ({ open, onClose, rowData, width = "wide", ...props }) => {
   // focus. After the drawer has noted what to give it back to.
   const opening = `${rowData?.session_id}:${rowData?.opened ?? ""}`;
   useEffect(() => {
-    if (open) screen.current?.focusWords();
-  }, [open, opening]);
+    if (open) screen?.focusWords();
+  }, [open, opening, screen]);
 
   // An opener that hides the screen for a moment, as while its own data is
   // read again, finds it as it was; one that somebody closed begins anew.
@@ -144,7 +145,7 @@ const TracesDrawer = ({ open, onClose, rowData, width = "wide", ...props }) => {
       >
         <SessionScreen
           {...props}
-          ref={screen}
+          ref={setScreen}
           open={open}
           memory={memory.current}
           onClose={close}
