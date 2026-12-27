@@ -789,7 +789,8 @@ def _felt(topic: str, feeling: str) -> Q:
 def _short_counts(project, window) -> list[tuple]:
     """The units of ``window`` that fell short, by what the AI did and what
     was asked for (``LINK_LENS``): ``(did topic id, asked topic id, units, of
-    them with no error logged)``, for ``_quiet_failures``."""
+    them with no error logged)``, for ``_quiet_failures``. A topic id is None
+    where the unit is in none."""
     from django.db.models import FilteredRelation
 
     from tracer.services.topics import store
@@ -811,7 +812,8 @@ def _short_counts(project, window) -> list[tuple]:
         store.facts(project, window=window)
         .filter(fell_short)
         .annotate(did=sorted_in("did"), asked=sorted_in(LINK_LENS["did"]))
-        .filter(did__topic_id__isnull=False)
+        # Those in none of the groups too (Other).
+        .filter(did__id__isnull=False)
         .order_by()
         .values_list("did__topic_id", "asked__topic_id")
         .annotate(short=Count("id"), silent=Count("id", filter=Q(silent_failure=True)))
@@ -853,15 +855,16 @@ def _note_quiet(project, had: bool) -> None:
 
 
 def _quiet_failures(project, clusters, short_counts, resolve) -> dict | None:
-    """``{"n", "name", "share"}``: the week's units that failed with no error
-    logged (a fact's ``silent_failure``, in the rows ``short_counts`` gives:
-    ``_short_counts``) in the groups whose region says so, and the request
-    most of them came with (``LINK_LENS``) with its share of them; no name
-    where most came with none of the topics. None without such a group, and
-    nothing is counted then. A group gets that region from a part of its
-    units, so its size counts the ones that went well too. One given it when
-    it was named ("Said done while it said pending") is of that failure: every
-    unit in it that fell short counts."""
+    """``{"n", "name", "share", "groups"}``: the week's units that failed with
+    no error logged (a fact's ``silent_failure``, in the rows ``short_counts``
+    gives: ``_short_counts``), in every group and in Other, the request most
+    of them came with (``LINK_LENS``) with its share of them, and how many
+    each group has; no name where most came with none of the topics. None
+    without a group whose region says so, and nothing is counted then. A group
+    gets that region from a part of its units, so its size counts the ones
+    that went well too. One given it when it was named ("Said done while it
+    said pending") is of that failure: every unit in it that fell short
+    counts."""
     from tracer.models.topics import Topic
 
     groups = {
@@ -872,12 +875,19 @@ def _quiet_failures(project, clusters, short_counts, resolve) -> dict | None:
         return None
     named_so = {resolve(pk) for pk in _named_quiet(project)}
     asked: Counter = Counter()
+    of_group: Counter = Counter()
     for did_topic, asked_topic, short, silent in short_counts():
-        group = resolve(str(did_topic))
+        group = resolve(str(did_topic)) if did_topic else OTHER
         n = short if group in named_so else silent
-        if group in groups and n:
+        if n:
+            of_group[group] += n
             asked[str(asked_topic) if asked_topic else OTHER] += n
-    found: dict[str, Any] = {"n": sum(asked.values()), "name": None, "share": 0.0}
+    found: dict[str, Any] = {
+        "n": sum(asked.values()),
+        "name": None,
+        "share": 0.0,
+        "groups": dict(of_group),
+    }
     if not found["n"]:
         return found
     top, most = min(asked.items(), key=lambda pair: (-pair[1], pair[0]))
@@ -2975,6 +2985,11 @@ def _build(
         if lens == "did"
         else None
     )
+    if quiet:
+        # Beside its share unresolved: many a quiet failure ended partly, so a
+        # group can be painted for them with few unresolved.
+        for cluster in clusters:
+            cluster["quiet"] = quiet["groups"].get(cluster["id"], 0)
     meta["answer"] = answer(
         lens, clusters, meta["unit_label"], standouts, quiet, meta["all_change"]
     )
