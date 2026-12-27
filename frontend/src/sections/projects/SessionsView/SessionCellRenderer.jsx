@@ -40,10 +40,15 @@ const formatDate = (date) => {
   }
 };
 
-/** "2h 26m", "28m 23s"; under a minute as it is, "12.5s". */
+/** "2h 26m", "28m 23s"; under a minute to the tenth, "12.5s", and under a
+ * second to the millisecond. */
 const durationText = (value) => {
+  if (value == null) return "-";
   const seconds = Number(value);
-  if (!Number.isFinite(seconds) || seconds < 60) return `${value}s`;
+  if (!Number.isFinite(seconds)) return `${value}s`;
+  const short = Number(seconds.toFixed(seconds < 1 ? 3 : 1));
+  if (short < 60) return `${short}s`;
+  if (seconds < 60) return "1m";
   return formatDuration(
     seconds < 3600 ? Math.floor(seconds) : seconds - (seconds % 60),
   );
@@ -100,7 +105,11 @@ const SessionCellRenderer = (params) => {
             gap: 0.5,
             typography: "s2",
             fontWeight: 500,
-            color: pass ? "success.main" : n <= 0 ? "error.main" : "text.primary",
+            color: pass
+              ? "success.main"
+              : n <= 0
+                ? "error.main"
+                : "text.primary",
           }}
         >
           <Iconify

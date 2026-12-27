@@ -93,7 +93,8 @@ export const getSessionListColumnDef = (col) => {
     ...(id === "session_id"
       ? { width: 320, minWidth: 320 }
       : NUMBER_COLUMNS.has(id)
-        ? { width: 130, minWidth: 110 }
+        ? // Room for "Total Traces" beside its icon and the menu button.
+          { width: 160, minWidth: 110 }
         : { minWidth: 200 }),
     col: { dataType: "text" },
     headerComponentParams: { dataType: "text" },

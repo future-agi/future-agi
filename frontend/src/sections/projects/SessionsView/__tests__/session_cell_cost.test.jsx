@@ -8,6 +8,10 @@ it.each([
   [8799, "2h 26m"],
   [1703, "28m 23s"],
   [12.5, "12.5s"],
+  [59.278, "59.3s"],
+  [59.97, "1m"],
+  [0.0421, "0.042s"],
+  [0, "0s"],
 ])("writes a session of %s seconds as %s", (value, text) => {
   render(<SessionCellRenderer column={{ colId: "duration" }} value={value} />);
   expect(screen.getByText(text)).toBeInTheDocument();

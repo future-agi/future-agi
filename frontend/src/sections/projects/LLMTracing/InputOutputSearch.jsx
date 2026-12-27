@@ -28,7 +28,8 @@ export default function InputOutputSearch({ value, onChange }) {
   return (
     <TextField
       size="small"
-      placeholder="Search input or output"
+      // The icon says Search: the words left fit in the narrowest field.
+      placeholder="Input or output"
       inputProps={{ "aria-label": "Search input or output" }}
       value={draft}
       onChange={(event) => {
