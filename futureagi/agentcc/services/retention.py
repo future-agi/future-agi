@@ -10,16 +10,25 @@ saved it since records are deleted by it (`AgentccSavedLogRetention`).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 import structlog
+from django.apps import apps
 from django.db import connection, transaction
 from django.db.models import Q
+from django.db.models.functions import Coalesce
 from django.utils import timezone
+
+from tfc.retention_switch import (
+    Expired,
+    count_expired,
+    log_would_delete,
+    retention_deletes,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -78,6 +87,13 @@ def entered_log_days(org_id: Any, privacy: Any) -> int | None:
         return None
     saved = _saved_log_retention(org_id)
     return _still_entered(entered, saved.request_log_days if saved else None)
+
+
+def deleting_log_days(org_id: Any, privacy: Any) -> int | None:
+    """The entered days by which this installation deletes gateway logs now, or None."""
+    return (
+        entered_log_days(org_id, privacy) if retention_deletes(entered=True) else None
+    )
 
 
 # The names under which a request or a stored section can hold each keep time.
@@ -185,9 +201,14 @@ def save_entered_retention(
         )
 
 
+def _runs_cloud() -> bool:
+    return apps.is_installed("ee.cloud.control_plane")
+
+
 def log_retention_state(org: Any, privacy: Any) -> dict[str, Any]:
     """What the settings page says beside the days: whether logs are deleted by them,
-    and when the oldest log is from."""
+    and when the oldest log is from. On Cloud they are gone for the customer each night,
+    also while the rows wait for ``RETENTION_DELETES_DATA``."""
     from agentcc.models import AgentccRequestLog
 
     oldest = (
@@ -200,7 +221,8 @@ def log_retention_state(org: Any, privacy: Any) -> dict[str, Any]:
     )
     return {
         "days": extract_privacy_request_log_days(privacy),
-        "deletes": entered_log_days(org.pk, privacy) is not None,
+        "deletes": entered_log_days(org.pk, privacy) is not None
+        and (retention_deletes(entered=True) or _runs_cloud()),
         "oldest_log_at": oldest.isoformat() if oldest is not None else None,
     }
 
@@ -270,7 +292,7 @@ def request_log_expired(org: Any, started_at: datetime | None) -> bool:
     """Whether the purge deletes, or has deleted, a log of ``org`` this old."""
     from agentcc.models import AgentccOrgConfig
 
-    if started_at is None:
+    if started_at is None or not retention_deletes(entered=True):
         return False
     config = (
         AgentccOrgConfig.no_workspace_objects.filter(
@@ -280,6 +302,9 @@ def request_log_expired(org: Any, started_at: datetime | None) -> bool:
         .first()
     )
     privacy = config.privacy if config else None
+    if not retention_deletes():
+        days = entered_log_days(org.pk, privacy)
+        return days is not None and started_at < timezone.now() - timedelta(days=days)
     try:
         days = resolve_org_gateway_log_retention_days(str(org.pk), privacy=privacy)
     except Exception:  # noqa: BLE001 - kept until its days are known
@@ -437,6 +462,35 @@ def _rollup_and_delete_request_log_batch(batch_ids: list[Any], *, manager: Any) 
         return int(per_model.get(AgentccRequestLog._meta.label, 0))
 
 
+def _expired_request_logs(org_id: str, cutoff: datetime) -> Q:
+    return Q(organization_id=org_id) & (
+        Q(started_at__lt=cutoff) | Q(started_at__isnull=True, created_at__lt=cutoff)
+    )
+
+
+def _count_expired_request_logs(
+    org_id: str, days: int, *, now: datetime
+) -> Iterator[Expired]:
+    from agentcc.models import AgentccRequestLog, AgentccRequestOutcome
+
+    cutoff = now - timedelta(days=days)
+    for data, model, condition, date in (
+        (
+            "gateway_logs",
+            AgentccRequestLog,
+            _expired_request_logs(org_id, cutoff),
+            Coalesce("started_at", "created_at"),
+        ),
+        (
+            "gateway_outcomes",
+            AgentccRequestOutcome,
+            Q(organization_id=org_id, occurred_at__lt=cutoff),
+            "occurred_at",
+        ),
+    ):
+        yield Expired(org_id, data, days, **count_expired(model, condition, date))
+
+
 def _delete_expired_request_logs_for_org(
     org_id: str,
     cutoff: datetime,
@@ -451,13 +505,7 @@ def _delete_expired_request_logs_for_org(
     )
     # Unordered, as in _purge: newest first would read every log that is kept
     # before the first expired one, for each batch.
-    expired_qs = (
-        manager.filter(organization_id=org_id)
-        .filter(
-            Q(started_at__lt=cutoff) | Q(started_at__isnull=True, created_at__lt=cutoff)
-        )
-        .order_by()
-    )
+    expired_qs = manager.filter(_expired_request_logs(org_id, cutoff)).order_by()
     deleted_total = 0
     while True:
         batch_ids = list(expired_qs.values_list("id", flat=True)[:batch_size])
@@ -477,22 +525,20 @@ def _delete_expired_request_logs_for_org(
     return deleted_total
 
 
-def purge_expired_request_logs(
-    *,
-    now: datetime | None = None,
-    batch_size: int = _DEFAULT_BATCH_SIZE,
-) -> dict[str, dict[str, int]]:
-    """Delete gateway request logs past each org's effective retention window.
+@dataclass(frozen=True)
+class _LogWindow:
+    """``days``: how long the logs of an organization are kept."""
 
-    Considers every organization that has either an ``AgentccOrgConfig`` or an
-    active ``OrganizationRetentionPolicy`` for ``gateway_logs``. When the plan of one
-    cannot be read, only the days that it entered itself are applied: the shortest of
-    all days counts, so they hold whatever the plan is. One that fails does not stop the
-    others, and ``RetentionPurgeError`` is raised at the end.
-    """
+    days: int
+    # By these the job deletes. None, or more than ``days``: it counts the rest.
+    deletes_after: int | None
+
+
+def _log_windows(failed_orgs: set[str]) -> Iterator[tuple[str, _LogWindow]]:
+    """Each organization with a window. One whose plan cannot be read is added to
+    ``failed_orgs``, and has only the days that it entered itself."""
     from agentcc.models import AgentccOrgConfig
 
-    current_time = now or timezone.now()
     config_manager = (
         getattr(AgentccOrgConfig, "no_workspace_objects", None)
         or AgentccOrgConfig.objects
@@ -503,7 +549,6 @@ def purge_expired_request_logs(
     ):
         privacy_by_org[str(cfg.organization_id)] = cfg.privacy
 
-    failed_orgs: set[str] = set()
     policy_org_ids: set[str] = set()
     entitlement_by_org: dict[str, int] = {}
     try:
@@ -525,9 +570,9 @@ def purge_expired_request_logs(
     except ImportError:
         pass
 
-    org_ids = sorted(set(privacy_by_org) | policy_org_ids | set(entitlement_by_org))
-    results: dict[str, dict[str, int]] = {}
-    for org_id in org_ids:
+    for org_id in sorted(
+        set(privacy_by_org) | policy_org_ids | set(entitlement_by_org)
+    ):
         privacy = privacy_by_org.get(org_id)
         effective_days: int | None = None
         plan_is_known = org_id not in failed_orgs
@@ -547,15 +592,61 @@ def purge_expired_request_logs(
                 effective_days = entered_log_days(org_id, privacy)
             if effective_days is None:
                 continue
-            cutoff = current_time - timedelta(days=effective_days)
-            deleted = _delete_expired_request_logs_for_org(
-                org_id, cutoff, batch_size=batch_size
+            yield (
+                org_id,
+                _LogWindow(
+                    effective_days,
+                    effective_days
+                    if retention_deletes()
+                    else deleting_log_days(org_id, privacy),
+                ),
             )
         except Exception:  # noqa: BLE001 - isolate per-org failures
             logger.exception("gateway_log_retention_failed", org_id=org_id)
             failed_orgs.add(org_id)
-            continue
-        results[org_id] = {"request_logs": deleted}
+
+
+def expired_request_logs(failed_orgs: set[str]) -> Iterator[Expired]:
+    """What the nightly job finds past the days of each organization. Deletes nothing."""
+    now = timezone.now()
+    for org_id, window in _log_windows(failed_orgs):
+        yield from _count_expired_request_logs(org_id, window.days, now=now)
+
+
+def purge_expired_request_logs(
+    *,
+    now: datetime | None = None,
+    batch_size: int = _DEFAULT_BATCH_SIZE,
+) -> dict[str, dict[str, int]]:
+    """Delete gateway request logs past each org's effective retention window.
+
+    Considers every organization that has either an ``AgentccOrgConfig`` or an
+    active ``OrganizationRetentionPolicy`` for ``gateway_logs``. When the plan of one
+    cannot be read, only the days that it entered itself are applied: the shortest of
+    all days counts, so they hold whatever the plan is. One that fails does not stop the
+    others, and ``RetentionPurgeError`` is raised at the end.
+
+    While ``retention_deletes`` says no, expired logs are counted and logged instead.
+    """
+    current_time = now or timezone.now()
+    failed_orgs: set[str] = set()
+    results: dict[str, dict[str, int]] = {}
+    for org_id, window in _log_windows(failed_orgs):
+        try:
+            if window.deletes_after is not None:
+                cutoff = current_time - timedelta(days=window.deletes_after)
+                deleted = _delete_expired_request_logs_for_org(
+                    org_id, cutoff, batch_size=batch_size
+                )
+                results[org_id] = {"request_logs": deleted}
+            if window.deletes_after != window.days:
+                for expired in _count_expired_request_logs(
+                    org_id, window.days, now=current_time
+                ):
+                    log_would_delete(expired)
+        except Exception:  # noqa: BLE001 - isolate per-org failures
+            logger.exception("gateway_log_retention_failed", org_id=org_id)
+            failed_orgs.add(org_id)
     _raise_if_any_failed(failed_orgs)
     return results
 
@@ -652,9 +743,12 @@ def purge_expired_request_records(
     failed_orgs: set[str] = set()
     for cfg in configs:
         org = cfg.organization
+        if not retention_deletes(entered=True):
+            continue
         saved_days: int | None = None
         try:
-            saved_days = resolve_org_gateway_log_policy_days(str(org.pk))
+            if retention_deletes():
+                saved_days = resolve_org_gateway_log_policy_days(str(org.pk))
         except Exception:  # noqa: BLE001 - the entered days hold whatever the plan is
             logger.exception("gateway_log_retention_lookup_failed", org_id=str(org.pk))
             failed_orgs.add(str(org.pk))

@@ -309,7 +309,9 @@ func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, 
 			if rc != nil {
 				rc.FormTimedOut = true
 			}
-			h.tookTooLong(forms, schemaKept)
+			if !models.NotTheProviders(err) {
+				h.tookTooLong(forms, schemaKept)
+			}
 		}
 		return false
 	}
@@ -319,7 +321,7 @@ func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, 
 		rc.FailedForms = append(rc.FailedForms, askedOf(hopOf(rc), forms.first.Request))
 	}
 	if ctx.Err() != nil || !answered {
-		if late { // nothing more is learnt about it
+		if late && !models.NotTheProviders(err) { // nothing more is learnt about it
 			h.tookTooLong(forms, schemaKept)
 		}
 		return false
@@ -743,6 +745,9 @@ func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms
 	}
 	slog.Info("a request went out once more as before, without what the gateway had added", "provider", provider,
 		"model", forms.earlier.Request.Model, "first_status", routing.AttemptStatus(first), "answered", second == nil)
+	if models.NotTheProviders(first) || ranOutOfTime(second) && models.NotTheProviders(second) {
+		return // the wait was the gateway's own, which says nothing about the form
+	}
 	switch {
 	case ranOutOfTime(first) && second != nil: // the provider can be in trouble with everything
 		h.tookTooLong(forms, afterFailure)

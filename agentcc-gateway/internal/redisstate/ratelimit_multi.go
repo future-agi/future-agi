@@ -17,8 +17,8 @@ const (
 )
 
 // LimitCheck is one counter a request must fit under.
-// Key, Limit, Cost and WindowSeconds are inputs; Remaining and ResetSeconds
-// are written by AllowN.
+// Key, Limit, Cost and WindowSeconds are inputs; Remaining, Used and
+// ResetSeconds are written by AllowN.
 type LimitCheck struct {
 	// Key names the counter, without the limiter's prefix or window. The
 	// per-key RPM counter is the key id, as Allow keys it, so the two paths
@@ -40,6 +40,8 @@ type LimitCheck struct {
 	// Remaining is what is left under Limit once the request is counted (or,
 	// for the check that refused, before it), never below 0.
 	Remaining int64
+	// Used is the count of an admitted request with its Cost, above Limit too.
+	Used int64
 	// ResetSeconds is when the counter's window rolls, at least 1.
 	ResetSeconds int
 }
@@ -237,7 +239,8 @@ func (r *RateLimiter) AllowN(checks []LimitCheck) LimitDecision {
 		return LimitDecision{Refused: i, Window: minuteWindowStart}
 	case len(result) == 2+len(checks) && result[0] == 1:
 		for i := range checks {
-			checks[i].Remaining = nonNegative(checks[i].Limit - result[2+i])
+			checks[i].Used = result[2+i]
+			checks[i].Remaining = nonNegative(checks[i].Limit - checks[i].Used)
 			checks[i].ResetSeconds = resetSecondsFor(nowMs, checks[i].EffectiveWindowSeconds())
 		}
 		return LimitDecision{Allowed: true, Refused: -1, Window: minuteWindowStart, Mirror: r.mirrorLocal(checks)}
@@ -320,7 +323,7 @@ func (r *RateLimiter) localAllowN(checks []LimitCheck) LimitDecision {
 	}
 	for i := range checks {
 		allowed, remaining, reset := r.local.Allow(checks[i].Key, int(checks[i].Limit))
-		checks[i].Remaining, checks[i].ResetSeconds = int64(remaining), reset
+		checks[i].Used, checks[i].Remaining, checks[i].ResetSeconds = checks[i].Limit-int64(remaining), int64(remaining), reset
 		if !allowed {
 			return LimitDecision{Refused: i, Local: true}
 		}

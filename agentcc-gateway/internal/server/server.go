@@ -863,9 +863,24 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	router.handleInspected("DELETE", "/v1/responses/{id}", "", handlers.DeleteResponse, RouteInspection{Auth: inspectionAuthStored})
 	// Files API.
 	router.Handle("POST", "/v1/files", handlers.UploadFile)
-	router.Handle("GET", "/v1/files", handlers.ListFiles)
-	router.Handle("GET", "/v1/files/{file_id}", handlers.GetFile)
-	router.Handle("DELETE", "/v1/files/{file_id}", handlers.DeleteFile)
+	router.HandleInspected("GET", "/v1/files", handlers.ListFiles, models.InspectionContract{
+		Operation: "files.list",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file listing returns stored file metadata only; it neither accepts nor returns model content",
+	})
+	router.HandleInspected("GET", "/v1/files/{file_id}", handlers.GetFile, models.InspectionContract{
+		Operation: "files.get",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file metadata lookup returns stored file metadata only; it neither accepts nor returns model content",
+	})
+	router.HandleInspected("DELETE", "/v1/files/{file_id}", handlers.DeleteFile, models.InspectionContract{
+		Operation: "files.delete",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file deletion removes a stored file by identifier; it neither accepts nor returns model content",
+	})
 	router.Handle("GET", "/v1/files/{file_id}/content", handlers.GetFileContent)
 
 	// Native Anthropic Messages API.
@@ -1177,8 +1192,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 				httpReq.Header.Set("x-agentcc-trace-id", traceID)
 			}
 
+			own, done := answer.WithOwnMemory(ctx, ctx) // a task can last longer than its request
+			defer done()
 			rec := httptest.NewRecorder()
-			a2aChat.ServeHTTP(rec, httpReq)
+			a2aChat.ServeHTTP(rec, httpReq.WithContext(own))
 
 			if rec.Code >= http.StatusBadRequest {
 				var errResp models.ErrorResponse
@@ -1306,16 +1323,17 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	sessionStreams := newSessionStreamRoutes(cfg)
 	s.bodyLine = newBodyLine(cfg.Server)
 	handler = answersTakeTurns(s.bodyLine)(handler)
+	s.bodyBudget = middleware.NewBodyBudget(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight)
+	s.bodyBudget.ResultsMayUse(cfg.BatchResultsBytes())
+	handler = answersTakeMemory(newAnswerMemory(cfg, s.bodyBudget))(handler)
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
 	bodies := s.bodyLine
 	if cfg.Server.MaxWaitingBodies <= 0 {
 		bodies = nil
 	}
-	handler = waitToDecode(bodies, cfg.Server.MaxRequestBodySize, checksOfCaller(engine), preDecodeRefusal(engine, authKeyStore, tenantStore))(handler)
+	handler = waitToDecode(bodies, cfg.Server.MaxRequestBodySize, checksOfCaller(engine))(handler)
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
-	s.bodyBudget = middleware.NewBodyBudget(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight)
-	s.bodyBudget.ResultsMayUse(cfg.BatchResultsBytes())
 	handler = s.bodyBudget.Limit(cfg.Server.ReadTimeout, sessionStreams.match)(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the

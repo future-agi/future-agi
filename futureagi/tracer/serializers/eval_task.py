@@ -739,6 +739,16 @@ class EvalTaskLoggerSerializer(serializers.ModelSerializer):
         fields = ["id", "eval_task", "status", "errors"]
 
 
+class EvalConfigUpdateItemSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    eval_template = serializers.UUIDField(required=False)
+    name = serializers.CharField(required=False)
+    model = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    mapping = serializers.DictField(required=False)
+    config = serializers.DictField(required=False)
+    error_localizer = serializers.BooleanField(required=False)
+
+
 class EditEvalTaskSerializer(serializers.Serializer):
     sampling_policy = SamplingPolicySerializer(required=False, allow_null=True)
     weekly_spend_limit_usd = serializers.DecimalField(
@@ -769,6 +779,7 @@ class EditEvalTaskSerializer(serializers.Serializer):
         choices=[(tag.value, tag.name) for tag in EvalTaskStatus], required=False
     )
     evals = serializers.ListField(child=serializers.UUIDField(), required=False)
+    eval_config_updates = EvalConfigUpdateItemSerializer(many=True, required=False)
     edit_type = serializers.ChoiceField(
         choices=[("edit_rerun", "edit_rerun"), ("fresh_run", "fresh_run")],
         required=True,

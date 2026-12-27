@@ -55,6 +55,10 @@ const TracesDrawer = ({
   userIdForUserMode,
   navigationContext,
   topic,
+  onPrev,
+  onNext,
+  hasPrev,
+  hasNext,
 }) => {
   const theme = useTheme();
   const { projectId, observeId } = useParams();
@@ -228,7 +232,23 @@ const TracesDrawer = ({
     refetch();
   };
 
+  const callerSteps = Boolean(onPrev || onNext);
+  const hasNextTrace = callerSteps
+    ? Boolean(onNext && hasNext)
+    : Boolean(sessionMetadata?.next_session_id);
+  const hasPrevTrace = callerSteps
+    ? Boolean(onPrev && hasPrev)
+    : Boolean(sessionMetadata?.previous_session_id);
+
   const handleTraceNavigation = (direction) => {
+    if (callerSteps) {
+      const canStep = direction === "next" ? hasNextTrace : hasPrevTrace;
+      if (!canStep) return;
+      stopLoadAll();
+      (direction === "next" ? onNext : onPrev)?.();
+      return;
+    }
+
     const sessionIdKey =
       direction === "next" ? "next_session_id" : "previous_session_id";
     const targetId = sessionMetadata?.[sessionIdKey];
@@ -239,9 +259,6 @@ const TracesDrawer = ({
       setCurrentSessionId(targetId);
     }
   };
-
-  const hasNextTrace = Boolean(sessionMetadata?.next_session_id);
-  const hasPrevTrace = Boolean(sessionMetadata?.previous_session_id);
 
   const handleClose = () => {
     stopLoadAll();
@@ -592,6 +609,10 @@ TracesDrawer.propTypes = {
   navigationContext: PropTypes.object,
   // The conversation's topic, shown as a chip leading to it: {name, href}.
   topic: PropTypes.shape({ name: PropTypes.string, href: PropTypes.string }),
+  onPrev: PropTypes.func,
+  onNext: PropTypes.func,
+  hasPrev: PropTypes.bool,
+  hasNext: PropTypes.bool,
 };
 
 export default TracesDrawer;

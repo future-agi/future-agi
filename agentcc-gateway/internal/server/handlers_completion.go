@@ -302,16 +302,12 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		var resp *models.CompletionResponse
-		callCtx, providerDoneAt := answer.NewProviderDoneClock(ctx)
+		callCtx, _ := answer.NewProviderDoneClock(ctx)
 		err := h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
 			start := time.Now()
 			var callErr error
 			resp, callErr = provider.TextCompletion(callCtx, req)
-			providerLatency := time.Since(start)
-			if doneAt, ok := providerDoneAt(); ok && !doneAt.Before(start) {
-				providerLatency = doneAt.Sub(start)
-			}
-			h.recordProviderOutcome(callCtx, provider, providerLatency, callErr)
+			h.recordProviderOutcome(callCtx, provider, answer.Elapsed(callCtx, start), callErr)
 			return callErr
 		})
 		if err != nil {
@@ -510,11 +506,11 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		if err != nil {
 			hold.Rollback()
 			lease.Complete(ctx, err)
-			h.recordProviderOutcome(ctx, provider, time.Since(upstreamStart), err)
+			h.recordProviderOutcome(ctx, provider, time.Since(upstreamStart)-answer.Waited(ctx, upstreamStart), err)
 			return err
 		}
 		hold.Attach(rc)
-		firstChunkLatency = time.Since(upstreamStart)
+		firstChunkLatency = time.Since(upstreamStart) - answer.Waited(ctx, upstreamStart)
 		return nil
 	}
 
@@ -583,10 +579,13 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// before any output is no started one on chat: it is billed on what the
 	// upstream reported, and never on an estimate of its prompt.
 	finalizeStream := func(detach bool) *models.Usage {
+		sseWriter.Rest()
+		lastUsage = streamed.atTier(lastUsage)
 		reported := lastUsage
 		if reported == nil {
 			reported = provisionalUsage
 		}
+		rc.Flags.NoUsageReported = reported == nil
 		bindStreamEvidence(rc, streamAttemptID, streamed.generation, reported)
 		metered = lastUsage
 		if begun {
@@ -618,7 +617,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 			)
 			return nil
 		}
-		if err := sseWriter.WriteRaw(data); err != nil {
+		if err := sseWriter.RelayRaw(data); err != nil {
 			clientWriteFailed = true
 			return err
 		}
@@ -725,6 +724,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		if apiErr != nil && apiErr.BillingEvidence != nil {
 			streamed.generation.Observe(apiErr.BillingEvidence.Generation)
 			lastUsage = models.MergeUsage(lastUsage, apiErr.BillingEvidence.Usage)
+			streamed.nameTier(apiErr.BillingEvidence.Usage)
 		}
 		if apiErr == nil {
 			finalizeStream(ctx.Err() != nil)
@@ -780,6 +780,9 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	}
 
 	for {
+		if len(chunks) == 0 {
+			sseWriter.Rest()
+		}
 		select {
 		case chunk, ok := <-chunks:
 			if !ok {

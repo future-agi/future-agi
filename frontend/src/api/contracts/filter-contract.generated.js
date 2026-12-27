@@ -13,6 +13,12 @@ export const FILTER_CONTRACT = Object.freeze({
     totalStringMaxUtf8Bytes: 229376,
     serializedMaxUtf8Bytes: 1441792,
     configMaxUtf8Bytes: 131072,
+    attributeKeys: {
+      maxKeys: 100,
+      maxKeyChars: 512,
+      totalMaxUtf8Bytes: 2048,
+      overBudgetCode: "attribute_keys_over_budget",
+    },
   },
   operators: {
     noValue: ["is_null", "is_not_null"],

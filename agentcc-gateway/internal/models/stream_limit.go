@@ -59,6 +59,8 @@ type streamLimit struct {
 	waited  time.Duration // how long the last read waited for nothing
 	read    bool          // the stream's reader reports its waits
 	resting bool          // the timer is off: nothing waits for the provider
+	paused  int           // streams that the gateway lets wait now (StreamPaused)
+	cut     bool          // the time of the call ended while its stream waited so
 }
 
 func (l *streamLimit) Done() <-chan struct{} { return l.done }
@@ -155,7 +157,7 @@ func (l *streamLimit) timeIsUp() bool {
 	if l.err != nil {
 		return false
 	}
-	if l.started && l.read && l.waits == 0 {
+	if l.paused > 0 || l.started && l.read && l.waits == 0 {
 		l.resting = true
 		return false
 	}
@@ -219,6 +221,11 @@ func StreamAgain(ctx context.Context) {
 	if l == nil {
 		return
 	}
+	for o := l; o != nil; o = o.outer {
+		o.mu.Lock()
+		o.cut = false
+		o.mu.Unlock()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.started {
@@ -259,6 +266,43 @@ func StreamGot(ctx context.Context, got bool) {
 	}
 }
 
+// StreamPaused says that the gateway lets ctx's stream wait, for memory. That time does not
+// count for the limits that ctx is under. goOn ends the wait.
+func StreamPaused(ctx context.Context) (goOn func()) {
+	from := time.Now()
+	for l := streamLimitOf(ctx); l != nil; l = l.outer {
+		l.mu.Lock()
+		l.paused++
+		l.mu.Unlock()
+	}
+	return func() {
+		cut := ctx.Err() == context.DeadlineExceeded
+		for l := streamLimitOf(ctx); l != nil; l = l.outer {
+			l.mu.Lock()
+			l.paused--
+			l.cut = cut
+			l.until = l.until.Add(time.Since(from))
+			if l.resting && l.err == nil {
+				l.resting = false
+				l.timer.Reset(time.Until(l.until))
+			}
+			l.mu.Unlock()
+		}
+	}
+}
+
+// StreamIsPaused reports whether the gateway lets ctx's stream wait (StreamPaused), or did
+// when the time of the call ended.
+func StreamIsPaused(ctx context.Context) bool {
+	l := streamLimitOf(ctx)
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.paused > 0 || l.cut
+}
+
 // StreamStartDeadline is the time by which ctx's stream has to start, and
 // whether it has a WithStreamLimit and has not started yet.
 func StreamStartDeadline(ctx context.Context) (time.Time, bool) {
@@ -273,8 +317,8 @@ func StreamStartDeadline(ctx context.Context) (time.Time, bool) {
 
 // StreamCutWhileArriving reports whether a limit on the whole call ended ctx
 // while its stream still arrived: the provider had not been silent for the time
-// the gateway gives it (GatewayTimeout, else the stream's own limit). Such an
-// end says nothing about the provider.
+// the gateway gives it (GatewayTimeout, else the stream's own limit), or the
+// gateway let the stream wait. Such an end says nothing about the provider.
 func StreamCutWhileArriving(ctx context.Context) bool {
 	l := streamLimitOf(ctx)
 	if l == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -290,5 +334,5 @@ func StreamCutWhileArriving(ctx context.Context) bool {
 	if l.waits > 0 {
 		silence = time.Since(l.since)
 	}
-	return l.started && l.read && silence < patience
+	return l.paused > 0 || l.cut || l.started && l.read && silence < patience
 }

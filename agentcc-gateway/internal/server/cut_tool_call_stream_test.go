@@ -15,7 +15,8 @@ import (
 
 // Some servers say tool_calls beside a call that their length limit cut off. A Messages
 // client that streams and a client in Google's format do not hear then that the calls are
-// ready: tool runners would run half a call. A whole call is ready as before.
+// ready: tool runners would run half a call. In Google's format it is not in the answer at
+// all. A whole call is ready as before.
 func TestAClientHearsThatAToolCallWasCut(t *testing.T) {
 	for arguments, want := range map[string]struct{ messages, google string }{
 		`{"command":"build","dry_run":tru`:   {"max_tokens", "MAX_TOKENS"},
@@ -64,6 +65,10 @@ func TestAClientHearsThatAToolCallWasCut(t *testing.T) {
 				r.Header.Set("anthropic-version", "2023-06-01")
 				w := httptest.NewRecorder()
 				srv.httpServer.Handler.ServeHTTP(w, r)
+				called := strings.Contains(w.Body.String(), `"functionCall"`)
+				if google := strings.HasPrefix(tc.path, "/v1beta"); called != (google && want.google == "STOP") {
+					t.Errorf("%s, %s with %s: a call for Google's client: %v, in %s", format, tc.name, arguments, called, w.Body)
+				}
 				if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), tc.want) {
 					t.Errorf("%s, %s with %s: HTTP %d, no %s in %s", format, tc.name, arguments, w.Code, tc.want, w.Body)
 				}

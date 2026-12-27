@@ -115,6 +115,7 @@ from tracer.services.clickhouse.graph_action_deadline import (
     start_graph_action_deadline,
 )
 from tracer.services.clickhouse.graph_dispatch import (
+    AnnotationLabelNotAvailableError,
     degraded_graph_response,
     enforce_exact_graph_data_contract,
     graph_payload_is_publishable,
@@ -169,11 +170,13 @@ from tracer.services.clickhouse.v2.query_builders.session_list import (
     SessionListQueryBuilderV2,
 )
 from tracer.services.clickhouse.v2.query_builders.session_trace_evidence import (
+    MAX_PAGE_SESSIONS,
     hydration_window,
     session_evidence_key,
     session_trace_evidence_query,
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.clickhouse.v2.span_selectors import bound_observe_list_value
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryContentUnavailable,
     TrajectoryHydrationUnavailable,
@@ -191,7 +194,10 @@ from tracer.services.filter_principal_context import (
 from tracer.services.postgres_read_policy import application_postgres_reads
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
+    SpanEvidence,
+    TraceEvidence,
     TraceEvidenceUnavailable,
+    TraceKey,
     TracePageRecordingGate,
     read_trace_evidence,
     request_organization,
@@ -701,6 +707,40 @@ def _session_evidence_execute(
     )
 
 
+_MAX_EVIDENCE_PAGE_SESSIONS = 500
+
+
+def _merge_trace_evidence(parts: list[TraceEvidence]) -> TraceEvidence:
+    """Merge chunked session-page evidence reads, keeping strict verdicts dominant."""
+    elements: dict[TraceKey, tuple[SpanEvidence, ...]] = {}
+    strict: dict[TraceKey, str] = {}
+    session_traces: dict[str, frozenset[TraceKey]] = {}
+    strict_sessions: set[str] = set()
+    for part in parts:
+        for key, reason in part.strict.items():
+            strict[key] = reason
+            elements.pop(key, None)
+        for key, spans in part.elements.items():
+            if key in strict:
+                continue
+            existing = elements.get(key)
+            elements[key] = (
+                spans if existing is None else tuple(dict.fromkeys((*existing, *spans)))
+            )
+        for session_id, traces in part.session_traces.items():
+            existing_traces = session_traces.get(session_id)
+            session_traces[session_id] = (
+                traces if existing_traces is None else existing_traces | traces
+            )
+        strict_sessions.update(part.strict_sessions)
+    return TraceEvidence(
+        elements=elements,
+        strict=strict,
+        session_traces=session_traces,
+        strict_sessions=frozenset(strict_sessions),
+    )
+
+
 def _withheld_page_sessions(
     request: Any,
     *,
@@ -751,22 +791,45 @@ def _withheld_page_sessions(
         )
     ):
         return set()
-    scope = session_trace_evidence_query(
-        project_id=project_id,
-        project_ids=project_ids,
-        filters=filters,
-        candidates=candidates,
-        window=window,
-    )
+    if len(candidates) > _MAX_EVIDENCE_PAGE_SESSIONS:
+        raise TraceEvidenceUnavailable("session evidence scope out of bounds")
+    chunks = [
+        candidates[i : i + MAX_PAGE_SESSIONS]
+        for i in range(0, len(candidates), MAX_PAGE_SESSIONS)
+    ] or [candidates]
+    scopes = [
+        session_trace_evidence_query(
+            project_id=project_id,
+            project_ids=project_ids,
+            filters=filters,
+            candidates=chunk,
+            window=window,
+        )
+        for chunk in chunks
+    ]
+
+    def _read_all_scopes():
+        if len(scopes) == 1:
+            return read_trace_evidence(
+                scopes[0],
+                execute=_session_evidence_execute,
+                deadline=read_deadline,
+            )
+        return _merge_trace_evidence(
+            [
+                read_trace_evidence(
+                    scope,
+                    execute=_session_evidence_execute,
+                    deadline=read_deadline,
+                )
+                for scope in scopes
+            ]
+        )
+
     # Statements only: no Postgres lookup runs in the worker.
     pool = ThreadPoolExecutor(max_workers=1)
     try:
-        future = pool.submit(
-            read_trace_evidence,
-            scope,
-            execute=_session_evidence_execute,
-            deadline=read_deadline,
-        )
+        future = pool.submit(_read_all_scopes)
         evidence = future.result(timeout=read_deadline.remaining_ms() / 1000)
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
@@ -2514,6 +2577,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
         except Project.DoesNotExist:
             return self._gm.bad_request("Project not found")
+        except AnnotationLabelNotAvailableError:
+            return self._gm.bad_request(
+                "Annotation label is not available for this project"
+            )
         except UnsupportedFilterShapeError:
             return self._gm.bad_request("Graph filter configuration is invalid")
         except FilterPrincipalContextError as exc:
@@ -4336,14 +4403,17 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
         # Phase 3: retain complete typed values for the already selected page.
         # Display truncation belongs in the UI, not in query/result semantics.
+        preview_keys: dict[str, set[str]] = {}
         if session_ids_page and attr_result_data:
             aggregated_attrs = _aggregate_session_attribute_rows(attr_result_data)
             for entry in formatted:
                 sid = entry.get("session_id", "")
                 session_attrs = aggregated_attrs.get(sid, {})
+                added_keys = preview_keys.setdefault(sid, set())
                 for key, values in session_attrs.items():
                     if key not in entry:
                         entry[key] = values
+                        added_keys.add(key)
 
         # The recording gate, after the hydration: a session any trace of
         # which is withheld is served in strict mode, its attributes and both
@@ -4388,6 +4458,26 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 entry_session = session_evidence_key(entry.get("session_id", ""))
                 if entry_session in withheld_sessions:
                     strict_mode_payload(entry)
+
+            from simulate.utils.recording_visibility import (
+                preview_without_attachment_markers,
+                without_attachment_references,
+            )
+
+            for entry in formatted:
+                sid = entry.get("session_id", "")
+                for key in (
+                    "first_message",
+                    "last_message",
+                    *preview_keys.get(sid, ()),
+                ):
+                    if key not in entry:
+                        continue
+                    stripped = without_attachment_references(entry[key])
+                    bounded = bound_observe_list_value(stripped)
+                    if bounded is not stripped:
+                        bounded = preview_without_attachment_markers(bounded)
+                    entry[key] = bounded
 
         # Build config with annotation metric columns (mirrors the PG path)
         config = ensure_project_session_property_identities(
@@ -5024,8 +5114,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             "skipped_reason": skipped_reason,
                             "source": "eval_task",
                             "created_at": (
-                                created.isoformat()
-                                if hasattr(created, "isoformat")
+                                format_datetime_to_iso(created)
+                                if hasattr(created, "strftime")
                                 else str(created or "")
                             ),
                             "session_id": session_id,

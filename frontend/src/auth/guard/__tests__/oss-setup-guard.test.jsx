@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   authenticated: false,
   isOSS: true,
   accountExists: false,
+  publicSignupOpen: false,
   isLoading: false,
   isSuccess: true,
   validationDone: false,
@@ -39,6 +40,7 @@ vi.mock("src/hooks/useDeploymentMode", () => ({
   useDeploymentMode: () => ({
     isOSS: state.isOSS,
     accountExists: state.accountExists,
+    publicSignupOpen: state.publicSignupOpen,
     isLoading: state.isLoading,
     isSuccess: state.isSuccess,
   }),
@@ -52,6 +54,7 @@ beforeEach(() => {
   state.authenticated = false;
   state.isOSS = true;
   state.accountExists = false;
+  state.publicSignupOpen = false;
   state.isLoading = false;
   state.isSuccess = true;
   state.validationDone = false;
@@ -79,6 +82,18 @@ describe("OssSetupGuard", () => {
     );
     expect(state.redirectTo).toBe("/auth/jwt/login");
     expect(screen.queryByText("Register Form")).toBeNull();
+  });
+
+  it("shows the form without the first-run checks while the operator keeps sign-up open", () => {
+    state.accountExists = true;
+    state.publicSignupOpen = true;
+    render(
+      <OssSetupGuard>
+        <div>Register Form</div>
+      </OssSetupGuard>,
+    );
+    expect(state.redirectTo).toBeNull();
+    expect(screen.getByText("Register Form")).toBeTruthy();
   });
 
   it("redirects to /setup on a fresh self-hosted install before preflight", () => {

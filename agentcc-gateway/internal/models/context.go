@@ -458,6 +458,9 @@ type RequestFlags struct {
 	FallbackUsed           bool
 	Timeout                bool
 	ShortCircuited         bool
+	// NoUsageReported marks an ended stream of /v1/completions whose provider reported no
+	// usage at all, not even of the prompt: what the response has is an estimate.
+	NoUsageReported bool
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
