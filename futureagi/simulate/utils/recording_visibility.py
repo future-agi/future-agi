@@ -870,6 +870,26 @@ def _holds_attachment_marker(text: str) -> bool:
     return any(_holds_marker(text, marker) for marker in _ATTACHMENT_MARKERS)
 
 
+_ATTACHMENT_MARKER_AT = re.compile(r"fi-attachment:|fi\.attachment\.", re.IGNORECASE)
+
+
+def preview_without_attachment_markers(preview: Any) -> Any:
+    """Shorten a cut JSON-text list preview before its first attachment marker."""
+    if not isinstance(preview, str) or not _holds_attachment_marker(preview):
+        return preview
+    if _unwrapped_json_text(preview.strip()) is None:
+        return preview
+    body = preview.removesuffix("…")
+    found = _ATTACHMENT_MARKER_AT.search(body)
+    if found:
+        body = body[: found.start()]
+    if _holds_attachment_marker(body):
+        body = re.split(r"[\\%]", body, maxsplit=1)[0]
+    if _holds_attachment_marker(body):
+        body = re.split(r"[^\x00-\x7f]", body, maxsplit=1)[0]
+    return body + "…"
+
+
 def _is_reference_text(value: Any) -> bool:
     return (
         isinstance(value, str)
