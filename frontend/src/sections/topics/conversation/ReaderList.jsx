@@ -200,8 +200,6 @@ export default function ReaderList({
   // The line the keyboard is on: the open conversation beside two columns.
   const [line, setLine] = useState(here);
   const ref = useRef(null);
-  // Escape gives back the part it was opened with.
-  const was = useRef(only);
   const [from, to] = pages;
   const start = from * WALK_PAGE;
   const end = Math.min(ids.length, (to + 1) * WALK_PAGE);
@@ -294,7 +292,8 @@ export default function ReaderList({
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      if (was.current !== only) onOnly(was.current);
+      // The part that was chosen stays, and the screen with it: it goes back
+      // only from looking.
       onClose({ back: true, undo: true });
       return;
     }

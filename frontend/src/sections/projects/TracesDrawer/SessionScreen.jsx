@@ -287,13 +287,16 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   const cameFrom = useRef(null);
   const passing = useRef(false);
   const openList = () => {
-    cameFrom.current = sessionId;
+    cameFrom.current = { id: sessionId, which: walk?.which };
     setListOpen(true);
   };
   const closeList = ({ back = false, undo = false } = {}) => {
     setListOpen(false);
     passing.current = false;
-    if (undo && cameFrom.current !== sessionId) goTo(cameFrom.current, true);
+    // Looking is undone. Whoever chose another part of the list meanwhile
+    // reads on in that one, at the conversation that is on the screen.
+    const { id, which } = cameFrom.current;
+    if (undo && which === walk?.which && id !== sessionId) goTo(id, true);
     if (back) root.current?.querySelector("[data-list]")?.focus();
   };
   // What stood in sight for a second counts as opened.

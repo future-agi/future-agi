@@ -250,6 +250,37 @@ describe("a conversation opened from its topic", () => {
     ).toBeNull();
   });
 
+  it.each([["in the list"], ["in the words beside it"]])(
+    "keeps the chosen part and its conversation with Escape %s",
+    async (where) => {
+      mount();
+      await wordsStand();
+      fireEvent.click(
+        await within(box()).findByRole("button", { name: /^Session 1 of 3/ }),
+      );
+      const list = await screen.findByRole("group", {
+        name: /^Conversations of this topic/,
+      });
+      fireEvent.click(
+        await within(list).findByRole("button", { name: "Unresolved 2" }),
+      );
+      const line = () => list.querySelector('[data-line][tabindex="0"]');
+      await waitFor(() =>
+        expect(list.querySelectorAll("[data-line]")).toHaveLength(2),
+      );
+      fireEvent.keyDown(line(), { key: "ArrowDown" });
+      await showsSession(B);
+      fireEvent.keyDown(where === "in the list" ? line() : box(), {
+        key: "Escape",
+      });
+      expect(
+        screen.queryByRole("group", { name: /^Conversations of this topic/ }),
+      ).toBeNull();
+      await showsSession(B);
+      expect(button(/^Session 2 of 2 unresolved/)).toHaveFocus();
+    },
+  );
+
   it("counts as opened what was in sight for a second", async () => {
     mount();
     await wordsStand();
