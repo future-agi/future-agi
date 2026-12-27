@@ -6731,8 +6731,8 @@ def _version_labels(labels: dict[str, Any], execution_id: Any) -> dict[str, Any]
 
 MAX_EXECUTION_IDS = 100
 # Summary rows are small, and the runs filter index reads them 500 at a time
-# (frontend RUN_INDEX_PAGE_SIZE), so they keep a cap above the global one.
-EXECUTION_SUMMARY_MAX_PAGE_SIZE = 500
+# (frontend RUN_INDEX_PAGE_SIZE), so a lower API_MAX_PAGE_SIZE does not apply here.
+EXECUTION_SUMMARY_MAX_PAGE_SIZE = 1_000
 
 
 def _execution_summaries(request, run_test, status_filter: str) -> Response:
@@ -9037,7 +9037,14 @@ class CallExecutionRerunView(APIView):
                 from simulate.services.native_run_budget import (
                     resume_native_voice_run,
                 )
+                from simulate.services.run_limit_unit import (
+                    refuse_limit_from_outdated_page,
+                )
 
+                try:
+                    refuse_limit_from_outdated_page(request, requested_max_credits)
+                except HostedHarnessError as exc:
+                    return Response(exc.as_dict(), status=exc.status_code)
                 if resumable_job(test_execution) is None and native_has_usage_refusal(
                     test_execution
                 ):

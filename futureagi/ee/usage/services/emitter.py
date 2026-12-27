@@ -194,21 +194,7 @@ def emit_with_ack(event: UsageEvent) -> bool:
         return False
 
     try:
-        data = {
-            "event_id": event.event_id,
-            "org_id": event.org_id,
-            "event_type": event.event_type,
-            "amount": str(event.amount),
-            "timestamp": event.timestamp.isoformat(),
-        }
-        workspace_id = getattr(event, "workspace_id", None)
-        if workspace_id:
-            data["workspace_id"] = str(workspace_id)
-        for key, value in event.properties.items():
-            if value is not None:
-                data[key] = str(value)
-
-        _get_stream_redis().xadd(STREAM_KEY, data, maxlen=settings.USAGE_EVENTS_MAX_LEN)
+        _send(event)
         return True
     except (redis.RedisError, OSError, RuntimeError, ValueError, TypeError):
         logger.error(
