@@ -575,7 +575,7 @@ def test_slow_exclusion_leaves_parent_wall_budget_for_rollup(monkeypatch):
         session_deletion, "recent_deleted_pg_session_ids", lambda _pid: []
     )
     now = [100.0]
-    monkeypatch.setattr(read_budget, "monotonic", lambda: now[0])
+    monkeypatch.setattr(read_budget.time, "monotonic", lambda: now[0])
     monkeypatch.setattr(session_graph, "monotonic", lambda: now[0])
 
     def advance_clock(call):
