@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 
 import structlog
 
-from ee.usage.services.emitter import get_request_redis as get_redis
+from ee.usage.services.emitter import get_request_redis
 from ee.usage.services.entitlements import Entitlements
 
 logger = structlog.get_logger(__name__)
@@ -104,7 +104,7 @@ class RateLimiter:
                 retry_after=retry_after,
             )
 
-        r = get_redis()
+        r = get_request_redis()
         window_key = f"rl:{org_id}:{limit_type}:{now.strftime(key_format)}"
         ttl = max(120, window_seconds * 2)
 
