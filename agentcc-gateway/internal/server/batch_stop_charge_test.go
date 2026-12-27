@@ -76,6 +76,14 @@ func TestWhatABatchOnCreditsPaysWhenItIsStopped(t *testing.T) {
 		{"the calls are cut", time.Hour, shutdown(2 * time.Second), "error", "interrupted: ", 0},
 		{"the batch is cancelled", time.Hour, func(t *testing.T, g *uncoveredGateway, id string) {
 			g.batch(http.MethodPost, "/v1/batches/"+id+"/cancel", "")
+			// A call is paid a moment before its result is in the batch.
+			for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				if b, err := g.srv.batchProcessor.GetFor(id, "org-m"); err != nil || time.Now().After(end) {
+					t.Fatalf("the batch did not end: %v", err)
+				} else if b.GetCompletedAt() != nil {
+					break
+				}
+			}
 		}, "error", "", unansweredCharge("/v1/chat/completions")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
