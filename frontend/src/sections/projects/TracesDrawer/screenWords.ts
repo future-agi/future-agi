@@ -12,15 +12,14 @@ import {
 import type {
   ConversationUnit,
   Exchange,
-  Figure,
   Message,
   SessionFacts,
   TopicRow,
   WalkAway,
 } from "./screenTypes";
 
-// What the session screen says about a conversation as a whole: its facts,
-// the one figure of a turn, and its words as plain text.
+// What the session screen says about a conversation as a whole: its facts, and
+// its words as plain text.
 
 export const count = countJs as (
   n: number,
@@ -162,32 +161,6 @@ export function detailsOf(
     { label: ID_NAME[unit], value: id },
   ];
   return rows.filter((row): row is Detail => Boolean(row));
-}
-
-// ---- The one figure at the end of a line of the turns ----
-
-export const FIGURES: Record<Figure, string> = {
-  duration: "Duration",
-  cost: "Cost",
-  tokens: "Tokens",
-};
-const VALUE: Record<Figure, (turn: Exchange) => number | null> = {
-  duration: (turn) => turn.latencyMs,
-  cost: (turn) => turn.cost,
-  tokens: (turn) => turn.tokens,
-};
-
-/** The figure the lines show: the one this person chose, else the first that
- * was recorded; null where none was. */
-export function figureOf(
-  turns: Exchange[],
-  chosen: Figure | null,
-): Figure | null {
-  const recorded = (Object.keys(FIGURES) as Figure[]).filter((figure) =>
-    turns.some((turn) => (VALUE[figure](turn) ?? 0) > 0),
-  );
-  if (chosen && recorded.includes(chosen)) return chosen;
-  return recorded[0] ?? null;
 }
 
 /** The conversation as plain text, whole, whatever is folded. */
