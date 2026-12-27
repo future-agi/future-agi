@@ -963,8 +963,9 @@ guardrails:
 #         alice@example.com: {}
 
 # How long a finished batch and its results can be read. Its expires_at says
-# until when. In memory (no Redis and no state_dir), a longer time takes more of
-# the gateway's memory. A change needs a restart of the gateway.
+# until when. In memory (no Redis and no state_dir.path), a longer time takes more
+# of the gateway's memory, and a gateway that is short of it can remove a batch
+# sooner, after its results were read. A change needs a restart of the gateway.
 # batches:
 #   result_retention: 72h    # 1m to 720h (env: AGENTCC_BATCH_RESULT_RETENTION); default 24h in Redis or state_dir, 1h in memory
 

@@ -2168,8 +2168,37 @@ func DefaultMaxInFlightBodyBytes(caches int64) int64 {
 	if limit == math.MaxInt64 {
 		return 0
 	}
-	return min(max((limit-(240<<20)-caches)/7, 16<<20), maxDefaultInFlightBodyBytes)
+	return min(max((limit-idleMemory-caches)/memoryPerBodyByte, 16<<20), maxDefaultInFlightBodyBytes)
 }
+
+// What DefaultMaxInFlightBodyBytes plans for a gateway without requests, and for each
+// byte of its limit.
+const (
+	idleMemory        = 240 << 20
+	memoryPerBodyByte = 7
+)
+
+// BatchResultsBytes is what the results that batches keep in memory may use on top of
+// what they borrow from the request bodies: the memory that no other limit plans for, and
+// never less than least. most is the limit of both: a quarter of what requests and results
+// share stays free for calls. All are 0 without a Go memory limit: then nothing limits the
+// results.
+func (c *Config) BatchResultsBytes() (room, least, most int64) {
+	limit := debug.SetMemoryLimit(-1)
+	if limit == math.MaxInt64 {
+		return 0, 0, 0
+	}
+	least = max(limit/32, 24<<20)
+	free := limit - idleMemory - c.Cache.memoryBytes()
+	return roomForBatchResults(free-memoryPerBodyByte*c.Server.MaxInFlightBodyBytes, least), least, free - free/4
+}
+
+// maxBatchResults: a gateway that keeps more than this for an hour needs Redis.
+const maxBatchResults = 2 << 30
+
+// roomForBatchResults is the room for results when the other limits leave rest of the
+// Go memory limit.
+func roomForBatchResults(rest, least int64) int64 { return min(max(rest, least), maxBatchResults) }
 
 // maxDefaultInFlightBodyBytes: with more memory than this needs, the CPU and not
 // the memory decides how many large bodies end in time, and more of them at once

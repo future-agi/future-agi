@@ -706,6 +706,8 @@ func parseProviderError(status int, body []byte, secrets ...string) *models.APIE
 	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
 	if common.IsRefusedRequest(status, body) {
 		e.Status, e.Type = status, models.ErrTypeInvalidRequest
+	} else if common.IsRateLimited(status, body) {
+		e.Status, e.Type = status, models.ErrTypeRateLimit
 	}
 	return e
 }

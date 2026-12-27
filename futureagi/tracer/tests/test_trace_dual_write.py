@@ -120,6 +120,26 @@ def test_a_public_tag_call_mirrors_the_traces_it_changed(
     assert _tags(row) == ["vip", "billing"]
 
 
+@pytest.mark.django_db
+def test_automation_add_trace_tags_mirrors_postgres_trace_as_names(
+    observe_project, trace_ch, django_capture_on_commit_callbacks
+):
+    from model_hub.services import automation_actions
+
+    changed = Trace.objects.create(project=observe_project, tags=UI_TAGS)
+    same = Trace.objects.create(project=observe_project, tags=["billing"])
+    with django_capture_on_commit_callbacks(execute=True):
+        automation_actions.add_trace_tags(observe_project, str(changed.id), ["billing"])
+        automation_actions.add_trace_tags(observe_project, str(same.id), ["billing"])
+
+    changed.refresh_from_db()
+    assert changed.tags == [*UI_TAGS, "billing"]
+    ((row,),) = _trace_inserts(trace_ch)
+    assert row["id"] == str(changed.id)
+    assert row["project_id"] == str(observe_project.id)
+    assert _tags(row) == ["vip", "beta", "billing"]
+
+
 # ── REST create and edit ────────────────────────────────────────────────────
 
 

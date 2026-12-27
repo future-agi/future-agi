@@ -189319,6 +189319,16 @@
                     "type": "string",
                     "readOnly": true
                 },
+                "certificate_unverified": {
+                    "title": "Certificate unverified",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "delivery_unconfirmed": {
+                    "title": "Delivery unconfirmed",
+                    "type": "string",
+                    "readOnly": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
