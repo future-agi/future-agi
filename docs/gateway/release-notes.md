@@ -1241,7 +1241,8 @@ Proof: `TestAModelPastItsDayIsStillAskedFor`, `TestAModelPastItsDayInRouting`,
 
 **Who notices:** callers of a model that OpenAI ended or will end, and those who got
 410 for such a model at another address. **What to do:** move to the replacement
-before the day. A program that catches `NotFoundError` to change the model has to
+before the day. Add 410 (Azure) and 404 (OpenAI, OpenRouter) to the fallback's status
+codes; the default list has neither. A program that catches `NotFoundError` to change the model has to
 catch the status 410, or the code `model_expired`, as well: the libraries of OpenAI
 and Anthropic have no class of their own for 410.
 
@@ -1394,7 +1395,9 @@ in the gateway's settings.
   answered without that document, as before, and `x-agentcc-translation-drops` names
   `document_unsupported`.
 - The same holds for a `max_tokens` below 1: the model answers without that limit, and the
-  header names `max_tokens_unsupported`. A Claude model that has fallbacks gets 4096.
+  header names `max_tokens_unsupported`. A plain request with `max_tokens` 0 or less to a
+  Claude model that has fallbacks gets 4096, as before; one that goes out as written, for
+  example with cache marks, keeps its number.
 - A document as text reaches the model. One as base64 reaches it where the provider takes
   files. Where it does not, as on Amazon Bedrock and at Cohere, the header names `file`.
 
