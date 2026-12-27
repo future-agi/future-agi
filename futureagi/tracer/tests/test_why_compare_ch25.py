@@ -683,6 +683,24 @@ def test_the_hours_of_what_came_after_a_candidate_are_its_own_lanes(ch_runs):
     assert read(release) == alike
 
 
+def test_a_trace_that_names_no_provider_ran_the_same_model(ch_runs):
+    project = uuid.UUID(int=711)
+    ch_runs.execute(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id,"
+        " model, provider) VALUES",
+        [
+            (project, "llm", H0, trace, trace, name, provider)
+            for trace, name, provider in (
+                ("named", "gpt-5", "openai"),
+                ("bare", "gpt-5", ""),
+                ("other", "gpt-4o", "openai"),
+            )
+        ],
+    )
+    query = why_compare.compare_query(project, ERROR_RATE, *WINDOW, GPT_5, [])
+    assert by_side(run(ch_runs, query), "traces") == {1: (2,), 0: (1,)}
+
+
 def test_an_evals_rows_are_counted_by_the_hour_they_were_scored(ch, settings):
     settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
     query = why_compare.compare_query(PROJECT, METRIC, *WINDOW, prompt([OLD]), [])

@@ -45,6 +45,8 @@ def test_a_unit_is_in_the_group_of_what_it_ran():
     model = {"kind": "model", "value": "openai/gpt-5", "peers": []}
     assert side(model, [], ["openai/gpt-5", "openai/gpt-4o"]) == "a"
     assert side(model, [], ["openai/gpt-4o"]) == "b"
+    # A span that names no provider ran the same model.
+    assert side(model, [], ["gpt-5"]) == "a"
     assert side(model, [VERSION], []) is None
 
 

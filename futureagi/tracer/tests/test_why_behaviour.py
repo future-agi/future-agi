@@ -937,7 +937,10 @@ def test_reads_are_bounded_by_project_window_and_bound_values(build):
 
 def test_a_model_is_compared_with_traces_that_ran_any_other_model():
     query, params = sql.measures_query("p1", DAY, NEXT_DAY, MODEL)
-    assert "notEmpty(models)" in query and "has(models, %(value)s)" in query
+    assert "notEmpty(models)" in query
+    # With or without its provider, as a span may name only the model.
+    assert "hasAny(models, CAST(%(spellings)s, 'Array(String)'))" in query
+    assert params["spellings"] == [MODEL["value"], MODEL["value"].split("/")[1]]
     assert params["peers"] == []
 
 
