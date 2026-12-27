@@ -2662,6 +2662,7 @@ def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
         raise serializers.ValidationError("mcp.virtual_servers must be a JSON object")
     stored = stored if isinstance(stored, dict) else {}
     out = {}
+    seen_ids: dict[str, str] = {}
     for slug, entry in virtual_servers.items():
         path = f"mcp.virtual_servers.{slug}"
         if slug not in stored and not _MCP_VIRTUAL_SERVER_SLUG.fullmatch(slug):
@@ -2685,7 +2686,19 @@ def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
                 "change an existing one's.",
                 code=VS_ID_IMMUTABLE,
             )
-        out[slug] = {**entry, "id": stored_id or sent_id or _new_virtual_server_id()}
+        vs_id = stored_id or sent_id
+        if vs_id is None:
+            vs_id = _new_virtual_server_id()
+            while vs_id in seen_ids:
+                vs_id = _new_virtual_server_id()
+        elif vs_id in seen_ids:
+            prior_slug = seen_ids[vs_id]
+            raise serializers.ValidationError(
+                f"{path}.id duplicates mcp.virtual_servers.{prior_slug}.id",
+                code="virtual_server_id_duplicate",
+            )
+        seen_ids[vs_id] = slug
+        out[slug] = {**entry, "id": vs_id}
     return out
 
 

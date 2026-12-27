@@ -72,13 +72,13 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		apiVersion = defaultAPIVersion
 	}
 
-	transport := &http.Transport{
+	transport := answer.Transport(&http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     90 * time.Second,
 		ForceAttemptHTTP2:   true,
 		DialContext:         cfg.DialContext,
-	}
+	})
 	if cfg.SkipTLS {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
 		slog.Warn("TLS verification disabled for provider", "provider", id)

@@ -59,6 +59,8 @@ import { askLink, insightsReportLink } from "../observeHandoff";
 import { SESSION_FILTER_FIELDS } from "../observeFilterConfig";
 import { viewSeed } from "../observeScope";
 import { carryUserDetailDateWindow } from "../UsersView/CrossProjectUserDetailPage/userDetailDateWindow";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
+import { gateObserveWriteActions } from "../LLMTracing/bulkActionPermissions";
 
 // Lazy-load graph
 const CompareGraphPair = lazy(
@@ -453,10 +455,9 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       activeViewConfig.extra_filters,
     );
     const baselineDisplay = activeViewConfig.display || {};
-    const baselineDateOption = baselineDisplay.dateFilter?.dateOption ?? null;
 
     if (!filtersContentEqual(extraFilters, baselineExtraFilters)) return true;
-    if ((dateFilter?.dateOption ?? null) !== baselineDateOption) return true;
+    if (!dateFilterEqual(dateFilter, baselineDisplay.dateFilter)) return true;
     if (
       baselineDisplay.cellHeight !== undefined &&
       baselineDisplay.cellHeight !== cellHeight
@@ -1029,6 +1030,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   // The environment test's hand-off, anchored on the bulk action.
   const [evidenceAnchor, setEvidenceAnchor] = useState(null);
   const { canEdit: canAddScenarios } = useSimulationAccess();
+  const { canEdit: canEditObserve } = useObserveProjectPermissions();
   // Any selection goes, select-all included: drafting runs 20 at a time.
   const bulkActions = useMemo(() => {
     let evidenceDisabledReason = null;
@@ -1039,31 +1041,34 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       : null;
     const queueDisabledReason =
       !observeId && selectAll ? EVIDENCE_COPY.actionNoProject : null;
-    return sessionBulkActions.map((one) => {
-      if (one.id === EVIDENCE_ACTION_ID) {
-        return {
-          ...one,
-          disabled: Boolean(evidenceDisabledReason),
-          disabledReason: evidenceDisabledReason,
-        };
-      }
-      if (one.id === REPLAY_ACTION_ID) {
-        return {
-          ...one,
-          disabled: Boolean(replayDisabledReason),
-          disabledReason: replayDisabledReason,
-        };
-      }
-      if (one.id === "annotation-queue") {
-        return {
-          ...one,
-          disabled: Boolean(queueDisabledReason),
-          disabledReason: queueDisabledReason,
-        };
-      }
-      return one;
-    });
-  }, [sessionBulkActions, observeId, canAddScenarios, selectAll]);
+    return gateObserveWriteActions(
+      sessionBulkActions.map((one) => {
+        if (one.id === EVIDENCE_ACTION_ID) {
+          return {
+            ...one,
+            disabled: Boolean(evidenceDisabledReason),
+            disabledReason: evidenceDisabledReason,
+          };
+        }
+        if (one.id === REPLAY_ACTION_ID) {
+          return {
+            ...one,
+            disabled: Boolean(replayDisabledReason),
+            disabledReason: replayDisabledReason,
+          };
+        }
+        if (one.id === "annotation-queue") {
+          return {
+            ...one,
+            disabled: Boolean(queueDisabledReason),
+            disabledReason: queueDisabledReason,
+          };
+        }
+        return one;
+      }),
+      canEditObserve,
+    );
+  }, [sessionBulkActions, observeId, canAddScenarios, canEditObserve, selectAll]);
   useEffect(() => {
     if (!selectAll) setSessionFilterSelectionMode(false);
   }, [selectAll]);

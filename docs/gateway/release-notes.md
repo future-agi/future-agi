@@ -7,6 +7,32 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The tool search finds the tools that a key can call
+
+- `POST /v1/tools/search` and `GET /v1/tools` knew the catalogue of apps only. A key can
+  call a tool of the catalogue only when its organization has connected the app, and the
+  tools of the organization's own servers were missing.
+- The tools that the MCP endpoint offers the key come first now, in the search those that
+  share a word with the question. Access rules, the key's tool lists and reviews count as
+  on that endpoint.
+- Each entry has `callable`: whether the key can call it on the MCP endpoint by its
+  `full_name`. `own_tool_count` is how many such tools there are. `own_tools_unknown` is
+  there when they could not be read.
+- `total_matched` is the number to page `GET /v1/tools` by. `tool_count` and `totalTools`
+  count the catalogue alone.
+- `connector` also takes the ID of a server of the organization.
+- `POST /v1/tools/execute` still runs nothing. For a tool of the organization it says where
+  to call it.
+
+Proof: `TestTheCallersOwnToolsAreFoundFirst`, `TestTheCatalogIsStillSearched`,
+`TestOwnToolsKeepToTheFiltersOfASearch`, `TestAListHasTheCallersOwnToolsFirst`,
+`TestOfferedToolsAreThoseOfTheMCPEndpoint`, `TestASearchWithoutAMatchIsAnEmptyList`,
+`TestToolsRoutesHaveTheOrganizationsOwnTools`.
+
+**Who notices:** agents and programs that search for a tool there. A search still answers
+with at most `top_k` tools, so entries of the catalogue that no key can call may give way.
+**What to do:** nothing. To see only what a key can call, keep the entries with `callable`.
+
 ### A call on credits that ended before it was settled is charged later
 
 - A call on credits that ended before it was settled is charged later, once. When the
@@ -393,7 +419,7 @@ keep all logs, do nothing or clear the field.
 
 - A budget for the tag `season:winter` counts a request that sends it in the header
   `x-agentcc-tags: season:winter`, in its metadata (`x-agentcc-metadata:
-  {"season": "winter"}`, or `metadata` in the body), or with a gateway key that has
+{"season": "winter"}`, or `metadata` in the body), or with a gateway key that has
   the metadata `tag:season` = `winter`. Before, it counted only a metadata entry named
   `tag:season`, which no guide described, so such a budget stayed at zero and blocked
   nothing. A request that carries the tag in several ways counts once.
@@ -1745,6 +1771,24 @@ Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 wait, and some get this 503.
 **What to do:** nothing. If you see that 503 often, give the gateway more CPU.
 
+### Large answers of MCP tools and A2A agents take turns too
+
+- Large answers of MCP tools and A2A agents take turns too, as large answers of providers
+  do (see the next section). Small answers do not wait.
+- The gateway holds no turn while it waits for a tool, an agent or the caller. It refuses
+  no answer because of a turn.
+- The lease of a stored task is renewed until its text is made.
+
+**Who notices:** callers that get many large answers at the same moment can wait longer for
+some of them. **What to do:** nothing.
+
+Proof: `TestTheStepsOfALargeToolAnswer`, `TestLargeToolAnswersWaitForTheirTurn`,
+`TestNoPlaceIsHeldWhileAToolCallWaits`,
+`TestAToolAnswerIsChargedWhenItsCallerLeavesTheLine`,
+`TestASmallToolAnswerPassesALargeOneThatWaits`,
+`TestATaskThatRunsOnTakesTheTurnsOfItsRequest`,
+`TestTheResultInARecordAndATraceTakesTurns`, `TestALeaseIsRenewedWhileItsTaskWaits`.
+
 ### Large answers take turns
 
 - The gateway decodes large answers one after another, as many at once as it has
@@ -1764,6 +1808,22 @@ Proof: `TestLargeAnswersWaitForTheirTurnOnEveryRoute`,
 
 **Who notices:** nobody has to change anything.
 **What to do:** nothing.
+
+### An answer that waits to be read takes less memory
+
+- An answer that waits to be read takes less memory, for example a stream whose client
+  reads slowly. On a gateway with a small memory limit, a very large answer from a
+  distant provider can take longer to arrive.
+- With a high memory limit (`GOMEMLIMIT`) nothing changes.
+
+Proof: `TestAnUnreadAnswerHoldsWhatSuitsTheMemory`,
+`TestEveryClientThatCallsModelsUsesTransport`.
+
+**Who notices:** a gateway with a small memory limit that gets very large answers over
+a slow line.
+**What to do:** nothing in most cases. If a very large image or audio answer now ends at
+a time limit, raise the memory limit of the gateway, or both
+`server.default_request_timeout` and the `default_timeout` of that provider.
 
 ### Long lists count for the memory they use
 
@@ -3119,6 +3179,54 @@ Proof: `agentcc/tests/test_org_config_list_pages.py`,
 faster. A script that sent `limit` to this endpoint now gets that many
 versions, or a 400 above 100; it was ignored before. **What to do:** such a
 script must follow `next_before_version`, or leave `limit` out.
+
+### Email alerts say when a mail server's certificate cannot be verified
+
+An email alert over SMTP with TLS works as `docs/gateway/alerts.md` describes: when the
+certificate of the mail server cannot be verified, nothing is sent, and the alert and
+**Send test** say why. This holds for a new alert, and for one that exists once its host,
+port, username, password or TLS changes. Until then it goes on as it is, whatever else is
+edited, and a notice above **Email alerts** says what to do.
+
+Proof: `test_email_alert_certificate.py`.
+
+**Who notices:** companies whose mail server has a certificate of an authority of their
+own, or one that has ended. **What to do:** set `SSL_CERT_FILE` for the service that sends
+alerts, then use **Send test**.
+
+### Email alerts send every event, also those of the cooldown
+
+- **Error Occurred**, **Guardrail Triggered** and **Budget Exceeded:** what came while the
+  cooldown of an alert ran was lost. It goes out together now, in one email within a
+  minute after the cooldown, as the page always said. The first event is sent at once, as
+  before.
+- A failed send is tried again after 5 minutes, and then less and less often, up to once
+  an hour. The event was lost with the first failure.
+- **Send test** starts no cooldown any more, and none stops it. The first real event after
+  a test was never sent. A test that works also ends the wait after a failed send.
+- A used-up budget is told once for its period, as with webhooks, and not once for each
+  cooldown. An email names each budget that was used up since the last one, up to ten,
+  and the next email names the rest: what the gateway said, the time, the key, the request
+  and the model. A budget counts as told when the mail server or the provider confirmed the
+  email. After a send that failed, or that a restart cut off, it is named again.
+- A mail server or provider that has the whole email and is slow to answer does not get it
+  again. The alert and **Send test** say then that it is not confirmed yet.
+- A save writes what was changed. Events that come while an alert is saved are kept. When
+  somebody else moved the alert to another mail server or provider since the form was
+  opened, a password or an API key typed there is not saved, and the page says why.
+- Events that an alert no longer names, and those that waited when it was switched off, are
+  not sent.
+- When a mail server cannot be reached, refuses the password or refuses the message, the
+  page says which. Emails have a date and an id.
+- The card says that no such email comes while request logging is off. A Viewer finds its
+  buttons switched off; the server refused them.
+
+Proof: `test_events_in_the_cooldown_go_out_together_in_the_next_email`,
+`test_a_test_email_leaves_the_cooldown_alone`, `test_email_alert_waiting.py`,
+`EmailAlertDialog.test.jsx`, `EmailAlertDialog.R7Alerts.test.jsx`.
+
+**Who notices:** everybody with an email alert for these events.
+**What to do:** nothing.
 
 ### The cost of a background response is booked when its answer is read
 

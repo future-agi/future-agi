@@ -65,6 +65,7 @@ import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
 import BankPaymentNotice from "./BankPaymentNotice";
 import { forgetBankPayment, goToTheBank, useBankPayment } from "./bankPayment";
 import CardProblemNotice from "./CardProblemNotice";
+import LatePaymentNotice from "./LatePaymentNotice";
 import SalesPlanCard from "./SalesPlanCard";
 import PlanSetupNotice from "./PlanSetupNotice";
 import {
@@ -114,15 +115,19 @@ import {
   billingDay,
   downgradeNotice,
   errorReason,
+  otherChanges,
 } from "./planChange";
 import {
   annualPlanSavings,
   annualSavingsLabel,
   catalogPlansByKey,
+  joinWithAnd,
   resolveOneTimeCreditTerms,
   resolvePlanIntervalQuote,
   securityPackFeatureLabels,
+  securityPackKeeps,
 } from "./pricingV2Catalog";
+import SecurityPackEnds from "./SecurityPackEnds";
 import SingleSignOnNotice from "./SingleSignOnNotice";
 import YearlyChangeDialog from "./YearlyChangeDialog";
 import { isPaidByTheYear, yearlyChangeOffer } from "./yearlyChange";
@@ -223,12 +228,6 @@ function isV2AddonKey(key, pricingV2) {
     return catalogAddons.some((addon) => addon?.key === key);
   }
   return false;
-}
-
-function joinWithAnd(items) {
-  if (items.length <= 1) return items.join("");
-  if (items.length === 2) return `${items[0]} and ${items[1]}`;
-  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
 const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -2198,6 +2197,31 @@ export default function PricingPage() {
         ? explicitCurrentTier
         : null;
   const dialogAddon = addons.find((a) => a.key === addonDialog.plan);
+  // Of the Security Pack, by the server: had before it, or from another pack.
+  const rightsThatStay = Array.isArray(data?.security_pack_rights_that_stay)
+    ? data.security_pack_rights_that_stay
+    : [];
+  const removedPack = previewState.data?.removed_addons?.find?.(
+    (one) => one.addon === "security_pack",
+  );
+  const packKeeps = securityPackKeeps(
+    addons.find((a) => a.key === "security_pack"),
+    data?.pricing_v2,
+    rightsThatStay,
+  );
+  const packEndNotice = removedPack && (
+    <>
+      {packKeeps && (
+        <Typography variant="caption" data-testid="security-pack-keeps">
+          {packKeeps}
+        </Typography>
+      )}
+      {!rightsThatStay.includes("saml_sso") && (
+        <SingleSignOnNotice removedOn={removedPack.effective_date} />
+      )}
+    </>
+  );
+  const changesWithPlan = otherChanges(previewState.data);
   const isDialogLoading = addonMutation.isPending || removeMutation.isPending;
   const storageNote = storageBillingNote(data?.pricing?.storage);
 
@@ -2265,6 +2289,8 @@ export default function PricingPage() {
       )}
 
       {planSetupNotice}
+
+      <LatePaymentNotice payment={data?.late_payment} />
 
       {planChangeLocked && (
         <Alert severity="info" sx={{ mb: 3 }}>
@@ -3058,32 +3084,32 @@ export default function PricingPage() {
                     ))}
                   </Alert>
                 )}
-              {Array.isArray(previewState.data.lost_features) &&
-                previewState.data.lost_features.length > 0 && (
-                  <Box data-testid="upgrade-lost-features">
+              {packEndNotice}
+              {changesWithPlan.length > 0 && (
+                <Box data-testid="upgrade-lost-features">
+                  <Typography
+                    variant="caption"
+                    fontWeight={600}
+                    display="block"
+                  >
+                    Features changing
+                    {previewState.data.effective_date
+                      ? ` effective ${previewState.data.effective_date}`
+                      : ""}
+                    :
+                  </Typography>
+                  {changesWithPlan.map((item) => (
                     <Typography
+                      key={item}
                       variant="caption"
-                      fontWeight={600}
+                      color="text.secondary"
                       display="block"
                     >
-                      Features changing
-                      {previewState.data.effective_date
-                        ? ` effective ${previewState.data.effective_date}`
-                        : ""}
-                      :
+                      • {item}
                     </Typography>
-                    {previewState.data.lost_features.map((item) => (
-                      <Typography
-                        key={item}
-                        variant="caption"
-                        color="text.secondary"
-                        display="block"
-                      >
-                        • {item}
-                      </Typography>
-                    ))}
-                  </Box>
-                )}
+                  ))}
+                </Box>
+              )}
             </Stack>
           ) : (
             <Alert severity="info" sx={{ my: 1 }}>
@@ -3291,16 +3317,21 @@ export default function PricingPage() {
                 color="text.secondary"
                 fontWeight={"500"}
               >
-                {addonDialog.plan === "security_pack"
-                  ? `Removing Security Pack turns off ${joinWithAnd(
-                      securityPackFeatureLabels(dialogAddon, data?.pricing_v2),
-                    )} immediately. Unused time is prorated on your next invoice.`
-                  : "Your add-on will remain active until the end of the current billing period"}
+                {addonDialog.plan === "security_pack" ? (
+                  <SecurityPackEnds
+                    addon={dialogAddon}
+                    pricingV2={data?.pricing_v2}
+                    staying={rightsThatStay}
+                  />
+                ) : (
+                  "Your add-on will remain active until the end of the current billing period"
+                )}
               </Typography>
             </Box>
           )}
           {addonDialog.action === "remove" &&
-            addonDialog.plan === "security_pack" && <SingleSignOnNotice />}
+            addonDialog.plan === "security_pack" &&
+            !rightsThatStay.includes("saml_sso") && <SingleSignOnNotice />}
           {addonDialog.action === "add" &&
             addonDialog.plan === "security_pack" && (
               <Typography
@@ -3342,6 +3373,7 @@ export default function PricingPage() {
         previewLoading={previewState.loading}
         previewError={previewState.error}
         previewUnavailable={previewState.unavailable}
+        removedAddonsNotice={packEndNotice}
       />
     </Box>
   );

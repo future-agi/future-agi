@@ -4012,7 +4012,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             queryset = super().get_queryset()
 
         queue_labels = AnnotationQueueLabel.objects.select_related("label")
-        if getattr(self, "action", None) == "retrieve":
+        if getattr(self, "action", None) in {"list", "retrieve"}:
             queue_labels = queue_labels.filter(label__deleted=False)
         queryset = queryset.select_related(
             "created_by", "organization", "workspace"
@@ -4046,7 +4046,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             # (TH-7104). Each subquery is an indexed aggregate on queue_id.
             queryset = queryset.annotate(
                 label_count=_related_count_subquery(
-                    AnnotationQueueLabel.no_workspace_objects, "queue"
+                    AnnotationQueueLabel.no_workspace_objects,
+                    "queue",
+                    label__deleted=False,
                 ),
                 annotator_count=_related_count_subquery(
                     AnnotationQueueAnnotator.no_workspace_objects, "queue"
@@ -4856,9 +4858,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         if isinstance(ch_source_cache, Response):
             return ch_source_cache
         cell_cache = dataset_cells_by_row(items_list)
-        # The dataset and its columns are written before the items are read, so
-        # an item whose recording verdict is not reached is exported withheld
-        # rather than stopping the export half way.
+        # Source items are read before any dataset write, and an item whose
+        # recording verdict is not reached is exported withheld rather than
+        # stopping the export half way.
         recording_gate = SourceRecordingGate(unavailable="withhold")
         recording_gate.prime(items_list, ch_source_cache)
 
@@ -5014,65 +5016,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 if call_log_row_add.status == APICallStatusChoices.RESOURCE_LIMIT.value:
                     return dataset_row_limit_reached_response(row_limit_message)
 
-        if not dataset_id:
-            dataset = Dataset.objects.create(
-                name=dataset_name,
-                organization=request.organization,
-                workspace=queue.workspace,
-                user=request.user,
-            )
-
-        if call_log_dataset_add is not None and APICallStatusChoices is not None:
-            call_log_dataset_add.status = APICallStatusChoices.SUCCESS.value
-            call_log_dataset_add.save()
-
-        existing_columns = {
-            col.name.lower(): col
-            for col in Column.objects.filter(dataset=dataset, deleted=False)
-        }
-        columns = {}
-        new_columns = []
-        for mapping in column_mapping:
-            column_name = mapping["column"]
-            existing_column = existing_columns.get(column_name.lower())
-            if existing_column:
-                columns[column_name] = existing_column
-                continue
-            column = Column(
-                name=column_name,
-                data_type=mapping["data_type"],
-                source=mapping["source"],
-                dataset=dataset,
-                status=StatusType.COMPLETED.value,
-            )
-            new_columns.append(column)
-            columns[column_name] = column
-
-        if new_columns:
-            Column.objects.bulk_create(new_columns)
-            column_order = list(dataset.column_order or [])
-            column_config = dict(dataset.column_config or {})
-            for column in new_columns:
-                column_id = str(column.id)
-                if column_id not in column_order:
-                    column_order.append(column_id)
-                column_config[column_id] = {
-                    "is_frozen": False,
-                    "is_visible": True,
-                }
-            dataset.column_order = column_order
-            dataset.column_config = column_config
-            dataset.save(update_fields=["column_order", "column_config"])
-
-        max_order = (
-            Row.objects.filter(dataset=dataset, deleted=False)
-            .order_by("-order")
-            .values_list("order", flat=True)
-            .first()
-        ) or 0
-
-        rows_to_create = []
-        item_runtime = {}
         queue_label_ids = list(
             queue.queue_labels.filter(deleted=False).values_list("label_id", flat=True)
         )
@@ -5095,14 +5038,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 continue
             contents_by_item[item.id] = content
         if refused_item_ids:
-            logger.error(
-                "annotation_queue_export_content_unavailable",
-                queue_id=str(queue.id),
-                dataset_id=str(dataset.id),
-                count=len(refused_item_ids),
-                item_ids=refused_item_ids[:10],
-                surface="annotation_queue_export_to_dataset",
-            )
             items_list = [item for item in items_list if item.id in contents_by_item]
 
         scores_by_item = _scores_for_queue_items(items_list, queue_label_ids)
@@ -5113,103 +5048,176 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             organization=request.organization,
             workspace=export_workspace,
         )
-        for i, item in enumerate(items_list):
-            # Read once above, through the recording gate, to refuse the items
-            # whose content is only the stored preview.
-            content = contents_by_item[item.id]
-            # The scores' notes and values, the item notes and the review notes
-            # quote what the annotator read, as eval text does: written as the
-            # item's content is.
-            scores = recording_gate.served_scores(item, scores_by_item.get(item.id, []))
-            annotations_metadata = {}
-            for score in scores:
-                label_id = str(score.label_id)
-                annotations_metadata.setdefault(label_id, []).append(
-                    _serialize_score_for_export(score)
+
+        with transaction.atomic():
+            if not dataset_id:
+                dataset = Dataset.objects.create(
+                    name=dataset_name,
+                    organization=request.organization,
+                    workspace=queue.workspace,
+                    user=request.user,
                 )
 
-            rows_to_create.append(
-                Row(
-                    dataset=dataset,
-                    order=max_order + i + 1,
-                    metadata={
-                        "queue_id": str(queue.id),
-                        "queue_item_id": str(item.id),
-                        "source_type": item.source_type,
-                        "source_id": _source_id_for_queue_item(item),
-                        "annotations": annotations_metadata,
-                        "review": _serialize_item_review(item, recording_gate),
-                    },
-                )
-            )
-            item_runtime[item.id] = {
-                "content": content,
-                "scores": scores,
-                "item_notes": recording_gate.served_text(
-                    item, item_notes_by_id.get(item.id, "")
-                ),
-                "review_notes": recording_gate.served_text(
-                    item, item.review_notes or ""
-                ),
-                # Eval text quotes what it read: written as the content is.
-                "eval_metrics": recording_gate.evals(
-                    item, eval_metrics_by_item.get(item.id, {})
-                ),
+            if call_log_dataset_add is not None and APICallStatusChoices is not None:
+                call_log_dataset_add.status = APICallStatusChoices.SUCCESS.value
+                call_log_dataset_add.save()
+
+            existing_columns = {
+                col.name.lower(): col
+                for col in Column.objects.filter(dataset=dataset, deleted=False)
             }
-
-        if rows_to_create:
-            Row.objects.bulk_create(rows_to_create, batch_size=500)
-
-        cells_to_create = []
-        mapped_column_ids = {
-            columns[mapping["column"]].id for mapping in column_mapping
-        }
-        unmapped_existing_columns = [
-            column
-            for column in existing_columns.values()
-            if column.id not in mapped_column_ids
-        ]
-        for row, item in zip(rows_to_create, items_list, strict=False):
-            runtime = item_runtime[item.id]
-            content = runtime["content"]
-            input_value, output_value = _extract_input_output(content)
-            runtime["input_value"] = input_value
-            runtime["output_value"] = output_value
-
+            columns = {}
+            new_columns = []
             for mapping in column_mapping:
-                value = _resolve_export_field_value(item, content, runtime, mapping)
+                column_name = mapping["column"]
+                existing_column = existing_columns.get(column_name.lower())
+                if existing_column:
+                    columns[column_name] = existing_column
+                    continue
+                column = Column(
+                    name=column_name,
+                    data_type=mapping["data_type"],
+                    source=mapping["source"],
+                    dataset=dataset,
+                    status=StatusType.COMPLETED.value,
+                )
+                new_columns.append(column)
+                columns[column_name] = column
 
-                cells_to_create.append(
-                    Cell(
+            if new_columns:
+                Column.objects.bulk_create(new_columns)
+                column_order = list(dataset.column_order or [])
+                column_config = dict(dataset.column_config or {})
+                for column in new_columns:
+                    column_id = str(column.id)
+                    if column_id not in column_order:
+                        column_order.append(column_id)
+                    column_config[column_id] = {
+                        "is_frozen": False,
+                        "is_visible": True,
+                    }
+                dataset.column_order = column_order
+                dataset.column_config = column_config
+                dataset.save(update_fields=["column_order", "column_config"])
+
+            max_order = (
+                Row.objects.filter(dataset=dataset, deleted=False)
+                .order_by("-order")
+                .values_list("order", flat=True)
+                .first()
+            ) or 0
+
+            rows_to_create = []
+            item_runtime = {}
+            for i, item in enumerate(items_list):
+                # Read once above, through the recording gate, to refuse the
+                # items whose content is only the stored preview.
+                content = contents_by_item[item.id]
+                # The scores' notes and values, the item notes and the review
+                # notes quote what the annotator read, as eval text does:
+                # written as the item's content is.
+                scores = recording_gate.served_scores(
+                    item, scores_by_item.get(item.id, [])
+                )
+                annotations_metadata = {}
+                for score in scores:
+                    label_id = str(score.label_id)
+                    annotations_metadata.setdefault(label_id, []).append(
+                        _serialize_score_for_export(score)
+                    )
+
+                rows_to_create.append(
+                    Row(
                         dataset=dataset,
-                        row=row,
-                        column=columns[mapping["column"]],
-                        value=_to_cell_str(value),
+                        order=max_order + i + 1,
+                        metadata={
+                            "queue_id": str(queue.id),
+                            "queue_item_id": str(item.id),
+                            "source_type": item.source_type,
+                            "source_id": _source_id_for_queue_item(item),
+                            "annotations": annotations_metadata,
+                            "review": _serialize_item_review(item, recording_gate),
+                        },
                     )
                 )
-            cells_to_create.extend(
-                Cell(dataset=dataset, row=row, column=column, value="")
-                for column in unmapped_existing_columns
-            )
+                item_runtime[item.id] = {
+                    "content": content,
+                    "scores": scores,
+                    "item_notes": recording_gate.served_text(
+                        item, item_notes_by_id.get(item.id, "")
+                    ),
+                    "review_notes": recording_gate.served_text(
+                        item, item.review_notes or ""
+                    ),
+                    # Eval text quotes what it read: written as the content is.
+                    "eval_metrics": recording_gate.evals(
+                        item, eval_metrics_by_item.get(item.id, {})
+                    ),
+                }
 
-        if cells_to_create:
-            Cell.objects.bulk_create(cells_to_create, batch_size=500)
+            if rows_to_create:
+                Row.objects.bulk_create(rows_to_create, batch_size=500)
 
-        if new_columns:
-            pre_existing_rows = Row.objects.filter(
-                dataset=dataset, deleted=False
-            ).exclude(id__in=[row.id for row in rows_to_create])
-            backfill_cells = [
-                Cell(dataset=dataset, row=row, column=column, value="")
-                for row in pre_existing_rows
-                for column in new_columns
+            cells_to_create = []
+            mapped_column_ids = {
+                columns[mapping["column"]].id for mapping in column_mapping
+            }
+            unmapped_existing_columns = [
+                column
+                for column in existing_columns.values()
+                if column.id not in mapped_column_ids
             ]
-            if backfill_cells:
-                Cell.objects.bulk_create(backfill_cells, batch_size=500)
+            for row, item in zip(rows_to_create, items_list, strict=False):
+                runtime = item_runtime[item.id]
+                content = runtime["content"]
+                input_value, output_value = _extract_input_output(content)
+                runtime["input_value"] = input_value
+                runtime["output_value"] = output_value
 
-        if call_log_row_add is not None and APICallStatusChoices is not None:
-            call_log_row_add.status = APICallStatusChoices.SUCCESS.value
-            call_log_row_add.save()
+                for mapping in column_mapping:
+                    value = _resolve_export_field_value(item, content, runtime, mapping)
+
+                    cells_to_create.append(
+                        Cell(
+                            dataset=dataset,
+                            row=row,
+                            column=columns[mapping["column"]],
+                            value=_to_cell_str(value),
+                        )
+                    )
+                cells_to_create.extend(
+                    Cell(dataset=dataset, row=row, column=column, value="")
+                    for column in unmapped_existing_columns
+                )
+
+            if cells_to_create:
+                Cell.objects.bulk_create(cells_to_create, batch_size=500)
+
+            if new_columns:
+                pre_existing_rows = Row.objects.filter(
+                    dataset=dataset, deleted=False
+                ).exclude(id__in=[row.id for row in rows_to_create])
+                backfill_cells = [
+                    Cell(dataset=dataset, row=row, column=column, value="")
+                    for row in pre_existing_rows
+                    for column in new_columns
+                ]
+                if backfill_cells:
+                    Cell.objects.bulk_create(backfill_cells, batch_size=500)
+
+            if call_log_row_add is not None and APICallStatusChoices is not None:
+                call_log_row_add.status = APICallStatusChoices.SUCCESS.value
+                call_log_row_add.save()
+
+        if refused_item_ids:
+            logger.error(
+                "annotation_queue_export_content_unavailable",
+                queue_id=str(queue.id),
+                dataset_id=str(dataset.id),
+                count=len(refused_item_ids),
+                item_ids=refused_item_ids[:10],
+                surface="annotation_queue_export_to_dataset",
+            )
 
         return self._gm.success_response(
             {

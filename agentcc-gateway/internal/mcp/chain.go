@@ -228,7 +228,7 @@ func (s *Server) runToolsCall(w http.ResponseWriter, r *http.Request, msg *Messa
 	cc.legacy.arguments = params.Arguments
 	cc.retry = isParkedRetry(s, cc)
 	s.runChain(cc, toolsCallChain)
-	s.writeToolCall(w, cc)
+	replyInTurn(w, cc, len(cc.Result), func(w http.ResponseWriter) { s.writeToolCall(w, cc) })
 }
 
 // runListOrRead serves the other chained methods: the session check, the
@@ -248,7 +248,17 @@ func (s *Server) runListOrRead(w http.ResponseWriter, r *http.Request, msg *Mess
 		writeDenialRPC(w, cc)
 		return
 	}
-	write(w, cc)
+	size := len(cc.Result)
+	for _, t := range cc.ToolList {
+		size += len(t.Raw)
+	}
+	for _, r := range cc.ResourceList {
+		size += len(r.Raw)
+	}
+	for _, p := range cc.PromptList {
+		size += len(p.Raw)
+	}
+	replyInTurn(w, cc, size, func(w http.ResponseWriter) { write(w, cc) })
 }
 
 // requestID is the gateway request id the RequestID middleware set.
