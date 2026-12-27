@@ -86,7 +86,7 @@ class _HttpSend:
             await self._body(message)
         else:
             if self._start is not None:
-                await self._stop_collecting()
+                await self._stop_collecting(self._start)
             await self._send(message)
 
     async def _begin(self, message):
@@ -103,8 +103,8 @@ class _HttpSend:
         else:
             await self._send(_with_length(message, None) if length else message)
 
-    async def _stop_collecting(self):
-        start, self._start = self._start, None
+    async def _stop_collecting(self, start):
+        self._start = None
         self._held, self._pieces = b"".join(self._pieces), []
         await self._send(_with_length(start, None))
 
@@ -115,11 +115,11 @@ class _HttpSend:
             self._pieces.append(chunk)
             self._collected += len(chunk)
             if not more:
-                await self._whole(message, b"".join(self._pieces))
+                await self._whole(self._start, message, b"".join(self._pieces))
                 return
             if self._collected <= _COLLECT_MAX_BYTES:
                 return
-            await self._stop_collecting()
+            await self._stop_collecting(self._start)
             data = self._held
         else:
             data = self._held + chunk
@@ -130,8 +130,8 @@ class _HttpSend:
         if body or not more or not chunk:
             await self._send({**message, "body": body})
 
-    async def _whole(self, message, data):
-        start, self._start, self._pieces = self._start, None, []
+    async def _whole(self, start, message, data):
+        self._start, self._pieces = None, []
         body = storage_client.relink_saved_urls(data)
         if body != data:
             # By difference: a body that was cut short still reads as such.
