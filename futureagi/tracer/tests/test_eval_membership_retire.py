@@ -19,6 +19,7 @@ import pytest
 from django.apps import apps as django_apps
 from django.utils import timezone
 
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, EvalTargetType, ObservationSpan
 from tracer.models.trace import Trace
 from tracer.models.trace_error_analysis import (
@@ -401,6 +402,53 @@ def test_the_same_failure_recurring_revives_the_issue(
 
     revived = TraceErrorGroup.objects.get(pk=issue.pk)
     assert (revived.error_count, revived.unique_traces) == (1, 1)
+
+
+@pytest.mark.parametrize("same_eval", [True, False])
+def test_an_issue_that_comes_back_begins_with_what_brought_it_back(
+    issue_with_three,
+    eval_task,
+    project,
+    project_version,
+    custom_eval_config,
+    no_clickhouse,
+    same_eval,
+):
+    """Everything it was made of was deleted, so it is first seen anew; another
+    eval that finds the same failure gives it its own title."""
+    issue, evals = issue_with_three
+    long_ago = timezone.now() - timedelta(days=9)
+    TraceErrorGroup.objects.filter(pk=issue.pk).update(
+        title="Refunds: handled right · No", first_seen=long_ago, last_seen=long_ago
+    )
+    soft_delete_live(eval_task)
+    cfg = custom_eval_config
+    if not same_eval:
+        cfg = CustomEvalConfig.objects.get(pk=custom_eval_config.pk)
+        cfg.pk, cfg.name = None, "Refunds: said pending"
+        cfg.save()
+    again = _failing_eval(cfg, _span(project, project_version), "et-again")
+    result = ClusterableEvalResult(
+        eval_logger_id=str(again.id),
+        project_id=str(project.id),
+        eval_name=cfg.name,
+        eval_config_id=str(cfg.id),
+        explanation='Jev chose "No" (probability 0.74)',
+        target_type=EvalTargetType.TRACE,
+        trace_id=str(again.trace_id),
+        session_id=None,
+        score=0.2,
+    )
+
+    assign_to_cluster(issue.cluster_id, str(project.id), result, [0.1, 0.2])
+
+    revived = TraceErrorGroup.objects.get(pk=issue.pk)
+    assert revived.first_seen == revived.last_seen > long_ago
+    assert (revived.title, revived.eval_config_id) == (
+        ("Refunds: handled right · No", custom_eval_config.id)
+        if same_eval
+        else ("Refunds: said pending · No", cfg.id)
+    )
 
 
 def test_deleting_twice_changes_nothing_the_second_time(issue_with_three):

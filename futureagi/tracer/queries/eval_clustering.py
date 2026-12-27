@@ -953,6 +953,31 @@ def create_cluster(
 # ---------------------------------------------------------------------------
 
 
+# What an issue that comes back has anew, besides its counts.
+_REVIVED_FIELDS = [
+    "deleted",
+    "deleted_at",
+    "first_seen",
+    "title",
+    "fix_layer",
+    "eval_config",
+]
+
+
+def _new_words(
+    cluster_id: str, project_id: str, result: ClusterableEvalResult
+) -> EvalClusterMeta | None:
+    """The title and fix layer for a retired issue that another eval finds
+    again, or None: the same eval's issue keeps its words, and so does a live
+    one."""
+    issue = _find_issue(cluster_id, project_id)
+    if issue is None or not issue.deleted:
+        return None
+    if str(issue.eval_config_id) == str(result.eval_config_id):
+        return None
+    return _eval_cluster_meta(result.eval_name, result.explanation)
+
+
 def assign_to_cluster(
     cluster_id: str,
     project_id: str,
@@ -974,6 +999,8 @@ def assign_to_cluster(
     from tracer.services.feed_escalation_publication import eval_occurrence_time
 
     at, provenance = eval_occurrence_time(project_id, result)
+    # Before the transaction: the words may be a model's.
+    meta = _new_words(cluster_id, project_id, result)
     with transaction.atomic():
         # The eval row first, then the issue: the order the delete takes them.
         if not lock_live_eval(result.eval_logger_id):
@@ -1025,6 +1052,13 @@ def assign_to_cluster(
         cluster.last_seen = (
             max(cluster.last_seen, seen_at) if cluster.last_seen else seen_at
         )
+        if revived:
+            # Every result it was made of is gone, so it begins with this one,
+            # and is named by the eval that found it again.
+            cluster.first_seen = cluster.last_seen = seen_at
+            if meta is not None:
+                cluster.title, cluster.fix_layer = meta.title, meta.fix_layer
+                cluster.eval_config_id = result.eval_config_id
         fields = [
             "error_count",
             "total_events",
@@ -1033,9 +1067,7 @@ def assign_to_cluster(
             "combined_impact",
             "updated_at",
         ]
-        cluster.save(
-            update_fields=fields + (["deleted", "deleted_at"] if revived else [])
-        )
+        cluster.save(update_fields=fields + (_REVIVED_FIELDS if revived else []))
         record_issue_event(
             cluster=cluster,
             before=alert_before,

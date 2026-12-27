@@ -378,9 +378,7 @@ def _complete(job, keys, captured):
 
 
 # The tests an Epoch added stay in the environment, so they can be run again.
-NEXT_STEP = (
-    "Run the environment's tests, then run Epoch from that run, or import more evidence."
-)
+NEXT_STEP = "Run the environment's tests, then run Epoch from that run, or import more evidence."
 NOTHING_TO_RUN = f"Nothing in this import is left to run. {NEXT_STEP}"
 
 
