@@ -72,15 +72,16 @@ var toolCallReaders = map[string]string{
 
 	// Providers without custom tools: a request with a call of one is refused before
 	// (common.RefuseCustomCalls), so there are none to read.
-	"internal/providers/anthropic/stream.go":    "refused before",
-	"internal/providers/anthropic/translate.go": "refused before",
-	"internal/providers/bedrock/converse.go":    "refused before",
-	"internal/providers/bedrock/stream.go":      "refused before",
-	"internal/providers/bedrock/translate.go":   "refused before",
-	"internal/providers/cohere/stream.go":       "none to read",
-	"internal/providers/cohere/translate.go":    "sent as the call of a function, with the text as its arguments",
-	"internal/providers/gemini/stream.go":       "refused before",
-	"internal/providers/gemini/translate.go":    "refused before",
+	"internal/providers/anthropic/stream.go":          "refused before",
+	"internal/providers/anthropic/translate.go":       "refused before",
+	"internal/providers/bedrock/converse.go":          "refused before",
+	"internal/providers/bedrock/converse_no_tools.go": "refused before; reads the function calls as blocks",
+	"internal/providers/bedrock/stream.go":            "refused before",
+	"internal/providers/bedrock/translate.go":         "refused before",
+	"internal/providers/cohere/stream.go":             "none to read",
+	"internal/providers/cohere/translate.go":          "sent as the call of a function, with the text as its arguments",
+	"internal/providers/gemini/stream.go":             "refused before",
+	"internal/providers/gemini/translate.go":          "refused before",
 
 	// Clients of APIs that cannot offer a custom tool, so no model calls one for them.
 	"internal/translation/anthropic/stream.go":       "none to write",
