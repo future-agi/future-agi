@@ -180,3 +180,47 @@ func TestTheAdmissionPriceOfAPicture(t *testing.T) {
 		}
 	}
 }
+
+// A model that is listed only in the second price list must be priced there as before a call:
+// probing token pricing on the first list must not leave a synthetic answer behind for the
+// second list to price as a single token.
+func TestTheAdmissionPriceOfAPictureFromTheFallbackList(t *testing.T) {
+	empty := modeldb.New(nil, nil)
+	fallback := modeldb.New(modeldb.BundledModels, nil)
+	table, ok := fallback.ImagePrice("gpt-image-1", "1024x1024", "medium")
+	if !ok || table <= 0 {
+		t.Fatal("gpt-image-1 1024x1024 medium has no price in the bundled list")
+	}
+
+	for name, tc := range map[string]struct {
+		model, size, quality string
+		wantBasis            PriceBasis
+		wantUSD              float64
+	}{
+		"token-priced, no size":   {"gpt-image-2", "", "", AfterTheCall, 0},
+		"token-priced, with size": {"gpt-image-2", "1024x1024", "medium", AfterTheCall, 0},
+		"fixed-price in table":    {"gpt-image-1", "1024x1024", "medium", WholeCall, table},
+		"table model, no size":    {"gpt-image-1", "", "medium", AfterTheCall, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := New(true, func() *modeldb.ModelDB { return empty }, tenant.NewStore(), nil)
+			p.SetFallbackModelDB(func() *modeldb.ModelDB { return fallback })
+			rc := modalityRC("image", tc.model)
+			rc.ImageRequest = &models.ImageRequest{Size: tc.size, Quality: tc.quality}
+
+			price := p.AdmissionPrice(rc, models.AttemptPrimary, "openai", tc.model)
+			if price.Basis != tc.wantBasis {
+				t.Errorf("basis = %v (usd=%.6f), want %v", price.Basis, price.USD, tc.wantBasis)
+			}
+			if tc.wantBasis == WholeCall && inUSD(price.USD) != inUSD(tc.wantUSD) {
+				t.Errorf("usd = %s, want %s", inUSD(price.USD), inUSD(tc.wantUSD))
+			}
+			if tc.wantBasis == AfterTheCall && price.USD != 0 {
+				t.Errorf("usd = %.6f, want 0", price.USD)
+			}
+			if rc.ImageResponse != nil {
+				t.Fatalf("the request has an answer before the call")
+			}
+		})
+	}
+}

@@ -172,6 +172,7 @@ func (p *Plugin) admissionUnits(rc *models.RequestContext, a *models.Attempt) (p
 		// the tokens that the answer reports.
 		rc.ImageResponse = &models.ImageResponse{Usage: &models.ImageUsage{OutputTokens: 1}}
 		usd, _, ok, unit = p.priceEndpoint(rc, a)
+		rc.ImageResponse = nil
 		unknown = true
 	}
 	switch {
