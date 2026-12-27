@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("usage", "0048_managedcreditaccount_low_balance_default"),
+        ("usage", "0049_mark_organizations_from_before_pricing_v2"),
     ]
 
     operations = [
