@@ -150768,11 +150768,391 @@
                         "format": "uuid"
                     },
                     {
+                        "name": "category",
+                        "in": "query",
+                        "description": "Of a categorical score: the category the headline, the change, the people and the trend are about. Without it, or where the score has no such category, the one given most often.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 1000,
+                        "minLength": 1
+                    },
+                    {
                         "name": "bins",
                         "in": "query",
                         "required": false,
                         "type": "integer",
                         "default": 10,
+                        "maximum": 50,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "timezone",
+                        "in": "query",
+                        "description": "IANA time zone the days of the trend are in, for example Asia/Kolkata. When left out, the UTC offset of start_date.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ScoreAnalyticsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/tracer/score-analytics/overview/": {
+            "get": {
+                "operationId": "score_analytics_overview",
+                "description": "Every score of the project in one answer: what was said, how it\nspreads, the change against the period before and who gave it.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "start_date",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end_date",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "score_source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "human",
+                            "api",
+                            "auto",
+                            "imported",
+                            "end_user"
+                        ]
+                    },
+                    {
+                        "name": "source_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "trace",
+                            "observation_span",
+                            "trace_session"
+                        ]
+                    },
+                    {
+                        "name": "annotator_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ScoreOverviewResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/tracer/score-analytics/where/": {
+            "get": {
+                "operationId": "score_analytics_where",
+                "description": "The result of one score by the attributes of the scored traces (a\ntopic, a model): each value against the rest, now and before.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "label_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "start_date",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end_date",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "score_source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "human",
+                            "api",
+                            "auto",
+                            "imported",
+                            "end_user"
+                        ]
+                    },
+                    {
+                        "name": "source_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "trace",
+                            "observation_span",
+                            "trace_session"
+                        ]
+                    },
+                    {
+                        "name": "annotator_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "category",
+                        "in": "query",
+                        "description": "Of a categorical score: the category the results are about.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 1000,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ScoreWhere"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/tracer/score-analytics/written/": {
+            "get": {
+                "operationId": "score_analytics_written",
+                "description": "The written answers of a text score, or the comments left beside\nthe answers of any other: the latest first, a page at a time.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "label_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "start_date",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end_date",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "score_source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "human",
+                            "api",
+                            "auto",
+                            "imported",
+                            "end_user"
+                        ]
+                    },
+                    {
+                        "name": "source_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "trace",
+                            "observation_span",
+                            "trace_session"
+                        ]
+                    },
+                    {
+                        "name": "annotator_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Only answers or comments that contain this text.",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "maximum": 10000,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 20,
                         "maximum": 50,
                         "minimum": 1
                     }
@@ -150781,7 +151161,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ScoreAnalyticsResponse"
+                            "$ref": "#/definitions/ScoreWrittenPage"
                         }
                     },
                     "400": {
@@ -219464,7 +219844,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -220490,7 +220870,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -241753,7 +242133,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -257201,7 +257581,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -265349,6 +265729,13 @@
                 },
                 "queue_item_id": {
                     "title": "Queue item id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "description": "Tracer project the trace / span was opened from. The same id can exist in several projects; when supplied, the score is written to that project's copy.",
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
@@ -325647,7 +326034,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -325763,7 +326150,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -326032,7 +326419,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -347031,7 +347418,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -348178,7 +348565,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -364763,7 +365150,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -365032,7 +365419,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -366176,7 +366563,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -370085,7 +370472,7 @@
                                         "properties": {
                                             "filter_type": {
                                                 "type": "string",
-                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                             },
                                             "filter_op": {
                                                 "type": "string",
@@ -370162,7 +370549,7 @@
                                         "properties": {
                                             "filter_type": {
                                                 "type": "string",
-                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                             },
                                             "filter_op": {
                                                 "type": "string",
@@ -370795,7 +371182,7 @@
                                         "properties": {
                                             "filter_type": {
                                                 "type": "string",
-                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                             },
                                             "filter_op": {
                                                 "type": "string",
@@ -370872,7 +371259,7 @@
                                         "properties": {
                                             "filter_type": {
                                                 "type": "string",
-                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                             },
                                             "filter_op": {
                                                 "type": "string",
@@ -372437,7 +372824,7 @@
                                         "properties": {
                                             "filter_type": {
                                                 "type": "string",
-                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                             },
                                             "filter_op": {
                                                 "type": "string",
@@ -372514,7 +372901,7 @@
                                         "properties": {
                                             "filter_type": {
                                                 "type": "string",
-                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                             },
                                             "filter_op": {
                                                 "type": "string",
@@ -372948,7 +373335,7 @@
                                         "properties": {
                                             "filter_type": {
                                                 "type": "string",
-                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                             },
                                             "filter_op": {
                                                 "type": "string",
@@ -373025,7 +373412,7 @@
                                         "properties": {
                                             "filter_type": {
                                                 "type": "string",
-                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                                "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                             },
                                             "filter_op": {
                                                 "type": "string",
@@ -377419,7 +377806,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -378672,7 +379059,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -382478,7 +382865,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -383936,7 +384323,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -385331,7 +385718,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -385528,7 +385915,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -385625,7 +386012,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -391352,6 +391739,29 @@
                 }
             }
         },
+        "ScoreItemCounts": {
+            "description": "One entry per bucket, in the same order.",
+            "required": [
+                "traces",
+                "spans",
+                "sessions"
+            ],
+            "type": "object",
+            "properties": {
+                "traces": {
+                    "title": "Traces",
+                    "type": "integer"
+                },
+                "spans": {
+                    "title": "Spans",
+                    "type": "integer"
+                },
+                "sessions": {
+                    "title": "Sessions",
+                    "type": "integer"
+                }
+            }
+        },
         "ScoreAnalyticsDistribution": {
             "required": [
                 "label",
@@ -391362,7 +391772,9 @@
                 "max",
                 "buckets",
                 "categories",
-                "categories_truncated"
+                "categories_truncated",
+                "bucket_items",
+                "category_items"
             ],
             "type": "object",
             "properties": {
@@ -391412,6 +391824,20 @@
                 "categories_truncated": {
                     "title": "Categories truncated",
                     "type": "boolean"
+                },
+                "bucket_items": {
+                    "description": "One entry per bucket, in the same order.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreItemCounts"
+                    }
+                },
+                "category_items": {
+                    "description": "One entry per category, in the same order.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreItemCounts"
+                    }
                 }
             },
             "x-nullable": true
@@ -391439,7 +391865,11 @@
                 "date",
                 "n",
                 "mean",
-                "ratios"
+                "ratios",
+                "start",
+                "end",
+                "items",
+                "unusual"
             ],
             "type": "object",
             "properties": {
@@ -391462,6 +391892,43 @@
                     "items": {
                         "$ref": "#/definitions/ScoreAnalyticsRatio"
                     }
+                },
+                "start": {
+                    "title": "Start",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "end": {
+                    "title": "End",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "items": {
+                    "$ref": "#/definitions/ScoreItemCounts"
+                },
+                "unusual": {
+                    "title": "Unusual",
+                    "description": "Whether the average, or the share of the headline's category, is further from the other points than chance would explain.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ScoreScale": {
+            "required": [
+                "min",
+                "max"
+            ],
+            "type": "object",
+            "properties": {
+                "min": {
+                    "title": "Min",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "max": {
+                    "title": "Max",
+                    "type": "number",
+                    "x-nullable": true
                 }
             }
         },
@@ -391496,9 +391963,44 @@
                 }
             }
         },
+        "ScoreAnalyticsPair": {
+            "description": "Of two categorical scores: the items that have both, those on which they differ first.",
+            "required": [
+                "a",
+                "b",
+                "trace_id",
+                "span_id"
+            ],
+            "type": "object",
+            "properties": {
+                "a": {
+                    "title": "A",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "b": {
+                    "title": "B",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "span_id": {
+                    "title": "Span id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
         "ScoreAnalyticsAgreement": {
             "required": [
                 "label",
+                "scale",
                 "kind",
                 "status",
                 "n",
@@ -391510,12 +392012,16 @@
                 "labels",
                 "matrix",
                 "points",
-                "points_truncated"
+                "points_truncated",
+                "pairs"
             ],
             "type": "object",
             "properties": {
                 "label": {
                     "$ref": "#/definitions/ScoreAnalyticsLabel"
+                },
+                "scale": {
+                    "$ref": "#/definitions/ScoreScale"
                 },
                 "kind": {
                     "title": "Kind",
@@ -391588,6 +392094,829 @@
                 "points_truncated": {
                     "title": "Points truncated",
                     "type": "boolean"
+                },
+                "pairs": {
+                    "description": "Of two categorical scores: the items that have both, those on which they differ first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreAnalyticsPair"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
+        "ScoreSecond": {
+            "description": "The category given next most often, where chance alone could have put it first: neither stands out then.",
+            "required": [
+                "value",
+                "category"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number"
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "ScoreHeadline": {
+            "required": [
+                "value",
+                "category",
+                "second"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "second": {
+                    "$ref": "#/definitions/ScoreSecond"
+                }
+            }
+        },
+        "ScoreForm": {
+            "required": [
+                "choices",
+                "multi_choice",
+                "step",
+                "allow_notes"
+            ],
+            "type": "object",
+            "properties": {
+                "choices": {
+                    "description": "The options of a categorical score.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "multi_choice": {
+                    "title": "Multi choice",
+                    "type": "boolean"
+                },
+                "step": {
+                    "title": "Step",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "allow_notes": {
+                    "title": "Allow notes",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ScoreBefore": {
+            "required": [
+                "n",
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "ScoreChange": {
+            "required": [
+                "delta",
+                "clear",
+                "better"
+            ],
+            "type": "object",
+            "properties": {
+                "delta": {
+                    "title": "Delta",
+                    "type": "number"
+                },
+                "clear": {
+                    "title": "Clear",
+                    "description": "Whether the change is larger than chance would explain.",
+                    "type": "boolean"
+                },
+                "better": {
+                    "title": "Better",
+                    "description": "Null where no direction is known to be good, or none is clear.",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "ScoreMovedAnswer": {
+            "description": "The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.",
+            "required": [
+                "answer",
+                "now",
+                "before",
+                "better"
+            ],
+            "type": "object",
+            "properties": {
+                "answer": {
+                    "title": "Answer",
+                    "description": "The category, or the number of stars: 1, 2 and so on.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "now": {
+                    "title": "Now",
+                    "type": "number"
+                },
+                "before": {
+                    "title": "Before",
+                    "type": "number"
+                },
+                "better": {
+                    "title": "Better",
+                    "description": "Set for the lowest and the highest star alone.",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "ScoreApart": {
+            "description": "Set for a person whose answers are further from the others' on the same items than chance would explain.",
+            "required": [
+                "n",
+                "delta"
+            ],
+            "type": "object",
+            "properties": {
+                "n": {
+                    "title": "N",
+                    "description": "How many items this person and others have scored.",
+                    "type": "integer"
+                },
+                "delta": {
+                    "title": "Delta",
+                    "description": "How far this person's answers are from the others' on these.",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
+        "ScoreGiver": {
+            "required": [
+                "score_source",
+                "annotator_id",
+                "name",
+                "n",
+                "value",
+                "apart",
+                "items",
+                "last_at"
+            ],
+            "type": "object",
+            "properties": {
+                "score_source": {
+                    "title": "Score source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "annotator_id": {
+                    "title": "Annotator id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "apart": {
+                    "$ref": "#/definitions/ScoreApart"
+                },
+                "items": {
+                    "$ref": "#/definitions/ScoreItemCounts"
+                },
+                "last_at": {
+                    "title": "Last at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "ScoreGivenBy": {
+            "description": "Everyone who gave this score in the range, unfiltered.",
+            "required": [
+                "score_source",
+                "annotator_id",
+                "name",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "score_source": {
+                    "title": "Score source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "annotator_id": {
+                    "title": "Annotator id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            }
+        },
+        "ScoreItemRef": {
+            "required": [
+                "source_type",
+                "trace_id",
+                "span_id",
+                "session_id",
+                "title"
+            ],
+            "type": "object",
+            "properties": {
+                "source_type": {
+                    "title": "Source type",
+                    "type": "string",
+                    "enum": [
+                        "trace",
+                        "observation_span",
+                        "trace_session"
+                    ]
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "span_id": {
+                    "title": "Span id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "session_id": {
+                    "title": "Session id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ScoreMajority": {
+            "required": [
+                "value",
+                "values",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "values": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
+        "ScoreReviewerAnswer": {
+            "required": [
+                "id",
+                "score_source",
+                "annotator_id",
+                "name",
+                "value",
+                "values",
+                "comment"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "score_source": {
+                    "title": "Score source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "annotator_id": {
+                    "title": "Annotator id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "values": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "comment": {
+                    "title": "Comment",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ScoreDifference": {
+            "description": "Those without a majority first, then the furthest apart.",
+            "required": [
+                "item",
+                "at",
+                "gap",
+                "majority",
+                "answers"
+            ],
+            "type": "object",
+            "properties": {
+                "item": {
+                    "$ref": "#/definitions/ScoreItemRef"
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "gap": {
+                    "title": "Gap",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "majority": {
+                    "$ref": "#/definitions/ScoreMajority"
+                },
+                "answers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreReviewerAnswer"
+                    }
+                }
+            }
+        },
+        "ScoreReviewers": {
+            "required": [
+                "n",
+                "items",
+                "min_overlap",
+                "agreed",
+                "expected",
+                "alpha",
+                "beyond_chance",
+                "typical_gap",
+                "random_gap",
+                "differ",
+                "tied",
+                "differences"
+            ],
+            "type": "object",
+            "properties": {
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "items": {
+                    "$ref": "#/definitions/ScoreItemCounts"
+                },
+                "min_overlap": {
+                    "title": "Min overlap",
+                    "type": "integer"
+                },
+                "agreed": {
+                    "title": "Agreed",
+                    "type": "integer"
+                },
+                "expected": {
+                    "title": "Expected",
+                    "description": "How many would be the same if the answers were dealt at random.",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "alpha": {
+                    "title": "Alpha",
+                    "description": "Krippendorff's alpha.",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "beyond_chance": {
+                    "title": "Beyond chance",
+                    "description": "Whether they agree more than chance would explain.",
+                    "type": "boolean"
+                },
+                "typical_gap": {
+                    "title": "Typical gap",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "random_gap": {
+                    "title": "Random gap",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "differ": {
+                    "title": "Differ",
+                    "type": "integer"
+                },
+                "tied": {
+                    "title": "Tied",
+                    "description": "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+                    "type": "integer"
+                },
+                "differences": {
+                    "description": "Those without a majority first, then the furthest apart.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreDifference"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
+        "ScoreOpposed": {
+            "description": "Where every reviewer gave one answer and the end user another.",
+            "required": [
+                "reviewers",
+                "end_user",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "reviewers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "end_user": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            }
+        },
+        "ScoreEndUsers": {
+            "required": [
+                "n",
+                "items",
+                "same",
+                "differ",
+                "tied",
+                "reviewers_mean",
+                "end_users_mean",
+                "opposed",
+                "differences"
+            ],
+            "type": "object",
+            "properties": {
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "items": {
+                    "$ref": "#/definitions/ScoreItemCounts"
+                },
+                "same": {
+                    "title": "Same",
+                    "description": "On how many the reviewers and the end user all said the same.",
+                    "type": "integer"
+                },
+                "differ": {
+                    "title": "Differ",
+                    "type": "integer"
+                },
+                "tied": {
+                    "title": "Tied",
+                    "description": "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+                    "type": "integer"
+                },
+                "reviewers_mean": {
+                    "title": "Reviewers mean",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "end_users_mean": {
+                    "title": "End users mean",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "opposed": {
+                    "description": "Where every reviewer gave one answer and the end user another.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreOpposed"
+                    }
+                },
+                "differences": {
+                    "description": "Those without a majority first, then the furthest apart.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreDifference"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
+        "ScoreSaidMost": {
+            "required": [
+                "text",
+                "n",
+                "items"
+            ],
+            "type": "object",
+            "properties": {
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "items": {
+                    "$ref": "#/definitions/ScoreItemCounts"
+                }
+            }
+        },
+        "ScoreWritten": {
+            "required": [
+                "text",
+                "value",
+                "values",
+                "score_source",
+                "name",
+                "at",
+                "item"
+            ],
+            "type": "object",
+            "properties": {
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "values": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "score_source": {
+                    "title": "Score source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "item": {
+                    "$ref": "#/definitions/ScoreItemRef"
+                }
+            }
+        },
+        "ScoreCompareWith": {
+            "required": [
+                "id",
+                "name",
+                "type",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "n": {
+                    "title": "N",
+                    "description": "How many traces and spans have both; null where the range holds too many scores to count them.",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "ScoreDetails": {
+            "required": [
+                "headline",
+                "scale",
+                "form",
+                "items",
+                "before",
+                "before_window",
+                "before_too_many",
+                "before_shares",
+                "change",
+                "moved_answer",
+                "people",
+                "people_total",
+                "given_by",
+                "reviewers",
+                "end_users",
+                "said_most",
+                "written",
+                "written_total",
+                "compare_with",
+                "items_from",
+                "last_at"
+            ],
+            "type": "object",
+            "properties": {
+                "headline": {
+                    "$ref": "#/definitions/ScoreHeadline"
+                },
+                "scale": {
+                    "$ref": "#/definitions/ScoreScale"
+                },
+                "form": {
+                    "$ref": "#/definitions/ScoreForm"
+                },
+                "items": {
+                    "$ref": "#/definitions/ScoreItemCounts"
+                },
+                "before": {
+                    "$ref": "#/definitions/ScoreBefore"
+                },
+                "before_window": {
+                    "$ref": "#/definitions/ScoreAnalyticsWindow"
+                },
+                "before_too_many": {
+                    "title": "Before too many",
+                    "type": "boolean"
+                },
+                "before_shares": {
+                    "description": "The share of the answers of the period before for each star or category of the distribution, in the same order. Empty where there is no such answer, and for other kinds of score.",
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                },
+                "change": {
+                    "$ref": "#/definitions/ScoreChange"
+                },
+                "moved_answer": {
+                    "$ref": "#/definitions/ScoreMovedAnswer"
+                },
+                "people": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreGiver"
+                    }
+                },
+                "people_total": {
+                    "title": "People total",
+                    "type": "integer"
+                },
+                "given_by": {
+                    "description": "Everyone who gave this score in the range, unfiltered.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreGivenBy"
+                    }
+                },
+                "reviewers": {
+                    "$ref": "#/definitions/ScoreReviewers"
+                },
+                "end_users": {
+                    "$ref": "#/definitions/ScoreEndUsers"
+                },
+                "said_most": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreSaidMost"
+                    }
+                },
+                "written": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreWritten"
+                    }
+                },
+                "written_total": {
+                    "title": "Written total",
+                    "type": "integer"
+                },
+                "compare_with": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreCompareWith"
+                    }
+                },
+                "items_from": {
+                    "title": "Items from",
+                    "description": "When the first of the scored traces, spans and sessions began: from when on a list has to look to hold them. Null when it is unknown.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_at": {
+                    "title": "Last at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -391599,7 +392928,10 @@
                 "window",
                 "distribution",
                 "trend",
-                "agreement"
+                "trend_step",
+                "counted_from",
+                "agreement",
+                "details"
             ],
             "type": "object",
             "properties": {
@@ -391625,8 +392957,428 @@
                         "$ref": "#/definitions/ScoreAnalyticsTrendPoint"
                     }
                 },
+                "trend_step": {
+                    "title": "Trend step",
+                    "type": "string",
+                    "enum": [
+                        "day",
+                        "week"
+                    ]
+                },
+                "counted_from": {
+                    "title": "Counted from",
+                    "description": "Set when the range holds more answers than are read: the report covers those given from then on, and ``window`` starts there.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
                 "agreement": {
                     "$ref": "#/definitions/ScoreAnalyticsAgreement"
+                },
+                "details": {
+                    "$ref": "#/definitions/ScoreDetails"
+                }
+            }
+        },
+        "ScoreSourceCount": {
+            "required": [
+                "score_source",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "score_source": {
+                    "title": "Score source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            }
+        },
+        "ScoreSaid": {
+            "description": "Of a text score: what was written most often, or the latest where nothing was written twice (``n`` is 1).",
+            "required": [
+                "text",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
+        "ScoreSpreadBar": {
+            "required": [
+                "value",
+                "lower",
+                "upper",
+                "count"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "lower": {
+                    "title": "Lower",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "upper": {
+                    "title": "Upper",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                }
+            }
+        },
+        "ScoreOverviewRow": {
+            "required": [
+                "label",
+                "kind",
+                "n",
+                "headline",
+                "said_most",
+                "scale",
+                "spread",
+                "before",
+                "change",
+                "moved_answer",
+                "people",
+                "differ",
+                "tied",
+                "sources",
+                "last_at"
+            ],
+            "type": "object",
+            "properties": {
+                "label": {
+                    "$ref": "#/definitions/ScoreAnalyticsLabel"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "numeric",
+                        "categorical",
+                        "text"
+                    ]
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "headline": {
+                    "$ref": "#/definitions/ScoreHeadline"
+                },
+                "said_most": {
+                    "$ref": "#/definitions/ScoreSaid"
+                },
+                "scale": {
+                    "$ref": "#/definitions/ScoreScale"
+                },
+                "spread": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreSpreadBar"
+                    }
+                },
+                "before": {
+                    "$ref": "#/definitions/ScoreBefore"
+                },
+                "change": {
+                    "$ref": "#/definitions/ScoreChange"
+                },
+                "moved_answer": {
+                    "$ref": "#/definitions/ScoreMovedAnswer"
+                },
+                "people": {
+                    "title": "People",
+                    "type": "integer"
+                },
+                "differ": {
+                    "title": "Differ",
+                    "description": "On how many traces, spans and sessions the people who scored them gave different answers.",
+                    "type": "integer"
+                },
+                "tied": {
+                    "title": "Tied",
+                    "description": "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+                    "type": "integer"
+                },
+                "sources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreSourceCount"
+                    }
+                },
+                "last_at": {
+                    "title": "Last at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "ScoreOverviewResponse": {
+            "required": [
+                "window",
+                "before_window",
+                "labels_truncated",
+                "n",
+                "items",
+                "people",
+                "sources",
+                "given_by",
+                "counted_from",
+                "before_counted",
+                "scores",
+                "unscored",
+                "last_at"
+            ],
+            "type": "object",
+            "properties": {
+                "window": {
+                    "$ref": "#/definitions/ScoreAnalyticsWindow"
+                },
+                "before_window": {
+                    "$ref": "#/definitions/ScoreAnalyticsWindow"
+                },
+                "labels_truncated": {
+                    "title": "Labels truncated",
+                    "type": "boolean"
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "items": {
+                    "$ref": "#/definitions/ScoreItemCounts"
+                },
+                "people": {
+                    "title": "People",
+                    "type": "integer"
+                },
+                "sources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreSourceCount"
+                    }
+                },
+                "given_by": {
+                    "description": "Everyone who gave a score in the range, unfiltered.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreGivenBy"
+                    }
+                },
+                "counted_from": {
+                    "title": "Counted from",
+                    "description": "Set when the range holds more scores than are read: the numbers cover those given from then on.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "before_counted": {
+                    "title": "Before counted",
+                    "type": "boolean"
+                },
+                "scores": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreOverviewRow"
+                    }
+                },
+                "unscored": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreAnalyticsLabel"
+                    }
+                },
+                "last_at": {
+                    "title": "Last at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "ScoreWhereItems": {
+            "required": [
+                "traces",
+                "of_spans"
+            ],
+            "type": "object",
+            "properties": {
+                "traces": {
+                    "title": "Traces",
+                    "description": "Traces that were scored themselves.",
+                    "type": "integer"
+                },
+                "of_spans": {
+                    "title": "Of spans",
+                    "description": "Traces of which a span was scored.",
+                    "type": "integer"
+                }
+            }
+        },
+        "ScoreWhereValue": {
+            "required": [
+                "value",
+                "now",
+                "before",
+                "rest",
+                "rest_before",
+                "differs",
+                "moved",
+                "items"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "now": {
+                    "$ref": "#/definitions/ScoreBefore"
+                },
+                "before": {
+                    "$ref": "#/definitions/ScoreBefore"
+                },
+                "rest": {
+                    "$ref": "#/definitions/ScoreBefore"
+                },
+                "rest_before": {
+                    "$ref": "#/definitions/ScoreBefore"
+                },
+                "differs": {
+                    "title": "Differs",
+                    "description": "Whether the result differs from that of the rest by more than chance explains, with all that were tried counted in.",
+                    "type": "boolean"
+                },
+                "moved": {
+                    "title": "Moved",
+                    "description": "Whether it moved otherwise than the rest since the period before, in the same sense.",
+                    "type": "boolean"
+                },
+                "items": {
+                    "$ref": "#/definitions/ScoreWhereItems"
+                }
+            }
+        },
+        "ScoreWhereKey": {
+            "description": "The attribute with what stands out most first.",
+            "required": [
+                "key",
+                "values"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "values": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreWhereValue"
+                    }
+                }
+            }
+        },
+        "ScoreWhereTop": {
+            "description": "What stands out most, where anything does.",
+            "required": [
+                "key",
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "ScoreWhere": {
+            "required": [
+                "status",
+                "tried",
+                "keys",
+                "top"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "description": "Why nothing is sorted: the score is text, has too few answers about traces, or too many traces to read, or the read failed.",
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "no_result",
+                        "too_few",
+                        "too_many",
+                        "unavailable"
+                    ]
+                },
+                "tried": {
+                    "title": "Tried",
+                    "description": "How many comparisons were made: a finding has to be unlikely among all of them.",
+                    "type": "integer"
+                },
+                "keys": {
+                    "description": "The attribute with what stands out most first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreWhereKey"
+                    }
+                },
+                "top": {
+                    "$ref": "#/definitions/ScoreWhereTop"
+                }
+            }
+        },
+        "ScoreWrittenPage": {
+            "required": [
+                "total",
+                "written"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "written": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreWritten"
+                    }
                 }
             }
         },
@@ -394289,7 +396041,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -394548,7 +396300,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -394695,7 +396447,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -394929,7 +396681,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -395904,7 +397656,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -400395,7 +402147,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -400977,7 +402729,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -401443,7 +403195,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -404281,7 +406033,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -405756,7 +407508,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -406885,7 +408637,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",
@@ -414903,7 +416655,7 @@
                                 "properties": {
                                     "filter_type": {
                                         "type": "string",
-                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                                     },
                                     "filter_op": {
                                         "type": "string",

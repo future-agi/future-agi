@@ -33,7 +33,7 @@ picked up by another pass:
    batch that moves it, with the topics being sorted locked for the batch;
    undoing the add (or removing the topic) puts each one back there, and a
    batch that finds its topic removed gives back what it just moved.
-   The last 30 days are read 500 at a time; each sorting topic's progress
+   The last 30 days are sorted 50 at a time; each sorting topic's progress
    counts up as it goes. A pass that finds the lens changed under it stops
    and the next pass starts over, and a pass that fails marks its topics
    finished with an error rather than leaving them sorting.
@@ -71,7 +71,9 @@ WINDOW_DAYS = 30
 # nightly refit, of the last 90).
 MERGED_DAYS = 1
 MAX_FACTS = 20000
-BATCH = 500
+# Sessions placed in one transaction, which holds the project: a drain, a
+# delete, an edit or a trace's arrival waits for it. As many as a drain takes.
+BATCH = 50
 MAX_PASSES = 3
 MAX_SEED_UNITS = 500
 DEFAULT_MIN_SIM = 0.55
@@ -588,7 +590,10 @@ def _return_stranded(project, lens: str, version: int, now) -> int:
     topic it was split from (an undo returns them at once; these are the
     ones a pass running meanwhile placed there, or a part hidden while it
     sorted). Returns how many."""
+    from django.db import transaction
+
     from tracer.models.topics import Topic, TopicAssignment
+    from tracer.services.topics import store
 
     topics = list(Topic.no_workspace_objects.filter(project=project, lens=lens))
     by_id = {str(topic.id): topic for topic in topics}
@@ -601,9 +606,11 @@ def _return_stranded(project, lens: str, version: int, now) -> int:
         rows = TopicAssignment.no_workspace_objects.filter(
             project=project, lens=lens, topic_id=topic.id
         )
-        returned += rows.update(
-            topic_id=source.id, taxonomy_version=version, updated_at=now
-        )
+        with transaction.atomic():
+            store.lock_project(project)
+            returned += rows.update(
+                topic_id=source.id, taxonomy_version=version, updated_at=now
+            )
     return returned
 
 
@@ -616,10 +623,12 @@ def _claim_subs(project, lens: str, by_sub: dict, window, version: int, now) -> 
     from django.db import transaction
 
     from tracer.models.topics import Topic, TopicAssignment
+    from tracer.services.topics import store
 
     moved = 0
     for part_id, (source_id, sub_id) in by_sub.items():
         with transaction.atomic():
+            store.lock_project(project)
             pair = Topic.no_workspace_objects.select_for_update().filter(
                 id__in=[source_id, part_id]
             )
@@ -662,7 +671,14 @@ def _claim_members(store, project, lens: str, sorting, window, version, now) -> 
         review_id = _ref(topic).get("review_id")
         if not review_id:
             continue
+        # Finding them looks at every reading in Other, so before the lock;
+        # under it, only those found and still there are moved.
+        members = store.suggestion_units(project, lens, review_id, window=window)
+        found = list(members.values_list("pk", flat=True))
+        if not found:
+            continue
         with transaction.atomic():
+            store.lock_project(project)
             locked = (
                 Topic.no_workspace_objects.select_for_update()
                 .filter(id=topic.id)
@@ -670,8 +686,7 @@ def _claim_members(store, project, lens: str, sorting, window, version, now) -> 
             )
             if locked is None or _excluded(locked):
                 continue
-            rows = store.suggestion_units(project, lens, review_id, window=window)
-            moved += rows.update(
+            moved += members.filter(pk__in=found).update(
                 topic_id=topic.id,
                 distance=None,
                 assigned_by="centroid",
@@ -797,24 +812,56 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
     unit = getattr(config, "unit", None) or "sessions"
     version, total = p.version, p.total
 
-    # Write the centroids under the current version; drop excluded ones.
+    # Write the centroids under the current version; drop excluded ones. The
+    # project is held for it, as a refit holds it to write a version: whichever
+    # comes second sees what the first one wrote. Everyone waits for it
+    # meanwhile, so a version's centroids are written in one statement.
     excluded = [str(topic.id) for topic in p.topics if _excluded(topic)]
-    TopicCentroid.no_workspace_objects.filter(
-        project=project, lens=lens, taxonomy_version=version, topic_id__in=excluded
-    ).delete()
-    for topic_id, vector in p.vectors.items():
-        TopicCentroid.no_workspace_objects.update_or_create(
-            project=project,
-            lens=lens,
-            taxonomy_version=version,
-            topic_id=topic_id,
-            defaults={
-                "vector": [float(x) for x in vector],
-                "member_count": 0,
-                "embed_model": p.model,
-                "frozen_at": p.now,
-            },
+    of_lens = TopicCentroid.no_workspace_objects.filter(project=project, lens=lens)
+    values = [
+        {
+            "topic_id": topic_id,
+            "vector": [float(x) for x in vector],
+            "member_count": 0,
+            "embed_model": p.model,
+            "frozen_at": p.now,
+        }
+        for topic_id, vector in p.vectors.items()
+    ]
+
+    def centroids_in(taxonomy_version: int) -> list[TopicCentroid]:
+        return [
+            TopicCentroid(
+                project=project, lens=lens, taxonomy_version=taxonomy_version, **fields
+            )
+            for fields in values
+        ]
+
+    with transaction.atomic():
+        store.lock_project(project)
+        if not p.final and _current_version(project, lens) != version:
+            return 0
+        of_lens.filter(taxonomy_version=version, topic_id__in=excluded).delete()
+        TopicCentroid.no_workspace_objects.bulk_create(
+            centroids_in(version),
+            update_conflicts=True,
+            unique_fields=["project", "lens", "taxonomy_version", "topic"],
+            update_fields=[
+                "vector",
+                "member_count",
+                "embed_model",
+                "frozen_at",
+                "updated_at",
+            ],
         )
+        # New units go by the newest centroids. When a refit has written those
+        # since the final pass read the lens, they lack the topics it had not
+        # seen: only those are added, the rest stay as the refit made them.
+        newest, _ = store.active_centroids(project, lens)
+        if newest > version:
+            TopicCentroid.no_workspace_objects.bulk_create(
+                centroids_in(newest), ignore_conflicts=True
+            )
     rows = list(
         TopicCentroid.no_workspace_objects.filter(
             project=project,
@@ -851,6 +898,7 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
         norms = np.linalg.norm(matrix, axis=1, keepdims=True)
         matrix = matrix / np.where(norms == 0, 1, norms)
         with transaction.atomic():
+            store.lock_project(project)
             # The topics being sorted stay locked for the batch: an undo or a
             # removal waits for it, and one that landed before it takes
             # nothing more. What an added topic takes is noted in the same
@@ -902,7 +950,7 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
                 if unchanged and not stale:
                     continue
                 keeps_sub = unchanged or rules.part_of.get(topic_id or "") == held
-                store.assign(
+                placed = store.assign(
                     project,
                     lens,
                     fact,
@@ -918,6 +966,10 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
                     assigned_by="centroid",
                     taxonomy_version=version,
                 )
+                if placed is None:
+                    # Removed since the pass read it: no topic holds it.
+                    members[topic_id] -= 1
+                    continue
                 if not unchanged:
                     moved += 1
                     if topic_id in noting:

@@ -74,7 +74,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks.span_tombstones",
     # The Topics hours recounted after a write changed them
     "tracer.tasks.topic_hour_counts",
-    # Retry of what a trace delete could not finish on the request
+    # Retry of what a trace or session delete could not finish at once
     "tracer.tasks.trace_delete_cascade",
     # Attachment recording imports/derivatives/sweeps (no-op when disabled)
     "tracer.tasks.attachment_recordings",

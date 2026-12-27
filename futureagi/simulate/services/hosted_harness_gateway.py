@@ -9601,6 +9601,16 @@ class HostedHarnessGateway:
             )
             self.client.renew_ttl(sandbox, rearm_ttl)
             renew_slot_lease(str(sandbox.id), ttl_seconds)
+            if minted_key_id:
+                from simulate.services.sandbox_ephemeral_key import (
+                    extend_ephemeral_sandbox_key,
+                )
+
+                extend_ephemeral_sandbox_key(
+                    ephemeral_key_run_id,
+                    ttl_seconds,
+                    key_id=minted_key_id,
+                )
             # The guest has not received its token yet. Start the runnable deadline here,
             # after E2B/Daytona creation and source/secret uploads, which can consume many
             # minutes without any guest work. Never refresh it after the guest starts.
@@ -11311,6 +11321,15 @@ class HostedHarnessGateway:
         )
         if renewed:
             renew_slot_lease(lease.provider_ref, ttl_seconds)
+            from simulate.services.sandbox_ephemeral_key import (
+                extend_ephemeral_sandbox_key_by_ref,
+            )
+
+            extend_ephemeral_sandbox_key_by_ref(
+                lease.conversation_id,
+                lease.provider_ref,
+                ttl_seconds,
+            )
         else:
             # A close or a release ended the lease first; it is not revived.
             logger.info(

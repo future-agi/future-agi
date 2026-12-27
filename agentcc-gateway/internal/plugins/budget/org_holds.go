@@ -240,6 +240,7 @@ func (bc *orgBudgetCounter) roll(period string, now time.Time) {
 	bc.totalSpend = 0
 	bc.modelSpend = make(map[string]float64)
 	bc.doubts = budgetpkg.Doubts{}
+	bc.warnedThresholds = nil
 	bc.periodStart = start
 }
 
