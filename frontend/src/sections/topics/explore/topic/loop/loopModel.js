@@ -482,7 +482,7 @@ const lowered = (ids) => new Set((ids ?? []).map((id) => id.toLowerCase()));
 /**
  * The next of the topic's failing cases for an environment, at most 50, after
  * those it was sent already (`one`, the environment's entry of the loop
- * read) and those that are there through another topic (`others`, its entry of
+ * read) and those that were sent there from elsewhere (`others`, its entry of
  * `shared`), which it takes no second time: `{ids, sent, there, again}`.
  * `sent` is how many of `failing` the topic sent and `there` how many others
  * did. Once every one is there, those that were left out (a draft rejected, a

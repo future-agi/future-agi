@@ -93,9 +93,11 @@ export const OBSERVE_COPY = {
   preselected: (k: number) => `${k.toLocaleString("en-US")} picked in Observe`,
   // Handed over by an Insights topic, whose picks are listed alone first.
   fromTopic: (name: string) => `from the topic “${name}”`,
-  // Others were picked too: the topic's page is not to take them for its own.
-  beyondTopic: (name: string) =>
-    `not only from the topic “${name}”, so its page won't count them as sent`,
+  // Others were picked too: the topic's page counts its own alone.
+  beyondTopic: (k: number, name: string) =>
+    k
+      ? `${k.toLocaleString("en-US")} from the topic “${name}”, whose page counts only ${k === 1 ? "that one" : "those"}`
+      : `none from the topic “${name}”`,
   showAll: (kind: ObserveKind) => `Show all ${KIND_NOUN[kind]}s`,
   showPicks: (k: number) => `Show the ${k.toLocaleString("en-US")} handed over`,
   traces: (n: number) => plural(n, "trace"),

@@ -170,7 +170,7 @@ const TODO_LABELS = {
 /**
  * What the drawer shows for the environment choice: ConfirmStepDrawer's
  * props, and `dialogs`, which open over it. `tests` is what the topic's
- * sessions became already, `shared` those that are there through another topic
+ * sessions became already, `shared` those that were sent there from elsewhere
  * (useTopicLoop), `state` the project's situation (useEnvironmentSituation)
  * and `simulation` what a finished run found.
  */
@@ -225,7 +225,7 @@ export function useEnvironmentChoice({
     (list ?? []).find((one) => one.environment_id === id);
   const sharedLine = (one) =>
     one
-      ? ` · ${counted(one.session_ids.length, units)} there through another topic`
+      ? ` · ${counted(one.session_ids.length, units)} there already, not sent from here`
       : "";
   const next = nextTests(
     cases.data?.failing,
@@ -569,7 +569,7 @@ export function useEnvironmentChoice({
         ? [
             {
               label: "There already",
-              value: `${counted(next.there, units)}, through another topic`,
+              value: `${counted(next.there, units)}, not sent from here`,
             },
           ]
         : []),
@@ -623,7 +623,7 @@ export function useEnvironmentChoice({
       </>
     ),
     notice: covered
-      ? `Every ${units.one} of this topic that went wrong in this window is in “${nameOf(target)}” already, through another topic. It takes none of them twice.${entryOf(shared, target.id)?.covers ? "" : " Choose more days to add others."}`
+      ? `Every ${units.one} of this topic that went wrong in this window is in “${nameOf(target)}” already, sent from another topic, a report or Observe. It takes none of them twice.${entryOf(shared, target.id)?.covers ? "" : " Choose more days to add others."}`
       : cases.data && !ids.length
         ? none
         : null,

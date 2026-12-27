@@ -349,11 +349,11 @@ describe("ObservePanel", () => {
   });
 
   it.each([
-    [[] as string[], true],
-    [["s3cccccc"], false],
+    [[] as string[], undefined],
+    [["s3cccccc"], ["s1aaaaaa-0000", "s2bbbbbb-0000"]],
   ])(
-    "sends the topic only with what it handed over (more: %s)",
-    async (more, kept) => {
+    "names what the topic handed over where others were picked too (more: %s)",
+    async (more, own) => {
       const { post } = show(
         { [`POST ${IMPORTS}`]: { id: IMPORT } },
         {
@@ -371,12 +371,11 @@ describe("ObservePanel", () => {
       await screen.findByText("Cancel my plan");
       more.forEach((id) => fireEvent.click(pickBox(id)));
       const words = screen.getByTestId("observe-count");
-      if (kept)
-        expect(words).toHaveTextContent("· from the topic “Refund status”");
-      else
-        expect(words).toHaveTextContent(
-          "not only from the topic “Refund status”, so its page won't count them as sent",
-        );
+      expect(words).toHaveTextContent(
+        own
+          ? "2 from the topic “Refund status”, whose page counts only those"
+          : "· from the topic “Refund status”",
+      );
       fireEvent.click(
         screen.getByRole("button", {
           name: `Continue with ${2 + more.length} sessions`,
@@ -388,9 +387,43 @@ describe("ObservePanel", () => {
         expect(post).toHaveBeenCalledWith(IMPORTS, expect.anything()),
       );
       const [, body] = post.mock.calls.find(([url]) => url === IMPORTS) ?? [];
-      expect("topic" in (body as object)).toBe(kept);
+      expect((body as { topic?: unknown }).topic).toEqual({
+        topic_id: "t1",
+        filters: "",
+        ...(own ? { source_ids: own } : {}),
+      });
     },
   );
+
+  it("leaves a topic out once none of its picks is left", async () => {
+    const { post } = show(
+      { [`POST ${IMPORTS}`]: { id: IMPORT } },
+      {
+        kind: "session",
+        projectId: PROJECT,
+        ids: ["s1aaaaaa-0000"],
+        fromObserve: true,
+        topic: { topic_id: "t1", name: "Refund status" },
+      },
+    );
+    await screen.findByText("Where is my refund?");
+    fireEvent.click(screen.getByRole("button", { name: "Show all sessions" }));
+    await screen.findByText("Cancel my plan");
+    fireEvent.click(pickBox("s1aaaaaa"));
+    fireEvent.click(pickBox("s3cccccc"));
+    expect(screen.getByTestId("observe-count")).toHaveTextContent(
+      "none from the topic “Refund status”",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Continue with 1 session" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Create / }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(IMPORTS, expect.anything()),
+    );
+    const [, body] = post.mock.calls.find(([url]) => url === IMPORTS) ?? [];
+    expect(body).not.toHaveProperty("topic");
+  });
 
   it("does not count or send a handed over session that is there already", async () => {
     const { post } = show(

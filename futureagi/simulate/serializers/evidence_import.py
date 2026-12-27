@@ -146,6 +146,18 @@ class EvidenceSelectionSerializer(SelectionSerializer):
     is_voice_call."""
 
 
+class EvidenceTopicSerializer(TopicSourceSerializer):
+    """The Insights topic an import's sources were picked from."""
+
+    source_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        max_length=MAX_IMPORT_SOURCES,
+        required=False,
+        help_text="Which of the import's sources are the topic's, where others "
+        "were picked beside them. Leave out when all are.",
+    )
+
+
 class EvidenceErrorFeedPickSerializer(serializers.Serializer):
     """One situation or trace selected from an Error Feed issue."""
 
@@ -234,7 +246,7 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
         help_text="Session, call and trace imports, instead of ids: every source "
         "the filter matches, minus exclude_ids.",
     )
-    topic = TopicSourceSerializer(
+    topic = EvidenceTopicSerializer(
         required=False,
         help_text="Session, call and trace imports: the Insights topic the sources "
         "were picked from, so its page finds the tests they become.",

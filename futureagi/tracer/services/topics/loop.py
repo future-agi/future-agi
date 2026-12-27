@@ -40,6 +40,9 @@ from tracer.services.topics import store
 
 # Where a dataset and an evidence import keep the topic they were made from.
 TOPIC_KEY = "topic"
+# In an import's reference to its topic: which of its sources are the topic's,
+# where others were picked beside them.
+TOPIC_SOURCES = "source_ids"
 # The grouping whose topics are the ways the agent falls short.
 SHORT_LENS = "short"
 
@@ -369,11 +372,12 @@ class SentSession(NamedTuple):
     import_id: Any = None
 
 
-def _sent_sessions(environment, import_ids) -> dict[str, SentSession]:
-    """``{session id: SentSession}`` of what ``import_ids`` sent to the
-    environment, each session once, as far along as any of its cases is. One
-    that repeats a case there, or was merged into one, is what that case is,
-    whoever sent it: a session that already is a test needs no second one."""
+def _sent_sessions(environment, imports) -> dict[str, SentSession]:
+    """``{session id: SentSession}`` of what the topic's ``imports`` sent to the
+    environment, each session once, as far along as any of its cases is, and
+    without those picked beside the topic's (TOPIC_SOURCES). One that repeats a
+    case there, or was merged into one, is what that case is, whoever sent it: a
+    session that already is a test needs no second one."""
     from simulate.models import HarnessSuiteMember
     from simulate.models.evidence_import import EvidenceImportCase
     from simulate.services.evidence_import import _gone_from_suite, _stale_drafts
@@ -386,9 +390,15 @@ def _sent_sessions(environment, import_ids) -> dict[str, SentSession]:
         EvidenceImportCase.Status.DUPLICATE.value: "duplicate_of_id",
         EvidenceImportCase.Status.MERGED.value: "merged_into_id",
     }
+    # Of an import with others beside them, the topic's own.
+    own = {
+        one.id: {store.canonical_unit_id(source_id) for source_id in named}
+        for one in imports
+        if (named := one.selection[TOPIC_KEY].get(TOPIC_SOURCES)) is not None
+    }
     cases: dict[Any, dict] = {}
     sent: list[dict] = []
-    wanted = Q(evidence_import_id__in=import_ids, variant=0)
+    wanted = Q(evidence_import_id__in=[one.id for one in imports], variant=0)
     while True:
         found = list(
             there.filter(wanted)
@@ -446,6 +456,9 @@ def _sent_sessions(environment, import_ids) -> dict[str, SentSession]:
     rank = {state: n for n, state in enumerate((*TEST_STATES, None))}
     states: dict[str, SentSession] = {}
     for row in sent:
+        named = own.get(row["evidence_import_id"])
+        if named is not None and store.canonical_unit_id(row["source_id"]) not in named:
+            continue
         found_now = now(row)
         best = states.get(row["source_id"])
         if best is None or rank[found_now.state] < rank[best.state]:
@@ -534,7 +547,7 @@ def topic_tests(project, ids: list[str]) -> list[dict]:
     for hand_overs in sent_to.values():
         newest = hand_overs[0]
         import_ids = [one.id for one in hand_overs]
-        sessions = _sent_sessions(newest.environment, import_ids)
+        sessions = _sent_sessions(newest.environment, hand_overs)
         held = {one.case_id: one.state for one in sessions.values() if one.state}
         counts = Counter(held.values())
         review = next(

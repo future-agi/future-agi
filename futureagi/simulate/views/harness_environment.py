@@ -2656,6 +2656,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         gone meanwhile is left out; the sources are imported all the same."""
         from tracer.services.topics.loop import (
             TOPIC_KEY,
+            TOPIC_SOURCES,
             open_topic,
             topic_reference,
         )
@@ -2664,6 +2665,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if topic is None:
             return selection
         reference = topic_reference(topic, filters=source["filters"])
+        if "source_ids" in source:
+            # Others were picked beside the topic's: its page counts its own.
+            reference[TOPIC_SOURCES] = [str(one) for one in source["source_ids"]]
         return {**(selection or {}), TOPIC_KEY: reference}
 
     @validated_request(

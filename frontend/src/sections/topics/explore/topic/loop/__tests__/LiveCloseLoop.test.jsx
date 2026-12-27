@@ -1432,7 +1432,8 @@ describe("Build tests", () => {
         expect(within(card()).getByText("0/3 done")).toBeVisible();
         expect(choice(panel, "Environment")).toBeChecked();
         expect(panel).toHaveTextContent("1 more of 45 that went wrong");
-        expect(panel).toHaveTextContent("2 sessions, through another topic");
+        // Who sent them is not known: another topic, a report or Observe.
+        expect(panel).toHaveTextContent("2 sessions, not sent from here");
         click(panel, "Add to environment");
         expect(routerState().ids).toEqual([uuid(3)]);
       });
@@ -1444,7 +1445,7 @@ describe("Build tests", () => {
         };
         const panel = await openTests();
         expect(panel).toHaveTextContent(
-          "Support env · 1 test · 2 sessions there through another topic",
+          "Support env · 1 test · 2 sessions there already, not sent from here",
         );
         expect(
           within(panel).getByRole("button", { name: "Add more" }),
@@ -1463,7 +1464,7 @@ describe("Build tests", () => {
           "Environment · 3 tests there already",
         );
         expect(panel).toHaveTextContent(
-          "is in “Support env” already, through another topic",
+          "is in “Support env” already, sent from another topic, a report or Observe.",
         );
         expect(panel).not.toHaveTextContent("Choose more days");
         click(panel, "Open environment");

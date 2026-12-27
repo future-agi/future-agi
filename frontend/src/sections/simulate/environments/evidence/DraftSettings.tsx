@@ -209,6 +209,7 @@ export default function DraftSettings(props: DraftSettingsProps) {
               topic: {
                 topic_id: topic.topic_id,
                 filters: topic.filters ?? "",
+                ...(topic.source_ids ? { source_ids: topic.source_ids } : {}),
               },
             }
           : {}),

@@ -458,6 +458,40 @@ class TestImportKeepsItsTopic:
         assert kept[loop.TOPIC_KEY]["topic_id"] == str(refunds.id)
         assert kept[loop.TOPIC_KEY]["filters"] == "Status is ERROR"
 
+    def test_sessions_picked_beside_the_topics_are_not_its_own(
+        self, environment, project, user
+    ):
+        """One more was ticked in Simulate: the topic's page counts its own, and
+        no more, and the other is there for whoever has it."""
+        refunds = _topic(project)
+        own, other = (str(uuid.uuid4()) for _ in range(2))
+        body = EvidenceImportCreateSerializer(
+            data={
+                "source_kind": "session",
+                "project_id": str(project.id),
+                "ids": [own, other],
+                "topic": {"topic_id": str(refunds.id), "source_ids": [own]},
+            }
+        )
+        body.is_valid(raise_exception=True)
+        selection = HarnessEnvironmentViewSet._selection_with_topic(
+            project, None, body.validated_data["topic"]
+        )
+        made, _ = create_evidence_import(
+            environment=environment,
+            project=project,
+            source_kind=EvidenceImport.SourceKind.SESSION,
+            source_ids=[own, other],
+            user=user,
+            evidence={},
+            selection=selection,
+        )
+        assert made.cases.count() == 2
+
+        [found] = loop.loop_of(project, refunds.id)["tests"]
+        assert (found["import_id"], found["sent"]) == (str(made.id), 1)
+        assert [*found["held_ids"], *found["left_ids"]] == [own]
+
     def test_without_a_topic_or_with_one_that_is_gone_it_is_as_before(self, project):
         hidden = _topic(project, status=TopicStatus.HIDDEN)
         keep = HarnessEnvironmentViewSet._selection_with_topic

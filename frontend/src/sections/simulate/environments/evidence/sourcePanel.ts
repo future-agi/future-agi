@@ -44,6 +44,8 @@ export interface PickedTopic {
   topic_id: string;
   name: string;
   filters?: string;
+  // Which of the picks are the topic's, where others were picked beside them.
+  source_ids?: string[];
 }
 
 export interface ObservePreselect {

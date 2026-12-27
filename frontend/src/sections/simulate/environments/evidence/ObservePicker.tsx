@@ -433,12 +433,23 @@ export default function ObservePicker({
       ? [...selection.ids].filter((id) => !isThere(id) && !noneStored)
       : null;
   const count = pickedIds ? pickedIds.length : pickedCount(selection);
-  // The topic goes with the picks only while each is one it handed over: its
-  // page takes all that come with it for its own.
-  const ofTopic =
-    Boolean(topic) &&
-    kind === startKind &&
-    Boolean(pickedIds?.every((id) => handedIds?.includes(id)));
+  // The topic goes with the picks while some are of those it handed over, and
+  // names them where others were picked too: its page counts its own alone.
+  const ownIds =
+    topic && kind === startKind
+      ? (handedIds ?? []).filter(
+          (id) => isPicked(selection, id) && !isThere(id) && !noneStored,
+        )
+      : [];
+  const onlyOwn = pickedIds?.length === ownIds.length;
+  const sentTopic =
+    topic && ownIds.length
+      ? { ...topic, ...(onlyOwn ? {} : { source_ids: ownIds }) }
+      : null;
+  let topicWords = "";
+  if (topic && onlyOwn) topicWords = OBSERVE_COPY.fromTopic(topic.name);
+  else if (topic)
+    topicWords = OBSERVE_COPY.beyondTopic(ownIds.length, topic.name);
   const totalText = formatTotal(total, lowerBound);
   const onContinueClick = () =>
     onContinue({
@@ -446,7 +457,7 @@ export default function ObservePicker({
       count,
       projectId: project.id,
       projectName: project.name,
-      ...(ofTopic ? { topic } : {}),
+      ...(sentTopic ? { topic: sentTopic } : {}),
       ...(selection.mode === "all"
         ? {
             ids: rows
@@ -699,8 +710,8 @@ export default function ObservePicker({
                     : totalText,
                 )
               : OBSERVE_COPY.inRange(totalText, kind)}
-            {topic && count
-              ? ` · ${(ofTopic ? OBSERVE_COPY.fromTopic : OBSERVE_COPY.beyondTopic)(topic.name)}`
+            {topicWords && count
+              ? ` · ${topicWords}`
               : fromObserve.current && count
                 ? ` · ${OBSERVE_COPY.preselected(count)}`
                 : ""}
