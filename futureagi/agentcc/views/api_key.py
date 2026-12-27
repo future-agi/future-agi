@@ -308,6 +308,7 @@ class AgentccAPIKeyViewSet(
             gateway_failed = False
             gateway_revocation_confirmed = False
             revoke_warning = None
+            budget_warning = None
 
             if source_key is not None and revoke_rotated_key:
                 refusal = None
@@ -345,12 +346,38 @@ class AgentccAPIKeyViewSet(
                 if refusal is not None:
                     try:
                         auth_bridge.revoke_key(api_key)
-                    except Exception as cleanup_exc:
+                    except Exception as cleanup_exc:  # noqa: BLE001 - best-effort cleanup on refused rotation
                         logger.exception(
                             "api_key_rotate_cleanup_error", error=str(cleanup_exc)
                         )
                     return refusal
 
+            # Apply key budgets before revoking the old key on the gateway and
+            # before returning the one-time raw key, never dropping the raw key
+            # if budget sync fails after commit.
+            if source_key is not None:
+                try:
+                    follow_key_budget_on_rotation(
+                        org,
+                        source_key,
+                        api_key,
+                        revoke_rotated_key=revoke_rotated_key,
+                        user=request.user,
+                    )
+                except Exception as exc:  # noqa: BLE001 - after the commit: logged and surfaced as budget_warning without losing the raw key
+                    logger.exception(
+                        "key_budget_follow_on_rotation_failed",
+                        org_id=str(org.id),
+                        source_key_id=str(source_key.id),
+                        key_id=str(api_key.id),
+                        error_class=type(exc).__name__,
+                    )
+                    budget_warning = (
+                        "Replacement key created, but its budget could not be "
+                        "updated automatically. Review Budgets before using this key."
+                    )
+
+            if source_key is not None and revoke_rotated_key:
                 # The old key is revoked and the new secret is only in this
                 # response: any failure here is the gateway missing the revoke,
                 # never an error that loses the secret.
@@ -407,15 +434,6 @@ class AgentccAPIKeyViewSet(
                     actor=request.user,
                 )
 
-            if source_key is not None:
-                follow_key_budget_on_rotation(
-                    org,
-                    source_key,
-                    api_key,
-                    revoke_rotated_key=revoke_rotated_key,
-                    user=request.user,
-                )
-
             result = AgentccAPIKeySerializer(api_key).data
             result["key"] = raw_key  # Only returned on creation.
             if source_key is not None:
@@ -427,6 +445,8 @@ class AgentccAPIKeyViewSet(
                 }
                 if revoke_warning:
                     rotation["warning"] = revoke_warning
+                if budget_warning:
+                    rotation["budget_warning"] = budget_warning
                 result["rotation"] = rotation
             return self._gm.create_response(result)
 

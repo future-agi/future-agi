@@ -41,9 +41,6 @@ def _dialog(limit, on_exceed="block", saved_at=T1, alert_threshold=80, **extra):
     }
 
 
-# --- Which budget is in force ------------------------------------------------
-
-
 @pytest.mark.unit
 def test_budgets_stored_before_the_mark_are_enforced_as_before():
     """A later Hard limit stored by v1.68.0 must not start to block now."""
@@ -270,9 +267,6 @@ def test_a_period_of_its_own_counts():
     assert effective_budget_periods(saved) == {("org", ""): "total"}
 
 
-# --- Alert threshold and throttle rate ----------------------------------------
-
-
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "budgets",
@@ -340,9 +334,6 @@ def test_other_levels_keep_warning_where_they_did(flat, kept):
     assert pushed["warn_threshold"] == 0.5
     assert pushed["teams"]["core"]["alert_thresholds"] == kept
     assert pushed["keys"]["ci"]["alert_thresholds"] == [0.25]
-
-
-# --- Through the API ----------------------------------------------------------
 
 
 @pytest.fixture

@@ -86,11 +86,6 @@ def push(monkeypatch):
     return pushed
 
 
-# ---------------------------------------------------------------------------
-# 1. set-budget for teams/users/keys/tags keeps the marked Hard limit in force
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("non_org_level", ["teams", "users", "keys", "tags"])
 def test_settle_org_budget_keeps_hard_limit_mark_for_non_org_set_budget(non_org_level):
     before = {
@@ -152,11 +147,6 @@ def test_set_budget_non_org_level_leaves_hard_limit_in_force(
     assert marked_org_budget(budgets)[0] == "hard_limit"
     assert push[-1]["org_limit"] == 50
     assert push[-1]["hard_limit"] is True
-
-
-# ---------------------------------------------------------------------------
-# 2. update-config / org-configs / writer reject uncounted hardLimit & bare hard_limit
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -379,11 +369,6 @@ def test_released_client_boolean_hard_limit_and_set_budget_alias_still_work(
         == 200
     )
     assert _active_budgets(org)["hard_limit"]["limit"] == 40
-
-
-# ---------------------------------------------------------------------------
-# 3. A key's budget follows the key
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.django_db
@@ -944,3 +929,132 @@ class TestKeyBudgetFollowsTheKey:
         assert "gk-new-id" not in keys_map
         assert keys_map["gk-third-id"] == entry
         assert keys_map["gk-old-id"] == entry
+
+    def test_follow_key_budget_on_rotation_merges_stricter_entry_and_drops_revoked_source_on_collision(
+        self, user, push
+    ):
+        org = user.organization
+        old_key = _make_key(org, user, name="old-svc", gw_id="gk-src", prefix="pk-s")
+        new_key = _make_key(org, user, name="new-svc", gw_id="gk-dst", prefix="pk-d")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={
+                "enabled": True,
+                "keys": {
+                    "gk-src": {
+                        "limit": 20,
+                        "period": "daily",
+                        "on_exceed": "block",
+                        "per_model": {"gpt-4o": 10, "claude-3-5-sonnet": 5},
+                    },
+                    "gk-dst": {
+                        "limit": 50,
+                        "period": "monthly",
+                        "on_exceed": "warn",
+                        "per_model": {"gpt-4o": 30},
+                    },
+                    "old-svc": {
+                        "limit": 15,
+                        "period": "weekly",
+                        "on_exceed": "throttle",
+                        "throttle_rpm": 2,
+                    },
+                },
+            },
+        )
+
+        assert (
+            follow_key_budget_on_rotation(
+                org, old_key, new_key, revoke_rotated_key=True, user=user
+            )
+            is True
+        )
+        keys_map = _active_budgets(org)["keys"]
+        assert "gk-src" not in keys_map
+        assert "old-svc" not in keys_map
+        assert keys_map["gk-dst"] == {
+            "limit": 15,
+            "period": "daily",
+            "on_exceed": "block",
+            "per_model": {"gpt-4o": 10, "claude-3-5-sonnet": 5},
+        }
+
+    def test_rotation_follows_budget_before_gateway_revoke_and_preserves_raw_key_on_budget_failure(
+        self, auth_client, user, workspace, push
+    ):
+        org = user.organization
+        old_key = _make_key(org, user, name="rot-ord", gw_id="gk-ord-1", prefix="pk-1")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={
+                "enabled": True,
+                "keys": {"rot-ord": {"limit": 40, "on_exceed": "block"}},
+            },
+        )
+
+        events: list[str] = []
+        gw = MagicMock()
+        gw.return_value.create_key.return_value = {
+            "id": "gk-ord-2",
+            "key": "sk-rotated-once",
+            "key_prefix": "pk-2",
+        }
+        gw.return_value.revoke_key.side_effect = lambda *_a, **_kw: (
+            events.append("revoke") or {}
+        )
+
+        def record_follow(*args, **kwargs):
+            events.append("follow")
+            return follow_key_budget_on_rotation(*args, **kwargs)
+
+        with (
+            patch("agentcc.services.auth_bridge.get_gateway_client", gw),
+            patch(
+                "agentcc.views.api_key.follow_key_budget_on_rotation",
+                side_effect=record_follow,
+            ),
+        ):
+            ok_reply = auth_client.post(
+                API_KEYS,
+                {
+                    "name": "rot-ord-v2",
+                    "rotates_key_id": str(old_key.id),
+                    "revoke_rotated_key": True,
+                },
+                format="json",
+            )
+        assert ok_reply.status_code == 201, ok_reply.json()
+        assert events == ["follow", "revoke"]
+
+        second_key = _make_key(
+            org, user, name="rot-fail", gw_id="gk-fail-1", prefix="pk-f"
+        )
+        gw.return_value.create_key.return_value = {
+            "id": "gk-ord-3",
+            "key": "sk-rotated-still-returned",
+            "key_prefix": "pk-3",
+        }
+        with (
+            patch("agentcc.services.auth_bridge.get_gateway_client", gw),
+            patch(
+                "agentcc.views.api_key.follow_key_budget_on_rotation",
+                side_effect=RuntimeError("budget sync failed"),
+            ),
+        ):
+            warn_reply = auth_client.post(
+                API_KEYS,
+                {
+                    "name": "rot-ord-v3",
+                    "rotates_key_id": str(second_key.id),
+                    "revoke_rotated_key": True,
+                },
+                format="json",
+            )
+        assert warn_reply.status_code == 201, warn_reply.json()
+        body = warn_reply.json()["result"]
+        assert body["key"] == "sk-rotated-still-returned"
+        assert "budget_warning" in body["rotation"]

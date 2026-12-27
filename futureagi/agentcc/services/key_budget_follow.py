@@ -90,13 +90,152 @@ def owner_budget_refusal(
     return None
 
 
+_PERIOD_STRICTNESS: dict[str, int] = {
+    "hourly": 1,
+    "daily": 2,
+    "weekly": 3,
+    "monthly": 4,
+}
+_ACTION_STRICTNESS: dict[str, int] = {
+    "warn": 1,
+    "throttle": 2,
+    "block": 3,
+}
+_ACTION_KEYS = ("action", "action_mode", "actionMode", "on_exceed", "onExceed")
+
+
+def _is_positive_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
+def _stricter_positive(left: Any, right: Any) -> Any:
+    if _is_positive_number(left) and _is_positive_number(right):
+        return min(left, right)
+    if _is_positive_number(left):
+        return left
+    if _is_positive_number(right):
+        return right
+    return left if left is not None else right
+
+
+def _entry_action(entry: dict[str, Any]) -> str | None:
+    for key in _ACTION_KEYS:
+        raw = entry.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip().lower()
+    if entry.get("hard") is True:
+        return "block"
+    if entry.get("hard") is False:
+        return "warn"
+    return None
+
+
+def _as_budget_dict(entry: Any) -> dict[str, Any]:
+    if isinstance(entry, dict):
+        return copy.deepcopy(entry)
+    if isinstance(entry, (int, float)) and not isinstance(entry, bool):
+        return {"limit": entry}
+    return {}
+
+
+def _merge_stricter_budget_entry(target_entry: Any, source_entry: Any) -> Any:
+    """Merge two colliding key budget entries without weakening enforcement.
+
+    Keeps the tighter positive limit, shorter period window, stricter exceed
+    action (block > throttle > warn), lower throttle rate, and tighter
+    per-model limits across both entries.
+    """
+    target = _as_budget_dict(target_entry)
+    source = _as_budget_dict(source_entry)
+    if not target:
+        return copy.deepcopy(source_entry)
+    if not source:
+        return copy.deepcopy(target_entry)
+
+    merged = copy.deepcopy(target)
+    if "limit" in target or "limit" in source:
+        merged["limit"] = _stricter_positive(target.get("limit"), source.get("limit"))
+
+    target_period = str(target.get("period") or "").strip().lower()
+    source_period = str(source.get("period") or "").strip().lower()
+    t_rank = _PERIOD_STRICTNESS.get(target_period)
+    s_rank = _PERIOD_STRICTNESS.get(source_period)
+    if s_rank is not None and (t_rank is None or s_rank < t_rank):
+        merged["period"] = source_period
+    elif not target_period and source_period:
+        merged["period"] = source["period"]
+
+    t_action = _entry_action(target)
+    s_action = _entry_action(source)
+    t_act_rank = _ACTION_STRICTNESS.get(t_action or "", 0)
+    s_act_rank = _ACTION_STRICTNESS.get(s_action or "", 0)
+    effective_action = t_action
+    if s_act_rank > t_act_rank and s_action is not None:
+        effective_action = s_action
+        preferred_key = next((k for k in _ACTION_KEYS if k in merged), None) or next(
+            (k for k in _ACTION_KEYS if k in source), None
+        )
+        for key in _ACTION_KEYS:
+            merged.pop(key, None)
+        if preferred_key is not None:
+            merged[preferred_key] = s_action
+            if "hard" in merged:
+                merged["hard"] = s_action == "block"
+        elif "hard" in merged or "hard" in source:
+            if s_action in ("block", "warn"):
+                merged["hard"] = s_action == "block"
+            else:
+                merged.pop("hard", None)
+                merged["on_exceed"] = s_action
+        else:
+            merged["on_exceed"] = s_action
+
+    if effective_action == "throttle":
+        rpm = _stricter_positive(target.get("throttle_rpm"), source.get("throttle_rpm"))
+        if rpm is not None:
+            merged["throttle_rpm"] = rpm
+
+    if isinstance(target.get("per_model"), dict) or isinstance(
+        source.get("per_model"), dict
+    ):
+        t_models = (
+            target.get("per_model") if isinstance(target.get("per_model"), dict) else {}
+        )
+        s_models = (
+            source.get("per_model") if isinstance(source.get("per_model"), dict) else {}
+        )
+        combined_models = copy.deepcopy(t_models)
+        for model, limit in s_models.items():
+            if model in combined_models:
+                combined_models[model] = _stricter_positive(
+                    combined_models[model], limit
+                )
+            else:
+                combined_models[model] = copy.deepcopy(limit)
+        merged["per_model"] = combined_models
+
+    if "alert_threshold" in source:
+        merged["alert_threshold"] = _stricter_positive(
+            target.get("alert_threshold"), source.get("alert_threshold")
+        )
+    if isinstance(source.get("alert_thresholds"), list):
+        if isinstance(target.get("alert_thresholds"), list):
+            merged["alert_thresholds"] = sorted(
+                set(target["alert_thresholds"]) | set(source["alert_thresholds"])
+            )
+        else:
+            merged["alert_thresholds"] = copy.deepcopy(source["alert_thresholds"])
+
+    return merged
+
+
 def _has_sibling_with_name(org: Any, name: str, *, exclude_pk: Any) -> bool:
     target = name.strip()
     if not target:
         return False
     siblings = (
         AgentccAPIKey.no_workspace_objects.filter(
-            organization_id=getattr(org, "id", org),
+            organization=org,
             deleted=False,
             status=AgentccAPIKey.ACTIVE,
         )
@@ -106,18 +245,21 @@ def _has_sibling_with_name(org: Any, name: str, *, exclude_pk: Any) -> bool:
     return any((sibling_name or "").strip() == target for sibling_name in siblings)
 
 
-def _bucket_has_ident(bucket: dict[str, Any], ident: str) -> bool:
-    return any(str(k).strip() == ident and v is not None for k, v in bucket.items())
-
-
 def _rekey_buckets(
     budgets: Any,
     *,
     source_ident: str,
     target_ident: str,
     keep_source: bool,
+    merge_on_collision: bool = True,
 ) -> tuple[Any, bool]:
-    """Copy or move ``source_ident`` to ``target_ident`` across key budget buckets."""
+    """Copy or move ``source_ident`` to ``target_ident`` across key budget buckets.
+
+    When ``target_ident`` already has a budget and ``merge_on_collision`` is
+    True, preserves the stricter combined budget on ``target_ident`` and still
+    removes ``source_ident`` when ``keep_source`` is False so no stale revoked
+    source entry remains.
+    """
     if not isinstance(budgets, dict) or not source_ident or not target_ident:
         return budgets, False
     if source_ident == target_ident:
@@ -135,16 +277,28 @@ def _rekey_buckets(
         ]
         if not matches:
             continue
-        if _bucket_has_ident(raw_bucket, target_ident):
+        target_matches = [
+            (raw_key, entry)
+            for raw_key, entry in raw_bucket.items()
+            if str(raw_key).strip() == target_ident and entry is not None
+        ]
+        if target_matches and not merge_on_collision:
             continue
         new_bucket = {**raw_bucket}
-        _raw_key, entry = matches[0]
-        new_bucket[target_ident] = copy.deepcopy(entry)
+        _raw_key, source_entry = matches[0]
+        if target_matches:
+            target_raw_key, target_entry = target_matches[0]
+            new_bucket[target_raw_key] = _merge_stricter_budget_entry(
+                target_entry, source_entry
+            )
+        else:
+            new_bucket[target_ident] = copy.deepcopy(source_entry)
         if not keep_source:
             for matched_key, _ in matches:
                 new_bucket.pop(matched_key, None)
-        updated[bucket_name] = new_bucket
-        changed = True
+        if new_bucket != raw_bucket:
+            updated[bucket_name] = new_bucket
+            changed = True
     return updated, changed
 
 
@@ -156,6 +310,7 @@ def _apply_rekey(
     keep_source: bool,
     description: str,
     user: Any = None,
+    merge_on_collision: bool = True,
 ) -> bool:
     if not source_ident or not target_ident or source_ident == target_ident:
         return False
@@ -168,6 +323,7 @@ def _apply_rekey(
             source_ident=source_ident,
             target_ident=target_ident,
             keep_source=keep_source,
+            merge_on_collision=merge_on_collision,
         )
         if not changed:
             raise _NoBudgetChange
@@ -217,6 +373,7 @@ def prepare_key_budget_before_rename(
         keep_source=keep_source,
         description="Follow key budget across key rename",
         user=user,
+        merge_on_collision=False,
     )
 
 
