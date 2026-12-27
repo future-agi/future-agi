@@ -52,7 +52,7 @@ export default function AnnotationQueuesView() {
   const [archiveQueue, setArchiveQueue] = useState(null);
   const [completeConfirm, setCompleteConfirm] = useState(null);
 
-  const { data, isLoading } = useAnnotationQueuesList({
+  const { data, isLoading, isFetching } = useAnnotationQueuesList({
     ...filters,
     page: filters.page + 1, // API is 1-indexed
   });
@@ -63,6 +63,19 @@ export default function AnnotationQueuesView() {
 
   const results = data?.results || [];
   const count = data?.count || 0;
+
+  useEffect(() => {
+    if (isFetching) return;
+    const serverPage = data?.current_page;
+    if (typeof serverPage === "number" && serverPage >= 1) {
+      const zeroIndexed = serverPage - 1;
+      if (zeroIndexed !== filters.page) {
+        setFilters((prev) =>
+          prev.page === zeroIndexed ? prev : { ...prev, page: zeroIndexed },
+        );
+      }
+    }
+  }, [data?.current_page, filters.page, isFetching]);
 
   const [searchInput, setSearchInput] = useState("");
   const searchTimerRef = useRef(null);
