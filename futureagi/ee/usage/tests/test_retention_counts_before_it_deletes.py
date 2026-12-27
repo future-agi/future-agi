@@ -282,7 +282,10 @@ def test_one_command_shows_it_and_changes_nothing(
     text = _report()
     lines = [json.loads(line) for line in _report("--json").splitlines()]
 
-    assert ("not set" if switch is None else "ON") in text.splitlines()[0]
+    assert text.startswith(
+        "This report changed nothing. It stands for the nightly jobs"
+    )
+    assert ("not set" if switch is None else "ON") in text.splitlines()[1]
     assert "cannot be read" in text and str(unread[0].pk) in text
     assert _logs(company[0]) == before
     assert _others_left(company) == ALL

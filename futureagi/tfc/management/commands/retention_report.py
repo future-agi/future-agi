@@ -61,6 +61,11 @@ class Command(BaseCommand):
         total = 0
         if not options["json"]:
             self._line(
+                "This report changed nothing. It stands for the nightly jobs "
+                "agentcc-log-retention and org-data-retention-enforcement, and on Cloud "
+                "for retention-soft-delete."
+            )
+            self._line(
                 f"RETENTION_DELETES_DATA {_STATES[settings.RETENTION_DELETES_DATA]}"
             )
             self._line(

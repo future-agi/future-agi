@@ -34,6 +34,12 @@ from simulate.services.live_view_retention import prune_old_live_view_events_row
 pytestmark = pytest.mark.django_db
 
 
+@pytest.fixture(autouse=True)
+def _deletion_is_turned_on(settings):
+    """What goes then. Off, the rows are only counted."""
+    settings.RETENTION_DELETES_DATA = True
+
+
 def _create_job_with_attempt(
     organization,
     workspace,
@@ -357,6 +363,13 @@ def test_prune_old_live_view_events_preserves_unreceipted_turns_and_prunes_heart
         event_type=AlkV14EventType.HEARTBEAT.value,
         live_seq=1,
     )
+
+    with (
+        override_settings(RETENTION_DELETES_DATA=None),
+        patch("simulate.services.live_view_retention.logger") as logger,
+    ):
+        assert prune_old_live_view_events_rows(now=now)["deleted"] == 0
+    assert logger.info.call_args.kwargs["rows"] == 6
 
     with override_settings(LIVE_VIEW_EVENT_RETENTION_DAYS=14):
         summary = prune_old_live_view_events_rows(batch_size=2, now=now)

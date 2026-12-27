@@ -14,12 +14,15 @@ from django.utils import timezone
 
 from simulate.constants.live_view import AlkV14EventType
 from simulate.models import HostedHarnessEvent, HostedHarnessJob, HostedHarnessReceipt
+from tfc.retention_switch import retention_deletes
 
 logger = structlog.get_logger(__name__)
 
 DEFAULT_LIVE_VIEW_EVENT_RETENTION_DAYS = 14
 _DEFAULT_BATCH_SIZE = 5000
 _DEFAULT_MAX_SECONDS = 180.0
+# Enough to see that rows wait; an exact count of this table is not worth its cost.
+_COUNT_UP_TO = 100_000
 
 PRUNABLE_LIVE_VIEW_EVENT_TYPES: tuple[str, ...] = (
     AlkV14EventType.HEARTBEAT.value,
@@ -54,7 +57,10 @@ def prune_old_live_view_events_rows(
     now: datetime | None = None,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> dict[str, int]:
-    """Delete aged heartbeat rows and receipt-backed scenario_turn rows for terminal jobs."""
+    """Delete aged heartbeat rows and receipt-backed scenario_turn rows for terminal jobs.
+
+    While ``retention_deletes`` says no, they are counted and logged instead.
+    """
     resolved_days = (
         max(1, int(retention_days))
         if retention_days is not None
@@ -107,6 +113,18 @@ def prune_old_live_view_events_rows(
         )
         .order_by("created_at", "event_id")
     )
+
+    if not retention_deletes():
+        waiting = candidate_queryset.order_by()[: _COUNT_UP_TO + 1].count()
+        if waiting:
+            logger.info(
+                "retention_would_delete",
+                data="live_view_events",
+                days=resolved_days,
+                rows=min(waiting, _COUNT_UP_TO),
+                there_are_more=waiting > _COUNT_UP_TO,
+            )
+        return {"deleted": 0, "batches": 0, "retention_days": resolved_days}
 
     started_at = monotonic()
     total_deleted = 0
