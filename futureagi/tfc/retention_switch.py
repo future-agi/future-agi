@@ -60,11 +60,12 @@ def count_expired(model: Any, condition: Q, date: Any) -> dict[str, Any]:
         with transaction.atomic(using=found.db):
             with connections[found.db].cursor() as cursor:
                 cursor.execute("SET LOCAL statement_timeout = %s", [COUNT_LIMIT_MS])
-            return found.aggregate(
+            counted: dict[str, Any] = found.aggregate(
                 rows=Count("pk", filter=shown),
                 hidden=Count("pk", filter=~shown),
                 oldest=Min(date, filter=shown),
             )
+            return counted
     except OperationalError as exc:
         cause = exc.__cause__
         code = getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
