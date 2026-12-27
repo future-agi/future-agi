@@ -257,8 +257,9 @@ describe("a reading somebody found wrong", () => {
     mount(refund(), { words: [asha()] });
     key("r");
     expect(reader()).not.toHaveAttribute("data-quiet");
+    // Its sentence says why, so the heading does not.
     expect(screen.getByRole("heading", { level: 4 })).toHaveTextContent(
-      "Broke here: claimed an action that did not happen",
+      /^Broke here$/,
     );
     expect(state()).toHaveTextContent("You: right.");
     // The other word is not lost.
