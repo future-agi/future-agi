@@ -83,6 +83,7 @@ import json
 import os
 import secrets
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
@@ -723,8 +724,8 @@ def server_identity(org_id, server_id: str) -> ServerIdentity:
     must still be drawn."""
     entry = server_entry(org_id, server_id, include_hidden=True) or {}
     host = _host_of(entry.get("url"))
-    card, plan = _catalog_record(entry)
-    if card is not None and not _on_catalog_host(entry.get("url"), plan):
+    card, record = _catalog_record(entry)
+    if card is not None and not _on_catalog_host(entry, record):
         title = _own_title(entry)
         if title and host and title != host:
             return ServerIdentity(f"{title} ({host})")
@@ -758,12 +759,39 @@ def _host_of(url) -> str | None:
 
 
 def _catalog_record(entry: dict) -> tuple[dict | None, object]:
-    """Catalog card lookup hook (returns (None, None) when catalog service is decoupled)."""
-    return None, None
+    """The catalogue's app and provider that ``entry`` was added from, or
+    ``(None, None)`` for a server added by its address, and while the catalogue
+    cannot be read."""
+    from agentcc.services import connector_catalog_oauth as catalog
+
+    record = catalog.provider_record(entry)
+    if record is None:
+        return None, None
+    try:
+        app = catalog.load_bundle().apps.get(str(record.get("app")))
+    except catalog.ConnectorCatalogError:
+        return None, None
+    return (dict(app), record) if app is not None else (None, None)
 
 
-def _on_catalog_host(url, plan) -> bool:
-    return False
+def _on_catalog_host(entry: dict, record) -> bool:
+    """Whether the server is still at the address the catalogue has for it."""
+    from agentcc.services import connector_catalog_oauth as catalog
+
+    transport = record.get("transport")
+    template = transport.get("url") if isinstance(transport, Mapping) else None
+    if not isinstance(template, str):
+        return False
+    values = entry.get("url_variables")
+    try:
+        url, _ = catalog.render_url(
+            template,
+            catalog.parse_url_variables(template, transport.get("urlVariables")),
+            values if isinstance(values, Mapping) else {},
+        )
+    except catalog.ConnectorCatalogError:
+        return False
+    return origin_of(url) is not None and origin_of(url) == origin_of(entry.get("url"))
 
 
 def _plain_mark(icon) -> dict | None:
@@ -1177,7 +1205,7 @@ def _require_confirmed_host(org, server_id: str, found: Discovery) -> None:
         logger.info("mcp_connect_registration_host_refused", server_id=server_id)
         raise ConnectRefused(
             "registration_host_changed",
-            f"Ask an admin to set up {_vendor_name(server_id)} sign-in again",
+            f"Ask an admin to set up {_vendor_name(org, server_id)} sign-in again",
             409,
         )
 
@@ -1299,8 +1327,9 @@ def _registration_answer(found: Discovery, metadata: dict):
     return None, error if isinstance(error, str) else ""
 
 
-def _vendor_name(server_id: str) -> str:
-    return server_id
+def _vendor_name(org, server_id: str) -> str:
+    """What a person knows the server as, in a message about its sign-in."""
+    return server_identity(org.pk, server_id).name
 
 
 def _client_refused(
@@ -1471,7 +1500,7 @@ def _client_the_vendor_knows(
     )
     if not _client_refused(found, client, spec.redirect_uri):
         return client
-    name = _vendor_name(server_id)
+    name = _vendor_name(org, server_id)
     if client.kind == connect_clients.ORG:
         raise ConnectRefused(
             "org_oauth_app_refused",
@@ -1528,6 +1557,7 @@ def start(
         raise ConnectRefused("not_found", "Not found.", 404)
     if mode not in shared_account.MODES:
         raise ConnectRefused("invalid_mode", "mode is user or shared")
+    _require_usable_sign_in()
     from agentcc.services import microsoft_connect_gate as microsoft
 
     entry = server_entry(org.pk, server_id, include_hidden=True)
@@ -1569,6 +1599,39 @@ def start(
         redirect_uri=redirect_uri,
         console_entry=entry,
     )
+
+
+def _require_usable_sign_in() -> None:
+    """Refuse a sign-in that this deployment could not use or finish. Both show
+    only after the person has agreed at the vendor, who then holds a grant that
+    nobody can use."""
+    if internal_secret() is None:
+        raise ConnectRefused(
+            "per_user_channel_off",
+            "The gateway of this deployment cannot use signed-in accounts yet. "
+            "Whoever runs it has to finish that part of its set-up first.",
+            409,
+        )
+    parts = urlsplit(callback_url())
+    if parts.scheme != "https" and not _is_loopback(parts.hostname):
+        # The browser that started is known by a Secure cookie, which it sends
+        # back over https or to its own machine only.
+        raise ConnectRefused(
+            "callback_needs_https",
+            f"The sign-in would come back to {parts.scheme}://{parts.netloc}, and a "
+            "browser finishes it over https only. Whoever runs this deployment "
+            "has to give it an https address first.",
+            409,
+        )
+
+
+def _is_loopback(host: str | None) -> bool:
+    if host == "localhost" or (host or "").endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host or "").is_loopback
+    except ValueError:
+        return False
 
 
 def _redirect_for(client: connect_clients.Client, *, hosted: bool) -> str:
@@ -1646,6 +1709,7 @@ def start_end_user(org: Organization, link) -> StartResult:
     server_id = link.server_id
     if mcp_features.hidden_server(org.pk, server_id):
         raise ConnectRefused("not_found", "Not found.", 404)
+    _require_usable_sign_in()
     entry = server_entry(org.pk, server_id, include_hidden=True)
     microsoft.require_microsoft_connect_enabled(entry, server_id=server_id)
     if not microsoft.platform_allowed(entry, server_id=server_id):
@@ -2081,8 +2145,16 @@ def _console_attempt_entry(
 
 
 def _catalog_callback_app(entry) -> tuple[str, str]:
-    """Resolve a canonical app without using the server ID as a fallback."""
-    return "", ""
+    """The catalogue's id and name of the app, for the way back to its page and
+    the words on the way. ("", "") without one, and for a server that was moved
+    away from the catalogue's address: the server's own id is never used."""
+    app, record = _catalog_record(entry) if isinstance(entry, dict) else (None, None)
+    if app is None or not _on_catalog_host(entry, record):
+        return "", ""
+    app_id, name = app.get("id"), app.get("name")
+    if not isinstance(app_id, str) or not isinstance(name, str):
+        return "", ""
+    return app_id, name.strip()
 
 
 def _store_shared(row: AgentccMCPConnectState, tokens: _Tokens):

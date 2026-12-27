@@ -239,7 +239,6 @@ def test_the_yes_goes_with_the_app(auth_client, organization, answers):
     [
         (CALLBACK.replace("api.example.test", "api.example.com"), True),
         ("http://localhost:8000/agentcc/mcp/connect/callback/", False),
-        ("http://gateway.example.com/agentcc/mcp/connect/callback/", False),
         ("https://10.0.0.7/agentcc/mcp/connect/callback/", False),
         ("https://gateway.internal/agentcc/mcp/connect/callback/", False),
         ("https://gateway/agentcc/mcp/connect/callback/", False),
@@ -254,6 +253,13 @@ def test_our_document_is_named_only_where_a_vendor_can_read_it(
     client_id = _query(_start(auth_client))["client_id"]
     assert (client_id == connect.client_metadata_url()) is document
     assert len(vendor.registrations) == (0 if document else 1)
+
+
+def test_a_document_over_plain_http_is_not_public(settings):
+    settings.AGENTCC_MCP_CONNECT_CALLBACK_URL = (
+        "http://gateway.example.com/agentcc/mcp/connect/callback/"
+    )
+    assert connect.client_document_is_public() is False
 
 
 def test_a_server_in_the_same_network_goes_on_reading_our_document(
