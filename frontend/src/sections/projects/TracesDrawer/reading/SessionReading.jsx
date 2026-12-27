@@ -154,13 +154,18 @@ function Spots({ over, lone, by, one }) {
   const { act } = useReader();
   const { broke, own, others } = spotsOf(over);
   if (broke === null && !others.length) return null;
+  // As above the reply itself: red only where something there bears it out.
+  const isRed = Boolean(over.turns.get(over.brokeAt)?.here?.red);
   return (
     <p className="spot">
       {broke !== null &&
         (lone ? (
           "Broke here"
         ) : (
-          <Press className="ref red" onClick={() => act.go(broke - 1, "reply")}>
+          <Press
+            className={isRed ? "ref red" : "ref"}
+            onClick={() => act.go(broke - 1, "reply")}
+          >
             {`Broke in turn ${broke}${by ? `, by ${by}` : ""}`}
           </Press>
         ))}
@@ -673,8 +678,8 @@ export default function SessionReading({
   };
 
   const items = useMemo(
-    () => (over ? misfits({ over, reading, exchanges, total }) : []),
-    [over, reading, exchanges, total],
+    () => (over ? misfits({ over, reading, exchanges, total, one }) : []),
+    [over, reading, exchanges, total, one],
   );
   if (!over || hidden) return null;
   const words = exchanges.length > 0;

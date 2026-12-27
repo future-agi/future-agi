@@ -116,6 +116,16 @@ beforeEach(() => {
 });
 
 describe("what the reading says", () => {
+  it("names the turn that broke in red only where something bears it out", () => {
+    const place = () => button("Broke in turn 1");
+    const { unmount } = mount(refund());
+    expect(place()).toHaveClass("red");
+    unmount();
+    const quotes = [{ text: "Is it really done?", turn: 2 }];
+    mount(refund({ diagnosis: found({ quotes }) }));
+    expect(place()).not.toHaveClass("red");
+  });
+
   it("stands first in the column: what broke, where, wanted and outcome", () => {
     mount(refund());
     expect(

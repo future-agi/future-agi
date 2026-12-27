@@ -1,5 +1,5 @@
 import { ASKED } from "../reader/readerMarks";
-import { find, letters, shared, within } from "../reader/readerText";
+import { count, find, letters, shared, within } from "../reader/readerText";
 import { cap, dateOf } from "../reader/words";
 import { countedOf } from "./readerCounts";
 import { doorsOf } from "./readerDoors";
@@ -18,21 +18,29 @@ const isReplaced = (quote) =>
   /<[A-Z_]+/.test(quote) && !/[\p{L}\p{N}]/u.test(quote.replace(REPLACED, ""));
 
 // Everything that was said or done in the turns that are there, in order.
-// `n` is the turn's number on the screen, `index` the place among all of it.
+// `x` is the turn's number on the screen, `index` the place among all of it,
+// `part`: only a part of the message is here.
+const SIDE = { user: "input", agent: "output" };
 function wordsOf(exchanges, calls) {
   const out = [];
-  exchanges.forEach(({ index, traceId, messages }) => {
-    const add = (place, text, tool) =>
+  exchanges.forEach(({ index, traceId, messages, unavailable }) => {
+    const add = (place, text, tool, part = false) =>
       out.push({
         role: place.role,
         index: out.length,
         x: index + 1,
         text: String(text ?? ""),
         tool,
+        part,
         at: { index, traceId, ...place },
       });
-    messages.forEach(({ role, text, tool }, message) =>
-      add({ message, role }, text, tool),
+    messages.forEach(({ role, text, tool, cut }, message) =>
+      add(
+        { message, role },
+        text,
+        tool,
+        Boolean(cut) || Boolean(unavailable?.includes(SIDE[role])),
+      ),
     );
     // What a tool gave back is loaded on its own. It was there before the
     // reply, but stands after the words: those are looked at first.
@@ -63,13 +71,18 @@ function quotedReply(said, quotes) {
 }
 
 // Until the server has said which trace broke, the quotes noted under that
-// turn tell it, where one of them holds the agent's words.
+// turn tell it, where one of them holds words the agent said in one trace
+// only. What it said in several leaves it to the server.
 function brokenByQuotes(said, quotes, turn) {
-  const own = quotes.filter((quote) => quote.turn === turn);
-  return quotedReply(
-    said.filter((one) => one.role === "agent"),
-    own,
-  )?.at.traceId;
+  for (const { text } of quotes.filter((quote) => quote.turn === turn)) {
+    const traces = isReplaced(text)
+      ? []
+      : said
+          .filter((one) => one.role === "agent" && find(one.text, text)?.exact)
+          .map((one) => one.at.traceId);
+    if (new Set(traces).size === 1) return traces[0];
+  }
+  return null;
 }
 
 // The reply that broke, and the turn it is of.
@@ -396,7 +409,11 @@ export function readingOver(exchanges, reading, { calls = null } = {}) {
           red: false,
           tip: `The reading says it broke here. ${cap(people.by)} found it wrong.`,
         }
-      : { text: `broke${by}`, red: true };
+      : { text: `broke${by}`, red: turn.here.red };
+    if (!people.quiet && !turn.here.red) {
+      turn.tag.tip =
+        "The reading says it broke here. None of its quotes was found in this turn.";
+    }
     if (!people.quiet) turn.proof = proofOf(broken, said);
   }
   if (people.index !== null && !people.same) {
@@ -424,6 +441,19 @@ export function readingOver(exchanges, reading, { calls = null } = {}) {
     ? exchanges.find((one) => dateOf(one.startedAt) > readAt)
     : null;
   if (late) over(late.index).above = "What follows came after the reading.";
+  // Of a long call the answer leaves out messages, which are no turns here.
+  exchanges.forEach(({ index, traceId, omittedBefore: gap }, k) => {
+    if (!(gap > 0)) return;
+    const call = exchanges[k - 1]?.traceId === traceId;
+    const what = call ? count(gap, "message") : count(gap, "turn");
+    const { above } = over(index);
+    over(index).above = [
+      `${what} before this ${gap > 1 ? "are" : "is"} not shown here${call ? ", nor counted among the turns" : ""}.`,
+      above,
+    ]
+      .filter(Boolean)
+      .join(" ");
+  });
   let brokeAt = people.quiet ? people.index : null;
   if (failed && there && !people.quiet) brokeAt = broken.index;
   return {

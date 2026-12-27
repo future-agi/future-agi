@@ -50,33 +50,59 @@ const messageOf = (turn: TopicTranscriptTurnApi): Message => ({
   cut: turn.cut ?? null,
 });
 
+/** A turn of a run or a call. `omittedBefore`: how many messages of the call, or
+ * turns, were left out for their size right before it. */
+export type UnitExchange = Exchange & { omittedBefore: number };
+
+// A turn while the messages are read. `unlisted`: the answer holds not all of
+// its tool calls.
+interface Group {
+  turn: number;
+  messages: Message[];
+  unlisted: boolean;
+  omittedBefore: number;
+}
+
 /**
  * The turns of an answer. A recorded call is one trace of many turns: each
  * time the caller speaks again a new one begins, and those are counted here.
  * Else a turn's place is the one it has in the conversation, also where turns
  * before it were left out.
  */
-export function exchangesOf(answer: TopicTranscriptApi): Exchange[] {
+export function exchangesOf(answer: TopicTranscriptApi): UnitExchange[] {
   const facts = new Map(
     (answer.exchanges ?? []).map((one) => [one.turn, one] as const),
   );
-  const groups: { turn: number; messages: Message[] }[] = [];
+  const groups: Group[] = [];
   answer.turns.forEach((one) => {
     const turn = one.turn ?? 1;
     const last = groups.at(-1);
+    const gap = one.omitted_before ?? 0;
     const again =
       one.role === "user" &&
       last?.messages.some((message) => message.role === "agent");
-    if (!last || last.turn !== turn || again) {
-      groups.push({ turn, messages: [messageOf(one)] });
-    } else last.messages.push(messageOf(one));
+    const begins = !last || last.turn !== turn || again || gap > 0;
+    const group: Group = begins
+      ? { turn, messages: [], unlisted: false, omittedBefore: gap }
+      : last;
+    if (begins) groups.push(group);
+    // Of a call, one trace, the mark of steps left out stands on the next
+    // words of the agent, which may be those of the next turn; and of the
+    // messages left out nobody knows whose turn they were of.
+    const opens = group.messages.every((message) => message.role === "user");
+    const before = groups.at(-2);
+    if (one.steps_unlisted || (gap > 0 && before?.turn === turn)) {
+      group.unlisted = true;
+      if (before?.turn === turn && opens) before.unlisted = true;
+    }
+    group.messages.push(messageOf(one));
   });
   const split = groups.some(
     (one, k) => k > 0 && one.turn === groups[k - 1].turn,
   );
   const metrics = answer.diagnosis?.metrics;
   const lone = groups.length === 1;
-  return groups.map(({ turn, messages }, k) => {
+  return groups.map(({ turn, messages, unlisted, omittedBefore }, k) => {
     const known = facts.get(turn);
     const first = groups[k - 1]?.turn !== turn;
     // How long the whole call took is not how long one turn of it did.
@@ -95,11 +121,13 @@ export function exchangesOf(answer: TopicTranscriptApi): Exchange[] {
       userId: null,
       evals: [],
       unavailable: [],
-      toolCount: tools.length,
-      failedToolCount: failed.length,
+      // Of a list that is not whole neither number is known.
+      toolCount: unlisted ? null : tools.length,
+      failedToolCount: unlisted ? null : failed.length,
       failedTools: [...new Set(failed.map((one) => one.name))].slice(0, 3),
       failure: null,
       messages,
+      omittedBefore,
     };
   });
 }
@@ -159,8 +187,12 @@ export default function useUnitWords(
     const split = exchanges.some(
       (one, k) => k > 0 && one.traceId === exchanges[k - 1].traceId,
     );
-    // The turns of a recorded call are counted here, not by the server.
-    const counted = split ? last : Math.max(last, metrics?.turns ?? 0);
+    // The turns of a recorded call are counted here, not by the server. Else a
+    // turn is a trace, and the answer names them all: `metrics.turns` counts
+    // the roots, of which a trace may have several.
+    const counted = split
+      ? last
+      : Math.max(last, answer?.exchanges?.length ?? 0);
     return {
       status,
       gone,

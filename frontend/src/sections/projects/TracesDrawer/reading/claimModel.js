@@ -1,6 +1,13 @@
 import { count, grouped, letters, same, tidy } from "../reader/readerText";
 import { dot, inWords } from "../reader/words";
-import { endingOf, missedOf, reactionOf, wantedOf } from "./readingWords";
+import {
+  endingOf,
+  missedOf,
+  reactionOf,
+  scored,
+  wantedOf,
+} from "./readingWords";
+import { isPlaced, isQuiet } from "./verdictModel";
 
 // What the claim says beside its title and its sentence: where it broke and
 // where its quotes stand, what does not fit between it and the words, how it
@@ -48,6 +55,20 @@ function runMisfit(over, exchanges, claim) {
   };
 }
 
+// What the record knows to have failed. The number stored with a reading is that
+// of the traces that hold something failed: the turns of a session, and 1 of a
+// run or a call, whose failed calls are counted where all of them are here.
+function failedIn({ errors, exchanges, one }) {
+  if (one === "session") return `Something failed in ${count(errors, "turn")}`;
+  const failed = exchanges
+    .flatMap((exchange) => exchange.messages)
+    .filter((message) => message.tool?.failed);
+  const all = exchanges.every((exchange) => exchange.toolCount !== null);
+  return all && failed.length
+    ? `${count(failed.length, "step")} failed`
+    : `Something failed in this ${one}`;
+}
+
 /**
  * What does not fit between the reading and the words, as `[{text, to, rest,
  * quote, load, trace}]`: nothing where everything fits. `to` is the place of a
@@ -55,7 +76,14 @@ function runMisfit(over, exchanges, claim) {
  * loaded, `trace` the trace a quote was noted in. It never says that words are
  * not in the conversation, only that they were not found where it looked.
  */
-export function misfits({ over, reading, exchanges, total, asksAll = false }) {
+export function misfits({
+  over,
+  reading,
+  exchanges,
+  total,
+  asksAll = false,
+  one = "session",
+}) {
   const { diagnosis, partial, named } = reading;
   const out = [];
   const loaded = exchanges.length;
@@ -74,12 +102,14 @@ export function misfits({ over, reading, exchanges, total, asksAll = false }) {
   const { evals: missed, errors } = missedOf(diagnosis);
   if (missed.length) {
     out.push({
-      text: `${inWords(missed)} failed it, the reading found no failure.`,
+      text: `${inWords(missed)} failed ${one === "session" ? "in at least one turn" : "it"}, the reading found no failure.`,
     });
   }
   if (errors) {
+    // What the agent did may tell of it, though it is no failure of its own.
+    const told = FAILED.test(over.why);
     out.push({
-      text: `${count(errors, "step")} failed, the reading does not mention ${errors === 1 ? "it" : "them"}.`,
+      text: `${failedIn({ errors, exchanges, one })}${told ? "." : ", the reading found no failure."}`,
     });
   }
   // Known of a run or a call alone, whose words come with their reading.
@@ -108,9 +138,15 @@ export function misfits({ over, reading, exchanges, total, asksAll = false }) {
   }
   if (!partial && loaded && over.failed && !over.broke) {
     const turn = diagnosis.broke_turn;
+    // A recorded call is one trace of many turns: that trace is here, but none
+    // of the agent's words are quoted that would tell the turn.
+    const traces = named.filter((item) => item.turn === turn);
+    const here = traces.some(({ traceId }) =>
+      exchanges.some((item) => item.traceId === traceId),
+    );
     out.push({
       text:
-        turn === null || !named.length
+        turn === null || !named.length || here
           ? "The reading does not say in which turn it broke."
           : "The turn in which the reading says it broke is not stored any more.",
     });
@@ -149,6 +185,14 @@ export function misfits({ over, reading, exchanges, total, asksAll = false }) {
   return out;
 }
 
+/** Whether it broke, by the newest word there is: nothing did, or nobody knows,
+ * once a person found the reading wrong and named no turn. */
+function isBroken({ over, reading }) {
+  const newest = reading.verdicts[0] ?? null;
+  const quiet = isQuiet(newest, reading.diagnosis.broke_turn ?? null);
+  return over.failed && (!quiet || isPlaced(newest));
+}
+
 /** The user's first message says the same in the same words and stands beside
  * it in two columns: once is enough. */
 export const isEchoed = (diagnosis, exchanges) =>
@@ -169,8 +213,17 @@ export function endingsOf({ over, reading, labels, exchanges, whole }) {
   const after = at === null || users.some((one) => one.index > at);
   const lone = whole && users.length < 2 && !after;
   const took = lone ? { text: "", more: "" } : reactionOf(diagnosis);
-  const row = (reaction) =>
-    endingOf({ diagnosis, outcome, labels, title: over.title, reaction });
+  const broken = isBroken({ over, reading });
+  const row = (reaction) => {
+    const end = endingOf({
+      diagnosis,
+      outcome,
+      labels,
+      title: over.title,
+      reaction,
+    });
+    return end && { ...end, even: end.even && broken };
+  };
   return { row: row(took.text), more: took.more ? row(took.more) : null };
 }
 
@@ -226,6 +279,42 @@ export function sessionResults(pages) {
     .filter((one) => one.settled);
 }
 
+// The results stored with a reading. Those of a session are of its traces, put
+// together: passed where all of them passed, the mean score, the label most of
+// them have. In which turns they ran is not stored, so nothing is said of the
+// one that broke. A run or a call is one trace, and they are of all of it.
+function storedRow({ over, reading, one }) {
+  const { evals } = reading.diagnosis;
+  if (!evals.length) return null;
+  const many = one === "session";
+  const failed = evals.filter((v) => v.passed === false).map((v) => v.name);
+  const passed = evals.filter((v) => v.passed === true).map((v) => v.name);
+  const others = evals.filter((v) => typeof v.passed !== "boolean");
+  const often = (v) => {
+    if (!many) return "";
+    if (Number.isFinite(v.score)) return " on average";
+    return v.label ? " most often" : "";
+  };
+  const ran = passed.length > 1 ? "they ran" : "it ran";
+  const text = [
+    failed.length > 0 &&
+      `${inWords(failed)} failed${many ? " in at least one turn" : ""}.`,
+    passed.length > 0 &&
+      (many
+        ? `${inWords(passed)} passed where ${ran}.`
+        : `${count(passed.length, "eval")} of the whole ${one} passed.`),
+    ...others.map((v) => `${scored(v)}${often(v)}.`),
+  ].filter(Boolean);
+  return {
+    missed:
+      !many &&
+      isBroken({ over, reading }) &&
+      passed.length > 0 &&
+      passed.length === evals.length,
+    text: text.join(" "),
+  };
+}
+
 /**
  * What evals say in one row: `{missed, text}` or null. `missed`: it broke, by
  * the reading, and no eval found that, which is said only where all of them
@@ -248,15 +337,13 @@ export function evalsRow({
   );
   // Until those are there, and for a run or a call, which has no list of its
   // own: what was stored with the reading.
-  const session =
-    turns.length || results.length
-      ? results
-      : reading.diagnosis.evals.map(({ name, passed }) => ({ name, passed }));
-  if (!turns.length && !session.length) return null;
-  const failed = [...turns, ...session].filter((v) => v.passed === false);
+  if (!turns.length && !results.length) {
+    return storedRow({ over, reading, one });
+  }
+  const failed = [...turns, ...results].filter((v) => v.passed === false);
   const good = turns.filter((v) => v.passed);
-  const whole = session.filter((v) => v.passed);
-  const mute = session.filter((v) => v.passed === null);
+  const whole = results.filter((v) => v.passed);
+  const mute = results.filter((v) => v.passed === null);
   const open = turns.filter((v) => v.passed === null);
   const at = [...new Set(good.map((v) => v.index + 1))];
   const text = [
@@ -270,11 +357,14 @@ export function evalsRow({
     mute.length > 0 &&
       `${mute.length} of the whole ${one} gave ${mute.every((v) => v.reason) ? "a reason but " : ""}no score.`,
   ].filter(Boolean);
-  const saw =
-    whole.length > 0 || good.some((v) => v.index === over.broke?.index);
+  const saw = whole.length > 0 || good.some((v) => v.index === over.brokeAt);
   return {
     missed:
-      over.failed && saw && !failed.length && !mute.length && !open.length,
+      isBroken({ over, reading }) &&
+      saw &&
+      !failed.length &&
+      !mute.length &&
+      !open.length,
     text: text.join(" "),
   };
 }

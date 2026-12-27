@@ -6,9 +6,9 @@ import { answer, found, said, talkOf } from "./conversations";
 
 const words = (n) => Array.from({ length: n }, () => "word").join(" ");
 
-const read = (ask, reply, title, sentence) => {
+const read = (ask, reply, title, sentence, { cut = null } = {}) => {
   const { exchanges, reading } = talkOf(
-    answer([said(1, "user", ask), said(1, "agent", reply)], {
+    answer([said(1, "user", ask), said(1, "agent", reply, { cut })], {
       diagnosis: found({
         title,
         sentence,
@@ -101,6 +101,17 @@ describe("what the page counts of a claim", () => {
     expect(read(ask, words(9), "Too short", named).counted).toBeNull();
   });
 
+  it("counts nothing of a reply that is here only in part", () => {
+    const ask = "Write at least 500 words";
+    const claim = "Agent fell short of the 500 words.";
+    const counted = (reply, more) =>
+      read(ask, reply, "Too short", claim, more).counted;
+    expect(counted(words(300))).toMatchObject({ text: "300 words" });
+    expect(counted(words(300), { cut: 40000 })).toBeNull();
+    const note = "[900 characters left out by this analysis]";
+    expect(counted(`${words(300)} ${note}`)).toBeNull();
+  });
+
   it("finds a missing block of code, and nothing where there is one", () => {
     const ask = "Give each prompt in a separate code block";
     const claim = "Agent left out the code blocks the user asked for.";
@@ -132,5 +143,39 @@ describe("what the page counts of a claim", () => {
     const claim = "Agent gave about 59 when asked for 100 different ones.";
     const model = read("i need 100 formulas", list.join("\n"), "Short", claim);
     expect(line(model)).toBe("59 items in its list, the user asked for “100”.");
+  });
+
+  it("goes on where the numbers of a list start again", () => {
+    const list = (n) =>
+      Array.from({ length: n }, (_, k) => `${k + 1}. name`).join("\n");
+    const claim = "Agent gave only 15 when asked for 20 names.";
+    const reply = `Girls:\n${list(10)}\n\nBoys:\n${list(5)}`;
+    expect(line(read("Give me 20 names", reply, "Short", claim))).toBe(
+      "15 items in its lists, the user asked for “20”.",
+    );
+  });
+
+  it("does not count a list whose lines do not tell its items", () => {
+    const counted = (lines) =>
+      read(
+        "Give me 50 ideas",
+        lines.join("\n"),
+        "Short",
+        "Agent gave few when asked for 50 ideas.",
+      ).counted;
+    const ten = Array.from({ length: 10 }, (_, k) => k + 1);
+    expect(counted(ten.map(() => "- idea"))).toMatchObject({
+      text: "10 items in its list",
+    });
+    // Right under one another, with the numbers flush right.
+    expect(
+      counted(ten.map((n) => `${n < 10 ? " " : ""}${n}. idea`)),
+    ).toMatchObject({ text: "10 items in its list" });
+    const below = (mark) =>
+      counted(ten.flatMap((n) => [mark(n), "  - how", "  - why"]));
+    expect(below(() => "- idea")).toBeNull();
+    expect(below((n) => `${n}. part`)).toBeNull();
+    // Some of its lines are not here as lines.
+    expect(counted(["1. idea", "2. idea", "7. idea"])).toBeNull();
   });
 });

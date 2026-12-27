@@ -178,6 +178,22 @@ describe("the line above the reply that broke", () => {
     });
   });
 
+  it("has the same colour in the list of the turns as above the reply", () => {
+    const tag = (quotes, more) =>
+      lay(refund({ diagnosis: found({ quotes }), ...more })).turns.get(0).tag;
+    expect(tag([user])).toEqual({
+      text: "broke",
+      red: false,
+      tip: "The reading says it broke here. None of its quotes was found in this turn.",
+    });
+    expect(tag([{ text: "Your refund is done.", turn: 1 }]).red).toBe(true);
+    // A person who names the same turn bears it out.
+    expect(tag([user], { verdicts: [by("Asha", { turn: 1 })] })).toEqual({
+      text: "broke, by Asha",
+      red: true,
+    });
+  });
+
   it("says nothing of a quote that was not found, for it may be of this reply", () => {
     expect(
       lineOf({ text: "Words that are nowhere here", turn: 1 }).notes,
@@ -258,6 +274,17 @@ describe("where it broke", () => {
     const quotes = [{ text: "Question 5", turn: 5 }];
     const diagnosis = { ...reading.diagnosis, quotes };
     expect(readingOver(exchanges, { ...row, diagnosis }).broke).toBeNull();
+    // Nor do words the agent said in several turns.
+    const often = [{ text: "It goes on with more words", turn: 5 }];
+    const by5 = (list) =>
+      readingOver(exchanges, {
+        ...row,
+        diagnosis: { ...reading.diagnosis, quotes: list },
+      }).broke;
+    expect(by5(often)).toBeNull();
+    expect(by5([...often, { text: "Answer 5.", turn: 5 }])).toMatchObject({
+      index: 4,
+    });
   });
 
   it("is a turn of a recorded call by the words quoted, for all are one trace", () => {
@@ -279,6 +306,20 @@ describe("where it broke", () => {
     );
     expect(over.brokeAt).toBe(1);
     expect(over.turns.get(1).tag.text).toBe("broke");
+  });
+
+  it("says over a turn of a long call how many messages are missing", () => {
+    const over = lay(
+      answer([
+        said(1, "user", "Refund it"),
+        said(1, "agent", "Your refund is done."),
+        said(1, "user", "Bye", { omitted_before: 12 }),
+      ]),
+    );
+    expect(over.turns.get(1).above).toBe(
+      "12 messages before this are not shown here, nor counted among the turns.",
+    );
+    expect(over.turns.get(0).above).toBeNull();
   });
 
   it("says from which turn on nothing was read", () => {
