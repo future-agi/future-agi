@@ -4416,7 +4416,9 @@ def read_bounded_filter_page(
                 active_start=request_start,
                 active_end=request_end,
                 result_limit=page_size,
-                timeout_cap_ms=reserved_hydration_ms,
+                timeout_cap_ms=(
+                    reserved_hydration_ms if hydration_deadline_ms is None else None
+                ),
                 use_reserved_query_budget=True,
             )
             expected_by_id = {row_identity(row): row for row in page_rows}
