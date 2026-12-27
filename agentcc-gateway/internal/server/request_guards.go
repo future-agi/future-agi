@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,55 +8,21 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
-const (
-	// MaxCallerMetadataKeys caps the number of distinct caller-supplied metadata
-	// keys accepted per request across the x-agentcc-metadata header and JSON body
-	// metadata object.
-	MaxCallerMetadataKeys = 64
+// MaxCallerMetadataKeys caps the number of distinct caller-supplied metadata
+// keys accepted per request across the x-agentcc-metadata header and JSON body
+// metadata object. The length of a key or a value is no reason to refuse a call.
+const MaxCallerMetadataKeys = 64
 
-	// MaxCallerMetadataKeyLength caps the length, in characters, of each
-	// caller-supplied metadata key.
-	MaxCallerMetadataKeyLength = 64
-
-	// MaxCallerMetadataValueBytes caps the size, in bytes, of each
-	// caller-supplied metadata value: a string's decoded text, or any other
-	// value's JSON text. The agent-context object under metadata.agent or
-	// metadata.omega is typed separately and is not a caller dimension.
-	MaxCallerMetadataValueBytes = 8 << 10
-)
-
-// validateCallerMetadataMap checks one caller metadata object, adding its keys
-// to keys, and returns a 400 invalid_metadata error for a key over
-// MaxCallerMetadataKeyLength characters, a value over
-// MaxCallerMetadataValueBytes, or more than MaxCallerMetadataKeys keys in all.
-func validateCallerMetadataMap(parsed map[string]json.RawMessage, keys map[string]struct{}) *models.APIError {
-	for k, rawVal := range parsed {
-		if utf8.RuneCountInString(k) > MaxCallerMetadataKeyLength {
-			return models.ErrBadRequest(
-				"invalid_metadata",
-				fmt.Sprintf("metadata key exceeds maximum length of %d characters", MaxCallerMetadataKeyLength),
-			)
-		}
-		if !isAgentContextObject(k, rawVal) {
-			size := len(bytes.TrimSpace(rawVal))
-			var text string
-			if err := json.Unmarshal(rawVal, &text); err == nil {
-				size = len(text)
-			}
-			if size > MaxCallerMetadataValueBytes {
-				return models.ErrBadRequest(
-					"invalid_metadata",
-					fmt.Sprintf("metadata value exceeds maximum size of %d bytes", MaxCallerMetadataValueBytes),
-				)
-			}
-		}
+// countCallerMetadata adds the keys of one caller metadata object to keys, and
+// returns a 400 invalid_metadata error for more than MaxCallerMetadataKeys in all.
+func countCallerMetadata(parsed map[string]json.RawMessage, keys map[string]struct{}) *models.APIError {
+	for k := range parsed {
 		keys[k] = struct{}{}
 	}
 	if len(keys) > MaxCallerMetadataKeys {
@@ -145,9 +110,7 @@ func bodyReadRefusal(err error, code, message string) *models.APIError {
 
 // enforceCallerMetadataLimits rejects requests whose caller metadata, in the
 // x-agentcc-metadata header or the JSON request body's metadata field, has
-// more than MaxCallerMetadataKeys keys in all, a key over
-// MaxCallerMetadataKeyLength characters or a value over
-// MaxCallerMetadataValueBytes.
+// more than MaxCallerMetadataKeys keys in all.
 func enforceCallerMetadataLimits(maxBodySize int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -170,7 +133,7 @@ func enforceCallerMetadataLimits(maxBodySize int64) func(http.Handler) http.Hand
 				if int64(len(raw)) <= limit && len(raw) > 0 {
 					var parsed map[string]json.RawMessage
 					if json.Valid(raw) && json.Unmarshal(models.FieldValue(raw, "metadata"), &parsed) == nil && parsed != nil {
-						if apiErr := validateCallerMetadataMap(parsed, keys); apiErr != nil {
+						if apiErr := countCallerMetadata(parsed, keys); apiErr != nil {
 							models.WriteError(w, apiErr)
 							return
 						}
@@ -194,7 +157,7 @@ func headerMetadataError(r *http.Request, keys map[string]struct{}) *models.APIE
 	if err := json.Unmarshal([]byte(headerMeta), &parsed); err != nil || parsed == nil {
 		return nil
 	}
-	return validateCallerMetadataMap(parsed, keys)
+	return countCallerMetadata(parsed, keys)
 }
 
 // bodyReadLimit is the most of a body that is read in front of its handler.

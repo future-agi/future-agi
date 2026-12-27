@@ -8,7 +8,7 @@ import (
 )
 
 func nativeNullableMessagesBody(block, selection string) string {
-	return " \n" + `{"model":"` + postBlockClaude + `","max_tokens":64,"messages":[{"role":"user","content":[` + block + `]}],"tools":[{"name":"keep","input_schema":{}},{"name":"drop","input_schema":{}}],"opaque":{"name":"drop","n":1e+03,"s":"drop"}` + selection + `}` + "\n "
+	return " \n" + `{"model":"` + postBlockClaude + `","max_tokens":64,"messages":[{"role":"user","content":[` + block + `]}],"tools":[{"name":"keep","input_schema":{"type":"object"}},{"name":"drop","input_schema":{"type":"object"}}],"opaque":{"name":"drop","n":1e+03,"s":"drop"}` + selection + `}` + "\n "
 }
 
 func TestNativePolicyDocumentNullableMetadataOutgoing(t *testing.T) {
@@ -28,7 +28,7 @@ func TestNativePolicyDocumentNullableMetadataOutgoing(t *testing.T) {
 				}
 				block := `{"type":"document"` + metadata + `,"source":{"type":"text","media_type":"text/plain","data":"hello"}}`
 				body := nativeNullableMessagesBody(block, "")
-				want := strings.Replace(body, `,{"name":"drop","input_schema":{}}`, "", 1)
+				want := strings.Replace(body, `,{"name":"drop","input_schema":{"type":"object"}}`, "", 1)
 				assertNativeCompatOutgoing(t, g, calls, spy, "/v1/messages", body, want, false)
 			})
 		}

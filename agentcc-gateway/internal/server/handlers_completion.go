@@ -584,6 +584,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		if reported == nil {
 			reported = provisionalUsage
 		}
+		rc.Flags.NoUsageReported = reported == nil
 		bindStreamEvidence(rc, streamAttemptID, streamed.generation, reported)
 		metered = lastUsage
 		if begun {

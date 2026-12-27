@@ -57,7 +57,7 @@ type converseRequest struct {
 	ToolConfig      *converseToolConfig   `json:"toolConfig,omitempty"`
 	OutputConfig    *converseOutputConfig `json:"outputConfig,omitempty"`
 	// AdditionalModelRequestFields goes to the model as it is. Claude reads its
-	// effort there:
+	// effort there, and that it shall call no tool (converse_no_tools.go):
 	// https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html
 	AdditionalModelRequestFields *converseModelFields `json:"additionalModelRequestFields,omitempty"`
 
@@ -66,6 +66,7 @@ type converseRequest struct {
 
 type converseModelFields struct {
 	OutputConfig *bedrockOutputConfig `json:"output_config,omitempty"`
+	ToolChoice   *bedrockToolChoice   `json:"tool_choice,omitempty"`
 }
 
 type converseOutputConfig struct {
@@ -294,7 +295,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 				ToolSpec: &converseToolSpec{
 					Name:        t.Function.Name,
 					Description: t.Function.Description,
-					InputSchema: converseSchema{JSON: t.Function.Parameters},
+					InputSchema: converseSchema{JSON: models.FunctionSchema(t.Function.Parameters, t.Function.Strict)},
 					Strict:      t.Function.Strict,
 				},
 			})
@@ -312,6 +313,16 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	}
 	if effort := models.BedrockClaudeEffort(req); effort != "" {
 		cr.AdditionalModelRequestFields = &converseModelFields{OutputConfig: &bedrockOutputConfig{Effort: effort}}
+	}
+
+	switch {
+	case cr.ToolConfig == nil:
+		cr.Messages = withoutToolBlocks(cr.Messages)
+	case takesClaudesNone(modelID, req):
+		if cr.AdditionalModelRequestFields == nil {
+			cr.AdditionalModelRequestFields = &converseModelFields{}
+		}
+		cr.AdditionalModelRequestFields.ToolChoice = &bedrockToolChoice{Type: "none"}
 	}
 
 	if cr.ToolConfig != nil {

@@ -2,10 +2,12 @@ package budget
 
 import (
 	"context"
+	"math"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -73,5 +75,38 @@ func TestOME1479_ModelDBPricesNewFrontierModels(t *testing.T) {
 		if !ok || !info.Pricing.HasPricing() {
 			t.Fatalf("modeldb missing pricing for %q (ok=%v info=%+v)", id, ok, info)
 		}
+	}
+}
+
+// The table has no Azure price for gpt-6.2-sol. An own-key call to it counts
+// the list price of the tokens it used, toward a budget that blocks (not the
+// worst case held before the call) and toward one that only warns (not zero).
+func TestOwnKeyCallWithoutAProviderPriceCountsTheTokensItUsed(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	want, ok := db.CalculateCost("gpt-6.2-sol", 100, 200, modeldb.CostOptions{})
+	if !ok || want >= 0.64 {
+		t.Fatalf("gpt-6.2-sol list cost = %v (%t)", want, ok)
+	}
+	for _, action := range []string{tenant.BudgetActionBlock, tenant.BudgetActionWarn, tenant.BudgetActionThrottle} {
+		t.Run(action, func(t *testing.T) {
+			store := testTenantStore("org-azure", &tenant.BudgetsConfig{
+				Enabled: true, DefaultPeriod: "monthly", OrgLimit: 500, HardLimit: action == tenant.BudgetActionBlock, Action: action,
+			})
+			budget := New(nil, NewPricingLookup(nil), false, store)
+			budget.SetAdmissionEstimator(fixedEstimate(0.64))
+			cost := costplugin.New(true, func() *modeldb.ModelDB { return db }, store, nil)
+			for range 3 {
+				rc := makeRC("gpt-6.2-sol", "azure", map[string]string{tenant.MetadataKeyOrgID: "org-azure"})
+				if res := budget.ProcessRequest(context.Background(), rc); res.Error != nil {
+					t.Fatalf("refused: %v", res.Error)
+				}
+				rc.Response = &models.ChatCompletionResponse{Usage: models.MeasuredUsage(100, 200)}
+				cost.ProcessResponse(context.Background(), rc) // before the budget, as the engine runs them
+				budget.ProcessResponse(context.Background(), rc)
+			}
+			if got := counted(budget, "org-azure", "org", ""); math.Abs(got-3*want) > 1e-9 {
+				t.Fatalf("budget counted $%v for three calls, want $%v", got, 3*want)
+			}
+		})
 	}
 }

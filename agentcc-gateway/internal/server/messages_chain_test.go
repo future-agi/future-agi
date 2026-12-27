@@ -228,6 +228,23 @@ func TestMessagesThreadGoesOutAsWrittenBesideAChain(t *testing.T) {
 	}
 }
 
+// A max_tokens below 1 is no reason to send the body as written, which Anthropic would
+// refuse: beside a chain the model gets the adapter's own limit, and a header says so.
+func TestAMessagesLimitBelowOneBesideAChain(t *testing.T) {
+	for _, limit := range []string{"0", "-1", "null"} {
+		host := startMessagesHost(t, func(sent string, _ int, stream bool) (int, string) { return http.StatusOK, chainAnswer(sent, stream) })
+		srv := chainGateway(t, host, host, r7StartUpstream(t, nil), `"model_fallbacks":{"org-model":["gpt-other","org-model-2"]}`)
+		w := postMessages(t, srv, "/v1/messages", r7CustA, `{"model":"org-model","max_tokens":`+limit+`,"messages":[{"role":"user","content":"hello"}]}`)
+		drops := "max_tokens_unsupported"
+		if limit == "null" {
+			drops = ""
+		}
+		if bodies, _, _, _ := host.calls(); w.Code != http.StatusOK || len(bodies) != 1 || !strings.Contains(bodies[0], `"max_tokens":4096`) || w.Header().Get("x-agentcc-translation-drops") != drops {
+			t.Errorf("max_tokens %s: %d, header %q, sent %q: %s", limit, w.Code, w.Header().Get("x-agentcc-translation-drops"), bodies, w.Body)
+		}
+	}
+}
+
 // A body that goes out as written cannot be lowered to fit a maximum price, so a
 // request that names one is refused before any provider is called, as it is without
 // a chain.

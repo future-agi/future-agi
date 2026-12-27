@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -52,6 +53,12 @@ func newOwnOpenAI(t *testing.T, routing *tenant.RoutingConfig, listed ...string)
 
 func newOwnOpenAIWith(t *testing.T, redis *redisstate.Client, prefix string, routing *tenant.RoutingConfig, listed ...string) *ownOpenAI {
 	t.Helper()
+	return newVendorAt(t, "openai", "openai", "http://api.openai.com", redis, prefix, routing, listed...)
+}
+
+// newVendorAt is newOwnOpenAIWith for the provider id in this form at this address.
+func newVendorAt(t *testing.T, id, format, address string, redis *redisstate.Client, prefix string, routing *tenant.RoutingConfig, listed ...string) *ownOpenAI {
+	t.Helper()
 	g := &ownOpenAI{}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -64,6 +71,9 @@ func newOwnOpenAIWith(t *testing.T, redis *redisstate.Client, prefix string, rou
 			Stream bool   `json:"stream"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		if _, deployment, ok := strings.Cut(r.URL.Path, "/deployments/"); ok { // Azure's form
+			req.Model, _, _ = strings.Cut(deployment, "/")
+		}
 		g.mu.Lock()
 		g.asked = append(g.asked, req.Model)
 		g.mu.Unlock()
@@ -93,7 +103,7 @@ func newOwnOpenAIWith(t *testing.T, redis *redisstate.Client, prefix string, rou
 	if len(listed) == 0 {
 		listed = []string{"gpt-4-turbo", "gpt-6-luna", "gpt-4-0125-preview", "gpt-3.5-turbo-instruct", "text-similarity-ada-001", "gpt-5.2-codex", "gpt-4-unknown"}
 	}
-	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: "http://api.openai.com", APIKey: "sk-fixture", APIFormat: "openai", Models: listed,
+	cfg.Providers[id] = config.ProviderConfig{BaseURL: address, APIKey: "sk-fixture", APIFormat: format, Models: listed,
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
 		}}
@@ -200,6 +210,63 @@ func TestAModelPastItsDayIsStillAskedFor(t *testing.T) {
 	list := g.ask(http.MethodGet, "/v1/models", "").Body.String()
 	if strings.Contains(list, `"gpt-4-turbo"`) || !strings.Contains(list, `"gpt-6-luna"`) {
 		t.Errorf("the list: %s", list)
+	}
+}
+
+// Azure and OpenRouter refuse a model past their day themselves as well, each in words of
+// its own. The call is sent, so a fallback still runs; without one the client is told the
+// day and the replacement.
+func TestAModelPastItsDayAtAzureAndOpenRouter(t *testing.T) {
+	azure := openAIRefusal{http.StatusGone, `{"error":{"code":"ModelRetired","message":"This model is retired."}}`}
+	for _, tc := range []struct {
+		id, format, address, model string
+		gone                       openAIRefusal
+		day, replacement           string
+	}{
+		{"azure", "azure", "http://team.openai.azure.com", "gpt-5", azure, "2027-02-09", "gpt-6.2-sol"},
+		{"azure", "azure", "http://team.openai.azure.com", "gpt-5-nano-2025-08-07", azure, "2027-02-09", "gpt-6-luna"},
+		{"openrouter", "openai", "http://openrouter.ai/api", "mistralai/codestral-2508",
+			openAIRefusal{http.StatusNotFound, `{"error":{"message":"No endpoints found for mistralai/codestral-2508.","code":404}}`}, "2026-12-31", "devstral-latest"},
+	} {
+		for _, fallback := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, fallback %t", tc.model, fallback), func(t *testing.T) {
+				routing := &tenant.RoutingConfig{FallbackEnabled: true, Failover: &tenant.FailoverConfig{Enabled: true, OnStatusCodes: []int{404, 410}}}
+				if fallback {
+					routing.ModelFallbacks = map[string][]string{tc.model: {"gpt-6-luna"}}
+				}
+				g := newVendorAt(t, tc.id, tc.format, tc.address, nil, "", routing, tc.model, "gpt-6-luna")
+				day, err := time.Parse(time.DateOnly, tc.day)
+				if err != nil {
+					t.Fatal(err)
+				}
+				clock := &catalogClock{t: day.Add(-time.Hour)}
+				g.srv.handlers.catalog = catalog.NewStore()
+				if err := g.srv.handlers.catalog.Configure(catalog.Options{Now: clock.Now}); err != nil {
+					t.Fatal(err)
+				}
+				ask := func() *httptest.ResponseRecorder {
+					return g.ask(http.MethodPost, "/v1/chat/completions", strings.Replace(chatFor, "MODEL", tc.model, 1))
+				}
+				if w := ask(); w.Code != http.StatusOK || g.took() != tc.model {
+					t.Errorf("before its day: %d: %s", w.Code, w.Body)
+				}
+				clock.t = day
+				if w := ask(); w.Code != http.StatusOK || g.took() != tc.model {
+					t.Errorf("still served on its day: %d: %s", w.Code, w.Body)
+				}
+				g.refusals = map[string]openAIRefusal{tc.model: tc.gone}
+				w, status, asked := ask(), http.StatusGone, tc.model
+				if fallback {
+					status, asked = http.StatusOK, tc.model+" gpt-6-luna"
+				}
+				if took := g.took(); w.Code != status || took != asked {
+					t.Errorf("gone: %d after %q, want %d after %q: %s", w.Code, took, status, asked, w.Body)
+				}
+				if !fallback && (!strings.Contains(w.Body.String(), `"code":"model_expired"`) || !strings.Contains(w.Body.String(), "was shut down on "+tc.day+"; use "+tc.replacement+" instead")) {
+					t.Errorf("the client reads %s", w.Body)
+				}
+			})
+		}
 	}
 }
 

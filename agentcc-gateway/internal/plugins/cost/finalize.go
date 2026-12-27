@@ -229,6 +229,9 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 		if !c.managed && !prepaidKey(rc) && p.priceAfterMiss(rc, &priced, usage, listSource, serving, modality, orgPricingSnapshot, &c) {
 			return c
 		}
+		if !c.managed && !modality && usage != nil && listSource == models.CostSourceUnpriced && p.priceAtListPrice(rc, &priced, usage, serving, &c) {
+			return c
+		}
 		if c.managed {
 			countUnpricedManaged()
 			slog.Warn("managed attempt has no price; it was not billed",
@@ -394,11 +397,13 @@ func (p *Plugin) priceBYOKTokens(rc *models.RequestContext, a *models.Attempt, p
 				}
 			}
 		}
-		for _, model := range orgCandidates {
-			if cat, ok := db.ProviderPricingAt(model, a.Provider, table, billingTime(rc)); ok && cat.InputPerToken > 0 {
-				input := cat.OrgPromptCost(prompt, opts, card.Prompt)
-				output := float64(completion) * card.Completion
-				return input + output, true, true
+		for _, list := range []*modeldb.ModelDB{db, db.WithListPrices()} {
+			for _, model := range orgCandidates {
+				if cat, ok := list.ProviderPricingAt(model, a.Provider, table, billingTime(rc)); ok && cat.InputPerToken > 0 {
+					input := cat.OrgPromptCost(prompt, opts, card.Prompt)
+					output := float64(completion) * card.Completion
+					return input + output, true, true
+				}
 			}
 		}
 	}
