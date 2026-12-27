@@ -35,6 +35,8 @@ const spread = (inset) => ({
   position: "absolute",
   inset,
 });
+// A flat line around a box that takes no room of its own; never a shadow.
+const ring = (width, color) => `0 0 0 ${width} ${color}`;
 const COARSE = "@media (pointer: coarse)";
 const CALM = "@media (prefers-reduced-motion: reduce)";
 const CONTRAST = "@media (forced-colors: active)";
@@ -287,11 +289,11 @@ const marks = {
   "& .hit": {
     color: "inherit",
     bgcolor: "var(--ds-accent-subtle)",
-    boxShadow: "0 0 0 1px var(--ds-accent-border)",
+    boxShadow: ring("1px", "var(--ds-accent-border)"),
     borderRadius: "2px",
     "&[data-active='true']": {
       bgcolor: "var(--ds-accent-border)",
-      boxShadow: "0 0 0 1.5px var(--ds-accent-solid)",
+      boxShadow: ring("1.5px", "var(--ds-accent-solid)"),
     },
   },
   "@keyframes reader-flash": {
@@ -474,7 +476,9 @@ const rail = {
       borderRadius: RADIUS.md,
     },
     "& ol button.skip": { minWidth: 24, p: 0, color: "text.tertiary" },
-    "& ol .has": { boxShadow: "inset 0 0 0 1px var(--ds-accent-border)" },
+    "& ol .has": {
+      boxShadow: `inset ${ring("1px", "var(--ds-accent-border)")}`,
+    },
     "& ol .pick": {
       boxShadow: (theme) => `inset 0 0 0 1px ${theme.palette.border.strong}`,
     },
@@ -541,8 +545,10 @@ const words = {
     // reads of it.
     "&[data-now]": {
       borderRadius: RADIUS.sm,
-      boxShadow:
-        "0 0 0 4px var(--ds-accent-subtle), 0 0 0 5px var(--ds-accent-border)",
+      boxShadow: [
+        ring("4px", "var(--ds-accent-subtle)"),
+        ring("5px", "var(--ds-accent-border)"),
+      ].join(", "),
     },
   },
   "& .turn:hover .late, & .turn:focus-within .late, & .turn:hover .cp, & .turn:focus-within .cp":
