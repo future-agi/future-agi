@@ -228,7 +228,8 @@ def topic_eval(project, ids: list[str]) -> dict | None:
     one that answers before a paused one, one that answers them all before one
     that answers a share (``sampling_rate``), then the one that began last
     (``_began``): of two paused ones, the one whose place the other had taken is
-    the topic's once the question was changed back to it. ``run_id`` is
+    the topic's once the question was changed back to it, and not before,
+    whatever share either answered. ``run_id`` is
     the run on the topic it was made with, while that still answers;
     ``answers_id`` the same run as long as Ask holds its answers; and
     ``shared`` whether the question was asked outside the topic too, of another
@@ -245,9 +246,12 @@ def topic_eval(project, ids: list[str]) -> dict | None:
         if not _narrowed(task.filters)
     ]
     live.sort(key=_began, reverse=True)
-    live.sort(
-        key=lambda task: (task.status not in ANSWERING, _answered_share(task) != 100)
-    )
+
+    def rank(task) -> tuple[bool, bool]:
+        answers = task.status in ANSWERING
+        return not answers, answers and _answered_share(task) != 100
+
+    live.sort(key=rank)
     configs = list({config.id for task in live for config in task.evals.all()})
     if not configs:
         return None
