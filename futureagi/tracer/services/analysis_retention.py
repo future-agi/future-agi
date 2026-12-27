@@ -22,6 +22,7 @@ from django.db.models import BooleanField, Count, Exists, F, Min, OuterRef, Q
 from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
+from tfc.retention_switch import in_time
 from tfc.routers import primary_required
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.insights import (
@@ -503,19 +504,20 @@ def count_expired_analysis(
     )
     dates = {
         run_id: date
-        for run_id, date in _insights_to_date(organization_id, cutoff)
+        for run_id, date in in_time(_insights_to_date(organization_id, cutoff))
         if date is None or date < cutoff
     }
     dated = [date for date in dates.values() if date is not None]
     pairs = [
         arrived
-        for page in _expired_why_explanations(organization_id, cutoff)
+        for page in in_time(_expired_why_explanations(organization_id, cutoff))
         for _, arrived in page
     ]
     facts = quotes = 0
     oldest_fact = None
     erasure = _topic_erasure()
-    for project_id, expired in _expired_topic_facts(organization_id, cutoff):
+    topics = in_time(_expired_topic_facts(organization_id, cutoff))
+    for project_id, expired in topics:
         found = list(expired.values_list("unit_id", "started_at"))
         facts += len(found)
         oldest_fact = oldest_source(oldest_fact, *(started for _, started in found))

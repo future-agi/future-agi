@@ -7,7 +7,8 @@ who runs the installation turns it on with ``RETENTION_DELETES_DATA``, after a l
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, TypeVar
@@ -63,13 +64,26 @@ class Expired:
     hidden: int | None
 
 
+def in_time(items: Iterable[T]) -> Iterator[T]:
+    """``items`` for a count of many short statements, until they take too long
+    together. ``within_limit`` then gives the count up."""
+    end = time.monotonic() + COUNT_LIMIT_MS / 1000
+    for item in items:
+        if time.monotonic() > end:
+            raise TimeoutError
+        yield item
+
+
 def within_limit(count: Callable[[], T], using: str = DEFAULT_DB_ALIAS) -> T | None:
-    """``count()``, or None when one of its statements takes too long."""
+    """``count()``, or None when one of its statements, or a loop of it that goes
+    through ``in_time``, takes too long."""
     try:
         with transaction.atomic(using=using):
             with connections[using].cursor() as cursor:
                 cursor.execute("SET LOCAL statement_timeout = %s", [COUNT_LIMIT_MS])
             return count()
+    except TimeoutError:
+        return None
     except OperationalError as exc:
         cause = exc.__cause__
         code = getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)

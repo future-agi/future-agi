@@ -11,6 +11,7 @@ import json
 from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 from django.apps import apps
@@ -413,17 +414,22 @@ def test_a_count_that_takes_too_long_is_given_up():
     assert AgentccRequestLog._base_manager.filter(organization=org).count() == len(AGES)
 
 
-def test_what_was_written_about_traces_is_given_up_as_one_line():
+@pytest.mark.parametrize("slow", ["one statement", "many short ones"])
+def test_what_was_written_about_traces_is_given_up_as_one_line(slow):
     """A kind that was not counted must not read as nothing."""
     org_id = str(_company("slow")[0].pk)
 
-    def slow(**_asked):
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_sleep(1)")
+    def reports(*_asked):
+        for _ in range(100):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_sleep(%s)", [1 if slow == "one statement" else 0.01]
+                )
+            yield uuid4(), None
 
     with (
-        patch.object(retention_switch, "COUNT_LIMIT_MS", 50),
-        patch.object(analysis_retention, "count_expired_analysis", slow),
+        patch.object(retention_switch, "COUNT_LIMIT_MS", 200),
+        patch.object(analysis_retention, "_insights_to_date", reports),
     ):
         lines = dre.count_expired_analysis(org_id, 30)
 
