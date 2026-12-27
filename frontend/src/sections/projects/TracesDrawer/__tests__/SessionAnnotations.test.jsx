@@ -62,7 +62,8 @@ const open = async (given = {}, props = {}) => {
 const annotate = () =>
   fireEvent.click(screen.getByRole("button", { name: /^Annotate/ }));
 const form = () => screen.findByTestId("session-annotate-form");
-const card = (name) => screen.getByRole("group", { name: new RegExp(`^${name}, label`) });
+const card = (name) =>
+  screen.getByRole("group", { name: new RegExp(`^${name}, label`) });
 const press = (name, choice) => {
   const found = ["button", "radio", "checkbox"].flatMap((role) =>
     within(card(name)).queryAllByRole(role, { name: choice }),

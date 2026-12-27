@@ -732,7 +732,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
                   labels={labels}
                   answers={answers}
                   // Until it is known there may be one: a press waits for it.
-                hasNext={Boolean(near?.nextId || near?.waiting)}
+                  hasNext={Boolean(near?.nextId || near?.waiting)}
                   onNext={() => step(1)}
                   onClose={() => label(false)}
                   onAddLabel={() => setAdding(true)}

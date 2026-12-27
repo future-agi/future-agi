@@ -34,8 +34,7 @@ vi.mock("src/utils/utils", async (original) => ({
 
 const A = SESSION(1);
 const B = SESSION(2);
-const two = () =>
-  serve({ sessions: { [A]: traceRows(3), [B]: traceRows(2) } });
+const two = () => serve({ sessions: { [A]: traceRows(3), [B]: traceRows(2) } });
 const show = (props = {}) =>
   render(
     <TracesDrawer
@@ -113,7 +112,9 @@ describe("The bar", () => {
     });
     show();
     await showsTurns([1, 2, 3]);
-    expect(screen.getByTestId("session-facts")).not.toHaveTextContent(/\$|N\/A/);
+    expect(screen.getByTestId("session-facts")).not.toHaveTextContent(
+      /\$|N\/A/,
+    );
     fireEvent.click(button(/^Details of this session/));
     const box = screen.getByRole("dialog", { name: "Details of this session" });
     expect(box).not.toHaveTextContent(/Cost|Duration|Tokens|User/);
@@ -214,7 +215,9 @@ describe("The bar", () => {
       targetId: A,
     });
     fireEvent.click(inMenu("Share..."));
-    expect(screen.getByTestId("share-dialog")).toHaveTextContent(`session:${A}`);
+    expect(screen.getByTestId("share-dialog")).toHaveTextContent(
+      `session:${A}`,
+    );
   });
 
   it("copies the link of the session, and of the turn one is on", async () => {
@@ -251,6 +254,7 @@ describe("The bar", () => {
 });
 
 describe("The keys", () => {
+  // eslint-disable-next-line react/prop-types -- a page for these tests
   const Page = ({ onPageKey, ...props }) => {
     const [open, setOpen] = useState(true);
     React.useEffect(() => {
@@ -271,7 +275,6 @@ describe("The keys", () => {
       </>
     );
   };
-  // eslint-disable-next-line react/prop-types
   const begin = async (props) => {
     const heard = vi.fn();
     const server = two();
@@ -459,7 +462,8 @@ describe("A session opened at one of its turns", () => {
     serve({ sessions: { [A]: traceRows(6, () => ({ output: long })) } });
     show({ at: { traceId: TRACE(4) } });
     await waitFor(() => expect(selected()).toBe(4));
-    const isOpen = (el) => el.querySelector(".reply").classList.contains("open");
+    const isOpen = (el) =>
+      el.querySelector(".reply").classList.contains("open");
     screen
       .getAllByTestId("session-trace")
       .forEach((el) => expect(isOpen(el)).toBe(el.dataset.traceIndex === "3"));

@@ -27,7 +27,7 @@ import { cap, dateOf, factsLine } from "./screenWords";
 
 const DOWN = "solar:alt-arrow-down-linear";
 
-export const KEYS = [
+const KEYS = [
   ["J, K", "Next, previous session"],
   ["Shift J, Shift K", "Next, previous turn"],
   ["O", "Open the trace of the turn one is on"],

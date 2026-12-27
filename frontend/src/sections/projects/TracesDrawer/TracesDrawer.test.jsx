@@ -144,7 +144,9 @@ describe("Prev and Next", () => {
     async (projectId) => {
       const context = { ...LIST, project_id: projectId };
       const server = serve(three());
-      render(drawer({ rowData: { session_id: B }, navigationContext: context }));
+      render(
+        drawer({ rowData: { session_id: B }, navigationContext: context }),
+      );
       await canPress("Next");
       expect(button("Prev")).toBeEnabled();
       pressNext();
@@ -269,7 +271,8 @@ describe("A list belongs to the workspace it was read in", () => {
   ])("shows nothing with %s", async (_name, workspace, change) => {
     app.workspace = workspace;
     const server = serve(three());
-    const context = change === null || change === LIST ? change : { ...LIST, ...change };
+    const context =
+      change === null || change === LIST ? change : { ...LIST, ...change };
     render(drawer({ navigationContext: context }));
     await isClosed(server);
   });
@@ -278,7 +281,10 @@ describe("A list belongs to the workspace it was read in", () => {
     "never shows what stands in for the words while others are read: another %s",
     async (change) => {
       const server = serve({
-        sessions: { [A]: traceRows(3, () => ({ input: "Old words" })), [B]: [] },
+        sessions: {
+          [A]: traceRows(3, () => ({ input: "Old words" })),
+          [B]: [],
+        },
       });
       const queryClient = new QueryClient({
         defaultOptions: {
@@ -316,7 +322,8 @@ describe("A list belongs to the workspace it was read in", () => {
 });
 
 describe("Page by page", () => {
-  const long = (n) => serve({ sessions: { [A]: traceRows(n), [B]: traceRows(25) } });
+  const long = (n) =>
+    serve({ sessions: { [A]: traceRows(n), [B]: traceRows(25) } });
   const pagesOf = (server, id = 0) =>
     server
       .words()
@@ -436,11 +443,13 @@ describe("Page by page", () => {
       render(drawer());
       await showsTurns(upTo(10));
       await loadAll();
-      expect(await screen.findByText(/Couldn't load more traces/)).toBeVisible();
+      expect(
+        await screen.findByText(/Couldn't load more traces/),
+      ).toBeVisible();
       expect(pagesOf(server)).toEqual([0, 1, 2]);
-      expect(screen.getByTestId("session-search-scope-notice")).toHaveTextContent(
-        "Searched 20 of 44 turns.",
-      );
+      expect(
+        screen.getByTestId("session-search-scope-notice"),
+      ).toHaveTextContent("Searched 20 of 44 turns.");
     });
 
     it("stops at 200 traces, also when more is asked for", async () => {

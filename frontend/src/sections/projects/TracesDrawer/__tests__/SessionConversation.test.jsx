@@ -82,9 +82,9 @@ describe("The words of a session", () => {
   it("stand turn by turn in their order, each side with its name", async () => {
     open(REFUND);
     await showsTurns([1, 2, 3]);
-    expect(attrs(screen.getAllByTestId("session-trace"), "data-trace-id")).toEqual(
-      [TRACE(1), TRACE(2), TRACE(3)],
-    );
+    expect(
+      attrs(screen.getAllByTestId("session-trace"), "data-trace-id"),
+    ).toEqual([TRACE(1), TRACE(2), TRACE(3)]);
     expect(
       screen
         .getAllByTestId("session-turn")
@@ -107,7 +107,9 @@ describe("The words of a session", () => {
   });
 
   it("read a reply as Markdown, and what the user typed as it is", async () => {
-    open([traceRow(0, { input: "**bold** and _em_", output: "# A **reply**" })]);
+    open([
+      traceRow(0, { input: "**bold** and _em_", output: "# A **reply**" }),
+    ]);
     await showsTurns([1]);
     const [user, agent] = screen.getAllByTestId("session-turn");
     expect(user).toHaveTextContent("**bold** and _em_");
@@ -116,7 +118,9 @@ describe("The words of a session", () => {
   });
 
   it("show both sides as they were sent with Raw text, until it is switched off", async () => {
-    open([traceRow(0, { input: "**bold** and _em_", output: "# A **reply**" })]);
+    open([
+      traceRow(0, { input: "**bold** and _em_", output: "# A **reply**" }),
+    ]);
     await showsTurns([1]);
     fireEvent.click(button("More"));
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Raw text" }));
@@ -237,7 +241,10 @@ describe("The turns beside the words", () => {
   it("list what the user wrote with one figure, and lead there", async () => {
     open([
       traceRow(0, { input: "First thing" }),
-      traceRow(1, { input: "Second thing", metrics: { total_latency_ms: 2500 } }),
+      traceRow(1, {
+        input: "Second thing",
+        metrics: { total_latency_ms: 2500 },
+      }),
     ]);
     await showsTurns([1, 2]);
     expect(list()).toHaveTextContent(
@@ -340,7 +347,9 @@ describe("The tool calls of a turn", () => {
     ).toBeTruthy();
     fireEvent.click(found);
     expect(found).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("shipped", { selector: "pre, pre *" })).toBeVisible();
+    expect(
+      screen.getByText("shipped", { selector: "pre, pre *" }),
+    ).toBeVisible();
 
     fireEvent.click(line);
     expect(screen.queryByRole("button", { name: /find_order/ })).toBeNull();
@@ -352,7 +361,9 @@ describe("The tool calls of a turn", () => {
   it("say that they could not be read, and are read again", async () => {
     const { server } = open(rows, {}, { details });
     await showsTurns([1, 2]);
-    const again = server.refuse(({ path }) => path.startsWith("/tracer/trace/"));
+    const again = server.refuse(({ path }) =>
+      path.startsWith("/tracer/trace/"),
+    );
     fireEvent.click(button("2 tool calls, send_email failed"));
     expect(
       await screen.findByText(/Couldn't load the tool calls/),
@@ -499,9 +510,9 @@ describe("The search in the words", () => {
 
   it("says how far it reaches only while that is not everything", async () => {
     const { server } = await begin(traceRows(24));
-    expect(screen.queryByTestId("session-search-scope-notice")).toHaveTextContent(
-      "Searched 10 of 24 turns.",
-    );
+    expect(
+      screen.queryByTestId("session-search-scope-notice"),
+    ).toHaveTextContent("Searched 10 of 24 turns.");
     vi.useRealTimers();
     type("question 2");
     await waitFor(() => expect(said()).toBe("1 match"));

@@ -894,7 +894,10 @@ describe("recordedCall", () => {
 
   it.each([
     ["another key beside the transcript", '{"transcript":[],"id":1}'],
-    ["messages that keep their words elsewhere", '{"transcript":[{"role":"user","text":"Hi"}]}'],
+    [
+      "messages that keep their words elsewhere",
+      '{"transcript":[{"role":"user","text":"Hi"}]}',
+    ],
     ["no messages", '{"transcript":[]}'],
     ["broken JSON", '{"transcript":[{"role":"user"'],
   ])("is not %s", (_name, input) => {

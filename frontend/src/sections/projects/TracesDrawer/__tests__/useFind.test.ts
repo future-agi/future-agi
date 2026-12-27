@@ -15,7 +15,8 @@ const find = (
   given: ReturnType<typeof turns>,
   query: string,
   more: Partial<Parameters<typeof search>[2]> = {},
-) => search(given, query, { raw: false, current: null, callsOpen: NONE, ...more });
+) =>
+  search(given, query, { raw: false, current: null, callsOpen: NONE, ...more });
 /** `[turn, message, start, end, number]` of each match. */
 const places = (found: ReturnType<typeof find>) =>
   [...found.finds].flatMap(([turn, one]) =>
@@ -60,7 +61,10 @@ describe("search", () => {
   });
 
   it("counts words of a reply that run across its signs only as it reads", () => {
-    const given = turns(["", "Set **the `limit` higher**, see [the docs](https://a.b)"]);
+    const given = turns([
+      "",
+      "Set **the `limit` higher**, see [the docs](https://a.b)",
+    ]);
     expect(find(given, "the limit higher").total).toBe(1);
     expect(find(given, "see the docs").total).toBe(1);
     // Raw shows the signs, and then they count.
@@ -108,7 +112,10 @@ describe("search", () => {
     expect(second.finds.get(1)).not.toBe(first.finds.get(1));
     expect(second.finds.get(1)?.current).toBe(2);
     // More turns came in: those before them are not drawn again.
-    const more = [...REFUND, ...turns(["a", "b"], ["c", "d"], ["refund", ""]).slice(2)];
+    const more = [
+      ...REFUND,
+      ...turns(["a", "b"], ["c", "d"], ["refund", ""]).slice(2),
+    ];
     const third = find(more, "refund", { kept, was: second, current: 2 });
     expect(third.finds.get(0)).toBe(second.finds.get(0));
     expect(third.finds.get(1)).toBe(second.finds.get(1));

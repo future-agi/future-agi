@@ -66,15 +66,12 @@ vi.mock("src/components/traceDetailDrawer/AddLabelDrawer", () => ({
     return open ? <div data-testid="add-label-drawer" /> : null;
   },
 }));
-vi.mock(
-  "src/components/traceDetailDrawer/addToDataset/add-dataset",
-  () => ({
-    default: (props) => {
-      app.dataset = props;
-      return <div data-testid="add-dataset">{props.about}</div>;
-    },
-  }),
-);
+vi.mock("src/components/traceDetailDrawer/addToDataset/add-dataset", () => ({
+  default: (props) => {
+    app.dataset = props;
+    return <div data-testid="add-dataset">{props.about}</div>;
+  },
+}));
 
 const uuid = (kind, n) =>
   `${kind}0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

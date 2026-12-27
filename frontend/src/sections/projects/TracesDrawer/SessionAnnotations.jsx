@@ -21,7 +21,7 @@ import { kbdSx } from "./screenStyles";
 const starsOf = (settings) => Number(settings?.no_of_stars) || DEFAULT_STARS;
 
 /** An answer in short: "4 of 5", "Yes", "Partly resolved". */
-export function answerWords({ type, settings, value }) {
+function answerWords({ type, settings, value }) {
   if (value === null || value === undefined) return "";
   if (type === "star") return `${value.rating} of ${starsOf(settings)}`;
   if (type === "thumbs_up_down") return value.value === "up" ? "Yes" : "No";
