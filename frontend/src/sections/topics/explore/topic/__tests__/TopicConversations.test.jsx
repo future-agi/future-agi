@@ -211,7 +211,7 @@ describe("the topic's conversation cards", () => {
     mount({ lens: "short" });
     fireEvent.mouseEnter(card("Refund claimed too early"));
     expect(h.ahead).toHaveBeenCalledWith(
-      { projectId: "p1", lens: "short" },
+      { projectId: "p1", lens: "short", one: "session" },
       "u1",
     );
   });

@@ -4,9 +4,17 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ get: vi.fn() }));
-vi.mock("src/utils/axios", () => ({ default: { get: h.get } }));
+const h = vi.hoisted(() => ({ get: vi.fn(), read: vi.fn() }));
+vi.mock("src/utils/axios", () => ({
+  default: { get: h.get },
+  readQuery: h.read,
+  endpoints: { project: { traceSessionQuery: (id) => `/words/${id}` } },
+}));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({ currentWorkspaceId: "w1" }),
+}));
 
+import { transcriptQuery } from "../../explore/api/topicSessionsApi";
 import useConversationWalk, {
   awayWords,
   BADLY,
@@ -26,7 +34,8 @@ const sessions = (match) =>
   asked.filter(
     ({ url, params }) => url.includes("/sessions/") && match(params),
   );
-// The words read ahead, or with `false` the readings.
+// What was asked of the transcript endpoint: a run with its words, or with
+// `false` a session's reading alone.
 const transcripts = (words) =>
   asked
     .filter(
@@ -34,12 +43,24 @@ const transcripts = (words) =>
         url.endsWith("/transcript/") && params.words === words,
     )
     .map(({ params }) => params.unit_id);
+// The sessions whose words were asked for.
+const wordsOf = () => h.read.mock.calls.map(([url]) => url.split("/").at(-1));
+/** The screen has the first words of a session. */
+const arrive = (client, id) =>
+  act(async () => {
+    client.setQueryData(["traceSession", "words", id, undefined, "w1", null], {
+      pages: [{}],
+      pageParams: [0],
+    });
+  });
 
 beforeEach(() => {
   localStorage.clear();
   asked = [];
   listed = ids;
   held = null;
+  h.read.mockReset();
+  h.read.mockResolvedValue({ data: { result: { response: [] } } });
   h.get.mockReset();
   h.get.mockImplementation((url, { params, signal }) => {
     asked.push({ url, params, signal });
@@ -70,7 +91,6 @@ function mount(id, props = {}) {
         topicId: "t1",
         range,
         lens: "want",
-        loaded: true,
         ...props,
         ...extra,
       }),
@@ -220,18 +240,37 @@ describe("the list a conversation was opened from", () => {
     expect(result.current).toMatchObject({ prevId: "u30", nextId: null });
   });
 
-  it("reads the neighbours ahead once the open one is there", async () => {
-    const { result, rerender } = mount("u5", { loaded: false });
+  it("reads the next session ahead once the words of the open one are there", async () => {
+    const { result, rerender, client } = mount("u5");
+    await waitFor(() => expect(result.current.rowAt(5)).toBeTruthy());
+    expect(wordsOf()).toEqual([]);
+    expect(transcripts(false)).toEqual([]);
+    await arrive(client, "u5");
+    // By the query the screen itself reads it by, without looking for what is
+    // beside it in a list of the server's, and what the AI made of it.
+    await waitFor(() => expect(wordsOf()).toEqual(["u6"]));
+    expect(h.read.mock.calls[0][1].params).toMatchObject({
+      page_number: 0,
+      navigation: "none",
+    });
+    await waitFor(() => expect(transcripts(false)).toEqual(["u6"]));
+    // One further: only the one after it is read.
+    rerender({ id: "u6" });
+    await waitFor(() => expect(wordsOf()).toEqual(["u6", "u7"]));
+    // Its words come by one way only.
+    expect(transcripts()).toEqual([]);
+  });
+
+  it("reads the next run ahead with its words", async () => {
+    const { result, client } = mount("u5", { one: "run" });
     await waitFor(() => expect(result.current.index).toBe(5));
     expect(transcripts()).toEqual([]);
-    rerender({ id: "u5", loaded: true });
-    await waitFor(() => expect(transcripts()).toEqual(["u6", "u4"]));
-    // With the words what the AI made of them.
-    expect(transcripts(false)).toEqual(["u6", "u4"]);
-    // One further: only the new neighbour is read.
-    rerender({ id: "u6", loaded: true });
-    await waitFor(() => expect(transcripts()).toContain("u7"));
-    expect(transcripts().filter((id) => id === "u5")).toHaveLength(1);
+    await act(() =>
+      client.prefetchQuery(transcriptQuery("p1", "u5", "want")),
+    );
+    await waitFor(() => expect(transcripts()).toEqual(["u5", "u6"]));
+    expect(wordsOf()).toEqual([]);
+    expect(transcripts(false)).toEqual([]);
   });
 
   it("drops what it was reading ahead for a place one has left", async () => {
@@ -245,15 +284,17 @@ describe("the list a conversation was opened from", () => {
         );
       });
     });
-    const { rerender } = mount("u5");
-    await waitFor(() => expect(transcripts()).toEqual(["u6", "u4"]));
+    const { rerender, client } = mount("u5");
+    await arrive(client, "u5");
+    await arrive(client, "u30");
+    await waitFor(() => expect(transcripts(false)).toEqual(["u6"]));
     rerender({ id: "u30" });
-    await waitFor(() => expect(transcripts()).toContain("u31"));
-    const left = asked.filter(({ params }) =>
-      ["u4", "u6"].includes(params.unit_id),
+    await waitFor(() => expect(transcripts(false)).toEqual(["u6", "u31"]));
+    const [left, wanted] = asked.filter(({ url }) =>
+      url.endsWith("/transcript/"),
     );
-    expect(left).toHaveLength(4);
-    expect(left.every(({ signal }) => signal.aborted)).toBe(true);
+    expect(left.signal.aborted).toBe(true);
+    expect(wanted.signal.aborted).toBe(false);
   });
 
   it("reads rows with their words only for the list itself", async () => {
