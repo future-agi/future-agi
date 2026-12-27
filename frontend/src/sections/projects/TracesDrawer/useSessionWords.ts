@@ -389,7 +389,9 @@ export default function useSessionWords(
   };
 
   // ---- The sessions before and after it ----
-  const drawn = useDrawn(data && sessionId ? sessionId : null);
+  // A session that could not be loaded has a way on as well.
+  const settled = useDrawn((data || isError) && sessionId ? sessionId : null);
+  const drawn = settled && Boolean(data);
   const near = useQuery({
     queryKey: [
       "traceSession",
@@ -407,7 +409,7 @@ export default function useSessionWords(
           navigation_context: JSON.stringify(navigationContext),
         },
       }),
-    enabled: hasList && inScope && drawn,
+    enabled: hasList && inScope && settled,
     staleTime: FRESH_MS,
     refetchOnWindowFocus: false,
     meta,
