@@ -727,9 +727,7 @@ def _allowed_project_id_strings(project_ids, organization, workspace):
     }
 
 
-def _root_span_ids_for_trace_ids(
-    request, trace_ids, project_id=None, *, deadline=None
-):
+def _root_span_ids_for_trace_ids(request, trace_ids, project_id=None, *, deadline=None):
     trace_id_list = [str(trace_id) for trace_id in trace_ids or []]
     if not trace_id_list:
         return []
