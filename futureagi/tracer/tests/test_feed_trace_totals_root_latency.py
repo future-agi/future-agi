@@ -23,8 +23,10 @@ from tracer.models.trace_error_analysis import (
     TraceErrorGroup,
 )
 from tracer.queries import feed
-from tracer.services.clickhouse.v2.query_builders import TraceListQueryBuilderV2
-from tracer.services.clickhouse.v2.span_reader import get_reader
+from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.clickhouse.v2.query_builders.trace_list import (
+    TraceListQueryBuilderV2,
+)
 from tracer.tests._ch_seed import _get_ch_client, seed_ch_spans, truncate_ch_spans
 
 pytestmark = pytest.mark.django_db
