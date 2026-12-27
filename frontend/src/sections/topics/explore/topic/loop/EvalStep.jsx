@@ -375,15 +375,17 @@ export default function EvalStep({
     // The run it was made with stops too.
     await cancelEvalRun(projectId, made.run_id);
     await refresh();
-    // One that it had taken the place of is the topic's again.
+    // One that it had taken the place of, or that a merged topic brought, is
+    // the topic's again: paused, or answering all along.
     const { data } = await loop.refetch();
-    const before = data?.eval
-      ? " The eval before it is still there, paused."
-      : "";
-    enqueueSnackbar(
-      `Undone. New ${units.many} are no longer answered for “${topic.name}”.${before}`,
-      { variant: "success" },
-    );
+    const before = data?.eval?.status;
+    const gone = `Undone. New ${units.many} are no longer answered for “${topic.name}”.`;
+    const text = !before
+      ? gone
+      : before === "paused"
+        ? `${gone} The eval before it is still there, paused.`
+        : `Undone. Another eval of “${topic.name}” is still there and goes on answering every new ${units.one}.`;
+    enqueueSnackbar(text, { variant: "success", autoHideDuration: VIEW_MS });
   };
   const resume = async () => {
     setBusy(true);

@@ -852,6 +852,22 @@ describe("Create eval", () => {
     );
   });
 
+  it("says after Undo that another eval of the topic goes on answering", async () => {
+    // A merged topic brought its own along.
+    h.made = { eval: EVAL };
+    h.refetch.mockResolvedValue({ data: { eval: { status: "running" } } });
+    mount();
+    fireEvent.click(tile("Create eval"));
+    const view = await drawer("Eval “Refund status”");
+    click(view, "Undo");
+    click(view, "Remove");
+    await waitFor(() =>
+      expect(lastToast()?.[0]).toBe(
+        "Undone. Another eval of “Refund status” is still there and goes on answering every new session.",
+      ),
+    );
+  });
+
   it.each([
     [false, 1],
     [true, 0],
