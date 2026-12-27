@@ -148,12 +148,18 @@ Ways.propTypes = {
   disabled: PropTypes.bool,
 };
 
-/** How far the search reaches, only while it does not reach everything. */
-function Reach({ words, none }) {
+/** How far the search reaches, only while it does not reach everything. `none`:
+ * what was typed was found nowhere. */
+function Reach({ words, typed, none }) {
   const { exchanges, total, full, loadingAll, loadAll } = words;
   const part = total !== null && exchanges.length < total;
-  const closed =
-    none && exchanges.some((turn) => turn.toolCount === null || turn.toolCount);
+  // The calls of a run or a call came with its words, and are searched once
+  // they are open; those of a session never are, open or not.
+  const closed = exchanges.some(({ toolCount, messages }) =>
+    none
+      ? toolCount === null || toolCount > 0
+      : typed && toolCount > 0 && !messages.some((message) => message.tool),
+  );
   if (!part && !closed) return null;
   return (
     <div className="reach">
@@ -178,7 +184,11 @@ function Reach({ words, none }) {
     </div>
   );
 }
-Reach.propTypes = { words: PropTypes.object.isRequired, none: PropTypes.bool };
+Reach.propTypes = {
+  words: PropTypes.object.isRequired,
+  typed: PropTypes.bool,
+  none: PropTypes.bool,
+};
 
 const SessionBody = React.forwardRef(function SessionBody(
   {
@@ -871,6 +881,7 @@ const SessionBody = React.forwardRef(function SessionBody(
           {tab === "words" && isThere && finding && (
             <Reach
               words={words}
+              typed={searching && found.id === null}
               none={searching && found.id === null && !found.total}
             />
           )}
