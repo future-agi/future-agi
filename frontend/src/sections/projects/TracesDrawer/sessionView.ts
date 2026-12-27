@@ -1,3 +1,5 @@
+import type { ToolCall } from "./screenTypes";
+
 // View helpers for the session conversation that sit beside the pure model in
 // sessionModel.ts (whose exported API stays fixed): the load-all cap,
 // a trace's tool calls read from its trace detail, and the split of a turn's
@@ -16,7 +18,13 @@ export interface TraceDetailSpan {
   start_time?: string | null;
   input?: unknown;
   output?: unknown;
+  status?: string | null;
+  status_message?: string | null;
 }
+
+const isTool = (span: TraceDetailSpan) => span.observation_type === "tool";
+const hasFailed = (span: TraceDetailSpan) =>
+  String(span.status ?? "").toUpperCase() === "ERROR";
 
 export interface TraceDetailEntry {
   observation_span?: TraceDetailSpan | null;
@@ -68,7 +76,7 @@ export function toolCallsOf(
     const entry = stack.pop();
     if (!entry || typeof entry !== "object") continue;
     const span = entry.observation_span;
-    if (span && span.observation_type === "tool") tools.push(span);
+    if (span && isTool(span)) tools.push(span);
     const children = entry.children;
     if (Array.isArray(children)) {
       for (let i = children.length - 1; i >= 0; i -= 1) stack.push(children[i]);
@@ -94,6 +102,51 @@ export function toolCallsOf(
     arguments: toolArguments(span.input),
     result: toolResult(span.output),
   }));
+}
+
+const written = (value: string | object | null): string => {
+  if (value === null) return "";
+  return typeof value === "string" ? value : JSON.stringify(value);
+};
+
+/** The trace's tool calls as a turn draws them, and what became of its run or
+ * of a step of the agent itself where that failed. */
+export function callsOf(
+  detail: TraceDetailResult | null | undefined,
+): ToolCall[] {
+  const spans = new Map<string, TraceDetailSpan>();
+  const steps: ToolCall[] = [];
+  const stack = [...(detail?.observation_spans ?? [])].reverse();
+  const roots = new Set(detail?.observation_spans ?? []);
+  while (stack.length > 0) {
+    const entry = stack.pop();
+    if (!entry) continue;
+    const span = entry.observation_span;
+    if (span?.id) spans.set(span.id, span);
+    if (span && roots.has(entry) && hasFailed(span) && !isTool(span)) {
+      steps.push({
+        name: "",
+        kind: "step",
+        failed: true,
+        input: "",
+        result: "",
+        error: span.status_message ?? "",
+      });
+    }
+    stack.push(...[...(entry.children ?? [])].reverse());
+  }
+  const calls = toolCallsOf(detail).map((call): ToolCall => {
+    const span = spans.get(call.spanId);
+    return {
+      name: call.name,
+      kind: "tool",
+      failed: Boolean(span && hasFailed(span)),
+      input: written(call.arguments),
+      result: written(call.result),
+      error: (span && hasFailed(span) && span.status_message) || "",
+    };
+  });
+  return [...calls, ...steps];
 }
 
 // A search match inside one turn's text: character offsets (end exclusive)

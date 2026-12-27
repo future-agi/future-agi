@@ -183,8 +183,9 @@ export interface Exchange {
   /** The names of those that failed, three at most; empty where the page's
    * query does not hold them. */
   failedTools: string[];
-  /** The message of a run that failed, cut short; null when it did not, or
-   * when that is not known. */
+  /** The message of a run that failed, cut short, or "" where only that it
+   * failed is known (the session query); null when it did not, or when that is
+   * not known. */
   failure: string | null;
   messages: Message[];
 }
