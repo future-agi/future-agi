@@ -84,10 +84,26 @@ def match_budget_keys(
     return result
 
 
-def budget_keys_validation_error(org, budgets: Any) -> str | None:
-    """Return an error string if ``budgets.keys`` references unknown gateway keys."""
+def _unmatched_budget_keys(org, budgets: Any) -> list[str]:
     matches = match_budget_keys(org, budgets)
-    unmatched = [ident for ident, info in matches.items() if not info["matched"]]
+    return sorted(ident for ident, info in matches.items() if not info["matched"])
+
+
+def budget_keys_validation_error(org, budgets: Any, stored: Any = None) -> str | None:
+    """Return an error string if a save adds or changes a budget of a gateway key
+    that this organization does not have.
+
+    ``stored`` is the section the save starts from. An entry that it holds as it
+    is does not stop the save: its key was deleted or renamed since, or an older
+    release took the key's prefix. ``budget_keys_note`` says that it is not in
+    force."""
+    before = _budget_key_entries(stored)
+    entries = _budget_key_entries(budgets)
+    unmatched = [
+        ident
+        for ident in _unmatched_budget_keys(org, budgets)
+        if ident not in before or before[ident] != entries[ident]
+    ]
     if not unmatched:
         return None
     joined = ", ".join(sorted(unmatched))
@@ -95,6 +111,20 @@ def budget_keys_validation_error(org, budgets: Any) -> str | None:
         f"Budget key identifier(s) do not match any gateway API key in this "
         f"organization: {joined}"
     )
+
+
+def budget_keys_note(org, budgets: Any) -> dict[str, str]:
+    """What the answer to a save says about key budgets that no key matches."""
+    unmatched = _unmatched_budget_keys(org, budgets)
+    if not unmatched:
+        return {}
+    return {
+        "budget_warning": (
+            "Not in force, because no gateway API key in this organization has "
+            f"this name or ID: {', '.join(unmatched)}. Remove the budget, or save "
+            "it under the name or the ID of a key."
+        )
+    }
 
 
 def _is_limit(value: Any) -> bool:

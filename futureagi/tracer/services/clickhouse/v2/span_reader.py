@@ -1017,6 +1017,26 @@ def _deadline_settings(deadline: ReadDeadline | None) -> dict[str, Any]:
     return settings
 
 
+def _wall_only_settings(
+    base: dict[str, Any], deadline: ReadDeadline | None
+) -> dict[str, Any]:
+    """Keep ``base`` and add only ``max_execution_time`` from ``deadline``."""
+    if deadline is None:
+        return base
+    return {
+        **base,
+        "max_execution_time": _deadline_settings(deadline)["max_execution_time"],
+    }
+
+
+def _norm(v: Any) -> str | None:
+    return (
+        None
+        if v in (None, "", "NULL", "00000000-0000-0000-0000-000000000000")
+        else str(v)
+    )
+
+
 class UnscopedSpanReadError(ValueError):
     """A span read that can return span content was called without a tenant
     scope (``project_id``, ``project_ids`` or ``org_id``).
@@ -2514,6 +2534,39 @@ class CHSpanReader:
                 break
         out.sort(key=lambda r: (r.trace_session_id, r.start_time, r.id))
         return out
+
+    def earliest_start(
+        self,
+        *,
+        project_id: str,
+        trace_ids: Iterable[str] = (),
+        session_ids: Iterable[str] = (),
+        deadline: ReadDeadline | None = None,
+    ) -> datetime | None:
+        """When the first span of the given traces, and of the traces of the
+        given sessions, began: from when on a list has to look to hold them.
+
+        In any version and deleted ones too, so it may be earlier than the
+        first live span but never later. Remap-aware for sessions."""
+        found: list[datetime] = []
+        sessions: Iterable[str] = list(session_ids)
+        if sessions:
+            _, sessions = self.resolve_ids("trace_session_id_remap", sessions)
+        for column, wanted in (("trace_id", trace_ids), ("trace_session_id", sessions)):
+            ids = sorted({str(one) for one in wanted if one})
+            for start in range(0, len(ids), _REMAP_ID_BATCH):
+                [(began,)] = self._client.query(
+                    "SELECT minOrNull(start_time) FROM spans"
+                    f" WHERE project_id = %(pid)s AND {column} IN %(ids)s",
+                    parameters={
+                        "pid": str(project_id),
+                        "ids": tuple(ids[start : start + _REMAP_ID_BATCH]),
+                    },
+                    settings=_deadline_settings(deadline),
+                ).result_rows
+                if began is not None:
+                    found.append(began if began.tzinfo else began.replace(tzinfo=UTC))
+        return min(found, default=None)
 
     def span_ids_in_several_traces(
         self,
@@ -4140,16 +4193,16 @@ class CHSpanReader:
             for sid, pid, tid in rows
         }
 
-    def root_ids_by_trace_ids(
-        self, trace_ids: list[str], project_ids: list[str] | None = None
-    ) -> dict[str, tuple[str, str | None]]:
-        """``{trace_id: (root_span_id, project_id)}`` reading only id/trace_id/
-        project_id — leaner than ``roots_by_trace_ids`` (whose lean select still
-        reads input/output), to dodge the CH OOM (code 241) on fat voice roots.
-        ``project_ids`` (optional) prunes the scan via the sort-key prefix.
-        Ordered so the first parentless span per trace wins."""
+    def _root_id_rows(
+        self,
+        trace_ids: list[str],
+        *,
+        project_ids: list[str] | None = None,
+        org_id: str | None = None,
+        deadline: ReadDeadline | None = None,
+    ) -> list[tuple[str, str, str | None]]:
         if not trace_ids:
-            return {}
+            return []
         # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = [
             "trace_id IN %(trace_ids)s",
@@ -4159,28 +4212,59 @@ class CHSpanReader:
         if project_ids:
             where.append("project_id IN %(project_ids)s")
             params["project_ids"] = tuple(project_ids)
+        if org_id:
+            where.append("org_id = %(oid)s")
+            params["oid"] = str(org_id)
         rows = self._client.query(
             "SELECT id, toString(trace_id) AS trace_id_str, "
             "toString(project_id) AS project_id_str FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
             "ORDER BY trace_id, start_time, id",
             parameters=params,
-            settings=_FINAL_SKIP_INDEX_SETTINGS,
+            settings=_wall_only_settings(_FINAL_SKIP_INDEX_SETTINGS, deadline),
         ).result_rows
+        return [(str(sid), str(tid), _norm(pid)) for sid, tid, pid in rows]
 
-        def _norm(v: Any) -> str | None:
-            return (
-                None
-                if v in (None, "", "NULL", "00000000-0000-0000-0000-000000000000")
-                else str(v)
-            )
-
+    def root_ids_by_trace_ids(
+        self,
+        trace_ids: list[str],
+        project_ids: list[str] | None = None,
+        *,
+        deadline: ReadDeadline | None = None,
+    ) -> dict[str, tuple[str, str | None]]:
+        """``{trace_id: (root_span_id, project_id)}`` reading only id/trace_id/
+        project_id — leaner than ``roots_by_trace_ids`` (whose lean select still
+        reads input/output), to dodge the CH OOM (code 241) on fat voice roots.
+        ``project_ids`` (optional) prunes the scan via the sort-key prefix.
+        Ordered so the first parentless span per trace wins."""
+        rows = self._root_id_rows(trace_ids, project_ids=project_ids, deadline=deadline)
         result: dict[str, tuple[str, str | None]] = {}
         for sid, tid, pid in rows:
-            tid = str(tid)
             if tid not in result:  # first root per trace wins
-                result[tid] = (str(sid), _norm(pid))
+                result[tid] = (sid, pid)
         return result
+
+    def all_root_ids_by_trace_ids(
+        self,
+        trace_ids: list[str],
+        *,
+        project_id: str | None = None,
+        org_id: str | None = None,
+        deadline: ReadDeadline | None = None,
+    ) -> list[tuple[str, str | None]]:
+        """Every parentless span's ``(span_id, project_id)`` for ``trace_ids``,
+        reading only id/trace_id/project_id in ``(trace_id, start_time, id)``
+        order without collapsing multi-root traces."""
+        _require_scope(
+            "all_root_ids_by_trace_ids", project_id=project_id, org_id=org_id
+        )
+        rows = self._root_id_rows(
+            trace_ids,
+            project_ids=[str(project_id)] if project_id else None,
+            org_id=org_id,
+            deadline=deadline,
+        )
+        return [(sid, pid) for sid, _tid, pid in rows]
 
     def _reads_ids_at_once(
         self, trace_ids: list[str], project_ids: list[str] | None

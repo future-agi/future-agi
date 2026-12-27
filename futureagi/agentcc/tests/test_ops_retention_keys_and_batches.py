@@ -75,8 +75,10 @@ class TestRetentionOps:
         )
 
     def test_purge_org_and_expired_request_records_with_error_isolation(
-        self, organization
+        self, organization, settings
     ):
+        # Where the private part of Cloud lies beside this one, only the switch deletes.
+        settings.RETENTION_DELETES_DATA = True
         now = timezone.now()
         AgentccOrgConfig.no_workspace_objects.create(
             organization=organization,

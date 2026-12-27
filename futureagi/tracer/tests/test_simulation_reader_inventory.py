@@ -1266,6 +1266,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "assign_to_cluster": _EVAL_CENTROIDS,
         "find_nearest_centroid": _EVAL_CENTROIDS,
     },
+    "tracer.queries.scan_baseline": {
+        "find_success_trace_baseline": _TRACE_INPUT_VECTORS,
+        "get_cluster_trace_embeddings": _TRACE_INPUT_VECTORS,
+    },
     "tracer.queries.scan_clustering": {
         "_absorb_centroid": _SCAN_CENTROIDS,
         "assign_to_cluster": _SCAN_CENTROIDS,
@@ -1706,6 +1710,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "SessionListQueryBuilder._candidate_member_identities_ctes": _SESSION_OR_USER,
         "SessionListQueryBuilder._candidate_root_identities_cte": _SESSION_OR_USER,
         "SessionListQueryBuilder._candidate_session_ctes": _SESSION_OR_USER,
+        "SessionListQueryBuilder._scored_session_gate": _SESSION_OR_USER,
         "SessionListQueryBuilder._seed_witness_identity_gate": _SESSION_OR_USER,
         "SessionListQueryBuilder._session_from_where": _SESSION_OR_USER,
         "SessionListQueryBuilder._session_member_ctes": filed(
@@ -1790,6 +1795,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.query_builders.trace_list": {
         "TraceListQueryBuilder._build_global_typed_map_witness_probe": _CANDIDATE_PROBE,
         "TraceListQueryBuilder._latest_physical_root_fragment": _LEGACY_PAGE_STATEMENT,
+        "TraceListQueryBuilder._scored_trace_attribute_gate": _CANDIDATE_PROBE,
         "TraceListQueryBuilder.build": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build_aggregate_query": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build_annotation_query": _ANNOTATION_CELLS,
@@ -1928,8 +1934,12 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.session_graph": {
+        "_tombstoned_session_ids": _SESSION_OR_USER,
+    },
     "tracer.services.clickhouse.span_attribute_lookups": {
         "aggregate_attribute_over_traces": _READS_THE_IDS_IT_IS_GIVEN,
+        "properties_of_traces": _READS_THE_IDS_IT_IS_GIVEN,
         "list_attribute_keys_for_traces": filed(
             BY_ID_ALONE,
             CHILDREN_ATTRIBUTE_PICKERS,
@@ -2589,6 +2599,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             row="tracer.EvalTask",
         ),
+        "CHSpanReader.earliest_start": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.first_span_by_type": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.get": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.has_root_spans_of_type": _DEAD_SPAN_READER,
@@ -2634,7 +2645,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
         "CHSpanReader.root_ids_by_project": _PROJECT_WIDE_READ,
         "CHSpanReader.root_ids_by_session_ids": _READS_THE_IDS_IT_IS_GIVEN,
-        "CHSpanReader.root_ids_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader._root_id_rows": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.root_trace_candidates": filed(
             ROW_DRIVEN,
             why=(

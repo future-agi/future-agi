@@ -32,6 +32,8 @@ from uuid import UUID
 
 import structlog
 from django.conf import settings
+from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError, connection, transaction
 
 from model_hub.models.choices import AnnotationTypeChoices
@@ -347,6 +349,10 @@ EXACT_GRAPH_TRACE_CONTRIBUTION_READ_SETTINGS = {
     **EXACT_GRAPH_READ_SETTINGS,
     "max_bytes_to_read": EXACT_GRAPH_TRACE_CONTRIBUTION_MAX_BYTES_TO_READ,
 }
+
+
+class AnnotationLabelNotAvailableError(ValueError):
+    """Raised when an annotation label is invalid, deleted, or out of scope."""
 
 
 class ExactGraphReadError(RuntimeError):
@@ -2746,6 +2752,12 @@ def read_exact_annotation_graph(
     if observe_type == "trace":
         filters = _with_topic_units(project_id, filters, started)
     label_id = str(req_data_config.get("id") or "")
+    try:
+        UUID(label_id)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise AnnotationLabelNotAvailableError(
+            "Annotation label is not available for this project"
+        ) from exc
     with application_postgres_reads(
         connection=connection,
         atomic=transaction.atomic,
@@ -2753,7 +2765,12 @@ def read_exact_annotation_graph(
         read_only=True,
         repeatable_read=True,
     ):
-        label = get_annotation_labels_for_project(project_id).get(id=label_id)
+        try:
+            label = get_annotation_labels_for_project(project_id).get(id=label_id)
+        except (ObjectDoesNotExist, DjangoValidationError, ValueError) as exc:
+            raise AnnotationLabelNotAvailableError(
+                "Annotation label is not available for this project"
+            ) from exc
     # A slow successful metadata read must not start Score partition work after
     # the refresh wall has already expired.
     remaining_statement_timeout_ms()
@@ -5925,6 +5942,7 @@ def read_exact_session_system_graph(
 
 
 __all__ = [
+    "AnnotationLabelNotAvailableError",
     "EXACT_GRAPH_MAX_BUCKETS_PER_PARTITION",
     "ExactGraphReadError",
     "output_bucket_partitions",

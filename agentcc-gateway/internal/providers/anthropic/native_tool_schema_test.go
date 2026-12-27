@@ -26,6 +26,7 @@ func TestAPassedOnFunctionWithoutASchemaGetsOne(t *testing.T) {
 		// These stay.
 		`[` + whole + `]`: "", `[]`: "", `null`: "", `{}`: "", `["a"]`: "", `[null]`: "", `[{}`: "",
 		`[{"type":"web_search_20250305","name":"web_search","max_uses":3}]`:        "",
+		"[{\"typ\\u0065\":\"web_search_20250305\",\"name\":\"web_search\"}]":       "",
 		`[{"type":"mcp_toolset","mcp_server_name":"x"}]`:                           "",
 		`[{"type":"bash_20250124","name":"bash"}, {"type":null,"name":"a"}]`:       "",
 		`[{"name":"a","input_schema":{"properties":{"a":{"type":"string"}}}}]`:     "",

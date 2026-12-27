@@ -7,7 +7,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { PLANS_QUERY_KEY } from "src/hooks/use-plans-and-addons";
 import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/CustomDialog";
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
-import { forgetBankPayment, goToTheBank } from "./bankPayment";
+import { endBankPayment, goToTheBank } from "./bankPayment";
 import ExactChargeSummary from "./ExactChargeSummary";
 import { isRefusal, refusalReason, useExactCharge } from "./exactCharge";
 import { firstYearlyPayment } from "./yearlyChange";
@@ -70,7 +70,7 @@ export default function YearlyChangeDialog({ planKey, planName, onClose }) {
           { variant: "warning" },
         );
       } else {
-        forgetBankPayment();
+        endBankPayment(result);
         enqueueSnackbar(
           `You now pay for ${planName} by the year. The first yearly payment is on ${day}.`,
           { variant: "success" },

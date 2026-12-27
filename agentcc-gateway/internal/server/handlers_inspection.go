@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -116,6 +117,15 @@ func (h *Handlers) reAdmitChangedInspection(ctx context.Context, rc *models.Requ
 // unchecked one would be held back after the provider was paid for it. It costs
 // nothing without a policy that can refuse the request.
 func (h *Handlers) uncheckedInputRefusal(ctx context.Context, rc *models.RequestContext, p providers.Provider) error {
+	if chain := messagesChainFrom(ctx); chain != nil {
+		if err := h.secondModelRefusal(ctx, rc, p, chain.sentModel(rc, p, rc.Request.Model), chain.model, chain.asked); err != nil {
+			return err
+		}
+	} else if rc.Request != nil {
+		if err := h.secondModelRefusal(ctx, rc, p, rc.Request.Model); err != nil {
+			return err
+		}
+	}
 	if !rc.Inspection.Required(models.InspectionInput) {
 		return nil
 	}
@@ -142,15 +152,50 @@ func (h *Handlers) uncheckedInputRefusal(ctx context.Context, rc *models.Request
 // sends sent, a target's own name, in place of the model of the request, which the
 // checks read as asked. routed is what routing sends in place of that model, or "".
 func (h *Handlers) uncheckedModelRefusal(ctx context.Context, rc *models.RequestContext, p providers.Provider, asked, routed, sent string) error {
+	if err := h.secondModelRefusal(ctx, rc, p, sent, rc.Model, routed); err != nil {
+		return err
+	}
 	nameChecked(rc, checkedName(rc, p, sent, asked, rc.Model, routed))
 	return h.uncheckedInputRefusal(ctx, rc, p)
 }
 
-// policyRefusal is the refusal of an attempt that the key's guardrail policy did not
-// let start, and nil for any other error. It ends the run of the fallback models, as on
-// chat: the refused model is not tried again at another provider.
+// secondModelRefusal refuses an attempt on p that sends another model than the one that
+// the organization's checks and the configured rules read, when one of them denies it. It
+// costs nothing for an attempt with the model that they read, or one that routing chose
+// for it.
+func (h *Handlers) secondModelRefusal(ctx context.Context, rc *models.RequestContext, p providers.Provider, sent string, chosen ...string) error {
+	if rc.RulesRead == "" {
+		return nil
+	}
+	name := checkedName(rc, p, sent, rc.RulesRead, chosen...)
+	if name == rc.RulesRead {
+		return nil
+	}
+	names := []string{name}
+	if sent != name {
+		names = append(names, sent)
+	}
+	var refusal *models.APIError
+	rc.AsAsked(func() { refusal = h.engine.AdmitSecondModel(ctx, rc, names...) })
+	if refusal == nil {
+		return nil
+	}
+	// The caller did not ask for this model, and gets an answer on every other day.
+	said := *refusal
+	said.Message = fmt.Sprintf("%s (%q did not answer, and the request would have gone on to %q)", said.Message, rc.RulesRead, name)
+	rc.SecondModelRefusal = &said
+	return routing.RejectDispatch(&said)
+}
+
+// policyRefusal is the refusal of an attempt that the key's guardrail policy, a check of
+// the organization or a configured rule did not let start, and nil for any other error. It
+// ends the run of the fallback models, as on chat: the refused model is not tried again at
+// another provider.
 func policyRefusal(rc *models.RequestContext, err error) *models.APIError {
 	refusal := routing.DispatchRejection(err)
+	if refusal != nil && refusal == rc.SecondModelRefusal {
+		return refusal
+	}
 	if refusal == nil || !rc.Inspection.Required(models.InspectionInput) ||
 		rc.Inspection.IsDecided(models.InspectionInput, checkedRequest(rc, rc.Request)) {
 		return nil

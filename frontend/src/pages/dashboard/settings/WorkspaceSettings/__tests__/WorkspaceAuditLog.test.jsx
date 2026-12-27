@@ -1,11 +1,16 @@
 /* eslint-disable react/prop-types */
 import React from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const mockAxiosGet = vi.fn();
+const mockEnqueueSnackbar = vi.fn();
 const mockAuditConfig = { configured: true };
 const mockAuthState = { user: { organization_role: "Owner" } };
 const mockWorkspaceState = {
@@ -18,6 +23,10 @@ const mockWorkspaceState = {
 
 vi.mock("react-helmet-async", () => ({
   Helmet: ({ children }) => <>{children}</>,
+}));
+
+vi.mock("notistack", () => ({
+  enqueueSnackbar: (...args) => mockEnqueueSnackbar(...args),
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -46,10 +55,13 @@ vi.mock("src/sections/common/Audit/AuditDrawer", () => ({
   ),
 }));
 
+import { handleError } from "src/utils/queryErrorHandler";
 import WorkspaceAuditLog from "../WorkspaceAuditLog";
 
 function renderAt(initialEntry, routePath) {
+  // The app's own cache-wide error handler, which toasts a failed read.
   const client = new QueryClient({
+    queryCache: new QueryCache({ onError: handleError }),
     defaultOptions: { queries: { retry: false } },
   });
   return render(
@@ -98,6 +110,31 @@ const SAMPLE_ORG_EVENTS = {
     },
   },
 };
+
+// The API client rejects with the response body, flat, plus statusCode; the
+// body is custom_exception_handler's (futureagi/accounts/authentication.py).
+const refusedFeature = (code, message, extra = {}) => ({
+  status: false,
+  type: "entitlement_error",
+  code,
+  detail: message,
+  message,
+  error: { code, message, detail: { feature: "audit_logs" } },
+  result: message,
+  attr: "feature",
+  details: { feature: ["audit_logs"] },
+  upgrade_required: true,
+  ...extra,
+  statusCode: 402,
+  transportCode: "ERR_BAD_REQUEST",
+});
+
+// The refusal of a plan without audit logs (futureagi/tfc/capabilities).
+const PLAN_WITHOUT_AUDIT_LOGS = refusedFeature(
+  "PLAN_FEATURE_MISSING",
+  "Audit Logs isn't included in your plan.",
+  { upgrade_cta: { text: "Add Security Pack", plan: "business" } },
+);
 
 describe("WorkspaceAuditLog — workspace & organization audit views", () => {
   beforeEach(() => {
@@ -356,5 +393,74 @@ describe("WorkspaceAuditLog — workspace & organization audit views", () => {
     expect(details).not.toHaveTextContent("accounts_workspace_membership");
     expect(details).not.toHaveTextContent("record_id");
     expect(details).not.toHaveTextContent("ws-1");
+  });
+
+  it("says which plans have audit logs, with a link to Plans & Pricing, when the plan has none", async () => {
+    mockAxiosGet.mockRejectedValue(PLAN_WITHOUT_AUDIT_LOGS);
+
+    renderAt("/dashboard/settings/audit-log", "/dashboard/settings/audit-log");
+
+    expect(
+      await screen.findByText(
+        "Audit logs are part of the Security Pack or Enterprise.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Plans & Pricing" }),
+    ).toHaveAttribute("href", "/dashboard/settings/pricing");
+    expect(
+      screen.queryByText("Could not load organization audit logs."),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Retry" }),
+    ).not.toBeInTheDocument();
+
+    // No error toast beside it, from the cache's handler or the API client.
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
+    expect(mockAxiosGet).toHaveBeenCalledWith(
+      "/accounts/organization/audit-logs/",
+      expect.objectContaining({ upgradeRefusalHandled: true }),
+    );
+  });
+
+  it("says the same on the Organization tab of a workspace's audit log", async () => {
+    mockAxiosGet.mockRejectedValue(PLAN_WITHOUT_AUDIT_LOGS);
+
+    renderAt(
+      "/dashboard/settings/workspace/ws-1/audit-log?tab=organization",
+      "/dashboard/settings/workspace/:workspaceId/audit-log",
+    );
+
+    expect(
+      await screen.findByTestId("org-audit-plan-required"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Retry" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps Retry when the plan check itself could not run, though that is a 402 too", async () => {
+    // futureagi/tfc/ee_gating.py, _try_capability_service.
+    mockAxiosGet.mockRejectedValueOnce(
+      refusedFeature(
+        "ENTITLEMENT_DENIED",
+        "Feature entitlement service is unavailable.",
+      ),
+    );
+
+    renderAt("/dashboard/settings/audit-log", "/dashboard/settings/audit-log");
+
+    expect(
+      await screen.findByText("Could not load organization audit logs."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("org-audit-plan-required"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(
+      await screen.findByText("Created gateway API key"),
+    ).toBeInTheDocument();
   });
 });

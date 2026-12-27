@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
@@ -566,7 +567,9 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		held = newHeldStream(w)
 		answer.holdAll()
 	}
+	var flushes *streaming.Flusher // the client's, once the stream has started
 	finalize := func(detach bool) {
+		flushes.Rest()
 		closeStream()
 		applyGenAIStreamUsageWithEstimate(rc, &usage, outputChars)
 		answer.giveTo(rc)
@@ -620,6 +623,8 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		finalize(true)
 		return
 	}
+	flushes = streaming.NewFlusher(flusher)
+	flusher = flushes
 	flusher.Flush()
 
 	// With metadata asked for, the latest chunk is held back to carry it
@@ -649,7 +654,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	// The request's own provider credentials, removed exactly from every
 	// upstream error text the relay passes on.
 	providerSecrets := rc.ProviderSecrets()
-	events := streaming.NewEventReader(stream)
+	events := streaming.NewEventReader(flushes.Before(stream))
 	// The error chunk the upstream sent in its stream, relayed as it came.
 	var sentErr *models.APIError
 	var sawTerminal bool
@@ -712,7 +717,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 					finalize(true)
 					return
 				}
-				flusher.Flush()
+				flushes.Sent()
 			}
 		}
 		if readErr == io.EOF {
@@ -843,7 +848,7 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 		return
 	}
 	rc.Response.JoinAnswerParts() // a cached one can be a chat client's
-	out, err := translator.ResponseFromCanonical(rc.Response)
+	out, err := translator.ResponseFromCanonical(withOpenCut(rc, rc.Response))
 	if err != nil {
 		h.setAgentccErrorHeaders(w, rc)
 		genaifmt.WriteError(w, http.StatusInternalServerError, "INTERNAL",
@@ -1041,7 +1046,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 
 	var respBody []byte
 	var marshalErr error
-	answerInTurn(ctx, nil, func() { respBody, marshalErr = translator.ResponseFromCanonical(canonicalResp) })
+	answerInTurn(ctx, nil, func() { respBody, marshalErr = translator.ResponseFromCanonical(withOpenCut(rc, canonicalResp)) })
 	if marshalErr != nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
 			Status:  http.StatusInternalServerError,
@@ -1101,7 +1106,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			admitted, rest, err := awaitCanonicalStreamStart(ctx, chunks, errs)
 			errCh = rest
 			if err == nil {
-				first, prefixes, err = waitForManagedStreamStart(ctx, chunks, rest, false, *admitted)
+				first, prefixes, _, err = waitForStreamStart(ctx, ctx, time.Now(), chunks, rest, false, *admitted)
 			}
 			return err
 		})
@@ -1170,8 +1175,10 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	}
 	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh, capture, append(prefixes, *first)...)
 
-	var failure *models.APIError // the provider's, which can tell what the call used
+	var failure *models.APIError   // the provider's, which can tell what the call used
+	var flushes *streaming.Flusher // the client's, once the stream has started
 	finalize := func(detach bool) {
+		flushes.Rest()
 		applyCanonicalStreamUsage(rc, usageCh)
 		if failure != nil {
 			applyStreamFailureEvidence(rc, "", failure.BillingEvidence)
@@ -1216,6 +1223,8 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		finalize(true)
 		return
 	}
+	flushes = streaming.NewFlusher(flusher)
+	flusher = flushes
 	flusher.Flush()
 
 	// With metadata asked for, the latest chunk is held back to carry it
@@ -1258,10 +1267,13 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		if _, writeErr := w.Write(event); writeErr != nil {
 			return writeErr
 		}
-		flusher.Flush()
+		flushes.Sent()
 		return nil
 	}
 	for {
+		if len(eventCh) == 0 {
+			flushes.Rest()
+		}
 		select {
 		case <-ctx.Done():
 			markClientCancelled(ctx, rc)

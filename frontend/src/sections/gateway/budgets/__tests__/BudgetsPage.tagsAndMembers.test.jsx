@@ -18,6 +18,7 @@ vi.mock(
 const state = vi.hoisted(() => ({
   budgets: null,
   waiting: [],
+  keyMatches: undefined,
   orgLevel: 15,
   asked: null,
   spend: {},
@@ -35,6 +36,7 @@ vi.mock("../../providers/hooks/useGatewayConfig", () => ({
     data: {
       budgets: state.budgets,
       waiting_tag_budgets: state.waiting,
+      budget_key_matches: state.keyMatches,
       org_sections_enforced: ["budgets"],
     },
     isLoading: false,
@@ -74,6 +76,41 @@ const wide = window.matchMedia;
 
 afterEach(() => {
   window.matchMedia = wide;
+});
+
+describe("Budgets page: a key budget whose key is gone", () => {
+  const GONE = "Not in force: no key has this name or ID.";
+  beforeEach(() => {
+    state.budgets = {
+      enabled: true,
+      keys: { "gone-key": { limit: 5 }, "live-key": { limit: 5 } },
+      teams: { "gone-key": { limit: 5 } },
+    };
+    state.waiting = [];
+    state.spend = {};
+    state.keyMatches = {
+      "gone-key": { matched: false },
+      "live-key": { matched: true },
+    };
+  });
+  afterEach(() => {
+    state.keyMatches = undefined;
+  });
+
+  it("says that it is not in force, in a taller row, and says it of no other", () => {
+    renderPage();
+    expect(row("keys:gone-key").getByText(GONE)).toBeInTheDocument();
+    expect(screen.getAllByText(GONE)).toHaveLength(1);
+    expect(heightOf("keys:gone-key")).toBeGreaterThan(
+      heightOf("keys:live-key"),
+    );
+  });
+
+  it("says nothing while the server does not tell which keys match", () => {
+    state.keyMatches = undefined;
+    renderPage();
+    expect(screen.queryByText(GONE)).not.toBeInTheDocument();
+  });
 });
 
 describe("Budgets page: tags", () => {

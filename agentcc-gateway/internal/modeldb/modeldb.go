@@ -65,9 +65,15 @@ type ModelDB struct {
 	priceOverridden map[string]bool
 	// own is this database without the managed providers' models (WithoutManaged).
 	own *ModelDB
+	// fetched holds the ids that the fetched or refreshed list prices
+	// (PricedByFetchedList).
+	fetched map[string]bool
 	// listPrices lets a lookup for a provider answer another vendor's price
 	// (WithListPrices).
 	listPrices bool
+	// byVendor are the databases of ServedBy, nil when no price in the config is
+	// for one vendor only.
+	byVendor map[string]*ModelDB
 }
 
 var (
@@ -106,12 +112,16 @@ func NewWithExtra(bundled, extra map[string]*ModelInfo, overrides map[string]Mod
 // newManagedDB is newWithZero with the managed providers' models over bundled,
 // and keeps the database without them.
 func newManagedDB(bundled, managed map[string]*ModelInfo, overrides map[string]ModelOverride, zero priceDeclarations) *ModelDB {
-	own := newWithZero(bundled, overrides, zero)
+	named := vendorPrices(bundled, overrides, zero)
+	own := withVendorPrices(bundled, overrides, zero, named)
 	if len(managed) == 0 {
 		return own
 	}
-	db := newWithZero(withManaged(bundled, managed), overrides, zero)
+	db := withVendorPrices(withManaged(bundled, managed), overrides, zero, named)
 	db.own = own
+	for vendor, view := range db.byVendor {
+		view.own = own.byVendor[vendor]
+	}
 	return db
 }
 

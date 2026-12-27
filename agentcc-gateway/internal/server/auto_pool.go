@@ -130,6 +130,7 @@ func (h *Handlers) buildAutoPoolForComputerUse(ctx context.Context, rc *models.R
 			continue
 		}
 		c.Ended = h.mayBeGone(orgCfg, c.ProviderID, model)
+		c.OnlyAlone = len(listed) == 0 && h.autoOnlyWhenNamed(orgCfg, c.ProviderID, c.Model)
 		kept = append(kept, c)
 	}
 	return h.chooseManagedSourcesWithEndpoints(rc, orgCfg, kept, endpoints), rejected

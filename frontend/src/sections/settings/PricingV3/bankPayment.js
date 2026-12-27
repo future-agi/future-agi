@@ -12,6 +12,8 @@ const MAX_AGE_MS = 23 * 3_600_000;
 // time before the payment.
 const INVOICES_KNOW_IT_AFTER_MS = 90_000;
 const ASK_AGAIN_MS = 30_000;
+// A paid invoice can be known before the plan that it paid for.
+const PLAN_FOLLOWS_WITHIN_MS = 2 * 60_000;
 
 const organization = () => sessionStorage.getItem("organizationId");
 
@@ -19,13 +21,13 @@ const organization = () => sessionStorage.getItem("organizationId");
 // page that is left is told as well.
 const LEFT_FOR_THE_BANK = "left-for-the-bank";
 
+const isTooOld = ({ savedAt }) => Date.now() - savedAt > MAX_AGE_MS;
+
 function read() {
   try {
     const kept = JSON.parse(sessionStorage.getItem(STORAGE_KEY));
     const isOver =
-      !kept?.url ||
-      Date.now() - kept.savedAt > MAX_AGE_MS ||
-      kept.organization !== organization();
+      !kept?.url || isTooOld(kept) || kept.organization !== organization();
     return isOver ? null : kept;
   } catch {
     return null;
@@ -53,7 +55,7 @@ export function goToTheBank(url, what) {
   window.location.href = url;
 }
 
-/** After another change of the plan or an add-on: the server has ended the payment. */
+/** The payment is over, or its notice was closed. */
 export function forgetBankPayment() {
   try {
     sessionStorage.removeItem(STORAGE_KEY);
@@ -61,6 +63,20 @@ export function forgetBankPayment() {
     // Nothing was kept.
   }
   window.dispatchEvent(new CustomEvent(LEFT_FOR_THE_BANK));
+}
+
+// Nothing at the subscription was changed by these. Leaving a plan only sets its last
+// day, and a payment that waits stays open.
+const ENDS_NO_PAYMENT = [
+  "unchanged",
+  "included",
+  "cancel_scheduled",
+  "already_scheduled",
+];
+
+/** After another change: the server ends the payment when it changes an item. */
+export function endBankPayment(result) {
+  if (!ENDS_NO_PAYMENT.includes(result?.action)) forgetBankPayment();
 }
 
 const isDone = (payment, plans) => {
@@ -79,15 +95,21 @@ const isNoInvoiceOpen = ({ savedAt }, history, readAt) =>
   readAt - savedAt >= INVOICES_KNOW_IT_AFTER_MS &&
   !history.invoices.some(({ status }) => status === "open");
 
-// Changed in another window or by a colleague.
-const isEnded = ({ before }, plans) =>
+// Changed in another window or by a colleague. Plans from before the payment tell
+// nothing: `before` is the server's word, and the page can be older.
+const isEnded = ({ before, savedAt }, plans, readAt) =>
   before !== undefined &&
+  readAt >= savedAt &&
   planOf(plans) !== "" &&
   planOf(plans) !== String(before || "").toLowerCase();
 
-/** The payment that waits for the bank, until it is done or another change ends it. */
-export function useBankPayment(plans) {
+/**
+ * `payment` waits for the bank, until it is done or another change ends it.
+ * `isPlanDue` for a while after its invoice was closed: it can have been paid.
+ */
+export function useBankPayment(plans, plansReadAt) {
   const [payment, setPayment] = useState(read);
+  const [isPlanDue, setIsPlanDue] = useState(false);
 
   useEffect(() => {
     const keep = ({ detail }) => setPayment(detail);
@@ -102,14 +124,26 @@ export function useBankPayment(plans) {
     refetchInterval: ASK_AGAIN_MS,
   });
 
+  const isInvoiceClosed = Boolean(
+    payment && isNoInvoiceOpen(payment, history, readAt),
+  );
   const isOver = Boolean(
     payment &&
-      ((plans && (isDone(payment, plans) || isEnded(payment, plans))) ||
-        isNoInvoiceOpen(payment, history, readAt)),
+      (isInvoiceClosed ||
+        isTooOld(payment) ||
+        (plans &&
+          (isDone(payment, plans) || isEnded(payment, plans, plansReadAt)))),
   );
   useEffect(() => {
-    if (isOver) forgetBankPayment();
-  }, [isOver]);
+    if (!isOver) return;
+    if (isInvoiceClosed) setIsPlanDue(true);
+    forgetBankPayment();
+  }, [isOver, isInvoiceClosed]);
+  useEffect(() => {
+    if (!isPlanDue) return undefined;
+    const timer = setTimeout(() => setIsPlanDue(false), PLAN_FOLLOWS_WITHIN_MS);
+    return () => clearTimeout(timer);
+  }, [isPlanDue]);
 
-  return isOver ? null : payment;
+  return { payment: isOver ? null : payment, isPlanDue };
 }

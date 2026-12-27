@@ -70,6 +70,8 @@ func serveTestRedis(conn net.Conn, databases map[int]map[string]string) {
 			if value, ok := databases[db][args[1]]; ok {
 				reply = fmt.Sprintf("$%d\r\n%s\r\n", len(value), value)
 			}
+		case name == "sismember":
+			reply = ":0\r\n"
 		case name == "exists":
 			reply = ":0\r\n"
 			if _, ok := databases[db][args[1]]; ok {

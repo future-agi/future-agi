@@ -2,7 +2,7 @@ import React from "react";
 import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SessionsView from "../Sessions-view";
 
 // The Sessions page's filter chips save, as the Trace page's do: Save keeps
@@ -233,6 +233,47 @@ describe("Sessions filter chips", () => {
     act(() => lastChips().onClearAll());
     expect(localStorage.getItem(KEY)).toBeNull();
     await waitFor(() => expect(lastToolbar().hasActiveFilter).toBe(false));
+  });
+});
+
+describe("Sessions opened from a link", () => {
+  const SCORED = {
+    column_id: "label-1",
+    display_name: "Resolved",
+    filter_config: {
+      filter_type: "score",
+      filter_op: "equals",
+      filter_value: { source_type: "trace_session" },
+      col_type: "ANNOTATION",
+    },
+  };
+  const openWith = (value) =>
+    window.history.replaceState(
+      {},
+      "",
+      `/dashboard/observe/project-1/sessions?observeLinkFilter=${encodeURIComponent(value)}`,
+    );
+  afterEach(() => window.history.replaceState({}, "", "/"));
+
+  it("lists what the link asks for from the first request on, shown as a chip", async () => {
+    localStorage.setItem(KEY, JSON.stringify({ extra_filters: [COST] }));
+    openWith(JSON.stringify([SCORED]));
+    renderView();
+    await waitFor(() => expect(lastToolbar()).toBeDefined());
+    expect(harness.toolbar.every((props) => props.hasActiveFilter)).toBe(true);
+    expect(lastChips().extraFilters).toEqual([
+      { ...SCORED, id: "observe-link-0" },
+    ]);
+    // What this browser saved for the project is still there next time.
+    expect(JSON.parse(localStorage.getItem(KEY)).extra_filters).toEqual([COST]);
+  });
+
+  it("keeps the saved filters when the link cannot be read", async () => {
+    localStorage.setItem(KEY, JSON.stringify({ extra_filters: [COST] }));
+    openWith("[not json");
+    renderView();
+    await waitFor(() => expect(lastToolbar()?.hasActiveFilter).toBe(true));
+    expect(lastChips().extraFilters).toHaveLength(0);
   });
 });
 

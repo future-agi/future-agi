@@ -1108,6 +1108,17 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
     executors = [
         d["metadata"]["name"] for d in workloads if component(d) == "code-executor"
     ]
+    # Ready only when an evaluation can run; and alive also with a module missing, which
+    # a new start does not bring.
+    for doc in workloads:
+        if component(doc) != "code-executor":
+            continue
+        for probe, path in (("readinessProbe", "/readyz"), ("livenessProbe", "/healthz")):
+            asks = containers(doc)[0].get(probe, {}).get("httpGet", {}).get("path")
+            if asks != path:
+                failed.append(
+                    f"{name}: {doc['metadata']['name']} {probe} must ask {path} (got {asks!r})"
+                )
     for executor in executors:
         expected = token_refs.get(executor)
         if not expected or None in expected:

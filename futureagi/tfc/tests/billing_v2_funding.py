@@ -1,4 +1,4 @@
-"""Test organizations hold wallet credits under Billing V2. pytest.ini loads this as a plugin.
+"""Test organizations are new ones and hold wallet credits under Billing V2. pytest.ini loads this as a plugin.
 
 With the Cloud V2 billing package checked out, ``check_usage`` asks its
 Developer-plan admission (``entitlements_v2.check_v2_usage_admission``) whether
@@ -13,6 +13,10 @@ DEVELOPER_CREDITS_EXHAUSTED.
 An org with no ``ManagedCreditAccount`` row therefore reads as holding
 ``TEST_WALLET_MICROS`` of promotional credit. The admission itself is unchanged
 and still runs; an org whose test creates its own account reads that account.
+An org without a mark also reads as a new one (``existing_companies.from_before``).
+On Cloud the step that creates an org marks it as new; these settings do not run
+that step, and the package takes an org without a mark for one from before Pricing
+V2, with the amounts and prices of then. A test about such orgs writes the mark.
 Not applied to the cloud suite (``ee/cloud/tests``), which tests the wallet
 itself, or to a test that requests ``billing_v2_unfunded_orgs``. Without the
 Cloud V2 package nothing changes. To run without this plugin:
@@ -81,10 +85,35 @@ def _billing_v2_test_orgs_funded(request):
 
     patcher = pytest.MonkeyPatch()
     patcher.setattr(entitlements_v2, "get_org_wallet_balances", funded_wallet)
+    _only_marked_orgs_are_from_before(patcher)
     try:
         yield
     finally:
         patcher.undo()
+
+
+def _only_marked_orgs_are_from_before(patcher):
+    """Nothing to do with a package from before that question."""
+    try:
+        from ee.cloud.billing import existing_companies
+    except ImportError:
+        return
+    read = existing_companies.from_before
+
+    def marked(org_ids):
+        older = read(org_ids)
+        if not older:
+            return older
+        from ee.usage.models.usage import PlanEntitlement
+
+        rows = PlanEntitlement._base_manager.using("default").filter(
+            organization_id__in=older,
+            feature=existing_companies.MARKER_FEATURE,
+            value_bool=True,
+        )
+        return frozenset(map(str, rows.values_list("organization_id", flat=True)))
+
+    patcher.setattr(existing_companies, "from_before", marked)
 
 
 def _funding_target(request):

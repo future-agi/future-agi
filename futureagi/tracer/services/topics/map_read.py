@@ -31,6 +31,7 @@ import time
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -1776,15 +1777,18 @@ def _hour_build(
         if kept is not None:
             return kept
     result: dict | None = None if warm or rebuild else cache.get(key)
+    # Whether the last build is not shown for a session removed since.
+    removed = False
     if result is not None:
         fresh, storing = _freshness(key, result)
         # Sessions a nightly run moved between topics are in no part of the
         # key: a build from before its end has lapsed by that.
         if fresh and _built_at(result) >= stands.since:
             return result
+        removed = stands.shows_removed(_built_at(result))
         if (
             result.get(BUILT_TO) == end.isoformat()
-            and not stands.shows_removed(_built_at(result))
+            and not removed
             and (storing or _may_rebuild())
         ):
             # Lapsed. The same key holds the same hour, topics and
@@ -1802,10 +1806,14 @@ def _hour_build(
     elif not (warm or rebuild):
         older = _from_before_the_night(project, lens, layout, end)
         if older is not None and stands.shows_removed(_built_at(older)):
-            older = None
+            older, removed = None, True
         if older is not None and _may_rebuild():
             _revalidate(project, config, lens, unit, layout, end, key)
             return {**older, "meta": {**older["meta"], "refreshing": True}}
+    if removed:
+        return _build_in_turn(
+            project, config, lens, unit, layout, meta, end, key, stands
+        )
     if result is None:
         began = time.time()
         result = _build(
@@ -1852,6 +1860,34 @@ def _hour_build(
             # Not drawable now: the last build is not served in its place.
             _drop_build(key)
     return result
+
+
+def _build_in_turn(
+    project, config, lens, unit, layout, meta, end, key: str, stands: night.Standing
+) -> dict:
+    """The build of ``key`` for a read that may not be shown the last one, for
+    a session removed since: one such read builds it, in the slot of a rebuild
+    in the background (``_revalidate``), and the others wait for that build, as
+    those of a page do (``analytics.serve_last``). Where it failed, or was
+    begun before the removal too, they take turns; where it left no map to
+    draw, or takes too long, each builds its own."""
+    from tracer.services.topics import analytics
+
+    slot = f"{key}:{REBUILD_STAMP}"
+    deadline = time.monotonic() + analytics.REBUILD_LOCK_S
+    while True:
+        token, mine = analytics._take(slot, analytics.LOCK_LIFE_S)
+        if mine is not False or time.monotonic() >= deadline:
+            break
+        analytics._await_release(slot, deadline)
+        made = _kept_build(key)
+        if made is None:
+            break
+        at = _built_at(made)
+        if at >= stands.since and not stands.shows_removed(at):
+            return made
+    with analytics._held(slot, token, REBUILD_SLOT_S) if mine else nullcontext():
+        return _hour_build(project, config, lens, unit, layout, meta, end, rebuild=True)
 
 
 def _built_at(result: dict) -> float:

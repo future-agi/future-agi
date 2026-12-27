@@ -137,7 +137,7 @@ func (p *Plugin) listedPrice(ahead *models.RequestContext, a *models.Attempt) (p
 
 // listedForChat reports whether the price list has a's model as one for chat.
 func (p *Plugin) listedForChat(rc *models.RequestContext, a *models.Attempt) bool {
-	db := p.modelDB()
+	db := p.listFor(rc, a, p.modelDB())
 	if db == nil {
 		return false
 	}
@@ -180,8 +180,9 @@ func (p *Plugin) admissionUnits(rc *models.RequestContext, a *models.Attempt) (p
 // or under a's provider, but that priceBYOKModelDBOrOrg still finds a price
 // for: a Claude model written with a dot, or another vendor's model.
 func (p *Plugin) borrowedCard(rc *models.RequestContext, a *models.Attempt) (models.PriceCard, models.CostSource) {
+	db := p.listFor(rc, a, p.modelDB())
 	for _, model := range catalogueNames(rc, a) {
-		if price, ok := p.modelDB().ProviderPricingAt(model, a.Provider, p.priceTableName(rc, a.Provider), billingTime(rc)); ok && price.InputPerToken > 0 {
+		if price, ok := db.ProviderPricingAt(model, a.Provider, p.priceTableName(rc, a.Provider), billingTime(rc)); ok && price.InputPerToken > 0 {
 			card := models.PriceCard{Prompt: price.InputPerToken, Completion: price.OutputPerToken, Source: models.PriceSourceModelDB}
 			return scaleCard(card, p.aliasFactor(rc)), models.CostSourceModelDB
 		}

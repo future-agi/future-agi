@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/room"
@@ -79,6 +80,9 @@ type holder struct {
 	waits   []wait
 	done    providerDoneStamp // when the last answer was here
 	places  []place           // of the provider calls that have not ended
+
+	passes atomic.Bool  // a large event of a stream has gone into a channel (Taken)
+	passed map[any]bool // by channel: whether the last event in it was large
 
 	late     time.Duration // the waits of the answers that were here
 	lateNow  int           // answers that are here and wait
@@ -169,6 +173,20 @@ func Elapsed(ctx context.Context, start time.Time) time.Duration {
 		}
 	}
 	return max(elapsed, 0) // two answers can wait at once
+}
+
+// Waited is how long the answers to the request of ctx have waited for memory in the waits
+// that began after start and have ended.
+func Waited(ctx context.Context, start time.Time) (sum time.Duration) {
+	h := holderOf(ctx)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, w := range h.waits {
+		if !w.from.Before(start) {
+			sum += w.time
+		}
+	}
+	return sum
 }
 
 // waitedError is the error of an answer that has waited for memory before it ended.

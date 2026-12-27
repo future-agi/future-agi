@@ -2727,6 +2727,10 @@ export default function AskRunView({
             onClose={() => setOpened(null)}
             rowData={{ session_id: opened.id }}
             topic={openedTopicChip}
+            onPrev={() => stepTo(-1)}
+            onNext={() => stepTo(1)}
+            hasPrev={openedAt > 0}
+            hasNext={openedAt >= 0 && openedAt < tableRows.length - 1}
           />
         </Suspense>
       )}
