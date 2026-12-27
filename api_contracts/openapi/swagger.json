@@ -375671,11 +375671,13 @@
                 },
                 "current": {
                     "title": "Current",
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "prev": {
                     "title": "Prev",
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "sparkline": {
                     "type": "array",

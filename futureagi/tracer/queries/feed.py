@@ -4126,16 +4126,25 @@ def _fetch_score_trends(
     """Per-CustomEvalConfig.name score sparkline over the last ``days``.
 
     Reads the members and eval rows the score cards read: members that fall in
-    the window, scored by ``_cluster_eval_score_q``. Splits the window in half:
-    first half = prev, second half = current. Daily sparkline is average
-    ``output_float`` per day over the full window.
+    the window, scored by ``_cluster_eval_score_q``. Splits the window in half
+    by membership occurrence time: first half = prev, second half = current.
+    Daily sparkline is average ``output_float`` per day over the full window.
     """
     now = timezone.now()
     since = now - timedelta(days=days)
     midpoint = now - timedelta(days=days / 2)
-    member_trace_ids, member_session_ids = _member_ids_in_window(
-        cluster.cluster_id, since, project_id=project_id
+    cur_trace_ids, cur_session_ids = _member_ids_in_window(
+        cluster.cluster_id, midpoint, project_id=project_id
     )
+    prev_trace_ids, prev_session_ids = _member_ids_in_window(
+        cluster.cluster_id, since, midpoint, project_id=project_id
+    )
+    cur_trace_set = set(cur_trace_ids)
+    prev_trace_set = set(prev_trace_ids)
+    cur_session_set = set(cur_session_ids)
+    prev_session_set = set(prev_session_ids)
+    member_trace_ids = list(cur_trace_set | prev_trace_set)
+    member_session_ids = list(cur_session_set | prev_session_set)
     if not member_trace_ids and not member_session_ids:
         return []
 
@@ -4151,12 +4160,18 @@ def _fetch_score_trends(
         .filter(member_q)
         .annotate(day=TruncDate("created_at"), score=EVAL_SCORE_EXPR)
         .filter(score__isnull=False)
-        .values("day", "custom_eval_config__name", "score", "created_at")
+        .values(
+            "day",
+            "custom_eval_config__name",
+            "score",
+            "trace_id",
+            "trace_session_id",
+        )
     )
     if not rows:
         return []
 
-    # Group: {label: {day: [scores...], "_prev": [...], "_cur": [...]}}.
+    # Group: {label: {day: [scores...], "prev": [...], "cur": [...]}}.
     # Score coercion (float vs bool) is done in SQL via EVAL_SCORE_EXPR so the
     # sparkline tracks pass-rate for sim/voice projects too.
     groups: dict = {}
@@ -4165,9 +4180,15 @@ def _fetch_score_trends(
         label = r["custom_eval_config__name"] or "Unnamed eval"
         g = groups.setdefault(label, {"days": {}, "prev": [], "cur": [], "count": 0})
         g["days"].setdefault(r["day"], []).append(score)
-        if r["created_at"] >= midpoint:
+        tid = str(r["trace_id"]) if r["trace_id"] else None
+        sid = str(r["trace_session_id"]) if r["trace_session_id"] else None
+        if (tid is not None and tid in cur_trace_set) or (
+            sid is not None and sid in cur_session_set
+        ):
             g["cur"].append(score)
-        else:
+        if (tid is not None and tid in prev_trace_set) or (
+            sid is not None and sid in prev_session_set
+        ):
             g["prev"].append(score)
         g["count"] += 1
 
@@ -4182,21 +4203,13 @@ def _fetch_score_trends(
             (day, statistics.fmean(scores)) for day, scores in sorted(g["days"].items())
         ]
         sparkline = [round(v, 4) for _, v in daily]
-        cur_avg = (
-            statistics.fmean(g["cur"])
-            if g["cur"]
-            else (sparkline[-1] if sparkline else 0.0)
-        )
-        prev_avg = (
-            statistics.fmean(g["prev"])
-            if g["prev"]
-            else (sparkline[0] if sparkline else 0.0)
-        )
+        cur_avg = round(statistics.fmean(g["cur"]), 4) if g["cur"] else None
+        prev_avg = round(statistics.fmean(g["prev"]), 4) if g["prev"] else None
         result.append(
             ScoreTrend(
                 label=label,
-                current=round(cur_avg, 4),
-                prev=round(prev_avg, 4),
+                current=cur_avg,
+                prev=prev_avg,
                 sparkline=sparkline,
             )
         )
