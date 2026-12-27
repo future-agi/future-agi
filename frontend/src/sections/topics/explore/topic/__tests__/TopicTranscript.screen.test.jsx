@@ -216,7 +216,9 @@ describe("a conversation opened from its topic", () => {
   it("moves it out of the topic, with Undo in the same place", async () => {
     const page = mount();
     fireEvent.click(
-      await within(box()).findByRole("button", { name: "Remove" }),
+      await within(box()).findByRole("button", {
+        name: "Remove from Refund status",
+      }),
     );
     expect(handed.onRemove).toHaveBeenCalledWith({ unit_id: A });
     page.rerender(one({ id: A, moved: { [A]: "edit-1" } }));

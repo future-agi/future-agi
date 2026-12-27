@@ -116,6 +116,7 @@ const claim = {
     "&:hover": { color: "text.primary" },
   },
   "& .still": { display: "block", color: "text.tertiary" },
+  "& .grouping": { color: "text.tertiary" },
 };
 
 // One column, once the reading has scrolled away, or from the start where the

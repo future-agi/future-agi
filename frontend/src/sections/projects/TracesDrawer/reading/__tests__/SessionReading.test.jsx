@@ -30,6 +30,11 @@ vi.mock("src/sections/topics/explore/topic/topicEdits", () => ({
   runTopicEdit: h.edit,
 }));
 
+import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
+import {
+  resetTopicLookups,
+  useTopicLookupStore,
+} from "src/sections/topics/explore/observe/observeTopicColumn";
 import { readConversation } from "../../reader/conversationModel";
 import { ReaderContext } from "../../reader/readerContext";
 import { Themed } from "../../reader/__tests__/Talk";
@@ -45,6 +50,7 @@ const word = (name, extra = {}) => ({
   ...extra,
 });
 const act1 = { go: vi.fn(), toWords: vi.fn(), toClaim: vi.fn() };
+const REMOVE = "Remove from Refund status";
 
 let client;
 let choose;
@@ -113,6 +119,7 @@ beforeEach(() => {
   h.over = vi.fn();
   h.speak = vi.fn();
   client = new QueryClient();
+  resetTopicLookups();
 });
 
 describe("what the reading says", () => {
@@ -267,7 +274,7 @@ describe("whether it is so", () => {
     mount(refund(), { can: false });
     expect(claim()).toHaveTextContent("Asha: wrong, nothing broke.");
     expect(maybe("Right")).toBeNull();
-    expect(maybe("Remove")).toBeNull();
+    expect(maybe(/^Remove/)).toBeNull();
     // Nothing broke, by the newest word: no way leads to a turn that did.
     expect(maybe(/^Broke in turn/)).toBeNull();
     fireEvent.keyDown(button(/^Quote A/), { key: "r" });
@@ -369,7 +376,7 @@ describe("the topic, and the way out of it", () => {
     const { again } = mount(refund(), {
       removal: { run, movedFrom: null, onUndo: null },
     });
-    await act(async () => fireEvent.click(button("Remove")));
+    await act(async () => fireEvent.click(button(REMOVE)));
     expect(run).toHaveBeenCalledWith(refund().unit_id);
     const onUndo = vi.fn();
     again({ removal: { run, movedFrom: "Refund status", onUndo } });
@@ -383,22 +390,61 @@ describe("the topic, and the way out of it", () => {
     const { again } = mount(refund(), {
       removal: { ...removal, topicId: "t9" },
     });
-    expect(maybe("Remove")).toBeNull();
+    expect(maybe(/^Remove/)).toBeNull();
     expect(screen.getByRole("link", { name: "Refund status" })).toBeVisible();
     again({ removal: { ...removal, topicId: "t1" } });
-    expect(button("Remove")).toBeVisible();
+    expect(button(REMOVE)).toBeVisible();
   });
 
   it("is left from Observe by the reading's own topic", async () => {
     mount(refund());
-    await act(async () => fireEvent.click(button("Remove")));
-    const [{ projectId, lens, body, onDone, onUndone }] = h.edit.mock.calls[0];
+    await act(async () => fireEvent.click(button(REMOVE)));
+    const [{ projectId, lens, body, message, onDone, onUndone }] =
+      h.edit.mock.calls[0];
     expect([projectId, lens]).toEqual(["p1", "want"]);
     expect(body).toEqual({ op: "move_session", unit_ids: [refund().unit_id] });
+    expect(message).toMatch(/^Moved out of Refund status\./);
     act(() => onDone());
     expect(claim()).toHaveTextContent("Moved out of Refund status.");
     act(() => onUndone());
-    expect(button("Remove")).toBeVisible();
+    expect(button(REMOVE)).toBeVisible();
+  });
+
+  it("is the one of the grouping one came from, beside those of the others, which Remove leaves", () => {
+    const entry = (lens, id, name) => ({ lens, topic_id: id, name });
+    useTopicLookupStore.setState({
+      entries: {
+        [`p1:${refund().unit_id}`]: [
+          entry("want", "t1", "Refund status"),
+          entry("short", "t5", "Said it was done"),
+          entry("feel", null, "Other"),
+        ],
+      },
+    });
+    // The groupings have the names the project gave them.
+    client.setQueryData(topicsKeys.config("p1"), {
+      lenses: [{ id: "short", name: "Where our agent fails" }],
+    });
+    const says = () => claim().querySelector("dl");
+    const { unmount } = mount(refund());
+    expect(says()).toHaveTextContent(
+      "Topic Refund status (What users want)RemoveAlso in Said it was done (Where our agent fails)",
+    );
+    expect(
+      screen.getByRole("link", { name: "Said it was done" }),
+    ).toHaveAttribute("href", expect.stringContaining("t5"));
+    expect(screen.getAllByRole("button", { name: /^Remove/ })).toHaveLength(1);
+    expect(button(REMOVE)).toHaveAccessibleDescription(
+      "Moves this session out of Refund status (What users want). Its other topics and the reading stay.",
+    );
+    unmount();
+    // Opened from the other one that stands first, and that is what is left.
+    const topic = { id: "t5", name: "Said it was done", lens: "short" };
+    mount(refund({ topic }));
+    expect(says()).toHaveTextContent(
+      "Topic Said it was done (Where our agent fails)RemoveAlso in Refund status (What users want)",
+    );
+    expect(button("Remove from Said it was done")).toBeVisible();
   });
 });
 

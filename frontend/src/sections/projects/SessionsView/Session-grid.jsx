@@ -336,6 +336,12 @@ const SessionGrid = React.forwardRef(
       ],
     );
 
+    // A list narrowed to a topic opens its sessions in that topic's grouping.
+    const openedFromTopic = useMemo(
+      () => (topicFilterLens ? { lens: topicFilterLens } : undefined),
+      [topicFilterLens],
+    );
+
     const [dateInterval] = useUrlState("dateInterval", "day");
 
     // Grid Options
@@ -1059,6 +1065,7 @@ const SessionGrid = React.forwardRef(
                 projectId={projectId || currentRowData.project_id}
                 rowData={currentRowData}
                 facts={currentFacts}
+                topic={openedFromTopic}
                 userIdForUserMode={userIdForUserMode}
                 navigationContext={navigationContext}
               />
