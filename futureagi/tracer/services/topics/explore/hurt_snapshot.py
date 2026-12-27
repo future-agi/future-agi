@@ -384,11 +384,14 @@ def _fresh(
     stands: night.Standing | None = None,
 ) -> bool:
     """Whether the copy need not be read again yet: for nearly as long as it is
-    kept while a nightly run holds it as it is (``night``)."""
+    kept while a nightly run holds it as it is (``night``), and not at all from
+    before its end, when it moved sessions between the topics."""
     if snapshot is None or snapshot.get("topics") != digest:
         return False
     computed = _parse(snapshot.get("computed_at"))
     if computed is None:
+        return False
+    if stands is not None and computed.timestamp() < stands.since:
         return False
     age = (_aware(now) - computed).total_seconds()
     held = stands is not None and stands.holds(computed.timestamp())

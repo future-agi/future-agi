@@ -432,6 +432,34 @@ def test_reopening_a_merge_sends_back_only_what_the_refit_moved(
     assert item.state == TopicReviewState.OPEN
 
 
+def test_reopening_a_merge_during_the_nightly_run_sends_its_sessions_back(
+    auth_client, observe_project
+):
+    """They wait to go to the topic at the end of the run: they would have
+    gone there after the merge was undone."""
+    from tracer.services.topics import night, store
+
+    live(observe_project)
+    item = proposed(observe_project, centroid=CENTROID, embed_model="hash-v1")
+    target = topic(observe_project, "Discounts")
+    merged = decide(auth_client, item, "merge", into=str(target.id))
+    version = merged.json()["result"]["taxonomy_version"]
+    absorbed = _fact(observe_project, "s-absorbed", timezone.now() - timedelta(days=1))
+    night.begin(observe_project)
+    place, _ = night.place(observe_project, "want", target.id)
+    assert place != str(target.id)
+    placed = {"assigned_by": "refit", "taxonomy_version": version}
+    store.assign(observe_project, "want", absorbed, place, **placed)
+
+    response = decide(auth_client, item, "reopen")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    night.settle(observe_project)
+    night.end(observe_project)
+    row = store.assignments(observe_project, "want", include_other=True).get()
+    assert row.topic_id is None
+
+
 def test_reopening_after_a_day_is_refused(auth_client, observe_project):
     item = proposed(observe_project)
     assert decide(auth_client, item, "ignore").status_code == 200

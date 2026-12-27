@@ -62,6 +62,8 @@ HOLD = timedelta(minutes=5)
 
 STEP_TIMEOUT = timedelta(minutes=2)
 STEP_RETRY = RetryPolicy(maximum_attempts=3)
+# How long of its step a pass may end nightly runs that died (``_end_dead_nights``).
+END_NIGHTS_S = 30
 CANDIDATES_TIMEOUT = timedelta(minutes=5)
 BATCH_TIMEOUT = timedelta(minutes=10)
 BATCH_HEARTBEAT = timedelta(minutes=2)
@@ -177,12 +179,17 @@ def _end_dead_nights(project_ids: list[str]) -> None:
     """Ends the nightly runs that nobody says any more are under way
     (``night.left_behind``), so that the topics they made are seen: the
     workflow was ended from outside, or its next step waits for its turn. That
-    step begins the run anew."""
+    step begins the run anew. The sessions they sorted are moved first, for
+    END_NIGHTS_S of the pass at most: the next one goes on from there."""
+    from time import monotonic
+
     from tracer.services.topics import night
 
+    until = monotonic() + END_NIGHTS_S
     try:
         for project_id in night.left_behind(project_ids):
-            night.end(project_id)
+            if night.settle(project_id, until - monotonic()):
+                night.end(project_id)
     except Exception:  # noqa: BLE001 - the next pass tries again
         logger.exception("topics_night_unended")
 

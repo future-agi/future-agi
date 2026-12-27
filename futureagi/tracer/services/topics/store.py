@@ -723,13 +723,15 @@ def note_expired(origin_ref, now: datetime) -> bool:
 def give_back(project, lens: str, topic_id, note, taxonomy_version: int, now) -> int:
     """Puts each session the topic ``topic_id`` still holds of those its
     ``note`` names back where it was: its topic (None is Other), subtopic,
-    placer and distance. One that had no place loses the one it was given.
-    Returns how many."""
+    placer and distance. One that had no place loses the one it was given, and
+    one whose topic is there no more (it waited there in a nightly run,
+    ``night.place``) goes to Other. Returns how many."""
     pid = _pid(project)
     returned = 0
-    for group in (note or {}).get("from") or []:
-        if not isinstance(group, dict):
-            continue
+    groups = [g for g in (note or {}).get("from") or [] if isinstance(g, dict)]
+    there = night.still_there(group.get("topic") for group in groups)
+    for group in groups:
+        home = group.get("topic") if group.get("topic") in there else None
         units = [str(unit_id) for unit_id in group.get("units") or []]
         distances = dict(zip(units, group.get("dist") or [], strict=False))
         for start in range(0, len(units), _RETURN_CHUNK):
@@ -744,8 +746,8 @@ def give_back(project, lens: str, topic_id, note, taxonomy_version: int, now) ->
                 continue
             rows = list(held.only("id", "unit_id"))
             for row in rows:
-                row.topic_id = group.get("topic") or None
-                row.sub_topic_id = group.get("sub") or None
+                row.topic_id = home
+                row.sub_topic_id = (group.get("sub") or None) if home else None
                 row.assigned_by = group["by"]
                 row.distance = distances.get(str(row.unit_id))
                 row.taxonomy_version = int(taxonomy_version or 0)

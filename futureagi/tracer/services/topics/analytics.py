@@ -514,15 +514,17 @@ def serve_last(
     While the nightly run of the ``project`` the page is of is under way
     (``night``), its last build is the page as it is, for a read ahead too: it
     is answered unmarked, however long the night takes, and nothing is built.
-    A page without one is built here, once. After the night a last build from
-    before its end is behind, and the next is read in the background as ever.
+    A page without one is built here, once. While the night moves its sessions
+    at the end both are marked by ``behind``, though nothing is built yet. After
+    it a last build from before is behind, and the next is read in the
+    background as ever.
     So is one begun before ``since``, for a page of many projects: no night
     holds that (``org_overview``)."""
     from django.db import connection
 
     found = current()
     if found is not None:
-        return found
+        return marked_while_ending(project, found, behind)
     if last is None or connection.in_atomic_block:
         with freshness.building():
             return build()[0]
@@ -531,11 +533,14 @@ def serve_last(
     since = max(since, stands.since)
     kept = _last_build(last, stands)
     began = 0.0 if kept is None else float(kept.get("began") or 0)
+    # While the night ends, what it moved is in a page in part, or not yet.
+    ending = behind if behind is not None and stands.ending else None
     held = stands.left > 0 and began > since
     if kept is not None and held and stands.removal_after(kept["at"]) is None:
         # Until the night ends, and then while the next is built.
         _cache_call("touch", last, stands.left + STALE_MAX_S)
-        return cast(_T, kept["value"])
+        page = cast(_T, kept["value"])
+        return page if ending is None else ending(page)
     fresh = freshness.wanted()
     if fresh:
         kept = None
@@ -575,7 +580,17 @@ def serve_last(
     with _held(lock, token, REBUILD_LOCK_S) if mine else nullcontext():
         value, whole = _build_now(last, build, stands.left)
     kept = None if whole or kept is None else _last_build(last, stands)
-    return value if kept is None else _shown(kept, behind)
+    if kept is not None:
+        return _shown(kept, behind)
+    return value if ending is None else ending(value)
+
+
+def marked_while_ending(project, page: _T, behind: Callable[[_T], _T] | None) -> _T:
+    """A page's own copy, marked by ``behind`` while the project's nightly run
+    moves its sessions (``night.ENDING``), as its last build is."""
+    if behind is None or not night.standing(project).ending:
+        return page
+    return behind(page)
 
 
 def _shown(kept: dict, behind: Callable[[_T], _T] | None = None) -> _T:

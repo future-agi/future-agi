@@ -13,7 +13,8 @@ in it, then records the refit and starts the map layout when the map is on:
    (``tracer.services.topics.night``); a night that goes on for longer than 45
    minutes has them built anew once every time that has passed.
 3. ``topics_refit_end``, however the lenses went: the topics the night made
-   appear, all together, and the pages follow. Hand-overs are marked then.
+   appear, all together, with the sessions it sorted into the others, and the
+   pages follow. Hand-overs are marked then.
 4. ``topics_refit_finish``: ``last_refit_at``, then one layout per lens when
    the map is on.
 
@@ -44,9 +45,10 @@ LICENSE_SKIP = "license"
 OFF_SKIP = "off"
 NOT_LIVE_SKIP = "not_live"
 MISSING_SKIP = "missing"
-# The step that ends the night (``topics_refit_end``), and how long of its
-# FINISH_TIMEOUT it may count hours first.
+# The step that ends the night (``topics_refit_end``), which moves what the
+# night sorted first, and how long of its END_TIMEOUT it may count hours then.
 NIGHT_PATCH = "topics-refit-ends-the-night-v1"
+END_TIMEOUT = timedelta(minutes=20)
 COUNT_HOURS_S = 300
 PLAN_TIMEOUT = timedelta(minutes=2)
 LENS_TIMEOUT = timedelta(minutes=30)
@@ -292,13 +294,16 @@ def run_emerging_lens(project_id, lens: str) -> dict:
 
 
 def end_night(project_id) -> dict:
-    """The topics the night made come into sight, and its pages follow
-    (``night.end``). The hours it moved sessions in are counted first
-    (``_count_hours``), while the pages still are as they were."""
+    """The topics the night made come into sight, with the sessions it sorted
+    into the others, and its pages follow (``night.end``). Those sessions are
+    moved first (``night.settle``) and the hours they are in are counted
+    (``_count_hours``), while the pages still are as they were. A step that is
+    tried again goes on where the last one stopped."""
     from tracer.services.topics import night
 
-    handoffs = _handoffs(project_id)
-    with night.going_on(project_id):
+    with night.ending(project_id):
+        night.settle(project_id)
+        handoffs = _handoffs(project_id)
         _count_hours(project_id)
         return {"topics": night.end(project_id, handoffs)}
 
@@ -463,7 +468,7 @@ class TopicRefitWorkflow:
                 await workflow.execute_activity(
                     "topics_refit_end",
                     {"project_id": input["project_id"]},
-                    start_to_close_timeout=FINISH_TIMEOUT,
+                    start_to_close_timeout=END_TIMEOUT,
                     heartbeat_timeout=HEARTBEAT_TIMEOUT,
                     retry_policy=FINISH_RETRY,
                 )

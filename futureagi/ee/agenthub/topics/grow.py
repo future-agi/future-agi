@@ -442,9 +442,9 @@ def _write(
     sorts against is carried into the new version (``refit``). A topic that
     was added while the models were asked (by a person, or by an attempt that
     was given up but went on) is not added again. In the nightly run the new
-    topics are out of sight until it ends (``night``). Returns the version,
-    how many topics are new, and [(topic id, subtopic id, the facts put
-    there)]."""
+    topics are out of sight until it ends, and so are the sessions of the
+    others (``night.place``). Returns the version, how many topics are new, and
+    [(topic id, subtopic id, the facts put there)]."""
     from tracer.models.topics import Topic, TopicCentroid, TopicOrigin, TopicStatus
 
     unseen: dict = {}
@@ -501,7 +501,8 @@ def _write(
         for key, members in old.items():
             if key in parents:
                 parent = parents[key]
-                spots.append((parent or key, key if parent else None, members))
+                spot = parent or key, key if parent else None
+                spots.append((*night.place(project, lens_id, *spot), members))
         if found:
             TopicCentroid.objects.bulk_create(
                 [

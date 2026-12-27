@@ -34,7 +34,7 @@ from django.db.models import Max
 from django.utils import timezone
 
 from ee.agenthub.topics import embed
-from tracer.services.topics import night, store
+from tracer.services.topics import analytics, night, store
 
 logger = structlog.get_logger(__name__)
 
@@ -256,7 +256,7 @@ def refit(project_id, lens: str) -> dict:
                     for topic, vector, count in kept
                 ]
             )
-    absorbed = absorb_merged(project, lens, now, model)
+    absorbed = absorb_merged(project, lens, now, model, tonight=True)
     # A mark changes every page of the lens: the nightly run makes them at its
     # end, however long it takes (``handoffs_of``).
     marked = 0 if night.mark_of(project) else mark_handoffs(project, lens, now)
@@ -299,13 +299,21 @@ def _merge_edit(project, lens: str, item_id):
 
 
 def absorb_merged(
-    project, lens: str, now, model: str, *, days: int = MERGED_DAYS
+    project,
+    lens: str,
+    now,
+    model: str,
+    *,
+    days: int = MERGED_DAYS,
+    tonight: bool = False,
 ) -> int:
     """Moves the units of suggestions merged lately into their merge
     targets: first every unit the nightly run grouped into the suggestion
     (``store.mark_suggestion``), with or without a vector, then the unsorted
     units near its centroid. Units in a catch-all "Other" topic count as
-    unsorted. Returns how many moved. A person's rows are never touched."""
+    unsorted. Returns how many moved. A person's rows are never touched.
+    ``tonight`` is the nightly run's own call, whose moves are seen at its end
+    (``night.place``); those that follow a person's merge are seen at once."""
     from django.db.models import Q
 
     from tracer.models.topics import Topic, TopicReviewItem, TopicReviewState
@@ -318,6 +326,15 @@ def absorb_merged(
     )
     window = _window(now)
     moved = 0
+    spots: dict[str, str] = {}
+
+    def spot(topic_id: str) -> str:
+        """Where the units of a target go, asked for while the project is held."""
+        if topic_id not in spots:
+            placed = night.place(project, lens, topic_id) if tonight else (topic_id,)
+            spots[topic_id] = placed[0]
+        return spots[topic_id]
+
     targets = []  # (centroid, target id, merge version)
     for item in items:
         merge = _merge_edit(project, lens, item.id)
@@ -341,7 +358,7 @@ def absorb_merged(
             with transaction.atomic():
                 store.lock_project(project)
                 moved += members.filter(pk__in=found).update(
-                    topic_id=target.id,
+                    topic_id=spot(str(target.id)),
                     distance=None,
                     assigned_by=REFIT_ASSIGNED,
                     taxonomy_version=version,
@@ -351,7 +368,7 @@ def absorb_merged(
         if centre is not None and (item.embed_model or "") == model:
             targets.append((centre, str(target.id), version))
     if not targets:
-        return _noted(project, moved)
+        return _noted(project, moved, tonight)
     floor = _min_sim(model)
     matrix = np.stack([centre for centre, _, _ in targets])
     catch_all = store.catch_all_ids(project, lens)
@@ -379,22 +396,22 @@ def absorb_merged(
                 project,
                 lens,
                 row.fact,
-                target_id,
+                spot(target_id),
                 distance=1.0 - similarity,
                 assigned_by=REFIT_ASSIGNED,
                 taxonomy_version=merge_version,
             )
         if placed is not None:
             moved += 1
-    return _noted(project, moved)
+    return _noted(project, moved, tonight)
 
 
-def _noted(project, moved: int) -> int:
+def _noted(project, moved: int, tonight: bool) -> int:
     """``moved``, said to the reads that keep copies: these moves touch no
     topic and make no edit, which is what a copy is otherwise dropped on. The
     nightly run says it at its end (``night``)."""
     if moved:
-        night.note_moved(project)
+        (night if tonight else analytics).note_moved(project)
     return moved
 
 

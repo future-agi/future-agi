@@ -282,6 +282,37 @@ def test_absorbing_moves_the_stamp_the_kept_reads_rest_on(project):
     assert analytics.lens_stamp(project, LENS) != before
 
 
+def test_in_the_nightly_run_a_merged_suggestions_units_wait_for_its_end(project):
+    """Those that follow a person's own merge are seen at once, also then."""
+    target = Topic.objects.create(project=project, lens=LENS, name="Discounts")
+    item = _merged(project, target, E1, version=3)
+    marked, near = unit(project, E2), unit(project, [0.95, 0.05, 0.0])
+    store.mark_suggestion(project, LENS, [marked.pk], item.id)
+    night.begin(project)
+    now = timezone.now()
+
+    moved = refit_module.absorb_merged(project, LENS, now, "hash-v1", tonight=True)
+
+    assert moved == 2
+    (place,) = night.waiting_for(project, LENS, target.pk)
+    rows = [_row(project, fact) for fact in (marked, near)]
+    assert {str(row.topic_id) for row in rows} == {place}
+    # As a refit's moves, so that reopening the merge finds them.
+    assert {(row.assigned_by, row.taxonomy_version) for row in rows} == {("refit", 3)}
+
+    later = unit(project, [0.95, 0.05, 0.0])
+    before = analytics.lens_stamp(project, LENS)
+    assert refit_module.absorb_merged(project, LENS, now, "hash-v1") == 1
+    assert _row(project, later).topic_id == target.pk
+    assert analytics.lens_stamp(project, LENS) != before
+
+    assert night.settle(project)
+    night.end(project)
+    rows = [_row(project, fact) for fact in (marked, near)]
+    assert {row.topic_id for row in rows} == {target.pk}
+    assert {(row.assigned_by, row.taxonomy_version) for row in rows} == {("refit", 3)}
+
+
 def test_absorb_merged_leaves_out_a_unit_removed_since_it_was_loaded(
     project, monkeypatch
 ):

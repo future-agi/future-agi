@@ -1073,13 +1073,14 @@ def _keep(key: str, ids: UnitIds, stands: night.Standing | None = None) -> None:
     life = CACHE_SECONDS
     if read_at is not None:
         life = min(life, freshness.left(read_at))
-    held = stands is not None and stands.holds(read_at)
+    if stands is not None and stands.holds(read_at):
+        life = max(life, stands.left)
     try:
-        cache.set(key, packed, max(life, stands.left) if held else life)
+        cache.set(key, packed, life)
     except Exception:  # noqa: BLE001
         logger.warning("topics_scope_cache_unwritable", exc_info=True)
         return
-    if held:
+    if stands is not None:
         night.keep_on(key, stands, read_at)
 
 

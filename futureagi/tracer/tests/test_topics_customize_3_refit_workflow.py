@@ -298,6 +298,35 @@ def test_a_step_that_waited_long_for_its_turn_begins_the_night_anew(
 
 
 @pytest.mark.django_db(transaction=True)
+def test_the_sessions_that_wait_are_moved_before_their_hours_are_counted(
+    observe_project, a_night, monkeypatch
+):
+    from tracer.services.topics import hour_counts
+
+    held, pid = a_night.held, str(observe_project.id)
+    orders = topic(observe_project, "Orders")
+    fact = store.upsert_fact(observe_project, "sessions", "s1")
+    night.run_refit_lens(pid, "want")
+    place, _ = held.place(observe_project, "want", orders.pk)
+    store.assign(
+        observe_project, "want", fact, place, assigned_by="centroid", taxonomy_version=1
+    )
+    counted = []
+
+    def roll_up(project_id, *, seconds):
+        counted.append(store.assignments(observe_project, "want").get().topic_id)
+        # The pages say that the next ones are on their way.
+        assert held.standing(pid).ending and _statuses(a_night) == ["hidden"]
+        return {"hours": 1, "left": None}
+
+    monkeypatch.setattr(hour_counts, "roll_up", roll_up)
+    assert night.end_night(pid) == {"topics": 1}
+    assert counted == [orders.pk]
+    # It may take longer than the counting alone.
+    assert night.END_TIMEOUT.total_seconds() >= 3 * night.COUNT_HOURS_S
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("left", ["under way", "ended by the sweep"])
 def test_a_hand_over_is_marked_at_the_end_of_any_night(observe_project, a_night, left):
     """It was kept with the mark of the night, and lost with it."""

@@ -103,10 +103,18 @@ def _place_of(row: TopicAssignment, topics: dict) -> tuple | None:
         return None, None
     if row.topic_id not in topics:
         return None
-    topic = resolve_topic(topics[row.topic_id])
+    topic = topics[row.topic_id]
+    sub_id = str(row.sub_topic_id) if row.sub_topic_id else None
+    into = night.goes_to(topic)
+    if into is not None:
+        # Put there by the nightly run under way: where it goes in the end.
+        topic, sub_id = topics.get(uuid.UUID(into[0])), into[1]
+        if topic is None:
+            return None
+    topic = resolve_topic(topic)
     if not night.is_sorted_into(topic):
         return None
-    return str(topic.pk), str(row.sub_topic_id) if row.sub_topic_id else None
+    return str(topic.pk), sub_id
 
 
 def sorted_before(project, answers: dict[str, set[str]]) -> dict[str, dict]:
@@ -148,6 +156,9 @@ def sorted_before(project, answers: dict[str, set[str]]) -> dict[str, dict]:
     topics = Topic._base_manager.in_bulk(
         {row.topic_id for row in rows.values() if row.topic_id}
     )
+    goals = {into[0] for topic in topics.values() if (into := night.goes_to(topic))}
+    if goals:
+        topics.update(Topic._base_manager.in_bulk(goals))
     found: dict[str, dict] = {}
     for (lens, answer), ids in named.items():
         for row in (rows[pk] for pk in ids if pk in rows):

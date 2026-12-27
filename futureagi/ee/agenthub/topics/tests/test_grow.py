@@ -536,6 +536,48 @@ def test_a_night_of_many_steps_drops_the_kept_pages_once(project, refunds, monke
     assert seen == [before] * 3 and told == [3]
 
 
+def test_sessions_that_fit_a_topic_there_was_wait_for_the_end_of_the_night(
+    project, refunds, monkeypatch
+):
+    """The pages kept from before the night count them as Other all through it.
+    For the sorting they are where they go: nothing is asked about them again,
+    offered in their place, or suggested of them."""
+    partial = Topic.objects.create(
+        project=project, lens="want", name="Partial refunds", parent=refunds
+    )
+    models(monkeypatch, {"money": "Refunds", "part": "Partial refunds"}, [])
+    ids = same.answer_ids(project, "want", "money back")
+    add(project, 60, "money back", E1, alike=True, ids=ids)
+    add(project, 40, "part of it back", E1)
+    choices = assign.topic_choices(project, "want")
+    parents = assign._parents(project, "want")
+    spots = {("Refunds", None): 60, ("Refunds", "Partial refunds"): 40}
+    seen = analytics.lens_stamp(project, "want")
+    night.begin(project)
+
+    assert grow.grow(project.pk, "want") == 0
+
+    in_refunds = store.assignments(project, "want", topic_ids=[str(refunds.pk)])
+    assert in_refunds.count() == 0
+    assert analytics.lens_stamp(project, "want") == seen
+    assert len(night.waiting_for(project, "want", refunds.pk)) == 2
+    assert assign.topic_choices(project, "want") == choices
+    assert assign._parents(project, "want") == parents
+    # A session read meanwhile that says the same goes to the topic itself.
+    before = same.sorted_before(project, {"want": {"money back"}})
+    assert before == {"want": {"money back": (str(refunds.pk), None)}}
+    window = (timezone.now() - timedelta(days=30), timezone.now())
+    assert grow._unsorted(project, "want", window).facts == []
+    # The next step finds them where the one before put them.
+    monkeypatch.setattr(choose, "chat_json", None)
+    assert grow.grow(project.pk, "want") == 0
+
+    assert night.settle(project) and night.end(project) == 0
+    assert Counter(where(project).values()) == spots
+    assert in_refunds.count() == 100
+    assert partial.sub_assignments.count() == 40
+
+
 def test_what_no_topic_fits_is_not_asked_about_every_night(
     project, refunds, monkeypatch
 ):

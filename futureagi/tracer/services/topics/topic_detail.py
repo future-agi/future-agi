@@ -3353,6 +3353,9 @@ def detail(
     # those run, as neither needs the other.
     if cached is not None:
         result = cached
+        if night.standing(project).ending:
+            # As its last build is (``analytics.serve_last``).
+            result = {**cached, "refreshing": True}
         markers = _safe("markers", [], _markers, ctx)
     else:
         made: dict = {}

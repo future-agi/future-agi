@@ -1762,8 +1762,9 @@ def _hour_build(
     for a warm; once it is over, that build is the last one until the next is
     made (``night``)."""
     key = _build_key(project, lens, layout, end)
+    stands = night.standing(project)
     if not rebuild:
-        held = _held_build(project, key, end)
+        held = _held_build(stands, key, end)
         if held is not None:
             return held
     read: str | None = None
@@ -1771,13 +1772,15 @@ def _hour_build(
         # Read before the build: sessions read meanwhile leave a stamp
         # older than the build, so the next warm builds again.
         read = _newest_read(project)
-        kept = None if read is None else _warm_kept(key, read)
+        kept = None if read is None else _warm_kept(key, read, stands.since)
         if kept is not None:
             return kept
     result: dict | None = None if warm or rebuild else cache.get(key)
     if result is not None:
         fresh, storing = _freshness(key, result)
-        if fresh:
+        # Sessions a nightly run moved between topics are in no part of the
+        # key: a build from before its end has lapsed by that.
+        if fresh and _built_at(result) >= stands.since:
             return result
         if result.get(BUILT_TO) == end.isoformat() and (storing or _may_rebuild()):
             # Lapsed. The same key holds the same hour, topics and
@@ -1844,11 +1847,15 @@ def _hour_build(
     return result
 
 
-def _held_build(project, key: str, end) -> dict | None:
+def _built_at(result: dict) -> float:
+    """When what ``result`` was built from was read (``time.time()``)."""
+    return float(result.get(BUILT_AT) or 0.0)
+
+
+def _held_build(stands: night.Standing, key: str, end) -> dict | None:
     """The build kept under ``key`` while a nightly run holds it as it is
     (``night.Standing.holds``), kept on until that is over; None without one,
     and for a map with a topic still sorting in, which follows that as ever."""
-    stands = night.standing(project)
     if not stands.left:
         return None
     found = _whole(_kept_build(key), end)
@@ -1860,6 +1867,9 @@ def _held_build(project, key: str, end) -> dict | None:
         cache.touch(key, max(stands.left, KEPT_S))
     except Exception:  # noqa: BLE001 - it lapses, and is built again
         logger.warning("topics_map_build_unheld", exc_info=True)
+    if stands.ending:
+        # The next is on its way, as on every page (``analytics.serve_last``).
+        return {**found, "meta": {**found["meta"], "refreshing": True}}
     return found
 
 
@@ -2085,11 +2095,11 @@ def _note_warm_build(key: str, read: str | None) -> None:
         logger.warning("topics_map_warm_stamp_unwritable", exc_info=True)
 
 
-def _warm_kept(key: str, read: str) -> dict | None:
+def _warm_kept(key: str, read: str, since: float) -> dict | None:
     """The build a warm keeps as it is, for WARM_TTL_S more: its own last
-    build of the key, on the same newest read, younger than WARM_REBUILD_S
-    and still named by its fresh stamp. None means build again (any doubt, a
-    cache outage included)."""
+    build of the key, on the same newest read, younger than WARM_REBUILD_S,
+    not from before ``since`` (``night.Standing``) and still named by its fresh
+    stamp. None means build again (any doubt, a cache outage included)."""
     stamp_key = f"{key}:{WARM_STAMP}"
     try:
         stamp = cache.get(stamp_key)
@@ -2100,6 +2110,8 @@ def _warm_kept(key: str, read: str) -> dict | None:
             return None
         result = cache.get(key)
         if not isinstance(result, dict) or not _freshness(key, result)[0]:
+            return None
+        if _built_at(result) < since:
             return None
         if not cache.touch(f"{key}:{FRESH_STAMP}", WARM_TTL_S):
             return None
