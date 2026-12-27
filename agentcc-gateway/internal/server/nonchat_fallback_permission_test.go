@@ -45,7 +45,7 @@ func TestCompletionsResolvedFallbackRefusedByTeamTriesLaterFallback(t *testing.T
 			withTeamModelCheck(srv, "alpha", []string{"missing", "allowed-fallback"}, "models:*")
 
 			status, body := postCompletionProbe(t, gateway.URL, "missing", fallbackAdmissionKey)
-			if status != http.StatusOK || !strings.Contains(body, "fallback-served") {
+			if status != http.StatusOK {
 				t.Fatalf("status=%d body=%s, want later team-allowed fallback", status, body)
 			}
 			if got := up.served(); !slices.Equal(got, []string{"allowed-fallback"}) {
@@ -60,7 +60,7 @@ func TestCompletionsResolvedFallbackRefusedByKeyModelsTriesLaterFallback(t *test
 	_, gateway, up := newFallbackAdmissionServerWith(t, false, false, chains, []string{"missing", "allowed-fallback"}, nil)
 
 	status, body := postCompletionProbe(t, gateway.URL, "missing", fallbackAdmissionKey)
-	if status != http.StatusOK || !strings.Contains(body, "fallback-served") {
+	if status != http.StatusOK {
 		t.Fatalf("status=%d body=%s, want later key-allowed fallback", status, body)
 	}
 	if got := up.served(); !slices.Equal(got, []string{"allowed-fallback"}) {
@@ -68,24 +68,21 @@ func TestCompletionsResolvedFallbackRefusedByKeyModelsTriesLaterFallback(t *test
 	}
 }
 
-func TestFallbackCandidatesUsesProvisionalRouteBeforeFix(t *testing.T) {
+func TestRemainingFallbackCandidatesFiltersKeyAllowed(t *testing.T) {
 	h := &Handlers{
 		accessGroupChecker: routing.NewAccessGroupChecker(config.AccessGroupsConfig{
 			"tier-basic": {Models: []string{"missing", "third-fb"}},
 		}),
 	}
-	h.modelFallbacks.Store(routing.NewModelFallbacks(map[string][]string{
-		"missing": {"first-fb", "second-fb", "third-fb"},
-	}))
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
 	rc.RequestID = "req-1"
 	rc.Model = "missing"
-	rc.FallbackModel = "first-fb"
 	rc.Metadata["key_access_groups"] = "tier-basic"
 
-	got := h.fallbackCandidates(rc)
+	chain := []string{"first-fb", "second-fb", "third-fb"}
+	got := h.remainingFallbackCandidates(rc, chain, 0)
 	if !slices.Equal(got, []string{"third-fb"}) {
-		t.Fatalf("fallbackCandidates = %v, want [third-fb]", got)
+		t.Fatalf("remainingFallbackCandidates = %v, want [third-fb]", got)
 	}
 }

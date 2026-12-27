@@ -2193,7 +2193,8 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 				return nil, "", refusal
 			}
 			var hopRefused *models.APIError
-			for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
+			chain := h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model))
+			for idx, fbModel := range chain {
 				if h.keyModelAllowed(rc, fbModel) != nil {
 					continue
 				}
@@ -2236,7 +2237,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					rc.Flags.FallbackAccessGroupModel = fbModel
 					rc.FallbackModel = fbModel
 					rc.FallbackRefusal = err
-					rc.FallbackCandidates = h.fallbackCandidates(rc)
+					rc.FallbackCandidates = h.remainingFallbackCandidates(rc, chain, idx)
 					rc.Flags.FallbackUsed = true
 					rc.Metadata["original_model"] = model
 					rc.Metadata["fallback_model"] = upstream
@@ -2285,9 +2286,6 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 		var refused *models.APIError
 		refusedProviders := make(map[string]bool)
 		for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
-			if h.keyModelAllowed(rc, fbModel) != nil {
-				continue
-			}
 			modelExcluded := make(map[string]bool, len(refusedProviders))
 			for id := range refusedProviders {
 				modelExcluded[id] = true
@@ -2347,9 +2345,6 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 				if rc.Request != nil {
 					rc.Request.Model = upstreamModel
 				}
-				rc.FallbackModel = fbModel
-				rc.FallbackRefusal = err
-				rc.FallbackCandidates = h.fallbackCandidates(rc)
 				rc.Flags.FallbackUsed = true
 				rc.Metadata["original_model"] = model
 				rc.Metadata["fallback_model"] = fbModel
@@ -2404,9 +2399,6 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					if rc.Request != nil {
 						rc.Request.Model = upstreamModel
 					}
-					rc.FallbackModel = fbModel
-					rc.FallbackRefusal = err
-					rc.FallbackCandidates = h.fallbackCandidates(rc)
 					rc.Flags.FallbackUsed = true
 					rc.Metadata["original_model"] = model
 					rc.Metadata["fallback_model"] = fbModel
@@ -2420,6 +2412,19 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 	}
 
 	return nil, "", err
+}
+
+func (h *Handlers) remainingFallbackCandidates(rc *models.RequestContext, chain []string, chosenIdx int) []string {
+	if chosenIdx < 0 || chosenIdx+1 >= len(chain) {
+		return nil
+	}
+	var candidates []string
+	for _, m := range chain[chosenIdx+1:] {
+		if h.keyModelAllowed(rc, m) == nil {
+			candidates = append(candidates, m)
+		}
+	}
+	return candidates
 }
 
 func allowsResolutionFallback(rc *models.RequestContext) bool {
