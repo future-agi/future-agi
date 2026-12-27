@@ -466,9 +466,10 @@ export default function EvalStep({
       ? [
           {
             label: "The old eval",
-            value: made?.shared
-              ? "Goes on: it was asked outside this topic too"
-              : `Stays in Tasks, paused${made?.answers > 0 ? `, with the ${givenWords(made.answers, units)}` : ""}`,
+            value:
+              made?.shared && !paused
+                ? "Goes on: it was asked outside this topic too"
+                : `Stays in Tasks, paused${made?.answers > 0 ? `, with the ${givenWords(made.answers, units)}` : ""}`,
           },
         ]
       : []),
@@ -529,7 +530,7 @@ export default function EvalStep({
             unchanged
               ? "The eval asks this already. Reword it to change the eval."
               : changing
-                ? made?.shared
+                ? made?.shared && !paused
                   ? "The one there is was asked outside this topic too, so it goes on. The new one answers for this topic."
                   : "The new one takes the place of the one there is, which stays in Tasks, paused, with its answers."
                 : `It sits in Tasks and answers every new ${units.one}. Its answers for this topic are in Ask.`
@@ -617,25 +618,35 @@ export default function EvalStep({
           openLabel="Open in Tasks"
           onOpen={() => navigate(taskPath(made.id))}
           action={
-            paused && ruled ? null : paused ? (
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                disabled={busy}
-                onClick={resume}
-              >
-                {busy ? "Resuming…" : "Resume"}
-              </Button>
-            ) : filtered ? null : (
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => change(suggested ?? saysPasses)}
-              >
-                Change
-              </Button>
-            )
+            <>
+              {!filtered && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={busy}
+                  // A change that stopped half way goes on with what was typed.
+                  onClick={() =>
+                    change(
+                      suggested ??
+                        (attempt?.replaced ? passesWhen : saysPasses),
+                    )
+                  }
+                >
+                  Change
+                </Button>
+              )}
+              {paused && !ruled && (
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="primary"
+                  disabled={busy}
+                  onClick={resume}
+                >
+                  {busy ? "Resuming…" : "Resume"}
+                </Button>
+              )}
+            </>
           }
           onUndo={made.shared ? undefined : undo}
           undoText={`${makerWords(made.made_by, user)}This stops it for new ${units.many} and removes it from Tasks${goesWith(made, units)}. Its first answers, on this topic, stay in Ask${

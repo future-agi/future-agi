@@ -1057,6 +1057,35 @@ describe("Create eval", () => {
       expect(h.replaceTask).toHaveBeenCalledWith(old);
       expect(h.start).toHaveBeenCalledTimes(1);
     });
+
+    it("can be tried again from the paused eval, with what was typed", async () => {
+      h.create.mockRejectedValueOnce(new Error("timeout"));
+      const { panel, change } = await openChange();
+      // What the page reads next: the old eval, paused by then.
+      const paused = { ...old, status: "paused" };
+      h.made.eval = paused;
+      h.refetch.mockResolvedValue({ isError: false, data: { eval: paused } });
+      fireEvent.click(change);
+      await within(panel).findByText(/the new one wasn't saved/);
+      click(panel, "Cancel");
+
+      fireEvent.click(tile("Create eval"));
+      const view = await drawer("Eval “Refund status”");
+      // Beside Resume of the old question.
+      expect(
+        within(view).getByRole("button", { name: "Resume" }),
+      ).toBeVisible();
+      click(view, "Change");
+      const again = await drawer("Change eval");
+      expect(within(again).getByLabelText("Passes when")).toHaveValue(
+        "Say pending and when the money arrives.",
+      );
+      const retry = within(again).getByRole("button", { name: "Change eval" });
+      await waitFor(() => expect(retry).toBeEnabled());
+      fireEvent.click(retry);
+      await waitFor(() => expect(h.create).toHaveBeenCalledTimes(2));
+      expect(lastToast()[0]).toMatch(/^Eval changed/);
+    });
   });
 
   it("has the eval that asked this before answer again", async () => {
