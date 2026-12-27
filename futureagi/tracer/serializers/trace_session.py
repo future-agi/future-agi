@@ -135,12 +135,29 @@ class TraceSessionExportQuerySerializer(TraceSessionListQuerySerializer):
     project_id = serializers.UUIDField()
 
 
+TOPIC_PARAM_CHARS = 128
+TOPIC_PARAM_HELP = (
+    "A topic from Insights › Topics as <lens>:<topic id>: the list shows that "
+    "topic's newest 10,000 units in its window."
+)
+
+
+def _topic_field():
+    return serializers.CharField(
+        max_length=TOPIC_PARAM_CHARS,
+        required=False,
+        allow_blank=True,
+        help_text=TOPIC_PARAM_HELP,
+    )
+
+
 class SessionNavigationContextSerializer(StrictInputSerializer):
     page_request = json_object_query_param_field(required=False)
     previous_page_request = json_object_query_param_field(required=False)
     project_id = serializers.UUIDField(allow_null=True)
     workspace_id = serializers.UUIDField()
     user_id = serializers.CharField(required=False, allow_blank=False)
+    topic = _topic_field()
     filters = session_bounded_filter_list_field()
     sort_params = SortParamListQueryParamField()
     cursor_mode = serializers.BooleanField(default=False)

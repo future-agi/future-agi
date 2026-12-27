@@ -95,6 +95,7 @@ def _relational_list_context_navigation(
     from tracer.services.filter_principal_context import (
         bind_request_my_annotations_principal,
     )
+    from tracer.services.topics.observe_filter import topic_navigation_entries
     from tracer.views.trace_session import (
         SessionPageSelection,
         TraceSessionView,
@@ -114,6 +115,16 @@ def _relational_list_context_navigation(
         public_query["project_id"] = project_id
     if context.get("user_id"):
         public_query["user_id"] = context["user_id"]
+    topic = (context.get("topic") or "").strip()
+    if topic and ("page_request" in context or "previous_page_request" in context):
+        raise ValueError("Session navigation topic page request unsupported")
+    if topic:
+        with _bounded_session_list_postgres_reads(deadline):
+            topic_entries = topic_navigation_entries(
+                request, project_id, topic, context["filters"]
+            )
+    else:
+        topic_entries = []
 
     def validate_query(raw):
         serializer = TraceSessionListQuerySerializer(data=raw)
@@ -133,6 +144,8 @@ def _relational_list_context_navigation(
         query["filters"] = bind_request_my_annotations_principal(
             request, query["filters"]
         )
+        if topic_entries:
+            query["filters"] = [*query["filters"], *topic_entries]
         if _session_page_depth_exceeded(query):
             raise ValueError("Session navigation page depth exceeded")
         return query

@@ -17,17 +17,17 @@ from tracer.serializers.trace import (
     TraceObserveListQuerySerializer,
     TraceVoiceCallListQuerySerializer,
 )
-from tracer.serializers.trace_session import TraceSessionListQuerySerializer
+from tracer.serializers.trace_session import (
+    TOPIC_PARAM_CHARS,
+    TOPIC_PARAM_HELP,
+    TraceSessionListQuerySerializer,
+    _topic_field,
+)
 
 MAX_LOOKUP_UNITS = 500
 UNIT_ID_CHARS = 128
 LENS_CHARS = 64
 MAX_LOOKUP_LENSES = 20
-TOPIC_PARAM_CHARS = 128
-TOPIC_PARAM_HELP = (
-    "A topic from Insights › Topics as <lens>:<topic id>: the list shows that "
-    "topic's newest 10,000 units in its window."
-)
 
 
 class TopicAssignmentsLookupRequestSerializer(StrictInputSerializer):
@@ -62,15 +62,6 @@ class TopicAssignmentsLookupResultSerializer(serializers.Serializer):
 class TopicAssignmentsLookupResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = TopicAssignmentsLookupResultSerializer()
-
-
-def _topic_field():
-    return serializers.CharField(
-        max_length=TOPIC_PARAM_CHARS,
-        required=False,
-        allow_blank=True,
-        help_text=TOPIC_PARAM_HELP,
-    )
 
 
 class TraceSessionListTopicQuerySerializer(TraceSessionListQuerySerializer):
