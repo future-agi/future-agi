@@ -31,6 +31,7 @@ import {
 import {
   beforeName,
   beforeText,
+  groupBefore,
   measureName,
   measureValue,
   plural,
@@ -137,7 +138,7 @@ function Groups({ entry, report, linksOfGroup }) {
   const isNamed = entry.values.some(
     (one) => whereNote(one, distribution, scale).text,
   );
-  const past = entry.values.some((one) => one.before)
+  const past = entry.values.some(groupBefore)
     ? beforeName(details.before_window)
     : "";
   return (
@@ -214,7 +215,7 @@ function Groups({ entry, report, linksOfGroup }) {
                 <Typography
                   sx={{ ...text12, ...NUM, ...WIDE, color: "text.tertiary" }}
                 >
-                  {one.before && say(one.before.value)}
+                  {groupBefore(one) && say(one.before.value)}
                 </Typography>
                 <Box sx={WIDE}>
                   {drawn && (

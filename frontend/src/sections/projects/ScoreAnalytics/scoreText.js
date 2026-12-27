@@ -425,6 +425,13 @@ const unitText = ({ label, kind }, category) => {
   return kind === "categorical" ? `“${category}”` : "on average";
 };
 
+// As of the groups themselves: fewer answers than this say little of one.
+const FEWEST_OF_A_GROUP = 20;
+
+/** What a group was in the period before; null where hardly anybody said. */
+export const groupBefore = ({ before }) =>
+  before?.n >= FEWEST_OF_A_GROUP ? before : null;
+
 /** The group of traces that stands out most, as a sentence in three parts so
  * that its name can be a link: { before, name, after }. Null where none does. */
 export function whereSentence(where, { distribution, details }) {
@@ -437,15 +444,19 @@ export function whereSentence(where, { distribution, details }) {
   const { scale, headline: head } = details;
   const say = (period) => measureValue(distribution, period.value, scale);
   const name = `${top.key} “${top.value}”`;
-  if (!one.moved || !one.before || !one.rest_before)
+  if (!one.moved || !one.before || !one.rest_before) {
+    // Whether it has always been so: the figures, and no claim.
+    const was = (period) =>
+      groupBefore(one) && one.rest_before ? ` (${say(period)} before)` : "";
     return {
       before: "Traces with ",
       name,
       after: ` stand out: ${say(one.now)} ${unitText(
         distribution,
         head.category,
-      )}, all others ${say(one.rest)}.`,
+      )}${was(one.before)}, all others ${say(one.rest)}${was(one.rest_before)}.`,
     };
+  }
   const path = (from, to) => {
     if (say(from) === say(to)) return `stayed at ${say(to)}`;
     return `${to.value > from.value ? "rose" : "fell"} from ${say(from)} to ${say(to)}`;

@@ -1167,7 +1167,7 @@ describe("one score", () => {
     one(many(), { source: "human" });
     const lead = await screen.findByTestId("score-stands-out");
     expect(lead).toHaveTextContent(
-      "Traces with topic “Delivery” stand out: 47% thumbs up, all others 74%.",
+      "Traces with topic “Delivery” stand out: 47% thumbs up (66% before), all others 74% (68% before).",
     );
     const [url, { params }] = get.mock.lastCall;
     expect(url).toMatch(/score-analytics\/where\/$/);

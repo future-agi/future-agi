@@ -690,6 +690,10 @@ describe("where a score differs", () => {
 
   it("names the group that stands out, and only what is no chance", () => {
     expect(sentence(delivery())).toBe(
+      "Traces with topic “Delivery” stand out: 47% thumbs up (66% before), all others 74% (68% before).",
+    );
+    // What it was from a few answers says nothing.
+    expect(sentence(delivery({ before: period(6, 1) }))).toBe(
       "Traces with topic “Delivery” stand out: 47% thumbs up, all others 74%.",
     );
     expect(sentence(delivery({ moved: true }))).toBe(
@@ -700,7 +704,11 @@ describe("where a score differs", () => {
     ).toMatch(/while all others stayed at 74%\.$/);
     expect(
       sentence(
-        delivery({ now: period(99, 2.74), rest: period(162, 3.49) }),
+        delivery({
+          now: period(99, 2.74),
+          rest: period(162, 3.49),
+          before: null,
+        }),
         starReport([1, 1, 1, 1, 1]),
       ),
     ).toBe(
