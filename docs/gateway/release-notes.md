@@ -124,14 +124,18 @@ Proof: `TestCallIsMarkedWhileItsProviderWorks`, `TestAnsweredCallWithoutASettlem
   `max_tokens` now when the arguments of a call end in the middle.
 - A client in Google's format gets `finishReason` `MAX_TOKENS` instead of `STOP`, streamed or
   not.
-- **An answer changes:** a client in Google's format does not get the cut call any more, also
-  when the provider says `length`. It got it with empty `args`, which the model did not
-  write, and Google's own SDK ran it. The text and the whole calls beside it stay. When
-  nothing else is left, the answer has an empty text, so that the chats of Google's SDKs keep
-  the question in their history. (The one for Python does so from version 1.57.0 on.)
-- One case is as before: an answer of a Claude model that is not streamed. Anthropic and
-  Bedrock send the parameters of a cut call that came whole, and nothing in the call shows
-  that one is missing. Google's client gets that call, with `finishReason` `MAX_TOKENS`.
+- **An answer changes:** a client in Google's format does not get a call any more whose
+  arguments end in the middle, also when the provider says `length`. It got it with empty
+  `args`, which the model did not write, and Google's own SDK ran it. The text and the whole
+  calls beside it stay. When nothing else is left, the answer has an empty text, so that the
+  chats of Google's SDKs keep the question in their history. (The one for Python does so from
+  version 1.57.0 on.)
+- In two cases a client in Google's format still gets a call that was cut, with `finishReason`
+  `MAX_TOKENS`, as before. The first is an answer of Anthropic or Amazon Bedrock that is not
+  streamed: it has the parameters that came whole, and nothing in the call shows that one is
+  missing. The second is an answer, streamed or not, that ended before anything of the
+  arguments came: the call has empty `args`. Google's own SDK runs both, so set an output limit
+  that is high enough for the calls.
 - A call whose arguments cannot be read, and that was not cut, is left out there too, with
   `finishReason` `MALFORMED_FUNCTION_CALL`, as Google names it. It had empty `args` as well. A
   call that has no parameters keeps its empty `args`.
