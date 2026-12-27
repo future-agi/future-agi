@@ -1750,7 +1750,36 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         page_number = query_data["page_number"]
         page_size = query_data["page_size"]
         page_start = page_number * page_size
+        navigation = query_data.get("navigation", "list")
         read_deadline = ReadDeadline.start(SESSION_LIST_WALL_DEADLINE_MS)
+
+        def neighbours():
+            next_session_id, previous_session_id = get_session_navigation(
+                request,
+                project_id,
+                trace_session_id,
+                query_data,
+                deadline=read_deadline,
+            )
+            return {
+                "next_session_id": next_session_id,
+                "previous_session_id": previous_session_id,
+            }
+
+        # A reader who has the words already asks for the neighbours alone:
+        # no totals and no traces are read again for them.
+        if navigation == "only":
+            return self._gm.success_response(
+                {
+                    "session_metadata": {
+                        "session_id": str(trace_session_id),
+                        **neighbours(),
+                    },
+                    "response": [],
+                    "next": False,
+                }
+            )
+        with_neighbours = page_number == 0 and navigation == "list"
 
         session_group_ids = _expand_session_group(
             analytics, str(trace_session_id), deadline=read_deadline
@@ -1868,16 +1897,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     row.pop("created_at", None)
 
         if not traces_data:
-            if page_number == 0:
-                next_session_id, previous_session_id = get_session_navigation(
-                    request,
-                    project_id,
-                    trace_session_id,
-                    query_data,
-                    deadline=read_deadline,
-                )
-                session_metadata["next_session_id"] = next_session_id
-                session_metadata["previous_session_id"] = previous_session_id
+            if with_neighbours:
+                session_metadata.update(neighbours())
             return self._gm.success_response(
                 {
                     "session_metadata": session_metadata,
@@ -1975,6 +1996,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     "input_tokens": trace_row.get("input_tokens", 0),
                     "output_tokens": trace_row.get("output_tokens", 0),
                 },
+                "tool_count": trace_row.get("tool_count"),
+                "failed_tool_count": trace_row.get("failed_tool_count"),
+                "failed_tools": list(trace_row.get("failed_tools") or []),
+                "run_failed": bool(trace_row.get("run_failed")),
             }
 
             eval_metrics = {}
@@ -2009,16 +2034,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             result["evals_metrics"] = eval_metrics
             response.append(result)
 
-        if page_number == 0:
-            next_session_id, previous_session_id = get_session_navigation(
-                request,
-                project_id,
-                trace_session_id,
-                query_data,
-                deadline=read_deadline,
-            )
-            session_metadata["next_session_id"] = next_session_id
-            session_metadata["previous_session_id"] = previous_session_id
+        if with_neighbours:
+            session_metadata.update(neighbours())
 
         return self._gm.success_response(
             {
