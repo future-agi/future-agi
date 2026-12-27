@@ -534,6 +534,14 @@ export const measureValue = ({ label, kind }, value, scale) =>
       ? ""
       : average(value, label.type, scale);
 
+/** "75 traces", "1 trace", for things of one kind; "12 items" for several. */
+const countOf = (n, items) => {
+  const noun = itemNoun(items);
+  return n === 1
+    ? `1 ${noun.replace(/s$/, "")}`
+    : `${n.toLocaleString()} ${noun}`;
+};
+
 // From so many shared things on, no clear agreement is a finding and not a
 // want of numbers.
 const ENOUGH_SHARED = 30;
@@ -544,6 +552,9 @@ const ENOUGH_SHARED = 30;
 function agreementMeans({ n, alpha, beyond_chance: isBeyond, items }) {
   if (!isBeyond && n < ENOUGH_SHARED)
     return `Too few shared ${itemNoun(items)} to tell whether that is more than chance.`;
+  // What is measured is agreement: only its proof is missing.
+  if (!isBeyond && alpha >= 0.3)
+    return `Probably more than chance: ${countOf(n, items)} are too few to be sure.`;
   if (!isBeyond)
     return "Not clearly more than chance: settle what the answers mean first.";
   if (alpha >= 0.8) return "One reviewer's answer says what the others would.";
@@ -553,14 +564,6 @@ function agreementMeans({ n, alpha, beyond_chance: isBeyond, items }) {
     return "Better than chance, not enough to rely on one reviewer.";
   return "Little better than chance: settle what the answers mean first.";
 }
-
-/** "75 traces", "1 trace", for things of one kind; "12 items" for several. */
-const countOf = (n, items) => {
-  const noun = itemNoun(items);
-  return n === 1
-    ? `1 ${noun.replace(/s$/, "")}`
-    : `${n.toLocaleString()} ${noun}`;
-};
 
 const apart = (value, type, scale) => {
   const text = number(value, type, scale);

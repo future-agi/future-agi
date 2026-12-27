@@ -588,10 +588,18 @@ describe("whether they agree", () => {
       fact: "They agree on all 7 traces.",
       means: "Too few shared traces to tell whether that is more than chance.",
     });
+    // Enough to see that they agree, and not to prove it: no advice for people
+    // who do not understand each other.
+    expect(
+      agreementText(
+        reviewers({ ...luck, n: 36, items: items(0, 0, 36) }),
+        thumbs,
+      ).means,
+    ).toBe("Probably more than chance: 36 sessions are too few to be sure.");
     // Of a hundred, no clear agreement is what there is to know.
-    expect(agreementText(reviewers(luck), thumbs).means).toBe(
-      "Not clearly more than chance: settle what the answers mean first.",
-    );
+    expect(
+      agreementText(reviewers({ ...luck, alpha: 0.19 }), thumbs).means,
+    ).toBe("Not clearly more than chance: settle what the answers mean first.");
   });
 
   it("measures numbers by how far they are apart", () => {
