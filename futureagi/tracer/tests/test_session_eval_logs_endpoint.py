@@ -479,6 +479,7 @@ class TestSessionEvalLogsLifecycle:
             assert item["result"] == "Passed"
             assert item["eval_status"] is None
             assert item["skipped_reason"] is None
+            assert item["created_at"].endswith("Z")
         finally:
             truncate_ch_eval_logger()
 
@@ -503,3 +504,91 @@ class TestSessionEvalLogsLifecycle:
         assert item["status"] == "success"
         assert item["eval_status"] is None
         assert item["skipped_reason"] is None
+        assert item["created_at"].endswith("Z")
+
+    def test_eval_logs_created_at_is_utc_iso_for_naive_and_aware_datetimes(
+        self, auth_client, observe_project, custom_eval_config, monkeypatch
+    ):
+        from datetime import UTC, datetime, timedelta, timezone
+        from types import SimpleNamespace
+
+        from tracer.utils.helper import format_datetime_to_iso
+
+        # Verify helper handles naive UTC, aware UTC, aware non-UTC, and None.
+        naive_dt = datetime(2026, 12, 27, 10, 15, 30, 123456)
+        aware_utc = datetime(2026, 12, 27, 10, 15, 30, 123456, tzinfo=UTC)
+        aware_plus_5 = datetime(
+            2026, 12, 27, 15, 15, 30, 123456, tzinfo=timezone(timedelta(hours=5))
+        )
+        assert format_datetime_to_iso(naive_dt) == "2026-12-27T10:15:30.123456Z"
+        assert format_datetime_to_iso(aware_utc) == "2026-12-27T10:15:30.123456Z"
+        assert format_datetime_to_iso(aware_plus_5) == "2026-12-27T10:15:30.123456Z"
+        assert format_datetime_to_iso(None) is None
+
+        session = _make_session(observe_project, name="TzSession")
+        fake_rows = [
+            {
+                "id": str(uuid.uuid4()),
+                "custom_eval_config_id": str(custom_eval_config.id),
+                "output_bool": 1,
+                "output_float": None,
+                "output_str": None,
+                "error": False,
+                "error_message": None,
+                "eval_explanation": "legacy naive utc",
+                "results_explanation": None,
+                "status": "completed",
+                "skipped_reason": None,
+                "target_type": "session",
+                "created_at": naive_dt,
+            },
+            {
+                "id": str(uuid.uuid4()),
+                "custom_eval_config_id": str(custom_eval_config.id),
+                "output_bool": 1,
+                "output_float": None,
+                "output_str": None,
+                "error": False,
+                "error_message": None,
+                "eval_explanation": "v2 aware utc",
+                "results_explanation": None,
+                "status": "completed",
+                "skipped_reason": None,
+                "target_type": "session",
+                "created_at": aware_utc,
+            },
+            {
+                "id": str(uuid.uuid4()),
+                "custom_eval_config_id": str(custom_eval_config.id),
+                "output_bool": 1,
+                "output_float": None,
+                "output_str": None,
+                "error": False,
+                "error_message": None,
+                "eval_explanation": "missing timestamp",
+                "results_explanation": None,
+                "status": "completed",
+                "skipped_reason": None,
+                "target_type": "session",
+                "created_at": None,
+            },
+        ]
+
+        class _FakeAnalytics:
+            def execute_ch_query(self, query, params, **kwargs):
+                if "count()" in query:
+                    return SimpleNamespace(data=[{"cnt": len(fake_rows)}])
+                return SimpleNamespace(data=fake_rows)
+
+        monkeypatch.setattr(
+            "tracer.views.trace_session.V2AnalyticsQueryService",
+            lambda: _FakeAnalytics(),
+        )
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        assert response.status_code == status.HTTP_200_OK
+        items = _result(response)["items"]
+        assert [item["created_at"] for item in items] == [
+            "2026-12-27T10:15:30.123456Z",
+            "2026-12-27T10:15:30.123456Z",
+            "",
+        ]
