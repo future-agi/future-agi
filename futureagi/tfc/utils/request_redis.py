@@ -1,23 +1,24 @@
 """Redis for code that a request waits for.
 
 A Redis that takes connections and does not answer must not hold a request. A
-command here waits for a short time only, and after one such wait the client does
-not ask again for a moment: a request asks several times, and the waits would add
-up. The caller gets ``redis.TimeoutError``, and does what it does without Redis.
+command here waits for a short time only, and after two such waits in a row the client
+does not ask again for a moment: a request asks several times, and the waits would add
+up. One slow answer alone does not stop the others. The caller gets ``redis.TimeoutError``, and does what it does without Redis.
 """
 
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, cast
 
 import redis
 from django.conf import settings
 from redis.backoff import NoBackoff
 from redis.retry import Retry
 
-# So long nothing is asked after a wait without an answer.
+# So long nothing is asked after so many waits in a row without an answer.
 SILENCE_SECONDS = 3.0
+WAITS_IN_A_ROW = 2
 
 _answers_requests = False
 
@@ -49,11 +50,13 @@ def time_limits() -> dict[str, Any]:
 class RequestRedis(redis.Redis):
     """A client that gives up on a silent Redis."""
 
+    _patient: redis.Redis
     _silent_until = 0.0
+    _waits = 0
 
     @classmethod
     def at(cls, url: str) -> RequestRedis:
-        client = cls.from_url(url, decode_responses=True)
+        client = cast(RequestRedis, cls.from_url(url, decode_responses=True))
         # Options in the URL replace arguments, so the limits are set after it is read.
         client.connection_pool.connection_kwargs.update(time_limits())
         # For commands that say themselves how long they wait.
@@ -66,7 +69,12 @@ class RequestRedis(redis.Redis):
         if time.monotonic() < self._silent_until:
             raise redis.TimeoutError("Redis gave no answer a moment ago")
         try:
-            return super().execute_command(*args, **options)
+            answer = super().execute_command(*args, **options)
         except redis.TimeoutError:
-            self._silent_until = time.monotonic() + SILENCE_SECONDS
+            self._waits += 1
+            if self._waits >= WAITS_IN_A_ROW:
+                self._waits = 0
+                self._silent_until = time.monotonic() + SILENCE_SECONDS
             raise
+        self._waits = 0
+        return answer

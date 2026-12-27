@@ -1424,7 +1424,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             if (
                 isinstance(seq, int)
                 and not isinstance(seq, bool)
-                and seq > 0
+                # Shorter than what was sent: Redis did not keep every piece. The
+                # page drops a number that it has seen, so they only go up.
+                and seq >= local_seq
                 and isinstance(event, dict)
             ):
                 event["seq"] = seq

@@ -50,10 +50,34 @@ def test_a_command_gives_up_and_the_next_ones_do_not_wait(silent):
         with pytest.raises(redis.TimeoutError):
             client.incr("counter")
 
-    assert LIMIT <= _seconds(ask)[1] < SOON
+    for _ in range(2):
+        assert LIMIT <= _seconds(ask)[1] < SOON
     assert _seconds(lambda: [ask() for _ in range(20)])[1] < LIMIT
     client._silent_until = 0.0  # the moment has passed: it asks again
     assert _seconds(ask)[1] >= LIMIT
+
+
+def test_one_slow_answer_does_not_stop_the_next_commands(silent, monkeypatch):
+    client = RequestRedis.at(silent.url)
+    answers = iter(["slow", "one", "slow", "two", "slow", "slow"])
+
+    def answer(*_args, **_options):
+        said = next(answers)
+        if said == "slow":
+            raise redis.TimeoutError("slow")
+        return said
+
+    monkeypatch.setattr(redis.Redis, "execute_command", answer)
+    heard = []
+    for _ in range(7):
+        try:
+            heard.append(client.get("key"))
+        except redis.TimeoutError as error:
+            heard.append(str(error))
+    assert heard == [
+        *["slow", "one", "slow", "two", "slow", "slow"],
+        "Redis gave no answer a moment ago",
+    ]
 
 
 def test_a_broken_connection_is_made_once_more_and_a_silent_one_is_not(silent):

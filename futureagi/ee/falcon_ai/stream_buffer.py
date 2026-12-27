@@ -99,13 +99,17 @@ class StreamBuffer:
         """Get buffered events strictly after ``last_seq`` (1-based)."""
         start = max(0, int(last_seq or 0))
         try:
-            raw_events = self._redis.lrange(self.stream_key, start, -1)
+            # By their number, not by their place: where Redis did not keep an
+            # event, those after it stand further to the front.
+            raw_events = self._redis.lrange(self.stream_key, 0, -1)
             events = []
-            for offset, raw in enumerate(raw_events, start=start + 1):
+            for offset, raw in enumerate(raw_events, start=1):
                 parsed = json.loads(raw)
                 if isinstance(parsed, dict) and "seq" not in parsed:
                     parsed["seq"] = offset
-                events.append(parsed)
+                number = parsed["seq"] if isinstance(parsed, dict) else offset
+                if number > start:
+                    events.append(parsed)
             return events
         except Exception as e:
             logger.warning("stream_buffer_read_failed", error=str(e))
