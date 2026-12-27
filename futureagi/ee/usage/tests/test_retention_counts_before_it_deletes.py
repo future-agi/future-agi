@@ -520,7 +520,8 @@ def test_what_was_written_about_traces_is_given_up_kind_by_kind(
 
     with patch.object(gw_retention, "expired_request_logs", return_value=lines):
         text = _report()
-    assert re.search(r"AT LEAST \d+ rows would go\. 7 of \d+ counts were given up", text)
+    given_up = r"AT LEAST \d+ rows would go\. 7 of \d+ counts were given up"
+    assert re.search(given_up, text)
     assert all(
         f"{data} " in text and "too many to count" in text
         for data in analysis_retention.ANALYSIS_KINDS

@@ -744,7 +744,6 @@ def test_cloud_scheduler_uses_trace_entitlement_not_report_creation_time(
     monkeypatch.setattr(cloud_retention, "_get_model", lambda path: None)
     from tfc.temporal.schedules.retention import soft_delete_expired_data_activity
 
-    settings.RETENTION_DELETES_DATA = True
     # Exercise the live compatibility alias and activity's numeric aggregation.
     result = soft_delete_expired_data_activity()
     assert result[str(observe_project.organization_id)]["analysis_insight_runs"] == 1
