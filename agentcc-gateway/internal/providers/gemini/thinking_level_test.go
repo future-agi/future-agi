@@ -42,7 +42,17 @@ func TestGeminiGetsALevelThatItsModelHas(t *testing.T) {
 		// The Gemini API answers these with Gemini 3, Vertex AI does not.
 		{"gemini-2.5-flash", `"reasoning_effort":"low"`, level("low"), budget("1024")},
 		{"gemini-2.5-pro", `"reasoning_effort":"high"`, level("high"), budget("24576")},
-		{"gemini-2.5-pro", `"reasoning_effort":"none"`, level("none"), budget("128")},
+		{"gemini-2.5-pro", `"reasoning_effort":"none"`, level("low"), budget("128")},
+		{"gemini-2.5-pro", `"reasoning_effort":"xhigh"`, level("high"), budget("24576")},
+		{"gemini-2.5-flash", `"reasoning_effort":"none"`, level("minimal"), `{"thinkingBudget":0}`},
+		{"gemini-2.5-flash", `"reasoning_effort":"max"`, level("high"), budget("24576")},
+		{"gemini-3.7-flash", `"reasoning_effort":"minimal"`, level("low"), ""},
+		{"gemini-3.7-flash", `"reasoning_effort":"max"`, level("high"), ""},
+		{"gemini-3.5-flash", `"reasoning_effort":"none"`, level("minimal"), ""},
+		{"gemini-3.5-flash", `"reasoning_effort":"xhigh"`, level("high"), ""},
+		{"gemini-3.5-flash-lite", `"reasoning_effort":"xhigh"`, level("high"), ""},
+		{"gemini-3.8-flash-cyber", `"reasoning_effort":"none"`, level("low"), ""},
+		{"gemini-4-argon-cyber-permissive", `"reasoning_effort":"xhigh"`, level("high"), ""},
 	} {
 		for _, vertexAI := range []bool{false, true} {
 			for _, stream := range []bool{false, true} {

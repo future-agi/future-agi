@@ -302,7 +302,7 @@ class Entitlements:
 
     @staticmethod
     def get_retention_days(
-        org_id: str, data_type: str, *, use_cache: bool = True
+        org_id: str, data_type: str, *, use_cache: bool = True, strict: bool = False
     ) -> int:
         """Get retention period in days for a data type.
 
@@ -312,20 +312,32 @@ class Entitlements:
         ``ee.cloud`` are authoritative (never bypassed by unbilled local
         ``OrganizationRetentionPolicy`` rows). On self-hosted EE, checks
         plan-clamped ``OrganizationRetentionPolicy`` first, then falls back to
-        ``PlanEntitlement`` / plan config. Returns -1 for unlimited retention.
+        ``PlanEntitlement`` / plan config. Never fewer days than an active contract
+        gives. Returns -1 for unlimited retention.
+
+        ``strict`` raises when the policy or its plan cannot be read. Whoever deletes
+        by the answer needs that, because the smaller days of the plan stood in.
         """
         from django.apps import apps
 
+        at_least = 0
         if not apps.is_installed("ee.cloud.control_plane"):
             try:
                 from ee.usage.services.retention_policy import (
+                    days_beside_log_storage_mode,
                     get_effective_retention_days,
                 )
 
-                policy_days = get_effective_retention_days(str(org_id), data_type)
+                policy_days = get_effective_retention_days(
+                    str(org_id), data_type, strict=strict
+                )
                 if policy_days is not None:
                     return policy_days
-            except Exception:  # noqa: BLE001 - best-effort policy lookup fallback
+                if data_type == "gateway_logs":
+                    at_least = days_beside_log_storage_mode(str(org_id)) or 0
+            except Exception:  # noqa: BLE001 - best-effort policy lookup unless strict
+                if strict:
+                    raise
                 logger.warning(
                     "retention_policy_lookup_failed",
                     org_id=str(org_id),
@@ -341,7 +353,23 @@ class Entitlements:
             if use_cache
             else Entitlements.get_limit(org_id, feature_key, use_cache=False)
         )
-        return days if days != 0 else 30  # Default 30 days if not configured
+        days = days if days != 0 else 30  # Default 30 days if not configured
+        if days < 0:
+            return days
+        from ee.usage.services.retention_policy import contract_retention_days
+
+        try:
+            by_contract = contract_retention_days(org_id, data_type)
+        except Exception:  # noqa: BLE001 - best-effort contract lookup unless strict
+            if strict:
+                raise
+            logger.warning(
+                "retention_contract_lookup_failed",
+                org_id=str(org_id),
+                data_type=data_type,
+            )
+            by_contract = 0
+        return max(days, at_least, by_contract)
 
     @staticmethod
     def invalidate_cache(org_id: str, feature: str | None = None) -> None:

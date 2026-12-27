@@ -20,6 +20,7 @@ import { paths } from "src/routes/paths";
 import GatewayEmptyState from "../components/GatewayEmptyState";
 import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
 import { CACHE_SCOPE } from "../settings/cacheScope";
+import { SAME_WORDS_LABEL, SAME_WORDS_NEEDS } from "../settings/sameWords";
 import MetricStrip from "src/components/metric-strip";
 import {
   gatewayCacheEnabled,
@@ -257,7 +258,7 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
           </Typography>
         )}
         {/* Only what the gateway applies for an org's cache: on or off,
-            default TTL, and the opt-in semantic cache toggle/threshold.
+            default TTL, and whether the same words written another way match.
             Backend, max entries, and edge settings are never read for an
             org, so they are not shown. */}
         <Stack spacing={1}>
@@ -267,12 +268,10 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
             value={cache?.defaultTtl ?? cache?.default_ttl ?? EMPTY}
           />
           <InfoLine
-            label="Semantic cache"
+            label={SAME_WORDS_LABEL}
             value={
               cache?.semantic?.enabled === true
-                ? cache?.semantic?.threshold != null
-                  ? `On (threshold ${cache.semantic.threshold})`
-                  : "On"
+                ? `On. ${SAME_WORDS_NEEDS}`
                 : "Off"
             }
           />

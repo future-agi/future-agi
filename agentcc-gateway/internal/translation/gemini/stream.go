@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -135,9 +136,10 @@ func (t *Translator) StreamEventsFromCanonicalWithProviderErrors(
 // ── accumulator ──────────────────────────────────────────────────────────────
 
 type toolCallAccum struct {
-	id   string
-	name string
-	args strings.Builder
+	index int
+	id    string
+	name  string
+	args  strings.Builder
 }
 
 // streamAccumulator makes the events of a stream. Every one has content with a part,
@@ -152,15 +154,17 @@ type toolCallAccum struct {
 // waits no longer than that, as some servers write a finish_reason on every chunk, and
 // never longer than longestWait, as some leave the stream open after their last text.
 type streamAccumulator struct {
-	toolArgs map[int]*toolCallAccum
-	usage    *models.Usage    // of the stream so far
-	unsent   bool             // usage has not gone out yet
-	blank    bool             // a chunk had an empty finish_reason, as some servers write it on each
-	last     *geminiCandidate // the end of the answer; it waits for the usage
-	said     string           // the latest reason that the provider gave
-	ended    bool             // last has gone out
-	held     string           // the text beside the latest finish_reason
-	sentAt   time.Time        // of the latest event, or the start
+	toolArgs map[int]*toolCallAccum // the latest call of each number
+	earlier  []*toolCallAccum       // whole calls whose number another one has taken
+	from     *int                   // the index of the one candidate that the answer has
+	usage    *models.Usage          // of the stream so far
+	unsent   bool                   // usage has not gone out yet
+	blank    bool                   // a chunk had an empty finish_reason, as some servers write it on each
+	last     *geminiCandidate       // the end of the answer; it waits for the usage
+	said     string                 // the latest reason that the provider gave
+	ended    bool                   // last has gone out
+	held     string                 // the text beside the latest finish_reason
+	sentAt   time.Time              // of the latest event, or the start
 }
 
 // longestWait is how long a text beside a finish_reason waits for the next chunk.
@@ -177,8 +181,7 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([]byte, error
 		a.usage, a.unsent = models.MergeUsage(a.usage, chunk.Usage), true
 	}
 	text, held, ends := a.held, "", false
-	if len(chunk.Choices) > 0 {
-		sc := chunk.Choices[0]
+	if sc := a.choice(chunk); sc != nil {
 		if content := sc.Delta.Content; content != nil && sc.FinishReason != nil {
 			held = *content
 		} else if content != nil {
@@ -213,6 +216,21 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([]byte, error
 	return a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: []geminiPart{{Text: text}}}}, false)
 }
 
+// choice is what chunk brings of the candidate that came first, or nil. The pieces of
+// others, which come in turn with it, are left out, as in an answer that is not streamed.
+func (a *streamAccumulator) choice(chunk models.StreamChunk) *models.StreamChoice {
+	for i := range chunk.Choices {
+		c := &chunk.Choices[i]
+		if a.from == nil {
+			a.from = &c.Index
+		}
+		if c.Index == *a.from {
+			return c
+		}
+	}
+	return nil
+}
+
 // textLeft is the event of the text that still waits, or nil.
 func (a *streamAccumulator) textLeft() []byte {
 	if a.held == "" {
@@ -235,8 +253,11 @@ func textParts(text string) []geminiPart {
 func (a *streamAccumulator) addCalls(deltas []models.ToolCallDelta) {
 	for _, tcd := range deltas {
 		acc, exists := a.toolArgs[tcd.Index]
+		if exists && acc.isFollowedBy(tcd) {
+			a.earlier, exists = append(a.earlier, acc), false
+		}
 		if !exists {
-			acc = &toolCallAccum{}
+			acc = &toolCallAccum{index: tcd.Index}
 			a.toolArgs[tcd.Index] = acc
 		}
 		if acc.id == "" {
@@ -251,15 +272,23 @@ func (a *streamAccumulator) addCalls(deltas []models.ToolCallDelta) {
 	}
 }
 
+// isFollowedBy reports whether tcd begins another call under the same number, as some
+// servers write parallel calls: a new id and a name, after arguments that are whole. A new
+// id alone begins none, because others write one on each piece.
+func (c *toolCallAccum) isFollowedBy(tcd models.ToolCallDelta) bool {
+	return tcd.ID != "" && c.id != "" && tcd.ID != c.id && tcd.Function != nil && tcd.Function.Name != "" && json.Valid([]byte(c.args.String()))
+}
+
 // calls returns the calls so far as parts, in their order, and forgets them. One that
 // cannot be read is left out, and the end of the answer says why.
 func (a *streamAccumulator) calls() []geminiPart {
 	var parts []geminiPart
-	for _, i := range slices.Sorted(maps.Keys(a.toolArgs)) {
-		acc := a.toolArgs[i]
-		parts, a.last.FinishReason = addCall(parts, a.last.FinishReason, acc.id, acc.name, acc.args.String())
+	calls := slices.AppendSeq(a.earlier, maps.Values(a.toolArgs))
+	slices.SortStableFunc(calls, func(x, y *toolCallAccum) int { return cmp.Compare(x.index, y.index) })
+	for i, acc := range calls {
+		parts, a.last.FinishReason = addCall(parts, a.last.FinishReason, i == len(calls)-1, acc.id, acc.name, acc.args.String())
 	}
-	a.toolArgs = make(map[int]*toolCallAccum)
+	a.toolArgs, a.earlier = make(map[int]*toolCallAccum), nil
 	return parts
 }
 

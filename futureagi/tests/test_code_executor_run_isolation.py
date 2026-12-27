@@ -173,6 +173,8 @@ def assert_sees_only_its_own_run(executor, language, this, other):
         ("-m", f"none:{executor.JAIL_SCRIPTS_DIR}:tmpfs:size=65536"),
         ("-R", f"{script_path}:{jail_script}"),
         ("-m", "none:/proc:tmpfs:size=4096"),
+        ("-R", "/proc/cpuinfo"),
+        ("-R", "/proc/meminfo"),
     ]
     assert not any(other["script_path"] in str(item) for item in argv)
     command = argv[argv.index("--") + 1 :]

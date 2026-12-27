@@ -16,6 +16,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from accounts.invite_tokens import invite_token_generator
 from accounts.models.audit_log import AuditLog
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
@@ -482,19 +483,10 @@ def test_a_person_with_an_account_keeps_their_password(
 
 
 @pytest.mark.usefixtures("own_server", "sent")
-@pytest.mark.parametrize("account", [None, "Invited@Renew.example.com"])
 def test_a_renewal_without_a_link_says_how_the_person_gets_one(
-    auth_client, organization, workspace, user, commit_callbacks, account
+    auth_client, organization, workspace, user, commit_callbacks
 ):
-    """An old invitation without an account, or for another spelling of it."""
-    if account is not None:
-        User.objects.create(
-            email=account,
-            name="Waiting",
-            organization=organization,
-            invited_by=user,
-            is_active=False,
-        )
+    """An old invitation without an account."""
     pending = OrganizationInvite.objects.create(
         organization=organization,
         target_email=EMAIL,
@@ -627,3 +619,183 @@ def test_a_wrong_field_is_named_apart_from_the_words(auth_client, invite):
     )
     assert answer.status_code == status.HTTP_400_BAD_REQUEST
     assert answer.json()["attr"] == "colour"
+
+
+@pytest.fixture
+def mailed():
+    """The link of each email, by the organization that sent it."""
+    links = {}
+
+    def helper(_subject, _template, context, _to):
+        links[context["org_name"]] = context["invite_link"]
+
+    with patch("accounts.utils.email_helper", side_effect=helper):
+        yield links
+
+
+@pytest.fixture
+def neighbour(db):
+    """Another organization of the same server, with an owner and a workspace."""
+    organization = Organization.objects.create(name="Neighbour")
+    owner = User.objects.create_user(
+        email="owner@neighbour.example.com",
+        password=PASSWORD,
+        name="Owner",
+        organization=organization,
+        organization_role="Owner",
+        is_active=True,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=owner,
+        organization=organization,
+        defaults={"role": "Owner", "level": Level.OWNER, "is_active": True},
+    )
+    workspace = Workspace.objects.create(
+        name="Neighbour", organization=organization, is_active=True, created_by=owner
+    )
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=owner)
+    client.set_workspace(workspace)
+    return client, organization, workspace
+
+
+def _invite_from(neighbour, commit_callbacks):
+    client, organization, workspace = neighbour
+    with commit_callbacks():
+        answer = client.post(
+            INVITE_URL,
+            {
+                "emails": [EMAIL],
+                "org_level": Level.VIEWER,
+                "workspace_access": [{"workspace_id": str(workspace.id)}],
+            },
+            format="json",
+        )
+    assert answer.json()["result"]["invited"] == [EMAIL], answer.json()
+    return OrganizationInvite.objects.get(organization=organization)
+
+
+def _accept(link):
+    return APIClient().post(
+        _accept_url(link),
+        {"new_password": PASSWORD, "repeat_password": PASSWORD},
+        format="json",
+    )
+
+
+@pytest.mark.usefixtures("own_server")
+@pytest.mark.parametrize("how", ["renewed", "invited once more"])
+def test_a_link_that_another_organization_mailed_stays_when_this_one_replaces_its_own(
+    auth_client, workspace, invite, mailed, neighbour, commit_callbacks, how
+):
+    offer = _invite_from(neighbour, commit_callbacks)
+    theirs, ours = mailed["Neighbour"], _listed_link(auth_client)
+    # Its own renewal ends neither, and it is shown no link of an account from elsewhere.
+    assert _renew(neighbour[0], offer) != {"message": RENEWED}
+    rows = neighbour[0].get(MEMBERS_URL).json()["result"]["results"]
+    assert EMAIL in [row["email"] for row in rows]
+    assert not [row for row in rows if row.get("invite_link")]
+    assert _open(theirs).status_code == _open(ours).status_code == status.HTTP_200_OK
+
+    if how == "renewed":
+        _renew(auth_client, invite)
+    else:
+        assert len(_invited_again(auth_client, invite, workspace)) == 1
+
+    assert _open(ours).status_code == status.HTTP_400_BAD_REQUEST
+    assert _open(theirs).status_code == status.HTTP_200_OK
+    # It opens the account once, and no other time.
+    assert _accept(theirs).status_code == status.HTTP_200_OK
+    assert _accept(theirs).status_code == status.HTTP_400_BAD_REQUEST
+    assert _open(theirs).status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.usefixtures("own_server")
+def test_a_link_that_another_organization_mailed_ends_with_its_invitation(
+    invite, mailed, neighbour, commit_callbacks
+):
+    client, organization, _ = neighbour
+    offer = _invite_from(neighbour, commit_callbacks)
+    link = mailed["Neighbour"]
+    assert _open(link).status_code == status.HTTP_200_OK
+
+    # Nobody makes one for another offer, account or time out of it.
+    third = OrganizationInvite.objects.create(
+        organization=Organization.objects.create(name="Third"),
+        target_email=EMAIL,
+        level=Level.VIEWER,
+        workspace_access=[],
+        invited_by=offer.invited_by,
+        status=InviteStatus.PENDING,
+    )
+    head, token = link.rsplit("/", 1)
+    for wrong in (
+        token.replace(offer.pk.hex, third.pk.hex),
+        token.replace(offer.pk.hex, invite.pk.hex),
+        token.replace(offer.pk.hex, "no-offer"),
+        token[:-1] + ("a" if token[-1] != "a" else "b"),
+        token.split("-", 2)[-1],
+        "other-",
+        "other--",
+    ):
+        assert _open(f"{head}/{wrong}").status_code == status.HTTP_400_BAD_REQUEST
+        assert not invite_token_generator.check_token(
+            User.objects.get(email=EMAIL), wrong
+        )
+
+    # Nor does it open an account that was used, or that has moved to that organization.
+    account = User.objects.filter(email=EMAIL)
+    home = account.get().organization
+    for later, before in (
+        ({"last_login": timezone.now()}, {"last_login": None}),
+        ({"organization": organization}, {"organization": home}),
+    ):
+        account.update(**later)
+        assert _open(link).status_code == status.HTTP_400_BAD_REQUEST
+        account.update(**before)
+        assert _open(link).status_code == status.HTTP_200_OK
+
+    client.delete(CANCEL_URL, {"invite_id": str(offer.id)}, format="json")
+    assert _open(link).status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.usefixtures("own_server")
+@pytest.mark.parametrize(
+    ("account", "offered"),
+    [(EMAIL.replace("invited", "Invited"), EMAIL), (EMAIL, EMAIL.upper())],
+)
+def test_a_listed_link_opens_when_the_address_differs_only_in_capital_letters(
+    auth_client, invite, account, offered
+):
+    """Rows of an earlier version; a first invitation corrects the spelling."""
+    User.objects.filter(email=EMAIL).update(email=account)
+    OrganizationInvite.objects.filter(pk=invite.pk).update(target_email=offered)
+
+    def listed():
+        rows = auth_client.get(MEMBERS_URL).json()["result"]["results"]
+        return [row["invite_link"] for row in rows if row.get("invite_link")]
+
+    [old] = listed()
+    assert _open(old).status_code == status.HTTP_200_OK
+
+    assert _renew(auth_client, invite) == {"message": RENEWED}
+
+    [new] = listed()
+    assert _open(old).status_code == status.HTTP_400_BAD_REQUEST
+    assert _accept(new).status_code == status.HTTP_200_OK
+    assert User.objects.get(email=account).is_active
+
+
+@pytest.mark.usefixtures("own_server")
+def test_no_link_is_listed_that_would_not_open(auth_client, organization, invite):
+    """Two accounts share the address but for its capital letters."""
+    OrganizationInvite.objects.filter(pk=invite.pk).update(target_email=EMAIL.upper())
+    User.objects.create(
+        email=EMAIL.replace("invited", "Invited"),
+        name="Other",
+        organization=Organization.objects.create(name="Elsewhere"),
+        is_active=False,
+    )
+
+    rows = auth_client.get(MEMBERS_URL).json()["result"]["results"]
+    assert [row["invite_link"] for row in rows if row.get("invite_link")] == []

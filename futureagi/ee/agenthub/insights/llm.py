@@ -255,10 +255,14 @@ def call_cost(
         from agentic_eval.core_evals.fi_utils.token_count_helper import (
             calculate_total_cost,
         )
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            platform_price_instant,
+        )
 
         priced = calculate_total_cost(
             model,
             {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens},
+            at=platform_price_instant(),
         )
         raw_total = priced.get("total_cost")
         if raw_total is None:

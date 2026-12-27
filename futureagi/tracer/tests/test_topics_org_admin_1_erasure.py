@@ -17,6 +17,8 @@ from io import StringIO
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -266,6 +268,76 @@ def test_words_two_sessions_said_stay_an_example_until_both_are_removed(
 
     accepted.refresh_from_db()
     assert accepted.examples == []
+
+
+def test_the_count_of_quotes_is_the_rows_a_scrub_then_changes(observe_project):
+    """The retention report says what a night would change: a topic that copied
+    a removed session's words is one of the rows, beside the suggestion it was
+    accepted from and the root causes. One whose words another session said
+    too is not, nor is anything stored in a shape that is not a list."""
+    from tracer.views.topics.review import _examples
+
+    first, second, kept = (str(uuid.uuid4()) for _ in range(3))
+
+    def suggested(name, quotes, **fields):
+        item = TopicReviewItem.objects.create(
+            project=observe_project, lens="want", proposed_name=name, quotes=quotes
+        )
+        return Topic.objects.create(
+            project=observe_project,
+            lens="want",
+            name=name,
+            origin="review",
+            origin_ref={"review_id": str(item.id)},
+            examples=_examples(item) if isinstance(quotes, list) else ["Typed"],
+            **fields,
+        )
+
+    def said(words, session_id):
+        return {"quote": words, "session_id": session_id}
+
+    late = suggested(
+        "Late refunds",
+        [
+            said("Where is my refund?", first),
+            said("Where is  my refund?", second),
+            said("It never arrived", kept),
+        ],
+        root_cause={"text": "t", "evidence": [{"quote": "q", "unit_id": first}]},
+    )
+    shared = suggested(
+        "Price match", [said("Too dear", second), said("Too dear", kept)]
+    )
+    suggested("Opening hours", [said("Are you open?", kept)])
+    suggested(
+        "Not a list",
+        said("Where is my refund?", first),
+        root_cause={"text": "t", "evidence": first},
+    )
+
+    def stored():
+        return [
+            list(model._base_manager.order_by("pk").values())
+            for model in (TopicReviewItem, Topic)
+        ]
+
+    removed = [uuid.UUID(first).hex, second]
+    before = stored()
+    with CaptureQueriesContext(connection) as asked:
+        counted = erasure.count_quotes(observe_project.id, removed)
+    assert stored() == before
+    assert not [query for query in asked if "UPDATE" in query["sql"]]
+
+    # Both suggestions, the examples of the first one's topic, and its root cause.
+    assert counted == 4
+    assert erasure.scrub_quotes(observe_project.id, removed) == counted
+    late.refresh_from_db()
+    shared.refresh_from_db()
+    assert late.examples == ["It never arrived"]
+    assert late.root_cause["evidence"] == []
+    assert shared.examples == ["Too dear", "Too dear"]
+    assert erasure.count_quotes(observe_project.id, removed) == 0
+    assert erasure.scrub_quotes(observe_project.id, removed) == 0
 
 
 def test_scrubbing_a_deleted_project_is_a_no_op(observe_project):
