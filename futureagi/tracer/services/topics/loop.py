@@ -191,6 +191,12 @@ def _answered_share(task) -> float | None:
     return 100.0 if task.sampling_rate is None else float(task.sampling_rate)
 
 
+def _began(task):
+    """From when on a live task answers: when it was made, or resumed from now
+    on (a change back to its question, or Resume on the topic's page)."""
+    return max(task.created_at, task.start_time or task.created_at)
+
+
 def _question(config) -> str:
     asked = (config.config or {}).get("instant_eval")
     return str(asked.get("question") or "") if isinstance(asked, dict) else ""
@@ -215,7 +221,9 @@ def _live_answers(task) -> dict[str, Any]:
 def topic_eval(project, ids: list[str]) -> dict | None:
     """The live eval that asks new sessions a question first asked of the topic:
     one that answers before a paused one, one that answers them all before one
-    that answers a share (``sampling_rate``), then the newest. ``run_id`` is
+    that answers a share (``sampling_rate``), then the one that began last
+    (``_began``): of two paused ones, the one whose place the other had taken is
+    the topic's once the question was changed back to it. ``run_id`` is
     the run on the topic it was made with, while that still answers;
     ``answers_id`` the same run as long as Ask holds its answers; and
     ``shared`` whether the question was asked outside the topic too, of another
@@ -231,6 +239,7 @@ def topic_eval(project, ids: list[str]) -> dict | None:
         .prefetch_related("evals")[:MAX_LIVE]
         if not _narrowed(task.filters)
     ]
+    live.sort(key=_began, reverse=True)
     live.sort(
         key=lambda task: (task.status not in ANSWERING, _answered_share(task) != 100)
     )
@@ -263,7 +272,7 @@ def topic_eval(project, ids: list[str]) -> dict | None:
     # Create eval starts its run, then saves the live task, or has the one that
     # asked this before answer from then on: a run of the same question started
     # later is someone's own.
-    since = max(task.created_at, task.start_time or task.created_at)
+    since = _began(task)
     made_with = next(
         (
             run

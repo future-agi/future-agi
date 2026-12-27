@@ -190,6 +190,36 @@ class TestEval:
         )
         assert loop.loop_of(observe_project, refunds.id)["eval"]["id"] == str(live.id)
 
+    def test_of_two_paused_ones_it_is_the_one_that_answered_last(
+        self, observe_project, eval_template
+    ):
+        """A question that was changed and changed back leaves two: the older
+        one answers again from then on, and is the topic's once it is paused."""
+        refunds = _topics.topic(observe_project, "Refunds")
+        made = timezone.now() - timedelta(days=3)
+        both = {}
+        for days, text in enumerate(("Was it right?", "Another?")):
+            _, live = _eval_for(
+                observe_project, eval_template, refunds, text=text, status="paused"
+            )
+            both[text] = live.id
+            EvalTask.objects.filter(id=live.id).update(
+                created_at=made + timedelta(days=days), start_time=None
+            )
+
+        def shown():
+            found = loop.loop_of(observe_project, refunds.id)["eval"]
+            return found["question"], found["status"]
+
+        assert shown() == ("Another?", "paused")
+        EvalTask.objects.filter(id=both["Was it right?"]).update(
+            start_time=made + timedelta(days=2)
+        )
+        assert shown() == ("Was it right?", "paused")
+        # One that answers comes before both, whichever began last.
+        EvalTask.objects.filter(id=both["Another?"]).update(status="running")
+        assert shown() == ("Another?", "running")
+
     def test_one_whose_sampling_was_lowered_is_still_the_topics(
         self, observe_project, eval_template
     ):
