@@ -157,6 +157,10 @@ class EvidenceTopicSerializer(TopicSourceSerializer):
         "were picked beside them. Leave out when all are.",
     )
 
+    class Meta:
+        # Its name in the contract from before it said which are the topic's.
+        ref_name = "TopicSource"
+
 
 class EvidenceErrorFeedPickSerializer(serializers.Serializer):
     """One situation or trace selected from an Error Feed issue."""
