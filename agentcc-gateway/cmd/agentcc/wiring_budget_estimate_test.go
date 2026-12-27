@@ -345,7 +345,7 @@ func TestOrgAdmissionEstimatorAfterAMissInThePriceList(t *testing.T) {
 		atLeast         float64
 	}{
 		{"listed-second", "acme", budgetplugin.Estimated, 1000 * out}, // max_tokens is 1,000
-		{"nobody-lists-this", "acme", budgetplugin.Unpriced, 0},       // may state a cost, and holds nothing
+		{"nobody-lists-this", "acme", budgetplugin.Unpriced, 0},       // may state a cost
 	} {
 		got := estimate(context.Background(), estimateRC(tc.model, tc.provider, models.BillingModeBYOK, "chat"), budgetplugin.Attempt{Provider: tc.provider})
 		if got.State != tc.want || got.USD < tc.atLeast || got.USD > tc.atLeast*1.1 {
@@ -354,9 +354,9 @@ func TestOrgAdmissionEstimatorAfterAMissInThePriceList(t *testing.T) {
 	}
 }
 
-// Many calls at once to an in-house model take none of the room of paid ones,
-// although its provider may state a cost.
-func TestCallsWithNoPriceLeaveRoomForPaidOnes(t *testing.T) {
+// Many calls at once to a model that nobody lists do not pass a hard budget:
+// each is held at the dearest call so far.
+func TestCallsWithNoPriceDoNotPassAHardBudgetTogether(t *testing.T) {
 	db := modeldb.New(modeldb.BundledModels, nil)
 	getDB := func() *modeldb.ModelDB { return db }
 	cost := costplugin.New(true, getDB, tenant.NewStore(), nil)
@@ -373,24 +373,22 @@ func TestCallsWithNoPriceLeaveRoomForPaidOnes(t *testing.T) {
 	inHouse := func() *models.RequestContext {
 		return estimateRC("nobody-lists-this", "acme", models.BillingModeBYOK, "chat")
 	}
-	if got := burst(t, p, 200, inHouse); got != 200 {
-		t.Errorf("admitted %d of 200 calls with no price", got)
+	if got := burst(t, p, 200, inHouse); got != 1 {
+		t.Errorf("admitted %d of 200 calls with no price, want the one that runs alone", got)
 	}
-	// $0.015 is left: room for one of these beside the 200, not for two.
-	if first, second := burst(t, p, 1, paid), burst(t, p, 1, paid); first != 1 || second != 0 {
-		t.Errorf("admitted %d and %d paid calls, want 1 and 0", first, second)
+	if got := burst(t, p, 1, paid); got != 0 {
+		t.Error("a paid call had room beside one that holds more than is left")
 	}
 }
 
-// The same call holds nothing while it runs and is booked at the cost that its
-// answer states.
-func TestAStatedCostIsBookedAndNotHeld(t *testing.T) {
+// The same call holds the whole of a budget that nothing was booked in before,
+// and is booked at the cost that its answer states.
+func TestAStatedCostIsBookedAndNotTheHold(t *testing.T) {
 	db := modeldb.New(modeldb.BundledModels, nil)
 	getDB := func() *modeldb.ModelDB { return db }
 	cost := costplugin.New(true, getDB, tenant.NewStore(), nil)
 	cost.SetStatedCostProviders(func(*models.RequestContext) bool { return true })
 	p := burstPlugin(0.505, false)
-	p.SetDefaultHold(0.5) // with it held, no other call has room
 	p.SetAdmissionEstimator(orgAdmissionEstimator(server.ModelDBPriceLookup(getDB), cost.AdmissionPrice, nil, 0, 4096))
 	paid := func() *models.RequestContext { return estimateRC("gpt-4o", "openai", models.BillingModeBYOK, "chat") } // $0.01
 
@@ -398,9 +396,8 @@ func TestAStatedCostIsBookedAndNotHeld(t *testing.T) {
 	if got := burst(t, p, 1, func() *models.RequestContext { return stated }); got != 1 {
 		t.Fatal("the call was refused")
 	}
-	// Of the $0.505, a $0.01 call takes its part only if the first holds none.
-	if got := burst(t, p, 1, paid); got != 1 {
-		t.Error("no room beside the call: it holds something")
+	if got := burst(t, p, 1, paid); got != 0 {
+		t.Error("another call had room beside one whose cost nobody knows")
 	}
 	var usage models.Usage
 	if err := json.Unmarshal([]byte(`{"prompt_tokens":1000,"completion_tokens":100,"cost":0.6}`), &usage); err != nil {

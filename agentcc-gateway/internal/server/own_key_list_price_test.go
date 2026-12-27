@@ -78,22 +78,22 @@ func TestAnOwnProviderWithAVendorsNameHasPrices(t *testing.T) {
 	for _, format := range []string{"openai", "azure"} {
 		for _, name := range []string{"openai", "azure", "openrouter", "our-proxy"} {
 			srv, _ := vendorNamed(t, name, format, 1000, config.AuthKeyConfig{KeyType: "byok"})
-			for model, want := range map[string]struct {
-				cost   string
-				source models.CostSource
+			for _, want := range []struct {
+				model, cost string
+				source      models.CostSource
 			}{
-				"gpt-4o":                      {price("gpt-4o"), models.CostSourceModelDB},
-				"claude-opus-4-5":             {price("claude-opus-4-5"), models.CostSourceModelDB},
-				"claude-sonnet-4.5":           {price("claude-sonnet-4-5"), models.CostSourceModelDB},
-				"anthropic/claude-sonnet-4-5": {price("claude-sonnet-4-5"), models.CostSourceModelDB},
-				"grok-4.7":                    {price("grok-4.7"), models.CostSourceModelDB},
-				"gemini-2.5-pro":              {"0.011000", models.CostSourceOrgCustom},
-				"nobody-knows-it":             {"", models.CostSourceUnpriced},
+				{"gpt-4o", price("gpt-4o"), models.CostSourceModelDB},
+				{"claude-opus-4-5", price("claude-opus-4-5"), models.CostSourceModelDB},
+				{"claude-sonnet-4.5", price("claude-sonnet-4-5"), models.CostSourceModelDB},
+				{"anthropic/claude-sonnet-4-5", price("claude-sonnet-4-5"), models.CostSourceModelDB},
+				{"grok-4.7", price("grok-4.7"), models.CostSourceModelDB},
+				{"gemini-2.5-pro", "0.011000", models.CostSourceOrgCustom},
+				{"nobody-knows-it", "", models.CostSourceUnpriced}, // last: as the first call it would use up the budget
 			} {
-				w := vendorNamedChat(srv, model)
+				w := vendorNamedChat(srv, want.model)
 				got, source := w.Header(), string(models.PublicCostSource(want.source))
 				if w.Code != http.StatusOK || got.Get("x-agentcc-cost") != want.cost || got.Get("x-agentcc-cost-source") != source {
-					t.Errorf("%s in the form of %s, %s: status %d, cost %q from %q, want %q from %q", name, format, model, w.Code, got.Get("x-agentcc-cost"), got.Get("x-agentcc-cost-source"), want.cost, source)
+					t.Errorf("%s in the form of %s, %s: status %d, cost %q from %q, want %q from %q", name, format, want.model, w.Code, got.Get("x-agentcc-cost"), got.Get("x-agentcc-cost-source"), want.cost, source)
 				}
 			}
 		}

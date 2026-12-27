@@ -529,7 +529,7 @@ func TestAnHourInTheCacheStaysUnderTheMaximum(t *testing.T) {
 	}{
 		{"listed price", "claude-haiku-4-5", 4, nil, 2},
 		{"below the price step", stepped, 4, nil, 6},
-		{"above the price step", stepped, 150, nil, 6},
+		{"above the price step", stepped, 150, nil, 7.5}, // the step's own cache write
 		{"the organization's price", "claude-haiku-4-5", 4, &tenant.CustomPricing{InputPerMTok: 7, OutputPerMTok: 5}, 14},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
