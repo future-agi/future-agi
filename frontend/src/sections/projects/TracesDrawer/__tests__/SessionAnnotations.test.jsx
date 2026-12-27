@@ -346,6 +346,28 @@ describe("The answers that were given", () => {
     );
   });
 
+  it("are one press away in one column, where the facts are in the bar", async () => {
+    const wide = window.innerWidth;
+    window.innerWidth = 800;
+    try {
+      const { unmount } = await open({
+        scores: [scoreOf(STARS, { rating: 4 })],
+      });
+      const line = await screen.findByText(/1 answer$/);
+      expect(line).toBeVisible();
+      fireEvent.click(line.closest("summary"));
+      expect(screen.getByTestId("session-annotations")).toHaveTextContent(
+        /by you.*Rating4 of 5/,
+      );
+      unmount();
+      // Without an answer the line would say the facts a second time.
+      await open();
+      expect(document.querySelector("details.slim")).not.toBeVisible();
+    } finally {
+      window.innerWidth = wide;
+    }
+  });
+
   it("follow what one answers", async () => {
     await open();
     expect(screen.queryByTestId("session-annotations")).toBeNull();

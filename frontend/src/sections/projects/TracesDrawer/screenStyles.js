@@ -482,9 +482,12 @@ const facts = {
   },
   "&:not([data-wide]) .given": { p: "4px 0 8px" },
   // Where the bar has no room for the facts they are this line; where it has,
-  // the line would say them twice.
+  // the line would say them twice. It stays where people answered labels: in
+  // one column their answers stand in it alone.
   "&[data-slim] .bar .fline": { display: "none" },
-  "&:not([data-slim]) .slim:not([open])": { display: "none" },
+  "&:not([data-slim]) .slim:not([open]):not(:has(.given))": {
+    display: "none",
+  },
   "& .slim": {
     pb: "4px",
     "& > summary": { listStyle: "none", cursor: "pointer" },
