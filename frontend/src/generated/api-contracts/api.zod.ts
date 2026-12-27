@@ -202804,6 +202804,7 @@ export const TracerTopicsLoopListResponse = zod.object({
         to_review: zod.number(),
         to_save: zod.number(),
         added: zod.number(),
+        archived: zod.number(),
         held_ids: zod.array(zod.string().min(1)),
         left_ids: zod.array(zod.string().min(1)),
         epoch: zod.object({
@@ -202819,6 +202820,7 @@ export const TracerTopicsLoopListResponse = zod.object({
         environment_id: zod.guid(),
         environment_name: zod.string().min(1),
         session_ids: zod.array(zod.string().min(1)),
+        archived_ids: zod.array(zod.string().min(1)),
         tests: zod.number(),
         covers: zod.boolean(),
       }),

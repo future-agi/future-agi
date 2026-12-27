@@ -88990,6 +88990,7 @@ export interface TopicLoopTestsApi {
   to_review: number;
   to_save: number;
   added: number;
+  archived: number;
   held_ids: string[];
   left_ids: string[];
   epoch: TopicLoopEpochApi;
@@ -89001,6 +89002,7 @@ export interface TopicLoopSharedApi {
   /** @minLength 1 */
   environment_name: string;
   session_ids: string[];
+  archived_ids: string[];
   tests: number;
   covers: boolean;
 }

@@ -404101,6 +404101,7 @@
                 "to_review",
                 "to_save",
                 "added",
+                "archived",
                 "held_ids",
                 "left_ids",
                 "epoch",
@@ -404147,6 +404148,10 @@
                     "title": "Added",
                     "type": "integer"
                 },
+                "archived": {
+                    "title": "Archived",
+                    "type": "integer"
+                },
                 "held_ids": {
                     "type": "array",
                     "items": {
@@ -404176,6 +404181,7 @@
                 "environment_id",
                 "environment_name",
                 "session_ids",
+                "archived_ids",
                 "tests",
                 "covers"
             ],
@@ -404192,6 +404198,13 @@
                     "minLength": 1
                 },
                 "session_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "archived_ids": {
                     "type": "array",
                     "items": {
                         "type": "string",
