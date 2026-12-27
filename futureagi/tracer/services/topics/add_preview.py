@@ -35,7 +35,7 @@ from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
-from tracer.services.topics import store
+from tracer.services.topics import night, store
 
 DAYS = 14
 WEEK = 7
@@ -194,9 +194,11 @@ def text_seed(texts: list[str], sample: Sample) -> np.ndarray | None:
 
 def excluded(topic) -> bool:
     """A topic whose sessions go elsewhere, so its centroid is never used:
-    deleted, removed, or split into other topics."""
+    deleted, removed, or split into other topics. One of a nightly run under
+    way is only out of sight (``night``)."""
     ref = topic.origin_ref if isinstance(topic.origin_ref, dict) else {}
-    return bool(topic.deleted or ref.get("removed") or ref.get("split_into"))
+    removed = ref.get("removed") and not night.is_tonights(topic)
+    return bool(topic.deleted or removed or ref.get("split_into"))
 
 
 def unit_vector(vector) -> np.ndarray | None:
@@ -287,7 +289,7 @@ def _current_topics(project, lens: str, unit_ids: list[str]) -> dict[str, tuple]
     found: dict[str, tuple] = {}
     for row in rows:
         topic = getattr(row, "topic", None)
-        if topic is None:
+        if topic is None or night.is_tonights(topic):
             continue
         topic = store.resolve_topic(topic)
         found[str(row.unit_id)] = (str(topic.id), topic.name)

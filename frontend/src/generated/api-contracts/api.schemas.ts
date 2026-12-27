@@ -1157,6 +1157,22 @@ export const InviteResendApiOrgLevel = {
 export interface InviteResendApi {
   invite_id: string;
   org_level?: InviteResendApiOrgLevel;
+  /** The workspaces and roles the invite offers from now on, in place of the earlier ones: a list of {"workspace_id": "<uuid>", "level": <int>}. Without it they stay as they are. */
+  workspace_access?: WorkspaceAccessInputApi[];
+  /** False sends no email. Where the members list shows invite links, it then shows a new one and the earlier link stops working. */
+  send_email?: boolean;
+}
+
+export interface InviteResendResultApi {
+  /** @minLength 1 */
+  message: string;
+  /** Present and true when the invite was renewed without an email, no link can be shown for this person, and an email would reach them. */
+  can_send_email?: boolean;
+}
+
+export interface InviteResendResponseApi {
+  status: boolean;
+  result: InviteResendResultApi;
 }
 
 export interface MemberWorkspaceAccessApi {
@@ -3216,6 +3232,7 @@ export interface AccountPoolsAnalyticsSummaryApi {
   avg_latency_ms: number;
   unique_users: number;
   unique_api_keys: number;
+  active_accounts: number;
 }
 
 export interface AccountPoolsAnalyticsByAccountApi {
@@ -3226,8 +3243,12 @@ export interface AccountPoolsAnalyticsByAccountApi {
   scope: string;
   requests: number;
   tokens: number;
+  cached_tokens: number;
   cost_usd: number;
+  error_count: number;
   error_rate_pct: number;
+  /** @minLength 1 */
+  last_used_at: string;
   top_model: string;
 }
 
@@ -3238,8 +3259,12 @@ export interface AccountPoolsAnalyticsByUserApi {
   name: string;
   requests: number;
   tokens: number;
+  cached_tokens: number;
   cost_usd: number;
+  error_count: number;
   error_rate_pct: number;
+  /** @minLength 1 */
+  last_used_at: string;
   account_count: number;
 }
 
@@ -3250,8 +3275,12 @@ export interface AccountPoolsAnalyticsByApiKeyApi {
   key_prefix: string;
   requests: number;
   tokens: number;
+  cached_tokens: number;
   cost_usd: number;
+  error_count: number;
   error_rate_pct: number;
+  /** @minLength 1 */
+  last_used_at: string;
   account_count: number;
 }
 
@@ -4706,6 +4735,9 @@ export const ConnectorVirtualBundleRequestApiMode = {
   router: "router",
 } as const;
 
+/**
+ * {"mode": "none"} next to require_approval_for_write false takes away the approval rule the bundle has: its tools then run without approval, except those that the own server of a connector lists.
+ */
 export type ConnectorVirtualBundleRequestApiApprovalPolicy = {
   [key: string]: string;
 };
@@ -4728,7 +4760,9 @@ export interface ConnectorVirtualBundleRequestApi {
    */
   connectors: string[];
   mode?: ConnectorVirtualBundleRequestApiMode;
+  /** Whether write and destructive tools need approval. Left out: a bundle that is saved already keeps its rule, a new one asks for approval. False keeps a weaker rule, and is refused for a bundle that has this one, unless approval_policy is {"mode": "none"}. */
   require_approval_for_write?: boolean;
+  /** {"mode": "none"} next to require_approval_for_write false takes away the approval rule the bundle has: its tools then run without approval, except those that the own server of a connector lists. */
   approval_policy?: ConnectorVirtualBundleRequestApiApprovalPolicy;
   /** @maxItems 64 */
   allowed_groups?: string[];
@@ -4752,6 +4786,10 @@ export interface ConnectorVirtualBundleResultApi {
   require_approval_for_write: boolean;
   approval?: ConnectorVirtualBundleResultApiApproval;
   allowed_groups?: string[];
+  /** Tools that the bundle refuses since this save, to everybody or to somebody. Written as connector/tool, some with a star. */
+  closed_tools: string[];
+  /** Tools that this save put on the bundle's approval list, because the own server of their connector lists them. Written like closed_tools. */
+  waiting_tools: string[];
   version: number;
   gateway_synced: boolean;
   /** @minLength 1 */
@@ -5245,6 +5283,8 @@ export interface GatewayConfigProviderApi {
   default_timeout: number;
   max_concurrent: number;
   conn_pool_size: number;
+  /** Every field of a picture, speech or transcription request goes to this provider as it came. Left out when this is off. */
+  pass_unknown_options?: boolean;
   has_api_key?: boolean;
   key_hint?: GatewayConfigProviderKeyHintApi;
 }
@@ -5263,6 +5303,15 @@ export interface GatewayGuardrailPipelineApi {
   fail_open?: boolean;
   /** @minLength 1 */
   mode?: string;
+}
+
+export interface GatewayLogRetentionApi {
+  /** privacy.retention.request_log_days of the settings, or null. */
+  days: number;
+  /** Whether gateway logs older than these days are deleted every night. False for a number that was entered before logs were deleted by it, until somebody saves it again. */
+  deletes: boolean;
+  /** When the oldest gateway log is from. */
+  oldest_log_at: string;
 }
 
 export type GatewayStatusApiDeploymentProfile =
@@ -5343,12 +5392,21 @@ export interface GatewayConfigResultApi {
   providers: GatewayConfigResultApiProviders;
   logging?: GatewayConfigLoggingApi;
   guardrail_pipeline?: GatewayGuardrailPipelineApi;
+  log_retention?: GatewayLogRetentionApi;
+  /** The tag budgets of budgets.tags that count every request with their tag, but block or throttle by that only after somebody has saved them again. */
+  waiting_tag_budgets?: string[];
   gateway: GatewayStatusApi;
 }
 
 export interface GatewayConfigResponseApi {
   status: boolean;
   result: GatewayConfigResultApi;
+}
+
+export interface GatewayBatchCountsApi {
+  completed: number;
+  failed: number;
+  cancelled: number;
 }
 
 export interface GatewayBatchSummaryApi {
@@ -5370,6 +5428,7 @@ export interface GatewayBatchDetailResultApi {
   total: number;
   max_concurrency: number;
   created_at: string;
+  counts?: GatewayBatchCountsApi;
   completed_at?: string;
   expires_at?: string;
   /** @minLength 1 */
@@ -5568,6 +5627,8 @@ export const GatewayMCPStatusResultApiDeploymentProfile = {
 
 export interface GatewayMCPFeaturesApi {
   approvals?: boolean;
+  /** Whether the gateway has a store for tool approvals. False: every call that needs approval is refused, and an approval rule cannot be switched on. Left out when the gateway does not say. */
+  approval_store?: boolean;
   /** Whether this deployment saves and serves Virtual MCP servers (the switch the virtual-bundle save checks). */
   virtual_servers: boolean;
   catalog?: boolean;
@@ -5663,6 +5724,8 @@ export interface GatewayMutationResultApi {
   action?: string;
   provider?: string;
   guardrail?: string;
+  /** Saved checks with a mistake, and what each does all the same. */
+  guardrail_notes?: string[];
   budget?: string;
   server?: string;
   enabled?: boolean;
@@ -6014,6 +6077,8 @@ export interface GatewayMCPServerUpdateRequestApi {
   /** @minLength 1 */
   server_id: string;
   config: GatewayMCPServerUpdateRequestApiConfig;
+  /** True for a new server: the save is refused with 409 when a server with this ID exists. Otherwise the server is added, or replaced. */
+  add_only?: boolean;
 }
 
 export type GatewayMCPServerUpdateResultApiConnectionState =
@@ -6032,6 +6097,8 @@ export interface GatewayMCPServerUpdateResultApi {
   action?: string;
   provider?: string;
   guardrail?: string;
+  /** Saved checks with a mistake, and what each does all the same. */
+  guardrail_notes?: string[];
   budget?: string;
   server?: string;
   enabled?: boolean;
@@ -6454,6 +6521,8 @@ export interface ManagedCreditEntryApi {
   markup_bps: number;
   cost_source: string;
   stripe_ref: string;
+  /** The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry. */
+  payment_id: string;
 }
 
 export interface ManagedCreditWriteApi {
@@ -8025,6 +8094,21 @@ export interface MCPRunStopRequestApi {
   reason?: string;
 }
 
+export interface MCPRunStopResultApi {
+  /** @minLength 1 */
+  org_id: string;
+  /** @minLength 1 */
+  run_id: string;
+  stopped: boolean;
+  stop_reason: string;
+  calls: number;
+  max_calls: number;
+  on_breach: string;
+  paused: boolean;
+  stopped_scopes: string[];
+  scopes_left: string[];
+}
+
 export type RefusalEventApiCode =
   (typeof RefusalEventApiCode)[keyof typeof RefusalEventApiCode];
 
@@ -8871,6 +8955,14 @@ export interface OrgConfigActivationApi {
   from_version: number | null;
 }
 
+/**
+ * The last time a guardrail policy changed the checks of the version while it was in use, which saves no new one. Null when none did.
+ */
+export interface OrgConfigGuardrailChangeApi {
+  at: string;
+  by: string | null;
+}
+
 export type OrgConfigVersionApiGuardrails = { [key: string]: unknown };
 
 export type OrgConfigVersionApiRouting = { [key: string]: unknown };
@@ -8936,6 +9028,7 @@ export interface OrgConfigVersionApi {
   readonly updated_at?: string;
   readonly created_by_name?: string | null;
   last_activation?: OrgConfigActivationApi | null;
+  last_guardrail_change?: OrgConfigGuardrailChangeApi | null;
 }
 
 export interface OrgConfigListResponseApi {
@@ -9964,10 +10057,30 @@ export interface SpendSummaryOrgApi {
 
 export type SpendSummaryResultApiOrgs = { [key: string]: SpendSummaryOrgApi };
 
+/**
+ * What the gateway counted for each tag budget of the organization over this period, by its tag. Sent to an Owner or Admin whose organization has one. A budget whose spend is not known is left out.
+ */
+export type SpendSummaryResultApiTagSpend = { [key: string]: number };
+
+/**
+ * For a tag budget whose spend is not known: since when the gateway counts it. A gateway without a shared store counts from its own start on.
+ */
+export type SpendSummaryResultApiTagSpendSince = { [key: string]: string };
+
 export interface SpendSummaryResultApi {
   period: SpendSummaryResultApiPeriod;
   period_start: string;
+  /** As in the query, when it was sent. */
+  since?: string;
+  /** As in the query, when it was sent. */
+  until?: string;
   orgs: SpendSummaryResultApiOrgs;
+  /** What the whole organization spent. Sent to a member who reads the organization's requests in Analytics; orgs has the member's own only. */
+  organization_spend?: number;
+  /** What the gateway counted for each tag budget of the organization over this period, by its tag. Sent to an Owner or Admin whose organization has one. A budget whose spend is not known is left out. */
+  tag_spend?: SpendSummaryResultApiTagSpend;
+  /** For a tag budget whose spend is not known: since when the gateway counts it. A gateway without a shared store counts from its own start on. */
+  tag_spend_since?: SpendSummaryResultApiTagSpendSince;
   /** Sent when page_size is set. Empty on the last page. */
   next_cursor?: string;
 }
@@ -63464,6 +63577,8 @@ export interface RlUiRunRowApi {
   credits: string | null;
   credits_partial: boolean;
   held_out: RlUiHeldOutSummaryApi | null;
+  /** The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one. */
+  reward_versions: string[];
   started_at: string;
   ended_at: string | null;
 }
@@ -64184,11 +64299,22 @@ export interface SimulationRunGroupDetailResponseApi {
   members: SimulationRunGroupMemberApi[];
 }
 
+export type SimulationRunPolicyApiLimitedRunsItem =
+  (typeof SimulationRunPolicyApiLimitedRunsItem)[keyof typeof SimulationRunPolicyApiLimitedRunsItem];
+
+export const SimulationRunPolicyApiLimitedRunsItem = {
+  environment: "environment",
+  voice: "voice",
+  text: "text",
+} as const;
+
 export interface SimulationRunPolicyApi {
   max_run_credits: number | null;
   updated_at: string | null;
   can_edit: boolean;
   billing_active: boolean;
+  /** The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit. */
+  limited_runs: SimulationRunPolicyApiLimitedRunsItem[];
 }
 
 export interface SimulationRunPolicyWriteApi {
@@ -97688,6 +97814,10 @@ export type AgentccAnalyticsOverviewParams = {
    * @maxLength 255
    */
   api_key_id?: string;
+  /**
+   * Answer only what the answers served from the cache had cost, without the other figures.
+   */
+  cache_savings?: boolean;
 };
 
 export type AgentccAnalyticsUsageTimeseriesParams = {
@@ -98680,6 +98810,14 @@ export type AgentccSpendSummaryListParams = {
    * Answer for this organization only. orgs is empty when it has no spend.
    */
   org_id?: string;
+  /**
+   * Count only the requests of the period that started at this time or later.
+   */
+  since?: string;
+  /**
+   * Count only the requests of the period that started before this time.
+   */
+  until?: string;
   /**
    * The most organizations in one answer. Without it, one answer has all of them.
    * @minimum 1
@@ -103287,6 +103425,8 @@ export type OmegaHubV1ReviewEntriesRestoreCreateBody = {
   note: string;
   /** The time in the tombstone the maintainer read; 409 when the entry has changed since */
   removedAt?: string;
+  /** The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others */
+  blockedVersions?: string[];
 };
 
 export type OmegaHubV1ReviewEntriesUnrankCreateBodyReason =
@@ -103476,11 +103616,9 @@ export type OmegaHubV1SubmissionsCreateBody = {
   githubCommit?: string;
 };
 
-/**
- * No body: send nothing, or {}.
- */
 export type OmegaHubV1SubmissionsWithdrawCreateBody = {
-  [key: string]: unknown;
+  /** The state the person saw; 409 when checks failed or changes were asked for since then */
+  seenStatus?: string;
 };
 
 export type OmegaRolloutAdminAuditListParams = {
@@ -111031,6 +111169,23 @@ export type UsageLedgerV1InvoicesList200InvoicesItem = {
   created_at: string;
 };
 
+export type UsageLedgerV1InvoicesList200NotIncludedItemWhat =
+  (typeof UsageLedgerV1InvoicesList200NotIncludedItemWhat)[keyof typeof UsageLedgerV1InvoicesList200NotIncludedItemWhat];
+
+export const UsageLedgerV1InvoicesList200NotIncludedItemWhat = {
+  platform_usage: "platform_usage",
+  invoices: "invoices",
+} as const;
+
+export type UsageLedgerV1InvoicesList200NotIncludedItem = {
+  what: UsageLedgerV1InvoicesList200NotIncludedItemWhat;
+  /**
+   * The address that has it; null where this server has none.
+   * @pattern ^/usage/v2/[a-z-]+/$
+   */
+  read: string;
+};
+
 export type UsageLedgerV1InvoicesList200 = {
   /** @maxItems 100 */
   invoices: UsageLedgerV1InvoicesList200InvoicesItem[];
@@ -111039,6 +111194,11 @@ export type UsageLedgerV1InvoicesList200 = {
    * @pattern ^[A-Za-z0-9_-]{1,1024}$
    */
   next_cursor: string;
+  /**
+   * What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.
+   * @maxItems 2
+   */
+  not_included?: UsageLedgerV1InvoicesList200NotIncludedItem[];
 };
 
 export type UsageLedgerV1InvoicesList400ErrorCode =
@@ -111358,6 +111518,23 @@ export type UsageLedgerV1UsageList200Totals = {
   funded: UsageLedgerV1UsageList200TotalsFunded;
 };
 
+export type UsageLedgerV1UsageList200NotIncludedItemWhat =
+  (typeof UsageLedgerV1UsageList200NotIncludedItemWhat)[keyof typeof UsageLedgerV1UsageList200NotIncludedItemWhat];
+
+export const UsageLedgerV1UsageList200NotIncludedItemWhat = {
+  platform_usage: "platform_usage",
+  invoices: "invoices",
+} as const;
+
+export type UsageLedgerV1UsageList200NotIncludedItem = {
+  what: UsageLedgerV1UsageList200NotIncludedItemWhat;
+  /**
+   * The address that has it; null where this server has none.
+   * @pattern ^/usage/v2/[a-z-]+/$
+   */
+  read: string;
+};
+
 export type UsageLedgerV1UsageList200 = {
   /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
   org_id: string;
@@ -111382,6 +111559,11 @@ export type UsageLedgerV1UsageList200 = {
   /** @maxItems 5000 */
   rows: UsageLedgerV1UsageList200RowsItem[];
   totals: UsageLedgerV1UsageList200Totals;
+  /**
+   * What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.
+   * @maxItems 2
+   */
+  not_included?: UsageLedgerV1UsageList200NotIncludedItem[];
 };
 
 export type UsageLedgerV1UsageList400ErrorCode =
@@ -112085,6 +112267,23 @@ export type UsageLedgerV1WorkspacesUsageList200Totals = {
   funded: UsageLedgerV1WorkspacesUsageList200TotalsFunded;
 };
 
+export type UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat =
+  (typeof UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat)[keyof typeof UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat];
+
+export const UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat = {
+  platform_usage: "platform_usage",
+  invoices: "invoices",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList200NotIncludedItem = {
+  what: UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat;
+  /**
+   * The address that has it; null where this server has none.
+   * @pattern ^/usage/v2/[a-z-]+/$
+   */
+  read: string;
+};
+
 export type UsageLedgerV1WorkspacesUsageList200 = {
   /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
   org_id: string;
@@ -112109,6 +112308,11 @@ export type UsageLedgerV1WorkspacesUsageList200 = {
   /** @maxItems 5000 */
   rows: UsageLedgerV1WorkspacesUsageList200RowsItem[];
   totals: UsageLedgerV1WorkspacesUsageList200Totals;
+  /**
+   * What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.
+   * @maxItems 2
+   */
+  not_included?: UsageLedgerV1WorkspacesUsageList200NotIncludedItem[];
 };
 
 export type UsageLedgerV1WorkspacesUsageList400ErrorCode =

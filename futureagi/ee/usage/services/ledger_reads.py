@@ -9,6 +9,8 @@ contract's error code for a bad query.
 Phase-2a scope: ``amount_source`` is always ``ledger`` (managed spend and the
 wallet); the ``legacy_estimate`` rows of legacy-path platform usage come with
 phase 2b. Caps, alerts, admission, the rate card and statements are not built.
+What a reader would expect and this phase does not hold is named in the answer
+(``not_included``): an empty list or a total of 0 must not read as "nothing".
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from django.db.models import Q
+from django.urls import Resolver404, resolve
 from django.utils import timezone
 
 ENTRY_PARAMS = frozenset(
@@ -70,6 +73,37 @@ class LedgerQueryError(Exception):
 
 def error_body(code: str, message: str) -> dict[str, Any]:
     return {"error": {"code": code, "message": message[:500] or code}}
+
+
+# --- what is not here ----------------------------------------------------------
+
+
+def _not_included(what: str, read: str) -> dict[str, Any]:
+    """``read`` is the address that has it, or None where this server has none."""
+    try:
+        resolve(read)
+    except Resolver404:
+        return {"what": what, "read": None}
+    return {"what": what, "read": read}
+
+
+def usage_not_included(org, params, *, now: datetime | None = None) -> list[dict]:
+    """Platform usage is booked in the ledger only from the org's cutover on."""
+    from ee.usage.models.managed_credits import ManagedCreditAccount
+    from ee.usage.services.managed_credits import billing_profile_for_account
+
+    start, _end = _month_bounds(_period(params.get("period"), now or timezone.now()))
+    account = ManagedCreditAccount.objects.filter(organization=org).first()
+    profile = billing_profile_for_account(account, org_id=org.pk)
+    cutover = profile["cutover_at"]
+    if profile["billing_path"] == "ledger" and cutover and cutover <= start:
+        return []
+    return [_not_included("platform_usage", "/usage/v2/usage-overview/")]
+
+
+def invoices_not_included() -> list[dict]:
+    """Nothing fills ``BillingInvoiceMirror`` before phase 2b, for no org."""
+    return [_not_included("invoices", "/usage/v2/invoices/")]
 
 
 # --- formatting ----------------------------------------------------------------
@@ -619,6 +653,7 @@ def usage_payload(org, params, *, workspace_id=None, now: datetime | None = None
         "estimate": now < end + timedelta(hours=6),
         "rows": out_rows,
         "totals": {"amount_micros": total_amount, "funded": totals},
+        "not_included": usage_not_included(org, params, now=now),
     }
 
 
@@ -682,4 +717,5 @@ def invoices_page(org, params, *, mode: str) -> dict[str, Any]:
             if more
             else None
         ),
+        "not_included": invoices_not_included(),
     }

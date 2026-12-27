@@ -157,6 +157,60 @@ class TestOrgConfigHistory:
         ]
         assert {e.actor_id for e in entries} == {user.id}
 
+    def test_a_guardrail_policy_names_who_changed_the_version_in_use(
+        self, mock_push, auth_client, user
+    ):
+        _make_config(user.organization, version=1, is_active=True)
+        policy = {
+            "name": "No keys",
+            "scope": "global",
+            "mode": "enforce",
+            "checks": [
+                {"name": "secret-detection", "enabled": True, "action": "block"}
+            ],
+        }
+        started = timezone.now()
+        created = auth_client.post(
+            "/agentcc/guardrail-policies/", policy, format="json"
+        )
+        assert created.status_code == 200, created.json()
+
+        change = self._list(auth_client)[1]["last_guardrail_change"]
+        assert datetime.fromisoformat(change["at"]) >= started
+        assert change["by"] == (user.name or user.email)
+
+        # A sync that finds nothing new leaves no second entry; taking it away does.
+        entries = AuditLog.objects.filter(
+            organization=user.organization,
+            action="gateway_settings.guardrails_changed",
+        )
+        synced = auth_client.post("/agentcc/guardrail-policies/sync/")
+        assert synced.status_code == 200, synced.json()
+        assert entries.count() == 1
+        gone = auth_client.delete(
+            f"/agentcc/guardrail-policies/{created.json()['result']['id']}/"
+        )
+        assert gone.status_code == 200, gone.json()
+        assert entries.count() == 2
+        assert {entry.actor_id for entry in entries} == {user.id}
+
+    def test_a_routing_policy_names_who_saved_its_version(
+        self, mock_push, auth_client, user
+    ):
+        _make_config(user.organization, version=1, is_active=True)
+        response = auth_client.post(
+            "/agentcc/routing-policies/",
+            {"name": "Cheapest", "config": {"strategy": "least-latency"}},
+            format="json",
+        )
+        assert response.status_code == 200, response.json()
+        response = auth_client.post("/agentcc/routing-policies/sync/")
+        assert response.status_code == 200, response.json()
+        rows = self._list(auth_client)
+        assert [rows[version]["created_by_name"] for version in (2, 3)] == [
+            user.name or user.email
+        ] * 2
+
     def test_what_changes_nothing_leaves_no_entry(self, mock_push, auth_client, user):
         active = _make_config(user.organization, version=1, is_active=True)
         response = auth_client.post(f"/agentcc/org-configs/{active.id}/activate/")

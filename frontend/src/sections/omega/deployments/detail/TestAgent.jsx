@@ -266,7 +266,8 @@ function TestForm({ deployment, run, healthProbe = null }) {
   if (!canManage)
     return (
       <Typography typography="s2" color="text.secondary">
-        Only workspace owners and admins can run a test. Ask one of them.
+        Only owners and admins of the organization can run a test. Ask one of
+        them.
       </Typography>
     );
 

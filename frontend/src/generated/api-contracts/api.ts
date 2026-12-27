@@ -1354,6 +1354,7 @@ import type {
   InviteCreateApi,
   InviteCreateResponseApi,
   InviteResendApi,
+  InviteResendResponseApi,
   IssuedLicenseResponseApi,
   IterateRequestApi,
   IterateResponseApi,
@@ -1472,6 +1473,7 @@ import type {
   MCPRevisionListResponseApi,
   MCPRunGuardStateApi,
   MCPRunStopRequestApi,
+  MCPRunStopResultApi,
   MCPSessionListResponseApi,
   MCPSessionRevokeResponseApi,
   MCPToolCallRequestApi,
@@ -7526,7 +7528,7 @@ export const accountsOrganizationInviteCancelDelete = async (
 };
 
 export type accountsOrganizationInviteResendCreateResponse200 = {
-  data: RBACMessageResponseApi;
+  data: InviteResendResponseApi;
   status: 200;
 };
 
@@ -7585,7 +7587,8 @@ export const getAccountsOrganizationInviteResendCreateUrl = () => {
 
 /**
  * POST /accounts/organization/invite/resend/
-Resets expiration and resends the invite email.
+Resets expiration and resends the invite email. With ``send_email`` false
+no email goes out, and an invite link the members list shows is replaced.
  */
 export const accountsOrganizationInviteResendCreate = async (
   inviteResendApi: InviteResendApi,
@@ -15675,7 +15678,9 @@ export const getAgentccAgentKeysGrantsListUrl = (parentId: string) => {
 };
 
 /**
- * POST mints (the key, once); GET lists the parent's grants.
+ * POST mints (the key, once); GET lists the parent's grants, or only those of
+one deployment (``?deployment=``) or of one exchange
+(``?exchange_idempotency_key=``).
  */
 export const agentccAgentKeysGrantsList = async (
   parentId: string,
@@ -15718,7 +15723,9 @@ export const getAgentccAgentKeysGrantsCreateUrl = (parentId: string) => {
 };
 
 /**
- * POST mints (the key, once); GET lists the parent's grants.
+ * POST mints (the key, once); GET lists the parent's grants, or only those of
+one deployment (``?deployment=``) or of one exchange
+(``?exchange_idempotency_key=``).
  */
 export const agentccAgentKeysGrantsCreate = async (
   parentId: string,
@@ -21882,9 +21889,14 @@ export type agentccGatewaysUpdateMcpServerResponse400 = {
   status: 400;
 };
 
+export type agentccGatewaysUpdateMcpServerResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
 export type agentccGatewaysUpdateMcpServerResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 409>;
 };
 
 export type agentccGatewaysUpdateMcpServerResponseSuccess =
@@ -21893,6 +21905,7 @@ export type agentccGatewaysUpdateMcpServerResponseSuccess =
   };
 export type agentccGatewaysUpdateMcpServerResponseError = (
   | agentccGatewaysUpdateMcpServerResponse400
+  | agentccGatewaysUpdateMcpServerResponse409
   | agentccGatewaysUpdateMcpServerResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -21907,8 +21920,9 @@ export const getAgentccGatewaysUpdateMcpServerUrl = (id: string) => {
 };
 
 /**
- * Stateless proxy to the Go gateway (configured via env vars).
-No DB model — returns a virtual singleton gateway with live health.
+ * With ``add_only`` it only adds: an ID that is in use answers 409 and
+nothing is saved.
+ * @summary Add a server, or replace the one with this ID.
  */
 export const agentccGatewaysUpdateMcpServer = async (
   id: string,
@@ -26670,7 +26684,7 @@ export const agentccMcpRunsResumeCreate = async (
 };
 
 export type agentccMcpRunsStopCreateResponse200 = {
-  data: MCPRunGuardStateApi;
+  data: MCPRunStopResultApi;
   status: 200;
 };
 
@@ -31988,6 +32002,12 @@ GET /agentcc/spend-summary/?period=monthly
 With page_size=N an answer has at most N organizations, and next_cursor:
 send it as cursor to get the next page, until it is empty. Every
 organization is on one page. With org_id=ID it has that organization only.
+
+With since=T, until=T or both it counts the requests of the period that
+started in [since, until), and names both. What is known by the day only
+counts in the window that the day begins in. The answers for windows that
+cover the period add up to the one for all of it, so a caller can read a
+period that is too long for one answer in pieces.
  */
 export const agentccSpendSummaryList = async (
   params?: AgentccSpendSummaryListParams,
@@ -110446,7 +110466,7 @@ export const getOmegaHubV1SubmissionsWithdrawCreateUrl = (
 
 export const omegaHubV1SubmissionsWithdrawCreate = async (
   submissionId: string,
-  omegaHubV1SubmissionsWithdrawCreateBody?: OmegaHubV1SubmissionsWithdrawCreateBody,
+  omegaHubV1SubmissionsWithdrawCreateBody: OmegaHubV1SubmissionsWithdrawCreateBody,
   options?: RequestInit,
 ): Promise<omegaHubV1SubmissionsWithdrawCreateResponse> => {
   return apiMutator<omegaHubV1SubmissionsWithdrawCreateResponse>(
@@ -183182,7 +183202,7 @@ export const getUsageLedgerV1InvoicesListUrl = (
 };
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. JSON only; format=csv is not supported.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported.
  */
 export const usageLedgerV1InvoicesList = async (
   params?: UsageLedgerV1InvoicesListParams,
@@ -183274,7 +183294,7 @@ export const getUsageLedgerV1UsageListUrl = (
 };
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The 200 schema describes JSON; format=csv returns a CSV document instead.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from an organization's cutover on; until then not_included names it and the address that has it, and a CSV document has the header X-Not-Included. The 200 schema describes JSON; format=csv returns a CSV document instead.
  */
 export const usageLedgerV1UsageList = async (
   params?: UsageLedgerV1UsageListParams,
@@ -183461,7 +183481,7 @@ export const getUsageLedgerV1WorkspacesUsageListUrl = (
 };
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from an organization's cutover on; until then not_included names it and the address that has it, and a CSV document has the header X-Not-Included. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead.
  */
 export const usageLedgerV1WorkspacesUsageList = async (
   workspaceId: string,

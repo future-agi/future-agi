@@ -106,6 +106,11 @@ func (h *Handlers) executeOrgFailover(
 			// rules allow it: when no target runs, it is down for now.
 			return nil, routing.ExcludeTarget(routing.ProvidersUnavailableError(fmt.Sprintf("all providers for model %q are unavailable", rc.Model)))
 		}
+		if p, _, err := of.target(h, targetID, model); err == nil {
+			if over := passesOver(ctx, p, rc.Model); over != nil {
+				return nil, over
+			}
+		}
 		targetModel := key
 		if modelOverride != "" {
 			targetModel = modelOverride

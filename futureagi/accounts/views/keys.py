@@ -588,6 +588,10 @@ class SecretKeyAPIViewSet(ViewSet):
             if search:
                 apiKeys = apiKeys.filter(name__icontains=search)
 
+            key_type = (request.query_params.get("type") or "").strip()
+            if key_type:
+                apiKeys = apiKeys.filter(type=key_type)
+
             # Get total count for pagination metadata
             total_count = apiKeys.count()
 

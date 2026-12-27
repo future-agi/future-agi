@@ -3,6 +3,7 @@ package budget
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -24,14 +25,15 @@ import (
 // refusal names the requested model, not the hop's.
 //
 // Until the spend seed succeeds (or while the org is a held late org), the
-// hop is held to every blocking org, team, user, key and tag level of the
-// seeded period exactly as the first attempt is (unseededBudget, OME-1159):
+// hop is held to every blocking org, team, user, key and tag level of a
+// period not read yet exactly as the first attempt is (unseededBudget):
 // that level's counter starts from zero, so an exhausted budget would admit
 // the hop's call.
 func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, providerID string, model string) *models.APIError {
 	if model == "" || models.PlatformFunded(rc) || rc.Flags.NoSpend {
 		return nil
 	}
+	sent := model
 	model = budgetpkg.CanonicalModel(model)
 	id := extractIdentity(rc)
 	if p.enabled && p.tracker != nil {
@@ -45,8 +47,21 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 		var est float64
 		longPrompt := false
 		if p.estimate != nil && isChat(rc) && rc.Request != nil {
-			if e := p.estimate(ctx, rc, Attempt{Provider: providerID, Model: model, FullOutput: true}); e.State == Estimated && e.USD > 0 {
-				est, longPrompt = e.USD, e.LongPrompt
+			// A provider can have a price for the name that is sent, and none for
+			// the one without its first part: openai/gpt-4o at a router. The first
+			// name with a price counts, also when it is 0: the model is free there.
+			names := []string{sent}
+			if model != sent {
+				names = append(names, model)
+			}
+			if trimmed := strings.TrimPrefix(sent, providerID+"/"); providerID != "" && trimmed != sent && trimmed != model {
+				names = append(names, trimmed)
+			}
+			for _, name := range names {
+				if e := p.estimate(ctx, rc, Attempt{Provider: providerID, Model: name, FullOutput: true}); e.State == Estimated {
+					est, longPrompt = e.USD, e.LongPrompt
+					break
+				}
 			}
 		}
 		var result budgetpkg.CheckResult
@@ -92,7 +107,7 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 	}
 	hc := p.getOrgHierarchy(orgID)
 	now := p.clock()
-	level := func(name, key string, lc *tenant.BudgetLevelConfig) *models.APIError {
+	level := func(name, counted, key string, lc *tenant.BudgetLevelConfig) *models.APIError {
 		if !enforcedLevel(lc) {
 			return nil
 		}
@@ -115,7 +130,7 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 		if lc.LevelAction() != tenant.BudgetActionBlock {
 			return nil
 		}
-		_, modelSpend := p.getCounterSpendWithRedis(hc.getOrCreateCounter(name, key), orgID, name, key, period, now)
+		_, modelSpend := p.getCounterSpendWithRedis(hc.getOrCreateCounter(counted, key), orgID, counted, key, period, now)
 		if modelSpend[model] < limit {
 			return nil
 		}
@@ -124,28 +139,35 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 		return orgBudgetBlock(orgScope(name, key), detail, effectivePeriod, budgetpkg.PeriodStart(effectivePeriod, now), now)
 	}
 	if id.team != "" && budgets.Teams != nil {
-		if err := level("team", id.team, budgets.Teams[id.team]); err != nil {
+		if err := level("team", "team", id.team, budgets.Teams[id.team]); err != nil {
 			return err
 		}
 	}
 	if budgets.Users != nil {
 		for _, user := range id.users {
-			if err := level("user", user, budgets.Users[user]); err != nil {
+			if err := level("user", "user", user, budgets.Users[user]); err != nil {
 				return err
 			}
 		}
 	}
 	if budgets.Keys != nil {
 		for _, keyKey := range id.keyKeys() {
-			if err := level("key", keyKey, budgets.Keys[keyKey]); err != nil {
+			if err := level("key", "key", keyKey, budgets.Keys[keyKey]); err != nil {
 				return err
 			}
 		}
 	}
 	if budgets.Tags != nil {
 		for _, tagKey := range id.tagKeys() {
-			if err := level("tag", tagKey, budgets.Tags[tagKey]); err != nil {
+			if err := level(levelTag, levelTag, tagKey, budgets.Tags[tagKey]); err != nil {
 				return err
+			}
+		}
+		for _, tagKey := range RequestTagKeys(rc) {
+			if lc := budgets.Tags[tagKey]; lc.HoldsRequestTags() {
+				if err := level(levelTag, LevelRequestTag, tagKey, lc); err != nil {
+					return err
+				}
 			}
 		}
 	}

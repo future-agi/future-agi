@@ -219,13 +219,13 @@ def topic_choices(project, lens_id: str) -> list[choose.Choice]:
     open topic after its subtopics, in a fixed order. Leftover topics, and
     topics removed or split into others, are not offered."""
     from tracer.models.topics import Topic
-    from tracer.services.topics import store
+    from tracer.services.topics import night
     from tracer.services.topics.add_preview import excluded
 
     rows = [
         topic
         for topic in Topic.no_workspace_objects.filter(
-            project_id=project.pk, lens=lens_id, status__in=store.OPEN_STATUSES
+            night.sorted_into(), project_id=project.pk, lens=lens_id
         ).order_by("created_at", "id")
         if not excluded(topic) and not takes_none(topic)
     ]
@@ -253,12 +253,13 @@ def topic_choices(project, lens_id: str) -> list[choose.Choice]:
 
 
 def _parents(project, lens_id: str) -> dict[str, str | None]:
-    """{open topic id: its parent's id} of the lens."""
+    """{open topic id: its parent's id} of the lens, with the topics of a
+    nightly run under way (``night``)."""
     from tracer.models.topics import Topic
-    from tracer.services.topics import store
+    from tracer.services.topics import night
 
     rows = Topic.no_workspace_objects.filter(
-        project_id=project.pk, lens=lens_id, status__in=store.OPEN_STATUSES
+        night.sorted_into(), project_id=project.pk, lens=lens_id
     ).values_list("id", "parent_id")
     return {str(pk): str(parent) if parent else None for pk, parent in rows}
 

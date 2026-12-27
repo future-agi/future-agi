@@ -3155,27 +3155,51 @@ class CHSpanReader:
         traces' project(s); omit for prior (cross-project) behavior."""
         if not trace_ids:
             return {}
+        unique_ids = list(dict.fromkeys(trace_ids))
+        where = ["trace_id IN %(trace_ids)s", "is_deleted = 0"]
+        base_params: dict[str, Any] = {}
+        if project_ids:
+            where.append("project_id IN %(project_ids)s")
+            base_params["project_ids"] = tuple(project_ids)
+        sql = (
+            "SELECT trace_id, sum(latency_ms) AS lat, "
+            "sum(prompt_tokens) AS pt, sum(completion_tokens) AS ct "
+            "FROM spans "
+            f"WHERE {' AND '.join(where)} "
+            "GROUP BY trace_id"
+        )
+        result: dict[str, tuple[int | None, int | None, int | None]] = {}
+        for start in range(0, len(unique_ids), _FEED_TRACE_BATCH_SIZE):
+            batch = unique_ids[start : start + _FEED_TRACE_BATCH_SIZE]
+            rows = self._client.query(
+                sql,
+                parameters={**base_params, "trace_ids": tuple(batch)},
+            ).result_rows
+            for tid, lat, pt, ct in rows:
+                result[str(tid)] = (
+                    int(lat) if lat else None,
+                    int(pt) if pt else None,
+                    int(ct) if ct else None,
+                )
+        return result
+
+    def cost_by_trace_ids(
+        self, trace_ids: list[str], project_ids: list[str] | None = None
+    ) -> dict[str, float | None]:
+        """{trace_id: summed span cost}; None where a priced span's cost is unknown."""
+        if not trace_ids:
+            return {}
         where = ["trace_id IN %(trace_ids)s", "is_deleted = 0"]
         params: dict[str, Any] = {"trace_ids": tuple(trace_ids)}
         if project_ids:
             where.append("project_id IN %(project_ids)s")
             params["project_ids"] = tuple(project_ids)
         rows = self._client.query(
-            "SELECT trace_id, sum(latency_ms) AS lat, "
-            "sum(prompt_tokens) AS pt, sum(completion_tokens) AS ct "
-            "FROM spans "
-            f"WHERE {' AND '.join(where)} "
-            "GROUP BY trace_id",
+            f"SELECT trace_id, {_COMPLETE_COST_SUM} AS cost FROM spans "
+            f"WHERE {' AND '.join(where)} GROUP BY trace_id",
             parameters=params,
         ).result_rows
-        return {
-            str(tid): (
-                int(lat) if lat else None,
-                int(pt) if pt else None,
-                int(ct) if ct else None,
-            )
-            for tid, lat, pt, ct in rows
-        }
+        return {str(tid): _known_cost(c) for tid, c in rows}
 
     # ─── Children of a parent span ────────────────────────────────────────────
     def list_by_parent(

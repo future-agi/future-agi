@@ -1340,6 +1340,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.cluster_rca_spans": {
         "_RCA_DEV_SEARCH_SCOPE": _ROOT_CAUSE_AGENT_READ,
         "_RCA_SCOPED_ROWS": _ROOT_CAUSE_AGENT_READ,
+        "_error_trace_ids": _ROOT_CAUSE_AGENT_READ,
         "_latest_spans": _ROOT_CAUSE_AGENT_READ,
         "_rca_text_search": _ROOT_CAUSE_AGENT_READ,
         "aggregate_span_field": _ROOT_CAUSE_AGENT_READ,
@@ -2651,6 +2652,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.span_ids_in_several_traces": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.time_bucket_aggregate": _DEAD_SPAN_READER,
         "CHSpanReader.time_bucket_aggregate_with_filters": _DEAD_SPAN_READER,
+        "CHSpanReader.cost_by_trace_ids": filed(
+            BY_ID_ALONE,
+            CHILDREN_ERROR_FEED_LATENCY,
+            why=(
+                "error-feed trace cost sums every span of the given traces, "
+                "children included"
+            ),
+        ),
         "CHSpanReader.totals_by_trace_ids": filed(
             BY_ID_ALONE,
             CHILDREN_ERROR_FEED_LATENCY,

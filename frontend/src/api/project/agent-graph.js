@@ -6,6 +6,7 @@ import {
   awaitAggregationRequestWithDeadline,
   createAggregationPollController,
   getAggregationRefreshState,
+  getChartRefusalMessage,
   getExactAggregationReadState,
 } from "src/utils/queryReadState";
 import { parseAgentGraphResponse } from "./agent-graph-contract";
@@ -51,7 +52,8 @@ export const getAgentGraphPresentationState = (query) => {
  * snapshot exists it remains visible while that refresh runs.
  *
  * `topic` ("<lens>:<topic id>") is the topic the list under the graph is
- * narrowed to: the graph is then of the same traces.
+ * narrowed to: the graph is then of the same traces. `refusal` says why the
+ * server draws none of it, where asking again would not help.
  */
 export const useAgentGraph = (
   projectId,
@@ -229,6 +231,7 @@ export const useAgentGraph = (
   return {
     ...query,
     ...presentationState,
+    refusal: getChartRefusalMessage(query.error),
     refresh,
   };
 };

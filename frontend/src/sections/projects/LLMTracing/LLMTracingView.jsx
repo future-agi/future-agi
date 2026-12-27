@@ -40,6 +40,7 @@ import {
   hydrateStoredFilterList,
 } from "src/api/contracts/filter-contract";
 import { INTERACTIVE_TABLE_PAGE_SIZE } from "src/config/runtime_limits";
+import { carryUserDetailDateWindow } from "../UsersView/CrossProjectUserDetailPage/userDetailDateWindow";
 
 /**
  * Converts graph selections to filter format compatible with the backend API.
@@ -234,6 +235,8 @@ import {
   traceListDeleteActions,
   useCanDeleteTraces,
 } from "src/components/traceDetail/traceDelete";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
+import { gateObserveWriteActions } from "./bulkActionPermissions";
 import {
   traceIdsFromGridRowIds,
   traceRefsFromGridRowIds,
@@ -411,7 +414,7 @@ export const CompareAgentGraph = ({
   const skillTracesEnabled = useSkillTracesEnabled();
   const hasProjectScope = Boolean(projectId);
   const skillFilterBlocked = !skillTracesEnabled && hasSkillFilter(filters);
-  const { data, isLoading, isError, pollingPaused } = useAgentGraph(
+  const { data, isLoading, isError, refusal, pollingPaused } = useAgentGraph(
     projectId,
     filters,
     {
@@ -434,6 +437,7 @@ export const CompareAgentGraph = ({
         data={data}
         isLoading={isLoading}
         isError={isError}
+        refusal={refusal}
         pollingPaused={pollingPaused}
         onNodeClick={onNodeClick}
       />
@@ -898,6 +902,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   });
   const [openAnnotateDrawer, setOpenAnnotateDrawer] = useState(false);
   const canDeleteTraces = useCanDeleteTraces();
+  const { canEdit: canEditObserve } = useObserveProjectPermissions();
   // The trace ids the delete dialog confirms. They stay set while the dialog
   // closes, so its text does not change during the close.
   const [deleteTraceIds, setDeleteTraceIds] = useState([]);
@@ -999,6 +1004,25 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   // In user mode there is no project context — observeId is null and all
   // grids/queries omit project_id so the backend scopes by org.
   const observeId = isUserMode ? null : routeObserveId;
+  // The view stays mounted when the project changes (header switch or
+  // Back/Forward). Start each project with none of the previous one's
+  // filters; its own stored filters are restored by the filtersStorageKey
+  // effect after this render commits.
+  const [filtersProjectId, setFiltersProjectId] = useState(observeId);
+  if (filtersProjectId !== observeId) {
+    setFiltersProjectId(observeId);
+    setExtraFiltersRaw([]);
+    setCompareExtraFiltersRaw([]);
+    setFilterChipsSaved(false);
+    setFilterTarget("primary");
+    setSkillLink({
+      source: null,
+      sort: null,
+      signature: null,
+      dateKey: null,
+      unreadable: false,
+    });
+  }
   const { mutate: addAnnotationValues } = useSpanAnnotationSave({
     projectId: observeId,
     onSaved: () => setOpenAnnotateDrawer(false),
@@ -1115,11 +1139,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           break;
         case "sessions":
           if (isUserMode) {
+            const params = carryUserDetailDateWindow(
+              new URLSearchParams({ userTab: "sessions" }),
+              new URLSearchParams(window.location.search),
+            );
             navigate({
               pathname: `/dashboard/users/${encodeURIComponent(
                 userIdForUserMode,
               )}`,
-              search: `?${new URLSearchParams({ userTab: "sessions" })}`,
+              search: `?${params}`,
             });
           } else {
             setActiveViewConfigFromCtx(null);
@@ -1812,6 +1840,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     data: agentGraphData,
     isLoading: isAgentGraphLoading,
     isError: isAgentGraphError,
+    refusal: agentGraphRefusal,
     pollingPaused: isAgentGraphPollingPaused,
   } = useAgentGraph(primaryAgentGraphProjectId, primaryAgentGraphFilters, {
     enabled:
@@ -1827,6 +1856,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     data: compareAgentPathData,
     isLoading: isCompareAgentPathLoading,
     isError: isCompareAgentPathError,
+    refusal: compareAgentPathRefusal,
   } = useAgentGraph(compareAgentGraphProjectId, compareAgentGraphFilters, {
     enabled:
       Boolean(compareAgentGraphProjectId) &&
@@ -3230,11 +3260,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     isPending: isUpdatingWorkspaceView,
   } = useUpdateWorkspaceSavedView(USER_DETAIL_TAB_TYPE);
 
-  // activeViewConfig is the only dep that re-reads the URL after a view
-  // switch, so keep it even though the body doesn't use it.
+  // activeViewConfig and observeId re-read the URL after a view or project
+  // switch, so keep both even though the body reads window.location directly.
   const activeViewTabId = useMemo(
     () => readActiveViewTabId(isUserMode),
-    [activeViewConfig, isUserMode],
+    [activeViewConfig, isUserMode, observeId],
   );
 
   const activeSavedView = (
@@ -3452,8 +3482,17 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     updateSavedView(
       { id: activeViewTabId, config },
       {
-        onSuccess: (response) =>
-          setActiveViewConfig(response?.data?.result?.config ?? config),
+        onSuccess: (response) => {
+          setFilterChipsSaved(true);
+          setActiveViewConfig(response?.data?.result?.config ?? config);
+          enqueueSnackbar("Filters saved", { variant: "success" });
+        },
+        onError: (err) => {
+          enqueueSnackbar(
+            getRequestErrorMessage(err, "Failed to save filters"),
+            { variant: "error" },
+          );
+        },
       },
     );
   }, [activeViewTabId, buildViewConfig, updateSavedView, setActiveViewConfig]);
@@ -4524,10 +4563,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             setIsPrimaryFilterOpen(true);
           }}
           onSave={() => {
-            setFilterChipsSaved(true);
             if (activeViewTabId) {
               saveFiltersToActiveView();
             } else {
+              setFilterChipsSaved(true);
               try {
                 filtersStorageKey &&
                   localStorage.setItem(
@@ -4546,8 +4585,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               } catch {
                 /* quota exceeded */
               }
+              enqueueSnackbar("Filters saved", { variant: "success" });
             }
-            enqueueSnackbar("Filters saved", { variant: "success" });
           }}
         />
       )}
@@ -4588,10 +4627,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             <Button
               size="small"
               onClick={() => {
-                setFilterChipsSaved(true);
                 if (activeViewTabId) {
                   saveFiltersToActiveView();
                 } else {
+                  setFilterChipsSaved(true);
                   try {
                     filtersStorageKey &&
                       localStorage.setItem(
@@ -4624,8 +4663,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   } catch {
                     /* quota exceeded */
                   }
+                  enqueueSnackbar("Filters saved", { variant: "success" });
                 }
-                enqueueSnackbar("Filters saved", { variant: "success" });
               }}
               sx={{
                 color: "text.link",
@@ -4799,6 +4838,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     data={agentGraphData}
                     isLoading={isAgentGraphLoading}
                     isError={isAgentGraphError}
+                    refusal={agentGraphRefusal}
                     pollingPaused={isAgentGraphPollingPaused}
                     onNodeClick={handleAgentNodeClick}
                   />
@@ -4879,6 +4919,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   data={agentGraphData}
                   isLoading={isAgentGraphLoading}
                   isError={isAgentGraphError}
+                  refusal={agentGraphRefusal}
                   onNodeClick={handleAgentNodeClick}
                 />
               </Box>
@@ -4915,6 +4956,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     data={compareAgentPathData}
                     isLoading={isCompareAgentPathLoading}
                     isError={isCompareAgentPathError}
+                    refusal={compareAgentPathRefusal}
                     onNodeClick={handleAgentNodeClick}
                   />
                 </Box>
@@ -5120,38 +5162,41 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               bulkActions={(() => {
                 if (projectSource === PROJECT_SOURCE.SIMULATOR) {
                   return withoutReplayForRestrictedOrgs(
-                    [
-                      // First, and shown to every organization,
-                      // environment-only ones included.
-                      evidenceAction,
-                      {
-                        id: REPLAY_ACTION_ID,
-                        label: "Replay Calls",
-                        icon: "solar:play-linear",
-                      },
-                      {
-                        id: "dataset",
-                        label: "Move to dataset",
-                        icon: "solar:move-to-folder-linear",
-                      },
-                      {
-                        id: "tags",
-                        label: "Add tags",
-                        icon: "solar:tag-linear",
-                      },
-                      {
-                        id: "annotation-queue",
-                        label: "Add to annotation queue",
-                        icon: "solar:clipboard-list-linear",
-                        disabled:
-                          !simCallFilterSelectionMode &&
-                          (selectedCallIds?.length || 0) > 0 &&
-                          (simCallMeta.unavailableSelectedCount || 0) >=
-                            (selectedCallIds?.length || 0),
-                        disabledReason:
-                          "Selected calls are still in progress. Wait for traces to finish before adding them to an annotation queue.",
-                      },
-                    ],
+                    gateObserveWriteActions(
+                      [
+                        // First, and shown to every organization,
+                        // environment-only ones included.
+                        evidenceAction,
+                        {
+                          id: REPLAY_ACTION_ID,
+                          label: "Replay Calls",
+                          icon: "solar:play-linear",
+                        },
+                        {
+                          id: "dataset",
+                          label: "Move to dataset",
+                          icon: "solar:move-to-folder-linear",
+                        },
+                        {
+                          id: "tags",
+                          label: "Add tags",
+                          icon: "solar:tag-linear",
+                        },
+                        {
+                          id: "annotation-queue",
+                          label: "Add to annotation queue",
+                          icon: "solar:clipboard-list-linear",
+                          disabled:
+                            !simCallFilterSelectionMode &&
+                            (selectedCallIds?.length || 0) > 0 &&
+                            (simCallMeta.unavailableSelectedCount || 0) >=
+                              (selectedCallIds?.length || 0),
+                          disabledReason:
+                            "Selected calls are still in progress. Wait for traces to finish before adding them to an annotation queue.",
+                        },
+                      ],
+                      canEditObserve,
+                    ),
                     restrictSimulateToEnvironments,
                   );
                 }
@@ -5198,21 +5243,24 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   selectAllCount: traceSelectionCount.count,
                   canDelete: canDeleteTraces,
                 });
-                return selectedTab === "trace"
-                  ? [
-                      evidenceAction,
-                      compareAction,
-                      ...all.filter((a) => a.id !== "annotate"),
-                      ...deleteAction,
-                    ]
-                  : [
-                      {
-                        ...evidenceAction,
-                        disabled: true,
-                        disabledReason: HANDOFF_COPY.notSpans,
-                      },
-                      ...all,
-                    ];
+                return gateObserveWriteActions(
+                  selectedTab === "trace"
+                    ? [
+                        evidenceAction,
+                        compareAction,
+                        ...all.filter((a) => a.id !== "annotate"),
+                        ...deleteAction,
+                      ]
+                    : [
+                        {
+                          ...evidenceAction,
+                          disabled: true,
+                          disabledReason: HANDOFF_COPY.notSpans,
+                        },
+                        ...all,
+                      ],
+                  canEditObserve,
+                );
               })()}
               selectedCount={
                 projectSource === PROJECT_SOURCE.SIMULATOR

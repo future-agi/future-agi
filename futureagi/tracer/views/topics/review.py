@@ -345,16 +345,20 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
 
     def _revert_absorbed(self, item: TopicReviewItem, target_id, merge_version):
         """Sends the units the nightly refit moved into the merge target
-        back to Other: only rows the refit wrote under the merge's version.
+        back to Other: only rows the refit wrote under the merge's version,
+        also those of a refit under way, which wait to go there (``night``).
         A person's rows are never touched."""
         if not target_id or not merge_version:
             return 0
         try:
+            from tracer.services.topics import night
             from tracer.services.topics.store import assignments
         except ImportError:
             # Without the store nothing was ever moved.
             return 0
-        moved = assignments(item.project, item.lens, topic_ids=[str(target_id)])
+        project, lens = item.project, item.lens
+        holding = [str(target_id), *night.waiting_for(project, lens, target_id)]
+        moved = assignments(project, lens, topic_ids=holding)
         ids = list(
             moved.filter(
                 assigned_by=REFIT_ASSIGNED, taxonomy_version=merge_version

@@ -62,6 +62,8 @@ HOLD = timedelta(minutes=5)
 
 STEP_TIMEOUT = timedelta(minutes=2)
 STEP_RETRY = RetryPolicy(maximum_attempts=3)
+# How long of its step a pass may end nightly runs that died (``_end_dead_nights``).
+END_NIGHTS_S = 30
 CANDIDATES_TIMEOUT = timedelta(minutes=5)
 BATCH_TIMEOUT = timedelta(minutes=10)
 BATCH_HEARTBEAT = timedelta(minutes=2)
@@ -173,10 +175,30 @@ def _send_unsent_charges() -> None:
         logger.exception("topics_unsent_charges_failed")
 
 
+def _end_dead_nights(project_ids: list[str]) -> None:
+    """Ends the nightly runs that nobody says any more are under way
+    (``night.left_behind``), so that the topics they made are seen: the
+    workflow was ended from outside, or its next step waits for its turn. That
+    step begins the run anew. The sessions they sorted are moved first, for
+    END_NIGHTS_S of the pass at most: the next one goes on from there."""
+    from time import monotonic
+
+    from tracer.services.topics import night
+
+    until = monotonic() + END_NIGHTS_S
+    try:
+        for project_id in night.left_behind(project_ids):
+            if night.settle(project_id, until - monotonic()):
+                night.end(project_id)
+    except Exception:  # noqa: BLE001 - the next pass tries again
+        logger.exception("topics_night_unended")
+
+
 def run_sweep_projects(input: dict | None = None) -> dict:
     """``{"projects": [{project_id, organization_id}]}``: the projects to
     drain this pass. Its first page also sends the charges an interrupted
-    batch left behind (``billing.send_unsent``)."""
+    batch left behind (``billing.send_unsent``). Each page shows the topics
+    its projects' nightly runs left out of sight (``_end_dead_nights``)."""
     from tracer.models.topics import TopicConfig
 
     after = (input or {}).get("after")
@@ -212,6 +234,7 @@ def run_sweep_projects(input: dict | None = None) -> dict:
             projects.append(
                 {"project_id": str(config.project_id), "organization_id": key}
             )
+    _end_dead_nights([project["project_id"] for project in projects])
     result: dict = {"projects": projects}
     if len(page) > PROJECT_PAGE:
         result["after"] = str(page[PROJECT_PAGE - 1].project_id)

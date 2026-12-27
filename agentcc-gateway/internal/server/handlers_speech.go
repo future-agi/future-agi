@@ -137,6 +137,10 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	h.applyOrgPrivacyOverrides(orgCfg, rc)
 	h.applyOrgAuditOverrides(orgCfg, rc)
 	h.applyOrgModelDatabaseOverrides(orgCfg, rc)
+	if refusal := h.stoppedRunRefusal(r.Context(), r, rc, nil, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(r.Context(), rc, refusal))
+		return
+	}
 
 	var session *speech.Session
 	var upstream *websocket.Conn
@@ -286,7 +290,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	if voice := session.Voice(); voice != "" {
 		rc.SetMetadata("voice", voice)
 	}
-	rc.SetMetadata("close_reason", relaySession.CloseReason)
+	rc.SetMetadata("close_reason", relaySession.Reason())
 	h.engine.RunPostPlugins(context.WithoutCancel(r.Context()), rc)
 }
 

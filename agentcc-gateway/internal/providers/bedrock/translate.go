@@ -1,18 +1,19 @@
 package bedrock
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
+	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -46,6 +47,8 @@ type bedrockRequest struct {
 	Tools            []bedrockTool        `json:"tools,omitempty"`
 	ToolChoice       *bedrockToolChoice   `json:"tool_choice,omitempty"`
 	OutputConfig     *bedrockOutputConfig `json:"output_config,omitempty"`
+
+	leftOut []string // of its messages
 }
 
 type bedrockOutputConfig struct {
@@ -60,6 +63,8 @@ type bedrockOutputFormat struct {
 type bedrockMessage struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
+
+	leftOut []string // the kinds of parts that could not be sent (models.LeaveOut)
 }
 
 // messageContentHasToolResult reports whether the Content RawMessage decodes
@@ -98,6 +103,7 @@ type bedrockContentBlock struct {
 	Input     json.RawMessage `json:"input,omitempty"`
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Content   json.RawMessage `json:"content,omitempty"`
+	IsError   bool            `json:"is_error,omitempty"`
 	Source    *imageSource    `json:"source,omitempty"`
 }
 
@@ -158,8 +164,8 @@ func (u *bedrockUsage) toUsage() *models.Usage {
 
 // --- Translation functions ---
 
-func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, string) {
-	modelID := resolveModelName(req.Model)
+func (f *namedFiles) translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, string) {
+	modelID := askedModelID(req.Model)
 
 	br := &bedrockRequest{
 		AnthropicVersion: "bedrock-2023-05-31",
@@ -193,7 +199,8 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 	// Extract system messages and convert remaining messages.
 	var systemParts []string
 	merged := false // the last message holds several, and its Content is ours to extend
-	for _, msg := range req.Messages {
+	messages := models.MessagesFor(models.RouteBedrock, req)
+	for _, msg := range messages {
 		if msg.Role == "system" {
 			text := extractTextContent(msg.Content)
 			if text != "" {
@@ -202,7 +209,8 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 			continue
 		}
 
-		bm := translateMessage(msg)
+		bm := f.translateMessage(msg)
+		br.leftOut = append(br.leftOut, bm.leftOut...)
 		// Bedrock requires alternating user/assistant roles. Merge consecutive
 		// same-role messages ONLY when BOTH sides are tool results — that's
 		// the only case the API forces us to collapse (multiple OpenAI "tool"
@@ -308,7 +316,7 @@ func extractResponseFormatSchema(rf *models.ResponseFormat) json.RawMessage {
 	return rf.JSONSchema
 }
 
-func translateMessage(msg models.Message) bedrockMessage {
+func (f *namedFiles) translateMessage(msg models.Message) bedrockMessage {
 	bm := bedrockMessage{
 		Role: msg.Role,
 	}
@@ -321,9 +329,24 @@ func translateMessage(msg models.Message) bedrockMessage {
 			Type:      "tool_result",
 			ToolUseID: msg.ToolCallID,
 		}
-		text := extractTextContent(msg.Content)
-		if text != "" {
-			block.Content = json.RawMessage(fmt.Sprintf(`[{"type":"text","text":%s}]`, mustMarshal(text)))
+		blocks, leftOut := f.mediaBlocks(msg.Content)
+		bm.leftOut = leftOut
+		blocks = slices.DeleteFunc(blocks, func(b bedrockContentBlock) bool { return b.Type == "text" && b.Text == "" })
+		if len(blocks) == 0 {
+			if text := extractTextContent(msg.Content); text != "" {
+				blocks = []bedrockContentBlock{{Type: "text", Text: text}}
+			}
+		}
+		if msg.IsError {
+			// A result with is_error has to have content, and text only.
+			media := slices.ContainsFunc(blocks, func(b bedrockContentBlock) bool { return b.Type != "text" })
+			if media || len(blocks) == 0 {
+				blocks = slices.Insert(blocks, 0, bedrockContentBlock{Type: "text", Text: "The tool reported an error."})
+			}
+			block.IsError = !media
+		}
+		if len(blocks) > 0 {
+			block.Content, _ = json.Marshal(blocks)
 		}
 		content, _ := json.Marshal([]bedrockContentBlock{block})
 		bm.Content = content
@@ -356,7 +379,9 @@ func translateMessage(msg models.Message) bedrockMessage {
 
 	// Standard message: check vision content first (handles both text + images),
 	// then fall back to text-only, then pass-through.
-	if blocks := translateVisionContent(msg.Content); blocks != nil {
+	blocks, leftOut := f.mediaBlocks(msg.Content)
+	bm.leftOut = leftOut
+	if blocks != nil {
 		content, _ := json.Marshal(blocks)
 		bm.Content = content
 	} else if text := extractTextContent(msg.Content); text != "" {
@@ -370,11 +395,12 @@ func translateMessage(msg models.Message) bedrockMessage {
 	return bm
 }
 
-// translateVisionContent converts OpenAI vision content parts to Bedrock (Anthropic) format.
-// Handles image_url, input_audio, and file content part types.
-func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
+// mediaBlocks converts OpenAI vision content parts to Bedrock (Anthropic) format.
+// Handles image_url, input_audio, and file content part types. leftOut names the
+// pictures and files among them that could not be read or loaded.
+func (f *namedFiles) mediaBlocks(content json.RawMessage) (blocks []bedrockContentBlock, leftOut []string) {
 	if len(content) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var parts []struct {
@@ -393,7 +419,7 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 		} `json:"file"`
 	}
 	if err := json.Unmarshal(content, &parts); err != nil {
-		return nil
+		return nil, nil
 	}
 
 	// Only process if we find multimodal content parts (image_url, input_audio, or file).
@@ -407,10 +433,9 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 		}
 	}
 	if !hasMultimodal {
-		return nil
+		return nil, nil
 	}
 
-	var blocks []bedrockContentBlock
 	for _, p := range parts {
 		switch p.Type {
 		case "text":
@@ -419,9 +444,11 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 			if p.ImageURL == nil {
 				continue
 			}
-			block := convertImageToBedrock(p.ImageURL.URL)
+			block := f.image(p.ImageURL.URL)
 			if block != nil {
 				blocks = append(blocks, *block)
+			} else {
+				leftOut = append(leftOut, "image")
 			}
 		case "input_audio":
 			// Bedrock Claude does not support audio input — skip and warn rather
@@ -433,12 +460,14 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 			continue
 		case "file":
 			if p.File == nil || p.File.FileID == "" {
+				leftOut = append(leftOut, "file")
 				continue
 			}
 			// file_id holds the URL; format holds the MIME type (e.g. "video/mp4").
 			// Bedrock only supports base64-encoded data, so download and encode.
-			mediaType, data, err := downloadImageAsBase64(p.File.FileID)
+			mediaType, data, err := f.load(p.File.FileID)
 			if err != nil {
+				leftOut = append(leftOut, "file")
 				continue
 			}
 			// Prefer the format from the content part if provided.
@@ -455,7 +484,7 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 			})
 		}
 	}
-	return blocks
+	return blocks, leftOut
 }
 
 func convertImageToBedrock(imageURL string) *bedrockContentBlock {
@@ -474,59 +503,7 @@ func convertImageToBedrock(imageURL string) *bedrockContentBlock {
 		}
 	}
 
-	// Bedrock Claude only supports base64-encoded images, not URL references.
-	// Download the image and convert to base64.
-	if strings.HasPrefix(imageURL, "http://") || strings.HasPrefix(imageURL, "https://") {
-		mediaType, data, err := downloadImageAsBase64(imageURL)
-		if err != nil {
-			return nil
-		}
-		return &bedrockContentBlock{
-			Type: "image",
-			Source: &imageSource{
-				Type:      "base64",
-				MediaType: mediaType,
-				Data:      data,
-			},
-		}
-	}
-
 	return nil
-}
-
-// downloadImageAsBase64 fetches an image from a URL and returns it as base64-encoded data.
-// The function uses a shared HTTP client with SSRF protection that rejects private/reserved IPs.
-func downloadImageAsBase64(rawURL string) (mediaType, data string, err error) {
-	resp, err := sharedDownloadClient.Get(rawURL)
-	if err != nil {
-		return "", "", fmt.Errorf("downloading image: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("downloading image: HTTP %d", resp.StatusCode)
-	}
-
-	// Limit to 20MB to prevent abuse.
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 20*1024*1024))
-	if err != nil {
-		return "", "", fmt.Errorf("reading image body: %w", err)
-	}
-
-	// Determine media type from Content-Type header, falling back to detection from URL.
-	contentType := resp.Header.Get("Content-Type")
-	if contentType != "" {
-		// Strip parameters like "; charset=utf-8".
-		if idx := strings.Index(contentType, ";"); idx >= 0 {
-			contentType = strings.TrimSpace(contentType[:idx])
-		}
-		mediaType = contentType
-	} else {
-		mediaType = inferMediaType(rawURL)
-	}
-
-	data = base64.StdEncoding.EncodeToString(body)
-	return mediaType, data, nil
 }
 
 // inferMediaType guesses the media type from a URL's file extension.
@@ -766,18 +743,16 @@ func translateResponse(resp *bedrockResponse) *models.ChatCompletionResponse {
 	}
 }
 
+// mapStopReason knows Bedrock's own reasons. The others are those of the Messages API.
 func mapStopReason(reason string) string {
 	switch reason {
-	case "end_turn":
-		return "stop"
-	case "max_tokens":
+	case "content_filtered", "guardrail_intervened":
+		return "content_filter"
+	case "malformed_model_output", "malformed_tool_use":
+		// The answer is not whole, and there is no finish reason that says why.
 		return "length"
-	case "stop_sequence":
-		return "stop"
-	case "tool_use":
-		return "tool_calls"
 	default:
-		return "stop"
+		return anthropic.FinishReason(reason)
 	}
 }
 
@@ -863,6 +838,22 @@ func mustMarshal(v interface{}) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+// askedModelID is the id Bedrock is asked for: model without the provider's name
+// in front. An ARN has a slash of its own and is an id as it stands, but for the one
+// that names a Claude, a model or an inference profile: what stands behind its slash is
+// the plain id, and by that it is decided how to ask (usesConverse), as before.
+// Routing goes by UpstreamModelName, which cuts that one too (see orgModelFor).
+func askedModelID(model string) string {
+	plain := resolveModelName(model)
+	if strings.HasPrefix(model, "arn:") && !claudeID.MatchString(plain) {
+		return model
+	}
+	return plain
+}
+
+// claudeID is Bedrock's own id of a Claude, with or without a region in front.
+var claudeID = regexp.MustCompile(`^(?:[a-z-]+\.)?anthropic\.`)
 
 func resolveModelName(model string) string {
 	for i := 0; i < len(model); i++ {

@@ -72,8 +72,8 @@ type gatewayUnderTest struct {
 
 // startGateway starts a gateway whose request-log webhook hangs when hangWebhook
 // is set, and returns once it serves. A "slow" chat request is answered only
-// when the test ends.
-func startGateway(t *testing.T, shutdownTimeout time.Duration, hangWebhook bool) *gatewayUnderTest {
+// when the test ends. moreConfig is added to the gateway's config file.
+func startGateway(t *testing.T, shutdownTimeout time.Duration, hangWebhook bool, moreConfig ...string) *gatewayUnderTest {
 	t.Helper()
 	g := &gatewayUnderTest{t: t, out: &bytes.Buffer{}, exited: make(chan struct{}),
 		slowStarted: make(chan struct{}), logsPosted: make(chan struct{}, 10)}
@@ -136,6 +136,8 @@ func startGateway(t *testing.T, shutdownTimeout time.Duration, hangWebhook bool)
   host: 127.0.0.1
   port: %d
   shutdown_timeout: %s
+auth:
+  enabled: false
 providers:
   openai:
     base_url: %s
@@ -149,7 +151,7 @@ admin:
 logging:
   request_logging:
     enabled: true
-`, port, shutdownTimeout, provider.URL, backend.URL, testAdminToken)
+`, port, shutdownTimeout, provider.URL, backend.URL, testAdminToken) + strings.Join(moreConfig, "")
 	if err := os.WriteFile(cfgPath, []byte(withTestConnectorCatalog(cfg)), 0o600); err != nil {
 		t.Fatal(err)
 	}

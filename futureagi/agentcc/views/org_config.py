@@ -47,6 +47,7 @@ from agentcc.serializers.org_config import (
     OrgConfigListQuerySerializer,
     OrgConfigListResponseSerializer,
     OrgConfigVersionSerializer,
+    changed_mcp_server_error,
     futureagi_checks,
     ip_acl_error,
     mcp_server_id_error,
@@ -56,6 +57,15 @@ from agentcc.serializers.org_config import (
     validate_guardrail_credentials,
     validate_inline_key_policies,
 )
+from agentcc.services.approval_store import (
+    NO_STORE_CODE,
+    NO_STORE_MESSAGE,
+    refused_switch_on,
+)
+from agentcc.services.cap_ledger_status import (
+    caps_enabled,
+    require_cap_ledger_for_activation,
+)
 from agentcc.services.config_licence import require_licence_to_turn_on
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
@@ -64,6 +74,7 @@ from agentcc.services.config_push import (
     validate_org_config,
 )
 from agentcc.services.config_sync_receipts import collect_sync_warnings
+from agentcc.services.config_values import reject_changed_bad_values
 from agentcc.services.guardrail_sync import (
     UI_GUARDRAILS_POLICY_NAME,
     ActiveVersionConflictError,
@@ -79,6 +90,10 @@ from agentcc.services.guardrail_sync import (
     push_active_org_config,
     seed_preserved_secrets_for_rotation,
     strip_internal_check_keys,
+)
+from agentcc.services.log_mode_offer import (
+    refuse_mode_not_offered,
+    turns_on_mode_not_offered,
 )
 from agentcc.services.managed_connector_catalog import (
     mcp_managed_servers_write_error,
@@ -100,12 +115,22 @@ from agentcc.services.org_config_secrets import (
     restore_mcp_secrets,
     restore_org_config_secrets,
 )
-from agentcc.services.org_config_writer import is_gateway_synced, lock_org
+from agentcc.services.org_config_writer import (
+    is_gateway_synced,
+    lock_org,
+    restored_with_caps_off,
+    restored_with_raw_logs,
+)
 from agentcc.services.outbound_settings import (
     Lookups,
     alerting_settings_error,
     guardrail_settings_error,
 )
+from agentcc.services.request_tag_budgets import (
+    older_gateway_note,
+    save_tag_budgets,
+)
+from agentcc.services.retention import save_entered_retention, without_cleared_days
 from agentcc.services.settings_errors import (
     READ_FAILED,
     SAVE_FAILED,
@@ -304,6 +329,10 @@ class AgentccOrgConfigViewSet(
                 return self._gm.bad_request(write_serializer.errors)
 
             data = write_serializer.validated_data
+            if refused_switch_on(org, data.get("mcp")):
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT, NO_STORE_MESSAGE, code=NO_STORE_CODE
+                )
 
             # All that a self-hosted install without a licence is refused.
             sent_on = {
@@ -421,6 +450,8 @@ class AgentccOrgConfigViewSet(
                     shown=data.get("mcp"),
                     actor=request.user,
                 )
+                if reason := changed_mcp_server_error(mcp, saved_mcp):
+                    raise SettingsRefused(reason)
                 # Likewise for the A2A, cache, alerting and audit sections: a
                 # placeholder sent back keeps the active version's value. One
                 # with nothing stored, or whose address changes, raises, and
@@ -608,13 +639,19 @@ class AgentccOrgConfigViewSet(
                     routing=data.get("routing", {}),
                     cache=data.get("cache", {}),
                     rate_limiting=data.get("rate_limiting", {}),
-                    budgets=data.get("budgets", {}),
+                    budgets=save_tag_budgets(
+                        org,
+                        data.get("budgets", {}),
+                        active.budgets if active else None,
+                    ),
                     cost_tracking=data.get(
                         "cost_tracking", default_cost_tracking_config()
                     ),
                     ip_acl=data.get("ip_acl", {}),
                     alerting=data.get("alerting", {}),
-                    privacy=data.get("privacy", {}),
+                    privacy=without_cleared_days(
+                        data.get("privacy"), data.get("privacy", {})
+                    ),
                     tool_policy=data.get("tool_policy", {}),
                     mcp=mcp,
                     a2a=data.get("a2a", {}),
@@ -634,10 +671,23 @@ class AgentccOrgConfigViewSet(
                 # Fail closed: a version the gateway contract rejects must not
                 # become active. Raising here rolls the whole save back.
                 validate_org_config(config)
+                reject_changed_bad_values(config, active)
                 require_licence_to_turn_on(
                     active,
                     config,
                     self_hosted=[feature for feature, on in sent_on.items() if on],
+                )
+                refuse_mode_not_offered(active, config)
+                require_cap_ledger_for_activation(active, config)
+                # A program, or a page that was open during the update, posts the
+                # whole version to change something else, so the same number as
+                # before is no save of the days.
+                save_entered_retention(
+                    org,
+                    data.get("privacy"),
+                    config.privacy,
+                    request.user,
+                    before=active.privacy if active else None,
                 )
 
             try:
@@ -656,6 +706,7 @@ class AgentccOrgConfigViewSet(
 
             data = AgentccOrgConfigSerializer(config).data
             data["gateway_synced"] = synced
+            data.update(older_gateway_note(org.id))
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
@@ -768,6 +819,13 @@ class AgentccOrgConfigViewSet(
                         AgentccOrgConfigSerializer(active).data
                     )
                 require_licence_to_turn_on(active, instance)
+                if caps_enabled(instance) and not caps_enabled(active):
+                    # Daily caps can't be turned on in this release. The version
+                    # is restored all the same, as a copy with daily caps off.
+                    instance = restored_with_caps_off(instance, request.user)
+                if turns_on_mode_not_offered(active, instance):
+                    # Restored all the same, with the mode that stores the same.
+                    instance = restored_with_raw_logs(instance, request.user)
                 # Compare with what runs now. The version is pushed as stored,
                 # so a selection that only works once rewritten is refused.
                 previous = active.guardrails if active else {}
@@ -789,7 +847,12 @@ class AgentccOrgConfigViewSet(
 
                 # Activate the selected version
                 instance.is_active = True
-                instance.save(update_fields=["is_active", "updated_at"])
+                if instance._state.adding:
+                    instance.save()
+                else:
+                    instance.save(update_fields=["is_active", "updated_at"])
+                # Days that the restored version does not have are forgotten.
+                save_entered_retention(org, None, instance.privacy, request.user)
                 record_activation(org, request.user, before=active, after=instance)
 
             # Push to gateway

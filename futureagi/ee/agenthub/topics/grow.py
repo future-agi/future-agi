@@ -50,7 +50,7 @@ from ee.agenthub.insights.llm import InsightModelError, Spend
 from ee.agenthub.topics import assign, choose, design, discover, drain, summarise
 from ee.agenthub.topics.naming import is_leftover
 from ee.agenthub.topics.refit import _next_version, _unit
-from tracer.services.topics import analytics, same, store
+from tracer.services.topics import night, same, store
 
 logger = structlog.get_logger(__name__)
 
@@ -221,49 +221,51 @@ def grow(
     key = _tried_key(project, lens_id)
     spend = Spend()
     began = monotonic() if began is None else began
-    looked_at = added = placed = 0
-    for step in range(STEPS):
-        if monotonic() - began > BEGIN_WITHIN_S:
-            if not step:
-                logger.warning("topics_grow_no_time_left", project_id=str(project.id))
-            break
-        tried = cache.get(key) or {}
-        after = tried.get("after") or ""
-        pool = _unsorted(project, lens_id, window, after)
-        if not after and (
-            len(pool.facts) < MIN_UNITS
-            or pool.share <= MIN_SHARE
-            or pool.without < tried.get("left", 0) * GROWN
-        ):
-            break
-        left = tried.get("left", 0)
-        if pool.facts:
-            try:
-                made, moved, down = _step(
+    looked_at = added = placed = untold = 0
+    try:
+        for step in range(STEPS):
+            if monotonic() - began > BEGIN_WITHIN_S:
+                if not step:
+                    logger.warning(
+                        "topics_grow_no_time_left", project_id=str(project.id)
+                    )
+                break
+            tried = cache.get(key) or {}
+            after = tried.get("after") or ""
+            pool = _unsorted(project, lens_id, window, after)
+            if not after and (
+                len(pool.facts) < MIN_UNITS
+                or pool.share <= MIN_SHARE
+                or pool.without < tried.get("left", 0) * GROWN
+            ):
+                break
+            left = tried.get("left", 0)
+            if pool.facts:
+                made, moved, down = _told_step(
                     project, config, lens, pool, window, now, spend
                 )
-            except InsightModelError:
-                made, moved, down = 0, 0, True
-            looked_at += len(pool.facts)
-            added += made
-            placed += moved
-            if made or moved:
-                # Sessions that go to a topic there was change no topic: the
-                # reads that keep copies are told.
-                analytics.note_moved(project)
-            if down:
-                logger.warning(
-                    "topics_grow_model_unavailable", project_id=str(project.id)
-                )
+                looked_at += len(pool.facts)
+                added += made
+                placed += moved
+                untold = 0 if made else untold + moved
+                if down:
+                    logger.warning(
+                        "topics_grow_model_unavailable", project_id=str(project.id)
+                    )
+                    break
+                left = max(pool.without - moved, 1.0)
+            cache.set(
+                key,
+                {"after": pool.after, "left": left},
+                timeout=int(TRIED_FOR.total_seconds()),
+            )
+            if not pool.after:
                 break
-            left = max(pool.without - moved, 1.0)
-        cache.set(
-            key,
-            {"after": pool.after, "left": left},
-            timeout=int(TRIED_FOR.total_seconds()),
-        )
-        if not pool.after:
-            break
+    finally:
+        # Sessions that go to a topic there was change no topic: the reads
+        # that keep copies are told, once a night, however it ends.
+        if untold:
+            night.note_moved(project)
     if looked_at:
         logger.info(
             "topics_grown",
@@ -275,6 +277,27 @@ def grow(
             cost_usd=round(spend.cost_usd, 6),
         )
     return added
+
+
+def _told_step(project, *step) -> tuple[int, int, bool]:
+    """``_step``, after which the reads that keep copies are told of the
+    topics it made. A topic is there from when it is written, with the
+    sessions the step looked at, and every other one with the same answers
+    follows a day at a time (``_spread``): a page read in between holds a part
+    of the topic, and is not found again once all of it is there, nor when the
+    step broke off on the way. In the nightly run the topics are out of sight
+    until its end, which is when the reads are told (``night``)."""
+    try:
+        made, moved, down = _step(project, *step)
+    except InsightModelError:
+        # Nothing was written.
+        return 0, 0, True
+    except Exception:
+        night.note_moved(project)
+        raise
+    if made:
+        night.note_moved(project)
+    return made, moved, down
 
 
 def _step(
@@ -371,8 +394,10 @@ def _turned_away(project, lens_id: str, open_topics) -> list[choose.Choice]:
         TopicStatus,
     )
 
-    topics = Topic.no_workspace_objects.filter(
-        project=project, lens=lens_id, status=TopicStatus.HIDDEN, parent=None
+    topics = night.in_sight(
+        Topic.no_workspace_objects.filter(
+            project=project, lens=lens_id, status=TopicStatus.HIDDEN, parent=None
+        )
     ).order_by("-updated_at", "id")
     items = TopicReviewItem.no_workspace_objects.filter(
         project=project,
@@ -416,10 +441,18 @@ def _write(
     that fit a topic there was, in one transaction. Every centroid the lens
     sorts against is carried into the new version (``refit``). A topic that
     was added while the models were asked (by a person, or by an attempt that
-    was given up but went on) is not added again. Returns the version, how
-    many topics are new, and [(topic id, subtopic id, the facts put there)]."""
-    from tracer.models.topics import Topic, TopicCentroid, TopicOrigin
+    was given up but went on) is not added again. In the nightly run the new
+    topics are out of sight until it ends, and so are the sessions of the
+    others (``night.place``). Returns the version, how many topics are new, and
+    [(topic id, subtopic id, the facts put there)]."""
+    from tracer.models.topics import Topic, TopicCentroid, TopicOrigin, TopicStatus
 
+    unseen: dict = {}
+    if night.mark_of(project) is not None:
+        unseen = {
+            "status": TopicStatus.HIDDEN,
+            "origin_ref": dict(night.OUT_OF_SIGHT),
+        }
     model = config.embed_model or ""
     with transaction.atomic():
         store.lock_for_write(project, config)
@@ -443,6 +476,7 @@ def _write(
                 named_by="model",
                 created_version=version,
                 first_seen_at=min(fact.started_at for fact in members),
+                **unseen,
             )
             vectors = [
                 fact.vector
@@ -467,7 +501,8 @@ def _write(
         for key, members in old.items():
             if key in parents:
                 parent = parents[key]
-                spots.append((parent or key, key if parent else None, members))
+                spot = parent or key, key if parent else None
+                spots.append((*night.place(project, lens_id, *spot), members))
         if found:
             TopicCentroid.objects.bulk_create(
                 [

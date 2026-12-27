@@ -24,6 +24,7 @@ from tfc.settings.skill_load_via import (
     skill_load_via_denylist_digest,
 )
 from tracer.services.clickhouse.query_builders.voice_filter_expressions import (
+    VOICE_DURATION_FILTER_EXPRESSION,
     VOICE_NORMALIZED_ROOT_SYSTEM_METRIC_EXPRS,
     voice_conversation_root_expression,
 )
@@ -1391,10 +1392,7 @@ class ClickHouseFilterBuilder:
     VOICE_SYSTEM_METRIC_EXPRS: dict[str, str] = {
         # Duration: truncate to integer seconds to match the API's int()
         # (trace.py duration_seconds), so equals matches the displayed value.
-        "duration": (
-            "if(mapContains(span_attr_num, 'call.duration'), "
-            "toInt64(span_attr_num['call.duration']), null)"
-        ),
+        "duration": VOICE_DURATION_FILTER_EXPRESSION,
         "turn_count": (
             "if(mapContains(span_attr_num, 'call.total_turns'), "
             "round(span_attr_num['call.total_turns']), null)"

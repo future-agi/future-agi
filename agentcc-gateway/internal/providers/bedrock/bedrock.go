@@ -1,9 +1,7 @@
 package bedrock
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -78,6 +77,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // UpstreamModelName is the id every call sends Bedrock for model
 // (providers.UpstreamModelNamer).
 func (p *Provider) UpstreamModelName(model string) string { return resolveModelName(model) }
@@ -94,8 +96,8 @@ func (p *Provider) acquireSemaphore(ctx context.Context) error {
 	return p.slots.Acquire(ctx)
 }
 
-func (p *Provider) releaseSemaphore() {
-	p.slots.Release()
+func (p *Provider) releaseSemaphore(ctx context.Context) {
+	p.slots.Release(ctx)
 }
 
 // Admission is the instance's upstream slots (providers.SlotHolder).
@@ -106,7 +108,7 @@ func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletio
 	if err != nil {
 		return nil, err
 	}
-	converse := isInferenceProfile(resolveModelName(req.Model))
+	converse := usesConverse(askedModelID(req.Model))
 	prepared, err := common.PrepareDirectToolPolicy(normalized, common.ToolPolicySupport{
 		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true,
 	})
@@ -136,28 +138,31 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	req = prepared
 
+	// A call that waits for its files must not hold a slot.
+	modelID := askedModelID(req.Model)
+	var body *invokeBody
+	if !usesConverse(modelID) {
+		var err error
+		if body, err = newInvokeBody(ctx, req); err != nil {
+			return nil, err
+		}
+		defer body.close()
+	}
+
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
-	modelID := resolveModelName(req.Model)
-	if isInferenceProfile(modelID) {
+	if body == nil {
 		return p.chatCompletionConverse(ctx, req)
-	}
-
-	br, _ := translateRequest(req)
-
-	body, err := json.Marshal(br)
-	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("bedrock: marshaling request: %v", err))
 	}
 
 	reqURL := fmt.Sprintf("%s/model/%s/invoke", p.baseURL, url.PathEscape(modelID))
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewReader(body))
+	httpReq, err := body.request(ctx, reqURL)
 	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("bedrock: creating request: %v", err))
+		return nil, err
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -176,7 +181,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "bedrock: reading response")
 	}
@@ -186,7 +191,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	var br2 bedrockResponse
-	if err := json.Unmarshal(respBody, &br2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &br2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("bedrock: parsing response: %v", err))
 	}
 
@@ -213,14 +218,25 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		req = prepared
 
+		// A call that waits for its files must not hold a slot.
+		modelID := askedModelID(req.Model)
+		var body *invokeBody
+		if !usesConverse(modelID) {
+			var err error
+			if body, err = newInvokeBody(ctx, req); err != nil {
+				errs <- err
+				return
+			}
+			defer body.close()
+		}
+
 		if err := p.acquireSemaphore(ctx); err != nil {
 			errs <- err
 			return
 		}
-		defer p.releaseSemaphore()
+		defer p.releaseSemaphore(ctx)
 
-		modelID := resolveModelName(req.Model)
-		if isInferenceProfile(modelID) {
+		if body == nil {
 			ch, er := p.streamChatCompletionConverse(ctx, req)
 			for {
 				select {
@@ -253,19 +269,11 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 		}
 
-		br, _ := translateRequest(req)
-
-		body, err := json.Marshal(br)
-		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("bedrock: marshaling request: %v", err))
-			return
-		}
-
 		reqURL := fmt.Sprintf("%s/model/%s/invoke-with-response-stream", p.baseURL, url.PathEscape(modelID))
 
-		httpReq, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewReader(body))
+		httpReq, err := body.request(ctx, reqURL)
 		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("bedrock: creating request: %v", err))
+			errs <- err
 			return
 		}
 
@@ -298,6 +306,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			errs <- parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
 			return
 		}
+		models.MarkStreamAccepted(ctx)
 
 		state := newBedrockStreamState(modelID, p.errorSecrets()...)
 

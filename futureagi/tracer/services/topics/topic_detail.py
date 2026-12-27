@@ -61,7 +61,7 @@ from django.utils.dateparse import parse_datetime
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.topics import Topic, TopicConfig, TopicStatus
 from tracer.serializers.topics import BUILTIN_LENSES
-from tracer.services.topics import freshness, growth, measures, pg_memory
+from tracer.services.topics import freshness, growth, measures, night, pg_memory
 from tracer.services.topics.alerts import ALERT_ORDER
 from tracer.services.topics.alerts import status_of as alert_status
 from tracer.services.topics.measures import error_q, signal_q
@@ -955,7 +955,7 @@ class _Context:
                 freshness.note_kept(kept, DETAIL_CACHE_S)
                 return kept
         with freshness.building() as made_of:
-            found = self._counted_scope()
+            found = self._counted_scope() or self._filtered_scope()
             if found is None:
                 found = _summary(self.scope_now, [self.measure_id], scope=True)
         if key is not None:
@@ -991,17 +991,49 @@ class _Context:
             "values": values,
         }
 
+    def _filtered_scope(self) -> dict | None:
+        """The scope's summary under hub filters, with how many units the
+        compare window held (``before``), which the topic's row sets its growth
+        against. The filters' ids are of both windows, so one pass over their
+        units tells both apart; the compare window's own was as long again.
+        None without filters or a compare window, or where the two overlap (a
+        release's): the window is then read by itself."""
+        now, before = self.window, self.prev_window
+        if self.unit_ids is None or before is None or before[1] > now[0]:
+            return None
+        units = (
+            self._scope((before[0], now[1]))
+            .filter(Q(started_at__lt=before[1]) | Q(started_at__gte=now[0]))
+            .annotate(
+                in_window=Case(
+                    When(started_at__gte=now[0], then=Value(1)),
+                    default=Value(0),
+                    output_field=IntegerField(),
+                )
+            )
+        )
+        annotations, measured, plans = _summary_plan(
+            self.scope_now, [self.measure_id], scope=True
+        )
+        rows = units.order_by().values("in_window").annotate(**annotations, **measured)
+        held = {row["in_window"]: row for row in rows}
+        if 1 not in held:
+            return None
+        found = _summary_of_row(held[1], annotations, plans)
+        return {**found, "before": int((held.get(0) or {}).get("n") or 0)}
+
     def _scope_key(self) -> str | None:
         """Where the scope's summary is kept: the project, the window, the
         units the filters keep, the measure and the lens's data stamp (which
-        changes with any new read or topic change). None without a stamp."""
+        changes with any new read or topic change); under filters the compare
+        window too (``_filtered_scope``). None without a stamp."""
         if self.stamp is None:
             return None
         units = _ids_digest(self.unit_ids)
-        raw = json.dumps(
-            [_iso(self.window[0]), _iso(self.window[1]), units, self.measure_id],
-            default=str,
-        )
+        named = [_iso(self.window[0]), _iso(self.window[1]), units, self.measure_id]
+        if units is not None and self.prev_window is not None:
+            named += [_iso(moment) for moment in self.prev_window]
+        raw = json.dumps(named, default=str)
         digest = hashlib.sha1(
             f"{self.stamp}:{raw}".encode(), usedforsecurity=False
         ).hexdigest()
@@ -1020,6 +1052,25 @@ class _Context:
     def n_scope(self) -> int:
         n: int = self.summary_scope["n"]
         return n
+
+    @_read_once
+    def n_before(self) -> int:
+        """How many units in scope the compare window held; 0 where the window
+        itself holds none, as nothing is set against it then."""
+        if not self.n_scope or self.prev_window is None:
+            return 0
+        held = self.summary_scope.get("before")
+        if held is None:
+            counts = _optional("analytics")._prior_counts(
+                self.project,
+                self.lens,
+                self.unit,
+                self.prev_window,
+                self.unit_ids,
+                self.stamp,
+            )
+            held = counts.get("_units")
+        return int(held or 0)
 
     def own_reading(self, measure_id: str, window, facts) -> tuple[Any, int]:
         """A measure over ``facts`` of the window, read by itself: of a
@@ -1180,6 +1231,21 @@ def _summary(qs, measure_ids, *, scope: bool = False) -> dict:
     own facts also its users, the escalated, whether any was read with a
     model and whether any logged an error. The same numbers the page's
     separate counts gave."""
+    annotations, measured, plans = _summary_plan(qs, measure_ids, scope=scope)
+    row = qs.order_by().aggregate(**annotations, **measured)
+    return _summary_of_row(row, annotations, plans)
+
+
+def _summary_of_row(row: dict, annotations: dict, plans: dict) -> dict:
+    """``_summary`` off a row of ``_summary_plan``'s aggregates."""
+    out: dict = {key: int(row.get(key) or 0) for key in annotations}
+    out["values"] = _plan_values(row, plans)
+    return out
+
+
+def _summary_plan(facts, measure_ids, *, scope: bool) -> tuple[dict, dict, dict]:
+    """``(annotations, measured, plans)``: the aggregates of ``_summary``, those
+    of the measures (``_measure_plan``) apart."""
     annotations: dict = {"n": Count("id")}
     for key in SIGNAL_KEYS:
         # A signal as every other read counts it, the hour counts among them:
@@ -1194,12 +1260,7 @@ def _summary(qs, measure_ids, *, scope: bool = False) -> dict:
             # failures (a shortfall the reading saw is not one).
             errored=_count_if(Q(metrics__error_count__gt=0)),
         )
-    counts = list(annotations)
-    measured, plans = _measure_plan(measure_ids, "", qs)
-    row = qs.order_by().aggregate(**annotations, **measured)
-    out: dict = {key: int(row.get(key) or 0) for key in counts}
-    out["values"] = _plan_values(row, plans)
-    return out
+    return annotations, *_measure_plan(measure_ids, "", facts)
 
 
 def _counted_values(row: dict, measure_ids) -> dict:
@@ -1385,7 +1446,13 @@ def _analytics_row(ctx):
         "list_unit_ids": ctx.unit_ids,
     }
     if getattr(analytics, "_unit", None) and analytics._unit(ctx.config) == ctx.unit:
-        context["matched"] = ctx.n_scope
+        if ctx.unit_ids is None:
+            context["matched"] = ctx.n_scope
+        else:
+            # Under filters that is a pass over their units: beside the row's
+            # own reads, not ahead of them.
+            context["matched_of"] = lambda: ctx.n_scope
+            context["before_of"] = lambda: ctx.n_before
     # Read on the lens's data stamp, the row's grouped reads run at once and
     # share the Topics list's copies of the same window.
     if ctx.stamp is not None:
@@ -1807,11 +1874,12 @@ def _series(ctx) -> list[dict]:
     ]
 
 
-def _markers(ctx) -> list[dict]:
+def _markers(ctx, behind: bool = False) -> list[dict]:
     """The releases over the chart's days, each saying whether this topic is
     clearly worse on it, then the changes marked as expected over the same
     days (kind ``expected``), which every chart of the project draws as a
-    break."""
+    break. ``behind``: for a page answered with its last build
+    (``release_attribution.attribute``)."""
     attribution = _optional("release_attribution")
     end = ctx.window[1]
     window = (end - timedelta(days=SERIES_DAYS), end)
@@ -1822,6 +1890,7 @@ def _markers(ctx) -> list[dict]:
             ctx.tid,
             window=window,
             measure_id=ctx.measure_id,
+            **({"behind": True} if behind else {}),
         )
         if attribution is not None
         else []
@@ -3284,6 +3353,9 @@ def detail(
     # those run, as neither needs the other.
     if cached is not None:
         result = cached
+        if night.standing(project).ending:
+            # As its last build is (``analytics.serve_last``).
+            result = {**cached, "refreshing": True}
         markers = _safe("markers", [], _markers, ctx)
     else:
         made: dict = {}
@@ -3333,11 +3405,14 @@ def detail(
         else:
             # A new batch of reads serves the page built before it while
             # the next is read; a topic or taxonomy change reads again.
-            result = serve_last(last, lambda: _kept(key), build, analytics.refreshing)
+            result = serve_last(
+                last, lambda: _kept(key), build, analytics.refreshing, project
+            )
         if result is made.get("result"):
             markers = made["markers"]
         else:
-            markers = _safe("markers", [], _markers, ctx)
+            behind = bool(result.get("refreshing"))
+            markers = _safe("markers", [], _markers, ctx, behind)
     # Read on every request, outside the copy: an alert set, a release
     # marked or an explanation saved a minute ago shows at once.
     result["markers"] = markers
@@ -3569,13 +3644,27 @@ def _detail_key(ctx) -> str | None:
 
 def _detail_last_key(ctx) -> str | None:
     """Where the page's last build is kept (``analytics.serve_last``): its
-    cache key without the newest read. None when that can't be read."""
+    cache key without the newest read, and without what the nightly run
+    changed last (``night.shown``). None when that can't be read."""
     payload = _detail_request(ctx)
     analytics = _optional("analytics")
     if payload is None or not hasattr(analytics, "last_key"):
         return None
-    key: str = analytics.last_key("detail", ctx.project.id, payload)
+    version, topics = night.shown(
+        ctx.project, ctx.lens, payload["version"], payload["topics"]
+    )
+    _, other = night.shown(ctx.project, _other_lens(ctx.lens), 0, payload["other"])
+    key: str = analytics.last_key(
+        "detail",
+        ctx.project.id,
+        {**payload, "version": version, "topics": topics, "other": other},
+    )
     return key
+
+
+def _other_lens(lens: str) -> str:
+    """The grouping a topic page also reads."""
+    return SHORT if lens == WANT else WANT
 
 
 def _detail_request(ctx) -> dict | None:
@@ -3587,7 +3676,7 @@ def _detail_request(ctx) -> dict | None:
     analytics = _optional("analytics")
     payload: dict | None = None
     if analytics is not None and hasattr(analytics, "topics_stamp"):
-        other = SHORT if ctx.lens == WANT else WANT
+        other = _other_lens(ctx.lens)
         try:
             payload = {
                 "topic": ctx.tid,

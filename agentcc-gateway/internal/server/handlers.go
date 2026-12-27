@@ -52,6 +52,7 @@ const maxSessionIDLen = 255
 // Handlers holds dependencies for HTTP handlers.
 // Routing fields use atomic.Pointer for hot-reload support.
 type Handlers struct {
+	schemas        sentSchemas // added_parts.go
 	registry       *providers.Registry
 	engine         *pipeline.Engine
 	catalogue      *modeldb.Catalogue
@@ -118,11 +119,13 @@ type Handlers struct {
 	mixedBillingChains bool
 
 	// The model shutdown calendar (catalog/deprecations.json) and each
-	// configured provider's calendar host (modeldb.DeprecationHost of its
-	// api_format and base URL, or a managed provider's type), set at wiring.
+	// configured provider's calendar host (providers.DeprecationHost of its
+	// api_format and base URL, or of a managed provider's type and list
+	// address), set at wiring.
 	// Eligibility rule 4 and the image handler
 	// refuse a model past its shutdown date with 410 model_expired.
 	deprecations  *modeldb.Deprecations
+	goneModels    goneModels // gone_models.go
 	providerHosts map[string]string
 	// thoughtSignatureModels is catalog.thought_signature_models as the
 	// operator set it, passed into every eligibility input; nil (unset)
@@ -434,9 +437,10 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 			if rc.Request == nil {
 				return nil, "", nil, primaryErr
 			}
+			failed := unbuiltProvider(orgCfg, providerID, model, err, primaryErr) // before those of its fallbacks
 			p, upstream, fbErr := h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, orgCfg, model)
 			if fbErr == nil {
-				rc.UnbuiltPrimary = unbuiltProvider(orgCfg, providerID, model, err, primaryErr)
+				rc.UnbuiltPrimary = failed
 			}
 			return p, upstream, nil, fbErr
 		}
@@ -1588,6 +1592,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	defer rc.RunFinalizers()
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -1789,6 +1794,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
+	h.noteTarget(rc, provider)
 	// After the managed allowlist, so a managed request keeps its
 	// unsupported_field_for_managed refusal naming n.
 	if req.N != nil && *req.N > 1 && h.providerRejectsMultipleChoices(rc, provider) {
@@ -2179,6 +2185,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
 				return nil, "", refusal
 			}
+			var hopRefused *models.APIError
 			for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
 				if h.keyModelAllowed(rc, fbModel) != nil {
 					continue
@@ -2197,6 +2204,15 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 						fbExcluded[id] = true
 						continue
 					}
+					if h.engine != nil {
+						if hopErr := h.engine.CheckHop(ctx, rc, id, hopNames(rc, fbModel, upstream)...); hopErr != nil {
+							if hopRefused == nil {
+								hopRefused = hopErr
+							}
+							fbExcluded[id] = true
+							continue
+						}
+					}
 					rc.Provider = id
 					rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: fbModel, Upstream: upstream}
 					rc.Flags.FallbackAccessGroupModel = fbModel
@@ -2210,6 +2226,9 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					}
 					return p, upstream, nil
 				}
+			}
+			if hopRefused != nil {
+				return nil, "", hopRefused
 			}
 		}
 		return nil, "", err

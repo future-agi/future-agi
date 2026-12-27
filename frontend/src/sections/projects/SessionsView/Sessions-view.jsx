@@ -2,9 +2,15 @@ import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRan
 import { Box } from "@mui/material";
 import PropTypes from "prop-types";
 import {
+  classifySavedViewError,
+  useGetSavedViews,
+  useGetWorkspaceSavedViews,
+  useRefreshSavedViews,
   useUpdateSavedView,
   useUpdateWorkspaceSavedView,
 } from "src/api/project/saved-views";
+import ConflictDialog from "src/components/observe-tabs/ConflictDialog";
+import { useLoadedSavedView } from "../LLMTracing/useLoadedSavedView";
 import { hydrateStoredFilterList } from "src/api/contracts/filter-contract";
 
 const USER_DETAIL_TAB_TYPE = "user_detail";
@@ -55,6 +61,9 @@ import { toBackendFilters } from "../LLMTracing/common";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { SESSION_FILTER_FIELDS } from "../observeFilterConfig";
 import { viewSeed } from "../observeScope";
+import { carryUserDetailDateWindow } from "../UsersView/CrossProjectUserDetailPage/userDetailDateWindow";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
+import { gateObserveWriteActions } from "../LLMTracing/bulkActionPermissions";
 
 // Lazy-load graph
 const CompareGraphPair = lazy(
@@ -656,25 +665,59 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     writeDisplayToStorage();
   }, [activeViewTabId, displayStorageKey, writeDisplayToStorage]);
 
+  const [viewConflict, setViewConflict] = useState(null);
+  const { data: projectSavedViews } = useGetSavedViews(
+    isUserMode ? null : observeId,
+  );
+  const { data: workspaceSavedViews } = useGetWorkspaceSavedViews(
+    isUserMode ? USER_DETAIL_TAB_TYPE : null,
+  );
+  const refreshSavedViews = useRefreshSavedViews(
+    isUserMode ? null : observeId,
+    isUserMode ? USER_DETAIL_TAB_TYPE : undefined,
+  );
+  const { loadedViewRef, activeSavedView } = useLoadedSavedView(
+    activeViewTabId,
+    isUserMode ? workspaceSavedViews : projectSavedViews,
+  );
+
   const handleSaveView = useCallback(() => {
     if (!activeViewTabId) return;
     const config = buildViewConfig();
     const mutate = isUserMode ? updateWorkspaceSavedView : updateSavedView;
     mutate(
-      { id: activeViewTabId, config },
+      {
+        id: activeViewTabId,
+        config,
+        expected_revision: loadedViewRef.current?.revision,
+      },
       {
         onSuccess: (response) => {
+          loadedViewRef.current =
+            response?.data?.result ?? loadedViewRef.current;
           setActiveViewConfig(response?.data?.result?.config ?? config);
           enqueueSnackbar("View updated", { variant: "success" });
         },
-        onError: () =>
-          enqueueSnackbar("Failed to update view", { variant: "error" }),
+        onError: (err) => {
+          const { kind, current } = classifySavedViewError(err);
+          if (kind === "conflict") {
+            setViewConflict(current);
+          } else {
+            enqueueSnackbar(
+              kind === "precondition"
+                ? "Refresh the page and try again."
+                : "Failed to update view",
+              { variant: "error" },
+            );
+          }
+        },
       },
     );
   }, [
     activeViewTabId,
     buildViewConfig,
     isUserMode,
+    loadedViewRef,
     updateSavedView,
     updateWorkspaceSavedView,
     setActiveViewConfig,
@@ -991,6 +1034,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   // The environment test's hand-off, anchored on the bulk action.
   const [evidenceAnchor, setEvidenceAnchor] = useState(null);
   const { canEdit: canAddScenarios } = useSimulationAccess();
+  const { canEdit: canEditObserve } = useObserveProjectPermissions();
   // Any selection goes, select-all included: drafting runs 20 at a time.
   const bulkActions = useMemo(() => {
     let evidenceDisabledReason = null;
@@ -1001,31 +1045,34 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       : null;
     const queueDisabledReason =
       !observeId && selectAll ? EVIDENCE_COPY.actionNoProject : null;
-    return sessionBulkActions.map((one) => {
-      if (one.id === EVIDENCE_ACTION_ID) {
-        return {
-          ...one,
-          disabled: Boolean(evidenceDisabledReason),
-          disabledReason: evidenceDisabledReason,
-        };
-      }
-      if (one.id === REPLAY_ACTION_ID) {
-        return {
-          ...one,
-          disabled: Boolean(replayDisabledReason),
-          disabledReason: replayDisabledReason,
-        };
-      }
-      if (one.id === "annotation-queue") {
-        return {
-          ...one,
-          disabled: Boolean(queueDisabledReason),
-          disabledReason: queueDisabledReason,
-        };
-      }
-      return one;
-    });
-  }, [sessionBulkActions, observeId, canAddScenarios, selectAll]);
+    return gateObserveWriteActions(
+      sessionBulkActions.map((one) => {
+        if (one.id === EVIDENCE_ACTION_ID) {
+          return {
+            ...one,
+            disabled: Boolean(evidenceDisabledReason),
+            disabledReason: evidenceDisabledReason,
+          };
+        }
+        if (one.id === REPLAY_ACTION_ID) {
+          return {
+            ...one,
+            disabled: Boolean(replayDisabledReason),
+            disabledReason: replayDisabledReason,
+          };
+        }
+        if (one.id === "annotation-queue") {
+          return {
+            ...one,
+            disabled: Boolean(queueDisabledReason),
+            disabledReason: queueDisabledReason,
+          };
+        }
+        return one;
+      }),
+      canEditObserve,
+    );
+  }, [sessionBulkActions, observeId, canAddScenarios, canEditObserve, selectAll]);
   useEffect(() => {
     if (!selectAll) setSessionFilterSelectionMode(false);
   }, [selectAll]);
@@ -1202,9 +1249,21 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   const setTopicColumnVisible = topicColumn.setVisible;
   // View columns lists the Topic column too; its choice is the viewer's
   // own, never sent with the project's column visibility.
+  const userHiddenColumnsRef = useRef(new Set());
+  useEffect(() => {
+    userHiddenColumnsRef.current = new Set();
+  }, [observeId, userIdForUserMode, activeViewTabId]);
+
   const handleSessionColumnVisibility = useCallback(
     (data) => {
       const { topic, rest } = splitTopicVisibility(data);
+      for (const [colId, visible] of Object.entries(rest || {})) {
+        if (visible === false) {
+          userHiddenColumnsRef.current.add(colId);
+        } else if (visible === true) {
+          userHiddenColumnsRef.current.delete(colId);
+        }
+      }
       if (topic !== undefined) {
         setTopicColumnVisible(topic);
         getLiveSessionGridApi(sessionGridApiRef)?.setColumnsVisible?.(
@@ -1231,6 +1290,19 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       ? [...listed, topicColumnEntry(topicColumn.visible)]
       : listed;
   }, [sessionColumns, updateObj, showTopicColumn, topicColumn.visible]);
+
+  const handleHideSessionColumn = useCallback(
+    (colId) => {
+      if (!colId) return;
+      const next = {};
+      for (const col of displayColumns) {
+        next[col.id] = col.id === colId ? false : Boolean(col.isVisible);
+      }
+      next[colId] = false;
+      handleSessionColumnVisibility(next);
+    },
+    [displayColumns, handleSessionColumnVisibility],
+  );
 
   // --- Custom columns ---
   const [openCustomColumn, setOpenCustomColumn] = useState(false);
@@ -1358,6 +1430,10 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
             if (key !== "none" && key !== "trace" && key !== "span") return;
             const params = new URLSearchParams({ userTab: "traces" });
             if (key === "span") params.set("selectedTab", "spans");
+            carryUserDetailDateWindow(
+              params,
+              new URLSearchParams(window.location.search),
+            );
             navigate({
               pathname: `/dashboard/users/${encodeURIComponent(
                 userIdForUserMode,
@@ -1572,6 +1648,8 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           isOnSavedView={Boolean(activeViewConfig)}
           userIdForUserMode={userIdForUserMode}
           topicColumn={topicColumn}
+          onHideColumn={handleHideSessionColumn}
+          hiddenColumnsRef={userHiddenColumnsRef}
         />
       </Box>
 
@@ -1595,6 +1673,18 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         onRemoveColumns={handleRemoveCustomColumns}
         onAttributeSearchChange={setCustomAttributeSearch}
         inventoryControlProps={inventoryControlProps}
+      />
+
+      <ConflictDialog
+        open={Boolean(viewConflict)}
+        viewName={activeSavedView?.name}
+        onClose={() => setViewConflict(null)}
+        onReload={() => {
+          loadedViewRef.current = viewConflict;
+          setActiveViewConfig(viewConflict?.config ?? null);
+          setViewConflict(null);
+          refreshSavedViews();
+        }}
       />
     </>
   );

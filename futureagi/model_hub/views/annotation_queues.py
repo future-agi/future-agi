@@ -175,6 +175,7 @@ from model_hub.utils.annotation_queue_helpers import (
     calculate_agreement,
     canonical_score_value,
     dataset_cells_by_row,
+    default_queue_name,
     eval_metrics_from_call_execution,
     eval_output_value,
     evaluate_rule,
@@ -3221,6 +3222,21 @@ def _can_pick_default_queue_labels(queue, request):
     return bool(annotation_queue_effective_roles(queue, user))
 
 
+def _can_skip_on_default_queue(queue, request) -> bool:
+    """Workspace writers (or org admins when no workspace resolves) may skip."""
+    user = request.user
+    workspace = getattr(request, "workspace", None) or queue.workspace
+    if workspace is None:
+        return bool(user.has_global_workspace_access(queue.organization))
+    if not user.can_write_to_workspace(workspace):
+        return False
+    return not (
+        queue.workspace_id
+        and queue.workspace_id != workspace.pk
+        and not user.can_write_to_workspace(queue.workspace)
+    )
+
+
 def _has_queue_role(queue_id, user, *roles):
     normalized_roles = set(roles)
     if not normalized_roles:
@@ -5333,7 +5349,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
                 queue = AnnotationQueue.objects.create(
                     is_default=True,
-                    name=f"Default - {getattr(entity, 'name', None) or getattr(entity, 'agent_name', str(entity))}",
+                    name=default_queue_name(
+                        getattr(entity, "name", None)
+                        or getattr(entity, "agent_name", str(entity))
+                    ),
                     description=f"Default annotation queue for {getattr(entity, 'name', None) or getattr(entity, 'agent_name', str(entity))}",
                     status=AnnotationQueueStatusChoices.ACTIVE.value,
                     organization=org,
@@ -7971,7 +7990,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         """Mark item as skipped and return next pending item."""
         data = request.validated_data
         try:
-            item = QueueItem.objects.get(
+            item = QueueItem.objects.select_related("queue").get(
                 pk=pk,
                 queue_id=queue_id,
                 organization=request.organization,
@@ -7989,9 +8008,12 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "This item was sent back to a different annotator."
             )
 
-        if not getattr(
-            item.queue, "is_default", False
-        ) and not _has_explicit_queue_role(
+        if getattr(item.queue, "is_default", False):
+            if not _can_skip_on_default_queue(item.queue, request):
+                return self._gm.forbidden_response(
+                    "You need write access to this workspace to skip items."
+                )
+        elif not _has_explicit_queue_role(
             queue_id,
             request.user,
             AnnotatorRole.ANNOTATOR.value,
@@ -8002,6 +8024,27 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "Only queue members can skip items in this queue."
             )
 
+        if _queue_item_has_assignments(item) and not _queue_item_is_assigned_to_user(
+            item, request.user
+        ):
+            return self._gm.forbidden_response(
+                "This item is assigned to another annotator."
+            )
+
+        now = timezone.now()
+        if (
+            item.reserved_by_id
+            and item.reserved_by_id != request.user.pk
+            and (
+                item.reservation_expires_at is None or item.reservation_expires_at > now
+            )
+        ):
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                "Item is reserved by another annotator.",
+                code="item_reserved",
+            )
+
         if item.status == QueueItemStatus.COMPLETED.value:
             return self._gm.bad_request("Completed items cannot be skipped.")
 
@@ -8010,17 +8053,32 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "This item is waiting for review and cannot be skipped."
             )
 
-        item.status = QueueItemStatus.SKIPPED.value
-        self._clear_reservation(item)
-        item.save(
-            update_fields=[
-                "status",
-                "reserved_by",
-                "reserved_at",
-                "reservation_expires_at",
-                "updated_at",
-            ]
+        updated = (
+            QueueItem.no_workspace_objects.filter(
+                pk=item.pk,
+                queue_id=item.queue_id,
+                organization_id=item.organization_id,
+                deleted=False,
+            )
+            .filter(
+                Q(reserved_by__isnull=True)
+                | Q(reserved_by=request.user)
+                | Q(reservation_expires_at__lte=now)
+            )
+            .update(
+                status=QueueItemStatus.SKIPPED.value,
+                reserved_by=None,
+                reserved_at=None,
+                reservation_expires_at=None,
+                updated_at=now,
+            )
         )
+        if not updated:
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                "Item is reserved by another annotator.",
+                code="item_reserved",
+            )
 
         exclude_ids = self._parse_exclude_ids(data.get("exclude", []), current_pk=pk)
 
@@ -9256,31 +9314,33 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         except (TypeError, ValueError):
             return self._gm.bad_request("Invalid discussion comment.")
 
-        comment = (
-            _visible_review_comments(item, request.user, is_reviewer=is_reviewer)
-            .filter(id=comment_uuid, action=QueueItemReviewComment.ACTION_COMMENT)
-            .first()
-        )
-        if comment is None:
-            return self._gm.not_found("Discussion comment not found.")
-
         emoji = str(request.validated_data.get("emoji") or "")
         if not _is_supported_discussion_reaction(emoji):
             return self._gm.bad_request("Unsupported reaction emoji.")
 
         user_id = str(request.user.id)
-        reactions = dict(comment.reactions or {})
-        user_ids = {str(value) for value in reactions.get(emoji, [])}
-        if user_id in user_ids:
-            user_ids.remove(user_id)
-        else:
-            user_ids.add(user_id)
-        if user_ids:
-            reactions[emoji] = sorted(user_ids)
-        else:
-            reactions.pop(emoji, None)
-        comment.reactions = reactions
-        comment.save(update_fields=["reactions", "updated_at"])
+        with transaction.atomic():
+            comment = (
+                _visible_review_comments(item, request.user, is_reviewer=is_reviewer)
+                .filter(id=comment_uuid, action=QueueItemReviewComment.ACTION_COMMENT)
+                .select_for_update(of=("self",))
+                .first()
+            )
+            if comment is None:
+                return self._gm.not_found("Discussion comment not found.")
+
+            reactions = dict(comment.reactions or {})
+            user_ids = {str(value) for value in reactions.get(emoji, [])}
+            if user_id in user_ids:
+                user_ids.remove(user_id)
+            else:
+                user_ids.add(user_id)
+            if user_ids:
+                reactions[emoji] = sorted(user_ids)
+            else:
+                reactions.pop(emoji, None)
+            comment.reactions = reactions
+            comment.save(update_fields=["reactions", "updated_at"])
 
         return self._gm.success_response(
             _discussion_payload(
@@ -9844,7 +9904,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             return self._gm.not_found("Queue not found.")
 
         try:
-            item = QueueItem.objects.get(
+            item = QueueItem.objects.select_related("queue").get(
                 pk=pk,
                 queue_id=queue_id,
                 organization=request.organization,

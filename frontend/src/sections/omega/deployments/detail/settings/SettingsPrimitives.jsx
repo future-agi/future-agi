@@ -137,7 +137,8 @@ SettingsCard.propTypes = {
 export function RoleReadOnlyNotice({ verb = "change these settings" }) {
   return (
     <Alert severity="info" variant="outlined" data-testid="settings-role-readonly">
-      Only workspace owners and admins can {verb}. You have read-only access.
+      Only owners and admins of the organization can {verb}. You have read-only
+      access.
     </Alert>
   );
 }

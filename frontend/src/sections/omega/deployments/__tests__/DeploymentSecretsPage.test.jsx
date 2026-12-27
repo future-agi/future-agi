@@ -530,7 +530,7 @@ describe("Secrets page", () => {
     );
     expect(
       await screen.findByTestId("deployment-error-state"),
-    ).toHaveTextContent("Only workspace owners and admins can do this");
+    ).toHaveTextContent("Only owners and admins of the organization can do this");
     expect(screen.queryByTestId("secrets-empty")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Add secret" }),

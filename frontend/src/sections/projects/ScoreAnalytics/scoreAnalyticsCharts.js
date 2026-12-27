@@ -79,10 +79,27 @@ export const formatStat = (value) =>
 export const formatPercent = (ratio) =>
   ratio == null ? "—" : `${Math.round(ratio * 100)}%`;
 
-/** The picker's local "yyyy-MM-dd HH:mm:ss" window as ISO instants. */
+const pad2 = (value) => String(value).padStart(2, "0");
+const pad3 = (value) => String(value).padStart(3, "0");
+
+/** Format a local Date as an ISO-8601 timestamp preserving its local offset. */
+const toLocalIso = (date) => {
+  const offsetMinutes = -date.getTimezoneOffset();
+  const sign = offsetMinutes >= 0 ? "+" : "-";
+  const absOffset = Math.abs(offsetMinutes);
+  const offsetHours = pad2(Math.floor(absOffset / 60));
+  const offsetMins = pad2(absOffset % 60);
+  return (
+    `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}` +
+    `T${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}` +
+    `.${pad3(date.getMilliseconds())}${sign}${offsetHours}:${offsetMins}`
+  );
+};
+
+/** The picker's local "yyyy-MM-dd HH:mm:ss" window as offset-aware ISO instants. */
 export function toApiWindow(dateFilter) {
   const start = toDate(dateFilter?.[0]);
   const end = toDate(dateFilter?.[1]);
   if (!start || !end) return {};
-  return { start_date: start.toISOString(), end_date: end.toISOString() };
+  return { start_date: toLocalIso(start), end_date: toLocalIso(end) };
 }

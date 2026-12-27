@@ -26,6 +26,7 @@ import {
 } from "src/api/project/saved-views";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 import { useSearchParams } from "react-router-dom";
+import { carryUserDetailDateWindow } from "./userDetailDateWindow";
 
 const USER_DETAIL_TAB_TYPE = "user_detail";
 
@@ -305,19 +306,14 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
               // display state back into the URL before the apply useEffect
               // gets a chance to clear it.
               setActiveViewConfig(null);
-              const next = new URLSearchParams({ userTab: key });
               // Keep the date window when moving between Sessions and Trace,
               // so a range the user widened (or one carried over from the
               // Users list) does not snap back to Today. A saved view's
               // window stays with that view.
-              if (FIXED_TABS.some((t) => t.key === activeTab)) {
-                ["sessionDateFilter", "primaryTraceDateFilter"].forEach(
-                  (param) => {
-                    const value = searchParams.get(param);
-                    if (value) next.set(param, value);
-                  },
-                );
-              }
+              const next = carryUserDetailDateWindow(
+                new URLSearchParams({ userTab: key }),
+                searchParams,
+              );
               setSearchParams(next, { replace: true });
               onTabChange?.(key, key);
             }}

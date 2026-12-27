@@ -60,7 +60,13 @@ describe("SimulationRunLimitCard", () => {
     expect(await screen.findByText("Max credits per run")).toBeInTheDocument();
     expect(
       screen.getByText(
-        /The most one simulation run can use at standard rates\./,
+        /The most one environment run or voice simulation can use at standard rates\./,
+      ),
+    ).toBeInTheDocument();
+    // A server that does not say for which runs it holds the limit yet.
+    expect(
+      screen.getByText(
+        "Text simulations outside an environment are not limited.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/list rates?/i)).toBeNull();
@@ -95,6 +101,44 @@ describe("SimulationRunLimitCard", () => {
       { variant: "success" },
     );
   });
+
+  it.each([
+    [
+      ["environment", "voice"],
+      "The most one environment run or voice simulation can use at standard rates. Leave empty for no workspace limit.",
+      "Text simulations outside an environment are not limited.",
+    ],
+    [
+      ["environment"],
+      "The most one environment run can use at standard rates. Leave empty for no workspace limit.",
+      "Voice and text simulations outside an environment can go over it.",
+    ],
+    [
+      ["environment", "voice", "text"],
+      "The most one environment run, voice simulation or text simulation can use at standard rates. Leave empty for no workspace limit.",
+      null,
+    ],
+  ])(
+    "says for which runs the server holds the limit: %j",
+    async (limitedRuns, holds, doesNotHold) => {
+      mockGet.mockResolvedValueOnce({
+        data: {
+          max_run_credits: 5,
+          updated_at: null,
+          can_edit: true,
+          billing_active: true,
+          limited_runs: limitedRuns,
+        },
+      });
+      renderCard();
+      expect(await screen.findByText(holds as string)).toBeInTheDocument();
+      if (doesNotHold) {
+        expect(screen.getByText(doesNotHold as string)).toBeInTheDocument();
+      } else {
+        expect(screen.queryByText(/outside an environment/)).toBeNull();
+      }
+    },
+  );
 
   it("reads a stored limit sent as decimal text and saves a limit with cents", async () => {
     // Stored limits are decimals; the API can send them as "130.00".

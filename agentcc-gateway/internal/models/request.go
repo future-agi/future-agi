@@ -58,6 +58,19 @@ type ChatCompletionRequest struct {
 	// request from ("anthropic" for /v1/messages, "google" for the GenAI
 	// routes); empty for a caller's own chat request. It is never sent.
 	TranslatedFrom string `json:"-"`
+	// FormatBefore is the response format that a translated request went out with
+	// before the gateway carried the schema of its answer over (added_parts.go).
+	FormatBefore *ResponseFormat `json:"-"`
+	// SchemaAsBefore and AsBefore mark the earlier form of an attempt: every adapter
+	// sends the schema of its answer, and everything else, as it did before the gateway
+	// added anything to a client's request (added_parts.go).
+	// ToolsAsBefore is the same for the schemas of its functions alone.
+	SchemaAsBefore bool `json:"-"`
+	ToolsAsBefore  bool `json:"-"`
+	// ToolWords keeps how the functions go to Gemini, so that a hold, a note and an
+	// attempt ask it once (gemini_tool_schema.go). nil works, too.
+	ToolWords *ToolWords `json:"-"`
+	AsBefore  bool       `json:"-"`
 
 	Model               string          `json:"model"`
 	Messages            []Message       `json:"messages"`
@@ -476,6 +489,11 @@ func decodeMessages(raw json.RawMessage, msgs []Message, entries *int, keep bool
 					err = json.Unmarshal(val, &msg.ReasoningContent)
 				case "annotations":
 					msg.Annotations = bytes.Clone(val)
+				case "is_error":
+					hasUnknown = true
+					// No field of the chat API: another value than true or
+					// false is passed over, as every unknown field is.
+					_ = json.Unmarshal(val, &msg.IsError)
 				case "prefix":
 					hasUnknown = true
 					err = json.Unmarshal(val, &msg.Prefix)
@@ -594,6 +612,9 @@ type Message struct {
 	Name       string          `json:"name,omitempty"`
 	ToolCalls  []ToolCall      `json:"tool_calls,omitempty"`
 	ToolCallID string          `json:"tool_call_id,omitempty"`
+	// IsError marks the result of a tool that failed. The chat completions API
+	// has no field for it, so an OpenAI-compatible upstream is not sent it.
+	IsError bool `json:"is_error,omitempty"`
 	// FunctionCall is the legacy form of one call. Read calls with
 	// FunctionCalls, which lists both forms.
 	FunctionCall *FunctionCall `json:"function_call,omitempty"`
@@ -626,6 +647,14 @@ type Message struct {
 	// on OpenAI-compatible responses. Managed requests refuse this response-only
 	// field: priced input images must use the bounded content-part shape.
 	Images json.RawMessage `json:"images,omitempty"`
+	// Option marks the text of an option of a picture or sound call in the view that the
+	// checks read (requestview). A provider reads it beside what the caller says, so the
+	// rules on the length, the language and the topic of that do not count it.
+	Option bool `json:"-"`
+	// Sample marks an Option that has numbers of persons in it by chance: a picture or a
+	// sound in base64, which is long too, or an identifier of a user. The checks on personal
+	// data and on injected instructions pass it over.
+	Sample bool `json:"-"`
 }
 
 // MessageAudio is generated chat audio (or an ID-only reference to prior audio).

@@ -3334,7 +3334,7 @@
         "/accounts/organization/invite/resend/": {
             "post": {
                 "operationId": "accounts_organization_invite_resend_create",
-                "description": "POST /accounts/organization/invite/resend/\nResets expiration and resends the invite email.",
+                "description": "POST /accounts/organization/invite/resend/\nResets expiration and resends the invite email. With ``send_email`` false\nno email goes out, and an invite link the members list shows is replaced.",
                 "parameters": [
                     {
                         "name": "data",
@@ -3349,7 +3349,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/RBACMessageResponse"
+                            "$ref": "#/definitions/InviteResendResponse"
                         }
                     },
                     "400": {
@@ -10795,7 +10795,7 @@
         "/agentcc/agent-keys/{parent_id}/grants/": {
             "get": {
                 "operationId": "agentcc_agent-keys_grants_list",
-                "description": "POST mints (the key, once); GET lists the parent's grants.",
+                "description": "POST mints (the key, once); GET lists the parent's grants, or only those of\none deployment (``?deployment=``) or of one exchange\n(``?exchange_idempotency_key=``).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10814,7 +10814,7 @@
             },
             "post": {
                 "operationId": "agentcc_agent-keys_grants_create",
-                "description": "POST mints (the key, once); GET lists the parent's grants.",
+                "description": "POST mints (the key, once); GET lists the parent's grants, or only those of\none deployment (``?deployment=``) or of one exchange\n(``?exchange_idempotency_key=``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -11601,6 +11601,13 @@
                         "required": false,
                         "type": "string",
                         "maxLength": 255
+                    },
+                    {
+                        "name": "cache_savings",
+                        "in": "query",
+                        "description": "Answer only what the answers served from the cache had cost, without the other figures.",
+                        "required": false,
+                        "type": "boolean"
                     }
                 ],
                 "responses": {
@@ -16233,7 +16240,8 @@
         "/agentcc/gateways/{id}/update-mcp-server/": {
             "post": {
                 "operationId": "agentcc_gateways_update_mcp_server",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "summary": "Add a server, or replace the one with this ID.",
+                "description": "With ``add_only`` it only adds: an ID that is in use answers 409 and\nnothing is saved.",
                 "parameters": [
                     {
                         "name": "data",
@@ -16252,6 +16260,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -20263,7 +20277,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/MCPRunGuardState"
+                            "$ref": "#/definitions/MCPRunStopResult"
                         }
                     },
                     "400": {
@@ -25162,7 +25176,7 @@
         "/agentcc/spend-summary/": {
             "get": {
                 "operationId": "agentcc_spend-summary_list",
-                "description": "Returns aggregated spend data so the gateway can seed budget counters\non startup.  Authenticated by admin token (not user JWT).\n\nGET /agentcc/spend-summary/?period=monthly\n\nWith page_size=N an answer has at most N organizations, and next_cursor:\nsend it as cursor to get the next page, until it is empty. Every\norganization is on one page. With org_id=ID it has that organization only.",
+                "description": "Returns aggregated spend data so the gateway can seed budget counters\non startup.  Authenticated by admin token (not user JWT).\n\nGET /agentcc/spend-summary/?period=monthly\n\nWith page_size=N an answer has at most N organizations, and next_cursor:\nsend it as cursor to get the next page, until it is empty. Every\norganization is on one page. With org_id=ID it has that organization only.\n\nWith since=T, until=T or both it counts the requests of the period that\nstarted in [since, until), and names both. What is known by the day only\ncounts in the window that the day begins in. The answers for windows that\ncover the period add up to the one for all of it, so a caller can read a\nperiod that is too long for one answer in pieces.",
                 "parameters": [
                     {
                         "name": "period",
@@ -25183,6 +25197,22 @@
                         "required": false,
                         "type": "string",
                         "format": "uuid"
+                    },
+                    {
+                        "name": "since",
+                        "in": "query",
+                        "description": "Count only the requests of the period that started at this time or later.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "until",
+                        "in": "query",
+                        "description": "Count only the requests of the period that started before this time.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
                     },
                     {
                         "name": "page_size",
@@ -98428,6 +98458,13 @@
                                 "removedAt": {
                                     "description": "The time in the tombstone the maintainer read; 409 when the entry has changed since",
                                     "type": "string"
+                                },
+                                "blockedVersions": {
+                                    "description": "The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
                                 }
                             }
                         }
@@ -99647,11 +99684,15 @@
                     {
                         "name": "data",
                         "in": "body",
-                        "required": false,
+                        "required": true,
                         "schema": {
-                            "description": "No body: send nothing, or {}.",
                             "type": "object",
-                            "properties": {}
+                            "properties": {
+                                "seenStatus": {
+                                    "description": "The state the person saw; 409 when checks failed or changes were asked for since then",
+                                    "type": "string"
+                                }
+                            }
                         }
                     }
                 ],
@@ -167502,7 +167543,7 @@
         "/usage/ledger/v1/invoices/": {
             "get": {
                 "operationId": "usage_ledger_v1_invoices_list",
-                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. JSON only; format=csv is not supported. ",
+                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported. ",
                 "parameters": [
                     {
                         "name": "cursor",
@@ -167677,6 +167718,34 @@
                                     "type": "string",
                                     "pattern": "^[A-Za-z0-9_-]{1,1024}$",
                                     "x-nullable": true
+                                },
+                                "not_included": {
+                                    "description": "What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.",
+                                    "type": "array",
+                                    "items": {
+                                        "required": [
+                                            "what",
+                                            "read"
+                                        ],
+                                        "type": "object",
+                                        "properties": {
+                                            "what": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "platform_usage",
+                                                    "invoices"
+                                                ]
+                                            },
+                                            "read": {
+                                                "description": "The address that has it; null where this server has none.",
+                                                "type": "string",
+                                                "pattern": "^/usage/v2/[a-z-]+/$",
+                                                "x-nullable": true
+                                            }
+                                        },
+                                        "additionalProperties": false
+                                    },
+                                    "maxItems": 2
                                 }
                             },
                             "additionalProperties": false
@@ -167926,7 +167995,7 @@
         "/usage/ledger/v1/usage/": {
             "get": {
                 "operationId": "usage_ledger_v1_usage_list",
-                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The 200 schema describes JSON; format=csv returns a CSV document instead. ",
+                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from an organization's cutover on; until then not_included names it and the address that has it, and a CSV document has the header X-Not-Included. The 200 schema describes JSON; format=csv returns a CSV document instead. ",
                 "parameters": [
                     {
                         "name": "period",
@@ -168231,6 +168300,34 @@
                                         }
                                     },
                                     "additionalProperties": false
+                                },
+                                "not_included": {
+                                    "description": "What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.",
+                                    "type": "array",
+                                    "items": {
+                                        "required": [
+                                            "what",
+                                            "read"
+                                        ],
+                                        "type": "object",
+                                        "properties": {
+                                            "what": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "platform_usage",
+                                                    "invoices"
+                                                ]
+                                            },
+                                            "read": {
+                                                "description": "The address that has it; null where this server has none.",
+                                                "type": "string",
+                                                "pattern": "^/usage/v2/[a-z-]+/$",
+                                                "x-nullable": true
+                                            }
+                                        },
+                                        "additionalProperties": false
+                                    },
+                                    "maxItems": 2
                                 }
                             },
                             "additionalProperties": false
@@ -169228,7 +169325,7 @@
         "/usage/ledger/v1/workspaces/{workspace_id}/usage/": {
             "get": {
                 "operationId": "usage_ledger_v1_workspaces_usage_list",
-                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead. ",
+                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from an organization's cutover on; until then not_included names it and the address that has it, and a CSV document has the header X-Not-Included. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead. ",
                 "parameters": [
                     {
                         "name": "period",
@@ -169549,6 +169646,34 @@
                                         }
                                     },
                                     "additionalProperties": false
+                                },
+                                "not_included": {
+                                    "description": "What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.",
+                                    "type": "array",
+                                    "items": {
+                                        "required": [
+                                            "what",
+                                            "read"
+                                        ],
+                                        "type": "object",
+                                        "properties": {
+                                            "what": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "platform_usage",
+                                                    "invoices"
+                                                ]
+                                            },
+                                            "read": {
+                                                "description": "The address that has it; null where this server has none.",
+                                                "type": "string",
+                                                "pattern": "^/usage/v2/[a-z-]+/$",
+                                                "x-nullable": true
+                                            }
+                                        },
+                                        "additionalProperties": false
+                                    },
+                                    "maxItems": 2
                                 }
                             },
                             "additionalProperties": false
@@ -178711,6 +178836,54 @@
                         1
                     ],
                     "x-nullable": true
+                },
+                "workspace_access": {
+                    "description": "The workspaces and roles the invite offers from now on, in place of the earlier ones: a list of {\"workspace_id\": \"<uuid>\", \"level\": <int>}. Without it they stay as they are.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WorkspaceAccessInput"
+                    },
+                    "x-nullable": true
+                },
+                "send_email": {
+                    "title": "Send email",
+                    "description": "False sends no email. Where the members list shows invite links, it then shows a new one and the earlier link stops working.",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "InviteResendResult": {
+            "required": [
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "can_send_email": {
+                    "title": "Can send email",
+                    "description": "Present and true when the invite was renewed without an email, no link can be shown for this person, and an email would reach them.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "InviteResendResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/InviteResendResult"
                 }
             }
         },
@@ -184245,7 +184418,8 @@
                 "error_rate_pct",
                 "avg_latency_ms",
                 "unique_users",
-                "unique_api_keys"
+                "unique_api_keys",
+                "active_accounts"
             ],
             "type": "object",
             "properties": {
@@ -184284,6 +184458,10 @@
                 "unique_api_keys": {
                     "title": "Unique api keys",
                     "type": "integer"
+                },
+                "active_accounts": {
+                    "title": "Active accounts",
+                    "type": "integer"
                 }
             }
         },
@@ -184295,8 +184473,11 @@
                 "scope",
                 "requests",
                 "tokens",
+                "cached_tokens",
                 "cost_usd",
+                "error_count",
                 "error_rate_pct",
+                "last_used_at",
                 "top_model"
             ],
             "type": "object",
@@ -184326,13 +184507,27 @@
                     "title": "Tokens",
                     "type": "integer"
                 },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer"
+                },
                 "cost_usd": {
                     "title": "Cost usd",
                     "type": "number"
                 },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
                 "error_rate_pct": {
                     "title": "Error rate pct",
                     "type": "number"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "top_model": {
                     "title": "Top model",
@@ -184347,8 +184542,11 @@
                 "name",
                 "requests",
                 "tokens",
+                "cached_tokens",
                 "cost_usd",
+                "error_count",
                 "error_rate_pct",
+                "last_used_at",
                 "account_count"
             ],
             "type": "object",
@@ -184374,13 +184572,27 @@
                     "title": "Tokens",
                     "type": "integer"
                 },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer"
+                },
                 "cost_usd": {
                     "title": "Cost usd",
                     "type": "number"
                 },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
                 "error_rate_pct": {
                     "title": "Error rate pct",
                     "type": "number"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "account_count": {
                     "title": "Account count",
@@ -184395,8 +184607,11 @@
                 "key_prefix",
                 "requests",
                 "tokens",
+                "cached_tokens",
                 "cost_usd",
+                "error_count",
                 "error_rate_pct",
+                "last_used_at",
                 "account_count"
             ],
             "type": "object",
@@ -184422,13 +184637,27 @@
                     "title": "Tokens",
                     "type": "integer"
                 },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer"
+                },
                 "cost_usd": {
                     "title": "Cost usd",
                     "type": "number"
                 },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
                 "error_rate_pct": {
                     "title": "Error rate pct",
                     "type": "number"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "account_count": {
                     "title": "Account count",
@@ -188636,11 +188865,13 @@
                 },
                 "require_approval_for_write": {
                     "title": "Require approval for write",
+                    "description": "Whether write and destructive tools need approval. Left out: a bundle that is saved already keeps its rule, a new one asks for approval. False keeps a weaker rule, and is refused for a bundle that has this one, unless approval_policy is {\"mode\": \"none\"}.",
                     "type": "boolean",
                     "x-nullable": true
                 },
                 "approval_policy": {
                     "title": "Approval policy",
+                    "description": "{\"mode\": \"none\"} next to require_approval_for_write false takes away the approval rule the bundle has: its tools then run without approval, except those that the own server of a connector lists.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string",
@@ -188667,6 +188898,8 @@
                 "members",
                 "mode",
                 "require_approval_for_write",
+                "closed_tools",
+                "waiting_tools",
                 "version",
                 "gateway_synced"
             ],
@@ -188722,6 +188955,22 @@
                     }
                 },
                 "allowed_groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "closed_tools": {
+                    "description": "Tools that the bundle refuses since this save, to everybody or to somebody. Written as connector/tool, some with a star.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "waiting_tools": {
+                    "description": "Tools that this save put on the bundle's approval list, because the own server of their connector lists them. Written like closed_tools.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -190204,6 +190453,11 @@
                     "type": "integer",
                     "x-nullable": true
                 },
+                "pass_unknown_options": {
+                    "title": "Pass unknown options",
+                    "description": "Every field of a picture, speech or transcription request goes to this provider as it came. Left out when this is off.",
+                    "type": "boolean"
+                },
                 "has_api_key": {
                     "title": "Has api key",
                     "type": "boolean"
@@ -190261,6 +190515,34 @@
                     "title": "Mode",
                     "type": "string",
                     "minLength": 1
+                }
+            }
+        },
+        "GatewayLogRetention": {
+            "required": [
+                "days",
+                "deletes",
+                "oldest_log_at"
+            ],
+            "type": "object",
+            "properties": {
+                "days": {
+                    "title": "Days",
+                    "description": "privacy.retention.request_log_days of the settings, or null.",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "deletes": {
+                    "title": "Deletes",
+                    "description": "Whether gateway logs older than these days are deleted every night. False for a number that was entered before logs were deleted by it, until somebody saves it again.",
+                    "type": "boolean"
+                },
+                "oldest_log_at": {
+                    "title": "Oldest log at",
+                    "description": "When the oldest gateway log is from.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
                 }
             }
         },
@@ -190416,6 +190698,17 @@
                 "guardrail_pipeline": {
                     "$ref": "#/definitions/GatewayGuardrailPipeline"
                 },
+                "log_retention": {
+                    "$ref": "#/definitions/GatewayLogRetention"
+                },
+                "waiting_tag_budgets": {
+                    "description": "The tag budgets of budgets.tags that count every request with their tag, but block or throttle by that only after somebody has saved them again.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "gateway": {
                     "$ref": "#/definitions/GatewayStatus"
                 }
@@ -190434,6 +190727,28 @@
                 },
                 "result": {
                     "$ref": "#/definitions/GatewayConfigResult"
+                }
+            }
+        },
+        "GatewayBatchCounts": {
+            "required": [
+                "completed",
+                "failed",
+                "cancelled"
+            ],
+            "type": "object",
+            "properties": {
+                "completed": {
+                    "title": "Completed",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                },
+                "cancelled": {
+                    "title": "Cancelled",
+                    "type": "integer"
                 }
             }
         },
@@ -190506,6 +190821,9 @@
                     "title": "Created at",
                     "type": "string",
                     "format": "date-time"
+                },
+                "counts": {
+                    "$ref": "#/definitions/GatewayBatchCounts"
                 },
                 "completed_at": {
                     "title": "Completed at",
@@ -190993,6 +191311,11 @@
                     "title": "Approvals",
                     "type": "boolean"
                 },
+                "approval_store": {
+                    "title": "Approval store",
+                    "description": "Whether the gateway has a store for tool approvals. False: every call that needs approval is refused, and an approval rule cannot be switched on. Left out when the gateway does not say.",
+                    "type": "boolean"
+                },
                 "virtual_servers": {
                     "title": "Virtual servers",
                     "description": "Whether this deployment saves and serves Virtual MCP servers (the switch the virtual-bundle save checks).",
@@ -191268,6 +191591,14 @@
                 "guardrail": {
                     "title": "Guardrail",
                     "type": "string"
+                },
+                "guardrail_notes": {
+                    "description": "Saved checks with a mistake, and what each does all the same.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 },
                 "budget": {
                     "title": "Budget",
@@ -192047,6 +192378,11 @@
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
+                },
+                "add_only": {
+                    "title": "Add only",
+                    "description": "True for a new server: the save is refused with 409 when a server with this ID exists. Otherwise the server is added, or replaced.",
+                    "type": "boolean"
                 }
             }
         },
@@ -192086,6 +192422,14 @@
                 "guardrail": {
                     "title": "Guardrail",
                     "type": "string"
+                },
+                "guardrail_notes": {
+                    "description": "Saved checks with a mistake, and what each does all the same.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 },
                 "budget": {
                     "title": "Budget",
@@ -193062,7 +193406,8 @@
                 "markup_usd",
                 "markup_bps",
                 "cost_source",
-                "stripe_ref"
+                "stripe_ref",
+                "payment_id"
             ],
             "type": "object",
             "properties": {
@@ -193154,6 +193499,11 @@
                 },
                 "stripe_ref": {
                     "title": "Stripe ref",
+                    "type": "string"
+                },
+                "payment_id": {
+                    "title": "Payment id",
+                    "description": "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
                     "type": "string"
                 }
             }
@@ -196819,6 +197169,72 @@
                 }
             }
         },
+        "MCPRunStopResult": {
+            "required": [
+                "org_id",
+                "run_id",
+                "stopped",
+                "stop_reason",
+                "calls",
+                "max_calls",
+                "on_breach",
+                "paused",
+                "stopped_scopes",
+                "scopes_left"
+            ],
+            "type": "object",
+            "properties": {
+                "org_id": {
+                    "title": "Org id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "stopped": {
+                    "title": "Stopped",
+                    "type": "boolean"
+                },
+                "stop_reason": {
+                    "title": "Stop reason",
+                    "type": "string"
+                },
+                "calls": {
+                    "title": "Calls",
+                    "type": "integer"
+                },
+                "max_calls": {
+                    "title": "Max calls",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "on_breach": {
+                    "title": "On breach",
+                    "type": "string"
+                },
+                "paused": {
+                    "title": "Paused",
+                    "type": "boolean"
+                },
+                "stopped_scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "scopes_left": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
         "RefusalEvent": {
             "required": [
                 "agent_key_id",
@@ -198957,6 +199373,29 @@
             },
             "x-nullable": true
         },
+        "OrgConfigGuardrailChange": {
+            "description": "The last time a guardrail policy changed the checks of the version while it was in use, which saves no new one. Null when none did.",
+            "required": [
+                "at",
+                "by"
+            ],
+            "type": "object",
+            "properties": {
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "by": {
+                    "title": "By",
+                    "description": "Who it was, by the same rule as last_activation.by.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "OrgConfigVersion": {
             "type": "object",
             "properties": {
@@ -199087,6 +199526,9 @@
                 },
                 "last_activation": {
                     "$ref": "#/definitions/OrgConfigActivation"
+                },
+                "last_guardrail_change": {
+                    "$ref": "#/definitions/OrgConfigGuardrailChange"
                 }
             }
         },
@@ -201601,11 +202043,45 @@
                     "type": "string",
                     "format": "date-time"
                 },
+                "since": {
+                    "title": "Since",
+                    "description": "As in the query, when it was sent.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "until": {
+                    "title": "Until",
+                    "description": "As in the query, when it was sent.",
+                    "type": "string",
+                    "format": "date-time"
+                },
                 "orgs": {
                     "title": "Orgs",
                     "type": "object",
                     "additionalProperties": {
                         "$ref": "#/definitions/SpendSummaryOrg"
+                    }
+                },
+                "organization_spend": {
+                    "title": "Organization spend",
+                    "description": "What the whole organization spent. Sent to a member who reads the organization's requests in Analytics; orgs has the member's own only.",
+                    "type": "number"
+                },
+                "tag_spend": {
+                    "title": "Tag spend",
+                    "description": "What the gateway counted for each tag budget of the organization over this period, by its tag. Sent to an Owner or Admin whose organization has one. A budget whose spend is not known is left out.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "tag_spend_since": {
+                    "title": "Tag spend since",
+                    "description": "For a tag budget whose spend is not known: since when the gateway counts it. A gateway without a shared store counts from its own start on.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "format": "date-time"
                     }
                 },
                 "next_cursor": {
@@ -342527,6 +343003,7 @@
                 "credits",
                 "credits_partial",
                 "held_out",
+                "reward_versions",
                 "started_at",
                 "ended_at"
             ],
@@ -342609,6 +343086,14 @@
                 },
                 "held_out": {
                     "$ref": "#/definitions/RlUiHeldOutSummary"
+                },
+                "reward_versions": {
+                    "description": "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 },
                 "started_at": {
                     "title": "Started at",
@@ -344718,7 +345203,8 @@
                 "max_run_credits",
                 "updated_at",
                 "can_edit",
-                "billing_active"
+                "billing_active",
+                "limited_runs"
             ],
             "type": "object",
             "properties": {
@@ -344743,6 +345229,18 @@
                 "billing_active": {
                     "title": "Billing active",
                     "type": "boolean"
+                },
+                "limited_runs": {
+                    "description": "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "environment",
+                            "voice",
+                            "text"
+                        ]
+                    }
                 }
             }
         },

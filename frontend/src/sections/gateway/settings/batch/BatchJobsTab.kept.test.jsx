@@ -1,7 +1,14 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "src/utils/test-utils";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import BatchJobsTab from "./BatchJobsTab";
 import { formatKeptFor } from "../gatewayReport";
 import { formatEventTime } from "../../utils/eventTime";
@@ -27,14 +34,17 @@ vi.mock("src/contexts/OrganizationContext", () => ({
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 const UNTIL = "2030-05-06T07:08:00Z";
+const failure = (statusCode, message) =>
+  Object.assign(new Error(message), { statusCode });
 
-function mount(batch, config = {}) {
+function mount(batch, config = {}, error = null) {
   window.history.replaceState(
     {},
     "",
     `/dashboard/gateway/settings?tab=batch-jobs${batch ? "&batch_id=job-1" : ""}`,
   );
-  get.mockResolvedValue({ data: { status: true, result: batch } });
+  if (error) get.mockRejectedValue(error);
+  else get.mockResolvedValue({ data: { status: true, result: batch } });
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -43,6 +53,7 @@ function mount(batch, config = {}) {
       <BatchJobsTab gatewayId="gateway-1" config={{ batch: config }} />
     </QueryClientProvider>,
   );
+  return client;
 }
 
 const ended = (fields) => ({
@@ -64,7 +75,9 @@ const ended = (fields) => ({
 // The dialog's name holds the status too.
 const details = () => screen.findByRole("dialog", { name: /Batch details/ });
 
-beforeEach(() => get.mockReset());
+beforeEach(() => {
+  get.mockReset(); // not returned: vitest calls what comes back as a clean-up
+});
 afterEach(cleanup);
 
 describe("Batch jobs: how long results are kept", () => {
@@ -124,6 +137,60 @@ describe("Batch jobs: how long results are kept", () => {
   });
 });
 
+describe("Batch jobs: a job that the gateway does not have any more", () => {
+  const readAgain = async (client, error) => {
+    get.mockRejectedValue(error);
+    await act(() => client.refetchQueries());
+  };
+
+  it.each([
+    ["is over", "2026-05-06T07:08:00Z", true],
+    ["is not over", UNTIL, false],
+  ])("says so when its time %s", async (_, expires_at, over) => {
+    const client = mount(ended({ expires_at }), { result_retention_s: 86400 });
+    await within(await details()).findByText("Total");
+    await readAgain(client, failure(404, "Batch not found"));
+    const alert = await within(await details()).findByRole("alert");
+    if (over) {
+      expect(alert).toHaveTextContent(
+        `The results of this batch job were kept until ${formatEventTime(expires_at)}. The gateway does not have them any more.`,
+      );
+      expect(
+        screen.getByRole("dialog", { name: /Expired/ }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    } else {
+      expect(alert).toHaveTextContent(/not found or not accessible/);
+      expect(screen.queryByText(/were kept until/)).toBeNull();
+    }
+  });
+
+  it("does not call a job gone because another read failed", async () => {
+    const client = mount(ended({ expires_at: "2026-05-06T07:08:00Z" }));
+    await within(await details()).findByText("Total");
+    await readAgain(client, failure(502, "Bad gateway"));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /Couldn't load this batch job/,
+      ),
+    );
+  });
+
+  it.each([
+    [86400, / This gateway keeps a batch for at least 24 hours after it ends/],
+    [undefined, /not accessible\. Trying again/],
+  ])("says how long a job is kept: %s seconds", async (seconds, words) => {
+    mount(
+      ended({}),
+      { result_retention_s: seconds },
+      failure(404, "Batch not found"),
+    );
+    const alert = await within(await details()).findByRole("alert");
+    expect(alert).toHaveTextContent(/^Batch job not found or not accessible\./);
+    expect(alert).toHaveTextContent(words);
+  });
+});
+
 describe("Batch jobs: why a batch ended early", () => {
   it("explains a batch whose gateway stopped", async () => {
     mount(ended({ status: "failed", error_code: "owner_lost" }));
@@ -155,6 +222,7 @@ describe("Batch jobs: why a batch ended early", () => {
     ["delegation_member_removed", /no longer a member of the organization/],
     ["delegation_grant_revoked", /was withdrawn/],
     ["delegation_expired", /expired/],
+    ["key_revoked", /the API key it was submitted with was revoked/],
     ["delegation_snapshot_stale", /could not confirm the access/],
     ["something_new", 'The gateway gave the reason "something_new".'],
   ])("says why the gateway cancelled a batch: %s", async (code, words) => {

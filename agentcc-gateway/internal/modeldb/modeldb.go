@@ -17,6 +17,7 @@ type ModelMode string
 const (
 	ModeChat               ModelMode = "chat"
 	ModeEmbedding          ModelMode = "embedding"
+	ModeRealtime           ModelMode = "realtime" // the Realtime API: priced by tokens as chat, and no chat model
 	ModeImageGeneration    ModelMode = "image_generation"
 	ModeAudioTranscription ModelMode = "audio_transcription"
 	ModeAudioSpeech        ModelMode = "audio_speech"
@@ -150,8 +151,17 @@ func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverri
 	for id, ov := range overrides {
 		existing, ok := models[id]
 		if !ok {
-			// New model from override.
-			existing = &ModelInfo{ID: id}
+			// New model from override: capabilities not stated in the override
+			// count as unstated (matching price-list rows), so a price-only
+			// override does not reject tools, vision, or json_schema output.
+			existing = &ModelInfo{
+				ID: id,
+				Capabilities: CapabilityFlags{
+					FunctionCallingUnstated: true,
+					VisionUnstated:          true,
+					ResponseSchemaUnstated:  true,
+				},
+			}
 			if rate := zero[id].readRate; ov.Pricing != nil && rate != nil {
 				existing.Pricing.CachedInputPerToken = *rate
 				existing.Pricing.cachedInputSet = true
@@ -181,7 +191,7 @@ func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverri
 	}
 	for key, ov := range overrides {
 		d, known := zero[key]
-		if !known && ov.Mode != "" && mapMode(ov.Mode) != ModeChat && mapMode(ov.Mode) != ModeEmbedding {
+		if !known && ov.Mode != "" && mapMode(ov.Mode) != ModeChat && mapMode(ov.Mode) != ModeEmbedding && mapMode(ov.Mode) != ModeRealtime {
 			declared[key] = priceUnknown
 		} else if ov.Pricing != nil && (known || bundled[key] == nil) {
 			declared[key] = declaredPrice(d.raw, ov.Pricing)

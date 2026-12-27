@@ -57,7 +57,8 @@ func (l *ProbeLease) Abandon() {
 
 // Complete classifies the raw upstream outcome before cleanup cancellation or
 // conversion to a client-facing error. The context belongs to the call lifetime.
-// A gateway tool refusal made no upstream call, so it releases the lease
+// A gateway tool refusal and an error from before the adapter sent anything
+// (models.NotSent) made no upstream call, so they release the lease
 // without recording an outcome, like a dispatch rejection. So does a call its
 // caller ended, by leaving or by its own time limit (models.CallEndedByCaller).
 func (l *ProbeLease) Complete(ctx context.Context, err error) {
@@ -65,7 +66,7 @@ func (l *ProbeLease) Complete(ctx context.Context, err error) {
 		return
 	}
 	// A skipped hop sent nothing: the error it carries is another provider's.
-	if DispatchRejection(err) != nil || IsGatewayToolRefusal(err) || IsHopSkipped(err) ||
+	if DispatchRejection(err) != nil || IsGatewayToolRefusal(err) || IsHopSkipped(err) || models.NotSent(err) ||
 		models.CallEndedByCaller(ctx, err) || (ctx.Err() == nil && errors.Is(err, context.Canceled)) {
 		l.Abandon()
 		return

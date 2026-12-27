@@ -38,21 +38,16 @@ func responsesUsage(response []byte) (model string, usage *models.Usage) {
 		return "", nil
 	}
 	var counts *struct {
-		InputTokens         *int            `json:"input_tokens"`
-		OutputTokens        *int            `json:"output_tokens"`
-		TotalTokens         int             `json:"total_tokens"`
-		InputTokensDetails  json.RawMessage `json:"input_tokens_details"`
-		OutputTokensDetails json.RawMessage `json:"output_tokens_details"`
+		InputTokens         models.ReportedCount `json:"input_tokens"`
+		OutputTokens        models.ReportedCount `json:"output_tokens"`
+		TotalTokens         models.ReportedCount `json:"total_tokens"`
+		InputTokensDetails  json.RawMessage      `json:"input_tokens_details"`
+		OutputTokensDetails json.RawMessage      `json:"output_tokens_details"`
 	}
 	if len(parsed.Usage) == 0 || json.Unmarshal(parsed.Usage, &counts) != nil || counts == nil {
 		return parsed.Model, nil
 	}
-	u := models.NewUsage(counts.InputTokens, counts.OutputTokens)
-	if counts.TotalTokens > 0 {
-		u.TotalTokens = counts.TotalTokens
-	} else if u.PromptTokens > 0 || u.CompletionTokens > 0 {
-		u.TotalTokens = u.PromptTokens + u.CompletionTokens
-	}
+	u := models.ReportedUsage(counts.InputTokens, counts.OutputTokens, counts.TotalTokens)
 	// Preserve cached prompt tokens and reasoning output tokens so cost pricing,
 	// billing settlement, OTel spans, and request logs account for them accurately
 	// with zero billing drift on native /v1/responses calls.

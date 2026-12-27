@@ -119,13 +119,36 @@ func TestDirStore_ARestartKeepsAFinishedBackgroundAnswer(t *testing.T) {
 	mustRead(t, s, "background", "org-1", `{"status":"completed"}`)
 }
 
+type testClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newTestClock(start time.Time) *testClock {
+	return &testClock{now: start}
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *testClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
 func TestDirStore_ExpiredResponsesLeaveWithoutACaller(t *testing.T) {
 	path := t.TempDir()
-	const ttl = 50 * time.Millisecond
+	const ttl = time.Hour
+	clock := newTestClock(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
 	s, stop := openDirStore(t, path, ttl)
+	s.now = clock.Now
 	s.PutBound("a", "org-1", "", []byte("a"))
 	s.PutBound("b", "org-1", "", []byte("b"))
-	time.Sleep(ttl + 10*time.Millisecond)
+	clock.Advance(ttl + time.Second)
 	s.PutBound("b", "org-1", "", []byte("again"))
 	if n := recordsOnDisk(t, path); n != 2 {
 		t.Fatalf("%d responses on the disk: a caller waited for the clean-up", n)
@@ -139,8 +162,9 @@ func TestDirStore_ExpiredResponsesLeaveWithoutACaller(t *testing.T) {
 	stop()
 
 	// The start does not wait for the clean-up, and hides what has expired.
-	time.Sleep(ttl + 10*time.Millisecond)
+	clock.Advance(ttl + time.Second)
 	s, _ = openDirStore(t, path, time.Hour)
+	s.now = clock.Now
 	mustRead(t, s, "b", "org-1", "")
 	if n := recordsOnDisk(t, path); n != 1 {
 		t.Fatalf("%d responses on the disk after the start, want 1", n)
@@ -307,14 +331,17 @@ func TestDirStore_AStreamedAnswerIsWrittenTwice(t *testing.T) {
 // The record on the disk has the time of the first writing.
 func TestDirStore_AnExpiredIDIsWrittenAgain(t *testing.T) {
 	path := t.TempDir()
-	const ttl = 2 * time.Second
+	const ttl = time.Hour
+	clock := newTestClock(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
 	s, stop := openDirStore(t, path, ttl)
+	s.now = clock.Now
 	s.PutBound("a", "org-1", "upstream", nil)
-	time.Sleep(ttl + 50*time.Millisecond)
+	clock.Advance(ttl + time.Second)
 	s.PutBound("a", "org-1", "upstream", nil)
 	stop()
 
 	s, _ = openDirStore(t, path, ttl)
+	s.now = clock.Now
 	if !s.CanContinue("a", "org-1", "upstream") {
 		t.Error("the response cannot be continued after the restart")
 	}

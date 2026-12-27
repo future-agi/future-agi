@@ -9,7 +9,7 @@ and returns a plain Python dictionary ready for JSON serialization.
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from functools import cache
 from importlib.resources import files
 from itertools import accumulate
@@ -373,6 +373,59 @@ def _add_unstored(stored, unstored):
     stored["total_cost"] += unstored["total_cost"]
     stored["error_count"] += unstored["error_count"]
     stored["cache_hit_count"] += unstored["cache_hit_count"]
+
+
+def get_cache_savings(queryset, period_start, period_end, metric_buckets=None):
+    """What the answers served from the cache cost when they were paid for.
+
+    A cached answer keeps its token counts, so a paid request of the same model and
+    size shows what each one would have cost. A hit without such a request (paid for
+    before the period, its log not stored, or without a price or tokens) is counted in
+    ``uncounted_hits`` and never guessed: the value is a floor then. ``averaged_hits``
+    had paid requests at different costs, so their part is an average.
+
+    Not a part of the overview, because it groups every request of the period.
+    """
+    stored = queryset.filter(started_at__gte=period_start, started_at__lte=period_end)
+    stored_hits = stored.filter(cache_hit=True).count()
+    unstored = _unstored_totals(metric_buckets, period_start, period_end)
+    hits = stored_hits + (unstored["cache_hit_count"] if unstored else 0)
+    saved, counted, averaged = Decimal("0"), 0, 0
+    if stored_hits:
+        # An answer that a check withheld was paid for; a request that failed was not.
+        paid = Q(cache_hit=False) & PRICED_LOG_Q & ~(_ANALYTICS_ERROR_Q & Q(cost=0))
+        sizes = (
+            stored.exclude(input_tokens=0, output_tokens=0)
+            .order_by()
+            .values("model", "input_tokens", "output_tokens")
+            .annotate(
+                hits=Count("id", filter=Q(cache_hit=True)),
+                paid=Count("id", filter=paid),
+                paid_cost=Sum("cost", filter=paid),
+                lowest=Min("cost", filter=paid),
+                highest=Max("cost", filter=paid),
+            )
+            .filter(hits__gt=0, paid__gt=0)
+        )
+        for size in sizes:
+            saved += size["paid_cost"] * size["hits"] / size["paid"]
+            counted += size["hits"]
+            if size["lowest"] != size["highest"]:
+                averaged += size["hits"]
+    return {
+        "cache_savings": {
+            "value": (
+                format(saved.quantize(Decimal("0.000001"), rounding=ROUND_DOWN), "f")
+                if counted or not hits
+                else None
+            ),
+            "hits": hits,
+            "uncounted_hits": hits - counted,
+            "averaged_hits": averaged,
+        },
+        "period_start": period_start.isoformat(),
+        "period_end": period_end.isoformat(),
+    }
 
 
 def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
@@ -800,6 +853,10 @@ def get_cost_breakdown(
     model, provider or API key; for any other dimension they are in the unknown
     group. ``unstored_requests`` says how many there are.
     ``estimated_cost_requests`` is read from stored rows only.
+
+    A group of ``api_key_id`` also has the id of its key and the key's first
+    characters: two keys can have one name, as a rotated key keeps it. Both are
+    empty for the groups that are no single key.
     """
     allowed_groups = {
         "model",
@@ -920,14 +977,19 @@ def get_cost_breakdown(
 
         raw_name = _group_name(row, group_field)
         display_name = raw_name
+        key_fields = {}
         if group_by == "api_key_id":
-            raw_key_id = row.get(group_field) or ""
-            if raw_key_id and raw_key_id in resolved_api_keys:
-                display_name = resolved_api_keys[raw_key_id]["key_name"]
+            resolved = resolved_api_keys.get(raw_name) or {}
+            display_name = resolved.get("key_name") or raw_name
+            key_fields = {
+                "api_key_id": "" if raw_name == UNKNOWN_GROUP else raw_name,
+                "key_prefix": resolved.get("key_prefix") or "",
+            }
 
         breakdown.append(
             {
                 "name": display_name,
+                **key_fields,
                 "total_cost": str(row_cost) if row_cost is not None else None,
                 "percentage": round(pct, 2),
                 "request_count": count,
@@ -960,6 +1022,11 @@ def get_cost_breakdown(
         breakdown.append(
             {
                 "name": OTHER_GROUP,
+                **(
+                    {"api_key_id": "", "key_prefix": ""}
+                    if group_by == "api_key_id"
+                    else {}
+                ),
                 "total_cost": other_cost_str,
                 "percentage": round(pct, 2),
                 "request_count": other_count,
@@ -1545,7 +1612,7 @@ def get_guardrail_overview(queryset, start, end, tool_calls=None):
             continue
 
         for check in checks:
-            if not isinstance(check, dict):
+            if not isinstance(check, dict) or _is_note(check):
                 continue
             action = check.get("action", "")
             if action == "block":
@@ -1581,6 +1648,13 @@ def get_guardrail_overview(queryset, start, end, tool_calls=None):
 # ---------------------------------------------------------------------------
 
 
+def _is_note(check):
+    """A check that noted something and matched nothing, such as a rule that does not list
+    the model that routing chose. A match of a watched policy says in ``would_action``
+    what the policy would have done."""
+    return check.get("mode") == "monitor" and not check.get("would_action")
+
+
 def get_guardrail_rules(queryset, start, end):
     """Per-rule breakdown of guardrail triggers."""
     qs = queryset.filter(
@@ -1610,7 +1684,7 @@ def get_guardrail_rules(queryset, start, end):
             continue
 
         for check in checks:
-            if not isinstance(check, dict):
+            if not isinstance(check, dict) or _is_note(check):
                 continue
             name = check.get("name", "unknown")
             rules[name]["trigger_count"] += 1

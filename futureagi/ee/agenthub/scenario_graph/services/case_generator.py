@@ -26,6 +26,7 @@ from ee.agenthub.scenario_graph.services.case_transformer import (
 from ee.agenthub.scenario_graph.services.payload_builder import (
     build_sda_payload,
 )
+from evaluations.usage_step import usage_event_id_kwargs
 from tfc.constants.api_calls import APICallTypeChoices
 
 logger = structlog.get_logger(__name__)
@@ -46,6 +47,7 @@ def generate_cases_for_intent(
     custom_columns: list[dict[str, Any]] | None = None,
     property_list: list[dict[str, Any]] | None = None,
     graph_id: str | None = None,
+    usage_event_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Generate raw cases for a single intent via SDA.
 
@@ -65,6 +67,7 @@ def generate_cases_for_intent(
         custom_columns: Optional custom column definitions.
         property_list: Optional persona property constraints.
         graph_id: Optional graph ID for context.
+        usage_event_id: Id of the usage event, the same when this is run again.
 
     Returns:
         List of raw case dicts with intent_id added.
@@ -132,7 +135,12 @@ def generate_cases_for_intent(
         return []
 
     # Log cost
-    _log_generation_cost(generated_data, agent_context, actual_cost=actual_cost)
+    _log_generation_cost(
+        generated_data,
+        agent_context,
+        actual_cost=actual_cost,
+        usage_event_id=usage_event_id,
+    )
 
     # Convert SDA output to case dicts
     raw_cases = convert_sda_data_to_cases(
@@ -342,7 +350,10 @@ def _run_parallel_sda_workers(
 
 
 def _log_generation_cost(
-    generated_data, agent_context: dict[str, Any], actual_cost: float = 0.0
+    generated_data,
+    agent_context: dict[str, Any],
+    actual_cost: float = 0.0,
+    usage_event_id: str | None = None,
 ):
     """Log token usage and deduct cost for the generation."""
     try:
@@ -434,6 +445,7 @@ def _log_generation_cost(
                                 {"prompt_tokens": int(tik_total_tokens)}
                             ),
                         },
+                        **usage_event_id_kwargs(usage_event_id),
                     )
                 )
             except Exception:

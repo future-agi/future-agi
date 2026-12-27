@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"github.com/futureagi/agentcc-gateway/internal/translation"
 )
 
@@ -589,7 +591,8 @@ func embeddingGuardrailRequest(req *models.EmbeddingRequest) (*models.ChatComple
 }
 
 func speechGuardrailRequest(req *models.SpeechRequest) *models.ChatCompletionRequest {
-	return &models.ChatCompletionRequest{Model: req.Model, Messages: []models.Message{textMessage("user", req.Input)}}
+	chat, _ := requestview.Speech(req).ChatRequest(context.Background())
+	return chat
 }
 
 // itemText is the text of an input item's content (models.EachText), a text on

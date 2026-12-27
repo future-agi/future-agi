@@ -3,7 +3,6 @@ package cohere
 import (
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -20,6 +19,7 @@ type cohereRequest struct {
 	Temperature    *float64          `json:"temperature,omitempty"`
 	MaxTokens      *int              `json:"max_tokens,omitempty"`
 	P              *float64          `json:"p,omitempty"`
+	Seed           *int              `json:"seed,omitempty"`
 	StopSequences  []string          `json:"stop_sequences,omitempty"`
 	Stream         bool              `json:"stream,omitempty"`
 	Tools          []cohereTool      `json:"tools,omitempty"`
@@ -33,6 +33,53 @@ type cohereMessage struct {
 	Content    string           `json:"content,omitempty"`
 	ToolCallID string           `json:"tool_call_id,omitempty"`
 	ToolCalls  []cohereToolCall `json:"tool_calls,omitempty"`
+	// Parts takes the place of Content in a message with pictures.
+	Parts []cohereMessagePart `json:"-"`
+}
+
+type cohereMessagePart struct {
+	Type     string          `json:"type"`
+	Text     string          `json:"text,omitempty"`
+	ImageURL *cohereImageURL `json:"image_url,omitempty"`
+}
+
+type cohereImageURL struct {
+	URL    string `json:"url"`
+	Detail string `json:"detail,omitempty"`
+}
+
+func (m cohereMessage) MarshalJSON() ([]byte, error) {
+	type plain cohereMessage
+	if len(m.Parts) == 0 {
+		return json.Marshal(plain(m))
+	}
+	return json.Marshal(struct {
+		plain
+		Content []cohereMessagePart `json:"content"`
+	}{plain(m), m.Parts})
+}
+
+// pictureParts is the content of a user message that has pictures in it, and nil
+// for one without: https://docs.cohere.com/docs/image-inputs
+func pictureParts(content json.RawMessage) []cohereMessagePart {
+	var parts, kept []cohereMessagePart
+	if json.Unmarshal(content, &parts) != nil {
+		return nil
+	}
+	pictures := false
+	for _, part := range parts {
+		switch {
+		case part.Type == "text" && part.Text != "":
+			kept = append(kept, cohereMessagePart{Type: "text", Text: part.Text})
+		case part.Type == "image_url" && part.ImageURL != nil:
+			pictures = true
+			kept = append(kept, part)
+		}
+	}
+	if !pictures {
+		return nil
+	}
+	return kept
 }
 
 type cohereTool struct {
@@ -47,7 +94,8 @@ type cohereToolFunction struct {
 }
 
 type cohereRespFormat struct {
-	Type string `json:"type"`
+	Type       string          `json:"type"`
+	JSONSchema json.RawMessage `json:"json_schema,omitempty"`
 }
 
 type cohereResponse struct {
@@ -82,6 +130,9 @@ type cohereToolCallFunc struct {
 type cohereUsage struct {
 	BilledUnits *cohereBilledUnits `json:"billed_units,omitempty"`
 	Tokens      *cohereTokens      `json:"tokens,omitempty"`
+	// CachedTokens is how many of the input tokens came from Cohere's cache. The
+	// API says it as a double: https://docs.cohere.com/reference/chat
+	CachedTokens float64 `json:"cached_tokens,omitempty"`
 }
 
 type cohereBilledUnits struct {
@@ -112,6 +163,10 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 		cr.MaxTokens = req.MaxCompletionTokens
 	}
 
+	if models.CohereTakesSeed(req) {
+		cr.Seed = req.Seed
+	}
+
 	// Parse stop sequences.
 	if len(req.Stop) > 0 {
 		var stops []string
@@ -125,10 +180,13 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 	}
 
 	// Convert messages.
-	for _, msg := range req.Messages {
+	for _, msg := range common.PicturesAfterToolResults(models.MessagesFor(models.RouteCohere, req), nil) {
 		cm := cohereMessage{
 			Role:    mapRoleToCohere(msg.Role),
 			Content: extractTextContent(msg.Content),
+		}
+		if msg.Role == "user" {
+			cm.Parts = pictureParts(msg.Content)
 		}
 		// Cohere v2 tool role messages require tool_call_id.
 		if msg.Role == "tool" && msg.ToolCallID != "" {
@@ -180,16 +238,14 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 		}
 	}
 
-	// Response format.
-	// Cohere v2 only supports "text" and "json_object". If the client sends
-	// "json_schema", translate to "json_object" as best effort.
+	// Response format. Cohere takes a schema as part of "json_object". One that
+	// it would refuse is left out, which ChatRouteDrops names, and the model is
+	// held to JSON only.
 	if req.ResponseFormat != nil {
-		rfType := req.ResponseFormat.Type
-		if rfType == "json_schema" {
-			slog.Warn("cohere: json_schema not supported, falling back to json_object")
-			rfType = "json_object"
+		cr.ResponseFormat = &cohereRespFormat{Type: req.ResponseFormat.Type}
+		if req.ResponseFormat.Type == "json_schema" {
+			cr.ResponseFormat = &cohereRespFormat{Type: "json_object", JSONSchema: models.CohereAnswerSchema(req)}
 		}
-		cr.ResponseFormat = &cohereRespFormat{Type: rfType}
 	}
 
 	return cr
@@ -291,11 +347,24 @@ func mapCohereFinishReason(reason string) string {
 		return "stop"
 	case "TOOL_CALL":
 		return "tool_calls"
-	case "ERROR":
-		return "stop"
 	default:
 		return "stop"
 	}
+}
+
+// cohereFailure is the error of an answer that Cohere could not finish: the finish
+// reasons ERROR and TIMEOUT. detail is Cohere's own text, when it gave one.
+func cohereFailure(reason, detail string) error {
+	switch reason {
+	case "ERROR", "TIMEOUT":
+	default:
+		return nil
+	}
+	message := "cohere: the answer ended with " + reason
+	if detail != "" {
+		message += ": " + detail
+	}
+	return models.ErrStreamEnded(message)
 }
 
 func parseCohereError(status int, body []byte, secrets ...string) *models.APIError {

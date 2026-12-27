@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -190,7 +191,7 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 	var sysParts []string
 	input := make([]map[string]any, 0, len(req.Messages))
 
-	for i, msg := range req.Messages {
+	for i, msg := range models.NormalizeLegacyFunctionCalls(req.Messages) {
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
 		if role != "user" && role != "" && contentHasAudioPart(msg.Content) {
 			return CodexResponsesRequest{}, codexUnsupported("unsupported_content_part", fmt.Sprintf("messages[%d].content", i), "audio input (input_audio)")
@@ -550,8 +551,9 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 		toolOrder    []string
 		toolByKey    = make(map[string]*models.ToolCall)
 		usage        *models.Usage
-		finishReason = "stop"
+		finishReason string
 		incomplete   string
+		ended        bool
 	)
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -564,6 +566,9 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "" || data == "[DONE]" {
 			continue
+		}
+		if err := answer.Check(data); err != nil {
+			return nil, common.ReadError(err, 0, "codex upstream")
 		}
 		var ev codexSSEEvent
 		if json.Unmarshal([]byte(data), &ev) != nil {
@@ -626,6 +631,7 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 				}
 			}
 		case "response.completed", "response.incomplete":
+			ended = true
 			if ev.Type == "response.incomplete" {
 				incomplete = codexIncompleteFinishReason(ev.Response)
 			}
@@ -654,11 +660,15 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 			toolCalls = append(toolCalls, *tc)
 		}
 	}
-	if len(toolCalls) > 0 {
-		finishReason = "tool_calls"
-	}
-	if incomplete != "" {
+	switch {
+	case incomplete != "":
 		finishReason = incomplete
+	case !ended:
+		finishReason = ""
+	case len(toolCalls) > 0:
+		finishReason = "tool_calls"
+	default:
+		finishReason = "stop"
 	}
 
 	var contentRaw json.RawMessage
@@ -704,9 +714,11 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 		}
 		defer resp.Body.Close()
 
+		answered := false // a part of the answer went out
 		sendChunk := func(chunk models.StreamChunk) bool {
 			select {
 			case chunks <- chunk:
+				answered = answered || chunk.CarriesAnswer()
 				return true
 			case <-ctx.Done():
 				return false
@@ -741,6 +753,10 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 			if data == "" || data == "[DONE]" {
 				continue
+			}
+			if err := answer.Check(data); err != nil {
+				sendErr(common.ReadError(err, 0, "codex upstream"))
+				return
 			}
 			var ev codexSSEEvent
 			if json.Unmarshal([]byte(data), &ev) != nil {
@@ -949,7 +965,12 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 					return
 				}
 			case "response.failed", "error":
-				sendErr(sanitizeCodexStreamError(ev.Error))
+				failure := sanitizeCodexStreamError(ev.Error)
+				if answered && ev.Response != nil {
+					// The call costs the account what it used until then.
+					failure = failure.WithUsage(ev.Response.ID, codexUsageToModelUsage(ev.Response.Usage))
+				}
+				sendErr(failure)
 				return
 			}
 		}
@@ -1074,29 +1095,34 @@ func codexIncompleteFinishReason(resp *codexResponseBody) string {
 }
 
 type codexUsage struct {
-	InputTokens        int `json:"input_tokens"`
-	OutputTokens       int `json:"output_tokens"`
-	TotalTokens        int `json:"total_tokens"`
+	InputTokens        models.ReportedCount `json:"input_tokens"`
+	OutputTokens       models.ReportedCount `json:"output_tokens"`
+	TotalTokens        models.ReportedCount `json:"total_tokens"`
 	InputTokensDetails *struct {
-		CachedTokens int `json:"cached_tokens"`
-	} `json:"input_tokens_details,omitempty"`
+		CachedTokens     models.ReportedCount `json:"cached_tokens"`
+		CacheWriteTokens models.ReportedCount `json:"cache_write_tokens"`
+	} `json:"input_tokens_details"`
+}
+
+// UnmarshalJSON never fails: a usage of another form reports nothing, and does not cost
+// the answer.
+func (u *codexUsage) UnmarshalJSON(data []byte) error {
+	type plain codexUsage
+	var read plain
+	if json.Unmarshal(data, &read) == nil {
+		*u = codexUsage(read)
+	}
+	return nil
 }
 
 func codexUsageToModelUsage(u *codexUsage) *models.Usage {
 	if u == nil {
 		return nil
 	}
-	total := u.TotalTokens
-	if total == 0 {
-		total = u.InputTokens + u.OutputTokens
-	}
-	out := &models.Usage{
-		PromptTokens:     u.InputTokens,
-		CompletionTokens: u.OutputTokens,
-		TotalTokens:      total,
-	}
-	if u.InputTokensDetails != nil && u.InputTokensDetails.CachedTokens > 0 {
-		out.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens
+	out := models.ReportedUsage(u.InputTokens, u.OutputTokens, u.TotalTokens) // not estimated
+	if u.InputTokensDetails != nil {
+		out.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens.Int()
+		out.PromptDetails.CacheWriteTokens = u.InputTokensDetails.CacheWriteTokens.Int()
 		out.MergeDetails()
 	}
 	return out
