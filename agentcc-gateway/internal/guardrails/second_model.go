@@ -20,8 +20,8 @@ func noteRulesRead(ctx context.Context, rc *models.RequestContext) {
 // alone about a second model, which the request would go to after the first one failed. Its
 // names are the one that is sent and the one without its provider in front. A rule that
 // names it refuses the attempt (Route). A list of allowed models without it does not: such
-// a request is answered today. No other check runs again: it can cost, count or call
-// somebody, and has read the same request before.
+// a request is answered today, and the log says so (noteUnlisted). No other check runs
+// again: it can cost, count or call somebody, and has read the same request before.
 func (p *GuardrailPlugin) AdmitSecondModel(ctx context.Context, rc *models.RequestContext, names ...string) *models.APIError {
 	now := requestForChecks(ctx, rc)
 	if now == nil || rc.RulesRead == "" {
@@ -38,8 +38,12 @@ func (p *GuardrailPlugin) AdmitSecondModel(ctx context.Context, rc *models.Reque
 	}
 	if p.engine != nil && p.engine.PreCount() > 0 {
 		if key, asked, err := p.resolvePolicy(rc); err == nil {
-			if result := p.engine.runModelRules(ctx, input, key, asked); result.Blocked {
+			result := p.engine.runModelRules(ctx, input, key, asked)
+			if result.Blocked {
 				return p.processResult(rc, result).Error
+			}
+			for _, name := range result.Unlisted {
+				noteUnlisted(rc, models.GuardrailResult{}, name)
 			}
 		}
 	}
@@ -86,6 +90,7 @@ func (p *GuardrailPlugin) secondModelOfOrg(ctx context.Context, rc *models.Reque
 	}
 	outcomes, blocks := p.runOrgChecksSequential(ctx, checks, func(Guardrail) *CheckInput { return input }, timeout, failOpen)
 	if blocks < 0 {
+		noteAllUnlisted(rc, models.GuardrailResult{PolicyName: "Organization guardrails", PolicyScope: "org"}, checks, outcomes)
 		return nil
 	}
 	result := &PipelineResult{}

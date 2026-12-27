@@ -326,8 +326,12 @@ func (h *Handlers) chatFailover(ctx context.Context, rc *models.RequestContext, 
 	if h.useProviderFailover(ctx, effective, rc) {
 		return effective, nil, rc.Model
 	}
+	// The organization has a key of its own for one of the gateway's targets: the run goes
+	// over those targets with it. A provider that only the organization has is none of
+	// them, and is called itself.
 	if rc.Metadata["org_provider_model_match"] != "" && rc.Metadata["billing_mode"] != billingManaged &&
-		effective != nil && effective.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) {
+		effective != nil && effective.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) &&
+		containsFold(h.registry.Router().PickableTargets(rc.Model, false, func(string) bool { return true }), rc.Provider) {
 		return effective, nil, rc.Model
 	}
 	return nil, nil, ""

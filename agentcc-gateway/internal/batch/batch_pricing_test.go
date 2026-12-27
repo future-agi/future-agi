@@ -30,7 +30,7 @@ func TestBatchCostKnowledge(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(&models.ChatCompletionResponse{Model: "custom"})
 			})
 			p := &Processor{handler: RunAsChatRequest(func() http.Handler { return handler })}
-			b := &Batch{Status: "processing", MaxConc: 1, Total: 1, Results: make([]*Result, 1)}
+			b := &Batch{Status: "processing", MaxConc: 1, Total: 1, Results: []*Result{{Status: "pending"}}}
 			p.processBatch(context.Background(), b, []*models.ChatCompletionRequest{{Model: "custom"}})
 			data, err := json.Marshal(struct {
 				Results []*Result `json:"results"`

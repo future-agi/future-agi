@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -174,11 +175,16 @@ func (h *Handlers) secondModelRefusal(ctx context.Context, rc *models.RequestCon
 	if sent != name {
 		names = append(names, sent)
 	}
-	rc.AsAsked(func() { rc.SecondModelRefusal = h.engine.AdmitSecondModel(ctx, rc, names...) })
-	if rc.SecondModelRefusal == nil {
+	var refusal *models.APIError
+	rc.AsAsked(func() { refusal = h.engine.AdmitSecondModel(ctx, rc, names...) })
+	if refusal == nil {
 		return nil
 	}
-	return routing.RejectDispatch(rc.SecondModelRefusal)
+	// The caller did not ask for this model, and gets an answer on every other day.
+	said := *refusal
+	said.Message = fmt.Sprintf("%s (%q did not answer, and the request would have gone on to %q)", said.Message, rc.RulesRead, name)
+	rc.SecondModelRefusal = &said
+	return routing.RejectDispatch(&said)
 }
 
 // policyRefusal is the refusal of an attempt that the key's guardrail policy, a check of

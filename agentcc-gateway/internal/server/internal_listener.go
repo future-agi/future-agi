@@ -241,6 +241,12 @@ func (s *Server) cancelGraceTimeout() time.Duration {
 
 func (s *Server) trackInFlight(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// An item of a batch that is stored has a stop of its own: the batch
+		// processor cuts it, and Shutdown waits for that one.
+		if stop := models.ServerStop(r.Context()); stop != nil && stop != s.reqBaseCtx {
+			next.ServeHTTP(w, r)
+			return
+		}
 		s.inFlightMu.Lock()
 		s.inFlight++
 		s.inFlightMu.Unlock()

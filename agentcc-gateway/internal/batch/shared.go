@@ -26,6 +26,8 @@ var ErrNotFound = errors.New("batch not found")
 // known to be gone.
 var ErrStateUnavailable = errors.New("batch state unavailable")
 
+var errStopping = fmt.Errorf("%w: the gateway is stopping", ErrStateUnavailable)
+
 // ErrRefused means that the shared store answered a write and did not take it,
 // so asking again may not help. A store that cannot be asked gives another error.
 var ErrRefused = errors.New("the batch store refused the write")
@@ -345,7 +347,9 @@ func (b *Batch) storedAs(status string) {
 func (b *Batch) lose() {
 	b.mu.Lock()
 	b.Status, b.ErrorCode, b.storedStatus = "failed", OwnerLost, "failed"
+	b.cancelTheRest()
 	b.mu.Unlock()
+	b.cutOff()
 	b.cancel()
 }
 
@@ -874,21 +878,26 @@ func (p *Processor) publishProgress(b *Batch, result *Result) {
 // cancel requests from other replicas. The owner stops b (failed,
 // OwnerLost) when the lease is gone, and when it has not renewed it for all
 // but two renewals of the lease, so b stops starting items before any
-// replica can read it as lost. When the processor stops, b ends the same way
-// at once. Results that the store refuses for unstoredLimit become errors. When
-// the store goes on losing results for as long, the owner drops b.
+// replica can read it as lost. When the processor stops, b only halts: the
+// items that run go on, and their answers belong to b. What runs when the
+// gateway has to end (StopWithin) is cut, and b fails. Results that the store
+// refuses for unstoredLimit become errors. When the store goes on losing
+// results for as long, the owner drops b.
 func (p *Processor) ownBatch(b *Batch, leased time.Time) {
 	ticks, stopTicks := p.clock.NewTicker(p.renewEvery)
 	defer stopTicks()
-	renewed, finished := leased, b.finished
+	renewed, finished, stopping := leased, b.finished, p.stopCh
 	for {
 		select {
-		case <-p.stopCh:
+		case <-stopping:
+			stopping = nil
+			b.halt()
+		case <-p.ends.Done():
 			p.stop(b, "failed", OwnerLost)
-			if p.disk != nil {
-				// Nobody else runs b or waits for it: it takes the results of
-				// the items that were running with it.
-				<-b.finished
+			select { // b takes the results of the items that were running with it
+			case <-b.finished:
+			case <-time.After(max(time.Duration(p.left.Load())/2, shortestCut)):
+				b.interrupt()
 			}
 			p.settle(b)
 			return
