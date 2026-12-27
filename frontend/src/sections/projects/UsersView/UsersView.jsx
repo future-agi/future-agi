@@ -16,7 +16,10 @@ import { useUrlState } from "src/routes/hooks/use-url-state";
 import { useAuthContext } from "src/auth/hooks";
 import { endpoints } from "src/utils/axios";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
-import { hydrateStoredFilterList } from "src/api/contracts/filter-contract";
+import {
+  ATTRIBUTE_KEY_BUDGET,
+  hydrateStoredFilterList,
+} from "src/api/contracts/filter-contract";
 import {
   classifySavedViewError,
   useGetSavedViews,
@@ -1133,6 +1136,7 @@ const UsersView = ({
               setSearchState={setSearchState}
               hasActiveFilter={hasActiveFilter}
               cellHeight={cellHeight}
+              onEditCustomColumns={() => setOpenCustomColumnDialog(true)}
             />
           )}
         </Box>
@@ -1159,6 +1163,7 @@ const UsersView = ({
         onRemoveColumns={removeCustomColumns}
         onAttributeSearchChange={setCustomAttributeSearch}
         inventoryControlProps={inventoryControlProps}
+        attributeKeyBudget={ATTRIBUTE_KEY_BUDGET}
       />
 
       <ConflictDialog

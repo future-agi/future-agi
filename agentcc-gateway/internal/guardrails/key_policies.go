@@ -99,9 +99,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			input.postDiagnostics = diagnostics
 		} else {
 			input.SentFields = sentFields(rc)
-			if rc.EndpointType == "responses" { // the copies of the other routes have the name that is sent
-				input.Route = routeOf(ctx, rc, input.Request)
-			}
+			input.Route = routeOf(ctx, rc, input.Request)
 		}
 		// An Enforce rewrite of a request passed through to the provider is
 		// written into the body sent (writeKeyPolicyRewrites). The policy's

@@ -302,16 +302,12 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		var resp *models.CompletionResponse
-		callCtx, providerDoneAt := answer.NewProviderDoneClock(ctx)
+		callCtx, _ := answer.NewProviderDoneClock(ctx)
 		err := h.callProvider(callCtx, h.healthMonitor.CircuitBreakerRegistry(), rc, provider, func() error {
 			start := time.Now()
 			var callErr error
 			resp, callErr = provider.TextCompletion(callCtx, req)
-			providerLatency := time.Since(start)
-			if doneAt, ok := providerDoneAt(); ok && !doneAt.Before(start) {
-				providerLatency = doneAt.Sub(start)
-			}
-			h.recordProviderOutcome(callCtx, provider, providerLatency, callErr)
+			h.recordProviderOutcome(callCtx, provider, answer.Elapsed(callCtx, start), callErr)
 			return callErr
 		})
 		if err != nil {

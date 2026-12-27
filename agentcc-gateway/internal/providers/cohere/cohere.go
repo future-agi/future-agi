@@ -134,7 +134,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "cohere: reading response")
 	}
@@ -343,7 +343,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "cohere: reading embed response")
 	}
@@ -394,7 +394,7 @@ func (p *Provider) Rerank(ctx context.Context, req *models.RerankRequest) (*mode
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "cohere: reading rerank response")
 	}

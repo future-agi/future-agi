@@ -107,6 +107,10 @@ err_dict = {
     "FILTER_VALUE_INVENTORY_TOO_BROAD": [
         "Too many values to browse exactly. Enter a more specific search."
     ],
+    "ATTRIBUTE_KEYS_OVER_BUDGET": [
+        "Too many custom attribute columns are selected. Remove some custom "
+        "columns and try again."
+    ],
     "FILTER_VALUES_UNAVAILABLE": [
         "Filter values are temporarily unavailable. Please retry."
     ],

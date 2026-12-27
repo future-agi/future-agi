@@ -179,7 +179,7 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 	// Mistral) get their own body back: the gateway decoded it only to meter
 	// it, and re-encoding would drop every field it does not model.
 	if raw := rc.OCRResponse.Raw(); len(raw) > 0 {
-		w.Write(raw)
+		sendAnswer(ctx, w, raw)
 		return
 	}
 	writeAnswer(ctx, w, rc.OCRResponse)

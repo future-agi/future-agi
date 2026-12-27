@@ -60,24 +60,23 @@ func (l *ProbeLease) Abandon() {
 // conversion to a client-facing error. The context belongs to the call lifetime.
 // A gateway tool refusal and an error from before the adapter sent anything
 // (models.NotSent) made no upstream call, so they release the lease
-// without recording an outcome, like a dispatch rejection. So does a call its
+// without recording an outcome, like a dispatch rejection. So does a call whose
+// answer the gateway let wait (models.NotTheProviders), and a call its
 // caller ended, by leaving or by its own time limit (models.CallEndedByCaller).
 func (l *ProbeLease) Complete(ctx context.Context, err error) {
 	if l == nil {
 		return
 	}
 	// A skipped hop sent nothing: the error it carries is another provider's.
-	if DispatchRejection(err) != nil || IsGatewayToolRefusal(err) || IsHopSkipped(err) || models.NotSent(err) ||
+	if DispatchRejection(err) != nil || IsGatewayToolRefusal(err) || IsHopSkipped(err) || models.NotTheProviders(err) ||
 		models.CallEndedByCaller(ctx, err) || (ctx.Err() == nil && errors.Is(err, context.Canceled)) {
 		l.Abandon()
 		return
 	}
 	if ctx.Err() != nil && !models.ProviderFailureAnswer(err) {
-		if err == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) && answer.ProviderFinishedInTime(ctx) {
-			// The provider delivered its last byte before the deadline; any
-			// deadline expiry happened while the gateway waited for or ran its
-			// own decode turn. Do not penalize the provider's circuit breaker.
-		} else {
+		// A provider that delivered its last byte before the deadline came in time: after
+		// that the gateway waited for memory or a turn, or ran its own work.
+		if err != nil || !answer.ProviderFinishedInTime(ctx) {
 			err = ctx.Err()
 		}
 	}

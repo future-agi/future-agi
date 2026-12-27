@@ -5025,6 +5025,8 @@ export interface AgentccEmailAlertApi {
   readonly last_error?: string;
   readonly last_error_at?: string;
   readonly delivery_worker_available?: string;
+  readonly certificate_unverified?: string;
+  readonly delivery_unconfirmed?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -23205,6 +23207,7 @@ export interface EvalPlayGroundApi {
   session_id?: string;
   call_id?: string;
   run_test_id?: string;
+  project_id?: string;
   use_working_copy?: boolean;
 }
 

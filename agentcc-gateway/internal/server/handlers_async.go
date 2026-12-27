@@ -243,6 +243,8 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 		defer h.releaseAccountPoolReservation(jobRC)
 		jobRC.StartTime = time.Now()
 		models.AddContextLogSecrets(ctx, jobRC.LogSecrets()...)
+		ctx, done := answer.WithOwnMemory(ctx, reqCtx)
+		defer done()
 		jobCtx := withAsyncJobContext(routing.WithRetryOverrides(answer.WithTurnsOf(middleware.WithAuthorizationOf(ctx, admitted), reqCtx), retries))
 		// A key rotation promoted since the job was queued: run on the
 		// instance serving now (an org's own provider stays as captured).

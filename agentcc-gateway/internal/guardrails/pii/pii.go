@@ -10,9 +10,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/startregexp"
 )
 
 // Remediation defines how detected PII is handled.
@@ -39,7 +41,7 @@ type Detection struct {
 
 type entityDetector struct {
 	entityType string
-	pattern    *regexp.Regexp
+	find       func(text string) [][]int // as FindAllStringIndex of its pattern
 }
 
 // internationalFormats is the key of New's config for it.
@@ -364,7 +366,7 @@ func (g *PIIGuardrail) detect(ctx context.Context, text string) []Detection {
 		if ctx.Err() != nil {
 			return detections
 		}
-		matches := d.pattern.FindAllStringIndex(text, -1)
+		matches := d.find(text)
 		switch d.entityType {
 		case "phone":
 			if matches = validPhoneMatches(text, matches); g.international {
@@ -388,8 +390,8 @@ func (g *PIIGuardrail) detect(ctx context.Context, text string) []Detection {
 }
 
 var (
-	uuidSpanPattern = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
-	hexTokenPattern = regexp.MustCompile(`(?i)\b[0-9a-f]{12,}\b`)
+	uuidSpanPattern = startregexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+	hexTokenPattern = startregexp.MustCompile(`(?i)\b[0-9a-f]{12,}\b`)
 )
 
 func isASCIIAlphaNum(b byte) bool {
@@ -401,7 +403,7 @@ func isASCIIAlphaNum(b byte) bool {
 // strings, hyphenated/dotted IDs). Standalone and punctuated phone numbers stay.
 func validPhoneMatches(text string, matches [][]int) [][]int {
 	matches = slices.DeleteFunc(matches, func(m []int) bool { return continuesIdentifier(text, m[0], m[1]) })
-	for _, identifier := range []*regexp.Regexp{uuidSpanPattern, hexTokenPattern} {
+	for _, identifier := range []*startregexp.Regexp{uuidSpanPattern, hexTokenPattern} {
 		if len(matches) == 0 {
 			break
 		}
@@ -573,24 +575,61 @@ func parseRemediation(s string) Remediation {
 	}
 }
 
-// buildDetectors creates compiled regex detectors for enabled entity types.
+// buildDetectors is the detectors for enabled entity types, or all of them, in the order
+// of their names.
 func buildDetectors(enabled map[string]bool) []entityDetector {
-	all := defaultPatterns()
-	var detectors []entityDetector
-	for entityType, pattern := range all {
-		if enabled != nil && !enabled[entityType] {
-			continue
-		}
-		detectors = append(detectors, entityDetector{
-			entityType: entityType,
-			pattern:    regexp.MustCompile(pattern),
-		})
-	}
-	// Sort for deterministic order.
-	sort.Slice(detectors, func(i, j int) bool {
-		return detectors[i].entityType < detectors[j].entityType
+	return slices.DeleteFunc(slices.Clone(allDetectors()), func(d entityDetector) bool {
+		return enabled != nil && !enabled[d.entityType]
 	})
-	return detectors
+}
+
+var allDetectors = sync.OnceValue(func() (all []entityDetector) {
+	for entityType, pattern := range defaultPatterns() {
+		all = append(all, entityDetector{entityType, finder(entityType, pattern)})
+	}
+	slices.SortFunc(all, func(a, b entityDetector) int { return strings.Compare(a.entityType, b.entityType) })
+	return all
+})
+
+// finder is FindAllStringIndex of pattern. It must not run a pattern from each place where
+// a match can start when a part without an upper limit can read past the next such place.
+func finder(entityType, pattern string) func(text string) [][]int {
+	switch entityType {
+	case "email":
+		return emailFinder(pattern)
+	case "url_credentials":
+		re := regexp.MustCompile(pattern)
+		return func(text string) [][]int { return re.FindAllStringIndex(text, -1) }
+	}
+	re := startregexp.MustCompile(pattern)
+	return func(text string) [][]int { return re.FindAllStringIndex(text, -1) }
+}
+
+// emailFinder runs pattern from the start of the name in front of each "@".
+func emailFinder(pattern string) func(text string) [][]int {
+	re := regexp.MustCompile(`\A` + pattern)
+	return func(text string) (found [][]int) {
+		from := 0 // the end of the match before
+		for i := 0; i < len(text); i++ {
+			next := strings.IndexByte(text[i:], '@')
+			if next < 0 {
+				break
+			}
+			i += next
+			start := i
+			for start > from && (isASCIIAlphaNum(text[start-1]) || strings.IndexByte("._%+-", text[start-1]) >= 0) {
+				start--
+			}
+			if start == i {
+				continue // no name
+			}
+			if at := re.FindStringIndex(text[start:]); at != nil {
+				from = start + at[1]
+				found = append(found, []int{start, from})
+			}
+		}
+		return found
+	}
 }
 
 // defaultPatterns returns regex patterns for all supported PII entity types.

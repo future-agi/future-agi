@@ -87,6 +87,7 @@ import {
 import { useExactTraceAttributeProperties } from "./useExactTraceAttributeProperties";
 import {
   OBSERVE_SKILL_COPY,
+  SKILL_COLUMNS,
   SKILL_COL_TYPE,
   isSkillFileValue,
   isUuid,
@@ -349,6 +350,7 @@ export const getSkillFilterFields = (tab) => {
     type: "string",
     category: "skills",
     apiColType: SKILL_COL_TYPE,
+    ...(SKILL_COLUMNS[value]?.ops?.includes("in") ? {} : { singleValue: true }),
     ...extra,
   });
   return [
@@ -591,6 +593,7 @@ export const toStaticFilterProperty = (
       : {}),
     ...(field.operators ? { operators: field.operators } : {}),
     ...(field.runtimeValues ? { runtimeValues: field.runtimeValues } : {}),
+    ...(field.singleValue ? { singleValue: true } : {}),
   };
   // Skill fields are not in the dashboard property registry.
   if (property.apiColType === SKILL_COL_TYPE) return property;

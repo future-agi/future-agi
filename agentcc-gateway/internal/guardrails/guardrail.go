@@ -262,6 +262,8 @@ type PipelineResult struct {
 	Blocked        bool
 	Warnings       []string
 	Triggered      []TriggeredGuardrail
+	// Unlisted names the rules that passed and do not list the model that routing chose.
+	Unlisted []string
 	// Unapplied names the rule that rewrites the request and did not
 	// finish, so its rewrite was not applied: the block is its refusal
 	// (remediation_unavailable), and its Triggered entry says why.

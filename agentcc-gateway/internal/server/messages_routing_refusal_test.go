@@ -128,23 +128,29 @@ func TestMessagesRoutingToolResultCompatibility(t *testing.T) {
 	}
 }
 
-// What translation cannot carry is refused before dispatch, not billed without
-// it. The native route forwards the same bodies as written.
-func TestMessagesTranslationRefusesWhatItWouldLose(t *testing.T) {
+// What the translation cannot carry is left out, and a header names it: the request is
+// answered, as it always was. The native route forwards the same bodies as written. A
+// search_result has never been translated and is refused.
+func TestMessagesTranslationNamesWhatItLeavesOut(t *testing.T) {
 	const hello = `[{"role":"user","content":"hello"}]`
 	block := func(b string) string {
 		return `[{"role":"user","content":[` + b + `,{"type":"text","text":"Summarize it."}]}]`
 	}
-	for _, tc := range []struct{ name, maxTokens, messages, want string }{
-		{"max_tokens -1", "-1", hello, "max_tokens must be 1 or more"},
-		{"max_tokens 0", "0", hello, "max_tokens must be 1 or more"},
-		{"max_tokens null", "null", hello, "max_tokens must be 1 or more"},
-		{"url document", "32", block(`{"type":"document","source":{"type":"url","url":"https://example.invalid/a.pdf"}}`), "source must be base64 or text"},
-		{"content document", "32", block(`{"type":"document","source":{"type":"content","content":"inline"}}`), "source must be base64 or text"},
-		{"file document", "32", block(`{"type":"document","source":{"type":"file","file_id":"file_1"}}`), "source must be base64 or text"},
-		{"document without a source", "32", block(`{"type":"document"}`), "source must be base64 or text"},
-		{"text document without data", "32", block(`{"type":"document","source":{"type":"text","media_type":"text/plain","text":"in the wrong field"}}`), "Put its text in source.data"},
-		{"search_result", "32", block(`{"type":"search_result","source":"https://example.invalid","title":"T","content":[{"type":"text","text":"found"}]}`), "search_result blocks can't be sent"},
+	for _, tc := range []struct {
+		name, maxTokens, messages string
+		status                    int
+		drops                     string // the header
+	}{
+		{"max_tokens -1", "-1", hello, 200, "max_tokens_unsupported"},
+		{"max_tokens 0", "0", hello, 200, "max_tokens_unsupported"},
+		{"url document", "32", block(`{"type":"document","source":{"type":"url","url":"https://example.invalid/a.pdf"}}`), 200, "document_unsupported"},
+		{"content document", "32", block(`{"type":"document","source":{"type":"content","content":"inline"}}`), 200, "document_unsupported"},
+		{"file document", "32", block(`{"type":"document","source":{"type":"file","file_id":"file_1"}}`), 200, "document_unsupported"},
+		{"document without a source", "32", block(`{"type":"document"}`), 200, "document_unsupported"},
+		{"text document without data", "32", block(`{"type":"document","source":{"type":"text","media_type":"text/plain","text":"in the wrong field"}}`), 200, "document_unsupported"},
+		{"two documents and max_tokens 0", "0", block(`{"type":"document","source":{"type":"file","file_id":"file_1"}},{"type":"document","source":{"type":"file","file_id":"file_2"}}`), 200, "document_unsupported,max_tokens_unsupported"},
+		{"text document", "32", block(`{"type":"document","source":{"type":"text","media_type":"text/plain","data":"a page"}}`), 200, ""},
+		{"search_result", "32", block(`{"type":"search_result","source":"https://example.invalid","title":"T","content":[{"type":"text","text":"found"}]}`), 400, ""},
 	} {
 		for _, native := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/native=%v", tc.name, native), func(t *testing.T) {
@@ -152,16 +158,16 @@ func TestMessagesTranslationRefusesWhatItWouldLose(t *testing.T) {
 				w := postMessages(t, srv, "/v1/messages", r7CustA,
 					`{"model":"org-model-2","max_tokens":`+tc.maxTokens+`,"messages":`+tc.messages+`}`)
 				if native {
-					if w.Code != http.StatusOK || up.count() != 1 {
-						t.Fatalf("native pass-through changed: status=%d calls=%d body=%s", w.Code, up.count(), w.Body)
+					if w.Code != http.StatusOK || up.count() != 1 || w.Header().Get("x-agentcc-translation-drops") != "" {
+						t.Fatalf("native pass-through changed: status=%d calls=%d headers=%v body=%s", w.Code, up.count(), w.Header(), w.Body)
 					}
 					return
 				}
-				if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"type":"invalid_request_error"`) || !strings.Contains(w.Body.String(), tc.want) {
-					t.Fatalf("status=%d body=%s; want 400 saying %q", w.Code, w.Body, tc.want)
+				if w.Code != tc.status || w.Header().Get("x-agentcc-translation-drops") != tc.drops {
+					t.Fatalf("status=%d drops=%q body=%s; want %d %q", w.Code, w.Header().Get("x-agentcc-translation-drops"), w.Body, tc.status, tc.drops)
 				}
-				if up.count() != 0 {
-					t.Fatalf("refused request reached the provider %d times", up.count())
+				if refused := tc.status != http.StatusOK; refused != strings.Contains(w.Body.String(), "search_result blocks can't be sent") || refused != (up.count() == 0) {
+					t.Fatalf("%d calls, body %s", up.count(), w.Body)
 				}
 			})
 		}
