@@ -1,10 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   TracerTopicsSessionsListResponse,
   TracerTopicsTranscriptListResponse,
+  TracerTopicsVerdictsCreateResponse,
+  TracerTopicsVerdictsListResponse,
 } from "src/generated/api-contracts/api.zod";
 import { validateContractedRequestConfig } from "src/api/contracts/openapi-contract";
+
+const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock("src/utils/axios", () => ({ default: http }));
+
 import { sessionsParams } from "../../explore/api/topicSessionsApi";
+import { saveVerdict } from "../../explore/api/verdictsApi";
+import { RIGHT, WRONG } from "../verdictModel";
 import { answer, found, refund, said } from "./conversations";
 
 const transcript = (result) =>
@@ -124,5 +132,97 @@ describe("the generated check of a conversation", () => {
     const list = { total: 2, next_cursor: null, daily: null };
     const rows = [row, { ...row, unit_id: "u2", diagnosis: found() }];
     expect(sessions({ ...list, rows }).rows).toEqual(rows);
+  });
+});
+
+describe("what people say of a reading", () => {
+  const PROJECT = "8f3a51c2-0000-4000-8000-0000000000aa";
+  const url = "/tracer/topics/verdicts/";
+  const right = {
+    verdict: "right",
+    nothing_broke: false,
+    turn: null,
+    by: { id: "u1", name: "Asha" },
+    mine: true,
+    at: "2026-12-26T14:02:00.123456+00:00",
+  };
+  // Of somebody whose account is gone.
+  const wrong = { ...right, verdict: "wrong", turn: 6, by: null, mine: false };
+
+  it.each([
+    ["right", RIGHT],
+    ["wrong", WRONG],
+    ["nothing broke", { ...WRONG, nothing_broke: true }],
+    ["another turn", { ...WRONG, turn: 6 }],
+    ["taken back", null],
+  ])("is known to the contract when it is sent: %s", async (_, word) => {
+    let sent = null;
+    http.post.mockImplementationOnce((to, data) => {
+      sent = { method: "post", url: to, data };
+      return Promise.resolve({ data: { result: null } });
+    });
+    await saveVerdict({
+      projectId: PROJECT,
+      lens: "want",
+      id: "s1",
+      // As the server writes it.
+      readAt: "2026-12-21T00:00:00.123456+00:00",
+      word,
+    });
+    expect(sent.url).toBe(url);
+    const result = validateContractedRequestConfig(sent);
+    expect(result).toMatchObject({ ok: true });
+    expect(result.skipped).toBeUndefined();
+  });
+
+  it("is known to the contract when it is asked for", () => {
+    const params = { project_id: PROJECT, unit_id: "s1", lens: "want" };
+    const checked = (extra) =>
+      validateContractedRequestConfig({
+        method: "get",
+        url,
+        params: { ...params, ...extra },
+      });
+    expect(checked()).toMatchObject({ ok: true });
+    expect(checked().skipped).toBeUndefined();
+    expect(checked({ read_at: "now" }).ok).toBe(false);
+  });
+
+  it("comes with every field, null where nothing is known", () => {
+    const result = {
+      unit_id: "s1",
+      lens: "want",
+      read_at: "2026-12-21T00:00:00+00:00",
+      verdicts: [right, wrong],
+    };
+    const body = { status: true, result };
+    expect(TracerTopicsVerdictsListResponse.parse(body)).toEqual(body);
+    expect(TracerTopicsVerdictsCreateResponse.parse(body)).toEqual(body);
+    const words = [right, wrong];
+    expect(transcript(refund({ verdicts: words })).verdicts).toEqual(words);
+  });
+
+  it("stands on a row, and is counted with the ids", () => {
+    const list = { total: 1, rows: [], next_cursor: null, daily: null };
+    const row = (verdict) => ({
+      unit_id: "u1",
+      started_at: null,
+      outcome: "unclear",
+      user_id: "",
+      chips: [],
+      ask: "",
+      broke_reply: "",
+      broke_turn: null,
+      summary: "",
+      moved_out: false,
+      diagnosis: found({ verdict }),
+    });
+    const rows = [row(null), row(right), row(wrong)];
+    expect(sessions({ ...list, rows }).rows).toEqual(rows);
+    const checked = { total: 9, right: 8 };
+    expect(sessions({ ...list, ids: ["u1"], checked }).checked).toEqual(
+      checked,
+    );
+    expect(sessions({ ...list, checked: null }).checked).toBeNull();
   });
 });

@@ -456,14 +456,19 @@ const NULLABLE_REFS = {
   TopicTranscriptTurn: ["tool"],
   TopicTranscriptLinks: [],
   TopicTranscriptExchange: [],
-  TopicDiagnosis: [],
+  // Nobody checked it; somebody whose account is gone; no turn named.
+  TopicDiagnosis: ["verdict"],
+  TopicVerdict: ["by"],
+  // Null takes back what one said before.
+  TopicVerdictRequest: [],
   TopicDiagnosisQuote: [],
   TopicDiagnosisMetrics: [],
   TopicDiagnosisEval: [],
   // A card of a unit marked deleted has no diagnosis; only the list of those
-  // that ended badly counts days, and a last page has no next one.
+  // that ended badly counts days, only the ids say how many are checked, and a
+  // last page has no next one.
   TopicExampleCard: ["diagnosis"],
-  TopicSessions: ["daily"],
+  TopicSessions: ["daily", "checked"],
   // Dataset table columns and upload progress carry null for unset column
   // flags/scores and unreached lifecycle timestamps or error messages.
   DatasetTableColumn: [],

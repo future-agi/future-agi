@@ -128,6 +128,7 @@ from tracer.models.topics import (
     TopicConfig,
     TopicMapLayout,
     TopicMapPoint,
+    TopicReadingVerdict,
     TopicReviewItem,
     TopicSessionFact,
     TopicTaxonomyVersion,
@@ -4647,11 +4648,12 @@ def reset(projects: list[Project], batch: int) -> int:
     removed += results.delete()[0]
     for project in projects:
         pid = project.id
-        # The map's points and the assignments are the only rows that point
-        # at a fact, and nothing points at them: of the three tables,
-        # hundreds of thousands of rows at full size, those two go in one
-        # statement each, first, and the facts, which Django's cascade reads
-        # before it deletes them, ``batch`` at a time by id.
+        # The map's points, the assignments and what people said of the
+        # readings are the only rows that point at a fact, and nothing points
+        # at them: they go in one statement each, first, and the facts, which
+        # Django's cascade reads before it deletes them, hundreds of thousands
+        # at full size, ``batch`` at a time by id.
+        removed += _delete_project_rows(TopicReadingVerdict, pid, batch)
         removed += _delete_project_rows(TopicMapPoint, pid, batch)
         removed += TopicMapLayout._base_manager.filter(project_id=pid).delete()[0]
         removed += _delete_project_rows(TopicAssignment, pid, batch)

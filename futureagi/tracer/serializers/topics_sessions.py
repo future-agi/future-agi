@@ -16,6 +16,7 @@ from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
 
 from tracer.serializers.filters import SessionFilterListField
+from tracer.serializers.topics_verdicts import TopicVerdictSerializer
 
 DEFAULT_WINDOW = timedelta(days=7)
 MAX_WINDOW = timedelta(days=93)
@@ -172,6 +173,9 @@ class TopicDiagnosisSerializer(serializers.Serializer):
     read_at = serializers.CharField(allow_null=True)
     metrics = TopicDiagnosisMetricsSerializer()
     evals = TopicDiagnosisEvalSerializer(many=True)
+    # Additive, on the rows of a list: the newest word of a person on this
+    # reading; null when nobody checked it.
+    verdict = TopicVerdictSerializer(required=False, allow_null=True)
 
 
 class TopicExampleCardSerializer(serializers.Serializer):
@@ -199,6 +203,14 @@ class TopicSessionsDaySerializer(serializers.Serializer):
     this_week = serializers.BooleanField()
 
 
+class TopicSessionsCheckedSerializer(serializers.Serializer):
+    """How many of the units somebody checked, and of how many the newest word
+    is that the reading is right."""
+
+    total = serializers.IntegerField()
+    right = serializers.IntegerField()
+
+
 class TopicSessionsSerializer(serializers.Serializer):
     total = serializers.IntegerField()
     rows = TopicExampleCardSerializer(many=True)
@@ -207,6 +219,7 @@ class TopicSessionsSerializer(serializers.Serializer):
     daily = TopicSessionsDaySerializer(many=True, allow_null=True)
     # kind=ids only.
     ids = serializers.ListField(child=serializers.CharField(), required=False)
+    checked = TopicSessionsCheckedSerializer(required=False, allow_null=True)
 
 
 class TopicSessionsResponseSerializer(serializers.Serializer):
@@ -314,6 +327,8 @@ class TopicTranscriptSerializer(serializers.Serializer):
     reading = TopicTranscriptReadingSerializer(required=False, allow_null=True)
     # Additive: what its reading found; null for a unit no reading is kept of.
     diagnosis = TopicDiagnosisSerializer(required=False, allow_null=True)
+    # Additive: what people say of that reading, the newest word first.
+    verdicts = TopicVerdictSerializer(many=True, required=False)
     # Additive: when each exchange began, how long it took and its trace.
     exchanges = TopicTranscriptExchangeSerializer(many=True, required=False)
 

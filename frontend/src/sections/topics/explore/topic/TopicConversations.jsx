@@ -32,6 +32,7 @@ import {
   wantedOf,
 } from "../../conversation/readerWords";
 import { useOpened } from "../../conversation/useConversationWalk";
+import { rowWords } from "../../conversation/verdictWords";
 import { useTopicSessions } from "../api/topicSessionsApi";
 import { compactCount } from "../live/liveModel";
 import { shortDay } from "../exploreModel";
@@ -306,7 +307,12 @@ function ConversationCard({ item, one, labels, open, canEdit, onRemove }) {
             component="span"
             sx={{ typography: "s1", color: "text.tertiary", ml: "auto" }}
           >
-            {shortDay(item.started_at)}
+            {[
+              rowWords(item.diagnosis?.verdict, item.diagnosis?.broke_turn),
+              shortDay(item.started_at),
+            ]
+              .filter(Boolean)
+              .join(", ")}
           </Box>
         </Box>
         <CardWords item={item} one={one} />

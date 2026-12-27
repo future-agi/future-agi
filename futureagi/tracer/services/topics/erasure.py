@@ -298,8 +298,8 @@ def _check_read_again(project_id) -> None:
 
 def erase_project(project_id, *, accept_loss: bool = False) -> int:
     """Removes for good all that Topics made of the project: its readings,
-    tombstoned ones included, their places on the maps, its topics and the
-    suggestions for new ones. Topics must be off (TopicsOn otherwise). Turned
+    tombstoned ones included, what people said of them, their places on the
+    maps, its topics and the suggestions for new ones. Topics must be off (TopicsOn otherwise). Turned
     on again, it finds the topics anew and reads the last 30 days from the
     start, up to BACKFILL_MAX_UNITS sessions; where that would leave out what
     Topics holds of them, nothing is erased (NotReadAgain) unless
@@ -313,6 +313,7 @@ def erase_project(project_id, *, accept_loss: bool = False) -> int:
         TopicConfig,
         TopicMapLayout,
         TopicMapPoint,
+        TopicReadingVerdict,
         TopicReviewItem,
         TopicSessionFact,
         TopicTaxonomyVersion,
@@ -336,7 +337,7 @@ def erase_project(project_id, *, accept_loss: bool = False) -> int:
         with transaction.atomic():
             _lock_off(project_id)
             ids = list(oldest[:CHUNK])
-            for read_from in (TopicMapPoint, TopicAssignment):
+            for read_from in (TopicMapPoint, TopicAssignment, TopicReadingVerdict):
                 erased += read_from._base_manager.filter(fact_id__in=ids).delete()[0]
             erased += facts.filter(pk__in=ids).only("pk").delete()[0]
         if len(ids) < CHUNK:

@@ -32,6 +32,7 @@ from tracer.views.topics import (
     split,
     topic,
     track,
+    verdicts,
 )
 
 urlpatterns = [
@@ -83,6 +84,11 @@ urlpatterns = [
         "topics/transcript/",
         sessions.TopicTranscriptView.as_view(),
         name="topics-transcript",
+    ),
+    path(
+        "topics/verdicts/",
+        verdicts.TopicVerdictsView.as_view(),
+        name="topics-verdicts",
     ),
     path("topics/split/", split.TopicSplitView.as_view(), name="topics-split"),
     path(

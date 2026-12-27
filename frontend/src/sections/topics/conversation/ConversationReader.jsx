@@ -56,7 +56,12 @@ import {
   titleOf,
   wantedOf,
 } from "./readerWords";
+import { VerdictProvider } from "./ReadingVerdict";
 import useReaderPlace, { isLow, light, stillAt } from "./useReaderPlace";
+import { useVerdict } from "./verdictContext";
+import { isQuiet, isWrong } from "./verdictModel";
+import { verdictSx } from "./verdictStyles";
+import { brokeNow, stateWords } from "./verdictWords";
 
 // One conversation, read beside what its reading found: the same component
 // for the topic page's drawer and the map's. The claim stands at the left,
@@ -673,7 +678,8 @@ const Body = React.forwardRef(function Body(
     ),
     [model, view.shown, N, nextName, onNext, wide, actions, moved],
   );
-  const region = `The ${model.one}${N ? `, ${count(model.of, "turn")}` : ""}${model.brokeAt ? `, broke in turn ${noOf(model, model.brokeAt)}` : ""}`;
+  const brokeAt = brokeNow(model, useVerdict());
+  const region = `The ${model.one}${N ? `, ${count(model.of, "turn")}` : ""}${brokeAt ? `, broke in turn ${noOf(model, brokeAt)}` : ""}`;
   const scrolled = useRef(null);
   scrolled.current = (event) => {
     if (event.target === place.scroller()) place.onScroll(onMoved);
@@ -781,9 +787,11 @@ function Waiting({
               <p className="why" id="reader-why" dir="auto">
                 {sentenceOf(diagnosis, one)}
               </p>
-              <p className="state" id="reader-state">
-                AI reading, not reviewed.
-              </p>
+              <div className="review">
+                <p className="state" id="reader-state">
+                  {stateWords(diagnosis.verdict, diagnosis.broke_turn)}
+                </p>
+              </div>
             </>
           ) : (
             <>
@@ -966,6 +974,7 @@ export default function ConversationReader({
   id,
   status,
   data = null,
+  verdict = null,
   message,
   known = null,
   one = "session",
@@ -1272,6 +1281,10 @@ export default function ConversationReader({
       say(`${cap(one)} ID copied`);
     },
   };
+  // The newest word on the reading: while it loads, what its row knows.
+  const word = model ? verdict?.newest : known?.diagnosis?.verdict;
+  const readAt = model?.brokeAt ? noOf(model, model.brokeAt) : null;
+  const brokeAt = model ? readAt : known?.diagnosis?.broke_turn ?? null;
   return (
     // The letters, the marks and the buttons in it are what one presses;
     // these handlers only look after the focus and the light.
@@ -1283,7 +1296,9 @@ export default function ConversationReader({
       data-tight={tight ? "" : undefined}
       data-one={model && model.turns.length < 2 ? "" : undefined}
       data-unfounded={model?.unfounded ? "" : undefined}
-      sx={readerSx}
+      data-wrong={isWrong(word) ? "" : undefined}
+      data-quiet={isQuiet(word, brokeAt) ? "" : undefined}
+      sx={[readerSx, verdictSx]}
       onClick={onClick}
       onMouseOver={onPoint}
       onFocus={onPoint}
@@ -1327,23 +1342,25 @@ export default function ConversationReader({
         />
       )}
       {model && (
-        <Body
-          key={`${id}-${wide ? "two" : "one"}`}
-          ref={body}
-          model={model}
-          wide={wide}
-          kept={kept()}
-          startTurn={startTurn}
-          takeFocus={takeFocus}
-          actions={actions}
-          moved={moved}
-          observe={observe}
-          copyLink={copyTurn}
-          nextName={nameAt(1)}
-          onNext={onNext}
-          onMoved={passing.current ? undefined : seen}
-          say={say}
-        />
+        <VerdictProvider model={model} verdict={verdict} root={root} say={say}>
+          <Body
+            key={`${id}-${wide ? "two" : "one"}`}
+            ref={body}
+            model={model}
+            wide={wide}
+            kept={kept()}
+            startTurn={startTurn}
+            takeFocus={takeFocus}
+            actions={actions}
+            moved={moved}
+            observe={observe}
+            copyLink={copyTurn}
+            nextName={nameAt(1)}
+            onNext={onNext}
+            onMoved={passing.current ? undefined : seen}
+            say={say}
+          />
+        </VerdictProvider>
       )}
       {listOpen && walk && (
         <ReaderList
@@ -1376,6 +1393,8 @@ ConversationReader.propTypes = {
   id: PropTypes.string.isRequired,
   status: PropTypes.oneOf(["loading", "failed", "gone", "ready"]).isRequired,
   data: PropTypes.object,
+  // What people say of its reading (useVerdicts); null where nobody can.
+  verdict: PropTypes.object,
   // The server's words for a conversation that is gone.
   message: PropTypes.string,
   known: PropTypes.object,

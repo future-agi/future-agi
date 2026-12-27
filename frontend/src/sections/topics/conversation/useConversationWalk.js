@@ -53,8 +53,9 @@ export function useOpened(topicId) {
 /**
  * The walk through a topic's conversations from the one that is open.
  * `range` is the page's window and filters, `endedBadly` goes only through
- * those that did. Returns `{ids, total, index, stand, rowAt, prevId, nextId,
- * show, counts}`: `index` is -1 for one that is not in the list and null
+ * those that did. Returns `{ids, total, checked, index, stand, rowAt, prevId,
+ * nextId, show, counts}`: `checked` is how many of the list people checked
+ * and found right; `index` is -1 for one that is not in the list and null
  * until the list is known; `stand` is its place, or that of the next one
  * where it is not in it; `rowAt(i)` is a row when it was read; `show(pages)`
  * reads the rows of these pages with their words, for the list itself, and
@@ -152,6 +153,7 @@ export default function useConversationWalk({
   return {
     ids: ids ?? [],
     total: list.data?.total ?? 0,
+    checked: list.data?.checked ?? null,
     index,
     stand,
     rowAt,

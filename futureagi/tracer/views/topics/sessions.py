@@ -38,7 +38,7 @@ from tracer.serializers.topics_sessions import (
     TopicTranscriptResponseSerializer,
     encode_cursor,
 )
-from tracer.services.topics import store, transcript
+from tracer.services.topics import store, transcript, verdicts
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
@@ -233,17 +233,26 @@ def pick_examples(facts: list) -> list:
     )
 
 
-def _diagnoses(project, unit: str, facts: list) -> dict:
-    """What each fact's reading found, by the fact's id; None for a unit
-    marked deleted, whose reading is on its way out too."""
+def _diagnoses(project, unit: str, facts: list, said: dict | None = None) -> dict:
+    """What each fact's reading found, by the fact's id, with the newest word
+    of a person on it (``said``: ``verdicts.newest``); None for a unit marked
+    deleted, whose reading is on its way out too."""
     gone = transcript.marked_deleted(project.id, unit, [f.unit_id for f in facts])
     kept = [fact for fact in facts if str(fact.unit_id) not in gone]
     names = transcript.eval_names(project, kept)
-    found = {fact.pk: transcript.diagnosis(fact, names) for fact in kept}
+    found = {
+        fact.pk: {
+            **transcript.diagnosis(fact, names),
+            "verdict": (said or {}).get(fact.pk),
+        }
+        for fact in kept
+    }
     return {fact.pk: found.get(fact.pk) for fact in facts}
 
 
-def _example_cards(project, unit: str, facts: list) -> list[dict]:
+def _example_cards(
+    project, unit: str, facts: list, said: dict | None = None
+) -> list[dict]:
     """The cards with the ask and the reply read from each unit's text;
     a unit that can't be read keeps its reading's words."""
     try:
@@ -253,7 +262,7 @@ def _example_cards(project, unit: str, facts: list) -> list[dict]:
             "topic_examples_unread", project_id=str(project.id), units=len(facts)
         )
         loaded = {}
-    diagnoses = _diagnoses(project, unit, facts)
+    diagnoses = _diagnoses(project, unit, facts, said)
     cards = []
     for fact in facts:
         text = loaded.get(transcript.canonical_unit_id(unit, fact.unit_id))
@@ -369,6 +378,7 @@ class TopicSessionsView(TopicsLicenseRequired, APIView):
         if kind == "ids":
             ordered = rows.order_by("-started_at", "-id")
             ids = list(ordered.values_list("unit_id", flat=True)[: data["limit"]])
+            unfiltered = self._rows(project, topic, (start, end), None, data)
             return self._gm.success_response(
                 {
                     "total": rows.count(),
@@ -376,6 +386,9 @@ class TopicSessionsView(TopicsLicenseRequired, APIView):
                     "next_cursor": None,
                     "daily": None,
                     "ids": ids,
+                    "checked": verdicts.checked(
+                        project, topic.lens, unfiltered, matched
+                    ),
                 }
             )
 
@@ -390,7 +403,12 @@ class TopicSessionsView(TopicsLicenseRequired, APIView):
             return self._gm.success_response(
                 {
                     "total": rows.count(),
-                    "rows": _example_cards(project, unit, picks),
+                    "rows": _example_cards(
+                        project,
+                        unit,
+                        picks,
+                        verdicts.newest(project, topic.lens, picks, request.user),
+                    ),
                     "next_cursor": None,
                     "daily": None,
                 }
@@ -428,10 +446,11 @@ class TopicSessionsView(TopicsLicenseRequired, APIView):
                 last = page[-1]
                 next_cursor = encode_cursor(last.started_at, last.id)
         facts = [row.fact for row in page if row.fact is not None]
+        said = verdicts.newest(project, topic.lens, facts, request.user)
         if data["words"]:
-            cards = _example_cards(project, unit, facts)
+            cards = _example_cards(project, unit, facts, said)
         else:
-            found = _diagnoses(project, unit, facts)
+            found = _diagnoses(project, unit, facts, said)
             cards = [example_card(fact, diagnosis=found[fact.pk]) for fact in facts]
         return self._gm.success_response(
             {
@@ -557,6 +576,9 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
                 "content_unavailable": unavailable,
                 "reading": reading,
                 "diagnosis": found,
+                "verdicts": verdicts.of_reading(project, lens, fact, request.user)
+                if fact
+                else [],
                 "exchanges": []
                 if missing
                 else transcript.exchanges(project.id, text.get("exchanges")),

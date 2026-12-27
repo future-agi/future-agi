@@ -19,6 +19,7 @@ import {
 } from "./readerWords";
 import { Press } from "./ReaderParts";
 import { WALK_PAGE } from "./useConversationWalk";
+import { rowWords, tally } from "./verdictWords";
 
 // The conversations of the topic. Beside two columns the list takes the
 // place of the claim, so the words that broke stay in sight, and the arrow
@@ -60,7 +61,9 @@ export const ConversationRow = React.forwardRef(function ConversationRow(
     >
       <span className="t">{name}</span>
       <span className={`o${row?.outcome === usual ? " usual" : ""}`}>
-        {[outcome, day].filter(Boolean).join(", ")}
+        {[rowWords(diagnosis?.verdict, diagnosis?.broke_turn), outcome, day]
+          .filter(Boolean)
+          .join(", ")}
       </span>
       {ask && !same(ask, name) && (
         <span className="a">
@@ -207,6 +210,7 @@ export default function ReaderList({
     setLine(to1);
   };
 
+  const checks = tally(walk.checked, total);
   const seen = ids.filter((id) => opened.has(id)).length;
   const next =
     ids.find((id, k) => k > here && !opened.has(id)) ??
@@ -287,7 +291,10 @@ export default function ReaderList({
         </div>
       )}
       <div className="lh">
-        <p>{`${grouped(seen)} of ${grouped(total)} opened`}</p>
+        <div>
+          <p>{`${grouped(seen)} of ${grouped(total)} opened`}</p>
+          {checks && <p>{checks}</p>}
+        </div>
         {next && (
           <Press className="text" onClick={() => onPick(next)}>
             <Iconify icon="solar:alt-arrow-down-linear" width={12} />

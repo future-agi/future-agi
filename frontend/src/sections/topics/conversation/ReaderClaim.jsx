@@ -13,7 +13,7 @@ import {
   chooseTurns,
   folds,
   gapName,
-  isBorneOut,
+  isRedAt,
   MANY,
   misfits,
   noOf,
@@ -24,6 +24,9 @@ import { useReader } from "./readerContext";
 import { CutTip, Door, Letter, Press, Square } from "./ReaderParts";
 import { count, find, same, sizeOf, tidy, tied } from "./readerText";
 import { dayAndClock, lasted, money } from "./readerWords";
+import { BrokeByLine, VerdictLine } from "./ReadingVerdict";
+import { useVerdict } from "./verdictContext";
+import { brokeNow, hereName, hereWords } from "./verdictWords";
 
 // The claim: what went wrong, in a few words and in a sentence, who says so,
 // what does not fit, what the user wanted and how it ended. Beside two
@@ -100,11 +103,7 @@ Sentence.propTypes = { id: PropTypes.string, letters: PropTypes.bool };
 
 export const State = ({ id }) => {
   const { model } = useReader();
-  return model.unread ? null : (
-    <p className="state" id={id}>
-      AI reading, not reviewed.
-    </p>
-  );
+  return model.unread ? null : <VerdictLine id={id} />;
 };
 State.propTypes = { id: PropTypes.string };
 
@@ -430,9 +429,9 @@ function TurnLine({ x, reading, first }) {
   const { model, act } = useReader();
   const { said } = under(model, x.n);
   const isUser = x.first.role === "user";
-  const broke = x.n === model.brokeAt;
+  const here = hereName(model, x.n, useVerdict());
   const further = said && (find(said.msg.text, said.q)?.a ?? 0) > 3;
-  const name = `Turn ${x.no}${broke ? ", broke here" : ""}${withQuotes(model, x.msgs)}: ${x.says.slice(0, 160)}`;
+  const name = `Turn ${x.no}${here}${withQuotes(model, x.msgs)}: ${x.says.slice(0, 160)}`;
   return (
     <CutTip>
       <Press
@@ -484,6 +483,7 @@ Note.propTypes = { children: PropTypes.node, mark: PropTypes.string };
  */
 function Lines({ reading, room }) {
   const { model, act } = useReader();
+  const verdict = useVerdict();
   const quiet =
     model.brokeAt === model.turns.length && Boolean(model.msgs.at(-1)?.broke);
   const free = room - (quiet ? QUOTE : 0);
@@ -491,10 +491,11 @@ function Lines({ reading, room }) {
     const { rest, bare } = under(model, n);
     const { unseen } = model.turns[n - 1];
     const noted = unseen !== (model.turns[n - 2]?.unseen ?? null);
+    const named = verdict.at === n && n !== model.brokeAt;
     return (
       LINE +
       (noted ? QUOTE : 0) +
-      QUOTE * (rest.length + (bare ? 1 : 0)) +
+      QUOTE * (rest.length + (bare || named ? 1 : 0)) +
       (two ? 18 * rest.filter(isLong).length : 0)
     );
   };
@@ -508,6 +509,7 @@ function Lines({ reading, room }) {
     gap: LINE,
     room: Math.max(free, LEAST_ROOM),
     reading,
+    also: verdict.at,
   });
   const onKeyDown = useArrows(reading);
   const shown = items.includes(reading);
@@ -555,7 +557,7 @@ function Lines({ reading, room }) {
             {bare && (
               <li>
                 <Press
-                  className={`tl qt bare${isBorneOut(model) ? " red" : ""}`}
+                  className={`tl qt bare${isRedAt(model, n, verdict) ? " red" : ""}`}
                   data-go={n}
                   data-at="reply"
                   tabIndex={-1}
@@ -564,7 +566,7 @@ function Lines({ reading, room }) {
                   <span className="n">
                     <Iconify icon="solar:danger-circle-linear" width={14} />
                   </span>
-                  <span className="t">Broke here</span>
+                  <span className="t">{hereWords(model, n, verdict)}</span>
                 </Press>
               </li>
             )}
@@ -576,7 +578,7 @@ function Lines({ reading, room }) {
                     data-v={v.n}
                     data-to="words"
                     tabIndex={-1}
-                    aria-label={`Quote ${v.n}, ${aboutQuote(model, v)}: ${tidy(v.q)}`}
+                    aria-label={`Quote ${v.n}, ${aboutQuote(model, v, verdict)}: ${tidy(v.q)}`}
                     onClick={(event) =>
                       act.toWords(v.n, { mouse: event.detail > 0 })
                     }
@@ -593,6 +595,7 @@ function Lines({ reading, room }) {
                 </CutTip>
               </li>
             ))}
+            <BrokeByLine n={n} />
           </React.Fragment>
         );
       })}
@@ -690,6 +693,8 @@ Claim.propTypes = {
 /** One column: the turns as numbers, with the letters of their quotes. */
 export function Rail({ reading, allOpen }) {
   const { model, act } = useReader();
+  const verdict = useVerdict();
+  const brokeAt = brokeNow(model, verdict);
   const ref = useRef(null);
   const [room, setRoom] = useState(() => roomAtFirst(model));
   useLayoutEffect(() => {
@@ -709,10 +714,11 @@ export function Rail({ reading, allOpen }) {
       Math.max(28, String(noOf(model, n)).length * 7 + 12) +
       2 +
       18 * quotesOf(model, model.turns[n - 1].msgs).length +
-      (n === model.brokeAt ? 40 : 0),
+      (n === brokeAt ? 40 : 0),
     gap: LINE,
     room,
     reading,
+    also: brokeAt,
   });
   const shown = items.includes(reading);
   return (
@@ -742,7 +748,7 @@ export function Rail({ reading, allOpen }) {
             );
           }
           const x = model.turns[n - 1];
-          const broke = n === model.brokeAt;
+          const broke = n === brokeAt;
           const lost =
             k > 0 && items[k - 1] === n - 1 && x.no - noOf(model, n - 1) > 1;
           return (
@@ -754,11 +760,11 @@ export function Rail({ reading, allOpen }) {
               )}
               <Tooltip title={x.says.slice(0, 110)} arrow>
                 <Press
-                  className={broke && isBorneOut(model) ? "red" : ""}
+                  className={broke && isRedAt(model, n, verdict) ? "red" : ""}
                   data-go={n}
                   tabIndex={n === reading || (!shown && !k) ? 0 : -1}
                   aria-current={n === reading ? "true" : undefined}
-                  aria-label={`Turn ${x.no}${broke ? ", broke here" : ""}${withQuotes(model, x.msgs)}`}
+                  aria-label={`Turn ${x.no}${hereName(model, n, verdict)}${withQuotes(model, x.msgs)}`}
                   onClick={(event) => act.openTurn(n, event.detail === 0)}
                 >
                   <span className="no1">{x.no}</span>

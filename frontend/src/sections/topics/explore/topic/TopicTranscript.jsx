@@ -9,6 +9,7 @@ import { nameOf } from "../../conversation/readerWords";
 import useConversationWalk, {
   useOpened,
 } from "../../conversation/useConversationWalk";
+import useVerdicts from "../../conversation/useVerdicts";
 import { useTranscript } from "../api/topicSessionsApi";
 import { conversationLink, focusConversation } from "./conversationMark";
 
@@ -110,13 +111,23 @@ export default function TopicTranscript({
     endedBadly: badly,
     loaded: loaded || query.isError,
   });
+  const { verdict, over } = useVerdicts({
+    projectId,
+    topicId,
+    lens,
+    id,
+    data,
+    at: query.dataUpdatedAt,
+    can: canEdit,
+  });
+  const rowAt = (k) => over(walk.rowAt(k));
   let status = "loading";
   if (gone) status = "gone";
   else if (query.isError) status = "failed";
   else if (loaded) status = "ready";
 
   const isMoved = Boolean(moved[id]);
-  const row = walk.index >= 0 ? walk.rowAt(walk.index) ?? known : known;
+  const row = (walk.index >= 0 && rowAt(walk.index)) || over(known);
   // Until the words are there the same actions stand in the same place, as
   // far as its row in the list knows them, and can't be pressed.
   const waits = status === "loading" || status === "failed";
@@ -199,13 +210,14 @@ export default function TopicTranscript({
         id={String(id)}
         status={status}
         data={data}
+        verdict={verdict}
         message={query.error?.message}
         known={row}
         one={unitOne}
         labels={labels}
         topicName={topicName}
         startTurn={turn}
-        walk={{ ...walk, badly, onBadly: setBadly }}
+        walk={{ ...walk, rowAt, badly, onBadly: setBadly }}
         opened={opened}
         onOpened={onOpened}
         onOpen={show}

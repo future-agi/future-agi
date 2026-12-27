@@ -41,6 +41,13 @@ const transcript = vi.hoisted(() => ({
 vi.mock("../../api/topicSessionsApi", () => ({
   useTranscript: () => transcript.read,
 }));
+// What people say of a reading has its own tests.
+const verdicts = vi.hoisted(() => ({
+  asked: vi.fn(() => ({ verdict: null })),
+}));
+vi.mock("../../../conversation/useVerdicts", () => ({
+  default: verdicts.asked,
+}));
 vi.mock("notistack", () => ({
   enqueueSnackbar: vi.fn(),
   closeSnackbar: vi.fn(),
@@ -1999,6 +2006,42 @@ describe("a dot read over the map", () => {
       expect.objectContaining({ id: "Refunds" }),
       point.id,
     );
+  });
+
+  it("says what people found of its reading, and takes one's own answer", () => {
+    const data = refund({
+      topic: { id: "Refunds", name: "Refunds", lens: "want" },
+    });
+    transcript.read = { isLoading: false, data, dataUpdatedAt: 7 };
+    const said = {
+      verdict: "wrong",
+      nothing_broke: true,
+      turn: null,
+      by: { id: "a", name: "Asha" },
+      mine: false,
+      at: "2026-12-26T14:02:00Z",
+    };
+    const say = vi.fn();
+    verdicts.asked.mockReturnValue({
+      verdict: { list: [said], newest: said, mine: null, can: true, say },
+    });
+    reader();
+    expect(verdicts.asked).toHaveBeenLastCalledWith({
+      projectId: "p1",
+      topicId: "Refunds",
+      lens: "want",
+      id: point.id,
+      data,
+      at: 7,
+      can: true,
+    });
+    const drawer = screen.getByRole("dialog");
+    expect(drawer).toHaveTextContent("Asha: wrong, nothing broke.");
+    fireEvent.click(within(drawer).getByRole("button", { name: "Right" }));
+    expect(say).toHaveBeenCalledWith(
+      expect.objectContaining({ verdict: "right" }),
+    );
+    verdicts.asked.mockReturnValue({ verdict: null });
   });
 
   it("offers a retry when the conversation cannot be read", () => {

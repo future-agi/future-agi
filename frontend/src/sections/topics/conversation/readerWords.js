@@ -1,4 +1,5 @@
 import { count, letters, same, plain } from "./readerText";
+import { isQuiet } from "./verdictModel";
 
 // Which sentence is made from which stored field, for the reader, the list
 // of conversations and the cards of a topic. A missing field falls back on
@@ -172,11 +173,15 @@ export function nameOf(diagnosis, { ask = "", id = "", one = "session" } = {}) {
 }
 
 /** The quote that stands for a conversation in a list: the words that broke,
- * else the first of a reading that found a failure. */
+ * else the first of a reading that found a failure. Nothing broke there, by
+ * the newest word of a person, once that finds the reading wrong. */
 export function quoteOf(diagnosis) {
   if (!isRead(diagnosis)) return null;
   const quotes = diagnosis.quotes ?? [];
   const broke = quotes.find((quote) => quote.broke);
+  if (broke && isQuiet(diagnosis.verdict, diagnosis.broke_turn)) {
+    return { ...broke, broke: false };
+  }
   return broke || (diagnosis.failure_present ? quotes[0] : null) || null;
 }
 

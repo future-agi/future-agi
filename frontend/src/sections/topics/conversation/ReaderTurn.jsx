@@ -55,6 +55,13 @@ import {
   moment,
   sameDay,
 } from "./readerWords";
+import {
+  BrokeBy,
+  BrokeWords,
+  ItBrokeHere,
+  NothingBroke,
+} from "./ReadingVerdict";
+import { useVerdict } from "./verdictContext";
 
 // One turn of the conversation: what the user said in a bubble at the right,
 // the agent's tool calls as one joined list, its reply as plain text at the
@@ -488,17 +495,18 @@ NoneQuoted.propTypes = { back: PropTypes.object, first: PropTypes.object };
 
 function BrokeHere({ message = null }) {
   const { model } = useReader();
-  const { lost, none, back, first, red } = brokeNotes(model, message);
+  const notes = brokeNotes(model, message, useVerdict());
+  const { lost, none, back, first, red } = notes;
   const reason = model.mute ? "the agent did not answer" : reasonOf(model);
   return (
     <div className={`here${red ? "" : " off"}`}>
       <h4 className="what">
         <Iconify icon="solar:danger-circle-linear" width={16} />
         <span dir="ltr">
-          <strong>Broke here</strong>
-          {reason && `: ${reason}`}
+          <BrokeWords reason={reason} />
         </span>
       </h4>
+      <NothingBroke />
       {message && <Checked message={message} />}
       {message && <Counted />}
       {lost.length > 0 && (
@@ -686,6 +694,7 @@ function Reply({ message, x, open, onFolds, ...view }) {
       className={`reply${open ? " open" : ""}${message.broke ? " broke" : ""}`}
       data-m={message.index}
     >
+      <BrokeBy message={message} x={x} />
       {message === model.broken ? (
         <BrokeHere message={message} />
       ) : (
@@ -737,6 +746,7 @@ function Foot({ x, said, long, whole, raw }) {
           Fold the reply
         </Fold>
       )}
+      <ItBrokeHere x={x} />
       {model.turns.length > 1 && x.latency > 0 && (
         <span className="facts" dir="ltr">
           <span>{`${(x.latency / 1000).toFixed(1)} s`}</span>
@@ -808,6 +818,7 @@ function partsOf(x) {
  */
 function Turn({ x, view, begins, after }) {
   const { model } = useReader();
+  const verdict = useVerdict();
   const [folded, setFolded] = useState({});
   const parts = useMemo(() => partsOf(x), [x]);
   const broke = x.n === model.brokeAt;
@@ -838,7 +849,7 @@ function Turn({ x, view, begins, after }) {
       aria-labelledby={`turn-${x.n}-name`}
     >
       <h3 className="sr" id={`turn-${x.n}-name`}>
-        {turnName(model, x)}
+        {turnName(model, x, verdict)}
       </h3>
       {started && !before && (
         <p className="later">

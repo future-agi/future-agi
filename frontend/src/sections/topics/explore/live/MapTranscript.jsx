@@ -1,7 +1,9 @@
 import React from "react";
 import PropTypes from "prop-types";
 import SideDrawer from "src/components/side-drawer";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
 import ConversationReader from "../../conversation/ConversationReader";
+import useVerdicts from "../../conversation/useVerdicts";
 import { useTranscript } from "../api/topicSessionsApi";
 
 // A dot read in full over the map, with its group's panel left open behind:
@@ -28,6 +30,15 @@ export default function MapTranscript({
     Number(query.error?.statusCode ?? query.error?.response?.status) === 404;
   const data = query.isError ? null : query.data;
   const topic = data?.topic ?? null;
+  const { verdict } = useVerdicts({
+    projectId,
+    topicId: topic?.id,
+    lens: lens || "want",
+    id: point.id,
+    data,
+    at: query.dataUpdatedAt,
+    can: useCanStartRuns(),
+  });
   let status = "loading";
   if (gone) status = "gone";
   else if (query.isError) status = "failed";
@@ -58,6 +69,7 @@ export default function MapTranscript({
         id={String(point.id)}
         status={status}
         data={data}
+        verdict={verdict}
         message={query.error?.message}
         one={one}
         labels={meta.outcome_labels}
