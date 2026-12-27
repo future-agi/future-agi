@@ -646,11 +646,17 @@ _RETURN_CHUNK = 1000
 
 def placed_now(rows) -> dict[str, tuple]:
     """{unit id: (topic id, sub-topic id, placed by, distance)} of assignment
-    rows as they are."""
+    rows as they are; one that a nightly run under way has sorted is where it
+    goes in the end (``night.homes``)."""
+    rows = list(rows)
+    in_none = [row for row in rows if not getattr(row, "topic_id", None)]
+    homes = night.homes(getattr(row, "sub_topic_id", None) for row in in_none)
     placed = {}
     for row in rows:
         topic_id = getattr(row, "topic_id", None)
         sub_id = getattr(row, "sub_topic_id", None)
+        if not topic_id:
+            topic_id, sub_id = homes.get(str(sub_id), (None, None))
         placed[str(row.unit_id)] = (
             str(topic_id) if topic_id else None,
             str(sub_id) if sub_id else None,
@@ -733,7 +739,7 @@ def give_back(project, lens: str, topic_id, note, taxonomy_version: int, now) ->
     for group in (note or {}).get("from") or []:
         if not isinstance(group, dict):
             continue
-        home = group.get("topic") or None
+        home, sub_home = night.spot(group.get("topic"), group.get("sub"))
         units = [str(unit_id) for unit_id in group.get("units") or []]
         distances = dict(zip(units, group.get("dist") or [], strict=False))
         for start in range(0, len(units), _RETURN_CHUNK):
@@ -749,7 +755,7 @@ def give_back(project, lens: str, topic_id, note, taxonomy_version: int, now) ->
             rows = list(held.only("id", "unit_id"))
             for row in rows:
                 row.topic_id = home
-                row.sub_topic_id = (group.get("sub") or None) if home else None
+                row.sub_topic_id = sub_home
                 row.assigned_by = group["by"]
                 row.distance = distances.get(str(row.unit_id))
                 row.taxonomy_version = int(taxonomy_version or 0)

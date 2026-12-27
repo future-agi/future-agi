@@ -49,7 +49,10 @@ from tracer.services.topics import (
 from tracer.services.topics.explore import hurt_snapshot
 from tracer.tests import test_topics_map_1_read as maps
 from tracer.tests import test_topics_overview_2_reads as reads
-from tracer.tests._topics import live, topic
+from tracer.tests._topics import live, switch_on, topic
+from tracer.tests.test_instant_eval_insights_licensing import (
+    _keep_service_state as _keep_service_state,
+)
 from tracer.tests.test_topics_map_1_read import live_project as live_project
 from tracer.tests.test_topics_map_1_read import no_map_lobes as no_map_lobes
 from tracer.tests.test_topics_overview_2_reads import NOW, WINDOW, at, by_name, fact
@@ -595,11 +598,12 @@ def _split(world):
 
 @pytest.mark.parametrize(
     ("change", "home"),
-    [("nothing", "refunds"), ("merge", "billing"), ("hide", None), ("split", None)],
+    [("nothing", "refunds"), ("merge", "refunds"), ("hide", None), ("split", None)],
 )
 def test_the_sessions_go_where_their_topic_is_by_then(world, change, home):
     """A person may have merged, hidden or split it since. In no topic, they
     are sorted again the next night."""
+    before = _counts(_list(world))
     project = world["project"]
     night.begin(project)
     _sort_into(world, world["refunds"], world["partial"])
@@ -612,28 +616,78 @@ def test_the_sessions_go_where_their_topic_is_by_then(world, change, home):
     goal = world[home].pk if home else None
     sub = world["partial"].pk if home == "refunds" else None
     assert set(rows.values_list("topic_id", "sub_topic_id")) == {(goal, sub)}
+    if change != "merge":
+        return
+    # Counted in the topic it went into, they come back with it.
+    merged = _counts(_list(world, compare="none"))
+    sessions = before["Refunds"] + len(units)
+    assert merged["Billing"] == before["Billing"] + sessions
+    world["refunds"].status = TopicStatus.ACTIVE
+    world["refunds"].merged_into = None
+    world["refunds"].save(update_fields=["status", "merged_into", "updated_at"])
+    _edit(world, "undo")
+    undone = _counts(_list(world, compare="none"))
+    assert undone["Billing"] == before["Billing"] and undone["Refunds"] == sessions
 
 
-def test_undoing_what_was_done_with_a_waiting_session_after_the_run(world):
-    """An added topic notes where each session it took was: in Other, for all a
-    person can see."""
+@pytest.mark.parametrize("found", ["a topic there was", "a topic of the run"])
+def test_undoing_an_added_topic_gives_the_sessions_of_the_run_back(world, found):
+    """It notes where each session it took was: where the run had it go, not
+    where it waited, which is gone once the run is over."""
     project = world["project"]
     night.begin(project)
-    _sort_into(world, world["refunds"])
-    (place,) = night.waiting_for(project, "want", world["refunds"].pk)
+    if found == "a topic there was":
+        home, sub = world["refunds"], world["partial"]
+        _sort_into(world, home, sub)
+        (place,) = night.waiting_for(project, "want", home.pk)
+    else:
+        (home, _), sub = _add_a_topic(world), None
+        place = home.pk
     rows = _waiting_at(place)
     first, second = rows.order_by("unit_id")[:2]
     note = store.note_took({}, store.placed_now([first, second]), NOW)[store.TOOK]
     added = topic(project, "Added", origin="user")
     rows.update(topic=added, sub_topic=None)
+
+    # One given back while the run is under way, the other after it.
     one = {**note, "from": [{**note["from"][0], "units": [first.unit_id]}]}
     assert store.give_back(project, "want", added.pk, one, 0, NOW) == 1
+    named = TopicAssignment.no_workspace_objects.exclude(topic=None)
+    assert not named.filter(topic__origin_ref__has_key=night.KEY).exists()
     night.settle(project)
     night.end(project)
     assert store.give_back(project, "want", added.pk, note, 0, NOW) == 1
     for row in (first, second):
         row.refresh_from_db()
-        assert (row.topic_id, row.sub_topic_id) == (None, None)
+        assert (row.topic_id, row.sub_topic_id) == (home.pk, sub and sub.pk)
+
+
+def test_two_sessions_of_the_run_can_be_moved_and_put_back_one_by_one(
+    world, auth_client, _keep_service_state, settings, monkeypatch
+):
+    """Both were in Other, as far as anybody could see: the first move's undo
+    was refused, as if its topic had changed since."""
+    project = world["project"]
+    switch_on(settings, monkeypatch)
+    night.begin(project)
+    _sort_into(world, world["refunds"])
+    (place,) = night.waiting_for(project, "want", world["refunds"].pk)
+
+    def change(**given):
+        body = {"project_id": str(project.pk), "lens": "want", **given}
+        found = auth_client.post("/tracer/topics/edits/", body, format="json")
+        assert found.status_code == 200, found.content
+        return found.json()["result"]["edit_id"]
+
+    units = sorted(_units_of(place))
+    moves = [
+        change(op="move_session", unit_ids=[unit], into=str(world[into].pk))
+        for unit, into in zip(units, ("billing", "new"), strict=False)
+    ]
+    for made in moves:
+        payload = TopicEdit.no_workspace_objects.get(pk=made).payload
+        assert set(payload["from"].values()) == {None}
+        change(op="undo", edit_id=made)
 
 
 # ─── What a person does ──────────────────────────────────────────────────────

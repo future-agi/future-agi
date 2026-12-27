@@ -709,9 +709,10 @@ def _move_on(waiting, after: datetime | None) -> tuple[datetime | None, int]:
 
 
 def _goal(waiting) -> tuple[Any, Any]:
-    """Where the sessions that wait there go now: the topic they fit, or the
-    one it was merged into since. Other, to be sorted again, when a person
-    closed or split it meanwhile, as one sorted now would be."""
+    """Where the sessions that wait there go now: the topic they fit, also when
+    a person merged it into another since, as the merge does not move those it
+    has either: undoing it brings them back with the topic. Other, to be sorted
+    again, when they closed or split it meanwhile, as one sorted now would be."""
     from tracer.models.topics import Topic
     from tracer.services.topics import store
 
@@ -721,13 +722,10 @@ def _goal(waiting) -> tuple[Any, Any]:
     asked = [one for one in into if one]
     found = {str(topic.pk): topic for topic in Topic._base_manager.filter(pk__in=asked)}
     topic, sub = found.get(into[0]), found.get(into[1] or "")
-    if topic is not None:
-        topic = store.resolve_topic(topic)
-    if (
-        topic is None
-        or not is_sorted_into(topic)
-        or "split_into" in (topic.origin_ref or {})
-    ):
+    if topic is None:
+        return None, None
+    live = store.resolve_topic(topic)
+    if not is_sorted_into(live) or "split_into" in (live.origin_ref or {}):
         return None, None
     kept = sub is not None and sub.parent_id == topic.pk and is_sorted_into(sub)
     return topic.pk, sub.pk if sub is not None and kept else None
