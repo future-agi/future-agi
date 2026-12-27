@@ -339,27 +339,37 @@ const SessionGrid = React.forwardRef(
       [theme],
     );
     const agTheme = useAgThemeWith(gridThemeParams);
-    const handleDrawerClose = () => {
-      setOpen(false);
-      // The drawer gives the focus back to the cell that was pressed. That one
-      // is gone when the grid was turned to another page: then it is the
-      // marked row's.
-      setTimeout(() => {
-        if (gridElementRef.current?.contains(document.activeElement)) return;
+    const handleDrawerClose = () => setOpen(false);
+    // The drawer gives the focus back to the cell that was pressed. After Prev
+    // or Next it is the marked row's, also where the grid was turned to another
+    // page: one goes on from the session one looked at last.
+    const wasOpen = useRef(false);
+    useEffect(() => {
+      const isClosed = wasOpen.current && !open;
+      wasOpen.current = open;
+      if (!isClosed) return undefined;
+      const timer = setTimeout(() => {
         withLiveGridApi(gridApiRef?.current?.api, (api) => {
           const index = api.getRowNode?.(shownId)?.rowIndex;
-          const column = api
-            .getAllDisplayedColumns?.()
-            .find(
-              (one) =>
-                one.getColId() !== APP_CONSTANTS.AG_GRID_SELECTION_COLUMN,
-            );
-          if (Number.isInteger(index) && column) {
+          const at = api.getFocusedCell?.();
+          const isThere =
+            at?.rowIndex === index &&
+            gridElementRef.current?.contains(document.activeElement);
+          const column =
+            at?.column ??
+            api
+              .getAllDisplayedColumns?.()
+              .find(
+                (one) =>
+                  one.getColId() !== APP_CONSTANTS.AG_GRID_SELECTION_COLUMN,
+              );
+          if (Number.isInteger(index) && column && !isThere) {
             api.setFocusedCell(index, column);
           }
         });
       }, 0);
-    };
+      return () => clearTimeout(timer);
+    }, [open, shownId, gridApiRef]);
 
     const { toggledNodes, selectAll } = useSessionsGridStoreShallow((s) => ({
       totalRowCount: s.totalRowCount,

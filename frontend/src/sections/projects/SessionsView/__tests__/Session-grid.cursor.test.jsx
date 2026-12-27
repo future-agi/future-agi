@@ -910,6 +910,38 @@ describe("SessionGrid walked through from an open session", () => {
     );
   });
 
+  it("gives it to the row of the session that was looked at last, in the column that was pressed", async () => {
+    render(grid());
+    answer(1, 25);
+    const first = await showPage(1);
+    const box = screen.getByTestId("session-grid").parentElement;
+    const cell = box.appendChild(document.createElement("button"));
+    const column = { getColId: () => "duration" };
+    Object.assign(first.api, {
+      getRowNode: (id) => ({ rowIndex: Number(id.split("-")[1]) - 1 }),
+      getAllDisplayedColumns: () => [{ getColId: () => "session_id" }, column],
+      getFocusedCell: () => ({ rowIndex: 2, column }),
+      setFocusedCell: vi.fn(),
+    });
+    // The drawer gives the focus back to the cell of the pressed row.
+    const close = async () => {
+      act(() => {
+        gridState.drawer.onClose();
+        cell.focus();
+      });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    };
+    await press(first, 3);
+    await close();
+    expect(first.api.setFocusedCell).not.toHaveBeenCalled();
+
+    await press(first, 3);
+    await go("session-4");
+    await go("session-5");
+    await close();
+    expect(first.api.setFocusedCell.mock.calls).toEqual([[4, column]]);
+  });
+
   it("asks at the end of what is loaded for the grid's own next page, once", async () => {
     const topic = "want:8f3a51c2-0000-4000-8000-0000000000a1";
     window.history.replaceState(null, "", `/?topic=${topic}`);
