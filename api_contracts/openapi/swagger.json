@@ -391888,6 +391888,39 @@
             },
             "x-nullable": true
         },
+        "ScoreMovedAnswer": {
+            "description": "The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.",
+            "required": [
+                "answer",
+                "now",
+                "before",
+                "better"
+            ],
+            "type": "object",
+            "properties": {
+                "answer": {
+                    "title": "Answer",
+                    "description": "The category, or the number of stars: 1, 2 and so on.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "now": {
+                    "title": "Now",
+                    "type": "number"
+                },
+                "before": {
+                    "title": "Before",
+                    "type": "number"
+                },
+                "better": {
+                    "title": "Better",
+                    "description": "Set for the lowest and the highest star alone.",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "ScoreApart": {
             "description": "Set for a person whose answers are further from the others' on the same items than chance would explain.",
             "required": [
@@ -392439,6 +392472,7 @@
                 "before_too_many",
                 "before_shares",
                 "change",
+                "moved_answer",
                 "people",
                 "people_total",
                 "given_by",
@@ -392484,6 +392518,9 @@
                 },
                 "change": {
                     "$ref": "#/definitions/ScoreChange"
+                },
+                "moved_answer": {
+                    "$ref": "#/definitions/ScoreMovedAnswer"
                 },
                 "people": {
                     "type": "array",
@@ -392685,6 +392722,7 @@
                 "spread",
                 "before",
                 "change",
+                "moved_answer",
                 "people",
                 "differ",
                 "tied",
@@ -392729,6 +392767,9 @@
                 },
                 "change": {
                     "$ref": "#/definitions/ScoreChange"
+                },
+                "moved_answer": {
+                    "$ref": "#/definitions/ScoreMovedAnswer"
                 },
                 "people": {
                     "title": "People",

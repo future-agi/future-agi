@@ -84421,6 +84421,21 @@ export interface ScoreChangeApi {
 }
 
 /**
+ * The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.
+ */
+export interface ScoreMovedAnswerApi {
+  /**
+   * The category, or the number of stars: 1, 2 and so on.
+   * @minLength 1
+   */
+  answer: string;
+  now: number;
+  before: number;
+  /** Set for the lowest and the highest star alone. */
+  better: boolean;
+}
+
+/**
  * Set for a person whose answers are further from the others' on the same items than chance would explain.
  */
 export interface ScoreApartApi {
@@ -84580,6 +84595,7 @@ export interface ScoreDetailsApi {
   /** The share of the answers of the period before for each star or category of the distribution, in the same order. Empty where there is no such answer, and for other kinds of score. */
   before_shares: number[];
   change: ScoreChangeApi | null;
+  moved_answer: ScoreMovedAnswerApi;
   people: ScoreGiverApi[];
   people_total: number;
   /** Everyone who gave this score in the range, unfiltered. */
@@ -84647,6 +84663,7 @@ export interface ScoreOverviewRowApi {
   spread: ScoreSpreadBarApi[];
   before: ScoreBeforeApi | null;
   change: ScoreChangeApi | null;
+  moved_answer: ScoreMovedAnswerApi;
   people: number;
   /** On how many traces, spans and sessions the people who scored them gave different answers. */
   differ: number;

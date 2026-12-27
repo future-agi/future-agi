@@ -197455,6 +197455,21 @@ export const ScoreAnalyticsRetrieveResponse = zod.object({
         }),
         zod.null(),
       ]),
+      moved_answer: zod
+        .object({
+          answer: zod
+            .string()
+            .min(1)
+            .describe("The category, or the number of stars: 1, 2 and so on."),
+          now: zod.number(),
+          before: zod.number(),
+          better: zod
+            .boolean()
+            .describe("Set for the lowest and the highest star alone."),
+        })
+        .describe(
+          "The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.",
+        ),
       people: zod.array(
         zod.object({
           score_source: zod.string().min(1),
@@ -197860,6 +197875,21 @@ export const ScoreAnalyticsOverviewResponse = zod.object({
         }),
         zod.null(),
       ]),
+      moved_answer: zod
+        .object({
+          answer: zod
+            .string()
+            .min(1)
+            .describe("The category, or the number of stars: 1, 2 and so on."),
+          now: zod.number(),
+          before: zod.number(),
+          better: zod
+            .boolean()
+            .describe("Set for the lowest and the highest star alone."),
+        })
+        .describe(
+          "The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.",
+        ),
       people: zod.number(),
       differ: zod
         .number()
