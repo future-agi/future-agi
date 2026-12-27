@@ -116,8 +116,10 @@ vi.mock("../../../api/alertsApi", () => ({
   useSaveTopicAlert: () => ({ mutateAsync: h.save }),
   useDeleteTopicAlert: () => ({ mutateAsync: h.remove }),
   useTopicAlerts: (...args) => h.alerts(...args),
-  useAlertLevel: (asked, { enabled }) =>
-    enabled ? { data: h.level(asked) } : {},
+  useAlertLevel: (asked, { enabled }) => {
+    if (!enabled) return {};
+    return h.levelLoading ? { isLoading: true } : { data: h.level(asked) };
+  },
 }));
 vi.mock("../../../api/topicSessionsApi", () => ({
   useTopicSessions: (...args) => h.sessions(...args),
@@ -300,6 +302,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   clearReturnToTopic();
   h.canRun = true;
+  h.levelLoading = false;
   h.jev = { available: true, isLoading: false, reason: null };
   h.made = {};
   h.loop = {};
@@ -696,7 +699,7 @@ describe("Create eval", () => {
       target: { value: "Say pending and when the money arrives." },
     });
 
-  it("shows how the sessions went, Passes when from the fix and a preview", async () => {
+  it("shows how the sessions went, Passes when, the fix and a preview", async () => {
     h.sessions.mockReturnValue({
       data: {
         rows: [
@@ -721,7 +724,10 @@ describe("Create eval", () => {
       within(panel).getByRole("img", { name: "Fail 40, Pass 73, Unclear 7" }),
     ).toBeVisible();
     expect(within(panel).getByLabelText("Passes when")).toHaveValue(
-      topic.root_cause.fix,
+      "The request is resolved.",
+    );
+    expect(panel).toHaveTextContent(
+      `Suggested fix for the agent: ${topic.root_cause.fix}`,
     );
     const preview = within(panel).getByTestId("eval-preview");
     expect(preview).toHaveTextContent("FailWhere is my refund?");
@@ -1332,8 +1338,12 @@ describe("Build tests", () => {
       };
       const panel = await openTests();
       expect(choice(panel, "Dataset")).toBeChecked();
-      expect(panel).toHaveTextContent("DatasetBuilt");
+      expect(panel).toHaveTextContent("DatasetBeing filled");
       expect(panel).toHaveTextContent("851 of 1,351 so far");
+      expect(tile("Build tests")).toHaveAttribute("data-step-done", "false");
+      expect(tile("Build tests")).toHaveTextContent(
+        "Dataset 851 of 1,351 rows",
+      );
       click(panel, "Open in Datasets");
       expect(where()).toBe("/dashboard/develop/d1?tab=data");
     });
@@ -2044,7 +2054,7 @@ describe("Track", () => {
     fireEvent.click(tile("Track"));
     const panel = await drawer("Track");
     expect(panel).toHaveTextContent(
-      "61% resolved over the last 24 hours. The alert sends once it is back above this.",
+      "61% resolved over the last 24 hours. The alert sends when it is back above this, and again each time it drops and comes back.",
     );
     expect(panel).not.toHaveTextContent("It tells you from");
   });
@@ -2195,7 +2205,7 @@ describe("Track", () => {
       "It is over 5% already, so it tells you once it was under that and rises above it again. To be told of a rise from here, set a line above 11%.",
     );
     expect(panel).not.toHaveTextContent("It tells you from");
-    expect(panel).not.toHaveTextContent("The alert sends once");
+    expect(panel).not.toHaveTextContent("The alert sends");
   });
 
   it("keeps saying so once saved, as the check itself reads it", () => {
@@ -2559,7 +2569,7 @@ describe("Track", () => {
     );
     expect(panel).toHaveTextContent("1,268 a day over the last 24 hours.");
     expect(panel).toHaveTextContent(
-      "The alert sends once it stayed under this for a day.",
+      "The alert sends when it stayed under this for a day, and again each time it goes over and comes back.",
     );
     click(panel, "Save alert");
     await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
@@ -2581,8 +2591,74 @@ describe("Track", () => {
     fireEvent.click(tile("Track"));
     const panel = await drawer("Track");
     expect(panel).toHaveTextContent(
-      "404 a day over the last 14 days. All sessions are down, so the line counts as 320 now. The alert sends once it stayed under this for a day.",
+      "404 a day over the last 14 days. All sessions are down, so the line counts as 320 now. The alert sends when it stayed under this for a day, and again each time it goes over and comes back.",
     );
+  });
+
+  it("starts a count from the goal of the check's days, and says why it is another", async () => {
+    // The page counts 58 a day; over the 14 days of the check it is 27.
+    h.level.mockImplementation(({ threshold }) => ({
+      value: 27,
+      level: { judged: true, units: 378, days: 14, line: threshold },
+      goal: 15,
+    }));
+    mount({ ...short, countGoal: { now: 58, goal: 45, why: "a third less" } });
+    expect(screen.getByTestId("close-loop-goal")).toHaveTextContent(
+      "58 a day → goal 45 a day",
+    );
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    const field = within(panel).getByLabelText("Sessions a day back under");
+    // Not 45, which 27 is under already.
+    expect(field).toHaveValue(15);
+    expect(panel).toHaveTextContent(
+      "The card’s goal, 45 a day, is of the days this page shows. The alert reads the last 14 days: their goal is 15 a day.",
+    );
+    expect(panel).toHaveTextContent("27 a day over the last 14 days.");
+    // A line it is under from the first look sends nothing at first.
+    fireEvent.change(field, { target: { value: "45" } });
+    expect(panel).toHaveTextContent(
+      "It is under this already, so the alert sends after it went over this and then stayed under it for a day.",
+    );
+  });
+
+  it("shows no number of other days while a count is read", async () => {
+    h.levelLoading = true;
+    mount(short);
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    expect(panel).toHaveTextContent("Reading how many a day there are now…");
+    expect(panel).not.toHaveTextContent("1,268 a day");
+    expect(
+      within(panel).getByRole("button", { name: "Save alert" }),
+    ).toBeDisabled();
+  });
+
+  it("takes an alert it is just making for none that was there before", async () => {
+    h.save.mockReturnValue(new Promise(() => {}));
+    mount(short);
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    click(panel, "Save alert");
+    // The topic is read back with it before the save is through.
+    h.alerts.mockReturnValue({
+      data: {
+        alerts: [
+          { id: "a2", kind: "volume_below", threshold: 640, status: "on" },
+        ],
+      },
+    });
+    fireEvent.click(screen.getByText("Ask for the alert"));
+    await waitFor(() =>
+      expect(tile("Track")).toHaveAttribute("data-step-done", "true"),
+    );
+    expect(panel).toHaveTextContent("Saving…");
+    // Nor does the browser's own tooltip lie over the button meanwhile.
+    expect(panel.querySelector("[title]")).toBeNull();
+    expect(panel).not.toHaveTextContent("already on this topic");
+    expect(
+      within(panel).queryByRole("button", { name: "Remove alert" }),
+    ).toBeNull();
   });
 
   it("says so of the alert that is on, and of another line for it", async () => {

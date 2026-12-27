@@ -542,6 +542,21 @@ def level_goal(
     return changes.rate_goal(*known, higher), changes.behind(*known, higher)
 
 
+def count_level_goal(
+    project, topic_id: str, lens: str, level: LevelReading, now
+) -> int | None:
+    """The goal the pages suggest for units a day (``changes.count_goal``), from
+    the days that were judged and as many before them, as ``level_goal``."""
+    from tracer.services.topics import changes
+
+    if level.value is None:
+        return None
+    since = now - level.span
+    before = unit_count(project, topic_id, lens, (since - level.span, since))
+    goal: int | None = changes.count_goal(level.value, before / level.span.days)
+    return goal
+
+
 def count_reading(
     project, config, topic_id: str, lens: str, line: float, now
 ) -> LevelReading:
