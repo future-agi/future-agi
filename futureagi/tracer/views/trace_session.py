@@ -74,6 +74,7 @@ from tracer.models.observation_span import (
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
+from tracer.models.why import NOT_A_RESCORE_COPY
 from tracer.selectors.session_candidate_slice import read_candidate_slice_page
 from tracer.selectors.trace_filter_reads import (
     PAGE_DEPTH_EXCEEDED_CODE,
@@ -1876,6 +1877,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             candidate_config_ids = [
                 str(config_id)
                 for config_id in CustomEvalConfig.objects.filter(
+                    NOT_A_RESCORE_COPY,
                     project_id=project_id,
                     deleted=False,
                 ).values_list("id", flat=True)
@@ -1890,6 +1892,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             if pre_config_ids:
                 eval_configs = list(
                     CustomEvalConfig.objects.filter(
+                        NOT_A_RESCORE_COPY,
                         project_id=project_id,
                         id__in=pre_config_ids,
                         deleted=False,
