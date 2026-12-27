@@ -352,6 +352,28 @@ describe("what evals say", () => {
     expect(sessionResults(undefined)).toEqual([]);
   });
 
+  it("counts a choice without a reason, and one with a score that judges nothing", () => {
+    const choice = (output_str, extra) =>
+      item({ detail: { output_str }, ...extra });
+    const session = sessionResults([
+      {
+        items: [
+          choice("Unhelpful", { result: "Unhelpful" }),
+          choice('{"score": 0.5, "choice": "Partly"}', { reason: "Half." }),
+          choice("Unhelpful", { status: "running" }),
+        ],
+      },
+    ]);
+    expect(session.map(({ passed, scored }) => [passed, scored])).toEqual([
+      [null, false],
+      [null, true],
+    ]);
+    expect(evalsRow({ ...lay(refund()), session })).toEqual({
+      missed: false,
+      text: "1 gave no clear result. 1 of the whole session gave no score.",
+    });
+  });
+
   const withEvals = (...lists) =>
     lay(refund(), (words) =>
       words.map((one, k) => ({
@@ -421,6 +443,21 @@ describe("what evals say", () => {
     );
     expect(stored([measured, named]).text).toBe(
       "Tone score 0.92 on average. Mood calm most often.",
+    );
+  });
+
+  it("names only what failed while those of the whole session are not read", () => {
+    const unread = (laid) => evalsRow({ ...laid, session: [], isUnread: true });
+    const text = "Tone failed.";
+    expect(unread(withEvals([["Tone", "Failed"]]))).toEqual({
+      missed: false,
+      text,
+    });
+    expect(unread(withEvals([["Tone", "Passed"]]))).toBeNull();
+    const kept = (evals) => lay(refund({ diagnosis: found({ evals }) }));
+    expect(unread(kept([passed]))).toBeNull();
+    expect(unread(kept([{ ...passed, passed: false }])).text).toBe(
+      "Task failed in at least one turn.",
     );
   });
 

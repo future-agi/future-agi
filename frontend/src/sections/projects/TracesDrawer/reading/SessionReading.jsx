@@ -679,6 +679,11 @@ export default function SessionReading({
     () => sessionResults(results.data?.pages),
     [results.data],
   );
+  // One that still runs may fail, as may those of turns that are not loaded.
+  const pages = results.data?.pages ?? [];
+  const read = pages.flatMap((page) => page?.items ?? []).length;
+  const isAll =
+    !evalsUnread && whole && !results.hasNextPage && session.length === read;
 
   const broke = reading.diagnosis.broke_turn ?? null;
   const numberOf = useCallback(
@@ -802,17 +807,15 @@ export default function SessionReading({
     exchanges,
     whole: words && (total ?? 0) <= exchanges.length,
   });
-  // Of results nobody has read, or not all, it can't say that none failed.
-  const evals = evalsUnread
-    ? null
-    : evalsRow({
-        over,
-        reading,
-        exchanges,
-        session,
-        isAll: !results.hasNextPage,
-        one,
-      });
+  const evals = evalsRow({
+    over,
+    reading,
+    exchanges,
+    session,
+    isAll,
+    isUnread: evalsUnread,
+    one,
+  });
   const { topic } = reading;
   const elsewhere = Boolean(ways?.topicId) && ways.topicId !== topic?.id;
   const review = (id) => (

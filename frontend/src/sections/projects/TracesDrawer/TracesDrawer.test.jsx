@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   app,
   beside,
+  holdMoments,
   LIST,
   nearEnd,
   OTHER_WORKSPACE,
@@ -158,29 +159,6 @@ describe("What is asked for, and when", () => {
         ...more,
       },
     });
-  };
-  // The moments the screen itself waits for pass only when they are let go.
-  const holdMoments = () => {
-    const { setTimeout: set, clearTimeout: clear } = globalThis;
-    const held = new Map();
-    vi.spyOn(globalThis, "setTimeout").mockImplementation(
-      (call, ms, ...more) => {
-        if (ms !== 1000) return set(call, ms, ...more);
-        const id = set(() => {}, 0);
-        held.set(id, call);
-        return id;
-      },
-    );
-    vi.spyOn(globalThis, "clearTimeout").mockImplementation((id) => {
-      held.delete(id);
-      clear(id);
-    });
-    return () =>
-      act(async () => {
-        const calls = [...held.values()];
-        held.clear();
-        calls.forEach((call) => call());
-      });
   };
   afterEach(() => vi.restoreAllMocks());
   const soon = () =>
