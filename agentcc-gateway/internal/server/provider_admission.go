@@ -200,7 +200,11 @@ func (h *Handlers) fallbackCandidates(rc *models.RequestContext) []string {
 	if rc.FallbackModel == "" {
 		return nil
 	}
-	chain := h.effectiveFallbackPlan(rc, rc.FallbackRoute())
+	route := rc.FallbackRoute()
+	if !route.Routed() {
+		route = h.provisionalFallbackRoute(rc, rc.Model)
+	}
+	chain := h.effectiveFallbackPlan(rc, route)
 	at := slices.Index(chain, rc.FallbackModel)
 	if at < 0 {
 		return nil
@@ -253,7 +257,11 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 	if ctx.Err() != nil || (!routing.IsAdmissionRefusal(firstErr) && !ordinaryEligible) {
 		return firstErr
 	}
-	chain := h.effectiveFallbackPlan(rc, rc.FallbackRoute())
+	route := rc.FallbackRoute()
+	if !route.Routed() {
+		route = h.provisionalFallbackRoute(rc, rc.Model)
+	}
+	chain := h.effectiveFallbackPlan(rc, route)
 	if len(chain) == 0 {
 		return firstErr
 	}
