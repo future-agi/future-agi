@@ -301,3 +301,29 @@ func TestTheOldestWaitsForABatchThatIsAboutToEnd(t *testing.T) {
 		}
 	})
 }
+
+// Two batches wait, nothing runs and nothing has ended: the oldest gets the final error, and
+// the other one goes on once the oldest has left.
+func TestTheOldestOfTwoWaitingBatchesEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, rooms := roomsForItems(40, 60, 2)
+		oldest, other := rooms[0], rooms[1]
+		oldest.Keep(60 * mibOfResults)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		otherOK, otherFull := startItemsOf(ctx, other, 3)
+		ok, full := startItemsOf(ctx, oldest, 3)
+		if ok.Load() != 0 || full.Load() != 3 {
+			t.Fatalf("%d items of the oldest started and %d got no memory, want 0 and 3", ok.Load(), full.Load())
+		}
+		if otherOK.Load() != 0 || otherFull.Load() != 0 {
+			t.Fatalf("%d items of the other batch started and %d got no memory, want both to wait", otherOK.Load(), otherFull.Load())
+		}
+		oldest.GiveBack()
+		oldest.Forget()
+		synctest.Wait()
+		if otherOK.Load() != 3 {
+			t.Errorf("%d items of the other batch started once the oldest had left, want 3", otherOK.Load())
+		}
+	})
+}
