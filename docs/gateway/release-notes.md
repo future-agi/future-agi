@@ -53,7 +53,8 @@ Proof: `TestAMappedModelKeepsItsProviderWithARoutingSetting`,
   begins with `interrupted`, and it costs nothing on credits.
 - The items that had not started are `cancelled` in the stored batch. Until now some could
   stay `pending` for good. The batch is `failed` with the code `owner_lost`, as before, or
-  `completed` when each of its items had started and ended.
+  `completed` when each of its items had started and ended. They are stored at once, so
+  that a gateway that is killed while the others end has said which ones it never sent.
 - With Redis, a batch that was submitted under an idempotency key ends some minutes after
   the stop. Its items that had not started are errors that begin with `not run`, as before:
   no other gateway runs them.
@@ -64,12 +65,15 @@ Proof: `TestAMappedModelKeepsItsProviderWithARoutingSetting`,
 Proof: `TestItemsThatRunWhenTheGatewayStopsAreAnswered`,
 `TestWhatRunsWhenTheGatewayEndsIsCut`, `TestAStopLeavesNoItemUndecided`,
 `TestAnItemThatDoesNotComeBackIsInterrupted`, `TestALostBatchIsCut`,
+`TestAKillDuringTheStopLeavesTheCancelledItems`,
+`TestASlowStoreAtTheStopDoesNotDelayTheCut`,
 `TestWhatABatchOnCreditsPaysWhenItIsStopped`.
 
 **Who notices:** clients whose batch runs while a gateway restarts or is updated. Whoever
 runs the gateway: with a batch running, a stop takes as long as the running items, at most
 `server.shutdown_timeout`. **What to do:** give the container or pod the time to stop that
-the entry on stopped requests names below. Submit the items that are `cancelled`,
+the entry on stopped requests names below. Docker and Docker Compose kill a container
+after 10 seconds unless you set more (`docker stop -t`, `stop_grace_period`). Submit the items that are `cancelled`,
 `interrupted` or `not run` again, under a new idempotency key.
 
 ### A company's settings arrive when one of its apps has left the list
@@ -93,7 +97,7 @@ Proof: `TestAPushWithAnAppThatIsGoneCounts`,
 - `model_database.overrides.<model>` can name a `provider`. Its price now counts only for
   calls to that vendor: a price for `deepseek/deepseek-v4.1-flash` with
   `provider: openrouter` no longer prices the calls to DeepSeek itself, nor takes away the
-  higher price of a long prompt there. The vendor is known by the address that a connection
+  higher price of a long prompt there, nor the prices of a service tier. The vendor is known by the address that a connection
   calls, or by its name.
 - The price still counts everywhere when it names no provider, when the price list has no
   other price for the model, when the provider is not a vendor of the price list, and at a
@@ -101,7 +105,9 @@ Proof: `TestAPushWithAnAppThatIsGoneCounts`,
   are as before.
 
 **Who notices:** operators that set such prices. Calls on an own key to the model's own
-vendor show the price of the list, which can be higher or lower, and budgets count it.
+vendor show the price of the list, which can be higher or lower, and budgets count it. The
+service tier counts for these calls now: `flex` is recorded lower than before, `priority`
+and the faster tiers higher, so that a budget fills slower or faster.
 **What to do:** nothing. A price that shall hold at each connection must stand without
 `provider`.
 
