@@ -56,7 +56,7 @@ func measureAs(t *testing.T, with func(*net.TCPConn) (int, time.Duration)) {
 
 func TestMeasure(t *testing.T) {
 	c := pair(t)
-	if size, trip := measure(c); size <= 0 || trip < 0 || trip > time.Second {
+	if size, trip := measure(c); size <= 0 || trip <= 0 || trip > time.Second {
 		t.Errorf("a connection inside this machine: %d bytes, %s", size, trip)
 	}
 	_ = c.Close()
@@ -73,12 +73,13 @@ func TestOnlyANearConnectionIsBounded(t *testing.T) {
 		trip   time.Duration
 		want   bool
 	}{
-		{"near", 128 << 10, 0, true},
+		{"near", 128 << 10, time.Microsecond, true},
 		{"just near", 2*nearBuffer - 1, nearTrip - 1, true},
 		{"far", 128 << 10, nearTrip, false},
 		{"not known", 0, math.MaxInt64, false},
-		{"near, with that size already", 2 * nearBuffer, 0, false},
-		{"near, with a larger one", 3 << 20, 0, false},
+		{"not measured", 128 << 10, 0, false},
+		{"near, with that size already", 2 * nearBuffer, time.Microsecond, false},
+		{"near, with a larger one", 3 << 20, time.Microsecond, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			measureAs(t, func(*net.TCPConn) (int, time.Duration) { return tt.buffer, tt.trip })
@@ -100,7 +101,7 @@ func dialed(t *testing.T, c *http.Client) (conns *[]*net.TCPConn, looks *int) {
 	measureAs(t, func(n *net.TCPConn) (int, time.Duration) {
 		*looks++
 		size, _ := real(n)
-		return size, 0
+		return size, time.Microsecond
 	})
 	c.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		n, err := new(net.Dialer).DialContext(ctx, network, addr)

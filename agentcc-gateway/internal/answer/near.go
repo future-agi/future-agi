@@ -42,7 +42,7 @@ func (n near) Unwrap() http.RoundTripper { return n.next }
 
 // boundNear runs for every call, because net/http can report a connection as reused before
 // its first use. A buffer of the wanted size or above stays as it is: a smaller one would
-// lose what is on its way.
+// lose what is on its way. A round trip of 0 is one that the system did not measure.
 func boundNear(c net.Conn) {
 	if t, ok := c.(*tls.Conn); ok {
 		if t.ConnectionState().NegotiatedProtocol == "h2" {
@@ -54,7 +54,7 @@ func boundNear(c net.Conn) {
 	if !ok {
 		return
 	}
-	if buffer, trip := measure(t); buffer < 2*nearBuffer && trip < nearTrip {
+	if buffer, trip := measure(t); buffer < 2*nearBuffer && trip > 0 && trip < nearTrip {
 		_ = t.SetReadBuffer(nearBuffer)
 	}
 }
