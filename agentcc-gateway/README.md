@@ -1335,14 +1335,14 @@ To decode, check and encode a large answer is work for the CPU too. The gateway 
 
 ### Large answers in memory
 
-The gateway also limits the memory that large answers take together while it reads them, works on them and sends them.
+The gateway also limits the memory that large answers of models, and of A2A agents to chat calls, take together while it reads them, works on them and sends them.
 
 - An answer that finds no room waits, and the gateway reads it from the provider only as far as there is room. The gateway refuses no answer because of this.
 - While the gateway still reads the answer, the wait counts toward the time limit of the call. When this ends first, the call gets the `504` of a provider that is too slow. If the wait was a good part of that time, the call does not count against the provider in its circuit breaker and its health.
 - An answer that has arrived in full keeps its place in the line until there is room, also past the time limit, and the caller still gets it. It no longer takes one of the calls that its provider may get at once (`max_concurrent`). A call to Deepgram or TwelveLabs takes one until it ends.
 - When a caller with several large answers and one with none wait, the one with none goes first.
 - Answers up to 64 KiB do not wait, and streamed answers neither.
-- When there is no room, the answers use part of the memory for request bodies, as long as no body waits for it. A request whose body cannot wait gets no `503` because of this.
+- When there is no room, the answers use part of the memory for request bodies, as long as no body waits for it. A body waits at most 10 seconds for it to come back.
 
 This memory follows the Go memory limit and has no setting. With no Go memory limit, there is no limit for answers either.
 

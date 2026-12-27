@@ -51,7 +51,7 @@ func NewMemory(size int64) *Memory {
 }
 
 // Borrow lets the answers use the memory of others when their own is full: that of texts
-// for those that arrive, and that of work when slow clients hold most of the part for it.
+// for those that arrive, and that of work when slow clients hold up the next answer.
 // They are two loans: a text that waits for work keeps what it has of the first.
 func (m *Memory) Borrow(texts, work room.Lender) {
 	m.texts.Borrow(texts)
@@ -69,6 +69,7 @@ type holder struct {
 	memory *Memory
 	caller string
 	weight Weight
+	outer  *holder // of the request that this call runs in (WithOwnMemory), or nil
 
 	mu      sync.Mutex
 	share   *room.Share // of the last answer that was read
@@ -105,10 +106,12 @@ func WithMemory(ctx context.Context, m *Memory, caller string, weight Weight) (_
 }
 
 // WithOwnMemory returns ctx for a call that holds what it reads apart from the request
-// of from: one that outlives that request, or that runs inside it.
+// of from: one that outlives that request, or that runs inside it. Inside it, the
+// request must hold no answer: the call could wait for that memory for good.
 func WithOwnMemory(ctx, from context.Context) (_ context.Context, done func()) {
-	h := holderOf(from)
-	return WithMemory(ctx, h.memory, h.caller, h.weight)
+	outer := holderOf(from)
+	h := &holder{memory: outer.memory, caller: outer.caller, weight: outer.weight, outer: outer}
+	return context.WithValue(ctx, holderKey{}, h), h.finish
 }
 
 func holderOf(ctx context.Context) *holder {
@@ -122,6 +125,10 @@ func (h *holder) finish() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.ended = true
+	if h.whenLate != nil && h.lateNow > 0 { // a call that outlives the request waits
+		h.whenLate(h.late, false)
+	}
+	h.whenLate = nil
 	h.drop()
 }
 
@@ -348,8 +355,9 @@ func (h *holder) wait(from time.Time) time.Duration {
 }
 
 // WhenLate names a function to call when an answer of the request of ctx is here and begins
-// to wait, and when none waits any more. late is how long they have waited until then. It
-// is not called after the request has ended.
+// to wait, and when none waits any more. late is how long they have waited until then. The
+// answers of a call that runs inside the request count too. It is not called after the
+// request has ended.
 func WhenLate(ctx context.Context, tell func(late time.Duration, waits bool)) {
 	h := holderOf(ctx)
 	h.mu.Lock()
@@ -362,8 +370,11 @@ func (h *holder) isLate(answers int, more time.Duration) {
 	defer h.mu.Unlock()
 	h.lateNow += answers
 	h.late += more
-	if h.whenLate != nil && !h.ended {
+	if h.whenLate != nil {
 		h.whenLate(h.late, h.lateNow > 0)
+	}
+	if h.outer != nil {
+		h.outer.isLate(answers, more)
 	}
 }
 

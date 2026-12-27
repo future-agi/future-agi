@@ -59,8 +59,8 @@ func (r *Room) KeepLast(n int64) *Room {
 }
 
 // Borrow lets the calls that find no room use memory of lender, in parts of part bytes,
-// when more than half of the room is held by shares that have ended their work (Keep).
-// Those can stay for long. Call it before the first share.
+// when the next one would fit without the shares that have ended their work (Keep). Those
+// can stay for long. Call it before the first share.
 func (r *Room) Borrow(lender Lender, part int64) *Room {
 	r.loan = loan{from: lender, part: part}
 	lender.Notify(func() {
@@ -213,7 +213,7 @@ func (r *Room) fitting() *waiter {
 func (r *Room) serve() {
 	r.limit -= r.loan.giveBack(r.limit-r.used, len(r.line) > 0)
 	r.serveFitting()
-	for own := r.limit - r.loan.lent; len(r.line) > 0 && r.keptBytes() > own/2; {
+	for r.keptHoldUp() {
 		more := r.loan.take()
 		if more == 0 {
 			return
@@ -223,14 +223,21 @@ func (r *Room) serve() {
 	}
 }
 
-// keptBytes is what the shares hold that have ended their work.
-func (r *Room) keptBytes() (n int64) {
+// keptHoldUp reports whether the next call in line would fit without the shares that have
+// ended their work and those that have passed it.
+func (r *Room) keptHoldUp() bool {
+	next := r.next()
+	if next == nil {
+		return false
+	}
+	left, kept := r.left(next.share.caller, next.n), false
 	for s := range r.shares {
-		if s.kept {
-			n += s.held
+		if s.kept || s.number > next.after {
+			left += s.held
+			kept = kept || s.kept
 		}
 	}
-	return n
+	return kept && left >= 0
 }
 
 // serveFitting gives the calls in line their bytes, as long as they fit. The other calls

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -49,6 +50,24 @@ func fillTexts(t *testing.T, m *answer.Memory) (free func()) {
 		t.Fatal("something holds memory for a text")
 	}
 	return sync.OnceFunc(func() { close(body.end); <-ended; done() })
+}
+
+// newBatch opens a small batch.
+func newBatch(t *testing.T, bodies *middleware.BodyBudget) *middleware.BatchRoom {
+	t.Helper()
+	room, refusal := bodies.RoomForBatch(t.Context(), auth.Identity{OrgID: "batches"}, middleware.NoChecks, []middleware.BatchItemSize{middleware.SizeOfBatchItem([]byte(`{}`))}, 1)
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	return room
+}
+
+// keepResults opens a batch whose results fill the part of batches, half of whole.
+func keepResults(t *testing.T, bodies *middleware.BodyBudget, whole int64) *middleware.BatchRoom {
+	t.Helper()
+	room := newBatch(t, bodies)
+	room.Keep(5 * whole)
+	return room
 }
 
 // fillWork takes all the memory of m for the work on answers that one caller can get.
@@ -234,7 +253,7 @@ func TestTheClientGetsAnAnswerThatWaited(t *testing.T) {
 func TestNobodyWaitsForMemoryThatIsFree(t *testing.T) {
 	defer debug.SetMemoryLimit(debug.SetMemoryLimit(819 << 20))
 	cfg, whole := config.DefaultConfig(), config.DefaultMaxInFlightBodyBytes(0)
-	const step = 10 * time.Second
+	const step = 5 * time.Second // a body waits longer than that for a loan
 
 	// hold sends a body of size bytes, which its request holds until ctx or the request ends.
 	hold := func(ctx context.Context, bodies *middleware.BodyBudget, size int64) (got chan struct{}, end func()) {
@@ -300,6 +319,25 @@ func TestNobodyWaitsForMemoryThatIsFree(t *testing.T) {
 				}
 			}, end
 		},
+		"the results of a batch are gone": func(t *testing.T, memory *answer.Memory, bodies *middleware.BodyBudget) (chan struct{}, func(), func()) {
+			results := keepResults(t, bodies, whole)
+			_, end := hold(t.Context(), bodies, whole/2)
+			free := fillTexts(t, memory)
+			return read(t, memory, 1<<20), results.Forget, func() { free(); end() }
+		},
+		"results go for a new batch": func(t *testing.T, memory *answer.Memory, bodies *middleware.BodyBudget) (chan struct{}, func(), func()) {
+			results, removed := keepResults(t, bodies, whole), false
+			results.GiveBack()
+			results.WasRead(true, func() { removed = true })
+			time.Sleep(2 * time.Minute)
+			_, end := hold(t.Context(), bodies, whole/2)
+			free := fillTexts(t, memory)
+			return read(t, memory, 1<<20), func() {
+				if newBatch(t, bodies); !removed {
+					t.Error("the results are still there")
+				}
+			}, func() { free(); end() }
+		},
 		"another loan is returned": func(t *testing.T, memory *answer.Memory, bodies *middleware.BodyBudget) (chan struct{}, func(), func()) {
 			ctx, done := answer.WithMemory(t.Context(), memory, "slow", answer.Weight{Work: 1 << 20, Sent: 1 << 20})
 			if _, err := answer.Read(ctx, &http.Response{Body: io.NopCloser(strings.NewReader(largeAnswer)), ContentLength: -1}, 1<<20); err != nil {
@@ -322,6 +360,7 @@ func TestNobodyWaitsForMemoryThatIsFree(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				bodies := middleware.NewBodyBudget(whole, 0, 0, 0)
+				bodies.ResultsMayUse(0, 0, 1<<40)
 				waits, comesBack, end := prepare(t, newAnswerMemory(cfg, bodies), bodies)
 				defer func() { end(); synctest.Wait() }()
 				time.Sleep(step)

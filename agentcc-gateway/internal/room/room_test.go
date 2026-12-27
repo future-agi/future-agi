@@ -298,11 +298,11 @@ func TestARoomBorrowsForThoseThatWaitBehindSlowOnes(t *testing.T) {
 
 		var slow []*Share
 		for range 6 {
-			s, served := wait(40)
+			s, served := wait(43)
 			if !served {
 				break
 			}
-			s.Keep(15)
+			s.Keep(17) // two of them hold less than half of the room, and a third does not fit
 			slow = append(slow, s)
 		}
 		if len(slow) != 6 || lender.lent == 0 {
@@ -321,6 +321,39 @@ func TestARoomBorrowsForThoseThatWaitBehindSlowOnes(t *testing.T) {
 		}
 		if lender.lent != 0 || r.limit != 80 || r.used != 0 {
 			t.Errorf("at the end %d are lent, the room is %d and holds %d", lender.lent, r.limit, r.used)
+		}
+	})
+}
+
+// Slow calls keep a part of the room, and smaller calls pass the next one in line. It gets
+// a loan, although it would not fit in place of the slow ones alone.
+func TestARoomBorrowsForOneThatOthersPass(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lender := &bank{free: 130}
+		r := New(80, 0).KeepLast(10).Borrow(lender, 10)
+		wait := func(caller string, n int64) *Share {
+			s := r.Share(caller)
+			go s.Wait(t.Context(), n)
+			synctest.Wait()
+			return s
+		}
+		slow := wait("a", 45)
+		slow.Keep(45)
+		small := wait("b", 25)
+		large, passes := wait("c", 70), wait("d", 25)
+		if large.Held() != 0 || passes.Held() != 0 || lender.lent != 0 {
+			t.Fatalf("%d and %d are held, %d lent", large.Held(), passes.Held(), lender.lent)
+		}
+		small.Close()
+		synctest.Wait()
+		if passes.Held() != 25 || large.Held() != 70 {
+			t.Errorf("the small call holds %d and the large one %d", passes.Held(), large.Held())
+		}
+		for _, s := range []*Share{slow, large, passes} {
+			s.Close()
+		}
+		if lender.lent != 0 || r.used != 0 {
+			t.Errorf("at the end %d are lent and %d used", lender.lent, r.used)
 		}
 	})
 }

@@ -274,18 +274,20 @@ func (b *bodyBudgetTracker) partOfResults() int64 {
 // already, and paid for.
 func (b *BatchRoom) Keep(n int64) {
 	b.budget.mu.Lock()
-	defer b.budget.mu.Unlock()
 	if !b.gone {
 		b.count(n)
 	}
+	b.budget.mu.Unlock()
+	b.budget.tellBorrowers() // the loan can be wanted back now
 }
 
 // Forget ends what the results count for: the gateway no longer has the batch.
 func (b *BatchRoom) Forget() {
 	b.budget.mu.Lock()
-	defer b.budget.mu.Unlock()
 	b.forget()
 	b.budget.wakeWaiters(time.Now())
+	b.budget.mu.Unlock()
+	b.budget.tellBorrowers()
 }
 
 func (b *BatchRoom) forget() {
@@ -378,12 +380,14 @@ func (b *bodyBudgetTracker) canGo(org bodyTenant, enough func() (all, ofOrg bool
 	return rooms, true
 }
 
-// unlockAndDrop takes rooms out of the count, unlocks b.mu and removes their batches.
+// unlockAndDrop takes rooms out of the count, unlocks b.mu and removes their batches. It
+// is the end of each change to what batches hold, so those that borrow hear of it.
 func (b *bodyBudgetTracker) unlockAndDrop(rooms []*BatchRoom) {
 	for _, room := range rooms {
 		room.forget()
 	}
 	b.mu.Unlock()
+	b.tellBorrowers()
 	for _, room := range rooms {
 		room.drop()
 	}

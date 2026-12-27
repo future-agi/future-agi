@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -426,4 +427,59 @@ func TestTheTimeOfTheProviderHasNoWaitOfTheGateway(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The request hears about an answer that a call inside it lets wait, as about its own, but
+// not after its end: then its client has the answer.
+func TestTheRequestKnowsOfTheLateAnswersOfItsCalls(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewMemory(1)
+		type told struct {
+			late  time.Duration
+			waits bool
+		}
+		for name, tc := range map[string]struct {
+			ends time.Duration // of the request
+			want []told
+		}{
+			"the request waits for the call": {time.Hour, []told{{0, true}, {time.Minute, false}}},
+			"the call outlives the request":  {time.Second, []told{{0, true}, {0, false}}},
+		} {
+			full := m.work.Share("b")
+			if !full.Grow(m.most) {
+				t.Fatal("the memory is not free")
+			}
+			time.AfterFunc(time.Minute, full.Close)
+			ctx, done := WithMemory(t.Context(), m, "a", Weight{Work: 5, Sent: 2})
+			var got []told
+			WhenLate(ctx, func(late time.Duration, waits bool) { got = append(got, told{late, waits}) })
+			time.AfterFunc(tc.ends, done)
+			own, ownDone := WithOwnMemory(ctx, ctx)
+			if _, err := Read(own, known(strings.Repeat("x", 5*mib)), 10*mib); err != nil {
+				t.Fatal(err)
+			}
+			ownDone()
+			time.Sleep(time.Hour)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("%s: %v", name, got)
+			}
+		}
+		allFree(t, m)
+	})
+}
+
+// An answer that is decoded as it comes takes its parts too, also one that is too large.
+func TestADecodedAnswerTakesItsMemory(t *testing.T) {
+	m := NewMemory(1)
+	ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
+	var text string
+	err := DecodeInTurn(ctx, known(`"`+strings.Repeat("x", 2*mib-2)+`"`), 10*mib, &text)
+	if held := holderOf(ctx).share.Held(); err != nil || len(text) != 2*mib-2 || held != 5*2*mib {
+		t.Errorf("%d bytes, %v, holds %d", len(text), err, held)
+	}
+	if err := DecodeInTurn(ctx, known(strings.Repeat("x", 3*mib)), 2*mib, &text); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("a text that is too large: %v", err)
+	}
+	done()
+	allFree(t, m)
 }

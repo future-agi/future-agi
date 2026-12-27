@@ -1931,9 +1931,9 @@ a time limit, raise the memory limit of the gateway, or both
 
 ### Large answers share a part of the memory
 
-- The gateway now limits the memory that large answers of models take together while it
-  reads them, works on them and sends them. An answer that finds no room waits. The
-  gateway refuses no answer because of this.
+- The gateway now limits the memory that large answers of models, and of A2A agents to
+  chat calls, take together while it reads them, works on them and sends them. An answer
+  that finds no room waits. The gateway refuses no answer because of this.
 - While the gateway still reads an answer, the wait counts toward the time limit of the
   call. A call that ends for this reason does not count against the provider in its
   circuit breaker and its health, when the wait was a good part of its time.
@@ -1953,6 +1953,7 @@ Proof: `TestAnswersBorrowWhatNoBodyNeeds`,
 `TestAnAnswerThatWaitsForMemoryHoldsNoSlot`,
 `TestTheBodyBudgetLendsWhatNoBodyNeeds`,
 `TestALoanRefusesNoRequestThatCannotWait`,
+`TestABodyDoesNotWaitForALoanUntilItIsRefused`,
 `TestNobodyWaitsForMemoryThatIsFree`,
 `TestTheClientGetsAnAnswerThatWaited`,
 `TestMaxInFlightBodyBytesDefaultFollowsTheMemoryLimit`.
