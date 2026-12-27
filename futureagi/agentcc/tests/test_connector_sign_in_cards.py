@@ -194,6 +194,7 @@ def test_the_organizations_one_account(auth_client, organization, workspace, ans
     server = _server(auth_client)
     assert (server["credential_mode"], server["accounts"]) == ("shared", [])
     assert server["connected"] is False
+    assert _card(auth_client)["connected"] is False
 
     with patch.object(gateway_client, "get_gateway_client"):
         _sign_in(auth_client, vendor, mode="shared")
@@ -201,6 +202,8 @@ def test_the_organizations_one_account(auth_client, organization, workspace, ans
     assert server["connected"] is True
     (account,) = server["accounts"]
     assert (account["scope"], account["status"]) == ("shared", "active")
+    assert account["mine"] is False
+    assert _card(auth_client)["connected"] is True
     assert account["disconnect_url"] == f"{MINE}{APP}/?mode=shared"
     # Never a token, whatever the card says of the account.
     text = str(_card(auth_client))

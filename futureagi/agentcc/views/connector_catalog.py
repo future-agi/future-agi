@@ -380,7 +380,7 @@ def _connected_app_ids(
         if any(
             s.get("enabled")
             and s.get("reachable") is not False
-            and (s.get("credential_mode") != "per_user" or s.get("connected"))
+            and s.get("connected") is not False
             for s in server_cards
         ):
             connected.add(app_id)

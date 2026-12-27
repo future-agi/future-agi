@@ -14,6 +14,9 @@ no test is not listed here as a feature.
   names the address first and registers after a yes.
 - This is off on every deployment until an operator sets
   `AGENTCC_MCP_APP_REGISTRATION_ENABLED=true` for the backend.
+- Also while it is off, a self-hosted install now offers the apps that people sign in
+  to with the organization's own OAuth app, the Google and Microsoft ones among them.
+  The page did not show them before.
 - A sign-in to a catalogue app asks for the rights that the catalogue lists for it, and
   for no others that the vendor offers.
 - A sign-in that this deployment could not finish or use does not start. Before, the
@@ -28,8 +31,10 @@ Proof: `test_connector_registers_by_itself.py`, `test_connector_app_registration
 **Who notices:** organizations that connect apps by a sign-in, and operators whose proxy
 lets only some paths through. **What to do:** let everything below
 `/agentcc/mcp/connect/callback/` and `/agentcc/mcp/connect/client/` through. Accounts
-that are connected go on working. A server that registered Future AGI before registers it
-once more at the next sign-in, when its vendor does not name itself.
+that are connected go on working. For an app whose vendor had registered Future AGI
+before this version, an Owner or Admin sets the sign-in up again before the next person
+signs in. A server that was added by its address needs the organization's own OAuth app
+then, or a vendor that reads Future AGI's client document.
 
 ### The tool search finds the tools that a key can call
 

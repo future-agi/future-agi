@@ -1278,7 +1278,7 @@ def confirm_registration_host(org, server_id: str, found: Discovery, actor=None)
 def confirmed_host(org, server_id: str) -> str | None:
     """Where the organization's admin confirmed that clients for ``server_id``
     are registered, or None for a server that was not set up that way."""
-    return (  # type: ignore[no-any-return]
+    return (
         AgentccMCPRegistrationHost.objects.filter(organization=org, server_id=server_id)
         .values_list("host", flat=True)
         .first()
@@ -1426,7 +1426,7 @@ def _register(found: Discovery, metadata=None) -> _Registered:
     if registered is None and plain is not None:
         registered, error = _registration_answer(found, plain)
     if registered is not None:
-        return registered
+        return registered  # type: ignore[no-any-return]
     if error == "invalid_redirect_uri":
         raise ConnectRefused(
             "redirect_not_accepted",
@@ -1494,11 +1494,13 @@ def _registered_from(answer: dict) -> _Registered | None:
     """The client of a registration response (RFC 7591 section 3.2.1), or None
     when it names none or wants a proof we do not have. Never raises."""
     client_id, secret = answer.get("client_id"), answer.get("client_secret")
+    secret = secret if isinstance(secret, str) and secret else None
     if not isinstance(client_id, str) or not client_id:
         return None
     if len(client_id) > connect_clients.MAX_CLIENT_ID_CHARS:
         return None
-    secret = secret if isinstance(secret, str) and secret else None
+    if not client_id.isprintable() or not (secret or "").isprintable():
+        return None  # neither storage nor a request takes it
     # Without the field a client with a secret proves itself by HTTP Basic.
     default = connect_clients.BASIC if secret else connect_clients.NONE
     method = answer.get("token_endpoint_auth_method") or default
@@ -1560,7 +1562,8 @@ def _treated_as_unknown(
     if ours is None:
         return False
     nobody = str(uuid.uuid4())
-    return ours == _look_words(_authorize_look(found, nobody, redirect_uri)[0], nobody)
+    theirs = _look_words(_authorize_look(found, nobody, redirect_uri)[0], nobody)
+    return bool(ours == theirs)
 
 
 def _look_words(response, client_id: str):
@@ -1755,7 +1758,7 @@ def _client_the_vendor_knows(
         logger.info("mcp_connect_client_registered_again", server_id=server_id)
     if _client_refused(found, fresh, spec.redirect_uri):
         raise refused
-    return fresh
+    return fresh  # type: ignore[no-any-return]
 
 
 # --- Start ---------------------------------------------------------------------

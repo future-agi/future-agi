@@ -194,8 +194,18 @@ def test_a_second_company_uses_the_client_only_after_its_own_admins_yes(
         _response(403, raw=b"Forbidden"),
         _response(400, {"error": "invalid_client_metadata"}),
         _response(201, {"client_id": "c", "token_endpoint_auth_method": "other"}),
+        _response(201, {"client_id": "a\u0000b"}),
+        _response(201, {"client_id": "a\ud800b"}),
+        _response(201, {"client_id": "c", "client_secret": "a\ud800b"}),
     ],
-    ids=["approved-clients-only", "refused", "wants-a-secret"],
+    ids=[
+        "approved-clients-only",
+        "refused",
+        "wants-a-secret",
+        "zero byte",
+        "broken character",
+        "broken secret",
+    ],
 )
 def test_a_vendor_that_does_not_register_us_tells_the_admin_and_leaves_nothing(
     auth_client, organization, answers, answer

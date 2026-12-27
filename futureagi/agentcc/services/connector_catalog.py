@@ -2545,7 +2545,9 @@ def _org_connectors(org: Organization, user: User) -> dict[str, list[dict]]:
                     "id": str(row.pk),
                     "scope": AgentccMCPCredential.Scope.SHARED,
                     "label": "",
-                    "mine": row.created_by_id == getattr(user, "pk", None),
+                    # Nobody's own, also not of who signed it in: every Owner
+                    # and Admin may end it.
+                    "mine": False,
                     "status": row.status,
                     **(
                         {"disconnect_url": f"{_SIGN_IN_PATH}{server_id}/?mode=shared"}
