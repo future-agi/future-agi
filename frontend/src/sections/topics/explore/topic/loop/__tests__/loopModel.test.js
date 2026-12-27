@@ -337,7 +337,7 @@ describe("Build tests, as an environment", () => {
       again: false,
     });
     expect(simulateTip({ one: "run", many: "runs" })).toBe(
-      "Adds up to 50 runs as tests in your environment, to try a fix on",
+      "Adds up to 50 runs as tests in your environment, to run your agent against",
     );
   });
 

@@ -531,7 +531,7 @@ export function sharedMost(shared) {
  * there, with the step's own count.
  */
 export const simulateTip = (units) =>
-  `Adds up to ${formatCount(TESTS_CAP)} ${units?.many || "sessions"} as tests in your environment, to try a fix on`;
+  `Adds up to ${formatCount(TESTS_CAP)} ${units?.many || "sessions"} as tests in your environment, to run your agent against`;
 
 const READY = new Set(["completed", "ready"]);
 const WAITS = new Set(["needs_input", "needs_review", "awaiting_approval"]);

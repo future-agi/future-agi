@@ -1071,7 +1071,7 @@ describe("a side card's action and the row it marks", () => {
     fireEvent.mouseOver(button);
     // What the topic's Build tests step does with an environment.
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Adds up to 50 sessions as tests in your environment, to try a fix on",
+      "Adds up to 50 sessions as tests in your environment, to run your agent against",
     );
     fireEvent.click(button);
     expect(onFix).toHaveBeenCalledWith(refund);
