@@ -1091,8 +1091,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
             from model_hub.models.annotation_queues import QueueItemNote
             from model_hub.views.annotation_queues import _user_exclusively_in_org
 
-            if span_notes_target is not None and _user_exclusively_in_org(
-                request.user, request.organization
+            if (
+                span_notes_target is not None
+                and span_notes_pk is not None
+                and _user_exclusively_in_org(request.user, request.organization)
             ):
                 note_project_id = (
                     getattr(span_notes_target, "project_id", None)
