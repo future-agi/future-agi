@@ -4361,7 +4361,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             count_mode=True,
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config,
+            annotation_labels,
+            project_id=None if org_scope else project_id,
+            project_ids=org_project_ids if org_scope else None,
         )
 
         # Batch-resolve end_user UUIDs → (user_id, user_id_type, user_id_hash)
@@ -4925,7 +4928,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             column_config, eval_configs
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config, annotation_labels, project_id=project_id
         )
 
         # Recording gate matching list_spans_observe: decide each span by every
