@@ -1,4 +1,6 @@
+import copy
 import json
+import math
 import uuid as uuid_module
 from collections import Counter, defaultdict
 from contextlib import contextmanager
@@ -19,11 +21,12 @@ from django.db.models import (
     OuterRef,
     Prefetch,
     Q,
+    Subquery,
     Sum,
     Value,
 )
 from django.db.models.fields.json import KT
-from django.db.models.functions import Cast, Coalesce, Left, Length, NullIf
+from django.db.models.functions import Cast, Coalesce, Collate, Left, Length, NullIf
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_yasg import openapi
@@ -99,6 +102,8 @@ from tracer.serializers.eval_task import (
 )
 from tracer.services.analysis_retention import end_instant_runs
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.eval_tasks.config_hash import resolved_config_hash
+from tracer.services.eval_tasks.dataset_source import SOURCE_TYPE_DATASET
 from tracer.services.eval_tasks.edit_options import validate_edit_action
 from tracer.services.eval_tasks.entries import (
     soft_delete_eval_results,
@@ -120,6 +125,10 @@ from tracer.utils.eval import (
 )
 from tracer.utils.filters import FilterEngine
 from tracer.utils.helper import get_default_eval_task_config
+from tracer.views.custom_eval_config import (
+    live_linked_task_ids,
+    validated_config_update,
+)
 from tracer.views.eval_sampling import SamplingPreviewMixin
 
 logger = structlog.get_logger(__name__)
@@ -244,6 +253,7 @@ class _BoundedEvalTaskListQuerySerializer(EvalTaskListQuerySerializer):
         min_value=1,
         max_value=_EVAL_TASK_ROOT_MAX_PAGE_SIZE,
     )
+    source_type = serializers.ChoiceField(choices=[SOURCE_TYPE_DATASET], required=False)
 
 
 class _BoundedEvalTaskListWithProjectNameQuerySerializer(
@@ -579,7 +589,7 @@ def _bounded_usage_aggregation_candidates_queryset(base_qs):
 def _bounded_usage_aggregation_rows(base_qs):
     """Read a deterministic, finite newest-first aggregation candidate page.
 
-    Candidate IDs are materialized before any ObservationSpan join. Date
+    Candidate IDs are materialized before any ObservationSpan read. Date
     filters applied by the caller can therefore inspect at most 5,000 point
     identities rather than scanning an eval task's entire history.
     """
@@ -622,10 +632,22 @@ def _hydrate_usage_aggregation_rows(candidate_ids, *, span_start=None, span_end=
         deleted=False,
         observation_span_id__isnull=False,
     )
+    if span_start is not None or span_end is not None:
+        # The collector stores spans in ClickHouse only, so most results have no
+        # Postgres span. Those are placed by their own creation time, the clock
+        # the rest of this endpoint uses. The span is read in a subquery because
+        # the null check above makes Django inner join it, which drops them.
+        span_created_at = ObservationSpan._base_manager.filter(
+            pk=OuterRef("observation_span_id")
+        ).values("created_at")
+        rows_qs = rows_qs.alias(
+            usage_row_time=Coalesce(Subquery(span_created_at), "created_at")
+        )
+    # In a Q, because mypy's Django plugin rejects an alias as a filter keyword.
     if span_start is not None:
-        rows_qs = rows_qs.filter(observation_span__created_at__gte=span_start)
+        rows_qs = rows_qs.filter(Q(usage_row_time__gte=span_start))
     if span_end is not None:
-        rows_qs = rows_qs.filter(observation_span__created_at__lte=span_end)
+        rows_qs = rows_qs.filter(Q(usage_row_time__lte=span_end))
     _ensure_usage_aggregation_json_bounded(rows_qs)
     return list(
         rows_qs.order_by("-created_at", "-id").values(
@@ -693,7 +715,6 @@ def _successful_usage_queryset(queryset):
 
 def _usage_logs_page_metadata(
     *,
-    include_summary,
     runs_period,
     period_sampled,
     page_number,
@@ -702,27 +723,22 @@ def _usage_logs_page_metadata(
     more_rows_exist,
     page_limit_reached=False,
 ):
-    """Publish internally consistent page-plus-one count metadata.
+    """Publish internally consistent period count and pagination metadata.
 
-    Summary reads know the selected-period count exactly unless their finite
-    5,000-row sample filled. Log-only reads deliberately skip that count, so
-    the current page plus its lookahead is the proven lower bound.
+    Both summary and log-only reads compute the capped selected-period count,
+    so ``runs_period`` is exact unless the shared 5,000-row sample cap filled.
     """
 
-    if include_summary and not period_sampled:
-        logs_count = runs_period
-        total_pages = max(1, (logs_count + page_size - 1) // page_size)
-        return logs_count, total_pages, False
-
-    if page_number > 1 and page_row_count == 0:
-        raise ValueError("Evaluation usage page is out of range.")
+    if not period_sampled:
+        total_pages = max(1, (runs_period + page_size - 1) // page_size)
+        if page_limit_reached:
+            total_pages = page_number
+        return runs_period, total_pages, False
 
     offset = (page_number - 1) * page_size if page_row_count else 0
     known_page_count = offset + page_row_count + int(more_rows_exist)
-    logs_count = max(runs_period if include_summary else 0, known_page_count)
-    count_is_lower_bound = (
-        period_sampled if include_summary else more_rows_exist
-    ) or page_limit_reached
+    logs_count = max(runs_period, known_page_count)
+    count_is_lower_bound = True
     lower_bound_pages = (logs_count + page_size - 1) // page_size
     total_pages = max(
         1,
@@ -1325,14 +1341,14 @@ _EVAL_TASK_LIST_DATETIME_FIELDS = {
     "created_at": "created_at",
     "last_run": "last_run",
 }
-# Keep every result-table text filter and text sort in ``FilterEngine``.
-# Python's Unicode ``str.lower`` and code-point ordering are not equivalent to
-# PostgreSQL's locale-dependent ILIKE/collation semantics, and a different
-# ordering would move rows across page boundaries.
+# Keep result-table text filters in ``FilterEngine`` (Python's Unicode
+# ``str.lower`` differs from PostgreSQL ILIKE), while text sorts use
+# ``COLLATE "C"`` byte order to match Python's UTF-8 code-point ordering.
 _EVAL_TASK_LIST_SORT_FIELDS = {
     **_EVAL_TASK_LIST_NUMBER_FIELDS,
     **_EVAL_TASK_LIST_DATETIME_FIELDS,
 }
+_EVAL_TASK_LIST_TEXT_SORT_FIELDS = {"name": "name", "status": "status"}
 
 
 def _eval_task_number_filter_q(field_name, filter_op, filter_value):
@@ -1433,6 +1449,9 @@ def _eval_task_list_orm_queryset(
     """
 
     sort_fields = dict(_EVAL_TASK_LIST_SORT_FIELDS)
+    text_sort_fields = dict(_EVAL_TASK_LIST_TEXT_SORT_FIELDS)
+    if include_project_name:
+        text_sort_fields["project_name"] = "project__name"
 
     candidate = queryset
     for filter_item in filters:
@@ -1463,13 +1482,21 @@ def _eval_task_list_orm_queryset(
     if sort_params:
         ordering = []
         for sort_param in sort_params:
-            field_name = sort_fields.get(sort_param.get("column_id"))
-            if field_name is None:
+            column_id = sort_param.get("column_id")
+            expression: F | Collate
+            if column_id in sort_fields:
+                expression = F(sort_fields[column_id])
+            elif column_id in text_sort_fields:
+                expression = Collate(F(text_sort_fields[column_id]), "C")
+            elif column_id == "project_name":
+                # Not present in list_eval_tasks rows; keep default ordering.
+                continue
+            else:
                 return None
             if sort_param.get("direction", "asc") == "desc":
-                ordering.append(F(field_name).desc(nulls_first=True))
+                ordering.append(expression.desc(nulls_first=True))
             else:
-                ordering.append(F(field_name).asc(nulls_last=True))
+                ordering.append(expression.asc(nulls_last=True))
         # Preserve the legacy -created_at tie ordering, with ID as the final
         # deterministic cursor so adjacent numbered pages cannot overlap.
         ordering.append(F("created_at").desc())
@@ -1793,6 +1820,19 @@ def create_eval_task(view, data):
         if invalid_eval_ids:
             raise EvalTaskCreateRefused(
                 "Eval configs not found for project: " + ", ".join(invalid_eval_ids)
+            )
+        try:
+            unmatchable_filter_eval_ids = view._unmatchable_filter_eval_ids(
+                serializer.validated_data.get("filters"), project_id
+            )
+        except ValueError as exc:
+            raise EvalTaskCreateRefused(
+                "Task filters must be lists of objects."
+            ) from exc
+        if unmatchable_filter_eval_ids:
+            raise EvalTaskCreateRefused(
+                "Filter references evals not in this project: "
+                + ", ".join(unmatchable_filter_eval_ids)
             )
         refusal = _unresolved_mapping_refusal(serializer.validated_data)
         if refusal:
@@ -2129,6 +2169,37 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         }
         return sorted(requested_ids - visible_ids)
 
+    def _unmatchable_filter_eval_ids(self, filters, project_id, known_filters=None):
+        """EVAL_METRIC filter ids with no eval config in the project.
+
+        Ids already in ``known_filters`` are skipped, so a saved task whose
+        filter points at an eval deleted since can still be edited.
+        Raises ValueError when ``filters`` has the wrong shape.
+        """
+        from tracer.selectors.eval_tasks.row_resolver import (
+            _eval_filter_metadata_for_filters,
+            _task_ui_filters,
+            eval_metric_filter_ids,
+        )
+
+        ui_filters = _task_ui_filters(filters, include_legacy_date_range=False)
+        metadata = _eval_filter_metadata_for_filters(str(project_id), ui_filters) or {}
+        known: set[str] = set()
+        if known_filters:
+            try:
+                known = set(
+                    eval_metric_filter_ids(
+                        _task_ui_filters(known_filters, include_legacy_date_range=False)
+                    )
+                )
+            except ValueError:
+                known = set()
+        return sorted(
+            eval_id
+            for eval_id, meta in metadata.items()
+            if not meta.config_ids and eval_id not in known
+        )
+
     def _attach_visible_evals(self, task):
         """Show ``task`` with the evaluators visible in the caller's workspace.
 
@@ -2314,20 +2385,43 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         data = serializer.validated_data
         project = data.get("project")
         project_id = project.pk if project is not None else task.project_id
+        project_changed = project_id != task.project_id
         if "evals" in data:
             eval_ids = [config.pk for config in data["evals"]]
-        elif project_id != task.project_id:
+        elif project_changed:
             eval_ids = list(
                 task.evals.through.objects.using("default")
                 .filter(evaltask_id=task.pk, customevalconfig__deleted=False)
                 .values_list("customevalconfig_id", flat=True)
             )
         else:
-            return
-        if self._invalid_eval_ids_for_project(eval_ids, project_id):
+            eval_ids = None
+        if eval_ids is not None and self._invalid_eval_ids_for_project(
+            eval_ids, project_id
+        ):
             raise ValidationError(
                 {"evals": "Evaluators must belong to the task project."}
             )
+        if project_changed or "filters" in data:
+            filters_to_check = data.get("filters", task.filters)
+            known_filters = None if project_changed else task.filters
+            try:
+                unmatchable_filter_eval_ids = self._unmatchable_filter_eval_ids(
+                    filters_to_check, project_id, known_filters=known_filters
+                )
+            except ValueError as exc:
+                raise ValidationError(
+                    {"filters": "Task filters must be lists of objects."}
+                ) from exc
+            if unmatchable_filter_eval_ids:
+                raise ValidationError(
+                    {
+                        "filters": (
+                            "Filter references evals not in this project: "
+                            + ", ".join(unmatchable_filter_eval_ids)
+                        )
+                    }
+                )
 
     def _record_sampling_audit(self, eval_task, before_rate, before_policy):
         if (
@@ -2442,6 +2536,19 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         "Eval configs not found for project: "
                         + ", ".join(invalid_eval_ids)
                     )
+                try:
+                    unmatchable_filter_eval_ids = self._unmatchable_filter_eval_ids(
+                        serializer.validated_data.get("filters"), project_id
+                    )
+                except ValueError:
+                    return self._gm.bad_request(
+                        "Task filters must be lists of objects."
+                    )
+                if unmatchable_filter_eval_ids:
+                    return self._gm.bad_request(
+                        "Filter references evals not in this project: "
+                        + ", ".join(unmatchable_filter_eval_ids)
+                    )
                 if not reuse_existing:
                     refusal = _unresolved_mapping_refusal(serializer.validated_data)
                     if refusal:
@@ -2553,6 +2660,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             )
 
             queryset = self.get_queryset()
+            if query_data.get("source_type") == SOURCE_TYPE_DATASET:
+                queryset = queryset.filter(
+                    filters__source_type=SOURCE_TYPE_DATASET
+                ).exclude(run_type=RunType.CONTINUOUS)
             orm_page = self._eval_task_orm_page(
                 queryset, query_data, include_project_name=False
             )
@@ -2917,8 +3028,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             # Soft-deleted rows are excluded (intentional departure from the
             # legacy path) so rollups reflect the user's current view of
             # the data. For compatibility, optional explicit bounds apply
-            # inclusively to the linked span's created_at. With no explicit
-            # bounds this stays task-wide and avoids a span join entirely.
+            # inclusively to the linked span's created_at, or to the result's
+            # own when the span has no Postgres row. With no explicit bounds
+            # this stays task-wide and reads no span at all.
             #
             # Spans-only semantics: session-target rows (``observation_span_id
             # IS NULL``) are excluded from both aggregations so the row set
@@ -3022,7 +3134,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             if include_summary:
                 total_runs, total_runs_is_lower_bound = _bounded_usage_count(base_qs)
                 period_rows, period_sampled = _bounded_period_usage_rows(period_qs)
-            runs_period = len(period_rows)
+                runs_period = len(period_rows)
+            else:
+                runs_period, period_sampled = _bounded_usage_count(period_qs)
 
             # ── Chart data — bucket by period and aggregate ──
             chart_data = []
@@ -3063,6 +3177,26 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             page_number = query_data["page"]
             offset = (page_number - 1) * page_size
             logs_page = list(logs_qs[offset : offset + page_size + 1])
+            if page_number > 1 and not logs_page:
+                if period_sampled:
+                    return self._gm.bad_request(
+                        "Evaluation usage page is out of range."
+                    )
+                last_page = (
+                    min(
+                        max(1, math.ceil(runs_period / page_size)),
+                        EVAL_TASK_USAGE_MAX_PAGE,
+                    )
+                    if runs_period > 0
+                    else 1
+                )
+                page_number = min(page_number, last_page)
+                offset = (page_number - 1) * page_size
+                logs_page = (
+                    list(logs_qs[offset : offset + page_size + 1])
+                    if runs_period > 0
+                    else []
+                )
             more_rows_exist = len(logs_page) > page_size
             if more_rows_exist:
                 logs_page = logs_page[:page_size]
@@ -3070,9 +3204,6 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 more_rows_exist and page_number == EVAL_TASK_USAGE_MAX_PAGE
             )
             has_more = more_rows_exist and not page_limit_reached
-
-            if not include_summary and page_number > 1 and not logs_page:
-                return self._gm.bad_request("Evaluation usage page is out of range.")
 
             span_context_by_log = _bounded_usage_span_context(
                 logs_page, project_id=eval_task.project_id
@@ -3292,7 +3423,6 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             )
             logs_count, logs_total_pages, logs_count_is_lower_bound = (
                 _usage_logs_page_metadata(
-                    include_summary=include_summary,
                     runs_period=runs_period,
                     period_sampled=period_sampled,
                     page_number=page_number,
@@ -3313,7 +3443,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 "count_is_lower_bound": logs_count_is_lower_bound,
                 "page_limit_reached": page_limit_reached,
             }
-            response = {
+            response: dict[str, Any] = {
                 "eval_task_id": str(eval_task_id),
                 "logs": logs_result,
                 # The selected window is never silently widened to all task
@@ -3750,14 +3880,133 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                             + ", ".join(invalid_eval_ids)
                         )
 
+                if "filters" in validated_data:
+                    try:
+                        unmatchable_filter_eval_ids = self._unmatchable_filter_eval_ids(
+                            validated_data.get("filters"),
+                            eval_task.project_id,
+                            known_filters=eval_task.filters,
+                        )
+                    except ValueError:
+                        return self._gm.bad_request(
+                            "Task filters must be lists of objects."
+                        )
+                    if unmatchable_filter_eval_ids:
+                        return self._gm.bad_request(
+                            "Filter references evals not in this project: "
+                            + ", ".join(unmatchable_filter_eval_ids)
+                        )
+
                 new_evals = (
                     set(requested_evals)
                     if requested_evals is not None
                     else visible_original_evals
                 )
+                raw_config_updates = validated_data.get("eval_config_updates") or []
+                pending_config_saves = []
+                any_eval_config_changed = False
+                seen_update_ids = set()
+                seen_new_names: set[str] = set()
+                for item in raw_config_updates:
+                    item_id = item["id"]
+                    if item_id in seen_update_ids:
+                        return self._gm.bad_request(
+                            f"Duplicate evaluator update for id {item_id}."
+                        )
+                    seen_update_ids.add(item_id)
+                    if item_id not in new_evals:
+                        return self._gm.bad_request(
+                            f"Evaluator update id {item_id} is not in this "
+                            "task's evals."
+                        )
+
+                for item in sorted(raw_config_updates, key=lambda x: str(x["id"])):
+                    item_id = item["id"]
+                    try:
+                        cfg = (
+                            CustomEvalConfig.objects.using("default")
+                            .select_for_update(of=("self",))
+                            .get(
+                                id=item_id,
+                                project_id=eval_task.project_id,
+                                deleted=False,
+                            )
+                        )
+                    except CustomEvalConfig.DoesNotExist:
+                        return self._gm.bad_request(
+                            f"Custom eval config with id {item_id} does not exist."
+                        )
+
+                    cfg_serializer, cfg_error = validated_config_update(
+                        request, cfg, item
+                    )
+                    if cfg_error is not None or cfg_serializer is None:
+                        return self._gm.bad_request(cfg_error)
+
+                    before_hash = resolved_config_hash(cfg)
+                    candidate = copy.copy(cfg)
+                    candidate._state = copy.copy(cfg._state)
+                    candidate._state.fields_cache = dict(cfg._state.fields_cache)
+                    for (
+                        field_name,
+                        field_value,
+                    ) in cfg_serializer.validated_data.items():
+                        setattr(candidate, field_name, field_value)
+
+                    row_changed = any(
+                        getattr(
+                            candidate,
+                            "eval_template_id"
+                            if field_name == "eval_template"
+                            else field_name,
+                        )
+                        != getattr(
+                            cfg,
+                            "eval_template_id"
+                            if field_name == "eval_template"
+                            else field_name,
+                        )
+                        for field_name in cfg_serializer.validated_data
+                    )
+                    if not row_changed:
+                        continue
+
+                    if live_linked_task_ids(
+                        cfg.id, exclude_task_id=eval_task.id
+                    ).exists():
+                        return self._gm.bad_request(
+                            "This evaluator is also used by another task. "
+                            "To change it for this task only, add it as a new "
+                            "evaluator with a different name."
+                        )
+
+                    if "name" in cfg_serializer.validated_data:
+                        new_name = cfg_serializer.validated_data["name"]
+                        if new_name != cfg.name:
+                            if (
+                                new_name in seen_new_names
+                                or CustomEvalConfig.objects.using("default")
+                                .filter(
+                                    project_id=eval_task.project_id,
+                                    name=new_name,
+                                    deleted=False,
+                                )
+                                .exclude(id=cfg.id)
+                                .exists()
+                            ):
+                                return self._gm.bad_request(
+                                    f"An evaluator named '{new_name}' already exists "
+                                    "in this project."
+                                )
+                            seen_new_names.add(new_name)
+
+                    if resolved_config_hash(candidate) != before_hash:
+                        any_eval_config_changed = True
+                    pending_config_saves.append(cfg_serializer)
+
                 evals_changed = (
                     requested_evals is not None and new_evals != visible_original_evals
-                )
+                ) or any_eval_config_changed
                 # Resolve against the locked task once. The guard and save must use
                 # these very same values: a second wire parse can turn an implicit
                 # integer rate of 100 into 100.0, changing the population hash.
@@ -3850,6 +4099,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 before_rate = eval_task.sampling_rate
                 before_policy = eval_task.sampling_policy
                 eval_task = task_serializer.save()
+                for cfg_serializer in pending_config_saves:
+                    cfg_serializer.save()
                 self._record_sampling_audit(eval_task, before_rate, before_policy)
                 if requested_evals is not None:
                     if preserved_hidden_evals and eval_task.sampling_policy:

@@ -33,6 +33,8 @@ stored in two versions is read by the trace list and the trace detail.
 """
 
 import json
+import re
+import time
 import uuid
 from contextlib import nullcontext
 from datetime import timedelta
@@ -51,8 +53,9 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
 )
 from simulate.tests.test_call_recording_read_paths import _own, _voice_run
 from simulate.utils import recording_visibility
+from tfc.tests.lagging_replica import lagging_replica  # noqa: F401  (fixture)
 from tracer.services import simulation_recordings
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
 from tracer.services.simulation_recordings import span_call_links
 from tracer.services.simulation_visibility import (
@@ -114,6 +117,17 @@ def _evidence_element(attributes):
     return (tuple(sorted(links)), provider_call_id or "", 0, (), 0, (), (), (), "")
 
 
+def _neutral_evidence_settings() -> dict[str, object]:
+    return {
+        **{name: "throw" for name, _ in simulation_recordings.PROBE_OVERFLOW_SETTINGS},
+        "ev_final": 0,
+        "ev_table_filters": "{}",
+        "ev_limit": 0,
+        "ev_offset": 0,
+        "ev_result_filter": "",
+    }
+
+
 class _TraceStore:
     """The trace store the trace responses decide the traces of their rows
     from, with the evidence read: each trace's spans by trace id, and every
@@ -124,7 +138,8 @@ class _TraceStore:
     (the traces a span of which has a mark in its resource attributes only),
     and the evidence statement with what the spans of each trace listed name
     (``_evidence_element``), a resource mark read as an origin mark that names
-    no run; a trace it holds no span of has no row in any. It stands in for
+    no run, and the elements ``elements`` adds for a trace as they are given;
+    a trace it holds no span of has no row in any. It stands in for
     the store's client, so each statement is sent as ``evidence_execute``
     sends it. ``error``, when set, is raised for every statement.
     """
@@ -132,20 +147,22 @@ class _TraceStore:
     def __init__(self, monkeypatch):
         self.spans: dict[str, list[dict]] = {}
         self.resource_marked: set[str] = set()
+        self.elements: dict[str, list[tuple]] = {}
         self.calls: list[dict] = []
         self.error: Exception | None = None
         store = self
 
         class _Client:
             def execute_read(self, query, params=None, timeout_ms=None, settings=None):
-                store.calls.append(
-                    {
-                        "sql": query,
-                        "params": params,
-                        "settings": settings,
-                        "timeout_ms": timeout_ms,
-                    }
-                )
+                if store.kind(query) != "setting_check":
+                    store.calls.append(
+                        {
+                            "sql": query,
+                            "params": params,
+                            "settings": settings,
+                            "timeout_ms": timeout_ms,
+                        }
+                    )
                 if store.error is not None:
                     raise store.error
                 rows = store.answer(query, params or {})
@@ -166,6 +183,11 @@ class _TraceStore:
         evidence read ``sql`` is, read without the ``SETTINGS`` clause it is
         sent with."""
         statement = sql.rpartition("\nSETTINGS ")[0] or sql
+        setting_check = (
+            f"SELECT {simulation_recordings._statement_setting_scalar_columns_sql()}"
+        )
+        if statement == setting_check:
+            return "setting_check"
         if statement == simulation_recordings.resource_mark_statement():
             return "resource_mark"
         if statement == simulation_recordings.probe_statement():
@@ -181,18 +203,22 @@ class _TraceStore:
 
     def answer(self, sql, params):
         """The rows of ``sql`` over the traces ``params`` list."""
+        kind = self.kind(sql)
+        neutral = _neutral_evidence_settings()
+        if kind == "setting_check":
+            return [neutral]
         held = [
             (project_id, trace_id)
             for project_id, trace_id in params["ev_pairs"]
             if self.spans.get(trace_id)
         ]
-        kind = self.kind(sql)
         if kind == "resource_mark":
             return [
                 {
                     "ev_project_id": project_id,
                     "ev_trace_id": trace_id,
                     "ev_resource_mark": int(trace_id in self.resource_marked),
+                    **neutral,
                 }
                 for project_id, trace_id in held
             ]
@@ -202,6 +228,7 @@ class _TraceStore:
                     "ev_project_id": project_id,
                     "ev_trace_id": trace_id,
                     "ev_rows": len(self.spans[trace_id]),
+                    **neutral,
                 }
                 for project_id, trace_id in held
             ]
@@ -215,12 +242,14 @@ class _TraceStore:
             if trace_id in self.resource_marked:
                 # The origin mark of a span's resource attributes, no run named.
                 found.append(((), "", 1, (), 0, (), (), (), ""))
+            found.extend(self.elements.get(trace_id, ()))
             rows.append(
                 {
                     "ev_project_id": project_id,
                     "ev_trace_id": trace_id,
                     "evidence_rows": len(found),
                     "evidence": list(dict.fromkeys(found)),
+                    **neutral,
                 }
             )
         return rows
@@ -532,6 +561,381 @@ def test_the_trace_row_list_is_unavailable_where_its_gate_ends_past_its_wall(
     assert store.statements() == ["probe", "evidence"]
 
 
+# --- Trace row list: rows strict mode leaves as they are ---------------------------
+
+
+def _url_free_row():
+    """A trace row with no URL, no recording field and no attachment: strict
+    mode leaves it as it is."""
+    return {
+        "metadata": {"note": "kept"},
+        "input": {"transcript": "hello"},
+        "output": "done",
+    }
+
+
+def _listed(sent):
+    """The trace ids a statement of the evidence read lists (each list ends
+    with one empty pair)."""
+    return [trace_id for _, trace_id in sent["params"]["ev_pairs"] if trace_id]
+
+
+def _count_organization_calls(monkeypatch):
+    """Record each ask of whether the organization has a simulation call."""
+    asked = []
+    has_calls = recording_visibility.organization_has_calls
+
+    def recorded(*args, **kwargs):
+        asked.append(args)
+        return has_calls(*args, **kwargs)
+
+    monkeypatch.setattr(recording_visibility, "organization_has_calls", recorded)
+    return asked
+
+
+def test_the_trace_row_list_serves_a_url_free_row_as_stored_with_no_read(
+    auth_client, observe_project, organization, workspace, store, monkeypatch
+):
+    # The trace links a call whose run keeps no recordings, but its row holds
+    # nothing strict mode would leave out: it is served alike either way, so
+    # its trace is not read and nothing is looked up.
+    call = _call_with_own_urls(organization, workspace, "traces")
+    row = _url_free_row()
+    _add_trace(observe_project, store, "linked", [linked_attributes(call.id)], row)
+    asked = _count_organization_calls(monkeypatch)
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    served = rows["linked"]
+    assert_served_as_stored(served, row)
+    assert simulation_recordings.strict_mode_payload(
+        json.loads(json.dumps(served))
+    ) == (served)
+    assert store.calls == []
+    assert asked == []
+
+
+def test_the_trace_row_list_reads_a_url_free_rows_trace_after_a_named_call(
+    auth_client, observe_project, organization, workspace, store
+):
+    call = _call_with_own_urls(organization, workspace, "traces")
+    free_row = _url_free_row()
+    free = _add_trace(
+        observe_project, store, "free", [linked_attributes(call.id)], free_row
+    )
+    held = _add_trace(observe_project, store, "held", [linked_attributes(call.id)])
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    assert_no_recording(rows["held"])
+    _assert_no_url(rows["held"])
+    assert_served_as_stored(rows["free"], free_row)
+    # The URL-holding trace first; it names a call, so the other trace is read
+    # too, for a mark that may withhold that call.
+    assert store.statements() == ["probe", "evidence", "probe", "evidence"]
+    assert [_listed(sent) for sent in store.calls] == [[held], [held], [free], [free]]
+
+
+def test_the_trace_row_list_reads_only_the_url_holding_traces_where_none_names_a_call(
+    auth_client, observe_project, organization, workspace, store
+):
+    linked_call(organization, workspace, "traces")
+    free_row = _url_free_row()
+    _add_trace(observe_project, store, "free", [{"call.status": "ended"}], free_row)
+    held = _add_trace(observe_project, store, "held", [{"call.status": "ended"}])
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    assert_served_as_stored(rows["held"])
+    assert_served_as_stored(rows["free"], free_row)
+    assert store.statements() == ["probe", "evidence"]
+    assert [_listed(sent) for sent in store.calls] == [[held], [held]]
+
+
+def test_the_trace_row_list_serves_a_url_holding_row_with_no_span_strict(
+    auth_client, observe_project, organization, workspace, store
+):
+    # Beside a row that needs no verdict, a URL-holding row whose trace the
+    # store holds no span of still has none: it is served with no URL at all.
+    linked_call(organization, workspace, "full")
+    free_row = _url_free_row()
+    _add_trace(observe_project, store, "free", [{"call.status": "ended"}], free_row)
+    _add_trace(observe_project, store, "no-span", [], _docs_row())
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    _assert_no_url(rows["no-span"])
+    assert rows["no-span"]["metadata"]["note"] == "kept"
+    assert_served_as_stored(rows["free"], free_row)
+
+
+def test_the_trace_row_list_withholds_a_call_a_url_free_traces_mark_names(
+    auth_client, observe_project, organization, workspace, store
+):
+    # The URL-holding row's trace links a call whose run keeps its recordings.
+    # A span of the URL-free row's trace links the same call and carries the
+    # origin mark of a run that keeps none: the mark withholds the call for
+    # every row of the page, so the URL-free trace is read after the first.
+    kept = _call_with_own_urls(organization, workspace, "full")
+    run_test, _, _ = _voice_run(organization, workspace)
+    _own(run_test, "traces", organization, workspace)
+    free_row = _url_free_row()
+    free = _add_trace(
+        observe_project, store, "free", [{"call.status": "ended"}], free_row
+    )
+    store.elements[free] = [_no_recording_mark_of(run_test, str(kept.id))]
+    held = _add_trace(observe_project, store, "held", [linked_attributes(kept.id)])
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    assert_no_recording(rows["held"])
+    _assert_no_url(rows["held"])
+    assert_served_as_stored(rows["free"], free_row)
+    assert [_listed(sent) for sent in store.calls] == [[held], [held], [free], [free]]
+
+
+def _no_recording_mark_of(run_test, *links):
+    """An evidence element: a span linking ``links`` that carries the origin
+    mark of ``run_test``."""
+    return (
+        tuple(links),
+        "",
+        1,
+        (("run_test_id", str(run_test.id)),),
+        0,
+        (),
+        (),
+        (),
+        "",
+    )
+
+
+def test_a_provider_call_id_alone_in_the_first_read_starts_the_second(
+    auth_client, observe_project, organization, workspace, store
+):
+    # The URL-holding row's trace names the call only by its provider call id.
+    # A span of the URL-free row's trace links that call with the origin mark
+    # of a run that keeps no recordings: read second, it withholds the call.
+    from simulate.models.test_execution import CallExecution
+
+    kept = _call_with_own_urls(organization, workspace, "full")
+    CallExecution._base_manager.filter(id=kept.id).update(
+        service_provider_call_id="provider-call-1"
+    )
+    run_test, _, _ = _voice_run(organization, workspace)
+    _own(run_test, "traces", organization, workspace)
+    free_row = _url_free_row()
+    free = _add_trace(
+        observe_project, store, "free", [{"call.status": "ended"}], free_row
+    )
+    store.elements[free] = [_no_recording_mark_of(run_test, str(kept.id))]
+    held = _add_trace(observe_project, store, "held", [{"call.status": "ended"}])
+    store.elements[held] = [((), "provider-call-1", 0, (), 0, (), (), (), "")]
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    assert [_listed(sent) for sent in store.calls] == [[held], [held], [free], [free]]
+    assert_no_recording(rows["held"])
+    _assert_no_url(rows["held"])
+    assert_served_as_stored(rows["free"], free_row)
+
+
+def test_an_origin_mark_alone_in_the_first_read_starts_the_second(
+    auth_client, observe_project, organization, workspace, store
+):
+    # The URL-holding row's trace names no call: one span carries the origin
+    # mark and names no run, which withholds it. The mark may share calls
+    # with other traces of the page, so the URL-free trace is read too.
+    linked_call(organization, workspace, "full")
+    free_row = _url_free_row()
+    free = _add_trace(
+        observe_project, store, "free", [{"call.status": "ended"}], free_row
+    )
+    held = _add_trace(observe_project, store, "held", [{"call.status": "ended"}])
+    store.elements[held] = [((), "", 1, (), 0, (), (), (), "")]
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    assert [_listed(sent) for sent in store.calls] == [[held], [held], [free], [free]]
+    _assert_no_url(rows["held"])
+    assert_served_as_stored(rows["free"], free_row)
+
+
+def test_the_trace_headers_gate_a_row_with_no_trace_by_its_own_links(
+    organization, workspace, store
+):
+    from tracer.views import trace as trace_views
+
+    withheld = _call_with_own_urls(organization, workspace, "traces")
+    free = {"id": str(uuid.uuid4()), "project": str(uuid.uuid4()), **_url_free_row()}
+    store.add(free["id"], {"call.status": "ended"})
+    keyless = {"id": None, "project": None, **_trace_row()}
+    keyless["metadata"] = {**keyless["metadata"], "call_execution_id": str(withheld.id)}
+
+    simulation_recordings.withhold_trace_headers(
+        organization,
+        [free, keyless],
+        trace_views._trace_evidence_execute,
+        {},
+        deadline=ReadDeadline.start(30_000),
+    )
+
+    # Gated by its own link: the call's own recording and the recording
+    # field are left out.
+    served = json.dumps(keyless, default=str)
+    assert CALL_URL not in served
+    assert STEREO_URL not in served
+    assert keyless["metadata"]["note"] == "kept"
+    assert_served_as_stored(free, _url_free_row())
+    # A row names the call itself: every trace of the page is read at once.
+    assert [_listed(sent) for sent in store.calls] == [[free["id"]], [free["id"]]]
+
+
+# --- Trace row list: one request wall -----------------------------------------------
+
+
+class _ExpiringWall:
+    """A request wall that runs out once ``expired`` is set."""
+
+    def __init__(self):
+        self.expired = False
+        self._wall = ReadDeadline.start(30_000)
+
+    def remaining_ms(self, cap_ms=None, *, floor_ms=25):
+        if self.expired:
+            raise ReadDeadlineExceeded("read deadline exceeded")
+        return self._wall.remaining_ms(cap_ms, floor_ms=floor_ms)
+
+
+def _is_page_count(sql):
+    return "COUNT(*)" in sql and '"tracer_trace"' in sql
+
+
+def _timeout_ms(text: str) -> int:
+    """A ``statement_timeout`` setting, in milliseconds."""
+    match = re.fullmatch(r"(\d+)\s*(ms|s|min|h)?", text.strip())
+    assert match is not None, text
+    value, unit = match.groups()
+    return (
+        int(value) * {"ms": 1, "s": 1_000, "min": 60_000, "h": 3_600_000}[unit or "ms"]
+    )
+
+
+def _page_count_timeouts(wrapper_connection):
+    """Install on ``wrapper_connection`` a wrapper that records the
+    ``statement_timeout`` in force right after the page's COUNT."""
+    seen = []
+
+    def after_count(execute, sql, params, many, context):
+        result = execute(sql, params, many, context)
+        if _is_page_count(sql):
+            with context["connection"].connection.cursor() as cursor:
+                cursor.execute("SELECT current_setting('statement_timeout')")
+                seen.append(_timeout_ms(cursor.fetchone()[0]))
+        return result
+
+    return seen, wrapper_connection.execute_wrapper(after_count)
+
+
+def test_the_trace_row_list_is_unavailable_where_its_wall_runs_out_in_the_page_read(
+    auth_client, observe_project, organization, workspace, store, monkeypatch
+):
+    from django.db import connection
+
+    from tracer.services.clickhouse import list_request_deadline as list_deadline
+
+    call = _call_with_own_urls(organization, workspace, "traces")
+    _linked_trace(observe_project, store, "linked", call.id, "root")
+    wall = _ExpiringWall()
+    monkeypatch.setattr(
+        list_deadline, "ReadDeadline", SimpleNamespace(start=lambda _wall_ms: wall)
+    )
+
+    def expire_at_count(execute, sql, params, many, context):
+        if _is_page_count(sql):
+            wall.expired = True
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(expire_at_count):
+        response = _trace_list_response(auth_client, observe_project)
+
+    assert_unavailable(response)
+    # No gate statement is sent once the wall has run out.
+    assert store.calls == []
+
+
+def test_the_trace_row_list_sends_its_page_read_with_what_is_left_of_its_wall(
+    auth_client, observe_project, organization, workspace, store
+):
+    from django.db import connection
+
+    from tracer.views import trace as trace_views
+
+    linked_call(organization, workspace, "full")
+    _add_trace(observe_project, store, "plain", [{"call.status": "ended"}])
+    seen, wrapper = _page_count_timeouts(connection)
+
+    with wrapper:
+        _trace_rows(auth_client, observe_project)
+
+    assert len(seen) == 1
+    assert 0 < seen[0] <= trace_views.TRACE_LIST_WALL_DEADLINE_MS
+
+
+_SLOW_COUNT_S = 30
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("routed_to_replica", [False, True], ids=["default", "replica"])
+def test_the_trace_row_list_stops_a_slow_page_read_at_its_wall(
+    request, auth_client, observe_project, store, monkeypatch, routed_to_replica
+):
+    from django.db import connection
+
+    from tracer.services.clickhouse import list_request_deadline as list_deadline
+
+    # The page read goes to the connection the router sends it to.
+    page_connection = (
+        request.getfixturevalue("lagging_replica").connection
+        if routed_to_replica
+        else connection
+    )
+    _add_trace(observe_project, store, "plain", [{"call.status": "ended"}])
+    monkeypatch.setattr(
+        list_deadline,
+        "ReadDeadline",
+        SimpleNamespace(start=lambda _wall_ms: ReadDeadline.start(3_000)),
+    )
+    stopped = []
+
+    def slow_count(execute, sql, params, many, context):
+        if not _is_page_count(sql):
+            return execute(sql, params, many, context)
+        slow = (
+            f"SELECT page_count.* FROM ({sql}) AS page_count, "
+            f"(SELECT pg_sleep({_SLOW_COUNT_S})) AS slow"
+        )
+        try:
+            return execute(slow, params, many, context)
+        except OperationalError as exc:
+            stopped.append(exc)
+            raise
+
+    started = time.monotonic()
+    with page_connection.execute_wrapper(slow_count):
+        response = _trace_list_response(auth_client, observe_project)
+    elapsed_s = time.monotonic() - started
+
+    assert_unavailable(response)
+    # The COUNT itself was cancelled by its statement timeout, well before it
+    # would have ended, and no transaction is left open on either connection.
+    assert len(stopped) == 1
+    assert "statement timeout" in str(stopped[0])
+    assert elapsed_s < _SLOW_COUNT_S / 3
+    for used in (connection, page_connection):
+        assert (used.in_atomic_block, used.get_autocommit()) == (False, True)
+
+
 # --- Trace comparison ------------------------------------------------------------
 
 
@@ -546,20 +950,24 @@ def _compare(client, versions):
 @pytest.fixture
 def compared(project, project_version, store):
     """Two versions of the project, each with one trace of the same input,
-    and a function that links each version's trace to a call."""
+    and a function that links each version's trace to a call; ``rows`` gives
+    each trace's row (``_trace_row`` where none is given)."""
     from tracer.models.project_version import ProjectVersion
 
     second = ProjectVersion.objects.create(
         project=project, name="Second Run", version="v2", metadata={}
     )
 
-    def link(first_call, second_call):
-        for version, call in ((project_version, first_call), (second, second_call)):
+    def link(first_call, second_call, rows=(None, None)):
+        for version, call, row in zip(
+            (project_version, second), (first_call, second_call), rows, strict=True
+        ):
             _add_trace(
                 project,
                 store,
                 f"call-{version.version}",
                 [linked_attributes(call.id)],
+                row=row,
                 project_version=version,
             )
         return project_version, second
@@ -594,6 +1002,42 @@ def test_the_trace_comparison_is_unavailable_where_its_trace_read_fails(
     response = _compare(auth_client, [first, second])
 
     assert_unavailable(response)
+
+
+def test_the_trace_comparison_serves_url_free_rows_of_a_withheld_trace_as_stored(
+    auth_client, organization, workspace, compared, store
+):
+    withheld = _call_with_own_urls(organization, workspace, "traces")
+    versions = compared(withheld, withheld, rows=(_url_free_row(), _url_free_row()))
+
+    response = _compare(auth_client, list(versions))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    comparison = response.json()["result"]["trace_comparison"]
+    for version in versions:
+        assert_served_as_stored(comparison[str(version.id)], _url_free_row())
+    assert store.calls == []
+
+
+def test_the_trace_comparison_still_serves_a_url_holding_row_strict(
+    auth_client, organization, workspace, compared
+):
+    withheld = _call_with_own_urls(organization, workspace, "traces")
+    # The same input, so the two traces are compared; the second row's other
+    # fields hold recordings.
+    first, second = compared(
+        withheld,
+        withheld,
+        rows=(_url_free_row(), {**_trace_row(), "input": {"transcript": "hello"}}),
+    )
+
+    response = _compare(auth_client, [first, second])
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    comparison = response.json()["result"]["trace_comparison"]
+    assert_served_as_stored(comparison[str(first.id)], _url_free_row())
+    assert_no_recording(comparison[str(second.id)])
+    _assert_no_url(comparison[str(second.id)])
 
 
 # --- Trace detail ----------------------------------------------------------------

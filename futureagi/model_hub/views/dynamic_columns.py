@@ -65,6 +65,10 @@ from model_hub.serializers.develop_dataset_contracts import (
     PreviewDatasetOperationResponseSerializer,
 )
 from model_hub.services import column_code
+from model_hub.services.rerun_cells import (
+    give_every_rerun_row_a_cell,
+    prepare_source_rerun_cells,
+)
 from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
 from model_hub.utils.api_column_errors import (
     UNEXPECTED_API_CALL_ERROR,
@@ -740,11 +744,7 @@ class ExtractJsonColumnView(APIView):
         """
         from model_hub.services.extract_json_cell import extract_json_value
 
-        try:
-            close_old_connections()
-            return extract_json_value(cell.value, json_key)
-        finally:
-            close_old_connections()
+        return extract_json_value(cell.value, json_key)
 
     @validated_request(
         request_serializer=ExtractJsonColumnRequestSerializer,
@@ -2847,6 +2847,12 @@ def classify_column_async(
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
     if is_rerun:
+        prepare_source_rerun_cells(
+            [cell.row_id for cell in source_cells],
+            dataset_id,
+            new_column_id,
+            selected_row_ids=row_ids,
+        )
         # Update existing cells with select_related
         existing_cells = list(
             Cell.objects.filter(column_id=new_column_id, deleted=False).select_related(
@@ -2995,6 +3001,12 @@ def extract_async(
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
     if is_rerun:
+        prepare_source_rerun_cells(
+            [cell.row_id for cell in source_cells],
+            dataset_id,
+            new_column_id,
+            selected_row_ids=row_ids,
+        )
         # Update existing cells with select_related
         existing_cells = list(
             Cell.objects.filter(column_id=new_column_id, deleted=False).select_related(
@@ -3147,6 +3159,13 @@ def extract_json_async(
     failed_cells = 0
 
     if is_rerun:
+        rerun_source_cells = list(source_cells)
+        prepare_source_rerun_cells(
+            [cell.row_id for cell in rerun_source_cells],
+            dataset_id,
+            new_column_id,
+            selected_row_ids=row_ids,
+        )
         # Update existing cells
         existing_cells = Cell.objects.filter(column_id=new_column_id, deleted=False)
         existing_cells_map = {str(cell.row_id): cell for cell in existing_cells}
@@ -3158,7 +3177,7 @@ def extract_json_async(
             # Submit all cells for processing
             future_to_cell = {
                 executor.submit(wrapped_process_cell, cell, json_key): cell
-                for cell in source_cells
+                for cell in rerun_source_cells
             }
 
             # Process results as they complete
@@ -3268,6 +3287,12 @@ def execute_python_code_async(
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
     if is_rerun:
+        rerun_rows = list(rows)
+        give_every_rerun_row_a_cell(
+            [row.id for row in rerun_rows],
+            dataset_id,
+            new_column_id,
+        )
         # Update existing cells
         existing_cells = Cell.objects.filter(column_id=new_column_id, deleted=False)
         existing_cells_map = {str(cell.row_id): cell for cell in existing_cells}
@@ -3278,7 +3303,7 @@ def execute_python_code_async(
         with ThreadPoolExecutor(max_workers=concurrency) as executor:
             future_to_row = {
                 executor.submit(wrapped_execute_python_code, row, code): row
-                for row in rows
+                for row in rerun_rows
             }
 
             for future in as_completed(future_to_row):
@@ -3410,6 +3435,12 @@ def conditional_column_async(
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
     if is_rerun:
+        rerun_rows = list(rows)
+        give_every_rerun_row_a_cell(
+            [row.id for row in rerun_rows],
+            dataset_id,
+            new_column_id,
+        )
         # Update existing cells
         existing_cells = Cell.objects.filter(column_id=new_column_id, deleted=False)
         existing_cells_map = {str(cell.row_id): cell for cell in existing_cells}
@@ -3422,7 +3453,7 @@ def conditional_column_async(
                 executor.submit(
                     wrapped_process_row, row, config, organization_id, new_column_id
                 ): row
-                for row in rows
+                for row in rerun_rows
             }
 
             for future in as_completed(future_to_row):
@@ -3656,6 +3687,11 @@ def add_api_column_async(
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
     if is_rerun:
+        give_every_rerun_row_a_cell(
+            [row.id for row in rows],
+            dataset_id,
+            new_column_id,
+        )
         # Update existing cells with select_related
         existing_cells = list(
             Cell.objects.filter(column_id=new_column_id, deleted=False).select_related(

@@ -130,8 +130,9 @@ export function useConnectedAgent(query) {
   });
 }
 
-export function useConnectAvailability() {
+export function useConnectAvailability({ enabled = true } = {}) {
   return useQuery({
+    ...(!enabled && { enabled: false }),
     queryKey: ["agents", "connect", "availability"],
     queryFn: async () =>
       unwrap(

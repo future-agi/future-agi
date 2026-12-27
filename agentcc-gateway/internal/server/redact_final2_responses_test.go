@@ -49,6 +49,10 @@ func rf2RespMCPListItem(message string) string {
 	return `{"id":"mcpl_re1","type":"mcp_list_tools","server_label":"docs","tools":[],"error":` + reRespJSONString(message) + `}`
 }
 
+// rf2RespDone is a minimal terminal response.completed event for streams that
+// test redaction on mid-stream events before the stream finishes normally.
+const rf2RespDone = "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":3,\"response\":{\"id\":\"resp_re1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-4o\",\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"total_tokens\":2}}}\n\n"
+
 // rf2RespCompleted is a response.completed event whose output carries item.
 func rf2RespCompleted(item string) string {
 	return "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":3,\"response\":{\"id\":\"resp_re1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-4o\",\"output\":[" +
@@ -85,13 +89,13 @@ var rf2RespShapes = []rf2RespShape{
 	}},
 	// Per-item error strings inside a successful stream.
 	{"mcp_call item error on output_item.done", func(m string) string {
-		return "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":2,\"output_index\":0,\"item\":" + rf2RespMCPCallItem(m) + "}\n\n"
+		return "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":2,\"output_index\":0,\"item\":" + rf2RespMCPCallItem(m) + "}\n\n" + rf2RespDone
 	}},
 	{"data-only mcp_call item error on output_item.done", func(m string) string {
-		return "data: {\"type\":\"response.output_item.done\",\"sequence_number\":2,\"output_index\":0,\"item\":" + rf2RespMCPCallItem(m) + "}\n\n"
+		return "data: {\"type\":\"response.output_item.done\",\"sequence_number\":2,\"output_index\":0,\"item\":" + rf2RespMCPCallItem(m) + "}\n\n" + rf2RespDone
 	}},
 	{"mcp_list_tools item error on output_item.done", func(m string) string {
-		return "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":2,\"output_index\":0,\"item\":" + rf2RespMCPListItem(m) + "}\n\n"
+		return "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":2,\"output_index\":0,\"item\":" + rf2RespMCPListItem(m) + "}\n\n" + rf2RespDone
 	}},
 	// The terminal event the metadata header holds, and what follows it.
 	{"completed with failed mcp_list_tools", func(m string) string {
@@ -190,8 +194,8 @@ func TestRedactFinal2ResponsesStreamModelTextKept(t *testing.T) {
 
 	text := "see https://docs.provider.invalid/guide?key=MODELTEXTvalue and https://provider.invalid/v1/x"
 	outputs := []struct{ name, frames string }{
-		{"output_text delta", "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":2,\"delta\":" + reRespJSONString(text) + "}\n\n"},
-		{"data-only output_text delta", "data: {\"type\":\"response.output_text.delta\",\"sequence_number\":2,\"delta\":" + reRespJSONString(text) + "}\n\n"},
+		{"output_text delta", "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":2,\"delta\":" + reRespJSONString(text) + "}\n\n" + rf2RespDone},
+		{"data-only output_text delta", "data: {\"type\":\"response.output_text.delta\",\"sequence_number\":2,\"delta\":" + reRespJSONString(text) + "}\n\n" + rf2RespDone},
 		{"completed message", rf2RespCompleted(`{"id":"msg_re1","type":"message","role":"assistant","content":[{"type":"output_text","text":` + reRespJSONString(text) + `,"annotations":[]}]}`)},
 		{"completed mcp_call output", rf2RespCompleted(`{"id":"mcp_re1","type":"mcp_call","server_label":"docs","name":"search","arguments":"{}","output":` + reRespJSONString(text) + `,"error":null}`)},
 	}

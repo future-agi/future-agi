@@ -251,14 +251,15 @@ def _score(
     span_id=None,
 ):
     """A trace or span score. Score.trace has no DB constraint (CH-resident
-    traces), so a made-up trace id is a valid fixture. As Score.clean()
-    requires, a span score carries only its span id, never a trace id."""
+    traces), so a made-up trace id is a valid fixture. Production span scores
+    also carry their trace id as a lookup field."""
     trace_id = trace_id or uuid.uuid4()
     kwargs = {}
     if source_type == "trace":
         kwargs["trace_id"] = trace_id
     elif source_type == "observation_span":
         kwargs["observation_span_id"] = span_id or f"span-{uuid.uuid4().hex[:12]}"
+        kwargs["trace_id"] = trace_id
     score = Score.no_workspace_objects.create(
         source_type=source_type,
         label=label,
@@ -760,23 +761,24 @@ def star_label(organization, workspace, project):
 
 
 class TestScoreAnalyticsReviewR2:
-    def test_span_scores_pair_by_span_without_trace_id(
-        self, auth_client, project, numeric_label, numeric_label_b
+    def test_span_scores_pair_by_span_with_trace_locator(
+        self, auth_client, project, numeric_label, numeric_label_b, user
     ):
-        """Two scores on the same 10 spans (no trace id, as Score.clean()
-        requires) are compared span by span."""
+        """Two scores on the same 10 spans carrying the same trace locator are
+        compared span by span."""
+        shared_trace = uuid.uuid4()
         for i in range(10):
             span_id = f"span-{uuid.uuid4().hex[:12]}"
             for label, value in ((numeric_label, i), (numeric_label_b, i * 3)):
-                score = _score(
+                _score(
                     label,
                     {"value": value},
                     project=project,
+                    annotator=user,
                     source_type="observation_span",
                     span_id=span_id,
+                    trace_id=shared_trace,
                 )
-                score.clean()  # the source-key rule passes
-                assert score.trace_id is None
         agreement = _result(
             _get(
                 auth_client,
@@ -792,11 +794,73 @@ class TestScoreAnalyticsReviewR2:
         assert point["trace_id"] is None
         assert point["span_id"].startswith("span-")
 
+    def test_spans_of_one_trace_are_not_merged(
+        self, auth_client, project, numeric_label, numeric_label_b, user
+    ):
+        """5 traces x 2 spans with opposing values agree per span (n=10)."""
+        for _ in range(5):
+            trace_id = uuid.uuid4()
+            for val in (1, 9):
+                span_id = f"span-{uuid.uuid4().hex[:12]}"
+                for label in (numeric_label, numeric_label_b):
+                    _score(
+                        label,
+                        {"value": val},
+                        project=project,
+                        annotator=user,
+                        source_type="observation_span",
+                        span_id=span_id,
+                        trace_id=trace_id,
+                    )
+        agreement = _result(
+            _get(
+                auth_client,
+                project,
+                label_id=str(numeric_label.id),
+                compare_label_id=str(numeric_label_b.id),
+            )
+        )["agreement"]
+        assert agreement["status"] == "ok"
+        assert agreement["n"] == 10
+        assert agreement["pearson"] == pytest.approx(1.0)
+        assert agreement["spearman"] == pytest.approx(1.0)
+        assert all(p["span_id"] is not None for p in agreement["points"])
+
+    def test_categorical_span_ties_do_not_drop_traces(
+        self, auth_client, project, category_label, category_label_b, user
+    ):
+        """Opposite choices on two spans of one trace pair per span, not tie."""
+        for _ in range(5):
+            trace_id = uuid.uuid4()
+            for choice in ("pass", "fail"):
+                span_id = f"span-{uuid.uuid4().hex[:12]}"
+                for label in (category_label, category_label_b):
+                    _score(
+                        label,
+                        {"selected": [choice]},
+                        project=project,
+                        annotator=user,
+                        source_type="observation_span",
+                        span_id=span_id,
+                        trace_id=trace_id,
+                    )
+        agreement = _result(
+            _get(
+                auth_client,
+                project,
+                label_id=str(category_label.id),
+                compare_label_id=str(category_label_b.id),
+            )
+        )["agreement"]
+        assert agreement["status"] == "ok"
+        assert agreement["n"] == 10
+        assert agreement["kappa"] == pytest.approx(1.0)
+
     def test_trace_and_span_pairings_do_not_mix(
         self, auth_client, project, numeric_label, numeric_label_b
     ):
         """A trace score and a span score never pair with each other, even
-        when the span id string equals the trace id."""
+        when the span score carries the same trace_id locator."""
         for i in range(5):
             trace_id = uuid.uuid4()
             _score(numeric_label, {"value": i}, project=project, trace_id=trace_id)
@@ -806,6 +870,7 @@ class TestScoreAnalyticsReviewR2:
                 project=project,
                 source_type="observation_span",
                 span_id=str(trace_id),
+                trace_id=trace_id,
             )
         agreement = _result(
             _get(

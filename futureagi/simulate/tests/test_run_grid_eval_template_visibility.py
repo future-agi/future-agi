@@ -2,7 +2,9 @@
 
 The run detail grid emits an evaluation column and its ``eval_config`` only for
 templates that have no organization (built-in templates) or belong to the same
-organization as the run, whether the binding is active or soft-deleted.
+organization as the run, whether the binding is active or soft-deleted. A
+template that is soft-deleted, or a legacy organization-level template read by
+an Admin/Owner from a non-default workspace, keeps its config.
 """
 
 import json
@@ -10,12 +12,14 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.utils.eval_template_visibility import visible_eval_template_ids
 from simulate.models import AgentDefinition, Scenarios
 from simulate.models.eval_config import SimulateEvalConfig
 from simulate.models.run_test import RunTest
@@ -765,3 +769,241 @@ def test_eval_column_helpers_redact_config_when_template_not_in_visible_ids():
     assert cols["same-ws-id"]["eval_config"] == {"rule_prompt": "same-ws"}
     assert cols["other-ws-id"]["column_name"] == "Other WS Eval"
     assert cols["other-ws-id"]["eval_config"] == {}
+
+
+def _soft_delete_template(template):
+    EvalTemplate.no_workspace_objects.filter(pk=template.pk).update(
+        deleted=True, deleted_at=timezone.now()
+    )
+
+
+def _make_legacy_org_template(name_prefix, *, organization, workspace, config):
+    """An organization-level template with no workspace (legacy shape)."""
+    template = _make_eval_template(
+        name_prefix,
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config=config,
+    )
+    EvalTemplate.no_workspace_objects.filter(pk=template.pk).update(workspace=None)
+    return template
+
+
+def test_visible_eval_template_ids_run_grid_opt_ins(
+    organization, workspace, user, other_org_workspace
+):
+    """``include_deleted`` and ``include_legacy_org_level`` widen only within
+    the caller's own scope; the defaults stay unchanged for other surfaces."""
+    secondary = Workspace.no_workspace_objects.create(
+        name="Secondary Visibility Workspace",
+        organization=organization,
+        created_by=user,
+        is_default=False,
+        is_active=True,
+    )
+    config = {"output": "Pass/Fail"}
+
+    def make(prefix, org, ws):
+        return _make_eval_template(
+            prefix,
+            organization=org,
+            workspace=ws,
+            owner=OwnerChoices.USER.value,
+            config=config,
+        )
+
+    other_org = other_org_workspace.organization
+    legacy = _make_legacy_org_template(
+        "legacy", organization=organization, workspace=workspace, config=config
+    )
+    default_ws = make("default-ws", organization, workspace)
+    secondary_ws = make("secondary-ws", organization, secondary)
+    removed_default = make("removed-default", organization, workspace)
+    removed_secondary = make("removed-secondary", organization, secondary)
+    other_live = make("other-live", other_org, other_org_workspace)
+    removed_other = make("other-removed", other_org, other_org_workspace)
+    for template in (removed_default, removed_secondary, removed_other):
+        _soft_delete_template(template)
+    ids = [
+        t.id
+        for t in (
+            legacy,
+            default_ws,
+            secondary_ws,
+            removed_default,
+            removed_secondary,
+            other_live,
+            removed_other,
+        )
+    ]
+
+    def ids_of(*templates):
+        return {str(t.id) for t in templates}
+
+    # Defaults: soft-deleted rows are out, legacy rows only on the default
+    # workspace, even for a global-access caller.
+    assert visible_eval_template_ids(ids, organization.id, workspace) == ids_of(
+        legacy, default_ws
+    )
+    assert visible_eval_template_ids(
+        ids, organization.id, secondary, has_global_workspace_access=True
+    ) == ids_of(secondary_ws)
+
+    # The legacy opt-in needs global workspace access.
+    assert visible_eval_template_ids(
+        ids, organization.id, secondary, include_legacy_org_level=True
+    ) == ids_of(secondary_ws)
+    assert visible_eval_template_ids(
+        ids,
+        organization.id,
+        secondary,
+        has_global_workspace_access=True,
+        include_legacy_org_level=True,
+    ) == ids_of(legacy, secondary_ws)
+
+    # Soft-deleted templates count only inside the caller's scope.
+    assert visible_eval_template_ids(
+        ids, organization.id, workspace, include_deleted=True
+    ) == ids_of(legacy, default_ws, removed_default)
+    assert visible_eval_template_ids(
+        ids,
+        organization.id,
+        secondary,
+        has_global_workspace_access=True,
+        include_deleted=True,
+        include_legacy_org_level=True,
+    ) == ids_of(legacy, secondary_ws, removed_secondary)
+
+    # A workspace of another organization never opens this organization's rows.
+    assert (
+        visible_eval_template_ids(
+            ids,
+            organization.id,
+            other_org_workspace,
+            has_global_workspace_access=True,
+            include_deleted=True,
+            include_legacy_org_level=True,
+        )
+        == set()
+    )
+
+
+def test_run_grid_keeps_config_for_soft_deleted_own_template(
+    auth_client, organization, workspace, grid_run
+):
+    """A soft-deleted template still backs the run's column: its eval_config
+    and template_type stay, so the column keeps its typed filters."""
+    run_test = grid_run["run_test"]
+    test_execution = grid_run["test_execution"]
+    call_execution = grid_run["call_execution"]
+
+    removed_config = {"output": "Pass/Fail", "rule_prompt": "removed-tpl-prompt"}
+    removed_template = _make_eval_template(
+        "removed-tpl",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config=removed_config,
+        template_type="single",
+    )
+    removed_eval = SimulateEvalConfig.objects.create(
+        name="Removed Template Eval", eval_template=removed_template, run_test=run_test
+    )
+    _soft_delete_template(removed_template)
+    call_execution.eval_outputs = {
+        str(removed_eval.id): _verdict("Removed Template Eval"),
+    }
+    call_execution.save(update_fields=["eval_outputs"])
+
+    response = auth_client.get(f"/simulate/test-executions/{test_execution.id}/")
+
+    assert response.status_code == status.HTTP_200_OK
+    eval_cols = _eval_columns_by_id(response.data["column_order"])
+    assert eval_cols[str(removed_eval.id)]["eval_config"] == removed_config
+    row = next(
+        r for r in response.data["results"] if str(r["id"]) == str(call_execution.id)
+    )
+    assert row["eval_metrics"][str(removed_eval.id)]["template_type"] == "single"
+
+
+def test_run_grid_keeps_legacy_org_template_config_on_non_default_workspace(
+    auth_client, organization, workspace, user, grid_run, other_org_workspace
+):
+    """An Owner on a non-default workspace keeps the config of a legacy
+    organization-level template; another workspace's template stays redacted
+    and another organization's template stays out of the grid."""
+    run_test = grid_run["run_test"]
+    test_execution = grid_run["test_execution"]
+    call_execution = grid_run["call_execution"]
+
+    secondary = Workspace.no_workspace_objects.create(
+        name="Secondary Grid Workspace",
+        organization=organization,
+        created_by=user,
+        is_default=False,
+        is_active=True,
+    )
+    for model, pk in (
+        (RunTest, run_test.pk),
+        (AgentDefinition, run_test.agent_definition_id),
+        (SimulatorAgent, run_test.simulator_agent_id),
+        (Scenarios, call_execution.scenario_id),
+    ):
+        model.no_workspace_objects.filter(pk=pk).update(workspace=secondary)
+
+    legacy_config = {"output": "Pass/Fail", "rule_prompt": "legacy-org-prompt"}
+    default_ws_config = {"output": "Pass/Fail", "rule_prompt": "default-ws-secret"}
+    other_config = {"output": "Pass/Fail", "rule_prompt": "other-org-secret"}
+    legacy_template = _make_legacy_org_template(
+        "legacy-org",
+        organization=organization,
+        workspace=workspace,
+        config=legacy_config,
+    )
+    default_ws_template = _make_eval_template(
+        "default-ws",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config=default_ws_config,
+    )
+    other_template = _make_eval_template(
+        "other-org",
+        organization=other_org_workspace.organization,
+        workspace=other_org_workspace,
+        owner=OwnerChoices.USER.value,
+        config=other_config,
+    )
+    legacy_eval = SimulateEvalConfig.objects.create(
+        name="Legacy Org Eval", eval_template=legacy_template, run_test=run_test
+    )
+    default_ws_eval = SimulateEvalConfig.objects.create(
+        name="Default WS Eval", eval_template=default_ws_template, run_test=run_test
+    )
+    other_eval = SimulateEvalConfig.objects.create(
+        name="Other Org Eval", eval_template=other_template, run_test=run_test
+    )
+    call_execution.eval_outputs = {
+        str(legacy_eval.id): _verdict("Legacy Org Eval"),
+        str(default_ws_eval.id): _verdict("Default WS Eval"),
+        str(other_eval.id): _verdict("Other Org Eval"),
+    }
+    call_execution.save(update_fields=["eval_outputs"])
+
+    auth_client.set_workspace(secondary)
+    response = auth_client.get(f"/simulate/test-executions/{test_execution.id}/")
+
+    assert response.status_code == status.HTTP_200_OK
+    eval_cols = _eval_columns_by_id(response.data["column_order"])
+    assert set(eval_cols) == {str(legacy_eval.id), str(default_ws_eval.id)}
+    assert eval_cols[str(legacy_eval.id)]["eval_config"] == legacy_config
+    assert eval_cols[str(default_ws_eval.id)]["eval_config"] == {}
+    body = response.content.decode("utf-8")
+    assert "default-ws-secret" not in body
+    assert "other-org-secret" not in body
+    row = next(
+        r for r in response.data["results"] if str(r["id"]) == str(call_execution.id)
+    )
+    assert row["eval_metrics"][str(legacy_eval.id)]["template_type"] == "single"
+    assert row["eval_metrics"][str(default_ws_eval.id)]["template_type"] is None

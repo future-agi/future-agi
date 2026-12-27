@@ -308,13 +308,15 @@ def category_order(observed, options=()):
     return ordered + extra
 
 
-def daily_trend(rows, kind, categories=None):
+def daily_trend(rows, kind, categories=None, *, tz=UTC):
     """``rows``: (created_at, value) pairs; numeric values are floats,
-    categorical values are lists of chosen values. One point per UTC day
-    with scores: the mean, or each category's share of that day's scores."""
+    categorical values are lists of chosen values. One point per day in ``tz``
+    (default UTC) with scores: the mean, or each category's share of that
+    day's scores."""
+    bucket_tz = tz or UTC
     days = defaultdict(list)
     for created_at, value in rows:
-        days[created_at.astimezone(UTC).date()].append(value)
+        days[created_at.astimezone(bucket_tz).date()].append(value)
     points = []
     for day in sorted(days):
         values = days[day]
@@ -427,9 +429,9 @@ def _label_rows(queryset, label):
     rows = list(
         queryset.filter(label=label)
         .order_by()
-        .values_list("value", "created_at", "trace_id", "observation_span_id")[
-            : SCORE_ANALYTICS_MAX_ROWS + 1
-        ]
+        .values_list(
+            "value", "created_at", "trace_id", "observation_span_id", "source_type"
+        )[: SCORE_ANALYTICS_MAX_ROWS + 1]
     )
     if len(rows) > SCORE_ANALYTICS_MAX_ROWS:
         raise ScoreAnalyticsReadBoundExceeded(
@@ -443,7 +445,7 @@ def label_summary(label):
     return {"id": str(label.id), "name": label.name, "type": label.type}
 
 
-def distribution(label, rows, bins):
+def distribution(label, rows, bins, *, tz=UTC):
     kind = kind_of(label.type)
     settings = label.settings if isinstance(label.settings, dict) else {}
     result = {
@@ -485,7 +487,7 @@ def distribution(label, rows, bins):
             for value, created_at, *_ in rows
             if (v := numeric_value(value, label.type)) is not None
         ]
-        return result, daily_trend(trend_rows, "numeric")
+        return result, daily_trend(trend_rows, "numeric", tz=tz)
     if kind == "categorical":
         answers = [
             (created_at, chosen)
@@ -510,31 +512,31 @@ def distribution(label, rows, bins):
         result["categories"] = [
             {"value": value, "count": observed.get(value, 0)} for value in order
         ]
-        return result, daily_trend(answers, "categorical", order)
+        return result, daily_trend(answers, "categorical", order, tz=tz)
     answered = [
         (created_at, None)
         for value, created_at, *_ in rows
         if stats.scalar(value, label.type) is not None
     ]
     result["n"] = len(answered)
-    return result, daily_trend(answered, "text")
+    return result, daily_trend(answered, "text", tz=tz)
 
 
 def per_item(label, rows):
     """One value per scored item: the mean of numeric answers, or the majority
     single-choice answer (a tie, or no single-choice answer, leaves it out).
 
-    Items are keyed ``("trace", trace_id)`` or ``("span", span_id)``. A span
-    score carries no trace id (``Score.clean()``) and traces live in
-    ClickHouse, so span scores pair with span scores and trace scores with
+    Items are keyed ``("trace", trace_id)`` or ``("span", span_id)``. Span
+    scores also carry their trace id as a lookup field, so the key comes from
+    ``source_type``. Span scores pair with span scores and trace scores with
     trace scores, never with each other. Session scores are not compared."""
     kind = kind_of(label.type)
     grouped = defaultdict(list)
-    for value, _, trace_id, span_id in rows:
-        if trace_id is not None:
-            key = ("trace", str(trace_id))
-        elif span_id is not None:
+    for value, _, trace_id, span_id, source_type in rows:
+        if source_type == "observation_span" and span_id is not None:
             key = ("span", str(span_id))
+        elif source_type == "trace" and trace_id is not None:
+            key = ("trace", str(trace_id))
         else:
             continue
         if kind == "numeric":
@@ -644,7 +646,10 @@ def score_analytics(
         project, organization, start=start, end=end, filters=filters
     )
     rows = _label_rows(queryset, label)
-    report["distribution"], report["trend"] = distribution(label, rows, bins)
+    bucket_tz = getattr(start, "tzinfo", None) or getattr(end, "tzinfo", None) or UTC
+    report["distribution"], report["trend"] = distribution(
+        label, rows, bins, tz=bucket_tz
+    )
     if compare_label is not None:
         report["agreement"] = agreement(
             label, rows, compare_label, _label_rows(queryset, compare_label)

@@ -507,6 +507,47 @@ export interface PublicConfigResponseApi {
   result: PublicConfigResultApi;
 }
 
+export type CredentialSinceInviteApiKind =
+  (typeof CredentialSinceInviteApiKind)[keyof typeof CredentialSinceInviteApiKind];
+
+export const CredentialSinceInviteApiKind = {
+  api_key: "api_key",
+  mcp_grant: "mcp_grant",
+} as const;
+
+export interface CredentialSinceInviteApi {
+  id: string;
+  kind: CredentialSinceInviteApiKind;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  label: string;
+  created_at: string;
+}
+
+export interface CredentialsSinceInviteResponseApi {
+  since: string;
+  mailbox_confirmed: boolean;
+  items: CredentialSinceInviteApi[];
+}
+
+export interface CredentialRevokeResponseApi {
+  revoked: number;
+}
+
+export type CredentialRevokeRequestApiKind =
+  (typeof CredentialRevokeRequestApiKind)[keyof typeof CredentialRevokeRequestApiKind];
+
+export const CredentialRevokeRequestApiKind = {
+  api_key: "api_key",
+  mcp_grant: "mcp_grant",
+} as const;
+
+export interface CredentialRevokeRequestApi {
+  kind: CredentialRevokeRequestApiKind;
+  id: string;
+}
+
 export interface UserIdsRequestApi {
   user_ids: string[];
 }
@@ -1116,6 +1157,22 @@ export const InviteResendApiOrgLevel = {
 export interface InviteResendApi {
   invite_id: string;
   org_level?: InviteResendApiOrgLevel;
+  /** The workspaces and roles the invite offers from now on, in place of the earlier ones: a list of {"workspace_id": "<uuid>", "level": <int>}. Without it they stay as they are. */
+  workspace_access?: WorkspaceAccessInputApi[];
+  /** False sends no email. Where the members list shows invite links, it then shows a new one and the earlier link stops working. */
+  send_email?: boolean;
+}
+
+export interface InviteResendResultApi {
+  /** @minLength 1 */
+  message: string;
+  /** Present and true when the invite was renewed without an email, no link can be shown for this person, and an email would reach them. */
+  can_send_email?: boolean;
+}
+
+export interface InviteResendResponseApi {
+  status: boolean;
+  result: InviteResendResultApi;
 }
 
 export interface MemberWorkspaceAccessApi {
@@ -3175,6 +3232,7 @@ export interface AccountPoolsAnalyticsSummaryApi {
   avg_latency_ms: number;
   unique_users: number;
   unique_api_keys: number;
+  active_accounts: number;
 }
 
 export interface AccountPoolsAnalyticsByAccountApi {
@@ -3185,8 +3243,12 @@ export interface AccountPoolsAnalyticsByAccountApi {
   scope: string;
   requests: number;
   tokens: number;
+  cached_tokens: number;
   cost_usd: number;
+  error_count: number;
   error_rate_pct: number;
+  /** @minLength 1 */
+  last_used_at: string;
   top_model: string;
 }
 
@@ -3197,8 +3259,12 @@ export interface AccountPoolsAnalyticsByUserApi {
   name: string;
   requests: number;
   tokens: number;
+  cached_tokens: number;
   cost_usd: number;
+  error_count: number;
   error_rate_pct: number;
+  /** @minLength 1 */
+  last_used_at: string;
   account_count: number;
 }
 
@@ -3209,8 +3275,12 @@ export interface AccountPoolsAnalyticsByApiKeyApi {
   key_prefix: string;
   requests: number;
   tokens: number;
+  cached_tokens: number;
   cost_usd: number;
+  error_count: number;
   error_rate_pct: number;
+  /** @minLength 1 */
+  last_used_at: string;
   account_count: number;
 }
 
@@ -3465,6 +3535,129 @@ export interface DeploymentGrantCreateRequestApi {
   gateway_scopes?: string[];
 }
 
+export interface AgentRunApi {
+  request_count: number;
+  /** Failed requests. A request its caller stopped is not one. */
+  error_count: number;
+  /** Requests without a known price; total_cost leaves them out. */
+  unpriced_request_count: number;
+  /** Null when no request has a known price. */
+  total_cost: string;
+  total_tokens: number;
+  total_latency_ms: number;
+  first_request_at: string;
+  last_request_at: string;
+  /** From the first request's start to the last one's end. */
+  duration_ms: number;
+  /** @minLength 1 */
+  run_id: string;
+  agent_id: string;
+  workflow: string;
+  env: string;
+  framework: string;
+  parent_run_id: string;
+  root_run_id: string;
+  steps: string[];
+  models: string[];
+}
+
+export interface AgentRunPageApi {
+  count: number;
+  /** @minLength 1 */
+  next: string;
+  /** @minLength 1 */
+  previous: string;
+  results: AgentRunApi[];
+  /** When the list was read; send it back with the next pages. */
+  as_of: string;
+  total_pages?: number;
+  current_page?: number;
+}
+
+export type AgentccErrorResponseApiType =
+  (typeof AgentccErrorResponseApiType)[keyof typeof AgentccErrorResponseApiType];
+
+export const AgentccErrorResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type AgentccErrorResponseApiDetails = { [key: string]: string[] };
+
+export interface AgentccErrorResponseApi {
+  status?: boolean;
+  type?: AgentccErrorResponseApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: AgentccErrorResponseApiDetails;
+}
+
+export interface AgentRunGroupApi {
+  request_count: number;
+  /** Failed requests. A request its caller stopped is not one. */
+  error_count: number;
+  /** Requests without a known price; total_cost leaves them out. */
+  unpriced_request_count: number;
+  /** Null when no request has a known price. */
+  total_cost: string;
+  total_tokens: number;
+  total_latency_ms: number;
+  first_request_at: string;
+  last_request_at: string;
+  /** From the first request's start to the last one's end. */
+  duration_ms: number;
+  /** The step or model; empty when not set. */
+  key: string;
+}
+
+export interface AgentRunSummaryApi {
+  request_count: number;
+  /** Failed requests. A request its caller stopped is not one. */
+  error_count: number;
+  /** Requests without a known price; total_cost leaves them out. */
+  unpriced_request_count: number;
+  /** Null when no request has a known price. */
+  total_cost: string;
+  total_tokens: number;
+  total_latency_ms: number;
+  first_request_at: string;
+  last_request_at: string;
+  /** From the first request's start to the last one's end. */
+  duration_ms: number;
+  /** @minLength 1 */
+  run_id: string;
+  agent_id: string;
+  workflow: string;
+  env: string;
+  framework: string;
+  parent_run_id: string;
+  root_run_id: string;
+  steps: string[];
+  models: string[];
+  by_step: AgentRunGroupApi[];
+  by_model: AgentRunGroupApi[];
+}
+
+export interface AgentRunSummaryResponseApi {
+  status: boolean;
+  result: AgentRunSummaryApi;
+}
+
 export type AgentccRequestLogApiMetadata = { [key: string]: unknown };
 
 export interface AgentccRequestLogApi {
@@ -3585,6 +3778,7 @@ export interface AgentccAPIKeyListItemApi {
   status: AgentccAPIKeyListItemApiStatus;
   allowed_models: string[];
   allowed_providers: string[];
+  allowed_ips: string[];
   metadata: AgentccAPIKeyListItemApiMetadata;
   metadata_enforcement: AgentccAPIKeyListItemApiMetadataEnforcement;
   last_used_at: string | null;
@@ -3647,6 +3841,7 @@ export interface AgentccAPIKeyApi {
   readonly status?: AgentccAPIKeyApiStatus;
   allowed_models?: AgentccAPIKeyApiAllowedModels;
   allowed_providers?: AgentccAPIKeyApiAllowedProviders;
+  readonly allowed_ips?: readonly string[];
   metadata?: AgentccAPIKeyApiMetadata;
   metadata_enforcement?: AgentccAPIKeyApiMetadataEnforcement;
   last_used_at?: string;
@@ -3698,6 +3893,7 @@ export interface APIKeyBulkItemApi {
   key_prefix: string;
   models: string[];
   providers: string[];
+  allowed_ips?: string[];
   metadata: APIKeyBulkItemApiMetadata;
   metadata_enforcement?: APIKeyBulkItemApiMetadataEnforcement;
   created_at?: string;
@@ -3716,39 +3912,6 @@ export interface APIKeyBulkResponseApi {
   next_after_id?: string;
   /** The sync_version of each key in result, by its id. The version rises with every change to what the gateway loads of the key; the gateway keeps a key it holds at a higher version rather than load an older row. */
   versions?: APIKeyBulkResponseApiVersions;
-}
-
-export type AgentccErrorResponseApiType =
-  (typeof AgentccErrorResponseApiType)[keyof typeof AgentccErrorResponseApiType];
-
-export const AgentccErrorResponseApiType = {
-  validation_error: "validation_error",
-  authentication_error: "authentication_error",
-  payment_required: "payment_required",
-  entitlement_error: "entitlement_error",
-  permission_error: "permission_error",
-  not_found: "not_found",
-  conflict: "conflict",
-  client_error: "client_error",
-  rate_limit: "rate_limit",
-  server_error: "server_error",
-  service_unavailable: "service_unavailable",
-  timeout: "timeout",
-  api_error: "api_error",
-} as const;
-
-export type AgentccErrorResponseApiDetails = { [key: string]: string[] };
-
-export interface AgentccErrorResponseApi {
-  status?: boolean;
-  type?: AgentccErrorResponseApiType;
-  code?: string;
-  detail?: string;
-  result?: string;
-  message?: string;
-  error?: string;
-  attr?: string;
-  details?: AgentccErrorResponseApiDetails;
 }
 
 export type AgentccAPIKeyDetailApiStatus =
@@ -3793,6 +3956,7 @@ export interface AgentccAPIKeyDetailApi {
   readonly status?: AgentccAPIKeyDetailApiStatus;
   allowed_models?: AgentccAPIKeyDetailApiAllowedModels;
   allowed_providers?: AgentccAPIKeyDetailApiAllowedProviders;
+  readonly allowed_ips?: readonly string[];
   metadata?: AgentccAPIKeyDetailApiMetadata;
   metadata_enforcement?: AgentccAPIKeyDetailApiMetadataEnforcement;
   last_used_at?: string;
@@ -3865,6 +4029,7 @@ export interface AgentccAPIKeyWithWarningApi {
   readonly status?: AgentccAPIKeyWithWarningApiStatus;
   allowed_models?: AgentccAPIKeyWithWarningApiAllowedModels;
   allowed_providers?: AgentccAPIKeyWithWarningApiAllowedProviders;
+  readonly allowed_ips?: readonly string[];
   metadata?: AgentccAPIKeyWithWarningApiMetadata;
   metadata_enforcement?: AgentccAPIKeyWithWarningApiMetadataEnforcement;
   last_used_at?: string;
@@ -3950,6 +4115,7 @@ export interface AgentccAPIKeyRotateSecretResultApi {
   readonly status?: AgentccAPIKeyRotateSecretResultApiStatus;
   allowed_models?: AgentccAPIKeyRotateSecretResultApiAllowedModels;
   allowed_providers?: AgentccAPIKeyRotateSecretResultApiAllowedProviders;
+  readonly allowed_ips?: readonly string[];
   metadata?: AgentccAPIKeyRotateSecretResultApiMetadata;
   metadata_enforcement?: AgentccAPIKeyRotateSecretResultApiMetadataEnforcement;
   last_used_at?: string;
@@ -4127,7 +4293,63 @@ export interface ConnectorAddRequestApi {
   probe?: boolean;
 }
 
-export type ConnectorAddResultApiProbe = { [key: string]: string };
+export type ConnectorAddResultApiMode =
+  (typeof ConnectorAddResultApiMode)[keyof typeof ConnectorAddResultApiMode];
+
+export const ConnectorAddResultApiMode = {
+  agent: "agent",
+  user: "user",
+} as const;
+
+export interface ConnectorAddVirtualServerApi {
+  /** @minLength 1 */
+  slug: string;
+  /** @minLength 1 */
+  id: string;
+}
+
+export interface ConnectorAddToolApi {
+  /** @minLength 1 */
+  name: string;
+  title: string;
+  description: string;
+  read_only: boolean;
+  destructive: boolean;
+  idempotent: boolean;
+  open_world: boolean;
+  /** @minLength 1 */
+  gateway_posture: string;
+  /** @minLength 1 */
+  reason: string;
+}
+
+/**
+ * The tools as first listed; absent for a sign-in.
+ */
+export interface ConnectorAddBaselineApi {
+  tool_count: number;
+  /** @minLength 1 */
+  tools_hash: string;
+}
+
+/**
+ * The listing again, for a request with probe.
+ */
+export interface ConnectorAddProbeApi {
+  tool_count: number;
+  /** @minLength 1 */
+  tools_hash: string;
+  ok: boolean;
+}
+
+/**
+ * How the provider takes its credential, and whether one is connected; never a key.
+ */
+export type ConnectorAddResultApiCredential = { [key: string]: unknown };
+
+export type ConnectorAddResultApiUrlVariables = { [key: string]: string };
+
+export type ConnectorAddResultApiPartValues = { [key: string]: string };
 
 export interface ConnectorAddResultApi {
   /** @minLength 1 */
@@ -4144,7 +4366,29 @@ export interface ConnectorAddResultApi {
   billing_mode: string;
   version: number;
   gateway_synced: boolean;
-  probe?: ConnectorAddResultApiProbe;
+  /** @minLength 1 */
+  gateway_warning?: string;
+  /** @minLength 1 */
+  app: string;
+  mode: ConnectorAddResultApiMode;
+  /** How the provider takes its credential, and whether one is connected; never a key. */
+  credential: ConnectorAddResultApiCredential;
+  virtual_server: ConnectorAddVirtualServerApi;
+  tools: ConnectorAddToolApi[];
+  mcp_enabled: boolean;
+  mcp_turned_on: boolean;
+  url_variables: ConnectorAddResultApiUrlVariables;
+  part_values?: ConnectorAddResultApiPartValues;
+  baseline?: ConnectorAddBaselineApi;
+  /** @minLength 1 */
+  start_url?: string;
+  /** @minLength 1 */
+  auth_mode?: string;
+  /** @minLength 1 */
+  billing_model?: string;
+  /** @minLength 1 */
+  platform_key_source?: string;
+  probe?: ConnectorAddProbeApi;
 }
 
 export interface ConnectorAddResponseApi {
@@ -4160,6 +4404,8 @@ export interface ConnectorRemoveResultApi {
   revoked_credentials: string[];
   version: number;
   gateway_synced: boolean;
+  /** @minLength 1 */
+  gateway_warning?: string;
 }
 
 export interface ConnectorRemoveResponseApi {
@@ -4233,6 +4479,8 @@ export interface MCPOAuthConfigurationApi {
   configured: boolean;
   mode: MCPOAuthConfigurationApiMode;
   registration: MCPOAuthConfigurationApiRegistration;
+  /** Whether vendors that would register Future AGI by themselves may not do so on this deployment, so that the app needs the organization's own OAuth app. */
+  app_registration_off?: boolean;
   has_secret: boolean;
   /** @minLength 1 */
   discovery_url: string;
@@ -4489,6 +4737,9 @@ export const ConnectorVirtualBundleRequestApiMode = {
   router: "router",
 } as const;
 
+/**
+ * {"mode": "none"} next to require_approval_for_write false takes away the approval rule the bundle has: its tools then run without approval, except those that the own server of a connector lists.
+ */
 export type ConnectorVirtualBundleRequestApiApprovalPolicy = {
   [key: string]: string;
 };
@@ -4511,7 +4762,9 @@ export interface ConnectorVirtualBundleRequestApi {
    */
   connectors: string[];
   mode?: ConnectorVirtualBundleRequestApiMode;
+  /** Whether write and destructive tools need approval. Left out: a bundle that is saved already keeps its rule, a new one asks for approval. False keeps a weaker rule, and is refused for a bundle that has this one, unless approval_policy is {"mode": "none"}. */
   require_approval_for_write?: boolean;
+  /** {"mode": "none"} next to require_approval_for_write false takes away the approval rule the bundle has: its tools then run without approval, except those that the own server of a connector lists. */
   approval_policy?: ConnectorVirtualBundleRequestApiApprovalPolicy;
   /** @maxItems 64 */
   allowed_groups?: string[];
@@ -4535,6 +4788,10 @@ export interface ConnectorVirtualBundleResultApi {
   require_approval_for_write: boolean;
   approval?: ConnectorVirtualBundleResultApiApproval;
   allowed_groups?: string[];
+  /** Tools that the bundle refuses since this save, to everybody or to somebody. Written as connector/tool, some with a star. */
+  closed_tools: string[];
+  /** Tools that this save put on the bundle's approval list, because the own server of their connector lists them. Written like closed_tools. */
+  waiting_tools: string[];
   version: number;
   gateway_synced: boolean;
   /** @minLength 1 */
@@ -4770,6 +5027,8 @@ export interface AgentccEmailAlertApi {
   readonly last_error?: string;
   readonly last_error_at?: string;
   readonly delivery_worker_available?: string;
+  readonly certificate_unverified?: string;
+  readonly delivery_unconfirmed?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -5028,6 +5287,8 @@ export interface GatewayConfigProviderApi {
   default_timeout: number;
   max_concurrent: number;
   conn_pool_size: number;
+  /** Every field of a picture, speech or transcription request goes to this provider as it came. Left out when this is off. */
+  pass_unknown_options?: boolean;
   has_api_key?: boolean;
   key_hint?: GatewayConfigProviderKeyHintApi;
 }
@@ -5046,6 +5307,15 @@ export interface GatewayGuardrailPipelineApi {
   fail_open?: boolean;
   /** @minLength 1 */
   mode?: string;
+}
+
+export interface GatewayLogRetentionApi {
+  /** privacy.retention.request_log_days of the settings, or null. */
+  days: number;
+  /** Whether gateway logs older than these days are deleted every night. False for a number that was entered before logs were deleted by it, until somebody saves it again. */
+  deletes: boolean;
+  /** When the oldest gateway log is from. */
+  oldest_log_at: string;
 }
 
 export type GatewayStatusApiDeploymentProfile =
@@ -5126,12 +5396,21 @@ export interface GatewayConfigResultApi {
   providers: GatewayConfigResultApiProviders;
   logging?: GatewayConfigLoggingApi;
   guardrail_pipeline?: GatewayGuardrailPipelineApi;
+  log_retention?: GatewayLogRetentionApi;
+  /** The tag budgets of budgets.tags that count every request with their tag, but block or throttle by that only after somebody has saved them again. */
+  waiting_tag_budgets?: string[];
   gateway: GatewayStatusApi;
 }
 
 export interface GatewayConfigResponseApi {
   status: boolean;
   result: GatewayConfigResultApi;
+}
+
+export interface GatewayBatchCountsApi {
+  completed: number;
+  failed: number;
+  cancelled: number;
 }
 
 export interface GatewayBatchSummaryApi {
@@ -5153,7 +5432,11 @@ export interface GatewayBatchDetailResultApi {
   total: number;
   max_concurrency: number;
   created_at: string;
+  counts?: GatewayBatchCountsApi;
   completed_at?: string;
+  expires_at?: string;
+  /** @minLength 1 */
+  error_code?: string;
   results?: GatewayBatchDetailResultApiResultsItem[];
   summary?: GatewayBatchSummaryApi;
 }
@@ -5348,11 +5631,24 @@ export const GatewayMCPStatusResultApiDeploymentProfile = {
 
 export interface GatewayMCPFeaturesApi {
   approvals?: boolean;
+  /** Whether the gateway has a store for tool approvals. False: every call that needs approval is refused, and an approval rule cannot be switched on. Left out when the gateway does not say. */
+  approval_store?: boolean;
   /** Whether this deployment saves and serves Virtual MCP servers (the switch the virtual-bundle save checks). */
   virtual_servers: boolean;
   catalog?: boolean;
   credential_vault?: boolean;
   client_oauth?: boolean;
+  /** Whether people can sign in to connector apps and MCP servers with an account at the vendor. */
+  upstream_oauth?: boolean;
+  /** Whether the Google and Microsoft sign-in apps are offered. */
+  k2_apps?: boolean;
+  /** Whether a finished sign-in leads back to the app it was for. */
+  connector_oauth_callback_v2?: boolean;
+  /** Whether this deployment lists MCP tool calls in the Call log. */
+  tool_call_explorer?: boolean;
+  /** Whether the Call log can be exported as a file. Off when the Call log is off. */
+  tool_call_download?: boolean;
+  siem_export?: boolean;
 }
 
 export type GatewayMCPStatusResultApiServersItem = { [key: string]: unknown };
@@ -5364,7 +5660,7 @@ export interface GatewayMCPStatusResultApi {
   tools: number;
   resources: number;
   prompts: number;
-  /** Organization server configurations, each with an id and status. A configured server has not been connected by saving it. */
+  /** Organization server configurations, each with an id and status. A server the gateway has called also has healthy, tool_count, last_error and last_refreshed_at; without healthy it is only saved. */
   servers: GatewayMCPStatusResultApiServersItem[];
   /** @minLength 1 */
   reason?: string;
@@ -5401,8 +5697,19 @@ export interface GatewayProviderStatusApi {
   api_format?: string;
   models?: GatewayProviderStatusApiModelsItem[];
   request_count?: number;
-  avg_latency?: number;
+  avg_latency?: number | null;
   error_rate?: number;
+  /** Your organization's own requests to the provider in the last 5 minutes. */
+  recent_calls?: number;
+  /** How many of recent_calls failed at the provider. */
+  recent_failures?: number;
+  /** Whether the config sent to the gateway includes this provider. It does not confirm that the gateway has applied it. */
+  pushed?: boolean;
+  /**
+   * Why the provider is left out; present only when pushed is false.
+   * @minLength 1
+   */
+  status_reason?: string;
 }
 
 export type GatewayProvidersResultApiGatewayModelsItem = {
@@ -5427,6 +5734,8 @@ export interface GatewayMutationResultApi {
   action?: string;
   provider?: string;
   guardrail?: string;
+  /** Saved checks with a mistake, and what each does all the same. */
+  guardrail_notes?: string[];
   budget?: string;
   server?: string;
   enabled?: boolean;
@@ -5546,6 +5855,17 @@ export const GatewayMCPToolTestResultApiGuardrailPost = {
   skipped: "skipped",
 } as const;
 
+/**
+ * Set when the tool's result is not here: the tool may have run (mcp_run_unconfirmed), or it ran and the gateway withheld the result (mcp_result_withheld).
+ */
+export type GatewayMCPToolTestResultApiCode =
+  (typeof GatewayMCPToolTestResultApiCode)[keyof typeof GatewayMCPToolTestResultApiCode];
+
+export const GatewayMCPToolTestResultApiCode = {
+  mcp_run_unconfirmed: "mcp_run_unconfirmed",
+  mcp_result_withheld: "mcp_result_withheld",
+} as const;
+
 export interface GatewayMCPToolTestResultApi {
   content?: GatewayMCPToolTestContentApi[];
   is_error?: boolean;
@@ -5553,6 +5873,8 @@ export interface GatewayMCPToolTestResultApi {
   guardrail_pre?: GatewayMCPToolTestResultApiGuardrailPre;
   guardrail_post?: GatewayMCPToolTestResultApiGuardrailPost;
   error?: string;
+  /** Set when the tool's result is not here: the tool may have run (mcp_run_unconfirmed), or it ran and the gateway withheld the result (mcp_result_withheld). */
+  code?: GatewayMCPToolTestResultApiCode;
   server?: string;
 }
 
@@ -5733,6 +6055,8 @@ export interface GatewayConfigPatchRequestApi {
   model_database?: GatewayConfigPatchRequestApiModelDatabase;
   model_map?: GatewayConfigPatchRequestApiModelMap;
   managed_models?: GatewayConfigPatchRequestApiManagedModels;
+  /** @minimum 1 */
+  expected_version?: number;
   /** @maxLength 500 */
   change_description?: string;
 }
@@ -5763,6 +6087,8 @@ export interface GatewayMCPServerUpdateRequestApi {
   /** @minLength 1 */
   server_id: string;
   config: GatewayMCPServerUpdateRequestApiConfig;
+  /** True for a new server: the save is refused with 409 when a server with this ID exists. Otherwise the server is added, or replaced. */
+  add_only?: boolean;
 }
 
 export type GatewayMCPServerUpdateResultApiConnectionState =
@@ -5781,6 +6107,8 @@ export interface GatewayMCPServerUpdateResultApi {
   action?: string;
   provider?: string;
   guardrail?: string;
+  /** Saved checks with a mistake, and what each does all the same. */
+  guardrail_notes?: string[];
   budget?: string;
   server?: string;
   enabled?: boolean;
@@ -6036,6 +6364,12 @@ export interface ManagedCreditAutoReloadApi {
   threshold_usd: number;
   amount_usd: number;
   disabled_reason: string;
+  /** The card the saved authorization names. */
+  payment_method_id: string;
+  /** The most automatic reloads in one UTC day. */
+  daily_count_cap: number;
+  /** The most they add together in one UTC day. */
+  daily_amount_cap_usd: number;
   /** @minLength 1 */
   readonly consent_version?: string;
   /** @minLength 1 */
@@ -6066,7 +6400,12 @@ export interface ManagedCreditSummaryApi {
   /** Spent at the gateway and not yet settled into the ledger. */
   pending_settlement_usd: number;
   min_topup_usd: number;
+  /** The organization's own alert level; null when it uses the default level or the alert is off. */
   low_balance_threshold_usd: number;
+  /** False when an admin turned the low-balance email off. */
+  low_balance_alert_enabled: boolean;
+  /** The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time. */
+  low_balance_default_usd: number;
   auto_reload: ManagedCreditAutoReloadApi;
   last_reconciled_at: string;
   /** Credits can be bought here (cloud billing is installed); without it, checkout answers 503 billing_unavailable. */
@@ -6192,6 +6531,8 @@ export interface ManagedCreditEntryApi {
   markup_bps: number;
   cost_source: string;
   stripe_ref: string;
+  /** The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry. */
+  payment_id: string;
 }
 
 export interface ManagedCreditWriteApi {
@@ -6387,7 +6728,12 @@ export interface ManagedCreditRefundRequestApi {
 }
 
 export interface ManagedCreditSettingsApi {
+  /** The organization's own alert level; null when it uses the default level or the alert is off. */
   low_balance_threshold_usd: number;
+  /** False when an admin turned the low-balance email off. */
+  low_balance_alert_enabled: boolean;
+  /** The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time. */
+  low_balance_default_usd: number;
   auto_reload: ManagedCreditAutoReloadApi;
   min_topup_usd: number;
 }
@@ -6405,6 +6751,11 @@ export interface ManagedCreditAutoReloadRequestApi {
    */
   consent_version?: string;
   /**
+   * The saved card shown beside the authorization. The save is refused with 400 payment_method_changed when another card is the default by then. Omitted, a reload that is on keeps its card.
+   * @maxLength 255
+   */
+  payment_method_id?: string;
+  /**
    * @minimum 0
    * @maximum 1000000000
    */
@@ -6418,10 +6769,13 @@ export interface ManagedCreditAutoReloadRequestApi {
 
 export interface ManagedCreditSettingsRequestApi {
   /**
+   * The organization's own alert level. Null uses the default level.
    * @minimum 0
    * @maximum 1000000000
    */
   low_balance_threshold_usd: number;
+  /** False turns the low-balance email off, and then takes no level. When omitted, a level turns the email on and null keeps the saved choice. */
+  low_balance_alert_enabled?: boolean;
   auto_reload: ManagedCreditAutoReloadRequestApi;
 }
 
@@ -7027,7 +7381,7 @@ export interface MCPApprovalApi {
   /** @minLength 1 */
   tool: string;
   /** @minLength 1 */
-  args_hash: string;
+  args_hash?: string;
   /** @minLength 1 */
   agent_run_id?: string;
   principal: MCPApprovalPrincipalApi;
@@ -7154,7 +7508,7 @@ export const MCPOwnConnectionStartApiState = {
 } as const;
 
 /**
- * Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.
+ * Why the state is what it is. registers_by_itself: an Owner or Admin set the app up, and its vendor registers Future AGI as a client. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.
  */
 export type MCPOwnConnectionStartApiReason =
   (typeof MCPOwnConnectionStartApiReason)[keyof typeof MCPOwnConnectionStartApiReason];
@@ -7162,6 +7516,7 @@ export type MCPOwnConnectionStartApiReason =
 export const MCPOwnConnectionStartApiReason = {
   org_oauth_app: "org_oauth_app",
   platform_oauth_app: "platform_oauth_app",
+  registers_by_itself: "registers_by_itself",
   org_oauth_app_required: "org_oauth_app_required",
   oauth_client_unreadable: "oauth_client_unreadable",
   client_not_confirmed: "client_not_confirmed",
@@ -7177,7 +7532,7 @@ export const MCPOwnConnectionStartApiReason = {
 export interface MCPOwnConnectionStartApi {
   /** ready: you can start a sign-in now. needs_admin: an Owner or Admin must register the organization's own OAuth app for this server (org_oauth_app_required), or replace an unreadable one, first. unknown: the organization stored no OAuth app for this server, and whether the server accepts a sign-in without one is known only once a sign-in starts. unavailable: no sign-in can start here. */
   state: MCPOwnConnectionStartApiState;
-  /** Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release. */
+  /** Why the state is what it is. registers_by_itself: an Owner or Admin set the app up, and its vendor registers Future AGI as a client. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release. */
   reason: MCPOwnConnectionStartApiReason;
 }
 
@@ -7748,6 +8103,21 @@ export interface MCPRunStopRequestApi {
    * @pattern ^[A-Za-z0-9_.:-]{1,64}$
    */
   reason?: string;
+}
+
+export interface MCPRunStopResultApi {
+  /** @minLength 1 */
+  org_id: string;
+  /** @minLength 1 */
+  run_id: string;
+  stopped: boolean;
+  stop_reason: string;
+  calls: number;
+  max_calls: number;
+  on_breach: string;
+  paused: boolean;
+  stopped_scopes: string[];
+  scopes_left: string[];
 }
 
 export type RefusalEventApiCode =
@@ -8587,6 +8957,98 @@ export interface VendorConnectResponseApi {
   connect_url: string;
 }
 
+/**
+ * The last time the version was put back into use, null when it never was.
+ */
+export interface OrgConfigActivationApi {
+  at: string;
+  by: string | null;
+  from_version: number | null;
+}
+
+/**
+ * The last time a guardrail policy changed the checks of the version while it was in use, which saves no new one. Null when none did.
+ */
+export interface OrgConfigGuardrailChangeApi {
+  at: string;
+  by: string | null;
+}
+
+export type OrgConfigVersionApiGuardrails = { [key: string]: unknown };
+
+export type OrgConfigVersionApiRouting = { [key: string]: unknown };
+
+export type OrgConfigVersionApiCache = { [key: string]: unknown };
+
+export type OrgConfigVersionApiRateLimiting = { [key: string]: unknown };
+
+export type OrgConfigVersionApiBudgets = { [key: string]: unknown };
+
+export type OrgConfigVersionApiCostTracking = { [key: string]: unknown };
+
+export type OrgConfigVersionApiIpAcl = { [key: string]: unknown };
+
+export type OrgConfigVersionApiAlerting = { [key: string]: unknown };
+
+export type OrgConfigVersionApiPrivacy = { [key: string]: unknown };
+
+export type OrgConfigVersionApiToolPolicy = { [key: string]: unknown };
+
+export type OrgConfigVersionApiMcp = { [key: string]: unknown };
+
+export type OrgConfigVersionApiA2a = { [key: string]: unknown };
+
+export type OrgConfigVersionApiAudit = { [key: string]: unknown };
+
+export type OrgConfigVersionApiModelDatabase = { [key: string]: unknown };
+
+export type OrgConfigVersionApiModelMap = { [key: string]: unknown };
+
+export type OrgConfigVersionApiManagedModels = { [key: string]: unknown };
+
+export type OrgConfigVersionApiTools = { [key: string]: unknown };
+
+export type OrgConfigVersionApiIdentity = { [key: string]: unknown };
+
+export interface OrgConfigVersionApi {
+  readonly id?: string;
+  readonly organization?: string;
+  readonly version?: number;
+  guardrails?: OrgConfigVersionApiGuardrails;
+  routing?: OrgConfigVersionApiRouting;
+  cache?: OrgConfigVersionApiCache;
+  rate_limiting?: OrgConfigVersionApiRateLimiting;
+  budgets?: OrgConfigVersionApiBudgets;
+  cost_tracking?: OrgConfigVersionApiCostTracking;
+  ip_acl?: OrgConfigVersionApiIpAcl;
+  alerting?: OrgConfigVersionApiAlerting;
+  privacy?: OrgConfigVersionApiPrivacy;
+  tool_policy?: OrgConfigVersionApiToolPolicy;
+  mcp?: OrgConfigVersionApiMcp;
+  a2a?: OrgConfigVersionApiA2a;
+  audit?: OrgConfigVersionApiAudit;
+  model_database?: OrgConfigVersionApiModelDatabase;
+  model_map?: OrgConfigVersionApiModelMap;
+  managed_models?: OrgConfigVersionApiManagedModels;
+  tools?: OrgConfigVersionApiTools;
+  identity?: OrgConfigVersionApiIdentity;
+  readonly is_active?: boolean;
+  readonly created_by?: string;
+  change_description?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  readonly created_by_name?: string | null;
+  last_activation?: OrgConfigActivationApi | null;
+  last_guardrail_change?: OrgConfigGuardrailChangeApi | null;
+}
+
+export interface OrgConfigListResponseApi {
+  status: boolean;
+  result: OrgConfigVersionApi[];
+  /** The before_version of the next page. Sent only with limit, while older versions remain. */
+  next_before_version?: number;
+}
+
 export type AgentccOrgConfigApiGuardrails = { [key: string]: unknown };
 
 export type AgentccOrgConfigApiRouting = { [key: string]: unknown };
@@ -8714,6 +9176,8 @@ export interface OrgConfigBulkResponseApi {
   result: OrgConfigBulkResponseApiResult;
   /** Orgs with an active config that could not be built. The gateway keeps their last good config instead of dropping them. */
   unbuilt_org_ids: string[];
+  /** The after_id of the next page. Sent only with limit, while more orgs remain. */
+  next_after_id?: string;
 }
 
 export type AgentccProviderCredentialApiModelsList = { [key: string]: unknown };
@@ -9604,10 +10068,32 @@ export interface SpendSummaryOrgApi {
 
 export type SpendSummaryResultApiOrgs = { [key: string]: SpendSummaryOrgApi };
 
+/**
+ * What the gateway counted for each tag budget of the organization over this period, by its tag. Sent to an Owner or Admin whose organization has one. A budget whose spend is not known is left out.
+ */
+export type SpendSummaryResultApiTagSpend = { [key: string]: number };
+
+/**
+ * For a tag budget whose spend is not known: since when the gateway counts it. A gateway without a shared store counts from its own start on.
+ */
+export type SpendSummaryResultApiTagSpendSince = { [key: string]: string };
+
 export interface SpendSummaryResultApi {
   period: SpendSummaryResultApiPeriod;
   period_start: string;
+  /** As in the query, when it was sent. */
+  since?: string;
+  /** As in the query, when it was sent. */
+  until?: string;
   orgs: SpendSummaryResultApiOrgs;
+  /** What the whole organization spent. Sent to a member who reads the organization's requests in Analytics; orgs has the member's own only. */
+  organization_spend?: number;
+  /** What the gateway counted for each tag budget of the organization over this period, by its tag. Sent to an Owner or Admin whose organization has one. A budget whose spend is not known is left out. */
+  tag_spend?: SpendSummaryResultApiTagSpend;
+  /** For a tag budget whose spend is not known: since when the gateway counts it. A gateway without a shared store counts from its own start on. */
+  tag_spend_since?: SpendSummaryResultApiTagSpendSince;
+  /** Sent when page_size is set. Empty on the last page. */
+  next_cursor?: string;
 }
 
 export interface SpendSummaryResponseApi {
@@ -22108,12 +22594,29 @@ export interface UserEvalUpdateRequestApi {
   pinned_version_id?: string;
 }
 
+export interface DatasetDetailsResultApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  tags: string[];
+}
+
+export interface DatasetDetailsResponseApi {
+  status: boolean;
+  result: DatasetDetailsResultApi;
+}
+
 export type DatasetBehaviorRequestApiColumnConfig = { [key: string]: unknown };
 
 export type DatasetBehaviorRequestApiDatasetConfig = { [key: string]: unknown };
 
 export interface DatasetBehaviorRequestApi {
   dataset_name?: string;
+  /** @maxLength 500 */
+  description?: string;
+  /** @maxItems 20 */
+  tags?: string[];
   column_order?: string[];
   column_config?: DatasetBehaviorRequestApiColumnConfig;
   dataset_config?: DatasetBehaviorRequestApiDatasetConfig;
@@ -22713,6 +23216,7 @@ export interface EvalPlayGroundApi {
   session_id?: string;
   call_id?: string;
   run_test_id?: string;
+  project_id?: string;
   use_working_copy?: boolean;
 }
 
@@ -38341,6 +38845,91 @@ export interface SkillsInboxResponseApi {
   result: SkillsContextInboxApi;
 }
 
+export type SkillsHubSkillLibrarySearchRequestApiSort =
+  (typeof SkillsHubSkillLibrarySearchRequestApiSort)[keyof typeof SkillsHubSkillLibrarySearchRequestApiSort];
+
+export const SkillsHubSkillLibrarySearchRequestApiSort = {
+  updated: "updated",
+  name: "name",
+  created: "created",
+} as const;
+
+export type SkillsHubSkillLibrarySearchRequestApiOrder =
+  (typeof SkillsHubSkillLibrarySearchRequestApiOrder)[keyof typeof SkillsHubSkillLibrarySearchRequestApiOrder];
+
+export const SkillsHubSkillLibrarySearchRequestApiOrder = {
+  asc: "asc",
+  desc: "desc",
+} as const;
+
+/**
+ * How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.
+ */
+export type SkillsHubSkillLibrarySearchRequestApiFrontmatterOp =
+  (typeof SkillsHubSkillLibrarySearchRequestApiFrontmatterOp)[keyof typeof SkillsHubSkillLibrarySearchRequestApiFrontmatterOp];
+
+export const SkillsHubSkillLibrarySearchRequestApiFrontmatterOp = {
+  equals: "equals",
+  contains: "contains",
+  starts_with: "starts_with",
+  ends_with: "ends_with",
+  is_set: "is_set",
+  not_equals: "not_equals",
+  not_contains: "not_contains",
+  is_not_set: "is_not_set",
+} as const;
+
+export interface SkillsHubSkillLibrarySearchRequestApi {
+  /** @minimum 1 */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+  search?: string;
+  /**
+   * One tag or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  tag?: string[];
+  /**
+   * One label or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  label?: string[];
+  sort?: SkillsHubSkillLibrarySearchRequestApiSort;
+  order?: SkillsHubSkillLibrarySearchRequestApiOrder;
+  /**
+   * Literal text in eligible latest-version files. Narrow large searches with other filters.
+   * @minLength 3
+   * @maxLength 128
+   */
+  content_search?: string;
+  latest_test_failed?: boolean;
+  /**
+   * Recording-capable published skills with no verified load in the preceding N days.
+   * @minimum 1
+   * @maximum 30
+   */
+  no_runtime_load_days?: number;
+  regressed_after_last_label_move?: boolean;
+  used_by_agent_id?: string;
+  /**
+   * SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.
+   * @maxLength 128
+   * @pattern ^(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}(?:\.(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}){0,3}$
+   */
+  frontmatter_key?: string;
+  /** How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match. */
+  frontmatter_op?: SkillsHubSkillLibrarySearchRequestApiFrontmatterOp;
+  /**
+   * Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text.
+   * @maxLength 200
+   */
+  frontmatter_value?: string;
+}
+
 export type SkillsContextSpendSummaryApiCommercialBasis =
   (typeof SkillsContextSpendSummaryApiCommercialBasis)[keyof typeof SkillsContextSpendSummaryApiCommercialBasis];
 
@@ -49414,6 +50003,8 @@ export interface HarnessEnvironmentListResponseApi {
   current_page: number;
   results: HarnessEnvironmentApi[];
   status_counts: HarnessEnvironmentStatusCountsApi;
+  /** Every environment the list shows, before search and filters. */
+  listed_total: number;
 }
 
 export interface HarnessNamedSuiteMemberRevisionApi {
@@ -54767,6 +55358,45 @@ export const HarnessDraftItemApiCandidateState = {
   expired: "expired",
 } as const;
 
+export type HandEditApiKind =
+  (typeof HandEditApiKind)[keyof typeof HandEditApiKind];
+
+export const HandEditApiKind = {
+  rule: "rule",
+  use_case: "use_case",
+  objective: "objective",
+  tool: "tool",
+} as const;
+
+export type HandEditApiOp = (typeof HandEditApiOp)[keyof typeof HandEditApiOp];
+
+export const HandEditApiOp = {
+  add: "add",
+  edit: "edit",
+  remove: "remove",
+} as const;
+
+/**
+ * The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.
+ */
+export interface HandEditApi {
+  /**
+   * Send it to undo the edit.
+   * @minLength 1
+   * @pattern ^[0-9a-f]{32}$
+   */
+  id: string;
+  kind: HandEditApiKind;
+  op: HandEditApiOp;
+  /**
+   * The edit in words.
+   * @minLength 1
+   */
+  summary: string;
+  at: string;
+  by: HarnessVersionPersonApi;
+}
+
 /**
  * An agent version's non-secret source facts.
  */
@@ -54856,6 +55486,8 @@ export interface HarnessDraftItemApi {
   default_label: string | null;
   /** Counts against the parent: added, removed and changed for the suite; actors, tools, rules, sub_goals and world_files for the environment. */
   changes: HarnessDraftItemApiChanges;
+  /** The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies. */
+  hand_edits: HandEditApi[];
 }
 
 /**
@@ -54940,6 +55572,84 @@ export interface HarnessDraftsApi {
   candidates: HarnessCandidatesApi | null;
   /** A Save of these drafts must go through Validate first; a plain Save is refused. Always sent by this release; read as false when absent (a server from before it, during a rolling deploy). */
   validation_required?: boolean;
+}
+
+export type HarnessHandEditRequestApiKind =
+  (typeof HarnessHandEditRequestApiKind)[keyof typeof HarnessHandEditRequestApiKind];
+
+export const HarnessHandEditRequestApiKind = {
+  rule: "rule",
+  use_case: "use_case",
+  objective: "objective",
+  tool: "tool",
+} as const;
+
+export type HarnessHandEditRequestApiOp =
+  (typeof HarnessHandEditRequestApiOp)[keyof typeof HarnessHandEditRequestApiOp];
+
+export const HarnessHandEditRequestApiOp = {
+  add: "add",
+  edit: "edit",
+  remove: "remove",
+} as const;
+
+/**
+ * A tool's text fields to change.
+ */
+export interface HarnessHandEditToolFieldsApi {
+  /** @maxLength 2000 */
+  description?: string;
+  /** @maxLength 2000 */
+  effects?: string;
+  /** @maxLength 2000 */
+  refuses?: string;
+}
+
+export interface HarnessHandEditRequestApi {
+  /**
+   * The environment draft's revision the edit was made on; 0 when no draft is open.
+   * @minimum 0
+   */
+  expected_revision: number;
+  kind: HarnessHandEditRequestApiKind;
+  op: HarnessHandEditRequestApiOp;
+  /**
+   * The target by its current text (a rule or a use case) or name (a tool); never a position.
+   * @minLength 1
+   * @maxLength 2000
+   */
+  key?: string;
+  /**
+   * The new text of a rule, a use case or the objective.
+   * @minLength 1
+   * @maxLength 2000
+   */
+  text?: string;
+  tool_fields?: HarnessHandEditToolFieldsApi;
+}
+
+export interface HarnessHandEditRefusalApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  message: string;
+  retryable?: boolean;
+  /** tool_in_use: the scenarios that call the tool. */
+  scenario_names?: string[];
+  /** tool_in_use: the tools that need it; rule_names_missing_tool: the removed tools the rule names. */
+  tools?: string[];
+  /** tool_in_use: the ids of the actors that join on it. */
+  actors?: string[];
+  /** tool_in_use: the rules that name it; rule_names_missing_tool: the rule. */
+  rules?: string[];
+}
+
+export interface HarnessHandEditUndoApi {
+  /**
+   * The environment draft's revision the edit was made on; 0 when no draft is open.
+   * @minimum 0
+   */
+  expected_revision: number;
 }
 
 export interface HarnessReviewDraftApi {
@@ -62472,6 +63182,15 @@ export interface RlAccessResponseApi {
   /** Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this. */
   rl_available: boolean;
   reason: string | null;
+  unavailable_reason:
+    | "voice"
+    | "live_site"
+    | "cua_uncertified"
+    | "not_locked"
+    | "not_built"
+    | "compose_unsupported"
+    | "other"
+    | null;
   sessions: RlAccessSessionApi[];
 }
 
@@ -62621,27 +63340,21 @@ export interface RlUiCompareRunApi {
   name: string;
   held_out: RlUiCompareHeldOutApi | null;
   training_pass_rate: number | null;
+  /** The reward definitions its scored held-out and training attempts name; empty when none names one. */
+  reward_versions: string[];
 }
-
-/**
- * A change of 10 points or more with 3 or more scored on each side is a call.
- */
-export type RlUiCompareTrainingApiVerdict =
-  (typeof RlUiCompareTrainingApiVerdict)[keyof typeof RlUiCompareTrainingApiVerdict];
-
-export const RlUiCompareTrainingApiVerdict = {
-  improved: "improved",
-  worse: "worse",
-  not_enough_to_tell: "not enough to tell",
-} as const;
 
 /**
  * The training change and its own call, whichever basis the headline takes.
  */
 export interface RlUiCompareTrainingApi {
   delta: number | null;
-  /** A change of 10 points or more with 3 or more scored on each side is a call. */
-  verdict: RlUiCompareTrainingApiVerdict;
+  verdict: "improved" | "worse" | "not enough to tell" | null;
+  verdict_reason:
+    | "too_few_scored"
+    | "change_too_small"
+    | "reward_versions_differ"
+    | null;
 }
 
 export interface RlUiCompareHeadlineApi {
@@ -62650,11 +63363,13 @@ export interface RlUiCompareHeadlineApi {
   /** @minLength 1 */
   baseline: string;
   delta: number | null;
-  /**
-   * The call on ``delta``: "no_held_out" when the basis is training.
-   * @minLength 1
-   */
-  verdict: string;
+  verdict: string | null;
+  verdict_reason:
+    | "too_few_scored"
+    | "change_too_small"
+    | "no_held_out"
+    | "reward_versions_differ"
+    | null;
   training: RlUiCompareTrainingApi;
 }
 
@@ -62682,6 +63397,8 @@ export interface RlUiCompareScenarioApi {
 
 export interface RlUiCompareApi {
   runs: RlUiCompareRunApi[];
+  /** Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on a side where the first and the last run differ: its verdict is null, and counts are zero when that side is training. */
+  reward_versions_differ: boolean;
   headline: RlUiCompareHeadlineApi;
   counts: RlUiCompareCountsApi;
   scenarios: RlUiCompareScenarioApi[];
@@ -62872,6 +63589,8 @@ export interface RlUiRunRowApi {
   credits: string | null;
   credits_partial: boolean;
   held_out: RlUiHeldOutSummaryApi | null;
+  /** The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one. */
+  reward_versions: string[];
   started_at: string;
   ended_at: string | null;
 }
@@ -62881,6 +63600,7 @@ export interface RlUiRunListApi {
   count: number;
   /** The named runs only: ``count`` without the untagged bucket. */
   named_count: number;
+  environment_name?: string | null;
   page: number;
   page_size: number;
   results: RlUiRunRowApi[];
@@ -63049,7 +63769,8 @@ export interface RlUiSupportApi {
 }
 
 export interface RlUiWorkspaceRunRowApi {
-  environment_id: string;
+  environment_id: string | null;
+  suite_release_id?: string | null;
   /** @minLength 1 */
   environment_name: string;
   active_lock: RlUiLockRefApi | null;
@@ -63103,6 +63824,11 @@ export interface RlEvaluationRequestApi {
   /** @maxLength 8000 */
   agent_prompt?: string;
   harness?: RlHarnessApi;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  training_run?: string;
 }
 
 export type RlEvaluationApiUngradedBy = { [key: string]: number };
@@ -63585,11 +64311,22 @@ export interface SimulationRunGroupDetailResponseApi {
   members: SimulationRunGroupMemberApi[];
 }
 
+export type SimulationRunPolicyApiLimitedRunsItem =
+  (typeof SimulationRunPolicyApiLimitedRunsItem)[keyof typeof SimulationRunPolicyApiLimitedRunsItem];
+
+export const SimulationRunPolicyApiLimitedRunsItem = {
+  environment: "environment",
+  voice: "voice",
+  text: "text",
+} as const;
+
 export interface SimulationRunPolicyApi {
   max_run_credits: number | null;
   updated_at: string | null;
   can_edit: boolean;
   billing_active: boolean;
+  /** The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit. */
+  limited_runs: SimulationRunPolicyApiLimitedRunsItem[];
 }
 
 export interface SimulationRunPolicyWriteApi {
@@ -70547,6 +71284,7 @@ export const DeploymentRegistrationApiDeploymentType = {
   docker: "docker",
   kubernetes: "kubernetes",
   bare_metal: "bare_metal",
+  ci: "ci",
 } as const;
 
 export interface TelemetryUserApi {
@@ -72029,6 +72767,25 @@ export interface DashboardBreakdownApi {
   data_type?: DashboardBreakdownApiDataType;
 }
 
+export type DashboardGroupByApiType =
+  (typeof DashboardGroupByApiType)[keyof typeof DashboardGroupByApiType];
+
+export const DashboardGroupByApiType = {
+  attribute: "attribute",
+  tag: "tag",
+} as const;
+
+export interface DashboardGroupByApi {
+  type: DashboardGroupByApiType;
+  /** @minLength 1 */
+  key: string;
+  /**
+   * @minimum 1
+   * @maximum 10
+   */
+  limit?: number;
+}
+
 export interface DashboardQueryApi {
   workflow?: DashboardQueryApiWorkflow;
   project_ids?: string[];
@@ -72039,6 +72796,7 @@ export interface DashboardQueryApi {
   metrics: DashboardMetricApi[];
   filters?: DashboardQueryApiFiltersItem[];
   breakdowns?: DashboardBreakdownApi[];
+  group_by?: DashboardGroupByApi;
   /** Deprecated compatibility parameter; accepted but ignored. The response explicitly labels exact, rollup, or unavailable provenance. */
   allow_sampled?: boolean;
 }
@@ -72624,8 +73382,8 @@ export interface ObserveDatasetApi {
    */
   name: string;
   readonly organization?: string;
-  model_type?: ObserveDatasetApiModelType;
-  source?: ObserveDatasetApiSource;
+  readonly model_type?: ObserveDatasetApiModelType;
+  readonly source?: ObserveDatasetApiSource;
   readonly user?: string;
 }
 
@@ -75729,6 +76487,21 @@ export const EvalTaskUpdateRequestApiEditType = {
   fresh_run: "fresh_run",
 } as const;
 
+export type EvalConfigUpdateItemApiMapping = { [key: string]: string };
+
+export type EvalConfigUpdateItemApiConfig = { [key: string]: string };
+
+export interface EvalConfigUpdateItemApi {
+  id: string;
+  eval_template?: string;
+  /** @minLength 1 */
+  name?: string;
+  model?: string;
+  mapping?: EvalConfigUpdateItemApiMapping;
+  config?: EvalConfigUpdateItemApiConfig;
+  error_localizer?: boolean;
+}
+
 export interface EvalTaskUpdateRequestApi {
   sampling_policy?: SamplingPolicyApi;
   /** Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC. */
@@ -75753,6 +76526,7 @@ export interface EvalTaskUpdateRequestApi {
   row_type?: EvalTaskUpdateRequestApiRowType;
   status?: EvalTaskUpdateRequestApiStatus;
   evals?: string[];
+  eval_config_updates?: EvalConfigUpdateItemApi[];
   edit_type: EvalTaskUpdateRequestApiEditType;
   eval_task_id: string;
 }
@@ -81283,6 +82057,16 @@ export interface TracerRunSummaryBatchResponseApi {
   result: TracerRunSummaryBatchResultApi;
 }
 
+export type ProjectNameUpdateApiPiiRedactionMode =
+  (typeof ProjectNameUpdateApiPiiRedactionMode)[keyof typeof ProjectNameUpdateApiPiiRedactionMode];
+
+export const ProjectNameUpdateApiPiiRedactionMode = {
+  mask_pii: "mask_pii",
+  hide_io: "hide_io",
+} as const;
+
+export type ProjectNameUpdateApiPiiCustomRulesItem = { [key: string]: string };
+
 export interface ProjectNameUpdateApi {
   /** @maxLength 200 */
   sampling_contact_attribute?: string;
@@ -81294,6 +82078,9 @@ export interface ProjectNameUpdateApi {
    * @maximum 1
    */
   sampling_rate?: number;
+  pii_redaction_enabled?: boolean;
+  pii_redaction_mode?: ProjectNameUpdateApiPiiRedactionMode;
+  pii_custom_rules?: ProjectNameUpdateApiPiiCustomRulesItem[];
 }
 
 export type ProjectDetailResultApiModelType =
@@ -83736,6 +84523,7 @@ export interface SharedLinkCreateApi {
   expires_at?: string;
   /** Emails to grant access to (for restricted links). */
   emails?: string[];
+  project_id?: string;
 }
 
 export type SharedLinkDetailApiResourceType =
@@ -89234,6 +90022,14 @@ export interface TraceObserveListMetadataApi {
   ordering_exact?: boolean;
 }
 
+export interface TraceListAggregatesApi {
+  total_traces: number;
+  total_cost: number;
+  avg_cost: number;
+  avg_tokens: number;
+  avg_latency: number;
+}
+
 export type TracePrototypeListResultApiTableItem = {
   [key: string]: JsonValueApi;
 };
@@ -89241,6 +90037,7 @@ export type TracePrototypeListResultApiTableItem = {
 export interface TracePrototypeListResultApi {
   column_config: TraceObserveColumnConfigApi[];
   metadata: TraceObserveListMetadataApi;
+  aggregates?: TraceListAggregatesApi;
   table: TracePrototypeListResultApiTableItem[];
 }
 
@@ -90458,6 +91255,55 @@ export interface UserAlertMonitorGraphResponseApi {
   status?: boolean;
   /** Static monitors return an array of graph points; percentage-change monitors return graph_data and alert_bar_data arrays. */
   result: UserAlertMonitorGraphResponseApiResult;
+}
+
+export type UserAlertMonitorThresholdPreviewPointApiStatus =
+  (typeof UserAlertMonitorThresholdPreviewPointApiStatus)[keyof typeof UserAlertMonitorThresholdPreviewPointApiStatus];
+
+export const UserAlertMonitorThresholdPreviewPointApiStatus = {
+  healthy: "healthy",
+  warning: "warning",
+  critical: "critical",
+  insufficient_data: "insufficient_data",
+} as const;
+
+export interface UserAlertMonitorThresholdPreviewPointApi {
+  timestamp: string;
+  end_timestamp: string;
+  value: number;
+  critical_threshold: number;
+  warning_threshold: number;
+  status: UserAlertMonitorThresholdPreviewPointApiStatus;
+}
+
+export type UserAlertMonitorThresholdPreviewResultApiReason =
+  (typeof UserAlertMonitorThresholdPreviewResultApiReason)[keyof typeof UserAlertMonitorThresholdPreviewResultApiReason];
+
+export const UserAlertMonitorThresholdPreviewResultApiReason = {
+  anomaly_not_supported: "anomaly_not_supported",
+  interval_exceeds_window: "interval_exceeds_window",
+} as const;
+
+export interface UserAlertMonitorThresholdPreviewResultApi {
+  series: UserAlertMonitorThresholdPreviewPointApi[];
+  fired_buckets: UserAlertMonitorThresholdPreviewPointApi[];
+  /** @minimum 0 */
+  fire_count: number;
+  /** @minimum 0 */
+  bucket_count: number;
+  /** @minimum 0 */
+  evaluated_count: number;
+  window_start: string;
+  window_end: string;
+  window_limited: boolean;
+  /** @minimum 5 */
+  interval_minutes: number;
+  reason?: UserAlertMonitorThresholdPreviewResultApiReason;
+}
+
+export interface UserAlertMonitorThresholdPreviewResponseApi {
+  status: boolean;
+  result: UserAlertMonitorThresholdPreviewResultApi;
 }
 
 export interface UsersTableRowApi {
@@ -94142,6 +94988,14 @@ export interface AddonV2RequestApi {
    * @maxLength 128
    */
   idempotency_key?: string;
+  agreed_amount_cents?: number;
+  /**
+   * @minLength 1
+   * @maxLength 3
+   */
+  agreed_currency?: string;
+  /** @minimum 1 */
+  proration_date?: number;
 }
 
 export interface AddonPostResultApi {
@@ -94154,6 +95008,17 @@ export interface AddonPostResultApi {
 export interface AddonPostResponseApi {
   status: boolean;
   result: AddonPostResultApi;
+}
+
+export type AddonPreviewV2RequestApiAddon =
+  (typeof AddonPreviewV2RequestApiAddon)[keyof typeof AddonPreviewV2RequestApiAddon];
+
+export const AddonPreviewV2RequestApiAddon = {
+  security_pack: "security_pack",
+} as const;
+
+export interface AddonPreviewV2RequestApi {
+  addon: AddonPreviewV2RequestApiAddon;
 }
 
 export interface AutoReloadSettingsV2RequestApi {
@@ -94266,10 +95131,39 @@ export interface UsageBudgetApi {
   last_triggered_period?: string;
   last_triggered_at?: string;
   created_at?: string;
+  /** False when the organization's usage is never counted under this scope, so the budget cannot be reached. */
+  counted?: boolean;
+}
+
+export type UsageBudgetScopeApiActionsItem =
+  (typeof UsageBudgetScopeApiActionsItem)[keyof typeof UsageBudgetScopeApiActionsItem];
+
+export const UsageBudgetScopeApiActionsItem = {
+  notify: "notify",
+  warn: "warn",
+  pause: "pause",
+} as const;
+
+/**
+ * What a new budget of this organization can watch.
+ */
+export interface UsageBudgetScopeApi {
+  /** @minLength 1 */
+  value: string;
+  /** @minLength 1 */
+  label: string;
+  /**
+   * Unit of the limit; "USD" is money.
+   * @minLength 1
+   */
+  unit: string;
+  actions: UsageBudgetScopeApiActionsItem[];
 }
 
 export interface UsageBudgetListResultApi {
   budgets: UsageBudgetApi[];
+  /** What a new budget of this organization can watch. */
+  scopes?: UsageBudgetScopeApi[];
 }
 
 export interface UsageBudgetListResponseApi {
@@ -96477,6 +97371,68 @@ export type AgentccAccountPoolsOauthCallbackListParams = {
   error?: string;
 };
 
+export type AgentccAgentRunsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * Runs per page.
+   * @minimum 1
+   */
+  limit?: number;
+  /**
+   * The list as it was stored at this time; now by default. Send the as_of of the first answer with the next pages: a run that goes on working then keeps its place in the list.
+   */
+  as_of?: string;
+  /**
+   * Length of the period up to its end, without a started_after.
+   * @minimum 1
+   * @maximum 3650
+   */
+  days?: number;
+  /**
+   * Start of the period.
+   */
+  started_after?: string;
+  /**
+   * End of the period; as_of by default.
+   */
+  started_before?: string;
+  /**
+   * Text in a run's id, agent, workflow, steps or models.
+   */
+  search?: string;
+  ordering?: AgentccAgentRunsListOrdering;
+};
+
+export type AgentccAgentRunsListOrdering =
+  (typeof AgentccAgentRunsListOrdering)[keyof typeof AgentccAgentRunsListOrdering];
+
+export const AgentccAgentRunsListOrdering = {
+  "-last_request_at": "-last_request_at",
+  last_request_at: "last_request_at",
+  "-request_count": "-request_count",
+  request_count: "request_count",
+  "-error_count": "-error_count",
+  error_count: "error_count",
+  "-total_cost": "-total_cost",
+  total_cost: "total_cost",
+  "-total_tokens": "-total_tokens",
+  total_tokens: "total_tokens",
+  "-duration": "-duration",
+  duration: "duration",
+  "-agent_id": "-agent_id",
+  agent_id: "agent_id",
+} as const;
+
+export type AgentccAgentRunsSummaryParams = {
+  /**
+   * @minLength 1
+   */
+  run_id: string;
+};
+
 export type AgentccAnalyticsAttributionParams = {
   /**
    * A page number within the paginated result set.
@@ -96633,6 +97589,10 @@ export type AgentccAnalyticsOverviewParams = {
    * @maxLength 255
    */
   api_key_id?: string;
+  /**
+   * Answer only what the answers served from the cache had cost, without the other figures.
+   */
+  cache_savings?: boolean;
 };
 
 export type AgentccAnalyticsUsageTimeseriesParams = {
@@ -97159,20 +98119,16 @@ export type AgentccMcpVendorConnectionsDeleteParams = {
 
 export type AgentccOrgConfigsListParams = {
   /**
-   * A page number within the paginated result set.
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
+   * Most versions to return in one page, newest first. Without it, every version is returned in one answer.
+   * @minimum 1
+   * @maximum 100
    */
   limit?: number;
-};
-
-export type AgentccOrgConfigsList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: AgentccOrgConfigApi[];
+  /**
+   * Return the versions older than this one: the next_before_version of the page before. Needs limit.
+   * @minimum 1
+   */
+  before_version?: number;
 };
 
 export type AgentccOrgConfigsActiveParams = {
@@ -97191,6 +98147,19 @@ export type AgentccOrgConfigsActive200 = {
   next?: string;
   previous?: string;
   results: AgentccOrgConfigApi[];
+};
+
+export type AgentccOrgConfigsBulkListParams = {
+  /**
+   * Most orgs to return in one page. Without it, every org is returned in one answer.
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * Return the orgs after this org id: the next_after_id of the page before. Needs limit.
+   */
+  after_id?: string;
 };
 
 export type AgentccProviderCredentialsListParams = {
@@ -97612,6 +98581,28 @@ export const AgentccSiemDeliveriesListStatus = {
 
 export type AgentccSpendSummaryListParams = {
   period?: AgentccSpendSummaryListPeriod;
+  /**
+   * Answer for this organization only. orgs is empty when it has no spend.
+   */
+  org_id?: string;
+  /**
+   * Count only the requests of the period that started at this time or later.
+   */
+  since?: string;
+  /**
+   * Count only the requests of the period that started before this time.
+   */
+  until?: string;
+  /**
+   * The most organizations in one answer. Without it, one answer has all of them.
+   * @minimum 1
+   * @maximum 1000
+   */
+  page_size?: number;
+  /**
+   * next_cursor of the previous page. Needs page_size.
+   */
+  cursor?: string;
 };
 
 export type AgentccSpendSummaryListPeriod =
@@ -98167,6 +99158,32 @@ export type ModelHubDatasetOptimizationList200 = {
 };
 
 export type ModelHubDatasetAnnotationSummaryListParams = {
+  /**
+   * Comma-separated split ids. Only rows in these splits are summarized.
+   * @minLength 1
+   */
+  split_ids?: string;
+  /**
+   * Saved dataset version, by id or number.
+   * @minLength 1
+   */
+  version?: string;
+};
+
+export type ModelHubDatasetEvalStatsListParams = {
+  /**
+   * Comma-separated split ids. Only rows in these splits are summarized.
+   * @minLength 1
+   */
+  split_ids?: string;
+  /**
+   * Saved dataset version, by id or number.
+   * @minLength 1
+   */
+  version?: string;
+};
+
+export type ModelHubDatasetRunPromptStatsListParams = {
   /**
    * Comma-separated split ids. Only rows in these splits are summarized.
    * @minLength 1
@@ -102009,6 +103026,8 @@ export type OmegaHubInternalCheckerJobsContextCreateBody = {
   name?: string;
   version?: string;
   remixOf?: string;
+  /** The SHA-256 of each code file of the upload. codeHashes then names only the listed entries that hold one of them. It is empty for a new version of an entry, which is not compared. */
+  fileHashes?: string[];
 };
 
 /**
@@ -102179,6 +103198,10 @@ export type OmegaHubV1ReviewEntriesRerankCreateBody = {
 
 export type OmegaHubV1ReviewEntriesRestoreCreateBody = {
   note: string;
+  /** The time in the tombstone the maintainer read; 409 when the entry has changed since */
+  removedAt?: string;
+  /** The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others */
+  blockedVersions?: string[];
 };
 
 export type OmegaHubV1ReviewEntriesUnrankCreateBodyReason =
@@ -102218,6 +103241,8 @@ export type OmegaHubV1ReviewPublishersSuspendCreateBody = {
 
 export type OmegaHubV1ReviewPublishersUnsuspendCreateBody = {
   note: string;
+  /** Bring back the entries that this suspension removed, as they were */
+  restoreEntries?: boolean;
 };
 
 export type OmegaHubV1ReviewPublishersUnverifyCreateBody = {
@@ -102338,6 +103363,10 @@ export type OmegaHubV1ReviewSubmissionsTakeOverCreateBody = {
   [key: string]: unknown;
 };
 
+export type OmegaHubV1ReviewVersionsUnyankCreateBody = {
+  note: string;
+};
+
 export type OmegaHubV1ReviewVersionsYankCreateBody = {
   reason: string;
 };
@@ -102362,11 +103391,9 @@ export type OmegaHubV1SubmissionsCreateBody = {
   githubCommit?: string;
 };
 
-/**
- * No body: send nothing, or {}.
- */
 export type OmegaHubV1SubmissionsWithdrawCreateBody = {
-  [key: string]: unknown;
+  /** The state the person saw; 409 when checks failed or changes were asked for since then */
+  seenStatus?: string;
 };
 
 export type OmegaRolloutAdminAuditListParams = {
@@ -102628,6 +103655,10 @@ export type SimulateAgentDefinitionsListParams = {
   observe?: SimulateAgentDefinitionsListObserveItem[];
   agent_definition_id?: string;
   /**
+   * options: only each agent's id and agent_name, for a picker.
+   */
+  view?: SimulateAgentDefinitionsListView;
+  /**
    * @minimum 1
    */
   page?: number;
@@ -102673,6 +103704,13 @@ export type SimulateAgentDefinitionsListObserveItem =
 export const SimulateAgentDefinitionsListObserveItem = {
   linked: "linked",
   not_linked: "not_linked",
+} as const;
+
+export type SimulateAgentDefinitionsListView =
+  (typeof SimulateAgentDefinitionsListView)[keyof typeof SimulateAgentDefinitionsListView];
+
+export const SimulateAgentDefinitionsListView = {
+  options: "options",
 } as const;
 
 export type SimulateAgentDefinitionsBuildPreflightListParams = {
@@ -105529,7 +106567,15 @@ export type TracerEvalTaskListEvalTasksParams = {
    * @maximum 100
    */
   page_size?: number;
+  source_type?: TracerEvalTaskListEvalTasksSourceType;
 };
+
+export type TracerEvalTaskListEvalTasksSourceType =
+  (typeof TracerEvalTaskListEvalTasksSourceType)[keyof typeof TracerEvalTaskListEvalTasksSourceType];
+
+export const TracerEvalTaskListEvalTasksSourceType = {
+  dataset: "dataset",
+} as const;
 
 export type TracerEvalTaskListEvalTasksWithProjectNameParams = {
   project_id?: string;
@@ -109871,6 +110917,23 @@ export type UsageLedgerV1InvoicesList200InvoicesItem = {
   created_at: string;
 };
 
+export type UsageLedgerV1InvoicesList200NotIncludedItemWhat =
+  (typeof UsageLedgerV1InvoicesList200NotIncludedItemWhat)[keyof typeof UsageLedgerV1InvoicesList200NotIncludedItemWhat];
+
+export const UsageLedgerV1InvoicesList200NotIncludedItemWhat = {
+  platform_usage: "platform_usage",
+  invoices: "invoices",
+} as const;
+
+export type UsageLedgerV1InvoicesList200NotIncludedItem = {
+  what: UsageLedgerV1InvoicesList200NotIncludedItemWhat;
+  /**
+   * The address that has it; null where this server has none.
+   * @pattern ^/usage/v2/[a-z-]+/$
+   */
+  read: string;
+};
+
 export type UsageLedgerV1InvoicesList200 = {
   /** @maxItems 100 */
   invoices: UsageLedgerV1InvoicesList200InvoicesItem[];
@@ -109879,6 +110942,11 @@ export type UsageLedgerV1InvoicesList200 = {
    * @pattern ^[A-Za-z0-9_-]{1,1024}$
    */
   next_cursor: string;
+  /**
+   * What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.
+   * @maxItems 2
+   */
+  not_included?: UsageLedgerV1InvoicesList200NotIncludedItem[];
 };
 
 export type UsageLedgerV1InvoicesList400ErrorCode =
@@ -110198,6 +111266,23 @@ export type UsageLedgerV1UsageList200Totals = {
   funded: UsageLedgerV1UsageList200TotalsFunded;
 };
 
+export type UsageLedgerV1UsageList200NotIncludedItemWhat =
+  (typeof UsageLedgerV1UsageList200NotIncludedItemWhat)[keyof typeof UsageLedgerV1UsageList200NotIncludedItemWhat];
+
+export const UsageLedgerV1UsageList200NotIncludedItemWhat = {
+  platform_usage: "platform_usage",
+  invoices: "invoices",
+} as const;
+
+export type UsageLedgerV1UsageList200NotIncludedItem = {
+  what: UsageLedgerV1UsageList200NotIncludedItemWhat;
+  /**
+   * The address that has it; null where this server has none.
+   * @pattern ^/usage/v2/[a-z-]+/$
+   */
+  read: string;
+};
+
 export type UsageLedgerV1UsageList200 = {
   /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
   org_id: string;
@@ -110222,6 +111307,11 @@ export type UsageLedgerV1UsageList200 = {
   /** @maxItems 5000 */
   rows: UsageLedgerV1UsageList200RowsItem[];
   totals: UsageLedgerV1UsageList200Totals;
+  /**
+   * What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.
+   * @maxItems 2
+   */
+  not_included?: UsageLedgerV1UsageList200NotIncludedItem[];
 };
 
 export type UsageLedgerV1UsageList400ErrorCode =
@@ -110925,6 +112015,23 @@ export type UsageLedgerV1WorkspacesUsageList200Totals = {
   funded: UsageLedgerV1WorkspacesUsageList200TotalsFunded;
 };
 
+export type UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat =
+  (typeof UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat)[keyof typeof UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat];
+
+export const UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat = {
+  platform_usage: "platform_usage",
+  invoices: "invoices",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList200NotIncludedItem = {
+  what: UsageLedgerV1WorkspacesUsageList200NotIncludedItemWhat;
+  /**
+   * The address that has it; null where this server has none.
+   * @pattern ^/usage/v2/[a-z-]+/$
+   */
+  read: string;
+};
+
 export type UsageLedgerV1WorkspacesUsageList200 = {
   /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
   org_id: string;
@@ -110949,6 +112056,11 @@ export type UsageLedgerV1WorkspacesUsageList200 = {
   /** @maxItems 5000 */
   rows: UsageLedgerV1WorkspacesUsageList200RowsItem[];
   totals: UsageLedgerV1WorkspacesUsageList200Totals;
+  /**
+   * What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.
+   * @maxItems 2
+   */
+  not_included?: UsageLedgerV1WorkspacesUsageList200NotIncludedItem[];
 };
 
 export type UsageLedgerV1WorkspacesUsageList400ErrorCode =

@@ -34,6 +34,7 @@ import { refusalText } from "../evals/refusalText";
 import SideDrawer from "../../components/SideDrawer";
 import { DRAFTS_COPY, REVIEW_COPY as COPY } from "../workspace.constants";
 import ChangeRow from "./ChangeRow";
+import HandEditsList from "./HandEditsList";
 import HeldButton from "./HeldButton";
 import RecheckCard from "./RecheckCard";
 import { sourceText } from "./sourceText";
@@ -425,6 +426,13 @@ export default function ReviewChangesDrawer({
     }
     return (
       <Stack spacing={2}>
+        <HandEditsList
+          envId={env?.id}
+          draft={flow.drafts?.environment}
+          canEdit={canEdit}
+          reason={hold}
+          disabled={flow.pending || flow.validating}
+        />
         {addedSources.length > 0 && (
           <Box component="section" aria-label="Sources added">
             <GroupHeading>Sources added</GroupHeading>
@@ -695,22 +703,33 @@ export default function ReviewChangesDrawer({
             )}
             <Stack direction="row" alignItems="center" spacing={2}>
               <Box flex={1} minWidth={0}>
-                <OverflowTooltip
-                  title={kept.length > 0 ? COPY.saveLine(line) : ""}
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "s1",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
                 >
-                  <Typography
-                    noWrap
-                    sx={{
-                      typography: "s1",
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    {COPY.includedLine(
-                      counts.total - counts.rejected,
-                      counts.total,
-                    )}
+                  {COPY.includedLine(
+                    counts.total - counts.rejected,
+                    counts.total,
+                  )}
+                </Typography>
+                {kept.length > 0 && (
+                  <OverflowTooltip title={COPY.saveLine(line)}>
+                    <Typography
+                      noWrap
+                      sx={{ typography: "s3", color: "text.secondary" }}
+                    >
+                      {COPY.saveLine(line)}
+                    </Typography>
+                  </OverflowTooltip>
+                )}
+                {kept.length > 0 && savedLabel && (
+                  <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                    {COPY.runsKept(savedLabel)}
                   </Typography>
-                </OverflowTooltip>
+                )}
                 {(note || flow.error) && (
                   <Typography
                     role={flow.error ? "alert" : "status"}

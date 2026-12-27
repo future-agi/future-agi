@@ -1,12 +1,14 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 
+import { RouterLink } from "src/routes/components";
 import { OMEGA_STATE } from "src/sections/omega/shared";
 
 import { useSandbox, useSandboxList } from "./api/queries";
@@ -24,8 +26,14 @@ import OverviewTab from "./detail/OverviewTab";
 import RunTab from "./detail/RunTab";
 import SnapshotsTab from "./detail/SnapshotsTab";
 import {
+  AGENT_COMPUTER_TAG,
+  chatOfComputer,
+  isAgentComputer,
+} from "./lib/agentComputer";
+import {
   SANDBOX_TABS,
   isSandboxId,
+  runHref,
   sandboxPath,
   sandboxesPath,
 } from "./lib/links";
@@ -113,6 +121,40 @@ class SandboxDetailErrorBoundary extends React.Component {
 SandboxDetailErrorBoundary.propTypes = {
   resetKey: PropTypes.string,
   children: PropTypes.node,
+};
+
+/**
+ * The open tab. Run stays in the page once it was open, only hidden: leaving it
+ * would stop the command that runs there and drop its output.
+ */
+function TabPanels({ panels, active, keepRun }) {
+  const [ran, setRan] = useState(active === "run");
+  useEffect(() => {
+    if (active === "run") setRan(true);
+  }, [active]);
+  const panel = (key) => (
+    <Box
+      key={key}
+      role="tabpanel"
+      hidden={key !== active}
+      data-testid={`panel-${key}`}
+      sx={{ minWidth: 0 }}
+    >
+      {panels[key]}
+    </Box>
+  );
+  return (
+    <>
+      {(active === "run" || (ran && keepRun)) && panel("run")}
+      {active !== "run" && panel(active)}
+    </>
+  );
+}
+
+TabPanels.propTypes = {
+  panels: PropTypes.objectOf(PropTypes.node).isRequired,
+  active: PropTypes.string.isRequired,
+  keepRun: PropTypes.bool.isRequired,
 };
 
 function DetailBody({ id, tab }) {
@@ -218,7 +260,7 @@ function DetailBody({ id, tab }) {
     overview: <OverviewTab sandbox={sandbox} caps={caps} />,
     files: <FilesTab sandbox={sandbox} />,
     run: <RunTab sandbox={sandbox} />,
-    snapshots: <SnapshotsTab sandbox={sandbox} />,
+    snapshots: <SnapshotsTab sandbox={sandbox} caps={caps} />,
     activity: <ActivityTab sandbox={sandbox} />,
   };
 
@@ -236,6 +278,25 @@ function DetailBody({ id, tab }) {
             <QuietTag>
               {sandbox.readOnly ? "Agent run · read-only" : "Agent run"}
             </QuietTag>
+          )}
+          {isAgentComputer(sandbox) && (
+            <QuietTag>{AGENT_COMPUTER_TAG}</QuietTag>
+          )}
+          {chatOfComputer(sandbox) && (
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              sx={{ overflowWrap: "anywhere" }}
+            >
+              Works for the chat{" "}
+              <Link
+                component={RouterLink}
+                href={runHref(chatOfComputer(sandbox).runId)}
+                data-testid="sandbox-chat"
+              >
+                {chatOfComputer(sandbox).title || "of its agent"}
+              </Link>
+            </Typography>
           )}
           {sandbox.origin === "restored" && <QuietTag>Restored</QuietTag>}
           <Box
@@ -283,6 +344,7 @@ function DetailBody({ id, tab }) {
     >
       <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mb: 2 }}>
         <Tabs
+          sx={{ boxShadow: "none" }}
           value={activeTab}
           onChange={(_, value) => navigate(sandboxPath(sandbox.id, value))}
           variant="scrollable"
@@ -300,13 +362,12 @@ function DetailBody({ id, tab }) {
           ))}
         </Tabs>
       </Box>
-      <Box
-        role="tabpanel"
-        data-testid={`panel-${activeTab}`}
-        sx={{ minWidth: 0 }}
-      >
-        {panels[activeTab]}
-      </Box>
+      <TabPanels
+        key={sandbox.id}
+        panels={panels}
+        active={activeTab}
+        keepRun={!destroyed}
+      />
     </SandboxPageFrame>
   );
 }

@@ -9,6 +9,7 @@ gateway, and an OSS install never gets as far as a model call.
 import re
 import threading
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -118,6 +119,19 @@ def test_self_hosted_calls_turing_through_the_managed_service(deployment):
         llm.call_cost("turing_large", 0.0, 1000, 200)
     )
     assert spend.cost_usd > 0
+
+
+def test_a_call_priced_by_its_tokens_keeps_the_held_price(settings, monkeypatch):
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    monkeypatch.setattr(
+        model_pricing, "_utcnow", lambda: datetime(2027, 1, 2, tzinfo=UTC)
+    )
+    settings.PLATFORM_AI_PRICES_AT = None
+    current = llm.call_cost("gemini-3.7-flash", 0.0, 1_000_000, 0)
+    settings.PLATFORM_AI_PRICES_AT = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)
+
+    assert 0 < llm.call_cost("gemini-3.7-flash", 0.0, 1_000_000, 0) < current
 
 
 def test_self_hosted_calls_its_own_models_on_its_gateway(deployment, settings):

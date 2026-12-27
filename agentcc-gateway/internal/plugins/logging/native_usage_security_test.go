@@ -207,6 +207,7 @@ func TestEmbeddingHTTPUsageSurvivesPayloadRemovalAndExportsNoVectors(t *testing.
 	}
 	logger.Close()
 	tracer.Close()
+	alerts.Close(context.Background())
 
 	if rc.EmbeddingResponse != nil || key.BalanceUSD() != .9 {
 		t.Fatalf("accounting or removed payload changed: resp=%v balance=%v", rc.EmbeddingResponse, key.BalanceUSD())
@@ -279,6 +280,7 @@ func TestGuardrailWithheldChatUsagePreservedForFreshAndZeroForCached(t *testing.
 				rc.Metadata["cache_status"] = "hit_exact"
 			}
 			engine.RunPostPlugins(context.Background(), rc)
+			alerts.Close(context.Background())
 
 			rec := buildRecord(rc, config.RequestLoggingConfig{IncludeBodies: true})
 			if rec.StatusCode != 403 || rec.ResolvedModel != "gpt-5.5" || rec.ResponseBody != nil {

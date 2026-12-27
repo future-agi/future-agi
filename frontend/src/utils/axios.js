@@ -32,6 +32,7 @@ import { resetPostHogUser } from "./PostHog/posthog";
 import { API_ERROR_STARTED_AT, trackApiError } from "./apiErrorEvent";
 import logger from "./logger";
 import { RESPONSE_CODES } from "./constants";
+import { readBlobJson } from "./readBlob";
 import { retryAfterSeconds } from "./retryAfter";
 import { parseRefusal, refusalMessage } from "./refusal";
 import { SS_KEY_ORG_ID, SS_KEY_WORKSPACE_ID } from "./sessionKeys";
@@ -242,11 +243,27 @@ const reportApiError = (error) => {
   }
 };
 
+// Every run credit limit this app sends is in $1.00 credits. The API refuses a
+// browser's limit that does not say so: a page loaded before credits changed
+// still counts 100 per dollar (futureagi/simulate/services/run_limit_unit.py).
+export const CREDIT_UNIT_HEADER = "X-FI-Credit-Unit";
+const DOLLAR_CREDIT_UNIT = "usd_1";
+// The address first: no other request's body is looked at here.
+const carriesRunLimit = (config) =>
+  String(config.url || "").includes("/simulate/") &&
+  (config.data?.max_credits != null || config.data?.max_run_credits != null);
+
 axiosInstance.interceptors.request.use((config) => {
   // Start time for the error event's duration. A retried request keeps the
   // first attempt's start, so the duration includes a token refresh.
   if (!Number.isFinite(config[API_ERROR_STARTED_AT])) {
     config[API_ERROR_STARTED_AT] = performance.now();
+  }
+  if (carriesRunLimit(config)) {
+    config.headers = AxiosHeaders.from(config.headers).set(
+      CREDIT_UNIT_HEADER,
+      DOLLAR_CREDIT_UNIT,
+    );
   }
   if (usesCookieTokenTransport(config)) {
     config.headers = AxiosHeaders.from(config.headers).set(
@@ -589,12 +606,14 @@ axiosInstance.interceptors.response.use(
       return originalRequest._readQueryGetOn405(error);
     }
 
-    const errData = (error.response && error.response.data) || {
-      // Request interceptors (including the development OpenAPI guard) fail
-      // before Axios has a response. Preserve their actual explanation rather
-      // than replacing it with a generic error that cannot be diagnosed.
-      message: error?.message || "Something went wrong",
-    };
+    const decoded = await readBlobJson(error.response?.data);
+    const errData = decoded ||
+      (error.response && error.response.data) || {
+        // Request interceptors (including the development OpenAPI guard) fail
+        // before Axios has a response. Preserve their actual explanation rather
+        // than replacing it with a generic error that cannot be diagnosed.
+        message: error?.message || "Something went wrong",
+      };
 
     const customError = {
       ...errData,
@@ -750,6 +769,52 @@ export const endpoints = {
       }),
     workspaceRuns: apiPath("/simulate/api/rl-ui/workspace/runs/"),
   },
+  rlTrainingReady: {
+    support: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/support/", {
+        suite_release_id,
+      }),
+    runs: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/runs/", {
+        suite_release_id,
+      }),
+    run: (suite_release_id, run_ref) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/runs/{run_ref}/", {
+        suite_release_id,
+        run_ref,
+      }),
+    runLogs: (suite_release_id, run_ref) =>
+      apiPath(
+        "/simulate/api/rl-ui/ready/{suite_release_id}/runs/{run_ref}/logs/",
+        { suite_release_id, run_ref },
+      ),
+    scenarios: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/scenarios/", {
+        suite_release_id,
+      }),
+    passRules: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/pass-rules/", {
+        suite_release_id,
+      }),
+    attempts: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/attempts/", {
+        suite_release_id,
+      }),
+    attempt: (suite_release_id, attempt_ref) =>
+      apiPath(
+        "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/{attempt_ref}/",
+        { suite_release_id, attempt_ref },
+      ),
+    attemptLog: (suite_release_id, attempt_ref) =>
+      apiPath(
+        "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/{attempt_ref}/log/",
+        { suite_release_id, attempt_ref },
+      ),
+    compare: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/compare/", {
+        suite_release_id,
+      }),
+  },
   accounts: {
     clients: apiPath("/accounts/clients/"),
   },
@@ -785,6 +850,7 @@ export const endpoints = {
     create_org: apiPath("/accounts/team/users/"),
     ssoLogin: (email) =>
       withQuery(apiPath("/saml2_auth/idp-login/"), { email }),
+    ssoProviders: apiPath("/saml2_auth/idp-uploads/"),
     logout: apiPath("/accounts/logout/"),
     refreshToken: apiPath("/accounts/token/refresh/"),
     handoffRedeem: apiPath("/accounts/handoff/redeem/"),
@@ -844,7 +910,9 @@ export const endpoints = {
         uidb64,
         token,
       }),
-    accept_existing_invitation: apiPath("/accounts/organization/invite/accept/"),
+    accept_existing_invitation: apiPath(
+      "/accounts/organization/invite/accept/",
+    ),
   },
   model: {
     list: apiPath("/model-hub/custom-models/"),
@@ -1094,6 +1162,9 @@ export const endpoints = {
       addAddon: apiPath("/usage/v2/add-addon/"),
       removeAddon: apiPath("/usage/v2/remove-addon/"),
       reinstateAddon: apiPath("/usage/v2/reinstate-addon/"),
+      packs: apiPath("/usage/v2/packs/"),
+      packAttach: (slug) => apiPath("/usage/v2/packs/{slug}/attach/", { slug }),
+      packDetach: (slug) => apiPath("/usage/v2/packs/{slug}/detach/", { slug }),
       paymentMethods: apiPath("/usage/v2/payment-methods/"),
       paymentMethodSetupIntent: apiPath(
         "/usage/v2/payment-methods/setup-intent/",
@@ -3312,6 +3383,8 @@ export const endpoints = {
       }),
     requestLogExport: apiPath("/agentcc/request-logs/export/"),
     requestLogVolume: apiPath("/agentcc/request-logs/volume/"),
+    agentRuns: apiPath("/agentcc/agent-runs/"),
+    agentRunSummary: apiPath("/agentcc/agent-runs/summary/"),
     analyticsOverview: apiPath("/agentcc/analytics/overview/"),
     analyticsUsage: apiPath("/agentcc/analytics/usage-timeseries/"),
     analyticsCost: apiPath("/agentcc/analytics/cost-breakdown/"),
@@ -3658,6 +3731,13 @@ export const endpoints = {
   orgPolicy: {
     twoFactor: apiPath("/accounts/organization/2fa-policy/"),
     affectedKeys: apiPath("/accounts/organization/2fa-policy/affected-keys/"),
+  },
+  // Functions: these paths join the generated contract when it next
+  // regenerates, and apiPath throws for a path it does not list yet.
+  credentialsSinceInvite: {
+    list: () => apiPath("/accounts/credentials-since-invite/"),
+    revoke: () => apiPath("/accounts/credentials-since-invite/revoke/"),
+    revokeAll: () => apiPath("/accounts/credentials-since-invite/revoke-all/"),
   },
   falconAI: {
     conversations: apiPath("/falcon-ai/conversations/"),

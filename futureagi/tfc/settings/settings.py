@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from tfc.logging import configure_structlog, get_logging_config, init_sentry
 from tfc.settings.bundled_object_storage import apply_bundled_store_keys
 from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
+from tfc.settings.retention_deletes import read_retention_deletes
 from tfc.settings.runtime_setting_specs import (
     RUNTIME_NUMERIC_SETTING_SPECS as _runtime_numeric_setting_specs,
 )
@@ -294,6 +295,8 @@ CORS_ALLOW_HEADERS = (
         "idempotency-key",
         # Immutable Context continuations carry the credential-bound lease.
         "x-context-resolution",
+        # The web app names the unit of a run credit limit it saves.
+        "x-fi-credit-unit",
         "sentry-trace",
         "baggage",
         "traceparent",
@@ -454,6 +457,12 @@ def _env_switch(name: str, default: bool) -> bool:
     if value in {"0", "false", "no", "off"}:
         return False
     raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+# Whether the nightly retention jobs delete expired data for good. None, not set: they
+# count and log it, and delete only by days that the people of a self-hosted server
+# entered themselves (tfc/retention_switch.py).
+RETENTION_DELETES_DATA = read_retention_deletes(os.getenv("RETENTION_DELETES_DATA"))
 
 
 # The Django admin at admin/. Off: its URLs are not registered, so every admin
@@ -1224,6 +1233,19 @@ DEPLOYMENT_TELEMETRY_SLACK_WEBHOOK = os.getenv(
     SLACK_WEBHOOK_CHANNEL,
 )
 ERROR_LOGS_WEBHOOK = os.getenv("ERROR_LOGS_WEBHOOK", "").strip()
+PRODUCTION_CERTIFICATION_SLACK_WEBHOOK = os.getenv(
+    "PRODUCTION_CERTIFICATION_SLACK_WEBHOOK", ""
+).strip()
+# Comma-separated organization UUIDs allowed to create certification
+# campaigns. Empty = feature denied for everyone (safe until approved).
+PRODUCTION_CERTIFICATION_ORG_ALLOWLIST = os.getenv(
+    "PRODUCTION_CERTIFICATION_ORG_ALLOWLIST", ""
+).strip()
+# Base https:// URL of the standalone cert-echo target (e.g. Cloud Run) used by
+# remote chat/CUA certification cases; never hardcoded in the public repository.
+PRODUCTION_CERTIFICATION_ECHO_BASE_URL = (
+    os.getenv("PRODUCTION_CERTIFICATION_ECHO_BASE_URL", "").strip().rstrip("/")
+)
 
 
 def _launch_waitlist_enabled() -> bool:
@@ -2074,6 +2096,14 @@ RL_READY_WITHHELD = [
 RL_CLI_HARNESS = _rl_flag("RL_CLI_HARNESS", False)
 # BYO customer-bucket corpus registration (requires legal sign-off before enabling).
 RL_BYO_CORPORA = _rl_flag("RL_BYO_CORPORA", False)
+# A build naming an agent version that has no version record yet (one made by the older
+# create or new-version forms) checks the version then and records it, so it builds.
+# Takes effect only while HARNESS_VERSIONING_ENABLED is on. Set to false to refuse those
+# builds as before; versions recorded meanwhile are refused again, and their keys are
+# read by no job, until it is back on.
+HARNESS_RECORD_VERSION_AT_BUILD = os.getenv(
+    "HARNESS_RECORD_VERSION_AT_BUILD", "true"
+).lower() in ("1", "true", "yes")
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
@@ -2380,6 +2410,13 @@ RETELL_LIVEKIT_URL = os.getenv(
 )
 
 # Stripe
+from .stripe_billing import (  # noqa: E402
+    reject_stripe_on_self_hosted,
+    resolve_accept_live,
+)
+
+reject_stripe_on_self_hosted(os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT))
+
 STRIPE_REDIRECT_DOMAIN = os.getenv("STRIPE_REDIRECT_DOMAIN")
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY")
 BUSINESS_MONTHLY_STRIPE_PRICE_ID = os.getenv("BUSINESS_MONTHLY_STRIPE_PRICE_ID")
@@ -2397,8 +2434,6 @@ STRIPE_WEBHOOK_SECRET = os.getenv(
 # Keep one resolved value so OSS and EE billing routes cannot select different
 # webhook secrets during a rolling/local mixed-version deployment.
 WEBHOOK_SECRET = STRIPE_WEBHOOK_SECRET
-
-from .stripe_billing import resolve_accept_live  # noqa: E402
 
 BILLING_LEDGER_ACCEPT_LIVE, BILLING_LEDGER_ACCEPT_LIVE_OWNER_GO = resolve_accept_live(
     os.environ
@@ -2854,6 +2889,11 @@ ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true
 PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
     os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
 )
+# Mails to owners and workspace admins when a plan limit or used-up credits block their
+# continuous evals. Each blocked eval records why either way.
+EVAL_BLOCK_EMAILS_ENABLED = (
+    os.getenv("EVAL_BLOCK_EMAILS_ENABLED", "false").strip().lower() == "true"
+)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 AGENTCC_BILLING_REDIS_URL = os.getenv("AGENTCC_BILLING_REDIS_URL", "").strip()
@@ -2890,6 +2930,11 @@ AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS = env_int(
 AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK = env_int(
     "AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK", 10_000, minimum=0
 )
+# The longest that one database query of the gateway's analytics and log pages
+# may run (0 disables the limit).
+AGENTCC_READ_QUERY_TIMEOUT_SECONDS = env_int(
+    "AGENTCC_READ_QUERY_TIMEOUT_SECONDS", 60, minimum=0
+)
 
 # Orgs created at or after this instant see only Environments in Simulate. Set it
 # to the start of the deploy that introduces the restriction, in UTC, the same
@@ -2913,6 +2958,23 @@ SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
 # queue-to-outcome p99 and longest successes, including retries and fallback.
 # Cross-pod publisher admission, renewal and frame p99 must be < half the TTL.
 PROMPT_JOB_DELIVERY_V1 = False
+
+
+def _platform_ai_prices_at(env, *, cloud):
+    """The last instant whose model prices the platform's own AI features
+    charge; None follows the price schedule. Unset or blank, Cloud keeps the
+    prices of 31 December 2026, a self-hosted install the current ones."""
+    name = "PLATFORM_AI_PRICES_AT"
+    value = env.get(name, "").strip()
+    if value.lower() == "current" or not (value or cloud):
+        return None
+    return env_datetime(name, env={name: value or "2026-12-31T23:59:59+00:00"})
+
+
+# The API and the workers must agree. The gateway and trace costs don't read it.
+PLATFORM_AI_PRICES_AT = _platform_ai_prices_at(
+    os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT)
+)
 
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
 # rabbitmq. With one web process the layer lives in memory and needs no broker;
@@ -3083,6 +3145,25 @@ def _clickhouse_v2_connection(env, legacy):
     }
 
 
+# Every query type with a v2 builder (``_REGISTRY`` in
+# tracer/services/clickhouse/v2/dispatch.py), as compose and Helm list them.
+_CH25_QUERY_TYPES = (
+    "span_list,trace_list,session_list,voice_call_list,dashboard,monitor_metrics,"
+    "eval_metrics,filter_builder,trace_detail,annotation_labels"
+)
+
+
+def _ch25_query_types_v2_only(env):
+    """``CH25_QUERY_TYPES_V2_ONLY`` as set. Unset, it is every query type when
+    the legacy CDC chain is dropped: the v1 builders read the tables that drop
+    removes, so a process started without the variable would find none."""
+    value = env.get("CH25_QUERY_TYPES_V2_ONLY")
+    if value:
+        return value
+    dropped = (env.get("CH25_DROP_LEGACY_CDC_CHAIN") or "").strip().lower()
+    return _CH25_QUERY_TYPES if dropped in ("1", "true", "yes", "on") else ""
+
+
 # ─── ClickHouse 25.3 (v2) span store ────────────────────────────────────────
 # The new spans cluster (typed Maps + typed JSON; PLAN_V2_NO_CDC). Falls back
 # to the legacy CLICKHOUSE dict above for connection details if not set
@@ -3104,7 +3185,7 @@ CLICKHOUSE_V2 = {
     # Comma-separated query type names. See tracer/services/clickhouse/v2/shadow.py
     # for RoutingMode definitions. Anything not listed defaults to V1_ONLY.
     "QUERY_TYPES_V2_PRIMARY": os.getenv("CH25_QUERY_TYPES_V2_PRIMARY", ""),
-    "QUERY_TYPES_V2_ONLY": os.getenv("CH25_QUERY_TYPES_V2_ONLY", ""),
+    "QUERY_TYPES_V2_ONLY": _ch25_query_types_v2_only(os.environ),
     "QUERY_TYPES_SHADOW": os.getenv("CH25_QUERY_TYPES_SHADOW", ""),
     "QUERY_TYPES_DISABLED": os.getenv("CH25_QUERY_TYPES_DISABLED", ""),
 }
@@ -3237,6 +3318,7 @@ from .sql_workbench import (  # noqa: E402,F401
     SQL_WORKBENCH_ESTIMATES_PER_MINUTE,
     SQL_WORKBENCH_MAX_ACTOR_QUERIES_24H,
     SQL_WORKBENCH_MAX_ACTOR_RESULT_BYTES_24H,
+    SQL_WORKBENCH_MAX_ORG_ACTIVE_QUERIES,
     SQL_WORKBENCH_MAX_ORG_QUERIES_24H,
     SQL_WORKBENCH_MAX_ORG_RESULT_BYTES_24H,
     SQL_WORKBENCH_RESULT_CACHE_SECONDS,

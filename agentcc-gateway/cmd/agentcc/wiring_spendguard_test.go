@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,7 +15,9 @@ import (
 	alertpkg "github.com/futureagi/agentcc-gateway/internal/alerting"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/spendguard"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -151,7 +154,13 @@ func TestSpendAnomalyAlertReachesOperatorNotOrgLoopback(t *testing.T) {
 	store := anomalyTenants(&tenant.AlertChannelConfig{Name: "internal", Type: "webhook", URL: internal.srv.URL + "/internal-only"})
 
 	channels, names := anomalyChannels(operatorAlerting(ops.srv.URL+"/ops"), store, anomalyEgress(t), "org-a")
-	sendAnomalyAlert(channels, names, hourlyAnomaly())
+	sender := alertpkg.NewSender()
+	sendAnomalyAlert(sender, channels, names, hourlyAnomaly())
+	drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if unsent := sender.Close(drainCtx); unsent != 0 {
+		t.Fatalf("sender.Close left %d unsent alerts", unsent)
+	}
 
 	if hits, _, name := ops.seen(); hits != 1 || name != spendguard.EventKindAnomaly {
 		t.Fatalf("the operator's channel got %d alerts (last %q), want 1 %s", hits, name, spendguard.EventKindAnomaly)
@@ -170,7 +179,13 @@ func TestSpendAnomalyOrgChannelListedTargetDelivers(t *testing.T) {
 	dialer := anomalyEgress(t, strings.TrimPrefix(listed.srv.URL, "http://"))
 
 	channels, names := anomalyChannels(config.AlertingConfig{}, store, dialer, "org-a")
-	sendAnomalyAlert(channels, names, hourlyAnomaly())
+	sender := alertpkg.NewSender()
+	sendAnomalyAlert(sender, channels, names, hourlyAnomaly())
+	drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if unsent := sender.Close(drainCtx); unsent != 0 {
+		t.Fatalf("sender.Close left %d unsent alerts", unsent)
+	}
 
 	hits, header, name := listed.seen()
 	if hits != 1 || header != "org-a" || name != spendguard.EventKindAnomaly {
@@ -205,5 +220,113 @@ func TestSpendAnomalyOrgAlertingOffSendsNothingToOrg(t *testing.T) {
 	channels, names := anomalyChannels(config.AlertingConfig{}, store, anomalyEgress(t), "org-a")
 	if len(channels) != 0 || len(names) != 0 {
 		t.Fatalf("an org with alerting off has anomaly channels %v", names)
+	}
+}
+
+type panicAnomalyChannel struct{}
+
+func (panicAnomalyChannel) Send(alertpkg.Alert) error { panic("anomaly webhook boom") }
+
+// TestSpendAnomalyAlertDrainsOnGracefulShutdown verifies that an in-flight
+// spend anomaly alert sent to a slow channel still arrives inside the
+// graceful shutdown drain window.
+func TestSpendAnomalyAlertDrainsOnGracefulShutdown(t *testing.T) {
+	started := make(chan struct{}, 1)
+	var mu sync.Mutex
+	var hits int
+	var alertName string
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		time.Sleep(100 * time.Millisecond)
+		var body struct {
+			Alert string `json:"alert"`
+		}
+		_ = json.NewDecoder(req.Body).Decode(&body)
+		mu.Lock()
+		hits++
+		alertName = body.Alert
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(slow.Close)
+
+	channels, names := anomalyChannels(operatorAlerting(slow.URL+"/ops"), nil, anomalyEgress(t), "org-a")
+	sender := alertpkg.NewSender()
+	sendAnomalyAlert(sender, channels, names, hourlyAnomaly())
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow anomaly channel did not receive request in time")
+	}
+
+	summary := executeGracefulShutdown(context.Background(), 2*time.Second, shutdownDrainTargets{
+		closeAlerts: sender.Close,
+	})
+	if summary.AlertsUnsent != 0 {
+		t.Fatalf("shutdown left %d unsent anomaly alerts, want 0", summary.AlertsUnsent)
+	}
+
+	mu.Lock()
+	gotHits, gotName := hits, alertName
+	mu.Unlock()
+	if gotHits != 1 || gotName != spendguard.EventKindAnomaly {
+		t.Fatalf("slow channel got %d alerts (last %q), want 1 %s", gotHits, gotName, spendguard.EventKindAnomaly)
+	}
+}
+
+// TestSpendAnomalyAlertRecoversChannelPanic verifies that a panicking anomaly
+// alert channel is recovered by the background sender and releases its slot.
+func TestSpendAnomalyAlertRecoversChannelPanic(t *testing.T) {
+	sender := alertpkg.NewSender()
+	sendAnomalyAlert(sender, map[string]alertpkg.Channel{"bad": panicAnomalyChannel{}}, []string{"bad"}, hourlyAnomaly())
+	drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if unsent := sender.Close(drainCtx); unsent != 0 {
+		t.Fatalf("sender.Close left %d unsent alerts after panic", unsent)
+	}
+}
+
+// The spend guard finds a reached credit budget or spend limit where the
+// platform writes it: in database 0, while the gateway keeps its own state in 4.
+func TestSpendGuardSeesAPauseInThePlatformsDatabase(t *testing.T) {
+	for _, scope := range []string{"managed_spend", "total_spend"} {
+		t.Run(scope, func(t *testing.T) {
+			address := startTestRedis(t, map[int]map[string]string{0: {"pause:org-1:" + scope: "2026-12"}})
+			shared, err := redisstate.NewClient(redisstate.Config{Address: address, Password: quotaTestPassword, DB: 4})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = shared.Close() })
+			admit := func(quotaURL, org string) *models.APIError {
+				cfg := config.DefaultConfig()
+				cfg.Redis.QuotaURL = quotaURL
+				quota, err := newQuotaPlugin(cfg, shared)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d := &wiringDeps{cfg: cfg, redis: shared, quota: quota}
+				if err := initSpendGuard(d); err != nil {
+					t.Fatal(err)
+				}
+				return d.spendGuard.Admit(context.Background(), org, "key-1", 100, "hold-1")
+			}
+
+			if refusal := admit("", "org-1"); refusal != nil {
+				t.Fatalf("without a quota URL the guard reads its own database, got %+v", refusal)
+			}
+			if refusal := admit(quotaURL(address, 0), "org-1"); refusal == nil || refusal.Code != "managed_spend_paused" {
+				t.Fatalf("refusal = %+v, want managed_spend_paused", refusal)
+			}
+			if refusal := admit(quotaURL(address, 0), "org-2"); refusal != nil {
+				t.Fatalf("an organization without a pause is refused: %+v", refusal)
+			}
+			if refusal := admit("redis://:other@"+address+"/0", "org-1"); refusal == nil || refusal.Status != http.StatusServiceUnavailable {
+				t.Fatalf("refusal = %+v, want 503 while the pause cannot be read", refusal)
+			}
+		})
 	}
 }

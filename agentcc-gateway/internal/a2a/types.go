@@ -141,14 +141,12 @@ type MessageSendConfiguration struct {
 
 // TaskGetParams is the params for tasks/get.
 type TaskGetParams struct {
-	TaskID      string `json:"taskId,omitempty"`
-	TaskIDSnake string `json:"task_id,omitempty"`
+	TaskID string `json:"taskId,omitempty"`
 }
 
 // TaskCancelParams is the params for tasks/cancel.
 type TaskCancelParams struct {
-	TaskID      string `json:"taskId,omitempty"`
-	TaskIDSnake string `json:"task_id,omitempty"`
+	TaskID string `json:"taskId,omitempty"`
 }
 
 // --- Helper Types ---

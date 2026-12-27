@@ -91,6 +91,13 @@ export function isAlertWindowDuration(value) {
   return ms !== null && ms >= MIN_ALERT_WINDOW_MS;
 }
 
+// The gateway does not run a rule whose window it cannot use, and reads the
+// window as stored, spaces included. A rule with none counts over one minute.
+const runsWithWindow = (window) =>
+  window == null ||
+  window === "" ||
+  (isAlertWindowDuration(window) && window === window.trim());
+
 // Whether a rule runs on this gateway, from what the gateway reports
 // (contract K2: GET /-/config org_sections_enforced, passed through by the
 // config action). Active only when the gateway lists alerting; never assumed.
@@ -124,6 +131,14 @@ export function alertRuleStatus({ rule, alertingEnabled, sectionsEnforced }) {
       color: "warning",
       tooltip:
         "This gateway does not run org alert rules: its alerting plugin is not installed.",
+    };
+  }
+  if (!runsWithWindow(rule?.window)) {
+    return {
+      label: "Not running: fix window",
+      color: "warning",
+      tooltip:
+        "The gateway runs a rule only when its window is a duration of at least 1s. Edit the rule and set one, such as 5m.",
     };
   }
   return {

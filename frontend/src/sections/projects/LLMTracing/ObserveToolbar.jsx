@@ -1139,7 +1139,7 @@ const ObserveToolbar = ({
             onSetDefaultView={onSetDefaultView}
             setDefaultDisabledReason={setDefaultDisabledReason}
             setDefaultLabel={setDefaultLabel}
-            onSaveAsNewView={onSaveAsNewView}
+            onSaveAsNewView={isViewer ? undefined : onSaveAsNewView}
             isSimulator={isSimulator}
             excludeSimulationCalls={excludeSimulationCalls}
             onToggleSimulationCalls={onToggleSimulationCalls}
@@ -1165,6 +1165,7 @@ const ObserveToolbar = ({
                 filters={bulkExport.filters}
                 attributeKeys={bulkExport.attributeKeys}
                 bookmarkedOnly={bulkExport.bookmarkedOnly}
+                topic={bulkExport.topic}
                 compact
                 onOpenDialog={() => setExportAnchor(null)}
               />

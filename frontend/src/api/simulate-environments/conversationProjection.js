@@ -26,6 +26,8 @@ export const IN_FLIGHT_MESSAGE_STATES = new Set([
 export const POST_BUILD_CHECK_LINE =
   "Checking the environment against your agent…";
 
+export const FIX_VARIATIONS_LINE = "Writing scenario variations for an epoch…";
+
 const nudgeLine = (payload = {}) => {
   const label = payload.trigger_label || "an unnumbered version";
   return payload.stage === "suite"
@@ -298,16 +300,28 @@ export function projectConversation(conversation) {
         // command_kind — they are not chat turns, so keep them out of the transcript.
         const cmd = m.payload?.command_kind;
         if (cmd === "interrupt" || cmd === "cancel_operation") continue;
-        // A Rebuild's builder message has no text on polls: the builder's
-        // turn opens with a line naming what it updates.
-        if (cmd === "nudge" || cmd === "post_build_check") {
+        // Platform-originated briefings (Rebuild nudges, post-build checks, and
+        // Epoch variation prompts) open the builder's turn with a quiet label
+        // instead of rendering as a user chat bubble.
+        if (
+          cmd === "nudge" ||
+          cmd === "post_build_check" ||
+          cmd === "fix_variations"
+        ) {
           endBuilder();
           startBuilder().steps.push({
             id: m.message_id,
             kind: "nudge-line",
             text:
-              cmd === "nudge" ? nudgeLine(m.payload) : POST_BUILD_CHECK_LINE,
+              cmd === "nudge"
+                ? nudgeLine(m.payload)
+                : cmd === "fix_variations"
+                  ? FIX_VARIATIONS_LINE
+                  : POST_BUILD_CHECK_LINE,
             check: cmd === "post_build_check",
+            ...(cmd === "fix_variations"
+              ? { statusLine: FIX_VARIATIONS_LINE }
+              : {}),
           });
           continue;
         }

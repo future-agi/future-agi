@@ -61,9 +61,23 @@ export const buildAutoCtx = ({ rowType, currentRow, spanDetail }) => {
     };
   const traceId = currentRow.trace_id || currentRow.traceId;
   const sessionId = currentRow.session_id || currentRow.sessionId;
-  if (t === "Trace" && traceId) ctx.trace_id = traceId;
-  if (t === "Session" && sessionId) ctx.session_id = sessionId;
-  if (t === "VoiceCall" && traceId) ctx.trace_id = traceId;
+  const projectId =
+    currentRow.project_id ||
+    currentRow.projectId ||
+    spanDetail?.project_id ||
+    spanDetail?.projectId;
+  if (t === "Trace" && traceId) {
+    ctx.trace_id = traceId;
+    if (projectId) ctx.project_id = projectId;
+  }
+  if (t === "Session" && sessionId) {
+    ctx.session_id = sessionId;
+    if (projectId) ctx.project_id = projectId;
+  }
+  if (t === "VoiceCall" && traceId) {
+    ctx.trace_id = traceId;
+    if (projectId) ctx.project_id = projectId;
+  }
   return ctx;
 };
 
@@ -237,7 +251,7 @@ export const executeEvalForRow = async ({
   spanDetail,
   mapping,
   rowFields,
-  codeParams,
+  codeParams = evalItem?.config?.params ?? evalItem?.params,
   errorLocalizerEnabled = false,
   compositeAdhocConfig = null,
   singleEvalConfigExtras = {},

@@ -468,8 +468,9 @@ def test_org_member_and_admin_keep_key_write_and_sync_access(
     assert put_resp.status_code == status.HTTP_200_OK
     revoke_resp = member_client.post(f"{API_KEYS_URL}{key.id}/revoke/")
     assert revoke_resp.status_code == status.HTTP_200_OK
+    # Org-wide sync is restricted to organization Admins and Owners.
     sync_resp = member_client.post(f"{API_KEYS_URL}sync/")
-    assert sync_resp.status_code == status.HTTP_200_OK
+    assert sync_resp.status_code == status.HTTP_403_FORBIDDEN
     delete_resp = member_client.delete(f"{API_KEYS_URL}{key.id}/")
     assert delete_resp.status_code == status.HTTP_204_NO_CONTENT
 

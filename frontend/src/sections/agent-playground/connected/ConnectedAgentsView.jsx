@@ -43,6 +43,7 @@ import useCanEditAgent from "../hooks/useCanEditAgent";
 const DELETE_DENIED = "You don't have permission to delete agents.";
 
 const PAGE_SIZE_DEFAULT = 25;
+const AGENT_LIST_STALE_MS = 30 * 1000;
 const MONO = "ui-monospace, Menlo, monospace";
 
 // Table values are 12/18 (body-sm), one size under the row title's weight.
@@ -225,12 +226,15 @@ export default function ConnectedAgentsView({ onConnect }) {
   const activeFilterCount = filters ? Object.keys(filters).length : 0;
 
   const { data, isLoading, isError, isPlaceholderData, refetch } =
-    useConnectedAgents({
-      page,
-      pageSize,
-      search,
-      filters,
-    });
+    useConnectedAgents(
+      {
+        page,
+        pageSize,
+        search,
+        filters,
+      },
+      { staleTime: AGENT_LIST_STALE_MS, refetchOnMount: "always" },
+    );
   const { canDelete } = useCanEditAgent();
   const items = useMemo(() => data?.items ?? [], [data]);
   const total = data?.total ?? 0;

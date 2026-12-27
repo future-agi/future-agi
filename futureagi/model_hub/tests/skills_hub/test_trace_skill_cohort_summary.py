@@ -11,7 +11,11 @@ from django.conf import settings
 from model_hub.models.skills_hub import HubSkillVersion
 from model_hub.tests.skills_hub import test_trace_projections_http as projections
 from tracer.services import trace_skills
+from tracer.services.clickhouse.query_builders.filters import SKILL_COHORT_KEY_LIMIT
 from tracer.services.clickhouse.runtime_cohorts import cohort_filter
+from tracer.services.clickhouse.v2.query_builders import (
+    trace_skills as summary_builder,
+)
 from tracer.tests._ch_seed import seed_ch_spans
 from tracer.tests.test_skill_filters import skill
 
@@ -22,6 +26,12 @@ ch, project = projections.ch, projections.project
 http, seeded = projections.http, projections.seeded
 server_caps = projections.server_caps
 START = projections.START
+
+
+@pytest.fixture(autouse=True)
+def small_cohort_key_limit(monkeypatch):
+    """Reach the key limit with about a thousand loads, not twenty thousand."""
+    monkeypatch.setattr(summary_builder, "SKILL_COHORT_KEY_LIMIT", 1024)
 
 
 @pytest.fixture
@@ -357,6 +367,38 @@ def test_summary_replay_cap_counts_candidate_keys_for_selected_version(
     assert response.status_code == 503, response.data
     assert response.data["code"] == "runtime_read_too_large"
     assert "summary" not in response.data.get("result", {})
+
+
+@pytest.mark.parametrize("selector", ["version", "any-load", "excluded-version"])
+def test_summary_counts_a_cohort_past_one_replay_batch(
+    native_summary, ch, seeded, monkeypatch, selector
+):
+    monkeypatch.setattr(
+        summary_builder, "SKILL_COHORT_KEY_LIMIT", SKILL_COHORT_KEY_LIMIT
+    )
+    # With the fixture's own load: 1,025 distinct load keys over two traces,
+    # and one trace with no load.
+    seed(
+        ch,
+        *(
+            seeded.span(f"busy-{i}", name="skill.load", span_attributes=seeded.attrs)
+            for i in range(1023)
+        ),
+        seeded.span(
+            "second",
+            trace_id=str(uuid4()),
+            name="skill.load",
+            span_attributes=seeded.attrs,
+        ),
+        seeded.span("no-load", trace_id=str(uuid4()), parent_span_id=""),
+    )
+    version = str(seeded.version.pk)
+    filters, traces = {
+        "version": ([skill("version_id", version)], 2),
+        "any-load": ([skill("load_result", "loaded")], 2),
+        "excluded-version": ([skill("version_id", version, "not_equals")], 1),
+    }[selector]
+    assert native_summary(filters)["traces"] == traces
 
 
 @pytest.fixture

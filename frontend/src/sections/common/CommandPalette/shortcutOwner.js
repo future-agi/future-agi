@@ -38,6 +38,10 @@ export function commandKOwner() {
   return "palette";
 }
 
+/** True when the key was pressed inside a Monaco code editor. */
+export const isCodeEditorTarget = (target) =>
+  Boolean(target?.closest?.(".monaco-editor"));
+
 /** True when focus is inside a text input, textarea, contenteditable, or Monaco editor. */
 export function isEditableShortcutTarget(target) {
   const el =

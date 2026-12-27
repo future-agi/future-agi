@@ -160,7 +160,7 @@ def measure(client, project, spans, hours, filter_count, repeats):
         application_read_settings,
     )
     from tracer.services.clickhouse.query_builders.filters import (
-        SKILL_REPLAY_BATCH_SIZE,
+        SKILL_COHORT_KEY_LIMIT,
     )
 
     sql, params = statement(project, hours, filter_count)
@@ -204,7 +204,7 @@ def measure(client, project, spans, hours, filter_count, repeats):
         "matched_traces": expected,
         "selectivity": 1 / SKILLS,
         "replay_keys": len(_replay_keys(spans, hours)),
-        "replay_key_limit": SKILL_REPLAY_BATCH_SIZE,
+        "replay_key_limit": SKILL_COHORT_KEY_LIMIT,
         "active_parts_at_start": active_parts,
         "active_merges_at_start": active_merges,
         "wall_ms": percentiles(wall_ms.values()),

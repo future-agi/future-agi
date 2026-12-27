@@ -138,7 +138,7 @@ RUN apt-get update \
     && chown -R futureagi:futureagi /var/lib/nginx /var/log/nginx \
     && install -d -m 0710 -o futureagi -g objects /data \
     && install -d -m 0700 -o futureagi -g futureagi \
-        /data/temporal /data/collector /data/telemetry \
+        /data/temporal /data/collector /data/telemetry /data/gateway \
     && install -d -m 0700 -o objects -g objects /data/objects /data/objects-meta /data/objects-versions
 
 COPY --from=collector /usr/local/bin/fi-collector /usr/local/bin/fi-collector

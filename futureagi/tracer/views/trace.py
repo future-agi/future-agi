@@ -1,10 +1,11 @@
 import ast
 import concurrent.futures
+import contextlib
 import json
 import math
 import re
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -70,7 +71,7 @@ from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
-from tracer.models.why import RESCORE_CONFIG_KEY
+from tracer.models.why import NOT_A_RESCORE_COPY as _NOT_A_RESCORE_COPY
 from tracer.renderers import TraceDetailJSONRenderer
 from tracer.selectors.trace_filter_reads import (
     CURSOR_REQUIRED_CODE,
@@ -133,6 +134,7 @@ from tracer.services.clickhouse.graph_action_deadline import (
     start_graph_action_deadline,
 )
 from tracer.services.clickhouse.graph_dispatch import (
+    AnnotationLabelNotAvailableError,
     enforce_exact_graph_data_contract,
     fetch_agent_graph_ch,
     fetch_annotation_graph_ch,
@@ -182,7 +184,10 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
 )
-from tracer.services.clickhouse.skill_replay_errors import is_skill_replay_overflow
+from tracer.services.clickhouse.skill_replay_errors import (
+    SKILL_LIST_TOO_LARGE_MESSAGE,
+    is_skill_replay_overflow,
+)
 from tracer.services.clickhouse.v2 import trajectory_hydration as _trajectory_hydration
 from tracer.services.clickhouse.v2.query_builders.agent_graph import (
     AgentGraphQueryBuilderV2,
@@ -213,6 +218,7 @@ from tracer.services.clickhouse.v2.trace_detail_reads import (
     TraceDetailReadUnavailable,
     read_trace_detail,
 )
+from tracer.services.clickhouse.v2.trace_writer import mirror_traces_on_commit
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.eval_tiles import (
     build_eval_rollup,
@@ -233,10 +239,12 @@ from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
     TraceEvidenceUnavailable,
     TracePageRecordingGate,
+    served_alike_in_strict_mode,
     span_call_links,
     span_metadata_object,
     strict_mode_payload,
     strict_mode_value,
+    verdict_free_trace_keys,
 )
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_EXCLUDE,
@@ -311,17 +319,6 @@ _TRAJECTORY_READ_ERRORS = (
     _trajectory_hydration.TrajectoryHydrationUnavailable,
     _trajectory_hydration.TrajectoryContentUnavailable,
 )
-
-# The trace lists' answer when a SKILL filter needs more skill load keys than
-# one exact replay admits; the graph and Skills hub refuse the same overflow.
-_SKILL_LIST_TOO_LARGE_MESSAGE = (
-    "Too many skill matches. Narrow the time range or filters."
-)
-
-# Leaves out a Why re-score's own pinned copies of an eval (configs holding
-# the re-score key), which the custom eval config views never show either: the
-# eval picker and the eval columns list the project's own evals only.
-_NOT_A_RESCORE_COPY = Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY)
 
 # Deterministic refusals: the same request is refused the same way every time,
 # so these messages say what to change instead of asking for a retry. Status
@@ -560,6 +557,7 @@ def _trace_row_gate(
     *,
     read_deadline: ReadDeadline,
     resource_marks: list[Any] | None = None,
+    verdict_free_keys: Iterable[TraceRowKey] = (),
 ) -> _TraceRowGate:
     """The recording gate of a page of trace rows read from the trace store.
 
@@ -576,12 +574,15 @@ def _trace_row_gate(
     elsewhere each row is gated by its own links. The organization, the
     traces read and every lookup are kept in the request's memo
     (``request_recording_memo``), so the pages of one request ask and read
-    each once, all on the request thread. A read that fails, runs out of
-    time or finds no row of a trace of the page raises
-    ``TraceEvidenceUnavailable``: the page has no verdict.
+    each once, all on the request thread. ``verdict_free_keys`` are the
+    traces every row of which strict mode leaves as it is: they are read
+    only as ``read_page_trace_evidence`` says (none given: every trace is
+    read). A read that fails, runs out of time or finds no row of a trace
+    of the page raises ``TraceEvidenceUnavailable``: the page has no
+    verdict.
     """
     from tracer.services.simulation_recordings import (
-        read_trace_evidence,
+        read_page_trace_evidence,
         request_organization,
         request_recording_memo,
         spans_may_link_a_call,
@@ -597,8 +598,13 @@ def _trace_row_gate(
     )
     keys = list(dict.fromkeys(key for key in trace_keys if key is not None))
     evidence = (
-        read_trace_evidence(
-            keys, execute=_trace_evidence_execute, deadline=read_deadline, memo=memo
+        read_page_trace_evidence(
+            list(zip(span_attributes, span_metadata, strict=True)),
+            keys,
+            verdict_free_keys,
+            execute=_trace_evidence_execute,
+            deadline=read_deadline,
+            memo=memo,
         )
         if read and keys
         else None
@@ -1484,6 +1490,24 @@ def _build_agent_graph_pg(project_id, filters, builder):
     }
 
 
+def _backfill_span_call_times(processed_log: Any, row: Mapping[str, Any]) -> None:
+    """Collector-routed calls carry no raw_log (OTLP); the root span's
+    start/end times are the call start and duration."""
+    if not processed_log.get("started_at"):
+        _st = row.get("start_time")
+        if _st:
+            processed_log["started_at"] = (
+                _st.isoformat() if hasattr(_st, "isoformat") else str(_st)
+            )
+    if processed_log.get("duration_seconds") is None:
+        _st, _et = row.get("start_time"), row.get("end_time")
+        if isinstance(_st, datetime) and isinstance(_et, datetime):
+            # Exact whole seconds, matching the SQL intDiv on microseconds.
+            processed_log["duration_seconds"] = max(
+                0, (_et - _st) // timedelta(seconds=1)
+            )
+
+
 def _get_request_organization(request):
     organization = getattr(request, "organization", None)
     if organization is None:
@@ -1757,7 +1781,14 @@ def _trace_session_queryset_for_request(request):
 
 @primary_required
 def _soft_delete_trace_tree(traces):
+    """Soft-delete Postgres traces and their dependent spans, evals, and scores.
+
+    Callers must enter ``cooperative_pg_response_writer()`` before acquiring any
+    row locks so score retirement can advance PG response revisions without
+    lock-order inversion.
+    """
     from tracer.services.analysis_retention import retire_analysis_sources
+    from tracer.services.trace_delete import retire_trace_scores
 
     traces = [trace for trace in traces if trace]
     trace_ids = [trace.id for trace in traces]
@@ -1768,12 +1799,12 @@ def _soft_delete_trace_tree(traces):
         project_ids = sorted({trace.project_id for trace in traces})
         # Match analysis materialization's project-first fence. NO KEY UPDATE
         # still permits concurrent FK checks; lock all projects in one order.
-        list(
+        org_of = dict(
             Project._base_manager.using("default")
             .select_for_update(no_key=True)
             .filter(pk__in=project_ids)
             .order_by("pk")
-            .values_list("pk", flat=True)
+            .values_list("pk", "organization_id")
         )
         for project_id in project_ids:
             selected = [trace for trace in traces if trace.project_id == project_id]
@@ -1790,31 +1821,75 @@ def _soft_delete_trace_tree(traces):
             )
 
         now = timezone.now()
-        ObservationSpan.no_workspace_objects.filter(trace_id__in=trace_ids).update(
-            deleted=True, deleted_at=now
-        )
         # CH25: queue ClickHouse tombstones for the traces' mirrored spans on commit.
+        from tracer.models.eval_task import EvalTask
         from tracer.services.clickhouse.v2 import span_writer
 
         for project_id in project_ids:
-            span_writer.retire_trace_spans_on_commit(
-                project_id,
-                [trace.id for trace in traces if trace.project_id == project_id],
+            project_trace_ids = [
+                trace.id for trace in traces if trace.project_id == project_id
+            ]
+            project_org_id = org_of.get(project_id)
+            project_span_ids = list(
+                ObservationSpan.no_workspace_objects.filter(
+                    trace_id__in=project_trace_ids, project_id=project_id
+                ).values_list("id", flat=True)
             )
-        soft_delete_eval_results(
-            EvalLogger.no_workspace_objects.filter(trace_id__in=trace_ids)
-        )
-        try:
-            from tracer.models.trace_annotation import TraceAnnotation
+            ObservationSpan.no_workspace_objects.filter(
+                trace_id__in=project_trace_ids, project_id=project_id
+            ).update(deleted=True, deleted_at=now)
+            span_writer.retire_trace_spans_on_commit(project_id, project_trace_ids)
+            if project_org_id is not None:
+                retire_trace_scores(
+                    project_id,
+                    project_org_id,
+                    project_trace_ids,
+                    span_ids=ObservationSpan._base_manager.filter(
+                        project_id=project_id, trace_id__in=project_trace_ids
+                    ).values("id"),
+                    match_unstamped=True,
+                )
 
-            # Annotation cleanup is best effort, but a DB error must not poison
-            # the enclosing source-retirement transaction.
-            with transaction.atomic(using="default"):
-                TraceAnnotation.no_workspace_objects.filter(
-                    trace_id__in=trace_ids
-                ).update(deleted=True, deleted_at=now)
-        except Exception:
-            logger.warning("trace_annotation_soft_delete_failed", trace_ids=trace_ids)
+            task_ids = [
+                str(task_id)
+                for task_id in EvalTask.no_workspace_objects.filter(
+                    project_id=project_id
+                ).values_list("id", flat=True)
+            ]
+            eval_scope = Q(eval_task_id__in=task_ids) | Q(
+                custom_eval_config__project_id=project_id
+            )
+            if project_span_ids:
+                eval_scope |= Q(
+                    eval_task_id__isnull=True,
+                    custom_eval_config__isnull=True,
+                    observation_span_id__in=project_span_ids,
+                )
+            soft_delete_eval_results(
+                EvalLogger.no_workspace_objects.filter(
+                    trace_id__in=project_trace_ids
+                ).filter(eval_scope)
+            )
+            try:
+                from tracer.models.trace_annotation import TraceAnnotation
+
+                # Annotation cleanup is best effort, but a DB error must not poison
+                # the enclosing source-retirement transaction.
+                with transaction.atomic(using="default"):
+                    label_scope = Q(annotation_label__project_id=project_id)
+                    if project_org_id is not None:
+                        label_scope |= Q(
+                            annotation_label__project__isnull=True,
+                            annotation_label__organization_id=project_org_id,
+                        )
+                    TraceAnnotation.no_workspace_objects.filter(
+                        label_scope & Q(trace_id__in=project_trace_ids)
+                    ).update(deleted=True, deleted_at=now)
+            except Exception:
+                logger.warning(
+                    "trace_annotation_soft_delete_failed",
+                    trace_ids=project_trace_ids,
+                )
 
         Trace.no_workspace_objects.filter(id__in=trace_ids).update(
             deleted=True, deleted_at=now
@@ -1829,6 +1904,7 @@ def _soft_delete_trace_tree(traces):
 def _simulation_context_for_voice_call(
     *,
     organization_id,
+    run_scope_q: Q,
     span_attributes=None,
     eval_attributes=None,
     raw_log=None,
@@ -1860,8 +1936,11 @@ def _simulation_context_for_voice_call(
                 call = (
                     CallExecution.objects.select_related("test_execution", "scenario")
                     .filter(
+                        run_scope_q,
                         id=call_execution_id,
                         test_execution__run_test__organization_id=organization_id,
+                        test_execution__run_test__deleted=False,
+                        test_execution__deleted=False,
                     )
                     .first()
                 )
@@ -1887,7 +1966,10 @@ def _simulation_context_for_voice_call(
                     .filter(
                         Q(customer_call_id=provider_call_id)
                         | Q(service_provider_call_id=provider_call_id),
+                        run_scope_q,
                         test_execution__run_test__organization_id=organization_id,
+                        test_execution__run_test__deleted=False,
+                        test_execution__deleted=False,
                     )
                     .order_by("-created_at")
                     .first()
@@ -2656,12 +2738,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             row["project"] = serializer.instance.project
         try:
             scrub_pii_in_trace_rows([row])
-            serializer.save(**row)
+            trace = serializer.save(**row)
         except (OperationalError, InterfaceError):
             raise
         except Exception as exc:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("trace_write_failed", error_type=type(exc).__name__)
             raise APIException("The trace could not be stored.") from None
+        mirror_traces_on_commit([trace.id])
 
     def perform_create(self, serializer):
         self._save_trace(serializer)
@@ -2801,7 +2884,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         return query_Set
 
     def perform_destroy(self, instance):
-        _soft_delete_trace_tree([instance])
+        from tracer.services.derived_metrics.pg_response_hooks import (
+            cooperative_pg_response_writer,
+        )
+
+        with cooperative_pg_response_writer():
+            _soft_delete_trace_tree([instance])
 
     def get_renderers(self):
         renderers = super().get_renderers()
@@ -3421,6 +3509,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             if trace is not None:
                 trace.tags = tags
                 trace.save(update_fields=["tags", "updated_at"])
+                mirror_traces_on_commit([trace.id])
             write_saved_tags(
                 project_id=project.id,
                 entity_type=ENTITY_TRACE,
@@ -3442,7 +3531,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
     def _update_tags_postgres_only(self, request, **kwargs):
         """The trace tags edit while ``FI_SAVED_TAGS_ENABLED`` is off: the
-        Postgres row only, with no saved-tags read or write."""
+        Postgres row and its ClickHouse copy, which the trace list reads tags
+        from, with no saved-tags read or write."""
         try:
             trace_id = kwargs.get("pk")
             traces = self.get_queryset().using("default").select_related("project")
@@ -3451,6 +3541,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             scrub_pii_in_trace_rows([row])
             trace.tags = row["tags"]
             trace.save(update_fields=["tags", "updated_at"])
+            mirror_traces_on_commit([trace.id])
             return self._gm.success_response({"id": str(trace.id), "tags": trace.tags})
         except Trace.DoesNotExist:
             return self._gm.bad_request("Trace not found")
@@ -3716,7 +3807,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
                 return self._gm.custom_error_response(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
-                    _SKILL_LIST_TOO_LARGE_MESSAGE,
+                    SKILL_LIST_TOO_LARGE_MESSAGE,
                     code="runtime_read_too_large",
                 )
             if is_clickhouse_api_read_unavailable_error(exc):
@@ -3859,6 +3950,27 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                             "Evaluation config is not available for this project"
                         )
                     )
+            elif metric_type == "ANNOTATION":
+                try:
+                    UUID(str(metric_id or ""))
+                except (ValueError, TypeError, AttributeError):
+                    return finish(
+                        self._gm.bad_request(
+                            "Annotation label is not available for this project"
+                        )
+                    )
+                with graph_action_postgres_budget(deadline):
+                    annotation_label_available = (
+                        get_annotation_labels_for_project(project_id)
+                        .filter(id=metric_id)
+                        .exists()
+                    )
+                if not annotation_label_available:
+                    return finish(
+                        self._gm.bad_request(
+                            "Annotation label is not available for this project"
+                        )
+                    )
 
             # CH-only path post-migration. D-027: the previous PG fallback
             # (root_span_qs / all_span_qs Subquery annotations over Trace
@@ -3997,6 +4109,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "Graph data is temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
+        except AnnotationLabelNotAvailableError:
+            return self._gm.bad_request(
+                "Annotation label is not available for this project"
+            )
         except UnsupportedFilterShapeError:
             return self._gm.bad_request("Graph filter configuration is invalid")
         except FilterPrincipalContextError as exc:
@@ -4071,6 +4187,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         "Workspace access is not permitted"
                     )
                 added_traces = Trace.objects.bulk_create(traces)
+                mirror_traces_on_commit([trace.id for trace in added_traces])
             traceIds = [trace.id for trace in added_traces]
 
             return self._gm.success_response({"Trace IDs": traceIds})
@@ -4791,7 +4908,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
                 return self._gm.custom_error_response(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
-                    _SKILL_LIST_TOO_LARGE_MESSAGE,
+                    SKILL_LIST_TOO_LARGE_MESSAGE,
                     code="runtime_read_too_large",
                 )
             if is_clickhouse_api_read_unavailable_error(exc):
@@ -4936,6 +5053,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         except _TRAJECTORY_READ_ERRORS:
             raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
+            if is_skill_replay_overflow(exc):
+                # The same fixed size refusal as on the trace lists.
+                logger.warning(
+                    "voice_call_list_skill_replay_too_large",
+                    error_type=type(exc).__name__,
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    SKILL_LIST_TOO_LARGE_MESSAGE,
+                    code="runtime_read_too_large",
+                )
             if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
                 logger.warning(
                     "voice_call_list_query_unavailable",
@@ -5233,15 +5361,16 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         processed_log = ObservabilityService.process_raw_logs(
             raw_log, provider, span_attributes=span_attrs
         )
-        # Collector-routed pulls carry no raw_log (OTLP); span start_time is the call start.
-        if not raw_log and not processed_log.get("started_at"):
-            _st = row.get("start_time")
-            if _st:
-                processed_log["started_at"] = (
-                    _st.isoformat() if hasattr(_st, "isoformat") else str(_st)
-                )
+        # Collector-routed pulls carry no raw_log (OTLP); span start/end times
+        # are the call start/duration.
+        if not raw_log:
+            _backfill_span_call_times(processed_log, row)
+        from simulate.views.scoping import run_test_workspace_filter
+
+        organization_id = getattr(_get_request_organization(request), "id", None)
         simulation_context = _simulation_context_for_voice_call(
-            organization_id=getattr(_get_request_organization(request), "id", None),
+            organization_id=organization_id,
+            run_scope_q=run_test_workspace_filter(request, "test_execution__run_test"),
             span_attributes=span_attrs,
             eval_attributes=eval_attrs,
             raw_log=raw_log,
@@ -7183,7 +7312,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             count_mode=True,
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config,
+            annotation_labels,
+            project_id=None if org_scope else project_id,
+            project_ids=org_project_ids if org_scope else None,
         )
 
         # A trace linked, by any span of it, to a simulation call whose run
@@ -7203,55 +7335,24 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             _trace_row_key(row.get("project_id") or project_id, row.get("trace_id"))
             for row in result.data
         ]
+        page_metadata = [row.get("metadata") for row in result.data]
         # The resource-mark flag only starts the evidence read; it is taken
         # off the rows so it is never served.
         page_marks = [row.pop("has_resource_mark", None) for row in result.data]
-        try:
-            recording_gate = _trace_row_gate(
-                request,
-                page_attributes,
-                [row.get("metadata") for row in result.data],
-                page_traces,
-                read_deadline=read_deadline,
-                resource_marks=page_marks,
-            )
-        except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
-            # No recording verdict for the page (its evidence read or a
-            # recording lookup failed): no row is served.
-            logger.warning(
-                "trace_list_recordings_unavailable",
-                project_id=str(project_id) if project_id else None,
-                page_number=page_number,
-                error_type=type(exc.__cause__ or exc).__name__,
-            )
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Trace data is temporarily unavailable. Please retry.",
-                code="service_unavailable",
-            )
 
         # Format response matching PG format. Keep the typed sidecar separate
         # from arbitrary attributes/eval columns, which may use the same names.
         trace_capture_coverage: dict[str | None, dict[str, Any]] = {}
-        table_data = []
         bookmarked_keys = _bookmarked_trace_keys(
             (str(row.get("project_id") or project_id or ""), str(row.get("trace_id")))
             for row in result.data
         )
         bookmarked_param = validated_data.get("bookmarked")
-        bookmark_rows_dropped = 0
-        for row, span_attributes, page_trace in zip(
-            result.data, page_attributes, page_traces, strict=True
-        ):
+
+        def build_entry(row: dict[str, Any], span_attributes: Any) -> dict:
+            """A row's entry, built from ``span_attributes`` as served, before
+            the recording gate's payload pass."""
             trace_id = str(row.get("trace_id", ""))
-            if (
-                bookmarked_param is not None
-                and org_scope
-                and ((str(row.get("project_id") or ""), trace_id) in bookmarked_keys)
-                is not bool(bookmarked_param)
-            ):
-                bookmark_rows_dropped += 1
-                continue
             raw_cost = row.get("cost", 0)
             entry = {
                 "trace_id": trace_id,
@@ -7265,7 +7366,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     without_attachment_references(row.get("output", ""))
                 ),
                 "created_at": (
-                    _format_trace_list_created_at(row.get("start_time"))
+                    _format_trace_list_created_at(row["start_time"])
                     if row.get("start_time")
                     else None
                 ),
@@ -7297,11 +7398,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 ),
             }
 
-            if row.get("capture_coverage") is not None:
-                trace_capture_coverage.setdefault(entry["project_id"], {})[trace_id] = (
-                    row["capture_coverage"]
-                )
-
             # Add eval metrics
             trace_evals = eval_map.get(trace_id, {})
             for config in eval_configs:
@@ -7330,9 +7426,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 entry[CONTENT_UNAVAILABLE_KEY] = unavailable
 
             # Root-span attributes for custom columns (typed maps + attributes_extra)
-            flatten_span_attributes_into_entry(
-                entry, row, recording_gate.attributes(span_attributes, page_trace)
-            )
+            flatten_span_attributes_into_entry(entry, row, span_attributes)
 
             # Include metadata for custom columns
             metadata = row.get("metadata") or {}
@@ -7366,12 +7460,86 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     entry[key] = row[key]
                 else:
                     entry.pop(key, None)
+            return entry
 
-            # After every addition: metadata and the requested columns of the
-            # trace's other spans are served without the recordings too.
-            recording_gate.payload(entry, span_attributes, page_trace)
-            # A list row serves no attachment reference, in any column.
-            table_data.append(without_attachment_attributes(entry))
+        # A row strict mode leaves as it is, its attributes and its whole
+        # entry, is served alike whatever its trace's verdict: it needs none.
+        # Its entry, built from the stored attributes, is kept apart and
+        # served only where no row of the page needs a verdict.
+        served_rows = []
+        dry_entries = []
+        row_verdicts: list[tuple[TraceRowKey | None, bool]] = []
+        bookmark_rows_dropped = 0
+        for row, span_attributes, page_trace in zip(
+            result.data, page_attributes, page_traces, strict=True
+        ):
+            trace_id = str(row.get("trace_id", ""))
+            if (
+                bookmarked_param is not None
+                and org_scope
+                and ((str(row.get("project_id") or ""), trace_id) in bookmarked_keys)
+                is not bool(bookmarked_param)
+            ):
+                bookmark_rows_dropped += 1
+                # Not served, but its trace stays in the read.
+                row_verdicts.append((page_trace, True))
+                continue
+            served_rows.append((row, span_attributes, page_trace))
+            entry = build_entry(row, span_attributes)
+            if row.get("capture_coverage") is not None:
+                trace_capture_coverage.setdefault(entry["project_id"], {})[trace_id] = (
+                    row["capture_coverage"]
+                )
+            row_verdicts.append(
+                (
+                    page_trace,
+                    not served_alike_in_strict_mode(span_attributes)
+                    or not served_alike_in_strict_mode(entry),
+                )
+            )
+            dry_entries.append(entry)
+
+        verdict_free, any_needed = verdict_free_trace_keys(row_verdicts)
+        if not any_needed:
+            # No list row carries an attachment reference, on any trace.
+            table_data = [without_attachment_attributes(entry) for entry in dry_entries]
+        else:
+            dry_entries = []
+            try:
+                recording_gate = _trace_row_gate(
+                    request,
+                    page_attributes,
+                    page_metadata,
+                    page_traces,
+                    read_deadline=read_deadline,
+                    resource_marks=page_marks,
+                    verdict_free_keys=verdict_free,
+                )
+            except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
+                # No recording verdict for the page (its evidence read or a
+                # recording lookup failed): no row is served.
+                logger.warning(
+                    "trace_list_recordings_unavailable",
+                    project_id=str(project_id) if project_id else None,
+                    page_number=page_number,
+                    error_type=type(exc.__cause__ or exc).__name__,
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Trace data is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
+            table_data = []
+            for row, span_attributes, page_trace in served_rows:
+                entry = build_entry(
+                    row, recording_gate.attributes(span_attributes, page_trace)
+                )
+                # After every addition: metadata and the requested columns of
+                # the trace's other spans are served without the recordings
+                # too.
+                recording_gate.payload(entry, span_attributes, page_trace)
+                # A list row serves no attachment reference, in any column.
+                table_data.append(without_attachment_attributes(entry))
 
         try:
             read_deadline.remaining_ms()
@@ -8309,7 +8477,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             count_mode=True,
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config, annotation_labels, project_id=project_id
         )
 
         # Assemble results
@@ -8351,18 +8519,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # Collector-routed pulls carry no raw_log (OTLP); span start/end times
             # are the call start/duration.
             if not raw_log:
-                if not processed_log.get("started_at"):
-                    _st = row.get("start_time")
-                    if _st:
-                        processed_log["started_at"] = (
-                            _st.isoformat() if hasattr(_st, "isoformat") else str(_st)
-                        )
-                if processed_log.get("duration_seconds") is None:
-                    _st, _et = row.get("start_time"), row.get("end_time")
-                    if _st and _et and hasattr(_st, "timestamp"):
-                        processed_log["duration_seconds"] = max(
-                            0, int(_et.timestamp() - _st.timestamp())
-                        )
+                _backfill_span_call_times(processed_log, row)
                 # The list's date column binds created_at.
                 if not processed_log.get("created_at"):
                     processed_log["created_at"] = processed_log.get("started_at")
@@ -9007,6 +9164,44 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 count_result.data[0].get("total", 0) if count_result.data else 0
             )
 
+        def _finite_float(raw: Any) -> float:
+            try:
+                value = float(raw or 0)
+            except (TypeError, ValueError):
+                return 0.0
+            return value if math.isfinite(value) else 0.0
+
+        aggregates = None
+        if page_number == 0 and not builder.search and not bounded_error_code:
+            try:
+                aggregate_query, aggregate_params = builder.build_aggregate_query()
+                aggregate_result = analytics.execute_ch_query(
+                    aggregate_query,
+                    aggregate_params,
+                    timeout_ms=read_deadline.remaining_ms(1_200),
+                    settings=TRACE_LIST_READ_SETTINGS,
+                )
+                aggregate_row = (
+                    aggregate_result.data[0] if aggregate_result.data else {}
+                )
+                aggregates = {
+                    "total_traces": int(aggregate_row.get("total_traces") or 0),
+                    "total_cost": _finite_float(aggregate_row.get("total_cost")),
+                    "avg_cost": _finite_float(aggregate_row.get("avg_cost")),
+                    "avg_tokens": _finite_float(aggregate_row.get("avg_tokens")),
+                    "avg_latency": _finite_float(aggregate_row.get("avg_latency")),
+                }
+            except (ValueError, ReadDeadlineExceeded):
+                aggregates = None
+            except Exception:
+                logger.warning(
+                    "prototype_trace_list_aggregate_query_failed",
+                    project_id=project_id,
+                    project_version_id=str(project_version_id),
+                    exc_info=True,
+                )
+                aggregates = None
+
         # Every page-scoped ClickHouse enrichment shares the same request wall
         # deadline and finite read settings. Content, eval, and user reads are
         # independent after page selection, so run them concurrently instead of
@@ -9279,7 +9474,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             column_config, eval_configs
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config, annotation_labels, project_id=project_id
         )
 
         # A trace linked, by any span of it, to a simulation call whose run
@@ -9425,6 +9620,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             "metadata": metadata,
             "table": _sanitize_nonfinite_floats(table_data),
         }
+        if aggregates is not None:
+            response["aggregates"] = aggregates
 
         return self._gm.success_response(response)
 
@@ -9513,17 +9710,28 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 code="server_error",
             )
 
+    @bounded_list_request(
+        wall_ms=TRACE_LIST_WALL_DEADLINE_MS,
+        resource="trace_rows",
+        unavailable_message="Trace data is temporarily unavailable. Please retry.",
+        page_read_alias=lambda view: view.get_queryset().db,
+    )
     def list(self, request, *args, **kwargs):
         # A row of a trace linked, by any span of it, to a simulation call
         # whose run keeps no recordings is served in strict mode, as the trace
         # detail serves its header (``_withhold_trace_rows``). Where the gate
         # fails or does not finish within its wall, the list is unavailable.
+        # The whole request runs under one wall: the page's Postgres reads, on
+        # the connection they are routed to, are stopped at what is left of
+        # it (``page_read_alias``), and the gate gets no more than what is
+        # left after them.
         # (No docstring: it would become the API description.)
+        read_deadline = kwargs.pop("read_deadline")
         response = super().list(request, *args, **kwargs)
         data = response.data
         rows = data.get("results") if isinstance(data, dict) else data
         try:
-            self._withhold_trace_rows(request, rows)
+            self._withhold_trace_rows(request, rows, read_deadline=read_deadline)
         except TraceRowRecordingsUnavailable:
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -9539,11 +9747,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             try:
                 self._withhold_trace_rows(request, [response.data])
             except TraceRowRecordingsUnavailable:
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Trace data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
+                # The trace is saved, and a retry would create a second one:
+                # answer with it, in strict mode.
+                strict_mode_payload(response.data)
             _serve_trace_rows_without_attachments([response.data])
         return response
 
@@ -9582,17 +9788,16 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 instance.metadata = strict_mode_value(instance.metadata)
                 instance.error = strict_mode_value(instance.error)
                 instance.save(update_fields=["input", "output", "metadata", "error"])
+                # The ClickHouse copy was written with the values just replaced.
+                mirror_traces_on_commit([instance.id])
             if isinstance(response.data, dict):
                 strict_mode_payload(response.data)
         elif isinstance(response.data, dict):
             try:
                 self._withhold_trace_rows(request, [response.data])
             except TraceRowRecordingsUnavailable:
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Trace data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
+                # The change is saved: answer with the trace, in strict mode.
+                strict_mode_payload(response.data)
         if isinstance(response.data, dict):
             _serve_trace_rows_without_attachments([response.data])
         return response
@@ -9630,9 +9835,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "trace row recordings unavailable"
             ) from exc
 
-    def _withhold_trace_rows(self, request, rows):
+    def _withhold_trace_rows(
+        self, request, rows, read_deadline: ReadDeadline | None = None
+    ):
         """Serve serialized trace rows in strict mode where their trace is
-        withheld (``withhold_trace_headers``), under one wall.
+        withheld (``withhold_trace_headers``), under one wall: what is left
+        of ``read_deadline`` where it is given, never more than
+        ``TRACE_ROW_RECORDING_GATE_WALL_MS``.
 
         Each row's trace is decided by every physical row of it, with the
         evidence read of the rows' traces, read once for the page; each
@@ -9655,10 +9864,22 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         rows = [row for row in rows or () if isinstance(row, dict)]
         if not rows:
             return
-        deadline = ReadDeadline.start(TRACE_ROW_RECORDING_GATE_WALL_MS)
+        wall_ms = TRACE_ROW_RECORDING_GATE_WALL_MS
+        if read_deadline is not None:
+            wall_ms = read_deadline.remaining_ms(wall_ms, floor_ms=1)
+        deadline = ReadDeadline.start(wall_ms)
 
+        # A caller passing ``read_deadline`` runs under ``bounded_list_request``,
+        # whose reads stop at the request wall (a gate past its own wall is
+        # unavailable all the same, below). A second policy on that connection
+        # would hold a transaction open across the gate's ClickHouse reads.
+        postgres_reads = (
+            contextlib.nullcontext()
+            if read_deadline is not None
+            else bounded_list_postgres_reads(deadline)
+        )
         try:
-            with bounded_list_postgres_reads(deadline):
+            with postgres_reads:
                 withhold_trace_headers(
                     request_organization(request),
                     rows,

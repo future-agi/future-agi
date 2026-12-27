@@ -16,10 +16,13 @@ export function useReviewCandidates(kind, resourceId, page) {
     url: () => kind === 'agent_context' ? contextEndpoints.versions(resourceId) : endpoints.versions(resourceId),
     params: { page, page_size: 25 }, mapper: (value) => value });
 }
+// A skill's name, typed into the picker, travels only in the body of the
+// library search route, never in a URL. Agent contexts keep their own list.
 export function useReviewSubjects(kind, page, search = '') {
-  return useSkillV11Query({ parts: ['review-subjects', kind, page, search],
-    url: () => kind === 'agent_context' ? contextEndpoints.list() : endpoints.list(),
-    params: { page, page_size: 25, search }, mapper: (value) => value });
+  const read = kind === 'agent_context'
+    ? { url: () => contextEndpoints.list(), params: { page, page_size: 25, search }, mapper: (value) => value }
+    : { load: async ({ signal, headers }) => skillV11Result(await axios.post(endpoints.search(), { page, page_size: 25, search }, { signal, headers })) };
+  return useSkillV11Query({ parts: ['review-subjects', kind, page, search], ...read });
 }
 // A listed application run's reduced state, as a status badge; anything else stays unrecorded.
 // Shared presentation preserves both text and application outcome vocabulary.

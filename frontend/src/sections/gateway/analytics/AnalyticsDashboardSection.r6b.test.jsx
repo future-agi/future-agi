@@ -121,6 +121,16 @@ describe("Analytics window label", () => {
 });
 
 describe("Analytics load error", () => {
+  it("asks for a shorter time range when the query took too long", async () => {
+    const message = "This took too long. Choose a shorter time range.";
+    mockGet.mockImplementation(() =>
+      Promise.reject({ statusCode: 400, code: "query_timeout", message }),
+    );
+    renderAt("/dashboard/gateway/analytics");
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText(/did not answer/)).not.toBeInTheDocument();
+  });
+
   it("shows one error block with a plain reason and one Try again when the gateway cannot be reached", async () => {
     const user = userEvent.setup();
     mockGet.mockImplementation(networkError);

@@ -16,6 +16,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 
 import { usePathMutation } from "../api/queries";
 import SandboxIcon from "../components/SandboxIcon";
+import { useFileDrafts } from "../lib/fileDrafts";
 import { fileErrorMessage, joinPath, parentOf } from "../lib/files";
 import FileNameDialog from "./FileNameDialog";
 import MoveDialog from "./MoveDialog";
@@ -40,10 +41,18 @@ export default function FileRowMenu({
   const [anchor, setAnchor] = useState(null);
   const [dialog, setDialog] = useState(null);
   const close = () => setAnchor(null);
+  const drafts = useFileDrafts(sandboxId);
   const move = usePathMutation(
     sandboxId,
     path,
-    (api, to) => api.movePath(sandboxId, path, to),
+    async (api, to) => {
+      // Two unsaved texts for one file: one of them would be lost.
+      if (drafts.has(to))
+        throw new Error(
+          `There is text for ${to} here that is not saved yet. Save or discard it first, or choose another name.`,
+        );
+      return api.movePath(sandboxId, path, to);
+    },
     {
       onSuccess: (moved) => {
         setDialog(null);

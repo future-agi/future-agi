@@ -169,9 +169,9 @@ describe("BYOK presets against the gateway's presets.go", () => {
     });
   });
 
-  it("sends Telnyx, API Route and GreenPT the base URL and path prefix presets.go uses", () => {
+  it("sends Telnyx, API Route, GreenPT and DeepInfra the base URL and path prefix presets.go uses", () => {
     const known = gatewayPresets();
-    for (const id of ["telnyx", "api-route", "greenpt"]) {
+    for (const id of ["telnyx", "api-route", "greenpt", "deepinfra"]) {
       expect(PROVIDER_PRESETS[id], id).toMatchObject({
         baseUrl: known[id].baseUrl,
         apiPathPrefix: known[id].pathPrefix,

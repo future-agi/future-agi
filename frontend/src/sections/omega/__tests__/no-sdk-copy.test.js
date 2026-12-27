@@ -34,13 +34,6 @@ const GATED = {
   "sandboxes/images/ImageRegistryView.jsx": { importers: true, lines: 3 },
 };
 
-// Third-party agent frameworks (OpenAI Agents SDK, Anthropic Agent SDK, MCP
-// server SDK) named in the deployment auto-detect catalog, not Future AGI's
-// unpublished SDK. Pinned to its exact count so any new stray line fails.
-const THIRD_PARTY_FRAMEWORKS = {
-  "deployments/new/AnyAgentFrameworkPanel.jsx": 3,
-};
-
 const files = sources().filter((file) =>
   SCOPES.some((scope) => relative(file).startsWith(scope)),
 );
@@ -65,7 +58,7 @@ describe("No Sandboxes or Deployments page names an unpublished SDK", () => {
   it("names an SDK only in a listed file that reads the publish switch", () => {
     const hits = sweep(files, SDK_WORDS);
     const stray = hits
-      .filter((hit) => !GATED[hit.file] && !THIRD_PARTY_FRAMEWORKS[hit.file])
+      .filter((hit) => !GATED[hit.file])
       .map((hit) => `${hit.file}:${hit.line}: ${hit.text}`);
     expect(stray).toEqual([]);
     for (const [file, gate] of Object.entries(GATED)) {
@@ -87,9 +80,6 @@ describe("No Sandboxes or Deployments page names an unpublished SDK", () => {
         }
       }
       expect(hits.filter((hit) => hit.file === file)).toHaveLength(gate.lines);
-    }
-    for (const [file, lines] of Object.entries(THIRD_PARTY_FRAMEWORKS)) {
-      expect(hits.filter((hit) => hit.file === file)).toHaveLength(lines);
     }
   });
 

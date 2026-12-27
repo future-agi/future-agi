@@ -27,6 +27,10 @@ type ChatCompletionResponse struct {
 	// provider's own additions reach the caller: Perplexity's citations and
 	// search_results, and whatever the next provider adds. See passthrough.go.
 	Extra map[string]json.RawMessage `json:"-"`
+
+	// SchemaMissed says that the answer never matched the schema it was asked for,
+	// and that the same request can succeed: it is not cached.
+	SchemaMissed bool `json:"-"`
 }
 
 func (r *ChatCompletionResponse) UnmarshalJSON(data []byte) error {
@@ -77,7 +81,7 @@ type Choice struct {
 func (c Choice) MarshalJSON() ([]byte, error) {
 	type Alias Choice
 	if c.Message.Content == nil {
-		if len(c.Message.ToolCalls) > 0 || c.Message.Audio != nil || c.Message.Refusal != nil {
+		if c.Message.HasCalls() || c.Message.Audio != nil || c.Message.Refusal != nil {
 			c.Message.Content = json.RawMessage(`null`)
 		} else {
 			c.Message.Content = json.RawMessage(`""`)
@@ -111,6 +115,11 @@ type Usage struct {
 	// breaks that subset down by lifetime when the upstream reports it.
 	CacheCreationInputTokens int            `json:"cache_creation_input_tokens,omitempty"`
 	CacheCreation            *CacheCreation `json:"cache_creation,omitempty"`
+	// HalfDayWriteTokens is the part of an OpenAI prompt's cache writes kept
+	// for 12 hours, which cost more than the default 30 minutes.
+	HalfDayWriteTokens int `json:"-"`
+	// ServiceTier is the tier that the answer named, as it named it; "" for none.
+	ServiceTier string `json:"-"`
 	// ServerToolUse counts provider-executed tool calls, which are billed per
 	// call on top of tokens.  A response that reports tokens alone understates
 	// what the request cost.
@@ -153,10 +162,11 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 		Cost             json.RawMessage `json:"cost"`
 		IsByok           json.RawMessage `json:"is_byok"`
 		CostDetails      json.RawMessage `json:"cost_details"`
-		PromptTokens     *int            `json:"prompt_tokens"`
-		CompletionTokens *int            `json:"completion_tokens"`
-		InputTokens      *int            `json:"input_tokens"`
-		OutputTokens     *int            `json:"output_tokens"`
+		PromptTokens     ReportedCount   `json:"prompt_tokens"`
+		CompletionTokens ReportedCount   `json:"completion_tokens"`
+		InputTokens      ReportedCount   `json:"input_tokens"`
+		OutputTokens     ReportedCount   `json:"output_tokens"`
+		TotalTokens      ReportedCount   `json:"total_tokens"`
 	}
 	decoded.Alias = &a
 	if err := json.Unmarshal(data, &decoded); err != nil {
@@ -185,13 +195,14 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 	}
 	*u = Usage(a)
 	// An explicit zero in the canonical spelling must win over its alias.
-	prompt, completion := decoded.PromptTokens, decoded.CompletionTokens
+	prompt, completion := decoded.PromptTokens.Pointer(), decoded.CompletionTokens.Pointer()
 	if prompt == nil {
-		prompt = decoded.InputTokens
+		prompt = decoded.InputTokens.Pointer()
 	}
 	if completion == nil {
-		completion = decoded.OutputTokens
+		completion = decoded.OutputTokens.Pointer()
 	}
+	u.TotalTokens = decoded.TotalTokens.Int()
 	if prompt != nil {
 		u.PromptTokens = *prompt
 	}
@@ -235,10 +246,11 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 // documents, into the prompt details, where every reader looks for the count.
 // A cached_tokens key in prompt_tokens_details wins.
 func (u *Usage) adoptTopLevelCachedTokens() {
-	var cached int
-	if json.Unmarshal(u.Extra["cached_tokens"], &cached) != nil || cached <= 0 {
+	var reported ReportedCount
+	if json.Unmarshal(u.Extra["cached_tokens"], &reported) != nil || reported.Int() == 0 {
 		return
 	}
+	cached := reported.Int()
 	var details map[string]json.RawMessage
 	if u.PromptTokensDetails != nil && json.Unmarshal(*u.PromptTokensDetails, &details) != nil {
 		return
@@ -340,10 +352,34 @@ type PromptTokensDetails struct {
 	AudioTokens      int `json:"audio_tokens,omitempty"`
 }
 
+func (d *PromptTokensDetails) UnmarshalJSON(data []byte) error {
+	var counts struct {
+		Cached ReportedCount `json:"cached_tokens"`
+		Writes ReportedCount `json:"cache_write_tokens"`
+		Audio  ReportedCount `json:"audio_tokens"`
+	}
+	err := json.Unmarshal(data, &counts)
+	d.CachedTokens, d.CacheWriteTokens, d.AudioTokens = counts.Cached.Int(), counts.Writes.Int(), counts.Audio.Int()
+	return err
+}
+
 // CompletionTokensDetails is the part of usage.completion_tokens_details the
 // gateway reads.
 type CompletionTokensDetails struct {
 	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
+	AudioTokens     int `json:"audio_tokens,omitempty"`
+	ImageTokens     int `json:"image_tokens,omitempty"`
+}
+
+func (d *CompletionTokensDetails) UnmarshalJSON(data []byte) error {
+	var counts struct {
+		Reasoning ReportedCount `json:"reasoning_tokens"`
+		Audio     ReportedCount `json:"audio_tokens"`
+		Image     ReportedCount `json:"image_tokens"`
+	}
+	err := json.Unmarshal(data, &counts)
+	d.ReasoningTokens, d.AudioTokens, d.ImageTokens = counts.Reasoning.Int(), counts.Audio.Int(), counts.Image.Int()
+	return err
 }
 
 // ServerToolUsage mirrors Anthropic's usage.server_tool_use block, and
@@ -410,6 +446,10 @@ type StreamChunk struct {
 	// ProvisionalUsage carries reported prompt counts for accounting if the
 	// stream ends before final usage. It is not a client-visible usage chunk.
 	ProvisionalUsage *Usage `json:"-"`
+
+	// ServiceTier is the tier of an answer whose own format is not this one. In a chat
+	// chunk it is in Extra (AnsweredTier).
+	ServiceTier string `json:"-"`
 
 	// Acknowledgement marks a chunk sent on the upstream's acknowledgement.
 	Acknowledgement bool `json:"-"`
@@ -501,6 +541,8 @@ type Delta struct {
 	Reasoning        *string         `json:"reasoning,omitempty"`
 	ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
 	ToolCalls        []ToolCallDelta `json:"tool_calls,omitempty"`
+	// FunctionCall is a part of the legacy form of one call.
+	FunctionCall *FunctionCallDelta `json:"function_call,omitempty"`
 }
 
 type ToolCallDelta struct {
@@ -508,6 +550,9 @@ type ToolCallDelta struct {
 	ID       string             `json:"id,omitempty"`
 	Type     string             `json:"type,omitempty"`
 	Function *FunctionCallDelta `json:"function,omitempty"`
+	// Custom says that Function is a part of a custom tool's call: of its name and
+	// its input (ToolTypeCustom). Only the first part of a call names its type.
+	Custom bool `json:"-"`
 	// A signature-only delta need not repeat the tool ID or function.
 	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
@@ -704,12 +749,28 @@ func (u *Usage) CachedTokens() int {
 		return 0
 	}
 	var details struct {
-		CachedTokens int `json:"cached_tokens"`
+		CachedTokens ReportedCount `json:"cached_tokens"`
 	}
 	if json.Unmarshal(raw, &details) != nil {
 		return 0
 	}
-	return details.CachedTokens
+	return details.CachedTokens.Int()
+}
+
+// CacheWriteTokens is prompt_tokens_details.cache_write_tokens: the part of PromptTokens
+// written to the provider's prompt cache, or 0 if not reported.
+func (u *Usage) CacheWriteTokens() int {
+	if u == nil {
+		return 0
+	}
+	if u.PromptDetails.CacheWriteTokens > 0 || u.PromptTokensDetails == nil {
+		return u.PromptDetails.CacheWriteTokens
+	}
+	var details PromptTokensDetails
+	if json.Unmarshal(*u.PromptTokensDetails, &details) != nil {
+		return 0
+	}
+	return details.CacheWriteTokens
 }
 
 // CachedTokensDetails is a prompt_tokens_details block stating cached tokens,

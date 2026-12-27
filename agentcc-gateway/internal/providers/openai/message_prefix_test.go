@@ -3,6 +3,7 @@ package openai
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -44,5 +45,29 @@ func TestMessagePrefixReachesOnlyUpstreamsThatDocumentIt(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Two attempts of one request can overlap, and both read its messages. Run with
+// -race.
+func TestMessagePrefixInOverlappingAttempts(t *testing.T) {
+	p, err := New("p", config.ProviderConfig{BaseURL: "https://api.mistral.ai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, last := range []string{`{"role":"user","content":"hi"}`, `{"role":"assistant","content":"A","prefix":true}`} {
+		var req models.ChatCompletionRequest
+		if err := json.Unmarshal([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"},`+last+`]}`), &req); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				if sent, err := json.Marshal(p.prepareChatRequest(&req, false)); err != nil || strings.Contains(string(sent), `"prefix":true`) != strings.Contains(last, "prefix") {
+					t.Errorf("sent %s, error %v", sent, err)
+				}
+			})
+		}
+		wg.Wait()
 	}
 }

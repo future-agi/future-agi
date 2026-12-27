@@ -87,7 +87,7 @@ function fontSizeLike(variant, heading) {
 describe("Admission cap panel copy", () => {
   // The Budgets tab's section headings use the m3 section heading.
   it("titles the panel with the theme's m3 variant, not a fixed size", () => {
-    render(<AdmissionCapEditor />, { theme });
+    render(<AdmissionCapEditor gatewayId="gw-1" />, { theme });
     fontSizeLike(
       "m3",
       screen.getByRole("heading", {
@@ -117,7 +117,7 @@ describe("Admission cap panel copy", () => {
   });
 
   it("says in plain words what the panel shows, pointing only to a note that exists", () => {
-    render(<AdmissionCapEditor />, { theme });
+    render(<AdmissionCapEditor gatewayId="gw-1" />, { theme });
     expect(
       screen.getByText("Review this organization's admission caps."),
     ).toBeInTheDocument();
@@ -186,7 +186,7 @@ describe("Admission cap panel copy", () => {
       });
       render(
         <QueryClientProvider client={new QueryClient()}>
-          <AdmissionCapEditor />
+          <AdmissionCapEditor gatewayId="gw-1" />
         </QueryClientProvider>,
         { theme },
       );

@@ -134,7 +134,7 @@ def test_agent_graph_cache_identity_invalidates_retired_path_payloads(monkeypatc
     assert identity == {
         "project_id": PROJECT_ID,
         "filters": [FINAL_STATUS_FILTER],
-        "payload_version": 8,
+        "payload_version": 9,
     }
 
 
@@ -848,3 +848,79 @@ def test_agent_graph_error_boundary_is_typed_and_sanitized(
         assert response.data["code"] == "service_unavailable"
     else:
         assert response.data["code"] == "server_error"
+
+
+@pytest.mark.unit
+def test_agent_graph_formatter_labels_blank_span_name():
+    from tracer.serializers.trace import TraceAgentGraphResultSerializer
+
+    builder = AgentGraphQueryBuilderV2(
+        project_id=PROJECT_ID,
+        filters=[FINAL_STATUS_FILTER],
+    )
+    rows = [
+        {
+            "row_kind": "node",
+            "source_node": "root",
+            "source_type": "agent",
+            "target_node": "",
+            "target_type": "unknown",
+            "item_count": 2,
+            "avg_latency_ms": 12.5,
+            "total_tokens": 100,
+            "total_cost": 0.001,
+            "error_count": 0,
+            "trace_count": 1,
+            "trace_count_exact": True,
+            "graph_total_nodes": 2,
+            "aggregate_member_count": 1,
+            "source_endpoint_exact": True,
+            "target_endpoint_exact": True,
+        },
+        {
+            "row_kind": "node",
+            "source_node": "",
+            "source_type": "llm",
+            "target_node": "",
+            "target_type": "unknown",
+            "item_count": 1,
+            "avg_latency_ms": 5.0,
+            "total_tokens": 25,
+            "total_cost": 0.0002,
+            "error_count": 0,
+            "trace_count": 1,
+            "trace_count_exact": True,
+            "graph_total_nodes": 2,
+            "aggregate_member_count": 1,
+            "source_endpoint_exact": True,
+            "target_endpoint_exact": True,
+        },
+        {
+            "row_kind": "hierarchy",
+            "source_node": "root",
+            "source_type": "agent",
+            "target_node": "",
+            "target_type": "llm",
+            "item_count": 1,
+            "avg_latency_ms": 5.0,
+            "total_tokens": 25,
+            "total_cost": 0.0002,
+            "error_count": 0,
+            "trace_count": 1,
+            "trace_count_exact": True,
+            "graph_total_nodes": 2,
+            "aggregate_member_count": 1,
+            "source_endpoint_exact": True,
+            "target_endpoint_exact": True,
+        },
+    ]
+
+    payload = builder.format_result(rows)
+    unnamed_node = next(node for node in payload["nodes"] if node["id"] == "llm:")
+    assert unnamed_node["name"] == "(unnamed)"
+    assert unnamed_node["type"] == "llm"
+    assert payload["edges"][0]["source"] == "agent:root"
+    assert payload["edges"][0]["target"] == "llm:"
+
+    serializer = TraceAgentGraphResultSerializer(data=payload)
+    assert serializer.is_valid(), serializer.errors

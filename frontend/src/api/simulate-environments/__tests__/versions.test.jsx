@@ -43,6 +43,9 @@ const {
   useValidateDrafts,
   useDiscardDraft,
   useEditActor,
+  useHandEdit,
+  useUndoHandEdit,
+  draftFromApi,
   useSetFileRole,
   useActorCheck,
   checkActor,
@@ -2460,5 +2463,209 @@ describe("useDecideChanges", () => {
         true,
       );
     }
+  });
+});
+
+describe("hand edits", () => {
+  const HAND_EDIT = {
+    id: "0123456789abcdef0123456789abcdef",
+    kind: "rule",
+    op: "edit",
+    summary: "Reworded rule R2",
+    at: "2026-12-22T09:00:00Z",
+    by: { id: "u1", name: "Asha" },
+  };
+  const DRAFTS = {
+    environment: {
+      id: "d1",
+      label: "v3",
+      status: "draft",
+      revision: 5,
+      hand_edits: [HAND_EDIT],
+    },
+    suite: null,
+  };
+  const reject = (error, statusCode, message = "Refused.") =>
+    Object.assign(new Error(message), { error, statusCode, message });
+
+  it("keeps a draft's hand edits, with who made each by name", () => {
+    expect(draftFromApi(DRAFTS.environment).handEdits).toEqual([
+      {
+        id: HAND_EDIT.id,
+        kind: "rule",
+        op: "edit",
+        summary: "Reworded rule R2",
+        at: "2026-12-22T09:00:00Z",
+        by: "Asha",
+      },
+    ]);
+    expect(draftFromApi({ id: "d2" }).handEdits).toEqual([]);
+  });
+
+  it("posts a rule reword with exactly its key, text and revision, and seeds the drafts with the answer", async () => {
+    axios.post.mockResolvedValue({ data: DRAFTS });
+    client.setQueryData(["harness-environment", "env-1"], { id: "env-1" });
+    const { result } = renderHook(() => useHandEdit("env-1"), { wrapper });
+    await act(() =>
+      result.current.mutateAsync({
+        revision: 4,
+        kind: "rule",
+        op: "edit",
+        key: "Only refund verified callers. ",
+        text: "Only refund callers who passed verification.",
+      }),
+    );
+    expect(axios.post).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/env-1/drafts/hand-edits/",
+      {
+        expected_revision: 4,
+        kind: "rule",
+        op: "edit",
+        key: "Only refund verified callers. ",
+        text: "Only refund callers who passed verification.",
+      },
+    );
+    const cached = client.getQueryData(draftsKey("env-1"));
+    expect(cached).toEqual(DRAFTS);
+    expect(toDrafts(cached).environment.handEdits[0]).toEqual({
+      id: HAND_EDIT.id,
+      kind: "rule",
+      op: "edit",
+      summary: "Reworded rule R2",
+      at: "2026-12-22T09:00:00Z",
+      by: "Asha",
+    });
+    expect(
+      client.getQueryState(["harness-environment", "env-1"]).isInvalidated,
+    ).toBe(true);
+  });
+
+  it("posts a one-field tool edit as tool_fields, with no text", async () => {
+    axios.post.mockResolvedValue({ data: DRAFTS });
+    const { result } = renderHook(() => useHandEdit("env-1"), { wrapper });
+    await act(() =>
+      result.current.mutateAsync({
+        revision: 0,
+        kind: "tool",
+        op: "edit",
+        key: "issue_refund",
+        toolFields: { effects: "adds a refund row" },
+      }),
+    );
+    expect(axios.post.mock.lastCall[1]).toEqual({
+      expected_revision: 0,
+      kind: "tool",
+      op: "edit",
+      key: "issue_refund",
+      tool_fields: { effects: "adds a refund row" },
+    });
+  });
+
+  it("sends no key for the objective or an addition, and no text for a removal", async () => {
+    axios.post.mockResolvedValue({ data: DRAFTS });
+    const { result } = renderHook(() => useHandEdit("env-1"), { wrapper });
+    await act(() =>
+      result.current.mutateAsync({
+        revision: 1,
+        kind: "objective",
+        op: "edit",
+        text: "Refund late orders.",
+      }),
+    );
+    expect(axios.post.mock.lastCall[1]).toEqual({
+      expected_revision: 1,
+      kind: "objective",
+      op: "edit",
+      text: "Refund late orders.",
+    });
+    await act(() =>
+      result.current.mutateAsync({
+        revision: 1,
+        kind: "use_case",
+        op: "add",
+        text: "Cancel a booking",
+      }),
+    );
+    expect(axios.post.mock.lastCall[1]).toEqual({
+      expected_revision: 1,
+      kind: "use_case",
+      op: "add",
+      text: "Cancel a booking",
+    });
+    await act(() =>
+      result.current.mutateAsync({
+        revision: 1,
+        kind: "tool",
+        op: "remove",
+        key: "issue_refund",
+      }),
+    );
+    expect(axios.post.mock.lastCall[1]).toEqual({
+      expected_revision: 1,
+      kind: "tool",
+      op: "remove",
+      key: "issue_refund",
+    });
+  });
+
+  it("reads the drafts again after a draft_changed refusal", async () => {
+    axios.post.mockRejectedValue(reject("draft_changed", 409));
+    client.setQueryData(draftsKey("env-1"), DRAFTS);
+    const { result } = renderHook(() => useHandEdit("env-1"), { wrapper });
+    await act(async () => {
+      await result.current
+        .mutateAsync({ revision: 4, kind: "objective", op: "edit", text: "x" })
+        .catch(() => {});
+    });
+    expect(client.getQueryState(draftsKey("env-1")).isInvalidated).toBe(true);
+  });
+
+  it("reads the environment again when the edit's target is gone", async () => {
+    axios.post.mockRejectedValue(
+      reject("hand_edit_target_not_found", 404, "Gone."),
+    );
+    client.setQueryData(["harness-environment", "env-1"], { id: "env-1" });
+    const { result } = renderHook(() => useHandEdit("env-1"), { wrapper });
+    await act(async () => {
+      await result.current
+        .mutateAsync({
+          revision: 4,
+          kind: "rule",
+          op: "remove",
+          key: "Gone rule",
+        })
+        .catch(() => {});
+    });
+    expect(
+      client.getQueryState(["harness-environment", "env-1"]).isInvalidated,
+    ).toBe(true);
+  });
+
+  it("undoes one edit with the draft's revision", async () => {
+    axios.post.mockResolvedValue({ data: { environment: null, suite: null } });
+    const { result } = renderHook(() => useUndoHandEdit("env-1"), { wrapper });
+    await act(() =>
+      result.current.mutateAsync({ editId: HAND_EDIT.id, revision: 5 }),
+    );
+    expect(axios.post).toHaveBeenCalledWith(
+      `/simulate/api/harness-environments/env-1/drafts/hand-edits/${HAND_EDIT.id}/undo/`,
+      { expected_revision: 5 },
+    );
+    expect(client.getQueryData(draftsKey("env-1"))).toEqual({
+      environment: null,
+      suite: null,
+    });
+  });
+
+  it("reads the drafts again when the edit to undo is gone", async () => {
+    axios.post.mockRejectedValue(reject("hand_edit_not_found", 404));
+    client.setQueryData(draftsKey("env-1"), DRAFTS);
+    const { result } = renderHook(() => useUndoHandEdit("env-1"), { wrapper });
+    await act(async () => {
+      await result.current
+        .mutateAsync({ editId: HAND_EDIT.id, revision: 5 })
+        .catch(() => {});
+    });
+    expect(client.getQueryState(draftsKey("env-1")).isInvalidated).toBe(true);
   });
 });

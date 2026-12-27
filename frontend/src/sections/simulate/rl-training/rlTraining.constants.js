@@ -18,6 +18,8 @@ export const RL_TRAINING_COPY = {
   emptyBody: "RL training runs on chat environments. Build one in Environment.",
   toggle: (open, name) => `${open ? "Collapse" : "Expand"} ${name}`,
   notLocked: "Not locked",
+  readyBadge: "Ready",
+  readyEnvironment: "Ready environment",
   locked: (label, at) =>
     at ? `${label} · locked ${format(new Date(at), "MMM d")}` : label,
   noRuns: (lock) => `No runs yet · ${lock}`,

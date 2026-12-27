@@ -14,12 +14,19 @@ export const CONNECTED_AGENT_FILTERS = [
   "observe",
 ];
 
+const AGENT_OPTIONS_VIEW = "options";
+
 export const connectedAgentsQueryKey = ({
   page,
   pageSize,
   search,
   filters,
-}) => ["agents", "connected", { page, pageSize, search, filters }];
+  view,
+}) => [
+  "agents",
+  "connected",
+  { page, pageSize, search, filters, ...(view && { view }) },
+];
 
 // The list takes a 1-based page; the table keeps a 0-based one. Unknown
 // params are a 400, so send only these.
@@ -28,9 +35,15 @@ export const buildConnectedAgentsParams = ({
   pageSize,
   search,
   filters,
+  view,
 }) => {
   const q = (search || "").trim();
-  const params = { page: page + 1, limit: pageSize, ...(q && { search: q }) };
+  const params = {
+    page: page + 1,
+    limit: pageSize,
+    ...(q && { search: q }),
+    ...(view && { view }),
+  };
   CONNECTED_AGENT_FILTERS.forEach((key) => {
     if (filters?.[key]?.length) params[key] = filters[key];
   });
@@ -113,25 +126,34 @@ export const fetchAllConnectedAgents = async ({
 };
 
 export function useConnectedAgents(
-  { page, pageSize, search, filters },
-  { refetchOnWindowFocus, enabled } = {},
+  { page, pageSize, search, filters, optionsOnly = false },
+  { refetchOnMount, refetchOnWindowFocus, enabled, staleTime } = {},
 ) {
+  const view = optionsOnly ? AGENT_OPTIONS_VIEW : undefined;
   return useQuery({
     // ConnectedAgentsView shows a failed read as its own inline error, so it
     // raises no toast.
     meta: { errorHandled: true },
-    queryKey: connectedAgentsQueryKey({ page, pageSize, search, filters }),
+    queryKey: connectedAgentsQueryKey({
+      page,
+      pageSize,
+      search,
+      filters,
+      view,
+    }),
     queryFn: () =>
       page === "all"
         ? fetchAllConnectedAgents({ pageSize, search, filters })
-        : fetchConnectedAgents({ page, pageSize, search, filters }),
+        : fetchConnectedAgents({ page, pageSize, search, filters, view }),
     select: (d) => ({
       items: (d.results ?? []).map(mapConnectedAgent),
       total: d.count ?? 0,
     }),
     placeholderData: keepPreviousData,
+    ...(refetchOnMount !== undefined && { refetchOnMount }),
     ...(refetchOnWindowFocus !== undefined && { refetchOnWindowFocus }),
     ...(enabled !== undefined && { enabled }),
+    ...(staleTime !== undefined && { staleTime }),
   });
 }
 

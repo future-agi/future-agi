@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Box,
@@ -15,41 +15,77 @@ import {
   Typography,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
+import LoadFailedState from "src/components/load-failed-state";
 import Section from "src/components/section";
 import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
-import { getBillingV2Endpoint } from "./retentionConstants";
+import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
+import { creditKeys } from "./gateway-credits/api";
+import { CARD_UNREADABLE_TEXT } from "./gateway-credits/autoReloadConsent";
+import {
+  agreementStands,
+  reloadChargesFrom,
+  reloadReasonText,
+} from "./reloadReason";
+import {
+  cardsUnread,
+  dailyLimitText,
+  nextCard,
+  nextLimitText,
+  RELOAD_SETTINGS_KEY,
+  reloadSettingsEndpoint,
+  useReloadSettings,
+} from "./reloadSettings";
+import { getHttpStatus } from "./retentionConstants";
 
-const AUTO_RELOAD_ENDPOINT = () => getBillingV2Endpoint("autoReload");
-
-// Reasons the server stores when a reload charge fails and turns it off.
-// Stripe card codes (card_declined, insufficient_funds, ...) mean a decline.
-const GENERIC_FAILURE_REASON =
-  /^(settings_changed|payment_intent_|stripe_refused_)/;
-
-function reloadFailureMessage(reason) {
-  if (reason === "authentication_required") {
-    return "Automatic reload was turned off because your bank asked to confirm the last automatic charge. Add credits manually or use another card, then turn automatic reload back on.";
+// The card and the daily limits of a reload that is on.
+function runningReloadText(data) {
+  const parts = [];
+  // A reload from before these settings names no card here and has no daily
+  // limits: what holds after a save is said below.
+  if (!data.reload_payment_method) return "";
+  if (data.reload_payment_method.last4) {
+    parts.push(
+      `Charges your card ending in ${data.reload_payment_method.last4}.`,
+    );
   }
-  if (GENERIC_FAILURE_REASON.test(reason)) {
-    return "Automatic reload was turned off because the last automatic charge did not go through. Check your payment method, then turn automatic reload back on.";
-  }
-  return "Automatic reload was turned off because your card was declined. Update your payment method, then turn automatic reload back on.";
+  const limits = dailyLimitText(
+    data.daily_count_cap,
+    data.daily_amount_cap_usd,
+  );
+  if (limits) parts.push(limits);
+  return parts.join(" ");
+}
+
+// Reload keeps charging the card it was agreed for, not a newer default card.
+const chargesOtherCard = (data) =>
+  Boolean(
+    data.enabled &&
+      data.reload_payment_method?.id &&
+      data.default_payment_method_id &&
+      data.reload_payment_method.id !== data.default_payment_method_id,
+  );
+
+function agreedCardText(data) {
+  const last4 = data.reload_payment_method?.last4;
+  const card = last4 ? `your card ending in ${last4}` : "a card";
+  return `Automatic reload was agreed for ${card}, which is not your default card.`;
 }
 
 const DEFAULT_CONSENT_VERSION = "auto-reload-v1";
 const DEFAULT_CONSENT_TERMS =
   "I authorize Future AGI to charge my saved payment method for the selected auto-reload amount whenever my credit balance is at or below the selected threshold, subject to configured limits.";
 
+const RELOAD_EDIT_REASON =
+  "Only an organization Owner or Admin can change automatic credit reload.";
+
 export default function AutoReloadSettingsCard() {
   const queryClient = useQueryClient();
+  const { canEdit } = useGatewayAdmin();
+  const reasonId = useId();
+  const describedBy = canEdit ? undefined : reasonId;
 
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ["v2-auto-reload"],
-    queryFn: () => axios.get(AUTO_RELOAD_ENDPOINT()),
-    select: (res) => res?.data?.result ?? null,
-    retry: false,
-  });
+  const { data, isLoading, error, refetch, isRefetching } = useReloadSettings();
 
   const [enabled, setEnabled] = useState(false);
   const [thresholdUsd, setThresholdUsd] = useState("5");
@@ -57,25 +93,37 @@ export default function AutoReloadSettingsCard() {
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
+  // Only a change of what is saved replaces what somebody typed. The settings
+  // are also read again when a card changes on the same page.
+  const saved = data ? Boolean(data.enabled) : null;
+  const savedThreshold = data?.threshold_usd;
+  const savedAmount = data?.amount_usd;
+  useEffect(() => {
+    if (saved === null) return;
+    setEnabled(saved);
+    if (savedThreshold != null) setThresholdUsd(String(savedThreshold));
+    if (savedAmount != null) setAmountUsd(String(savedAmount));
+  }, [saved, savedThreshold, savedAmount]);
+
   useEffect(() => {
     if (!data) return;
-    setEnabled(Boolean(data.enabled));
-    if (data.threshold_usd != null) {
-      setThresholdUsd(String(data.threshold_usd));
-    }
-    if (data.amount_usd != null) {
-      setAmountUsd(String(data.amount_usd));
-    }
-    setConsentAccepted(Boolean(data.enabled));
+    // Given before, for this card, by a person whose word still counts.
+    setConsentAccepted(
+      Boolean(data.enabled && data.reload_payment_method) &&
+        agreementStands(data.idle_reason) &&
+        !chargesOtherCard(data),
+    );
   }, [data]);
 
   const saveMutation = useMutation({
-    mutationFn: (payload) => axios.put(AUTO_RELOAD_ENDPOINT(), payload),
+    mutationFn: (payload) => axios.put(reloadSettingsEndpoint(), payload),
     onSuccess: (res) => {
       const updated = res?.data?.result;
       setErrorMessage("");
-      queryClient.setQueryData(["v2-auto-reload"], res);
-      queryClient.invalidateQueries({ queryKey: ["v2-auto-reload"] });
+      queryClient.setQueryData(RELOAD_SETTINGS_KEY, res);
+      queryClient.invalidateQueries({ queryKey: RELOAD_SETTINGS_KEY });
+      // The form of the gateway credits shows the same reload.
+      queryClient.invalidateQueries({ queryKey: creditKeys.all });
       enqueueSnackbar(
         updated?.enabled
           ? "Automatic credit reload enabled"
@@ -85,6 +133,8 @@ export default function AutoReloadSettingsCard() {
     },
     onError: (err) => {
       const msg =
+        // The shared client rejects with the answer's body itself.
+        err?.result ||
         err?.response?.data?.result ||
         err?.response?.data?.message ||
         err?.message ||
@@ -97,8 +147,17 @@ export default function AutoReloadSettingsCard() {
     return <Skeleton variant="rounded" height={160} />;
   }
 
-  if (isError || !data) {
-    return null;
+  if (!data) {
+    // Not served here, or not for this person: no card. Any other failure has
+    // to say so, or it reads as "nothing is set".
+    if (!error || [403, 404, 501].includes(getHttpStatus(error))) return null;
+    return (
+      <LoadFailedState
+        title="Automatic credit reload couldn't be loaded"
+        onRetry={refetch}
+        retrying={isRefetching}
+      />
+    );
   }
 
   const consentVersion = data.consent_version || DEFAULT_CONSENT_VERSION;
@@ -112,8 +171,34 @@ export default function AutoReloadSettingsCard() {
     data.available === false ||
     data.auto_reload_available === false ||
     isManagedModelsDisabled;
-  const lastFailureReason =
-    !isAutoReloadUnavailable && !data.enabled ? data.last_failure_reason : null;
+  const reasonText = isAutoReloadUnavailable
+    ? ""
+    : reloadReasonText(
+        data.enabled ? data.idle_reason : data.last_failure_reason,
+        {
+          enabled: data.enabled,
+          canTurnOn: canEdit,
+          hasCard: hasPaymentMethod,
+        },
+      );
+  const runningText =
+    isAutoReloadUnavailable || !data.enabled || !agreementStands(data.idle_reason)
+      ? ""
+      : runningReloadText(data);
+
+  // Said before anybody agrees, unless the save changes neither the card nor the
+  // limits that `runningText` names.
+  const unread = cardsUnread(data);
+  const last4 = nextCard(data)?.last4;
+  const changesTerms =
+    !runningText ||
+    chargesOtherCard(data) ||
+    Number(amountUsd) !== Number(data.amount_usd);
+  const from = reloadChargesFrom(data.enabled ? data.idle_reason : null);
+  const nextText =
+    last4 && changesTerms && Number(amountUsd) > 0
+      ? `${from}, a reload charges your card ending in ${last4}. ${nextLimitText(data, amountUsd)}`.trim()
+      : "";
 
   const handleSave = () => {
     setErrorMessage("");
@@ -180,16 +265,20 @@ export default function AutoReloadSettingsCard() {
           </Stack>
           <Typography variant="body2" color="text.secondary">
             Automatically top up your credit wallet when your balance drops to
-            or below your threshold. Your single credit wallet (including $10
-            sign-up + $10 card-verified credits on your first organization)
-            applies across all platform usage.
+            or below your threshold. Your single credit wallet applies across
+            all platform usage.
           </Typography>
+          {!canEdit && (
+            <Typography id={reasonId} variant="caption" color="text.secondary">
+              {RELOAD_EDIT_REASON}
+            </Typography>
+          )}
         </Box>
         <FormControlLabel
           control={
             <Switch
               checked={enabled}
-              disabled={isAutoReloadUnavailable}
+              disabled={!canEdit || isAutoReloadUnavailable}
               onChange={(e) => {
                 setEnabled(e.target.checked);
                 setErrorMessage("");
@@ -198,6 +287,7 @@ export default function AutoReloadSettingsCard() {
                 "aria-label": isAutoReloadUnavailable
                   ? "Enable automatic credit reload (unavailable)"
                   : "Enable automatic credit reload",
+                "aria-describedby": describedBy,
               }}
             />
           }
@@ -219,15 +309,34 @@ export default function AutoReloadSettingsCard() {
         </Alert>
       )}
 
-      {lastFailureReason && (
+      {reasonText && (
         <Alert severity="warning" sx={{ mb: 2 }}>
-          {reloadFailureMessage(lastFailureReason)}
+          {reasonText}
         </Alert>
       )}
 
       {errorMessage && (
         <Alert severity="error" sx={{ mb: 2 }}>
           {errorMessage}
+        </Alert>
+      )}
+
+      {runningText && (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          {runningText}
+        </Typography>
+      )}
+
+      {canEdit && !isAutoReloadUnavailable && enabled && chargesOtherCard(data) && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          {agreedCardText(data)} The next change you save moves automatic
+          reload to your default card, so it needs the authorization below.
+        </Alert>
+      )}
+
+      {enabled && unread && !isAutoReloadUnavailable && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {CARD_UNREADABLE_TEXT}
         </Alert>
       )}
 
@@ -265,7 +374,12 @@ export default function AutoReloadSettingsCard() {
               fullWidth
               value={thresholdUsd}
               onChange={(e) => setThresholdUsd(e.target.value)}
-              inputProps={{ min: minThreshold, step: "1" }}
+              disabled={!canEdit}
+              inputProps={{
+                min: minThreshold,
+                step: "1",
+                "aria-describedby": describedBy,
+              }}
             />
             <TextField
               label="Auto-reload amount (USD)"
@@ -274,7 +388,12 @@ export default function AutoReloadSettingsCard() {
               fullWidth
               value={amountUsd}
               onChange={(e) => setAmountUsd(e.target.value)}
-              inputProps={{ min: minAmount, step: "5" }}
+              disabled={!canEdit}
+              inputProps={{
+                min: minAmount,
+                step: "5",
+                "aria-describedby": describedBy,
+              }}
             />
           </Stack>
 
@@ -283,7 +402,11 @@ export default function AutoReloadSettingsCard() {
               <Checkbox
                 checked={consentAccepted}
                 onChange={(e) => setConsentAccepted(e.target.checked)}
-                inputProps={{ "aria-label": "Authorize automatic credit reload" }}
+                disabled={!canEdit}
+                inputProps={{
+                  "aria-label": "Authorize automatic credit reload",
+                  "aria-describedby": describedBy,
+                }}
               />
             }
             label={
@@ -292,6 +415,9 @@ export default function AutoReloadSettingsCard() {
               </Typography>
             }
           />
+          {nextText && !isAutoReloadUnavailable && (
+            <Typography variant="body2">{nextText}</Typography>
+          )}
         </Stack>
       )}
 
@@ -300,10 +426,12 @@ export default function AutoReloadSettingsCard() {
           variant="contained"
           size="small"
           onClick={handleSave}
+          aria-describedby={describedBy}
           disabled={
+            !canEdit ||
             isAutoReloadUnavailable ||
             saveMutation.isPending ||
-            (enabled && !hasPaymentMethod)
+            (enabled && (!hasPaymentMethod || unread))
           }
         >
           {saveMutation.isPending ? "Saving..." : "Save auto-reload settings"}

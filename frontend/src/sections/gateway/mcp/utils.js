@@ -4,7 +4,8 @@ export function getMCPServerId(server) {
 
 export function getMCPServerToolCount(server) {
   const count = server?.tool_count ?? server?.toolCount ?? server?.tools;
-  return count == null ? null : Number(count);
+  const known = count != null && Number.isFinite(Number(count));
+  return known ? Number(count) : null;
 }
 
 export function getMCPServerStatusLabel(server) {
@@ -119,10 +120,13 @@ export function serverHealth(health, serverConfig, { statusRead = true } = {}) {
     info: "pending",
     default: "neutral",
   };
-  return {
-    tone: tones[getMCPServerStatusColor(health)] || "neutral",
-    label: getMCPServerStatusLabel(health),
-  };
+  // The gateway keeps serving with the settings that worked until the changed
+  // ones connect.
+  const label =
+    health.healthy === true && health.last_error
+      ? "Healthy, the new settings do not connect"
+      : getMCPServerStatusLabel(health);
+  return { tone: tones[getMCPServerStatusColor(health)] || "neutral", label };
 }
 
 // The host of a server URL, for a compact card; the URL itself when it

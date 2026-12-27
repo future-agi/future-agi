@@ -19,7 +19,10 @@ class AgentccMcpMigrateSecretsVaultCutoffTests(unittest.TestCase):
         mgr = MagicMock()
         mgr.filter.return_value.values_list.return_value.first.side_effect = [ts]
         with patch.object(cmd.MigrationRecorder.Migration, "objects", mgr):
-            self.assertEqual(cmd._cutoff(None), ts)
+            self.assertEqual(
+                cmd._cutoff(None),
+                (ts, "when migration prism.0042_agentcc_mcp_credential was applied"),
+            )
         mgr.filter.assert_called_once_with(
             app="prism", name="0042_agentcc_mcp_credential"
         )
@@ -32,7 +35,10 @@ class AgentccMcpMigrateSecretsVaultCutoffTests(unittest.TestCase):
             ts,
         ]
         with patch.object(cmd.MigrationRecorder.Migration, "objects", mgr):
-            self.assertEqual(cmd._cutoff(None), ts)
+            self.assertEqual(
+                cmd._cutoff(None),
+                (ts, "when migration prism.0035_gateway_v2_control_plane was applied"),
+            )
 
         mgr_empty = MagicMock()
         mgr_empty.filter.return_value.values_list.return_value.first.return_value = None
@@ -43,5 +49,6 @@ class AgentccMcpMigrateSecretsVaultCutoffTests(unittest.TestCase):
                 cmd._cutoff(None)
 
     def test_cutoff_accepts_explicit_iso_servers_before(self):
-        ts = cmd._cutoff("2026-12-12T10:30:00+00:00")
-        self.assertEqual(ts, datetime(2026, 12, 12, 10, 30, tzinfo=UTC))
+        cutoff, source = cmd._cutoff("2026-12-12T10:30:00+00:00")
+        self.assertEqual(cutoff, datetime(2026, 12, 12, 10, 30, tzinfo=UTC))
+        self.assertEqual(source, "from --servers-before")

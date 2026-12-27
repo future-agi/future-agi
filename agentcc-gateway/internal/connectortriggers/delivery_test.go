@@ -350,16 +350,21 @@ func TestTriggerRetrySchedule(t *testing.T) {
 			t.Fatalf("after attempt %d: next=%s ok=%v", completed+1, next, ok)
 		}
 	}
-	for _, completed := range []int{-1, 0, 4, 5} {
+	for _, completed := range []int{-1, 0} {
 		if _, ok := NextAttempt(start, completed, start); ok {
 			t.Fatalf("scheduled after %d completed attempts", completed)
+		}
+	}
+	for now, want := range map[time.Duration]time.Duration{30 * time.Second: 2 * time.Minute, 2 * time.Minute: 5 * time.Minute, time.Hour: 2 * time.Hour, 5*time.Hour + time.Minute: 6 * time.Hour, 24*time.Hour - time.Second: 24 * time.Hour} {
+		if next, ok := NextAttempt(start, 4, start.Add(now)); !ok || !next.Equal(start.Add(want)) {
+			t.Fatalf("at %v: next=%v ok=%v, want %v", now, next.Sub(start), ok, want)
 		}
 	}
 	late := start.Add(20 * time.Second)
 	if next, ok := NextAttempt(start, 1, late); !ok || !next.Equal(late) {
 		t.Fatalf("late worker attempted time travel: %s %v", next, ok)
 	}
-	if _, ok := NextAttempt(start, 1, start.Add(120*time.Second)); ok {
+	if _, ok := NextAttempt(start, 4, start.Add(24*time.Hour)); ok {
 		t.Fatal("retry outlived the total horizon")
 	}
 }

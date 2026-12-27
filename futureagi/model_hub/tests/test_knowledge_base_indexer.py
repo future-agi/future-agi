@@ -23,6 +23,8 @@ from agentic_eval.core.embeddings.serving_client import SERVING_START_HINT
 from model_hub.utils.kb_indexer import (
     KB_EMBEDDINGS_UNAVAILABLE_ERROR,
     KB_INDEX_COL_NAME,
+    KB_SEARCH_DEFAULT_RESULTS,
+    KB_SEARCH_MAX_RESULTS,
     KB_SOURCE_DATASET_KEY,
     KB_TABLE_NAME,
     Chunk,
@@ -470,6 +472,63 @@ class TestSearchAndDelete:
         assert kwargs["threshold"] == 0.35
         # one input_col per query
         assert kwargs["input_cols"] == [KB_INDEX_COL_NAME] * 2
+
+    def test_search_embeds_the_whole_query_and_returns_top_k(self, indexer, mocker):
+        """Runs the real retrieval over a faked vector search, nearest first."""
+        manager = object.__new__(EmbeddingManager)
+        mocker.patch(
+            "agentic_eval.core.embeddings.embedding_manager.serving_available",
+            return_value=True,
+        )
+        nearest = [
+            (
+                f"id-{i}",
+                [0.1],
+                {"item_id": f"item-{i}", KB_INDEX_COL_NAME: f"chunk {i}"},
+                i / 10,
+            )
+            for i in range(8)
+        ]
+        vector_search = mocker.patch.object(
+            manager, "retrieve_rag_based_examples", return_value=nearest
+        )
+        indexer.embedding_manager = manager
+
+        found = indexer.search(
+            kb_id="kb-1", query="refund policy for damaged items", top_k=7
+        )
+
+        vector_search.assert_called_once()
+        assert vector_search.call_args.args[:4] == (
+            "refund policy for damaged items",
+            KB_TABLE_NAME,
+            "kb-1",
+            KB_INDEX_COL_NAME,
+        )
+        assert [chunk[KB_INDEX_COL_NAME] for chunk in found] == [
+            f"chunk {i}" for i in range(7)
+        ]
+
+    @pytest.mark.parametrize(
+        ("asked", "used"),
+        [
+            (3, 3),
+            ("4", 4),
+            (2.0, 2),
+            (0, 1),
+            (-5, 1),
+            (500, KB_SEARCH_MAX_RESULTS),
+            (None, KB_SEARCH_DEFAULT_RESULTS),
+            ("many", KB_SEARCH_DEFAULT_RESULTS),
+        ],
+    )
+    def test_search_makes_any_top_k_usable(self, indexer, asked, used):
+        indexer.search(kb_id="kb-1", query="refund policy", top_k=asked)
+
+        retrieve = indexer._test_embedding_manager.retrieve_avg_rag_based_examples
+        kwargs = retrieve.call_args.kwargs
+        assert kwargs["top_k"] == used
+        assert kwargs["inputs"] == ["refund policy"]
 
     def test_remove_chunks_returns_ids_on_success(self, indexer):
         result = indexer.remove_chunks_from_kb("file-1", "kb-1", "org-1")

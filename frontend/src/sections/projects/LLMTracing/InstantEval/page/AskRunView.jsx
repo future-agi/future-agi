@@ -1503,6 +1503,10 @@ export default function AskRunView({
           : `What do ${subject} have in common?`,
         label,
         source: `Instant eval: ${question.question}`,
+        ...(summary?.window?.from &&
+          summary?.window?.to && {
+            sourceWindow: [summary.window.from, summary.window.to],
+          }),
         // In the hub the report says it came from these answers, with the
         // way back to them.
         ...(inHub && {
@@ -2602,7 +2606,7 @@ export default function AskRunView({
               />
             )}
             <AskChartBoundary name="Timeline" resetKey={summary}>
-              <AskTimeline {...chartProps} />
+              <AskTimeline {...chartProps} selection={selection} />
             </AskChartBoundary>
             <AskChartBoundary name="Patterns" resetKey={summary}>
               <AskPatterns
@@ -2723,6 +2727,10 @@ export default function AskRunView({
             onClose={() => setOpened(null)}
             rowData={{ session_id: opened.id }}
             topic={openedTopicChip}
+            onPrev={() => stepTo(-1)}
+            onNext={() => stepTo(1)}
+            hasPrev={openedAt > 0}
+            hasNext={openedAt >= 0 && openedAt < tableRows.length - 1}
           />
         </Suspense>
       )}

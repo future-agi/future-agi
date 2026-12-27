@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 const (
@@ -56,40 +58,21 @@ type CodexReasoningConfig struct {
 
 // CodexResponsesRequest is the request payload sent to chatgpt.com/backend-api/codex/responses.
 //
-// There is no temperature field: the ChatGPT Codex backend does not accept
-// one, so TranslateChatToCodexResponses refuses a non-default temperature
-// instead of dropping it.
+// Chat Completions features the ChatGPT Codex backend does not accept
+// (temperature, an output token limit, audio input and output, file parts,
+// unknown response formats) have no field here: TranslateChatToCodexResponses
+// leaves them out and still sends the call. Many SDKs set a temperature on
+// every request, and the Messages API requires max_tokens.
 type CodexResponsesRequest struct {
-	Model           string                `json:"model"`
-	Instructions    string                `json:"instructions"`
-	Input           []map[string]any      `json:"input"`
-	Tools           []map[string]any      `json:"tools,omitempty"`
-	ToolChoice      json.RawMessage       `json:"tool_choice,omitempty"`
-	MaxOutputTokens *int                  `json:"max_output_tokens,omitempty"`
-	Text            *CodexTextConfig      `json:"text,omitempty"`
-	Reasoning       *CodexReasoningConfig `json:"reasoning,omitempty"`
-	Store           bool                  `json:"store"`
-	Stream          bool                  `json:"stream"`
-}
-
-// codexMinOutputTokens is the smallest max_output_tokens the ChatGPT Codex
-// backend accepts; smaller limits are raised to it rather than refused.
-const codexMinOutputTokens = 16
-
-// codexUnsupported builds the 400 returned for a Chat Completions feature that
-// cannot be sent to a Codex subscription account.
-func codexUnsupported(code, param, what string) *models.APIError {
-	apiErr := &models.APIError{
-		Status:  http.StatusBadRequest,
-		Type:    "invalid_request_error",
-		Code:    code,
-		Message: what + " is not supported for Codex subscription accounts",
-	}
-	if param != "" {
-		p := param
-		apiErr.Param = &p
-	}
-	return apiErr
+	Model        string                `json:"model"`
+	Instructions string                `json:"instructions"`
+	Input        []map[string]any      `json:"input"`
+	Tools        []map[string]any      `json:"tools,omitempty"`
+	ToolChoice   json.RawMessage       `json:"tool_choice,omitempty"`
+	Text         *CodexTextConfig      `json:"text,omitempty"`
+	Reasoning    *CodexReasoningConfig `json:"reasoning,omitempty"`
+	Store        bool                  `json:"store"`
+	Stream       bool                  `json:"stream"`
 }
 
 // CodexUpstreamProvider implements providers.Provider for OpenAI Codex OAuth accounts,
@@ -173,27 +156,13 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 			Message: "model is required for Codex requests",
 		}
 	}
-	if req.Audio != nil {
-		return CodexResponsesRequest{}, codexUnsupported("unsupported_parameter", "audio", "audio output")
-	}
-	for _, m := range req.Modalities {
-		if strings.EqualFold(strings.TrimSpace(m), "audio") {
-			return CodexResponsesRequest{}, codexUnsupported("unsupported_parameter", "modalities", "modalities=audio")
-		}
-	}
-	// 1 is the backend's own default, so dropping it changes nothing.
-	if req.Temperature != nil && *req.Temperature != 1 {
-		return CodexResponsesRequest{}, codexUnsupported("unsupported_parameter", "temperature", "temperature")
-	}
 
 	var sysParts []string
 	input := make([]map[string]any, 0, len(req.Messages))
+	custom := map[string]bool{} // the ids of the calls of custom tools, whose results have a type of their own
 
-	for i, msg := range req.Messages {
+	for _, msg := range models.NormalizeLegacyFunctionCalls(req.Messages) {
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
-		if role != "user" && role != "" && contentHasAudioPart(msg.Content) {
-			return CodexResponsesRequest{}, codexUnsupported("unsupported_content_part", fmt.Sprintf("messages[%d].content", i), "audio input (input_audio)")
-		}
 		switch role {
 		case "system", "developer":
 			text := extractMessagePlainText(msg.Content)
@@ -226,6 +195,15 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 				if callID == "" {
 					callID = models.NewToolCallID()
 				}
+				if custom[callID] = tc.IsCustom(); custom[callID] {
+					input = append(input, map[string]any{
+						"type":    "custom_tool_call",
+						"call_id": callID,
+						"name":    tc.Function.Name,
+						"input":   tc.Function.Arguments,
+					})
+					continue
+				}
 				input = append(input, map[string]any{
 					"type":      "function_call",
 					"call_id":   callID,
@@ -234,8 +212,12 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 				})
 			}
 		case "tool":
+			kind := "function_call_output"
+			if custom[msg.ToolCallID] {
+				kind = "custom_tool_call_output"
+			}
 			input = append(input, map[string]any{
-				"type":    "function_call_output",
+				"type":    kind,
 				"call_id": msg.ToolCallID,
 				"output":  extractMessagePlainText(msg.Content),
 			})
@@ -277,26 +259,15 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 		tools = append(tools, entry)
 	}
 
-	var maxOut *int
-	if req.MaxCompletionTokens != nil && *req.MaxCompletionTokens > 0 {
-		v := *req.MaxCompletionTokens
-		maxOut = &v
-	} else if req.MaxTokens != nil && *req.MaxTokens > 0 {
-		v := *req.MaxTokens
-		maxOut = &v
-	}
-	if maxOut != nil && *maxOut < codexMinOutputTokens {
-		v := codexMinOutputTokens
-		maxOut = &v
-	}
-
 	var textCfg *CodexTextConfig
 	if req.ResponseFormat != nil && strings.TrimSpace(req.ResponseFormat.Type) != "" {
 		fmtCfg, err := translateResponseFormatToCodex(req.ResponseFormat)
 		if err != nil {
 			return CodexResponsesRequest{}, err
 		}
-		textCfg = &CodexTextConfig{Format: fmtCfg}
+		if fmtCfg != nil {
+			textCfg = &CodexTextConfig{Format: fmtCfg}
+		}
 	}
 
 	var reasoningCfg *CodexReasoningConfig
@@ -305,16 +276,15 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 	}
 
 	return CodexResponsesRequest{
-		Model:           model,
-		Instructions:    instructions,
-		Input:           input,
-		Tools:           tools,
-		ToolChoice:      req.ToolChoice,
-		MaxOutputTokens: maxOut,
-		Text:            textCfg,
-		Reasoning:       reasoningCfg,
-		Store:           false,
-		Stream:          true,
+		Model:        model,
+		Instructions: instructions,
+		Input:        input,
+		Tools:        tools,
+		ToolChoice:   req.ToolChoice,
+		Text:         textCfg,
+		Reasoning:    reasoningCfg,
+		Store:        false,
+		Stream:       true,
 	}, nil
 }
 
@@ -366,7 +336,14 @@ func translateUserContentToCodex(raw json.RawMessage) ([]map[string]any, error) 
 			}
 			out = append(out, item)
 		default:
-			return nil, codexUnsupported("unsupported_content_part", "", fmt.Sprintf("content part type %q", part.Type))
+			// Files, audio and other parts cannot be sent: keep any text they
+			// carry, as extractMessagePlainText does, and skip the rest.
+			if part.Text != "" {
+				out = append(out, map[string]any{
+					"type": "input_text",
+					"text": part.Text,
+				})
+			}
 		}
 	}
 	if len(out) == 0 {
@@ -375,6 +352,8 @@ func translateUserContentToCodex(raw json.RawMessage) ([]map[string]any, error) 
 	return out, nil
 }
 
+// translateResponseFormatToCodex maps response_format to text.format. It
+// returns nil for a type the Responses API does not have, which is left out.
 func translateResponseFormatToCodex(rf *models.ResponseFormat) (*CodexTextFormat, error) {
 	t := strings.ToLower(strings.TrimSpace(rf.Type))
 	switch t {
@@ -411,7 +390,7 @@ func translateResponseFormatToCodex(rf *models.ResponseFormat) (*CodexTextFormat
 			Strict: js.Strict,
 		}, nil
 	default:
-		return nil, codexUnsupported("unsupported_response_format", "response_format", fmt.Sprintf("response_format.type %q", rf.Type))
+		return nil, nil
 	}
 }
 
@@ -435,29 +414,6 @@ func parseCodexImageURL(raw json.RawMessage) (url, detail string) {
 	return strings.TrimSpace(obj.URL), strings.TrimSpace(obj.Detail)
 }
 
-// contentHasAudioPart reports whether a message's content array holds an
-// audio part. Non-user messages are sent as plain text, so without this check
-// an audio part there would be dropped without notice.
-func contentHasAudioPart(raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '[' {
-		return false
-	}
-	var parts []struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(raw, &parts) != nil {
-		return false
-	}
-	for _, part := range parts {
-		switch strings.ToLower(strings.TrimSpace(part.Type)) {
-		case "input_audio", "audio":
-			return true
-		}
-	}
-	return false
-}
-
 func extractReasoningEffort(extra map[string]json.RawMessage) string {
 	if len(extra) == 0 {
 		return ""
@@ -477,6 +433,12 @@ func extractReasoningEffort(extra map[string]json.RawMessage) string {
 		}
 	}
 	return ""
+}
+
+// ChatRouteDrops names what the translation leaves out, for the answer's
+// x-agentcc-translation-drops header and the log.
+func (p *CodexUpstreamProvider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
+	return models.RouteAccount, models.OmittedParams(models.RouteAccount, req)
 }
 
 func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatCompletionRequest) (*http.Response, string, error) {
@@ -508,7 +470,7 @@ func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatC
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream")
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
 		return nil, payload.Model, &models.APIError{
 			Status:  http.StatusBadGateway,
@@ -518,11 +480,15 @@ func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatC
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
-		_, _ = io.ReadAll(io.LimitReader(resp.Body, 4096))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		code := "codex_upstream_error"
+		if resp.StatusCode == http.StatusTooManyRequests && codexPlanUsedUp(body, resp.Header) {
+			code = "codex_quota_exceeded"
+		}
 		return nil, payload.Model, &models.APIError{
 			Status:         resp.StatusCode,
 			UpstreamStatus: resp.StatusCode,
-			Code:           "codex_upstream_error",
+			Code:           code,
 			Message:        fmt.Sprintf("OpenAI Codex upstream returned HTTP %d", resp.StatusCode),
 		}
 	}
@@ -545,8 +511,9 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 		toolOrder    []string
 		toolByKey    = make(map[string]*models.ToolCall)
 		usage        *models.Usage
-		finishReason = "stop"
+		finishReason string
 		incomplete   string
+		ended        bool
 	)
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -560,8 +527,11 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 		if data == "" || data == "[DONE]" {
 			continue
 		}
+		if err := answer.Check(data); err != nil {
+			return nil, common.ReadError(err, 0, "codex upstream")
+		}
 		var ev codexSSEEvent
-		if json.Unmarshal([]byte(data), &ev) != nil {
+		if answer.UnmarshalEvent(ctx, data, &ev) != nil {
 			continue
 		}
 		switch ev.Type {
@@ -621,6 +591,7 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 				}
 			}
 		case "response.completed", "response.incomplete":
+			ended = true
 			if ev.Type == "response.incomplete" {
 				incomplete = codexIncompleteFinishReason(ev.Response)
 			}
@@ -640,7 +611,7 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		return nil, readError(err)
 	}
 
 	toolCalls := make([]models.ToolCall, 0, len(toolOrder))
@@ -649,11 +620,15 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 			toolCalls = append(toolCalls, *tc)
 		}
 	}
-	if len(toolCalls) > 0 {
-		finishReason = "tool_calls"
-	}
-	if incomplete != "" {
+	switch {
+	case incomplete != "":
 		finishReason = incomplete
+	case !ended:
+		finishReason = ""
+	case len(toolCalls) > 0:
+		finishReason = "tool_calls"
+	default:
+		finishReason = "stop"
 	}
 
 	var contentRaw json.RawMessage
@@ -699,9 +674,13 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 		}
 		defer resp.Body.Close()
 
+		answered := false // a part of the answer went out
+		size := 0         // of the last event
 		sendChunk := func(chunk models.StreamChunk) bool {
 			select {
 			case chunks <- chunk:
+				answered = answered || chunk.CarriesAnswer()
+				answer.Taken(ctx, chunks, size)
 				return true
 			case <-ctx.Done():
 				return false
@@ -737,9 +716,17 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 			if data == "" || data == "[DONE]" {
 				continue
 			}
+			if err := answer.Check(data); err != nil {
+				sendErr(common.ReadError(err, 0, "codex upstream"))
+				return
+			}
+			size = len(data)
 			var ev codexSSEEvent
-			if json.Unmarshal([]byte(data), &ev) != nil {
+			if answer.UnmarshalEvent(ctx, data, &ev) != nil {
 				continue
+			}
+			if common.ResponsesModelBegun(ev.Type) {
+				models.StreamStarted(ctx)
 			}
 			switch ev.Type {
 			case "response.created":
@@ -941,22 +928,49 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 					return
 				}
 			case "response.failed", "error":
-				sendErr(sanitizeCodexStreamError(ev.Error))
+				failure := sanitizeCodexStreamError(ev.Error)
+				if answered && ev.Response != nil {
+					// The call costs the account what it used until then.
+					failure = failure.WithUsage(ev.Response.ID, codexUsageToModelUsage(ev.Response.Usage))
+				}
+				sendErr(failure)
 				return
 			}
 		}
 		if err := scanner.Err(); err != nil && ctx.Err() == nil {
-			sendErr(err)
+			sendErr(readError(err))
 		}
 	}()
 
 	return chunks, errCh
 }
 
+// readError is err, which ended an answer of an account. When the gateway had let that
+// answer wait for memory, it says nothing about the account (models.NotTheProviders).
+func readError(err error) error {
+	if answer.HasWaited(err) {
+		return common.ReadError(err, 0, "upstream")
+	}
+	return err
+}
+
 type codexSSEError struct {
 	Code    string `json:"code,omitempty"`
 	Type    string `json:"type,omitempty"`
 	Message string `json:"message,omitempty"`
+}
+
+// codexPlanUsedUp reports whether a 429 says that the plan's usage limit is
+// reached. Codex also has limits for some models only, and names the reached one
+// in a header: "codex_<name>" is such a limit, anything else the plan's.
+func codexPlanUsedUp(body []byte, h http.Header) bool {
+	var answer struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	limit := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(h.Get("x-codex-active-limit"))), "-", "_")
+	return json.Unmarshal(body, &answer) == nil && answer.Error.Type == "usage_limit_reached" && !strings.HasPrefix(limit, "codex_")
 }
 
 // sanitizeCodexStreamError maps upstream Codex SSE error payloads to safe,
@@ -1053,29 +1067,34 @@ func codexIncompleteFinishReason(resp *codexResponseBody) string {
 }
 
 type codexUsage struct {
-	InputTokens        int `json:"input_tokens"`
-	OutputTokens       int `json:"output_tokens"`
-	TotalTokens        int `json:"total_tokens"`
+	InputTokens        models.ReportedCount `json:"input_tokens"`
+	OutputTokens       models.ReportedCount `json:"output_tokens"`
+	TotalTokens        models.ReportedCount `json:"total_tokens"`
 	InputTokensDetails *struct {
-		CachedTokens int `json:"cached_tokens"`
-	} `json:"input_tokens_details,omitempty"`
+		CachedTokens     models.ReportedCount `json:"cached_tokens"`
+		CacheWriteTokens models.ReportedCount `json:"cache_write_tokens"`
+	} `json:"input_tokens_details"`
+}
+
+// UnmarshalJSON never fails: a usage of another form reports nothing, and does not cost
+// the answer.
+func (u *codexUsage) UnmarshalJSON(data []byte) error {
+	type plain codexUsage
+	var read plain
+	if json.Unmarshal(data, &read) == nil {
+		*u = codexUsage(read)
+	}
+	return nil
 }
 
 func codexUsageToModelUsage(u *codexUsage) *models.Usage {
 	if u == nil {
 		return nil
 	}
-	total := u.TotalTokens
-	if total == 0 {
-		total = u.InputTokens + u.OutputTokens
-	}
-	out := &models.Usage{
-		PromptTokens:     u.InputTokens,
-		CompletionTokens: u.OutputTokens,
-		TotalTokens:      total,
-	}
-	if u.InputTokensDetails != nil && u.InputTokensDetails.CachedTokens > 0 {
-		out.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens
+	out := models.ReportedUsage(u.InputTokens, u.OutputTokens, u.TotalTokens) // not estimated
+	if u.InputTokensDetails != nil {
+		out.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens.Int()
+		out.PromptDetails.CacheWriteTokens = u.InputTokensDetails.CacheWriteTokens.Int()
 		out.MergeDetails()
 	}
 	return out

@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import { newBackendRequest } from "../../lib/backend-request";
 import { E2E } from "../../lib/env";
 import { flowAnnotation } from "../../lib/flow-meta";
@@ -46,12 +48,14 @@ test(
         "show the Step and Attempts columns with the Columns picker",
         "pick the plan step in the Filters panel and apply it",
         "open the request left in the table and read its Agent section",
+        "close it and export the filtered table as CSV",
       ],
       backendChecks: [
         "each request's agent, attempt and generation fields are stored in PG agentcc_request_log under the org",
         "the outcome event is stored once in PG agentcc_request_outcome under the org it names, though the batch is delivered twice, and is not a request log",
         "the list endpoint filters by run_id and by step",
         "the request without agent fields shows a dash in both columns",
+        "the CSV holds the one filtered request with its agent, step, run and API key name",
       ],
     }),
   },
@@ -67,6 +71,7 @@ test(
     const plain = `e2e-agent-${suffix}-plain`;
     const generationId = `gen-${suffix}`;
     const eventId = `evt-${suffix}`;
+    const keyName = `e2e-agent-${suffix}`;
     await testInfo.attach("agent-context-identity", {
       body: JSON.stringify({
         organizationId: actor.organizationId,
@@ -79,7 +84,7 @@ test(
 
     const created = await actor.api.post<{
       result: { gateway_key_id: string };
-    }>("/agentcc/api-keys/", { name: `e2e-agent-${suffix}` });
+    }>("/agentcc/api-keys/", { name: keyName });
 
     const now = Date.now();
     const entry = (requestId: string, ageMs: number, fields = {}) => ({
@@ -92,7 +97,7 @@ test(
       total_tokens: 42,
       cost: "0.000420",
       timestamp: new Date(now - ageMs).toISOString(),
-      metadata: { org_id: actor.organizationId },
+      metadata: { org_id: actor.organizationId, auth_key_name: keyName },
       ...fields,
     });
     const agent = (step: string) => ({
@@ -249,6 +254,39 @@ test(
       await expect(
         agentSection.getByRole("link", { name: "Open run" }),
       ).toHaveAttribute("href", new RegExp(runId));
+    });
+
+    await test.step("UI: the CSV export holds the agent, step, run and key name", async () => {
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Export", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Export CSV" }).click();
+      const dialog = page.getByRole("dialog", { name: "Export CSV" });
+      await expect(dialog).toContainText("1 request will be exported.", {
+        timeout: UI_READY,
+      });
+      const [download] = await Promise.all([
+        page.waitForEvent("download", { timeout: UI_READY }),
+        dialog.getByRole("button", { name: "Download" }).click(),
+      ]);
+      const [header, ...rows] = (await readFile(await download.path(), "utf8"))
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.split(","));
+      expect(rows).toHaveLength(1);
+      const cell = (column: string) => rows[0][header.indexOf(column)];
+      expect({
+        request_id: cell("request_id"),
+        agent_id: cell("agent_id"),
+        agent_step: cell("agent_step"),
+        agent_run_id: cell("agent_run_id"),
+        api_key_name: cell("api_key_name"),
+      }).toEqual({
+        request_id: planned,
+        agent_id: "e2e-support-bot",
+        agent_step: "plan",
+        agent_run_id: runId,
+        api_key_name: keyName,
+      });
     });
 
     await test.step("API: the step filter returns the row the table shows", async () => {

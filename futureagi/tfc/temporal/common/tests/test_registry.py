@@ -284,6 +284,19 @@ def test_the_ask_engine_jobs_are_registered_with_the_worker():
     assert _ACTIVITY_WRAPPERS[settle_ask_later._activity_name] in short_queue
 
 
+def test_the_trace_delete_retry_is_registered_with_the_worker():
+    """The retry is queued only through a lazy import, so the worker finds it
+    through the registry's own list."""
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_WRAPPERS
+    from tracer.tasks.trace_delete_cascade import retire_ch_only_dependents_task
+
+    assert "tracer.tasks.trace_delete_cascade" in registry.TEMPORAL_ACTIVITY_MODULES
+    # The worker's wrappers are built when a queue's activities are first
+    # asked for, so ask before looking them up.
+    short_queue = registry.get_activities_for_queue("tasks_s")
+    assert _ACTIVITY_WRAPPERS[retire_ch_only_dependents_task.name] in short_queue
+
+
 def test_the_observe_media_purge_jobs_are_registered_with_the_worker():
     """The redaction purge and the prefix sweep are enqueued only through lazy
     imports, so the worker finds them through the registry's own list."""

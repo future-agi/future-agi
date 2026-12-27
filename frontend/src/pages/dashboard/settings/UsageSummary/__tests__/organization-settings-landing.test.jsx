@@ -260,6 +260,18 @@ describe("Usage on cloud with gateway credits", () => {
     expect(screen.queryByText("AI Gateway usage split")).toBeNull();
   });
 
+  it("passes the balance also before the organization opts in to managed models", async () => {
+    h.mode = "cloud";
+    h.ledger = {
+      ...LEDGER_WITH_CREDITS,
+      data: { enabled: false, available_usd: 10, granted_usd: 10 },
+    };
+    openUsageSummaryRoute();
+    expect(
+      await screen.findByText("Platform usage · balance 10"),
+    ).toBeInTheDocument();
+  });
+
   it("passes no balance to a Member, whose role does not read the ledger", async () => {
     h.mode = "cloud";
     h.orgRole = "Member";

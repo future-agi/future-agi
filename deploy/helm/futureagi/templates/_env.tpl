@@ -136,6 +136,16 @@ dig needs a plain map: .Values itself is chartutil.Values, so start from .Values
 {{- else if $v.secrets.omegaEeInternalToken -}}
 {{- $secretEnv = append $secretEnv (dict "name" "OMEGA_EE_INTERNAL_TOKEN" "secret" $chartSecret "key" "OMEGA_EE_INTERNAL_TOKEN") -}}
 {{- end -}}
+{{- if and (include "futureagi.omega.enabled" $root) (dig "osApiKey" "existingSecret" "" $omegaValues) -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_OS_API_KEY" "secret" (dig "osApiKey" "existingSecret" "" $omegaValues) "key" (dig "osApiKey" "secretKey" "key" $omegaValues)) -}}
+{{- else if $v.secrets.omegaOsApiKey -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_OS_API_KEY" "secret" $chartSecret "key" "OMEGA_OS_API_KEY") -}}
+{{- end -}}
+{{- if and (include "futureagi.omega.enabled" $root) (dig "triggerAssertion" "existingSecret" "" $omegaValues) -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_TRIGGER_ASSERTION_SECRET" "secret" (dig "triggerAssertion" "existingSecret" "" $omegaValues) "key" (dig "triggerAssertion" "secretKey" "secret" $omegaValues)) -}}
+{{- else if $v.secrets.omegaTriggerAssertionSecret -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_TRIGGER_ASSERTION_SECRET" "secret" $chartSecret "key" "OMEGA_TRIGGER_ASSERTION_SECRET") -}}
+{{- end -}}
 {{- /* license, email and SSO clients: _enterprise.tpl */ -}}
 {{- $secretEnv = concat $secretEnv (include "futureagi.env.enterpriseSecrets" (dict "root" $root) | fromJsonArray) -}}
 {{- /* Both admin tokens come from the app Secret only, as the gateway reads them. */ -}}
@@ -503,11 +513,7 @@ fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT overrides it. */ -}}
 {{- if $collectorRedis }}{{ $_ := set $plain "FI_AUTH_REDIS_ADDR" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) }}{{ end -}}
 {{- if and $redisTls $trajectoryOn }}{{ $_ := set $plain "FI_REDIS_TLS" "true" }}{{ end -}}
 {{- /* Match backend/worker REDIS_URL DB so collector usage:events reach the billing consumer in every mode. */ -}}
-{{- $usageRedisUrl := dig "extraEnv" "REDIS_URL" "" ($v.worker | default dict) -}}
-{{- if not $usageRedisUrl }}{{- $usageRedisUrl = dig "extraEnv" "REDIS_URL" "" ($v.backend | default dict) -}}{{- end -}}
-{{- if not $usageRedisUrl }}{{- $usageRedisUrl = dig "extraEnv" "REDIS_URL" "" ($v.config | default dict) -}}{{- end -}}
-{{- if not $usageRedisUrl }}{{- $usageRedisUrl = include "futureagi.redis.url" (dict "root" $root "db" 0) -}}{{- end -}}
-{{- $usageRedisNoQuery := regexReplaceAll "[?#].*$" (toString $usageRedisUrl) "" -}}
+{{- $usageRedisNoQuery := regexReplaceAll "[?#].*$" (include "futureagi.redis.usageUrl" $root) "" -}}
 {{- $usageRedisDbMatch := regexFind "/[0-9]+$" $usageRedisNoQuery -}}
 {{- $billingDB := ternary (trimPrefix "/" $usageRedisDbMatch) "0" (ne $usageRedisDbMatch "") -}}
 {{- $_ := set $plain "FI_AUTH_REDIS_DB" (toString $billingDB) -}}
@@ -676,4 +682,23 @@ starting without it (ephemeral vault key, NOTES warns); cloud requires it. */ -}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
 {{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "gateway") }}
+{{- /* The backend writes usage pauses and free limits to its own Redis. Last in
+the list, and after each variable that its address uses: Kubernetes fills in
+only the variables that come earlier. */ -}}
+{{- if and (eq (include "futureagi.usageEvents" $root) "true") (not (hasKey $overrides "AGENTCC_QUOTA_REDIS_URL")) }}
+{{- $usageUrl := include "futureagi.redis.usageUrl" $root -}}
+{{- $backendEnv := merge (dict) ($v.worker.extraEnv | default dict) ($v.backend.extraEnv | default dict) ($v.config.extraEnv | default dict) -}}
+{{- range $ref := regexFindAll "\\$\\([A-Za-z_][A-Za-z0-9_]*\\)" $usageUrl -1 | uniq }}
+{{- $name := $ref | trimPrefix "$(" | trimSuffix ")" }}
+{{- if hasKey $plain $name }}
+{{- else if hasKey $backendEnv $name }}
+- name: {{ $name }}
+  value: {{ get $backendEnv $name | toString | quote }}
+{{- else if and (eq $name "REDIS_PASSWORD") (eq (include "futureagi.redis.auth" $root) "true") }}
+{{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" $name) }}
+{{- end }}
+{{- end }}
+- name: AGENTCC_QUOTA_REDIS_URL
+  value: {{ $usageUrl | quote }}
+{{- end }}
 {{- end -}}

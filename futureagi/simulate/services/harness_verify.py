@@ -591,6 +591,171 @@ def _is_unmeasured_completed_verify(
     )
 
 
+def _parse_uuid_or_none(value: Any) -> UUID | None:
+    if isinstance(value, UUID):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return UUID(value.strip())
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _earliest_timestamp(*timestamps: datetime | None) -> datetime | None:
+    present = [ts for ts in timestamps if ts is not None]
+    return min(present) if present else None
+
+
+def _late_import_pre_stamp_case_pks(
+    cases: Any,
+    cutoff: datetime,
+    *,
+    organization_id: Any,
+) -> set[UUID]:
+    """Return PKs of post-cutoff import cases whose underlying source was already
+    readable by ``cutoff`` (failing closed on missing Postgres-backed sources)."""
+    kind = EvidenceImport.SourceKind
+    late_rows = list(
+        cases.filter(created_at__gt=cutoff)
+        .exclude(evidence_import__source_kind=kind.TRANSCRIPT)
+        .values_list(
+            "pk",
+            "evidence_import__source_kind",
+            "evidence_import__source_issue_id",
+            "source_id",
+            "source_run_id",
+            "source_issue_id",
+        )
+    )
+    if not late_rows:
+        return set()
+
+    dataset_row_ids: set[UUID] = set()
+    failing_run_ids: set[UUID] = set()
+    error_issue_ids: set[UUID] = set()
+    observe_session_ids: set[UUID] = set()
+    observe_trace_ids: set[UUID] = set()
+
+    for (
+        _pk,
+        source_kind,
+        import_issue_id,
+        source_id,
+        source_run_id,
+        case_issue_id,
+    ) in late_rows:
+        if source_kind == kind.DATASET:
+            parsed = _parse_uuid_or_none(source_id)
+            if parsed is not None:
+                dataset_row_ids.add(parsed)
+        elif source_kind == kind.FAILING_CASE:
+            if source_run_id is not None:
+                failing_run_ids.add(source_run_id)
+        elif source_kind == kind.ERROR_FEED:
+            issue_id = case_issue_id or import_issue_id
+            if issue_id is not None:
+                error_issue_ids.add(issue_id)
+        elif source_kind == kind.SESSION:
+            parsed = _parse_uuid_or_none(source_id)
+            if parsed is not None:
+                observe_session_ids.add(parsed)
+        elif source_kind in (kind.TRACE, kind.CALL):
+            parsed = _parse_uuid_or_none(source_id)
+            if parsed is not None:
+                observe_trace_ids.add(parsed)
+
+    row_created: dict[UUID, datetime | None] = {}
+    if dataset_row_ids:
+        from model_hub.models.develop_dataset import Row
+
+        row_created = dict(
+            Row._base_manager.using(DEFAULT_DB_ALIAS)
+            .filter(id__in=dataset_row_ids, dataset__organization_id=organization_id)
+            .values_list("id", "created_at")
+        )
+
+    run_created: dict[UUID, datetime | None] = {}
+    if failing_run_ids:
+        from simulate.models.test_execution import TestExecution
+
+        run_created = dict(
+            TestExecution._base_manager.using(DEFAULT_DB_ALIAS)
+            .filter(id__in=failing_run_ids, run_test__organization_id=organization_id)
+            .values_list("id", "created_at")
+        )
+
+    issue_earliest: dict[UUID, datetime | None] = {}
+    if error_issue_ids:
+        from tracer.models.trace_error_analysis import TraceErrorGroup
+
+        for issue_id, first_seen, created_at in (
+            TraceErrorGroup._base_manager.using(DEFAULT_DB_ALIAS)
+            .filter(id__in=error_issue_ids, project__organization_id=organization_id)
+            .values_list("id", "first_seen", "created_at")
+        ):
+            issue_earliest[issue_id] = _earliest_timestamp(first_seen, created_at)
+
+    session_created: dict[UUID, datetime | None] = {}
+    if observe_session_ids:
+        from tracer.models.trace_session import TraceSession
+
+        session_created = dict(
+            TraceSession._base_manager.using(DEFAULT_DB_ALIAS)
+            .filter(
+                id__in=observe_session_ids, project__organization_id=organization_id
+            )
+            .values_list("id", "created_at")
+        )
+
+    trace_created: dict[UUID, datetime | None] = {}
+    if observe_trace_ids:
+        from tracer.models.trace import Trace
+
+        trace_created = dict(
+            Trace._base_manager.using(DEFAULT_DB_ALIAS)
+            .filter(id__in=observe_trace_ids, project__organization_id=organization_id)
+            .values_list("id", "created_at")
+        )
+
+    pre_stamp_pks: set[UUID] = set()
+    for (
+        pk,
+        source_kind,
+        import_issue_id,
+        source_id,
+        source_run_id,
+        case_issue_id,
+    ) in late_rows:
+        if source_kind == kind.DATASET:
+            parsed = _parse_uuid_or_none(source_id)
+            origin_at = row_created.get(parsed) if parsed is not None else None
+            if origin_at is None or origin_at <= cutoff:
+                pre_stamp_pks.add(pk)
+        elif source_kind == kind.FAILING_CASE:
+            origin_at = (
+                run_created.get(source_run_id) if source_run_id is not None else None
+            )
+            if origin_at is None or origin_at <= cutoff:
+                pre_stamp_pks.add(pk)
+        elif source_kind == kind.ERROR_FEED:
+            issue_id = case_issue_id or import_issue_id
+            origin_at = issue_earliest.get(issue_id) if issue_id is not None else None
+            if origin_at is None or origin_at <= cutoff:
+                pre_stamp_pks.add(pk)
+        elif source_kind == kind.SESSION:
+            parsed = _parse_uuid_or_none(source_id)
+            origin_at = session_created.get(parsed) if parsed is not None else None
+            if origin_at is not None and origin_at <= cutoff:
+                pre_stamp_pks.add(pk)
+        elif source_kind in (kind.TRACE, kind.CALL):
+            parsed = _parse_uuid_or_none(source_id)
+            origin_at = trace_created.get(parsed) if parsed is not None else None
+            if origin_at is not None and origin_at <= cutoff:
+                pre_stamp_pks.add(pk)
+    return pre_stamp_pks
+
+
 def _after_stamp(
     environment: HostedHarnessJob, rows: dict[str, datetime], stamp: datetime
 ) -> list[str]:
@@ -601,9 +766,17 @@ def _after_stamp(
         cases = EvidenceImportCase._base_manager.using(DEFAULT_DB_ALIAS).filter(
             evidence_import__environment_id=environment.pk
         )
-        # Any case of this environment's imports that existed by the margin, in any
-        # status, deleted imports included: a full-access read could have served it.
-        origins = cases.filter(created_at__lte=stamp + READ_STAMP_MARGIN)
+        # Any case of this environment's imports that existed by the margin (or whose
+        # underlying org-readable source already existed by the margin), in any status,
+        # deleted imports included: a full-access read could have served it.
+        cutoff = stamp + READ_STAMP_MARGIN
+        pre_stamp_pks = _late_import_pre_stamp_case_pks(
+            cases, cutoff, organization_id=environment.organization_id
+        )
+        origin_filter = Q(created_at__lte=cutoff)
+        if pre_stamp_pks:
+            origin_filter |= Q(pk__in=pre_stamp_pks)
+        origins = cases.filter(origin_filter)
         # An added case repeating such an origin re-imports what was exposed, however
         # late it was made: the same source (an Observe session or call by its project,
         # a dataset row by its dataset; evidence_import._source_key) or the same

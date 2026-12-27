@@ -6,15 +6,26 @@ import (
 	"fmt"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/translation"
 )
 
+// maxPendingToolBytes bounds the arguments that wait, those of all calls of a stream
+// together: they come before the id or the name of their call.
 const maxPendingToolBytes = 64 * 1024
+
+// maxToolIdentityBytes bounds one id and one name. The signature of the thoughts of
+// Google's models stands in the id: it is as long as one event of theirs allows, and
+// longer by the way it is written.
+const maxToolIdentityBytes = 2 << 20
+
 const maxStreamTools = 128
 
 type streamTool struct {
 	id, name, arguments string
 	block               int
+	waits               int // bytes of arguments that count for maxPendingToolBytes
 	started, stopped    bool
+	read                translation.CallArguments // of all its arguments
 }
 
 // Tool index, not the most recently emitted block, owns each argument delta.
@@ -22,6 +33,9 @@ type streamTool struct {
 func toolDelta(ctx context.Context, state *streamState, tc models.ToolCallDelta, events chan<- []byte) error {
 	if tc.Index < 0 {
 		return fmt.Errorf("negative tool index")
+	}
+	if tc.Custom {
+		return errCustomCall()
 	}
 	if state.tools == nil {
 		state.tools = make(map[int]*streamTool)
@@ -42,22 +56,39 @@ func toolDelta(ctx context.Context, state *streamState, tc models.ToolCallDelta,
 	if tc.Function != nil {
 		name, args = tc.Function.Name, tc.Function.Arguments
 	}
+	// Some providers repeat the id or the name on each piece: that is no other one.
+	id := tc.ID
+	if id == tool.id {
+		id = ""
+	}
+	if name == tool.name {
+		name = ""
+	}
 	if tool.started {
-		if (tc.ID != "" && tc.ID != tool.id) || name != "" {
+		if id != "" || name != "" {
 			return fmt.Errorf("tool identity changed after start")
 		}
+		tool.read.Write(args)
 		emitToolArguments(ctx, events, tool.block, args)
 		return nil
 	}
-	added := len(tc.ID) + len(name) + len(args)
-	if added > maxPendingToolBytes-state.toolBytes {
-		return fmt.Errorf("incomplete tool state exceeds stream limit")
-	}
-	state.toolBytes += added
-	tool.id += tc.ID
+	tool.id += id
 	tool.name += name
+	if max(len(tool.id), len(tool.name)) > maxToolIdentityBytes {
+		return fmt.Errorf("tool identity exceeds stream limit")
+	}
+	begins := tool.id != "" && tool.name != "" && (tool.arguments != "" || args != "")
+	// What goes out at once does not wait: some providers send a call in one piece.
+	if !begins {
+		if len(args) > maxPendingToolBytes-state.toolBytes {
+			return fmt.Errorf("incomplete tool state exceeds stream limit")
+		}
+		state.toolBytes += len(args)
+		tool.waits += len(args)
+	}
 	tool.arguments += args
-	if tool.id != "" && tool.name != "" && tool.arguments != "" {
+	tool.read.Write(args)
+	if begins {
 		startTool(ctx, state, tool, events)
 	}
 	return nil
@@ -79,8 +110,8 @@ func startTool(ctx context.Context, state *streamState, tool *streamTool, events
 		ContentBlock: ContentBlock{Type: "tool_use", ID: tool.id, Name: name, Input: json.RawMessage("{}")},
 	}))
 	emitToolArguments(ctx, events, tool.block, tool.arguments)
-	state.toolBytes -= len(tool.arguments)
-	tool.arguments = ""
+	state.toolBytes -= tool.waits
+	tool.arguments, tool.waits = "", 0
 }
 
 func emitToolArguments(ctx context.Context, events chan<- []byte, block int, args string) {
@@ -109,4 +140,25 @@ func finishTools(ctx context.Context, state *streamState, events chan<- []byte) 
 		tool.stopped = true
 	}
 	return nil
+}
+
+// streamStopReason is the stop_reason of the stream for a finish_reason. A stream with a
+// call that was cut off says max_tokens, also when the provider said something else beside
+// it: the tool runners of the SDKs run the calls of an answer that says tool_use.
+func streamStopReason(state *streamState, finishReason string) string {
+	reason := reverseMapFinishReasonForStream(finishReason)
+	if reason != "refusal" && state.cutInACall() {
+		return "max_tokens"
+	}
+	return reason
+}
+
+// cutInACall reports whether the arguments of a call end in the middle.
+func (s *streamState) cutInACall() bool {
+	for _, tool := range s.tools {
+		if tool.read.CutOff() {
+			return true
+		}
+	}
+	return false
 }

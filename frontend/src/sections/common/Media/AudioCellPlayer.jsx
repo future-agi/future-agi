@@ -1,9 +1,19 @@
-// An audio value in a grid cell: MiniWaveform + duration + ▶ (shown on
-// hover and on focus). Plays on click only, never on hover; one audio at a
-// time app-wide through audioBus; leaving the page (unmount) stops it.
-import React, { useCallback, useEffect, useRef, useState } from "react";
+// An audio value in a grid cell: ▶ + MiniWaveform + duration. The ▶ always
+// shows; the cell is a voice-note pill (grey bars, primary only for the
+// played part); with no peaks
+// to draw, stand-in bars (the app's DummyWaveform pattern, but stable per
+// recording) fill as the audio plays, instead of a flat dashed line. Plays on click only, never on hover; one audio at a time app-wide
+// through audioBus; leaving the page (unmount) stops it.
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import { Box, IconButton, Stack, Typography } from "@mui/material";
+import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { NUM_SX } from "src/sections/common/format/fmt";
@@ -12,10 +22,11 @@ import {
   detachAudio,
   finiteDurationMs,
   isHttpUrl,
+  placeholderPeaks,
   probeAudioMetadata,
 } from "./audioCellMedia";
 import { clockOf } from "./mediaModel";
-import MiniWaveform from "./MiniWaveform";
+import MiniWaveform, { barsOf } from "./MiniWaveform";
 
 let seq = 0;
 
@@ -27,6 +38,7 @@ export default function AudioCellPlayer({
   const url = mediaRef?.url ?? "";
   const initialDurationMs = finiteDurationMs(mediaRef?.duration_ms);
 
+  const theme = useTheme();
   const idRef = useRef(null);
   if (!idRef.current) {
     seq += 1;
@@ -40,6 +52,9 @@ export default function AudioCellPlayer({
   const abortRef = useRef(null);
   const playbackFallbackRef = useRef(false);
   const wantPlayRef = useRef(false);
+  // Where a click on the waveform asked to start, applied once the audio's
+  // duration is known (0–1).
+  const pendingSeekRef = useRef(null);
 
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -47,6 +62,11 @@ export default function AudioCellPlayer({
   const [probed, setProbed] = useState({ url: null, ms: null });
 
   const failed = failedUrl === url;
+  const hasPeaks = barsOf(mediaRef?.peaks, 1).length > 0;
+  const peaks = useMemo(
+    () => (hasPeaks ? mediaRef.peaks : placeholderPeaks(url)),
+    [hasPeaks, mediaRef?.peaks, url],
+  );
   const durationMs =
     initialDurationMs ?? (probed.url === url ? probed.ms : null);
 
@@ -195,6 +215,10 @@ export default function AudioCellPlayer({
       const onLoadedMetadata = () => {
         if (Number.isFinite(audio.duration) && audio.duration >= 0) {
           setProbed({ url, ms: audio.duration * 1000 });
+          if (pendingSeekRef.current != null) {
+            audio.currentTime = pendingSeekRef.current * audio.duration;
+            pendingSeekRef.current = null;
+          }
         }
       };
       const onEnded = () => {
@@ -250,18 +274,40 @@ export default function AudioCellPlayer({
     : playing
       ? "Pause"
       : `Play ${mediaRef?.name ?? "audio"} (click; never on hover)`;
+  // Click on the waveform: jump there (and play if paused).
+  const seek = (event) => {
+    event.stopPropagation();
+    if (!url || failed) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const frac = rect.width
+      ? Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width))
+      : 0;
+    setProgress(frac);
+    const audio = audioRef.current;
+    if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
+      audio.currentTime = frac * audio.duration;
+    } else {
+      pendingSeekRef.current = frac;
+    }
+    if (!playing) toggle(event);
+  };
+
   return (
     <Stack
       direction="row"
       alignItems="center"
       gap={0.75}
+      className="audio-control-btn"
       data-audio-cell={playing ? "playing" : "paused"}
       sx={{
         minWidth: 0,
-        "& .fa-audio-play": { opacity: playing ? 1 : 0 },
-        "&:hover .fa-audio-play, & .fa-audio-play:focus-visible": {
-          opacity: 1,
-        },
+        width: "fit-content",
+        maxWidth: "100%",
+        bgcolor: "action.hover",
+        borderRadius: 999,
+        py: 0.25,
+        pl: 0.5,
+        pr: 1.25,
       }}
     >
       <CustomTooltip show size="small" title={label}>
@@ -274,8 +320,7 @@ export default function AudioCellPlayer({
           sx={{
             p: 0.25,
             flexShrink: 0,
-            border: "1px solid",
-            borderColor: "divider",
+            color: "text.primary",
           }}
         >
           <Iconify
@@ -297,11 +342,17 @@ export default function AudioCellPlayer({
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       ) : (
-        <Box onClick={toggle} sx={{ cursor: "pointer", flexShrink: 0 }}>
+        <Box
+          onClick={seek}
+          data-audio-wave={hasPeaks ? "peaks" : "placeholder"}
+          sx={{ cursor: "pointer", flexShrink: 0 }}
+        >
           <MiniWaveform
-            peaks={mediaRef?.peaks}
+            peaks={peaks}
+            restColor={alpha(theme.palette.text.secondary, 0.5)}
             width={width}
-            height={20}
+            height={14}
+            gap={2}
             progress={progress}
           />
         </Box>

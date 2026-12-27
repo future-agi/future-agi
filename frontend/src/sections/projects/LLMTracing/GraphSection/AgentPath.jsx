@@ -13,7 +13,11 @@ import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import FullscreenGraphDialog from "./FullscreenGraphDialog";
-import { GRAPH_LOADING_MESSAGE } from "src/utils/queryReadState";
+import { isFilterableAgentNode } from "./graphFilterUtils";
+import {
+  AGGREGATION_POLLING_PAUSED_MESSAGE,
+  GRAPH_LOADING_MESSAGE,
+} from "src/utils/queryReadState";
 import {
   PAD,
   COL_WIDTH,
@@ -90,12 +94,17 @@ const SankeyChart = ({ layout, width, height, zoom, onNodeClick, theme }) => {
         </div>
       </div>
     );
+    const isClickable = Boolean(onNodeClick) && isFilterableAgentNode(node);
     nodeElements.push(
       <g
         key={id}
-        className="agent-path-node"
-        style={{ cursor: onNodeClick ? "pointer" : "default" }}
-        onClick={() => onNodeClick?.(node)}
+        className={
+          isClickable
+            ? "agent-path-node agent-path-node--interactive"
+            : "agent-path-node"
+        }
+        style={{ cursor: isClickable ? "pointer" : "default" }}
+        onClick={isClickable ? () => onNodeClick(node) : undefined}
       >
         <rect
           x={x - 4}
@@ -178,8 +187,8 @@ const SankeyChart = ({ layout, width, height, zoom, onNodeClick, theme }) => {
       style={{ display: "block" }}
     >
       <style>{`
-        .agent-path-node:hover .agent-path-hover-bg { fill: ${theme ? alpha(theme.palette.text.primary, 0.04) : "rgba(0,0,0,0.03)"}; }
-        .agent-path-node:hover .agent-path-bar { filter: brightness(0.9); transform-origin: center; }
+        .agent-path-node--interactive:hover .agent-path-hover-bg { fill: ${theme ? alpha(theme.palette.text.primary, 0.04) : "rgba(0,0,0,0.03)"}; }
+        .agent-path-node--interactive:hover .agent-path-bar { filter: brightness(0.9); transform-origin: center; }
       `}</style>
       <g>{flowPaths}</g>
       <g>{nodeElements}</g>
@@ -200,6 +209,7 @@ const AgentPathInner = ({
   data,
   isLoading,
   isError,
+  pollingPaused = false,
   onNodeClick,
   isFullscreen = false,
   onToggleFullscreen,
@@ -211,10 +221,16 @@ const AgentPathInner = ({
   const [isHovering, setIsHovering] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const layout = useMemo(
-    () => (isLoading || isError || !data ? null : computeSankeyLayout(data)),
-    [data, isError, isLoading],
-  );
+  const { layout, layoutError } = useMemo(() => {
+    if (isLoading || isError || !data) {
+      return { layout: null, layoutError: false };
+    }
+    try {
+      return { layout: computeSankeyLayout(data), layoutError: false };
+    } catch {
+      return { layout: null, layoutError: true };
+    }
+  }, [data, isError, isLoading]);
   const natural = useMemo(() => computeNaturalSize(layout), [layout]);
 
   useEffect(() => {
@@ -284,7 +300,7 @@ const AgentPathInner = ({
     );
   }
 
-  if (isError) {
+  if (isError || layoutError) {
     return (
       <Box
         sx={{
@@ -296,6 +312,23 @@ const AgentPathInner = ({
       >
         <Typography color="text.secondary" variant="body2">
           We couldn&apos;t load the agent path. Please retry in a moment.
+        </Typography>
+      </Box>
+    );
+  }
+
+  if (pollingPaused && !data) {
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          height: 80,
+        }}
+      >
+        <Typography role="status" color="text.secondary" variant="body2">
+          {AGGREGATION_POLLING_PAUSED_MESSAGE}
         </Typography>
       </Box>
     );
@@ -455,6 +488,7 @@ AgentPathInner.propTypes = {
   data: PropTypes.object,
   isLoading: PropTypes.bool,
   isError: PropTypes.bool,
+  pollingPaused: PropTypes.bool,
   onNodeClick: PropTypes.func,
   isFullscreen: PropTypes.bool,
   onToggleFullscreen: PropTypes.func,
@@ -478,6 +512,7 @@ AgentPath.propTypes = {
   data: PropTypes.object,
   isLoading: PropTypes.bool,
   isError: PropTypes.bool,
+  pollingPaused: PropTypes.bool,
   onNodeClick: PropTypes.func,
 };
 

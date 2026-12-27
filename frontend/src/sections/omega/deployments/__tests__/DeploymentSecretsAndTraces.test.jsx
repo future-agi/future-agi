@@ -1,5 +1,6 @@
 import React from "react";
 import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { serializeFilterListForApi } from "src/api/contracts/filter-contract";
@@ -11,9 +12,9 @@ import {
 import DeploymentDetailPage from "../DeploymentDetailPage";
 import {
   DeploymentEnvSecretsPane,
-  DeploymentOverviewMetrics,
   DeploymentTracesPane,
 } from "../detail/DeploymentLiveWorkspace";
+import DeploymentOverview from "../detail/DeploymentOverview";
 import { deploymentPath } from "../lib/links";
 import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
 import { session, workspace } from "./session-mock";
@@ -53,6 +54,18 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+/** What the server sends once a deployment has its own Observe project. */
+const LINKED = {
+  enabled: true,
+  captureContent: true,
+  appliesFromRevision: null,
+  relay: "on",
+  link: "linked",
+  linkError: null,
+  projectId: "proj-prod",
+  projectName: "Production Fleet",
+};
+
 const MOCK_PROJECTS = [
   { id: "proj-prod", name: "Production Fleet", project_type: "observe" },
 ];
@@ -84,8 +97,9 @@ describe("Real deployment secrets, env state, and Observe traces", () => {
       healthProbe: undefined,
       canaryPct: undefined,
       env: undefined,
+      revisions: detailView().revisions.map((item) => ({ ...item, env: {} })),
       secretRefs: [],
-      tracing: { enabled: false, projectId: "", projectName: "", sampleRate: 1 },
+      observe: { enabled: false, captureContent: false, link: "off" },
     });
     const api = fakeApi({
       credentials: vi.fn(async () => []),
@@ -154,12 +168,7 @@ describe("Real deployment secrets, env state, and Observe traces", () => {
       id: ID,
       name: "greeter",
       liveRevision: 4,
-      tracing: {
-        enabled: true,
-        projectId: "proj-prod",
-        projectName: "Production Fleet",
-        sampleRate: 1,
-      },
+      observe: LINKED,
     });
     const traces = Array.from({ length: 5 }, (_, idx) => ({
       trace_id: `trace-${idx + 1}`,
@@ -203,17 +212,11 @@ describe("Real deployment secrets, env state, and Observe traces", () => {
       });
       expect(link.getAttribute("href")).toBe(expectedHref);
     });
-    expect(api.logsList).not.toHaveBeenCalled();
   });
 
   it("Traces & Runs displays Unknown (never HTTP 200) when status is null", async () => {
     const dep = detailView({
-      tracing: {
-        enabled: true,
-        projectId: "proj-prod",
-        projectName: "Production Fleet",
-        sampleRate: 1,
-      },
+      observe: LINKED,
     });
     tracerState.readQuery.mockResolvedValue({
       data: {
@@ -259,12 +262,7 @@ describe("Real deployment secrets, env state, and Observe traces", () => {
     const dep = detailView({
       liveRevision: 4,
       revision: 4,
-      tracing: {
-        enabled: true,
-        projectId: "proj-prod",
-        projectName: "Production Fleet",
-        sampleRate: 1,
-      },
+      observe: LINKED,
     });
     tracerState.readQuery.mockResolvedValue({
       data: {
@@ -303,12 +301,7 @@ describe("Real deployment secrets, env state, and Observe traces", () => {
   it("POST / invoke log lines alone produce 0 rows when Observe has no traces", async () => {
     const dep = detailView({
       liveRevision: 4,
-      tracing: {
-        enabled: true,
-        projectId: "proj-prod",
-        projectName: "Production Fleet",
-        sampleRate: 1,
-      },
+      observe: LINKED,
       logs: [
         {
           ts: new Date().toISOString(),
@@ -322,9 +315,7 @@ describe("Real deployment secrets, env state, and Observe traces", () => {
         },
       ],
     });
-    const api = fakeApi({
-      logsList: vi.fn(async () => dep.logs),
-    });
+    const api = fakeApi();
     tracerState.readQuery.mockResolvedValue({
       data: { status: true, result: { metadata: { total_rows: 0 }, table: [] } },
     });
@@ -334,7 +325,6 @@ describe("Real deployment secrets, env state, and Observe traces", () => {
     await waitFor(() => expect(tracerState.readQuery).toHaveBeenCalledTimes(1));
     expect(await screen.findByTestId("traces-empty-state")).toBeInTheDocument();
     expect(screen.queryAllByTestId(/^trace-row-\d+$/)).toHaveLength(0);
-    expect(api.logsList).not.toHaveBeenCalled();
     expect(screen.getByTestId("deployment-traces-pane")).not.toHaveTextContent(
       "HTTP 200",
     );
@@ -343,14 +333,32 @@ describe("Real deployment secrets, env state, and Observe traces", () => {
     );
   });
 
+  it("does not say that there are no traces when nobody could read them, and reads them again on request", async () => {
+    tracerState.readQuery.mockRejectedValue(new Error("Observe is away."));
+    renderDeployments(
+      <DeploymentTracesPane deployment={detailView({ observe: LINKED })} />,
+      { api: fakeApi() },
+    );
+    expect(await screen.findByTestId("traces-error-alert")).toHaveTextContent(
+      "Observe is away.",
+    );
+    expect(screen.getByTestId("traces-unknown-state")).toHaveTextContent(
+      "The traces of this agent could not be read.",
+    );
+    expect(screen.queryByTestId("traces-empty-state")).toBeNull();
+
+    tracerState.readQuery.mockResolvedValue({
+      data: { status: true, result: { metadata: { total_rows: 0 }, table: [] } },
+    });
+    await userEvent.click(screen.getByTestId("traces-retry"));
+    expect(await screen.findByTestId("traces-empty-state")).toBeInTheDocument();
+    expect(screen.queryByTestId("traces-error-alert")).toBeNull();
+    expect(screen.queryByTestId("traces-unknown-state")).toBeNull();
+  });
+
   it("Traces & Runs degrades gracefully without crashing when Observe trace endpoint is unavailable", async () => {
     const dep = detailView({
-      tracing: {
-        enabled: true,
-        projectId: "proj-prod",
-        projectName: "Production Fleet",
-        sampleRate: 1,
-      },
+      observe: LINKED,
     });
     tracerState.getTracesFn = undefined;
 
@@ -399,7 +407,7 @@ describe("Real deployment secrets, env state, and Observe traces", () => {
     expect(grid).not.toHaveTextContent("/healthz");
     expect(grid).not.toHaveTextContent("zero-downtime");
 
-    renderDeployments(<DeploymentOverviewMetrics deployment={dep} />);
+    renderDeployments(<DeploymentOverview deployment={dep} />);
     expect(screen.getAllByTestId("deployment-metrics-grid")[1]).not.toHaveTextContent(
       "/healthz",
     );

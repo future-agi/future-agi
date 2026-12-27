@@ -40,12 +40,11 @@ from typing import Any
 import structlog
 
 from tracer.services.clickhouse.v2.trajectory_hydration import (
-    DEFAULT_PROBE_ENDPOINT,
     ReadStateProbe,
+    _default_probe,
     _kill_switch,
     _probe_cluster,
     _read_flag,
-    analytics_read_state_probe,
     probe_trajectory_schema,
 )
 from tracer.services.trajectory_seen_contract import (
@@ -101,20 +100,9 @@ class GateReport:
 
 def backend_read_probe() -> ReadStateProbe:
     """The probe on the CH25 endpoint every span reader uses (the readers'
-    default probe). The query service is built on first use, so a broken
-    endpoint shows up as a probe failure."""
-
-    def run(sql: str, params: dict[str, Any], names: tuple[str, ...]):
-        from tracer.services.clickhouse.v2.query_service import (
-            V2AnalyticsQueryService,
-        )
-
-        probe = analytics_read_state_probe(
-            V2AnalyticsQueryService(), endpoint=DEFAULT_PROBE_ENDPOINT
-        )
-        return probe.run(sql, params, names)
-
-    return ReadStateProbe(DEFAULT_PROBE_ENDPOINT, run)
+    default probe). The client is built on first use, so a broken endpoint
+    shows up as a probe failure."""
+    return _default_probe()
 
 
 def legacy_seen_keys_present(client) -> bool:

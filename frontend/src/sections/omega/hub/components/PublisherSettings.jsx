@@ -8,6 +8,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { HANDLE_RE } from "../constants";
+import { formatBytes, formatDate } from "../lib/format";
 import {
   EMAIL_UNVERIFIED,
   useCreatePublisher,
@@ -24,7 +25,9 @@ import TierBadge from "./TierBadge";
 // got no answer (dropped, timed out or cancelled) has no HTTP status and no
 // server code, and a gateway error with no reason reads only "Request failed
 // (502)"; for both, the caller's own sentence says what failed instead.
-const NO_ANSWER = "The Hub registry did not answer; try again in a moment.";
+const AVATAR_MAX = 256 * 1024;
+export const NO_ANSWER =
+  "The Hub registry did not answer; try again in a moment.";
 
 export const problemText = (error, fallback) => {
   const answered = Boolean(error?.status || error?.code);
@@ -223,6 +226,8 @@ export function PublisherProfile({ publisher }) {
   const [saved, setSaved] = useState(false);
   const [form, setForm] = useState(() => formOf(publisher));
   const [evidence, setEvidence] = useState("");
+  const [changing, setChanging] = useState(false);
+  const [replaced, setReplaced] = useState(false);
   const update = useUpdatePublisher(publisher.handle);
   const avatar = useUploadAvatar(publisher.handle);
   const verify = useRequestVerification(publisher.handle);
@@ -231,12 +236,29 @@ export function PublisherProfile({ publisher }) {
   const editButton = useRef(null);
   const firstField = useRef(null);
   const avatarInput = useRef(null);
+  // The size of a picture that was not sent because the server would refuse it.
+  const [tooLarge, setTooLarge] = useState(0);
   useEffect(() => {
     if (editing) firstField.current?.focus();
   }, [editing]);
-  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  const set = (key) => (e) => {
+    if (update.isError) update.reset();
+    setForm((f) => ({ ...f, [key]: e.target.value }));
+  };
+  // The server names the field that it refused, and the message stands there.
+  const wrongField = update.isError ? update.error?.body?.field : null;
+  const wrong = (key, helperText) =>
+    wrongField === key
+      ? {
+          error: true,
+          helperText: NAME_CODES.has(update.error.code)
+            ? problemText(update.error)
+            : update.error.message,
+        }
+      : { helperText };
   const open = () => {
     update.reset();
+    avatar.reset();
     setSaved(false);
     setForm(formOf(publisher));
     setEditing(true);
@@ -312,6 +334,7 @@ export function PublisherProfile({ publisher }) {
             <TierBadge
               tier={publisher.tier}
               verifiedAt={publisher.verifiedAt}
+              entryCount={publisher.entryCount}
             />
           </Box>
           {publisher.bio && (
@@ -398,14 +421,27 @@ export function PublisherProfile({ publisher }) {
             accept="image/png,image/jpeg"
             onChange={(e) => {
               const chosen = e.target.files?.[0];
-              if (chosen) avatar.mutate(chosen);
+              const size = chosen?.size > AVATAR_MAX ? chosen.size : 0;
+              setTooLarge(size);
+              if (size) avatar.reset();
+              else if (chosen) avatar.mutate(chosen);
               e.target.value = "";
             }}
           />
           <Typography typography="s2" color="text.tertiary">
             PNG or JPEG, at most 256 KB. It is saved when you choose it.
           </Typography>
+          {avatar.isSuccess && (
+            <Typography role="status" typography="s1" color="text.secondary">
+              Picture saved.
+            </Typography>
+          )}
         </Box>
+        {tooLarge > 0 && (
+          <Alert severity="error">
+            {`This picture is ${formatBytes(tooLarge)}; the limit is ${formatBytes(AVATAR_MAX)}. Choose a smaller one.`}
+          </Alert>
+        )}
         {avatar.isError && (
           <Alert severity="error">
             {problemText(
@@ -433,6 +469,7 @@ export function PublisherProfile({ publisher }) {
             onChange={set("displayName")}
             inputRef={firstField}
             inputProps={{ maxLength: 60 }}
+            {...wrong("displayName")}
           />
           <TextField
             id={`${ids}-website`}
@@ -440,6 +477,7 @@ export function PublisherProfile({ publisher }) {
             label="Website (https)"
             value={form.website}
             onChange={set("website")}
+            {...wrong("website")}
           />
           <TextField
             id={`${ids}-github`}
@@ -447,7 +485,7 @@ export function PublisherProfile({ publisher }) {
             label="GitHub login"
             value={form.githubLogin}
             onChange={set("githubLogin")}
-            helperText="Shown as a link, never as proof"
+            {...wrong("githubLogin", "Shown as a link, never as proof")}
           />
           <TextField
             id={`${ids}-bio`}
@@ -456,10 +494,10 @@ export function PublisherProfile({ publisher }) {
             value={form.bio}
             onChange={set("bio")}
             inputProps={{ maxLength: 160 }}
-            helperText={`${form.bio.length} / 160`}
+            {...wrong("bio", `${form.bio.length} / 160`)}
           />
         </Box>
-        {update.isError && (
+        {update.isError && !wrongField && (
           <Alert severity="error">
             {problemText(
               update.error,
@@ -500,13 +538,39 @@ export function PublisherProfile({ publisher }) {
           >
             Verified publisher
           </Typography>
-          {publisher.verificationRequested ? (
+          {publisher.verificationRequested && (
             <Typography typography="s1" color="text.secondary">
               Requested. A maintainer will verify or decline it.
+              {replaced &&
+                " The new evidence was sent; it is the one they read."}
             </Typography>
+          )}
+          {publisher.verificationDeclinedAt && (
+            <Typography typography="s1" color="text.secondary">
+              {`Your request was declined on ${formatDate(publisher.verificationDeclinedAt)}. The email says why. You can ask again.`}
+            </Typography>
+          )}
+          {publisher.verificationRequested && !changing ? (
+            <Box>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={() => {
+                  verify.reset();
+                  setReplaced(false);
+                  setChanging(true);
+                }}
+              >
+                Change the evidence
+              </Button>
+            </Box>
           ) : (
             <>
               <Typography typography="s1" color="text.secondary">
+                {publisher.verificationRequested
+                  ? "What you send now takes the place of what you sent before. "
+                  : ""}
                 Show who you are: an email on your company domain, or a page on
                 your site that names this handle.
               </Typography>
@@ -529,15 +593,34 @@ export function PublisherProfile({ publisher }) {
                   )}
                 </Alert>
               )}
-              <Box>
+              <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
                 <Button
                   size="small"
                   variant="outlined"
                   disabled={!evidence.trim() || verify.isPending}
-                  onClick={() => verify.mutate(evidence.trim())}
+                  onClick={() =>
+                    verify.mutate(evidence.trim(), {
+                      onSuccess: () => {
+                        setEvidence("");
+                        setReplaced(publisher.verificationRequested);
+                        setChanging(false);
+                      },
+                    })
+                  }
                 >
-                  Request verification
+                  {publisher.verificationRequested
+                    ? "Send the new evidence"
+                    : "Request verification"}
                 </Button>
+                {publisher.verificationRequested && (
+                  <Button
+                    size="small"
+                    color="inherit"
+                    onClick={() => setChanging(false)}
+                  >
+                    Cancel
+                  </Button>
+                )}
               </Box>
             </>
           )}

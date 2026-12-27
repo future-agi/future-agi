@@ -176,6 +176,8 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "chat_session_id",
         "voice_cost_charged_attempt",
         "text_cost_charged_attempt",
+        "billed_text_tokens",
+        "text_call_usage_receipts",
         "system_engine_costs_verified",
         # Server-owned template-row reconciliation markers used for batch slot
         # deduplication and serializer leak guards.

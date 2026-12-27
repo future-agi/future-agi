@@ -13,6 +13,11 @@ import {
 import PropTypes from "prop-types";
 import React, { useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
+import {
+  cellMetrics,
+  formatMetrics,
+  metricsTitle,
+} from "src/sections/experiment-detail-classic/ExperimentData/experimentRowModel";
 import ErrorLocalizeCard from "src/sections/common/ErrorLocalizeCard";
 import CompositeResultView from "src/sections/evals/components/CompositeResultView";
 import {
@@ -73,6 +78,9 @@ const ViewDetailsModal = ({
 
   const cellValue = evalData?.cell_value;
   const cellMetadata = evalData?.metadata?.cell_metadata;
+  // The judge's own latency · tokens · cost for this score.
+  const evalMetrics = cellMetrics(evalData);
+  const evalMetricsText = formatMetrics(evalMetrics);
   const errorAnalysis = cellMetadata?.error_analysis;
   const normalizedResult = normalizeEvalResult(cellValue);
   const input1 = Array.isArray(errorAnalysis?.input1)
@@ -201,6 +209,17 @@ const ViewDetailsModal = ({
                   ...getStatusColor(cellValue, theme),
                 }}
               />
+            )}
+            {evalMetricsText && (
+              <Typography
+                data-testid="eval-detail-metrics"
+                typography="s3"
+                color="text.disabled"
+                title={metricsTitle(evalMetrics)}
+                sx={{ display: "block", mt: 0.5 }}
+              >
+                {evalMetricsText}
+              </Typography>
             )}
           </Box>
           <Box>

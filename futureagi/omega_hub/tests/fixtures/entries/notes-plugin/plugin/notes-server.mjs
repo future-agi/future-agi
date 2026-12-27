@@ -2,7 +2,6 @@
 // Tools: add_note { text } appends a note, list_notes {} returns every note.
 // Notes live in the JSON file named by NOTES_FILE, or in memory when it is not set.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { createInterface } from "node:readline";
 
 const NOTES_FILE = process.env.NOTES_FILE;
 let memory = [];
@@ -33,7 +32,7 @@ function callTool(name, args) {
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 
-createInterface({ input: process.stdin }).on("line", (line) => {
+function answer(line) {
   const message = JSON.parse(line);
   if (message.id === undefined) return;
   const { id, method, params } = message;
@@ -44,4 +43,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return send(result ? { jsonrpc: "2.0", id, result } : { jsonrpc: "2.0", id, error: { code: -32602, message: `unknown tool ${params?.name}` } });
   }
   send({ jsonrpc: "2.0", id, error: { code: -32601, message: "method not found" } });
+}
+
+// Only "\n" ends a message. node:readline would also cut one at U+2028 and U+2029, which JSON allows in a string.
+let rest = "";
+process.stdin.setEncoding("utf8").on("data", (chunk) => {
+  const lines = (rest + chunk).split("\n");
+  rest = lines.pop();
+  for (const line of lines) if (line.trim() !== "") answer(line);
+}).on("end", () => {
+  if (rest.trim() !== "") answer(rest);
 });

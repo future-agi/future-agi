@@ -79,6 +79,7 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from evaluations.constants import AGENT_EVALUATOR_TYPE_ID, FUTUREAGI_EVAL_TYPES
+from evaluations.usage_step import activity_event_id, scheduled_activity
 from model_hub.constants import (
     CREATE_KB_SDK_CODE,
     MAX_KB_SIZE,
@@ -221,6 +222,7 @@ from model_hub.serializers.develop_dataset_contracts import (
     DatasetColumnRunsStatusResponseSerializer,
     DatasetColumnsMutationResponseSerializer,
     DatasetCopyResponseSerializer,
+    DatasetDetailsResponseSerializer,
     DatasetListQuerySerializer,
     DatasetListResponseSerializer,
     DatasetNamesResponseSerializer,
@@ -278,6 +280,7 @@ from model_hub.services.derived_variable_service import (
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.eval_template_scope import scoped_eval_template
 from model_hub.services.huggingface_access import hub_headers, organization_hub_token
+from model_hub.services.knowledge_base_scope import with_indexed_content
 from model_hub.services.row_activity_writes import row_activity_requests
 from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
@@ -6107,6 +6110,7 @@ class AddDataRowsView(APIView):
                             bucket_name="fi-customer-data-dev",
                             object_key=f"audio/{dataset_id}/{uuid.uuid4()}",
                             org_id=dataset.organization_id,
+                            newly_counted=True,
                         )
                         value_infos: dict[str, Any] = {}
                         column_metadata = {"audio_duration_seconds": duration}
@@ -6510,6 +6514,23 @@ class EditDatasetBehaviorView(APIView):
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     @validated_request(
+        responses={
+            200: DatasetDetailsResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
+    def get(self, request, dataset_id, *args, **kwargs):
+        dataset = get_object_or_404(_request_dataset_queryset(request), id=dataset_id)
+        return self._gm.success_response(
+            {
+                "id": str(dataset.id),
+                "name": dataset.name,
+                "description": dataset.description or "",
+                "tags": list(dataset.tags or []),
+            }
+        )
+
+    @validated_request(
         request_serializer=DatasetBehaviorRequestSerializer,
         responses={
             200: DevelopDatasetMessageResponseSerializer,
@@ -6544,6 +6565,12 @@ class EditDatasetBehaviorView(APIView):
                             get_error_message("DATASET_NAME_EXISTS")
                         )
                     dataset.name = dataset_name
+
+            if "description" in request.validated_data:
+                dataset.description = request.validated_data["description"]
+            if "tags" in request.validated_data:
+                # Drop repeats, keep the order the user gave.
+                dataset.tags = list(dict.fromkeys(request.validated_data["tags"]))
 
             # Get all valid column IDs for this dataset once (for both column_order and column_config validation)
             valid_column_ids = set(
@@ -6948,6 +6975,7 @@ class UpdateCellValueView(APIView):
                             ),
                             org_id=dataset_org_id
                             or getattr(cell.dataset, "organization_id", None),
+                            newly_counted=True,
                         )
                         value_infos = (
                             json.loads(cell.value_infos) if cell.value_infos else {}
@@ -7984,6 +8012,10 @@ class DatatypeConverter:
                 ),
                 org_id=getattr(cell.dataset, "organization_id", None)
                 or self._resolve_organization_id(),
+                newly_counted=True,
+                usage_event_id=activity_event_id(
+                    scheduled_activity(), "audio_conversion", getattr(cell, "id", None)
+                ),
             )
             return audio_url, {}
         except Exception as e:
@@ -9598,6 +9630,27 @@ class EditAndRunUserEvalView(APIView):
                                 get_error_message("EVAL_NAME_EXISTS")
                             )
 
+                from model_hub.services.dataset_eval_version_selection import (
+                    selected_dataset_eval_version,
+                )
+
+                has_selection = "pinned_version_id" in request_data
+                selected_version = None
+                if has_selection and not save_as_template:
+                    accessible_template = (
+                        _request_eval_template_queryset(request)
+                        .filter(id=eval_metric.template_id)
+                        .first()
+                    )
+                    if not accessible_template:
+                        return self._gm.not_found("Eval template not found")
+                    try:
+                        selected_version = selected_dataset_eval_version(
+                            accessible_template, request_data["pinned_version_id"]
+                        )
+                    except ValueError as exc:
+                        return self._gm.bad_request(str(exc))
+
                 if save_as_template:
                     template = eval_metric.template
 
@@ -9709,25 +9762,14 @@ class EditAndRunUserEvalView(APIView):
                 # in lockstep (the invariant).
                 # On save-as, any pinned_version_id in the request belongs to
                 # the source template and must not be applied to the new one.
-                explicit_version_id = request_data.get("pinned_version_id")
-                version_switched = (
-                    not save_as_template
-                    and explicit_version_id
-                    and str(explicit_version_id)
-                    != str(eval_metric.pinned_version_id or "")
-                )
-                if version_switched:
-                    from model_hub.models.evals_metric import EvalTemplateVersion as ETV
-
-                    selected_ver = ETV.objects.filter(
-                        id=explicit_version_id,
-                        eval_template=eval_metric.template,
-                    ).first()
-                    if not selected_ver:
-                        # Raise so the template copy above rolls back.
-                        raise ValueError("Selected version not found")
-                    # Use the selected version as the dedup baseline.
-                    eval_metric.pinned_version = selected_ver
+                if not save_as_template and has_selection:
+                    if selected_version is None:
+                        eval_metric.pinned_version = None
+                    elif str(selected_version.id) != str(
+                        eval_metric.pinned_version_id or ""
+                    ):
+                        # Use the selected version as the dedup baseline.
+                        eval_metric.pinned_version = selected_version
 
                 # Version creation on edit — business logic lives in the service.
                 # Runs whether or not the user switched versions: if config
@@ -10129,6 +10171,22 @@ class AddUserEvalView(CreateAPIView):
             is_composite_eval = (
                 getattr(template, "template_type", "single") == "composite"
             )
+            selected_version = None
+            if not is_composite_eval:
+                from model_hub.services.dataset_eval_version_selection import (
+                    selected_dataset_eval_version,
+                )
+
+                try:
+                    selected_version = selected_dataset_eval_version(
+                        template, request_data.get("pinned_version_id")
+                    )
+                except ValueError as exc:
+                    return self._gm.bad_request(str(exc))
+                if save_as_template and selected_version is not None:
+                    return self._gm.bad_request(
+                        "Save a new template separately before selecting its version"
+                    )
             if is_composite_eval:
                 # Validate a jury binding's mapping and version before any
                 # write (including the save-as-template copy below).
@@ -10281,6 +10339,7 @@ class AddUserEvalView(CreateAPIView):
                 workspace=getattr(request, "workspace", None),
                 dataset_id=id1,
                 template_id=template_id,
+                pinned_version=selected_version,
                 config=validated_data.get("config"),
                 status=(
                     StatusType.EXPERIMENT_EVALUATION.value
@@ -14089,17 +14148,22 @@ class SingleRowEvaluationView(APIView):
 def _run_dataset_evaluation_row(metric_id, row_id, runner_args):
     """Keep initialization and all mutable runner state inside one row's future.
 
+    ``usage_scope`` of the arguments is the scheduled activity that evaluates each
+    metric for each row once. This thread does not see it.
+
     Returns True when the usage limiter declined the row.
     """
     close_old_connections()
     try:
         row_args = dict(runner_args)
+        usage_scope = row_args.pop("usage_scope", None)
         row_args["source_configs"] = copy.deepcopy(row_args.get("source_configs") or {})
         # The task owns the metric lifecycle. A queued row must not reset a
         # stopped metric to RUNNING when its worker eventually starts.
         runner = EvaluationRunner(
             user_eval_metric_id=metric_id, update_metric_status=False, **row_args
         )
+        runner.usage_scope = usage_scope
         return runner.run_evaluation_for_row(row_id)
     finally:
         close_old_connections()
@@ -14230,6 +14294,7 @@ def run_evaluation_task(evaluation_data):
         # Rows of each metric the usage limiter declined.
         declined_counts: defaultdict[str, int] = defaultdict(int)
         reporting_inputs: dict[str, tuple[Any, Any]] = {}
+        usage_scope = scheduled_activity()
         with ThreadPoolExecutor(max_workers=5) as executor:
             for metric_id in metric_ids:
                 metric = metric_map.get(str(metric_id))
@@ -14346,6 +14411,7 @@ def run_evaluation_task(evaluation_data):
                             "version_number", version.version_number
                         )
                     runner_args["source_configs"] = runner_source_configs
+                    runner_args["usage_scope"] = usage_scope
 
                     for row_id in row_ids:
                         future = executor.submit(
@@ -16866,6 +16932,7 @@ class CompareDatasetsStatsView(APIView):
                 row_ids_set = row_ids_by_value[str(cell.value)]
                 row_ids.extend(list(row_ids_set))
 
+            # With no matched rows the stats cover every row (None, not []).
             match stat_type:
                 case "evaluation":
                     template_ids = UserEvalMetric.objects.filter(
@@ -16889,7 +16956,7 @@ class CompareDatasetsStatsView(APIView):
                                             template,
                                             dataset_id,
                                             None,
-                                            row_ids,  # noqa: B023
+                                            row_ids or None,  # noqa: B023
                                         )
                                     ),
                                     templates,
@@ -16908,7 +16975,9 @@ class CompareDatasetsStatsView(APIView):
 
                     response = {}
                     for id in dataset_ids:
-                        final_data = get_prompt_stats(run_prompters, id, row_ids)
+                        final_data = get_prompt_stats(
+                            run_prompters, id, row_ids or None
+                        )
                         response[id] = final_data
 
                     return self._gm.success_response(response)
@@ -18477,7 +18546,10 @@ class ListKnowledgeBaseDetailsView(APIView):
             if search:
                 kbs = kbs.filter(name__icontains=search)
 
-            if status:
+            if status == "indexed":
+                # Usable for synthetic data: at least one file is indexed.
+                kbs = list(with_indexed_content(kbs).values("id", "name"))  # type: ignore[assignment]  # its rows, as below
+            elif status:
                 kbs = list(
                     kbs.filter(status=StatusType.COMPLETED.value).values("id", "name")
                 )

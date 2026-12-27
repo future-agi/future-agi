@@ -5,8 +5,9 @@ import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import OrgConfigEditor from "./OrgConfigEditor";
 import {
   ACTIVE_URL,
-  CREATE_URL,
+  UPDATE_URL,
   createFakeBackend,
+  isCapSave,
 } from "../budgets/admission/testing/serverFake";
 
 // The editor opened on the page's read with inactive caps, and
@@ -81,7 +82,6 @@ vi.mock("./BudgetsConfigTab", async (importOriginal) => {
   };
 });
 
-const UPDATE_URL = "/agentcc/gateways/gw-1/update-config/";
 // Active spellings in the newer read: canonical when present, else the alias.
 const ACTIVE = [
   ["canonical", { admission_caps_enabled: true, policy_revision: 4 }],
@@ -135,7 +135,9 @@ function openOnOlderRead(policy, updateConfig = synced) {
   const backend = createFakeBackend({ config: readOf(5, policy) });
   get.mockImplementation(backend.get);
   post.mockImplementation((url, body, options) =>
-    url === UPDATE_URL ? updateConfig(body) : backend.post(url, body, options),
+    !isCapSave(url, body)
+      ? updateConfig(body)
+      : backend.post(url, body, options),
   );
   const onClose = vi.fn();
   const ui = (initialConfig) => (
@@ -192,7 +194,9 @@ function openOnOlderReadPanelHeld(policy, updateConfig = synced) {
       : backend.get(url, options),
   );
   post.mockImplementation((url, body, options) =>
-    url === UPDATE_URL ? updateConfig(body) : backend.post(url, body, options),
+    !isCapSave(url, body)
+      ? updateConfig(body)
+      : backend.post(url, body, options),
   );
   const onClose = vi.fn();
   const ui = (initialConfig) => (
@@ -251,7 +255,7 @@ describe("a newer read with active caps reaches an editor opened on an inactive 
       expect(post).toHaveBeenCalledTimes(1);
       expect(post).toHaveBeenCalledWith(
         UPDATE_URL,
-        { cost_tracking: { enabled: true } },
+        { cost_tracking: { enabled: true }, expected_version: 4 },
         expect.anything(),
       );
     },
@@ -301,7 +305,7 @@ describe("gateway save-path rules with the newer active read", () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith(
       UPDATE_URL,
-      { cost_tracking: { enabled: true } },
+      { cost_tracking: { enabled: true }, expected_version: 4 },
       expect.anything(),
     );
   });
@@ -347,14 +351,15 @@ describe("gateway save-path rules with the newer active read", () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenLastCalledWith(
       UPDATE_URL,
-      { cost_tracking: { enabled: true } },
+      { cost_tracking: { enabled: true }, expected_version: 4 },
       expect.anything(),
     );
     await save(onClose);
     expect(post).toHaveBeenCalledTimes(2);
+    // No read of version 6 shows that budgets are still those of version 4.
     expect(post).toHaveBeenLastCalledWith(
       UPDATE_URL,
-      { budgets: { org_limit: 7 } },
+      { budgets: { org_limit: 7 }, expected_version: 4 },
       expect.anything(),
     );
     expectNoEnforcementOffPost();
@@ -375,10 +380,9 @@ describe("the newest read decides", () => {
     await screen.findByText("Daily caps inactive");
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith(
-      CREATE_URL,
+      UPDATE_URL,
       expect.objectContaining({
         budgets: expect.objectContaining({
-          enabled: true,
           admission_caps_enabled: false,
           policy_revision: 4,
         }),

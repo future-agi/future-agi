@@ -213,7 +213,7 @@ class StartHelpers(unittest.TestCase):
                 'source "$1"; hand_over_data "$2" 10001 10001', str(data), path=path
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            for sub in ("temporal", "objects", "collector", "telemetry"):
+            for sub in ("temporal", "objects", "collector", "telemetry", "gateway"):
                 self.assertTrue((data / sub).is_dir(), sub)
             changed = set(result.stdout.splitlines())
             self.assertIn("10001:10001", changed)
@@ -226,6 +226,25 @@ class StartHelpers(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, "")
+
+    def test_the_gateway_keeps_its_state_on_the_data_volume(self):
+        setting = re.findall(r"^export AGENTCC_STATE_DIR=.*$", START.read_text(encoding="utf-8"), re.MULTILINE)
+        self.assertEqual(len(setting), 1)
+        show = setting[0] + '; printf %s "$AGENTCC_STATE_DIR"'
+        self.assertEqual(run_bash(show).stdout, "/data/gateway")
+        self.assertEqual(run_bash(show, env={"AGENTCC_STATE_DIR": ""}).stdout, "", "empty turns it off")
+        self.assertEqual(run_bash(show, env={"AGENTCC_STATE_DIR": "/data/x"}).stdout, "/data/x")
+
+    def test_the_gateway_keeps_connected_accounts_on_the_data_volume_when_its_key_stays(self):
+        show = 'source "$1"; resolve_standalone_account_pools; printf %s "${GATEWAY_POOL_STORE_PATH-unset}"'
+        key = {"GATEWAY_POOL_MASTER_KEY": "k" * 44}
+        self.assertEqual(run_bash(show, env=key).stdout, "/data/account-pools.json")
+        self.assertEqual(run_bash(show, env={**key, "GATEWAY_POOL_STORE_PATH": "/data/x.json"}).stdout, "/data/x.json")
+        # With a key made at each start nobody could read the file, and the accounts would not be fetched again.
+        self.assertEqual(run_bash(show, env={"GATEWAY_POOL_MASTER_KEY": ""}).stdout, "unset")
+        self.assertEqual(run_bash(show, env={}).stdout, "unset")
+        lines = START.read_text(encoding="utf-8").splitlines()
+        self.assertLess(lines.index("resolve_standalone_account_pools"), next(at for at, line in enumerate(lines) if line.startswith("exec supervisord")))
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can write anywhere")
     def test_an_unwritable_path_stops_the_start_with_its_name(self):

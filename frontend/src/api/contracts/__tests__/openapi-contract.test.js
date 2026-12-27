@@ -523,6 +523,23 @@ describe("OpenAPI runtime contract", () => {
     ).toBe(false);
   });
 
+  it("checks the privacy mode of a project update", () => {
+    const update = (pii_redaction_mode) =>
+      validateContractedRequestConfig({
+        url: "/tracer/project/update_project_name/",
+        method: "post",
+        data: {
+          project_id: "11111111-1111-4111-8111-111111111111",
+          name: "Checkout",
+          pii_redaction_enabled: true,
+          pii_redaction_mode,
+          pii_custom_rules: [{ name: "id", regex: "ID-1", replacement: "ID" }],
+        },
+      });
+    expect(update("mask_pii")).toMatchObject({ ok: true });
+    expect(update("anything").ok).toBe(false);
+  });
+
   it("does not infer an empty query contract when backend has not declared one", () => {
     const result = validateContractedRequestConfig({
       url: "/v1/internal/licenses?legacy=true",

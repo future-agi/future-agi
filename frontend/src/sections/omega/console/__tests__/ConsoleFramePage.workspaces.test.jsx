@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   switchWorkspace: null,
   fetchAll: null,
   orgRole: null,
+  wsRole: null,
 }));
 vi.mock("../console-chrome-link", () => ({
   useConsoleChrome: () => ({ frameShown: false, setFrameShown: () => {} }),
@@ -28,7 +29,7 @@ vi.mock("src/contexts/OrganizationContext", () => ({
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({
     wsLevel: null,
-    currentWorkspaceRole: "workspace_admin",
+    currentWorkspaceRole: h.wsRole,
     currentWorkspaceId: "ws-a",
     switchWorkspace: h.switchWorkspace,
   }),
@@ -43,9 +44,24 @@ const DOC = "AAECAwQFBgcICQoLDA0ODw";
 const HELLO = { type: "embed.hello", protocol: "omega-embed/1", doc: DOC };
 const TOKEN = "omega_delegate_eyJ.console.sig";
 const LIST = [
-  { id: "ws-a", name: "alpha", display_name: "Alpha" },
-  { id: "ws-b", name: "beta", display_name: "" },
-  { id: "ws-c", name: "gamma", display_name: "Gamma" },
+  {
+    id: "ws-a",
+    name: "alpha",
+    display_name: "Alpha",
+    user_ws_role: "Workspace Admin",
+  },
+  {
+    id: "ws-b",
+    name: "beta",
+    display_name: "",
+    user_ws_role: "Workspace Member",
+  },
+  {
+    id: "ws-c",
+    name: "gamma",
+    display_name: "Gamma",
+    user_ws_role: "Workspace Viewer",
+  },
 ];
 
 const renderPage = (path = "/dashboard/console/agents/a1") => {
@@ -131,6 +147,7 @@ const HOME = "/dashboard/console";
 
 beforeEach(() => {
   h.orgRole = null;
+  h.wsRole = "workspace_admin";
   h.switchWorkspace = vi.fn(async () => {});
   h.fetchAll = vi.fn(async () => LIST);
 });
@@ -156,8 +173,18 @@ describe("Console frame: workspace list", () => {
               role: "workspace_admin",
               current: true,
             },
-            { id: "ws-b", name: "beta", role: "", current: false },
-            { id: "ws-c", name: "Gamma", role: "", current: false },
+            {
+              id: "ws-b",
+              name: "beta",
+              role: "workspace_member",
+              current: false,
+            },
+            {
+              id: "ws-c",
+              name: "Gamma",
+              role: "workspace_viewer",
+              current: false,
+            },
           ],
         },
         targetOrigin: ORIGIN,
@@ -170,6 +197,10 @@ describe("Console frame: workspace list", () => {
 
   it("gives an organization owner or admin that role in every workspace", async () => {
     h.orgRole = "Owner";
+    // The server's list says "Workspace Admin" for them, in every workspace.
+    h.fetchAll = vi.fn(async () =>
+      LIST.map((row) => ({ ...row, user_ws_role: "Workspace Admin" })),
+    );
     renderPage();
     const posted = await connect();
 
@@ -177,7 +208,113 @@ describe("Console frame: workspace list", () => {
 
     expect(
       workspaceReplies(posted)[0].message.items.map((item) => item.role),
-    ).toEqual(["workspace_admin", "Owner", "Owner"]);
+    ).toEqual(["Owner", "Owner", "Owner"]);
+  });
+
+  it.each([
+    ["a workspace admin", null, "workspace_admin"],
+    ["an organization admin", "Admin", "Admin"],
+  ])(
+    "shows the new role of %s who became a member since the page loaded",
+    async (_who, orgRole, wsRole) => {
+      h.orgRole = orgRole;
+      h.wsRole = wsRole;
+      h.fetchAll = vi.fn(async () =>
+        LIST.map((row) => ({ ...row, user_ws_role: "Workspace Member" })),
+      );
+      renderPage();
+      const posted = await connect();
+
+      await post(REQUEST);
+
+      expect(
+        workspaceReplies(posted)[0].message.items.map((item) => item.role),
+      ).toEqual(["workspace_member", "workspace_member", "workspace_member"]);
+    },
+  );
+
+  it("sends the list when the current workspace came twice in it", async () => {
+    h.fetchAll = vi.fn(async () => [...LIST, LIST[0]]);
+    renderPage();
+    const posted = await connect();
+
+    await post(REQUEST);
+
+    expect(
+      workspaceReplies(posted)[0].message.items.map((item) => [
+        item.id,
+        item.current,
+      ]),
+    ).toEqual([
+      ["ws-a", true],
+      ["ws-b", false],
+      ["ws-c", false],
+    ]);
+  });
+
+  // The Console refused the whole list, and so drew no workspace menu, for one
+  // row with an empty role or a name over 120 characters. An older Console
+  // still does, so no such row may leave this page.
+  it("sends only rows that every Console version accepts", async () => {
+    h.wsRole = null;
+    h.fetchAll = vi.fn(async () => [
+      { ...LIST[0], user_ws_role: "Workspace Member" },
+      { ...LIST[1], user_ws_role: null },
+      { ...LIST[2], user_ws_role: "Unknown", display_name: "n".repeat(255) },
+      { ...LIST[1] },
+      { id: "ws-d", name: "  two\nlines ", display_name: "  " },
+      { id: "ws-e", name: null, display_name: null, user_ws_role: "x" },
+      {
+        id: "ws-f",
+        name: `${"n".repeat(118)}😀 team`,
+        user_ws_role: "r".repeat(60),
+      },
+      { id: "", name: "No id" },
+    ]);
+    renderPage();
+    const posted = await connect();
+
+    await post(REQUEST);
+
+    const { items } = workspaceReplies(posted)[0].message;
+    expect(items.map(({ id, name, role }) => [id, name, role])).toEqual([
+      ["ws-a", "Alpha", "workspace_member"],
+      ["ws-b", "beta", "unknown"],
+      ["ws-c", `${"n".repeat(119)}…`, "unknown"],
+      ["ws-d", "two lines", "unknown"],
+      ["ws-e", "Unnamed workspace", "x"],
+      ["ws-f", `${"n".repeat(118)}…`, `${"r".repeat(31)}…`],
+    ]);
+    items.forEach((item) => {
+      expect(Object.keys(item)).toEqual(["id", "name", "role", "current"]);
+      expect(item.name).toBe(item.name.trim());
+      expect(item.name.length).toBeGreaterThan(0);
+      expect(item.name.length).toBeLessThanOrEqual(120);
+      expect(item.role.length).toBeGreaterThan(0);
+      expect(item.role.length).toBeLessThanOrEqual(32);
+    });
+    expect(items.filter((item) => item.current).map(({ id }) => id)).toEqual([
+      "ws-a",
+    ]);
+  });
+
+  it("sends the first 200 of a longer list, always with the current one", async () => {
+    h.fetchAll = vi.fn(async () => [
+      ...Array.from({ length: 240 }, (_, index) => ({
+        id: `ws-${index}`,
+        name: `Team ${index}`,
+      })),
+      LIST[0],
+    ]);
+    renderPage();
+    const posted = await connect();
+
+    await post(REQUEST);
+
+    const { items } = workspaceReplies(posted)[0].message;
+    expect(items).toHaveLength(200);
+    expect(items[0].id).toBe("ws-0");
+    expect(items[199]).toMatchObject({ id: "ws-a", current: true });
   });
 
   it("sends no list when the current workspace is not in it, or the list cannot be read", async () => {
@@ -389,8 +526,18 @@ describe("Console frame: workspace messages are held to the bridge's rules", () 
         version: 1,
         items: [
           { id: "ws-a", name: "Alpha", role: "workspace_admin", current: true },
-          { id: "ws-b", name: "beta", role: "", current: false },
-          { id: "ws-c", name: "Gamma", role: "", current: false },
+          {
+            id: "ws-b",
+            name: "beta",
+            role: "workspace_member",
+            current: false,
+          },
+          {
+            id: "ws-c",
+            name: "Gamma",
+            role: "workspace_viewer",
+            current: false,
+          },
         ],
       },
     ]);

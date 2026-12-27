@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"sync/atomic"
@@ -132,7 +133,7 @@ func TestAccountPoolUsageReadsTheScheduledPriceAtNow(t *testing.T) {
 			rc := reauthAttrRC()
 			rc.Model = "gemini-3.7-flash"
 			rc.Response = &models.ChatCompletionResponse{Usage: models.MeasuredUsage(1_000_000, 1_000_000)}
-			h.recordAccountPoolOutcome(rc, nil)
+			h.recordAccountPoolOutcome(context.Background(), rc, nil)
 			acct := &accountpool.Account{ID: reauthAttrAccount}
 			if got, want := mgr.Quota().Snapshot(acct).MonthlyUSDUsed, tc.inPerM+tc.outPerM; !datedNear(got, want) {
 				t.Errorf("usd used = %v, want %v", got, want)

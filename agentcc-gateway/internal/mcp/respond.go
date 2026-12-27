@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/protocol"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
@@ -553,9 +554,7 @@ func inSpans(at int, spans [][2]int) bool {
 // so nobody is charged today; this guard must land before MCP billing and the
 // tool budgets fill settlement, or settlement must not run on a result this guard refuses.
 func (s *Server) guardSentResult(cc *CallContext, result json.RawMessage) *Denial {
-	og := orgGuardrails(cc)
-	orgValidateOutputs := og != nil && og.ValidateOutputs && s.orgGuardFactory != nil
-	if s.guard == nil && !orgValidateOutputs {
+	if !s.guardsResults(cc) {
 		return nil
 	}
 	strs, err := protocol.Strings(result)
@@ -565,18 +564,18 @@ func (s *Server) guardSentResult(cc *CallContext, result json.RawMessage) *Denia
 		for i, str := range strs {
 			view.Content[i] = ContentPart{Type: "text", Text: str}
 		}
-		if orgValidateOutputs {
-			if d := s.checkOrgGuardPost(cc, view); d != nil {
-				d.Layer = denialLayerPolicy
-				return d
-			}
+		if d := s.checkOrgGuardPost(cc, view); d != nil {
+			d.Layer = denialLayerPolicy
+			return d
 		}
 		if s.guard == nil {
 			return nil
 		}
-		if reason = s.guard.CheckPost(cc.Tool.ExposedName, cc.Upstream.ServerID, view); reason == "" {
+		if reason = cc.guardPost(s.guard, view); reason == "" {
 			return nil
 		}
+	} else {
+		cc.Guardrail.add(GuardVerdict{Checked: []string{CheckValidateOutputs}, Blocked: CheckValidateOutputs})
 	}
 	slog.Warn("mcp tool call blocked (post, sent result)",
 		"tool", cc.Tool.ExposedName,
@@ -586,6 +585,13 @@ func (s *Server) guardSentResult(cc *CallContext, result json.RawMessage) *Denia
 	d := rpcDenial(ErrCodeInvalidRequest, "tool_result_blocked", "guardrail: "+reason)
 	d.Layer = denialLayerPolicy // the chain's layer attribution has already run
 	return d
+}
+
+// guardsResults reports whether the server's guard, or the one of cc's organization,
+// reads the results of tools.
+func (s *Server) guardsResults(cc *CallContext) bool {
+	og := orgGuardrails(cc)
+	return s.guard != nil || (og != nil && og.ValidateOutputs && s.orgGuardFactory != nil)
 }
 
 // deprecationNote is the text a deprecated tool's result carries, or "".
@@ -951,8 +957,41 @@ func newProtocolWriter(w http.ResponseWriter, r *http.Request, pr *postRequest, 
 
 // asProtocolWriter returns w as the POST's protocol writer, or nil.
 func asProtocolWriter(w http.ResponseWriter) *protocolWriter {
+	if held, ok := w.(*heldReply); ok {
+		w = held.ResponseWriter
+	}
 	pw, _ := w.(*protocolWriter)
 	return pw
+}
+
+// heldReply keeps the status and the body of a handler that writes its reply once. It has
+// no Flush: a handler that streams must not run in it.
+type heldReply struct {
+	http.ResponseWriter
+	status int
+	body   bytes.Buffer
+}
+
+func (h *heldReply) WriteHeader(code int) {
+	if h.status == 0 {
+		h.status = code
+	}
+}
+
+func (h *heldReply) Write(b []byte) (int, error) { return h.body.Write(b) }
+
+// replyInTurn runs write, which makes the reply to cc from size bytes of an answer, in
+// the turn of the request. The client gets the reply after the turn.
+func replyInTurn(w http.ResponseWriter, cc *CallContext, size int, write func(http.ResponseWriter)) {
+	held := &heldReply{ResponseWriter: w}
+	answer.InTurn(cc.Context(), size, func() { write(held) })
+	answer.Sent(cc.Context())
+	if held.status != 0 {
+		w.WriteHeader(held.status)
+	}
+	if held.body.Len() > 0 {
+		_, _ = w.Write(held.body.Bytes())
+	}
 }
 
 // setCacheScope fixes the cache scope of the answer w is about to write.
@@ -1107,7 +1146,9 @@ func (pw *protocolWriter) finish() {
 		return
 	}
 	if len(pending) > 0 {
-		_ = sse.Event("", "", bytes.TrimRight(pending, "\n"))
+		var event string
+		answer.InTurn(pw.r.Context(), len(pending), func() { event = eventText("", "", bytes.TrimRight(pending, "\n")) })
+		_ = sse.write(event)
 	}
 	sse.Close()
 }

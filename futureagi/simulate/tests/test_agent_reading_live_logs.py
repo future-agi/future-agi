@@ -130,7 +130,12 @@ def _patch_fast_sandbox(
     @contextmanager
     def _fake_sandbox(*_args: Any, **_kwargs: Any):
         try:
-            yield sandbox, (env or {"AGENTCC_API_KEY": "secret-token-xyz"}), timeout
+            yield agent_reading_sandbox._ReadyReadingSandbox(
+                sandbox=sandbox,
+                env=env or {"AGENTCC_API_KEY": "secret-token-xyz"},
+                timeout_seconds=timeout,
+                secrets_material={},
+            )
         finally:
             state["cleaned"] = True
 

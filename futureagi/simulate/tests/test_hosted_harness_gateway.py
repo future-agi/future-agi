@@ -14827,7 +14827,14 @@ def test_website_job_launch_skips_source_acquirer_and_uses_provider_only_egress(
 ):
     """P0-3 & P1-20: website jobs must launch cleanly without archive_source_not_configured
     and receive provider-only authoring egress (never github/pypi or target host)."""
+    from simulate.constants.remote_browser import (
+        PROVIDER_EGRESS_DOMAINS,
+        RemoteBrowserProvider,
+    )
     from simulate.constants.url_gym import URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS
+    from simulate.services.url_gym import authoring_egress
+
+    monkeypatch.setenv("ALK_BROWSERBASE_API_KEY", "test-bb-key")
 
     payload = _payload()
     payload["source"] = {
@@ -14896,13 +14903,15 @@ def test_website_job_launch_skips_source_acquirer_and_uses_provider_only_egress(
         "target_is_test_tenant": False,
         "authorization_attested": True,
     }
-    assert URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS <= sandbox_domains
+    browserbase_domains = PROVIDER_EGRESS_DOMAINS[RemoteBrowserProvider.BROWSERBASE]
+    assert browserbase_domains <= sandbox_domains
     assert "docs.example.com" not in sandbox_domains
     assert "cdn.example.com" not in sandbox_domains
     assert "github.com" not in sandbox_domains
     assert "pypi.org" not in sandbox_domains
-    assert not (URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS & agent_egress)
+    assert not (browserbase_domains & agent_egress)
     assert "docs.example.com" not in agent_egress
+    assert authoring_egress(payload) == URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS
 
 
 def test_website_job_chat_sandbox_skips_source_acquirer_and_uses_provider_only_egress(

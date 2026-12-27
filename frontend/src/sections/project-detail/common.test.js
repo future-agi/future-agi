@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  getWinnerConfigKey,
   normalizeRunListColumnConfig,
   serializeRunListFilters,
 } from "./common";
@@ -107,5 +108,11 @@ describe("normalizeRunListColumnConfig", () => {
       parentEvalId: "eval-id",
       value: 42,
     });
+  });
+
+  it("maps avg_latency to avg_latency_ms and leaves other column ids unchanged", () => {
+    expect(getWinnerConfigKey("avg_latency")).toBe("avg_latency_ms");
+    expect(getWinnerConfigKey("avg_cost")).toBe("avg_cost");
+    expect(getWinnerConfigKey("eval_metric_1")).toBe("eval_metric_1");
   });
 });
