@@ -146,9 +146,31 @@ export function inOrder(differences, userId) {
 }
 
 /** Whether an entry of the list still waits, with what was answered on the way
- * through it: `given`, by itemKey. */
-export const isWaiting = (entry, given, userId) =>
-  isOpenFor(entry, userId) && !given[itemKey(entry.item)];
+ * through it: `given`, by itemKey; null where an answer was taken back. */
+export function isWaiting(entry, given, userId) {
+  const mine = given[itemKey(entry.item)];
+  return mine === undefined
+    ? isOpenFor(entry, userId)
+    : entry.standing === "open" && mine === null;
+}
+
+/** What was said of a thing with the reader's own answer as it is saved now:
+ * `mine` as in `given`, undefined where it is still the listed one. */
+export function withOwn(answers, mine, user) {
+  if (mine === undefined) return answers;
+  const isMine = (one) => Boolean(user?.id) && one.annotator_id === user.id;
+  if (mine === null) return answers.filter((one) => !isMine(one));
+  const saved = {
+    score_source: "human",
+    annotator_id: user?.id,
+    name: user?.name || "You",
+    ...answers.find(isMine),
+    ...mine,
+  };
+  return answers.some(isMine)
+    ? answers.map((one) => (isMine(one) ? saved : one))
+    : [...answers, saved];
+}
 
 /** The next entry after `index` that still waits for the reader, from the
  * start again after the last; null when none does. */

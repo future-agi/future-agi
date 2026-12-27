@@ -4,7 +4,7 @@ import { Box, Typography } from "@mui/material";
 import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import OwnAnswer, { UnreadAnswer, isTyping } from "./OwnAnswer";
 import ReadItem from "./ReadItem";
-import { itemKey } from "./ownAnswer";
+import { itemKey, withOwn } from "./ownAnswer";
 import { ShowMore, text12 } from "./ScorePart";
 import { AnswerChip } from "./scoreParts";
 import { answerName, giverShort } from "./scoreText";
@@ -46,19 +46,7 @@ function Said({ label, form, scale, entry, place, isPlain, name, answers }) {
   useEffect(() => {
     ref.current?.focus({ preventScroll: true });
   }, []);
-  const said = [...(entry.answers ?? [])];
-  if (given && entry.answers) {
-    const at = said.findIndex((one) => one.annotator_id === user?.id);
-    const mine = {
-      score_source: "human",
-      annotator_id: user?.id,
-      name: user?.name || "You",
-      ...said[at],
-      ...given,
-    };
-    if (at < 0) said.push(mine);
-    else said[at] = mine;
-  }
+  const said = entry.answers ? withOwn(entry.answers, given, user) : [];
   const reasons = said.filter((one) => one.comment);
   return (
     <Box

@@ -597,6 +597,48 @@ describe("one score", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
+  it("shows after Undo what is saved, also of an earlier answer", async () => {
+    one(
+      thumbsReport({
+        details: {
+          form: { choices: [], allow_notes: true },
+          reviewers: reviewers({
+            differ: 2,
+            tied: 2,
+            differences: [difference(1), difference(2)],
+          }),
+        },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Go through the 2" }));
+    await screen.findByTestId("score-said");
+    const strip = () => screen.getByTestId("score-said");
+    const press = (name, id) => {
+      fireEvent.click(myAnswer().getByRole("button", { name }));
+      return saved(id);
+    };
+    press("Thumbs up", "score-1");
+    press("Thumbs up", "score-2");
+    // The last one is taken back: its answer is gone, and it is open again.
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    act(() => deleteScore.mock.lastCall[1].onSuccess());
+    expect(strip()).toHaveTextContent("2 of 2, 1 open");
+    expect(strip()).not.toHaveTextContent("You Thumbs up");
+    // The first one is answered again, and that is taken back: what was said
+    // before stands, so it is saved, shown and counted.
+    act(() => trace.mock.lastCall[0].onPrev());
+    press("Thumbs down", "score-1");
+    act(() => trace.mock.lastCall[0].onPrev());
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(deleteScore).toHaveBeenCalledTimes(1);
+    expect(saved("score-1").value).toEqual({ value: "up" });
+    expect(strip()).toHaveTextContent("1 of 2, 1 open");
+    expect(strip()).toHaveTextContent("You Thumbs up");
+    expect(
+      myAnswer().getByRole("button", { name: "Thumbs up" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("names on the button those that wait for the reader", () => {
     const mine = said("human", "me", "Priya Nair", "up");
     const button = (found) => {

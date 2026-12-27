@@ -43,7 +43,8 @@ export default function useOwnAnswers({
   });
   const { mutate: save, isPending: isSaving } = useCreateScore();
   const { mutate: remove, isPending: isRemoving } = useDeleteScore();
-  // Answered on the way: the list the page was opened with stays as it was.
+  // What the server holds now of what was answered on the way, null for
+  // nothing: the list the page was opened with stays as it was.
   const [given, setGiven] = useState({});
   const [last, setLast] = useState(null);
 
@@ -57,12 +58,22 @@ export default function useOwnAnswers({
         score.annotator === user.id,
     )
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-  const own =
-    given[key] ??
-    (stored && {
-      ...answerOf(label.type, stored.value),
-      comment: stored.notes?.trim() ?? "",
-    });
+  const read = (score) =>
+    score && {
+      ...answerOf(label.type, score.value),
+      comment: score.notes?.trim() ?? "",
+    };
+  const mine = given[key];
+  const own = mine === undefined ? read(stored) : mine;
+  // The score that a press now takes the place of.
+  const held =
+    mine === undefined
+      ? stored
+      : mine && {
+          value: storedValue(label.type, mine),
+          notes: mine.comment,
+          queue_item: stored?.queue_item,
+        };
 
   const answer = (choice, comment) =>
     save(
@@ -90,7 +101,7 @@ export default function useOwnAnswers({
             scoreId: response?.data?.result?.id,
             // What stood there before the first press: a second one on the
             // same thing takes both back.
-            stored: last?.key === key ? last.stored : stored,
+            stored: last?.key === key ? last.stored : held,
           });
           onSaved?.();
           const next = nextOpen(entries, index, now, user?.id);
@@ -102,7 +113,7 @@ export default function useOwnAnswers({
   const takeBack = () => {
     const undone = last;
     const onSuccess = () => {
-      setGiven((now) => ({ ...now, [undone.key]: undefined }));
+      setGiven((now) => ({ ...now, [undone.key]: read(undone.stored) }));
       setLast(null);
       onSaved?.();
       onMove(undone.index);
@@ -131,7 +142,7 @@ export default function useOwnAnswers({
   return {
     user,
     own: own ?? null,
-    given: given[key] ?? null,
+    given: mine,
     // Until it is known what the reader wrote before, a press could lose it.
     isBusy: isSaving || isRemoving || scores.isLoading,
     answer: canAnswer && sourceId && !scores.isLoadingError ? answer : null,
