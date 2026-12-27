@@ -81,6 +81,7 @@ import {
   ShowMe,
 } from "./live/MapChrome";
 import SuggestionPanel from "./live/MapSuggestion";
+import MapBack from "./live/MapBack";
 import MapTranscript from "./live/MapTranscript";
 import MapGroupPanel from "./live/MapGroupPanel";
 import MapSelectionBar from "./live/MapSelectionBar";
@@ -2177,6 +2178,14 @@ export function MapView({
       )}
       {spatial && (
         <HowMapIsMade meta={meta} popover={how} onSettings={onSettings} />
+      )}
+      {spatial && projectId && (
+        <MapBack
+          map={size}
+          id={reading ? String(reading.point.id) : null}
+          onOpen={readDot}
+          onClose={() => setReading(null)}
+        />
       )}
       {reading && (
         <MapTranscript

@@ -10,7 +10,13 @@ import {
   within,
 } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { MemoryRouter } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { palette } from "src/theme/palette";
@@ -200,6 +206,7 @@ const view = (extra = {}) => {
         {...extra}
       />
     </ThemeProvider>,
+    { wrapper: MemoryRouter },
   );
 };
 
@@ -369,6 +376,7 @@ describe("live conversation map", () => {
           onOpenTopic={vi.fn()}
         />
       </ThemeProvider>,
+      { wrapper: MemoryRouter },
     );
     fireEvent.click(
       screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
@@ -900,6 +908,7 @@ describe("live conversation map", () => {
             onOpenTopic={vi.fn()}
           />
         </ThemeProvider>,
+        { wrapper: MemoryRouter },
       );
     const first = keep();
     fireEvent.click(screen.getByRole("button", { name: "More map options" }));
@@ -1959,6 +1968,13 @@ describe("a map label", () => {
 });
 
 describe("a conversation opened from the map", () => {
+  let go;
+  let place;
+  function Where() {
+    go = useNavigate();
+    place = useLocation().pathname;
+    return null;
+  }
   const open = () => {
     explained.data = refunds;
     projects += 1;
@@ -1966,12 +1982,21 @@ describe("a conversation opened from the map", () => {
       <QueryClientProvider client={new QueryClient()}>
         <ThemeProvider theme={theme}>
           <MemoryRouter initialEntries={["/before", "/map"]} initialIndex={1}>
-            <MapView
-              model={model}
-              shown={model.groups.map((g) => g.topic)}
-              projectId={`p${projects}`}
-              onOpenTopic={vi.fn()}
-            />
+            <Where />
+            <Routes>
+              <Route path="/before" element={null} />
+              <Route
+                path="/map"
+                element={
+                  <MapView
+                    model={model}
+                    shown={model.groups.map((g) => g.topic)}
+                    projectId={`p${projects}`}
+                    onOpenTopic={vi.fn()}
+                  />
+                }
+              />
+            </Routes>
           </MemoryRouter>
         </ThemeProvider>
       </QueryClientProvider>,
@@ -2012,6 +2037,49 @@ describe("a conversation opened from the map", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close cluster" }));
     close();
     await waitFor(() => expect(map).toHaveFocus());
+  });
+
+  // On a phone the screen covers the map, and Back is how one closes it.
+  it("closes with Back and stays on the map, and leaves no step behind on closing", () => {
+    const back = (steps) => act(() => go(steps));
+    open();
+    fireEvent.click(sentence());
+    expect(dialog()).not.toBeNull();
+    back(-1);
+    expect(dialog()).toBeNull();
+    expect(place).toBe("/map");
+    // Forward opens it again, with the group's panel still there.
+    back(1);
+    expect(shown.screen.mock.calls.at(-1)[0].rowData.session_id).toBe(
+      "Refunds-1",
+    );
+    expect(sentence()).toBeVisible();
+    // Another one takes its place: one Back closes that one too.
+    fireEvent.click(
+      screen.getByRole("button", { name: /Asked to change the address/ }),
+    );
+    expect(shown.screen.mock.calls.at(-1)[0].rowData.session_id).toBe(
+      "Refunds-2",
+    );
+    back(-1);
+    expect(dialog()).toBeNull();
+    // Closed by its own button, the next Back leaves the map.
+    fireEvent.click(sentence());
+    close();
+    back(-1);
+    expect(place).toBe("/before");
+  });
+
+  it("stays open when the page behind changes its address", () => {
+    open();
+    fireEvent.click(sentence());
+    act(() => go("/map?days=14"));
+    expect(dialog()).not.toBeNull();
+    // Closing goes nowhere then.
+    close();
+    expect(place).toBe("/map");
+    act(() => go(-1));
+    expect(dialog()).not.toBeNull();
   });
 });
 
