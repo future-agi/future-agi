@@ -63,6 +63,8 @@ export default function MapTranscript({
   return (
     <TracesDrawer
       open
+      // The map has the step in the history for it (MapBack).
+      addressed
       onClose={onClose}
       projectId={projectId}
       unit={unit}

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   app,
@@ -11,6 +11,7 @@ import {
   traceRows,
 } from "src/sections/projects/TracesDrawer/__tests__/session.fixture";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -19,6 +20,7 @@ import {
 } from "src/utils/test-utils";
 import { long } from "src/sections/projects/TracesDrawer/reading/__tests__/conversations";
 import { serveTopic, TOPIC } from "../../../conversation/__tests__/topicServer";
+import MapBack from "../MapBack";
 import MapTranscript from "../MapTranscript";
 
 const copied = vi.hoisted(() => vi.fn());
@@ -106,6 +108,75 @@ describe("a dot read over the map", () => {
       expect.objectContaining({ id: TOPIC }),
       A,
     );
+  });
+
+  // The map has a step of its own in the history for the dot (MapBack), and
+  // the screen adds no second one.
+  describe("Back", () => {
+    const Page = () => {
+      const [id, setId] = useState(null);
+      const close = () => setId(null);
+      return (
+        <>
+          <button type="button" onClick={() => setId(A)}>
+            A dot
+          </button>
+          <MapBack map="card" id={id} onOpen={setId} onClose={close} />
+          {id && (
+            <MapTranscript
+              projectId={PROJECT}
+              lens="want"
+              point={{ id }}
+              group={{ topic: { name: "Refunds" } }}
+              meta={{ unit_label: { one: "session" } }}
+              onClose={close}
+            />
+          )}
+        </>
+      );
+    };
+    const back = () =>
+      act(
+        () =>
+          new Promise((resolve) => {
+            window.addEventListener("popstate", resolve, { once: true });
+            window.history.back();
+          }),
+      );
+    const isOpen = () => screen.queryByTestId("session-screen") !== null;
+    const openIt = async () => {
+      window.history.pushState({}, "", "/before");
+      window.history.pushState({}, "", "/map");
+      render(<Page />);
+      fireEvent.click(screen.getByRole("button", { name: "A dot" }));
+      await showsTurns([1, 2, 3]);
+    };
+    afterEach(() => window.history.pushState({}, "", "/"));
+
+    it("leaves the map once the session was closed by its button", async () => {
+      await openIt();
+      fireEvent.click(
+        within(box()).getByRole("button", { name: "Close (Esc)" }),
+      );
+      await waitFor(() =>
+        expect(window.history.state?.usr?.dot).toBeUndefined(),
+      );
+      // The map follows the browser's own steps a moment later.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(isOpen()).toBe(false);
+      expect(window.location.pathname).toBe("/map");
+      await back();
+      expect(window.location.pathname).toBe("/before");
+    });
+
+    it("closes the session and stays on the map", async () => {
+      await openIt();
+      await back();
+      expect(isOpen()).toBe(false);
+      expect(window.location.pathname).toBe("/map");
+      await back();
+      expect(window.location.pathname).toBe("/before");
+    });
   });
 
   it("reads a run by its one answer, and its link is the trace's", async () => {

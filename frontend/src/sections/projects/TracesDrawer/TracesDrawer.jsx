@@ -99,7 +99,8 @@ Grip.propTypes = {
 /**
  * The session screen (SessionScreenProps in screenTypes) in its drawer.
  * `width="narrow"`: beside a panel, 480 px. `addressed`: the opener has the
- * session in its own address, and closes it itself when somebody goes back.
+ * session in its own address or in its own step of the history, and closes it
+ * itself when somebody goes back.
  */
 const TracesDrawer = ({
   open,
