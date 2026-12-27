@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   asJson,
   charactersIn,
+  codeLines,
   dirOf,
   find,
   lengthOf,
@@ -164,6 +165,32 @@ describe("what the user repeats of a reply", () => {
     const from = performance.now();
     for (let k = 0; k < 11; k += 1) shared(words("word", 31), words("t", 17));
     expect(performance.now() - from).toBeLessThan(2000);
+  });
+});
+
+describe("the code of a reply", () => {
+  it("is what stands between its fences", () => {
+    expect(codeLines("See\n```js\na = 1;  \n\n  b\n```\nand ```c``` end")).toEqual(
+      ["a = 1;", "", "  b"],
+    );
+    expect(codeLines("```\r\none\r\n```\n```py\ntwo\n  ```")).toEqual([
+      "one",
+      "two",
+    ]);
+    // One that was never closed is no piece of code yet.
+    expect(codeLines("```js\na\nb")).toEqual([]);
+    expect(codeLines("``` on one line ```")).toEqual([]);
+  });
+
+  it("is found in one way through a line of nothing but backticks", () => {
+    // What a model caught in a loop writes: from every backtick to the end of
+    // the line and back would take minutes.
+    const from = performance.now();
+    for (let k = 0; k < 10; k += 1) {
+      expect(codeLines(`${k}${"`".repeat(40000)}`)).toEqual([]);
+      expect(codeLines(`${k}\n${"` ```".repeat(8000)}\n`)).toEqual([]);
+    }
+    expect(performance.now() - from).toBeLessThan(5000);
   });
 });
 

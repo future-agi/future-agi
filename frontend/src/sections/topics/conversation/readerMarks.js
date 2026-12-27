@@ -35,7 +35,7 @@ const BREAKS = new Set(
 function seen(root) {
   let s = "";
   const parts = [];
-  const walk = (node, parent, row) => {
+  const walk = (node, parent, row, number) => {
     if (node.type === "text") {
       parts.push({ at: s.length, node, parent, row });
       s += node.value;
@@ -44,14 +44,15 @@ function seen(root) {
     if (node.type !== "element" && node.type !== "root") return;
     if (node.tagName === FOLD || node.tagName === LETTER) return;
     if (BREAKS.has(node.tagName)) s += "\n";
-    if (node.tagName === "li" && parent?.tagName === "ol") {
-      const items = parent.children.filter((one) => one.tagName === "li");
-      s += `${(parent.properties?.start ?? 1) + items.indexOf(node)}. `;
-    }
+    if (node.tagName === "li" && parent?.tagName === "ol") s += `${number}. `;
     const inRow = node.tagName === "tr" ? node : row;
-    node.children.forEach((child) => walk(child, node, inRow));
+    let item = node.properties?.start ?? 1;
+    node.children.forEach((child) => {
+      walk(child, node, inRow, item);
+      if (child.tagName === "li") item += 1;
+    });
   };
-  walk(root, null, null);
+  walk(root, null, null, 1);
   return { s, parts };
 }
 

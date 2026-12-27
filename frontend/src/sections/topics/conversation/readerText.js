@@ -326,16 +326,31 @@ const linesOf = (text) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
+// What stands between two fences of three backticks, the rest of the line of
+// the first one left out. One way through the text, however many backticks
+// stand in it.
+function fenced(text) {
+  const out = [];
+  let from = 0;
+  for (;;) {
+    const open = text.indexOf("```", from);
+    const line = open < 0 ? -1 : text.indexOf("\n", open + 3);
+    const close = line < 0 ? -1 : text.indexOf("```", line + 1);
+    if (close < 0) return out;
+    out.push(text.slice(line + 1, close));
+    from = close + 3;
+  }
+}
+
 // Code is compared as it stands. Only what nobody sees may differ, spaces at
 // the end of a line and the kind of line end: indentation and empty lines are
 // part of what code says.
 const codeOf = (text) =>
-  [...text.replace(/\r/g, "").matchAll(/```[^\n]*\n([\s\S]*?)```/g)].flatMap(
-    (m) =>
-      m[1]
-        .replace(/\n[ \t]*$/, "")
-        .split("\n")
-        .map((line) => line.trimEnd()),
+  fenced(text.replace(/\r/g, "")).flatMap((code) =>
+    code
+      .replace(/\n[ \t]*$/, "")
+      .split("\n")
+      .map((line) => line.trimEnd()),
   );
 /** The lines of code a message holds. */
 export const codeLines = (text) => once(codeOf, text);
