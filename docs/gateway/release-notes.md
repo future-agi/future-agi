@@ -2363,8 +2363,8 @@ memory.
 - The stream waits as long as its call may last. When that time ends first, the stream
   ends as it does for a slow provider. The wait says nothing about the provider in its
   circuit breaker, its health and its latency.
-- For a client that reads slowly, the gateway keeps far fewer large events of its stream
-  than before, and reads the next one from the provider later.
+- The gateway reads the next large event from the provider when the client has taken the
+  one before.
 - Smaller events go on as before. Without a Go memory limit no event waits for memory.
 
 Proof: `TestAStreamThatWaitsForMemoryIsNoFailureOfTheProvider`,

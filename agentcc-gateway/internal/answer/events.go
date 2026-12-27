@@ -14,7 +14,7 @@ import (
 
 // eventWeight is what a large event of a stream needs for each byte, as measured: five in
 // the gateway, while it is read, decoded and encoded again, and up to four in the
-// connection to a client that reads nothing.
+// connection to the client.
 const eventWeight = 9
 
 // Events counts the events of one stream while they arrive. One of more than SmallText

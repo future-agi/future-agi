@@ -341,8 +341,8 @@ func TestAStreamGivesBackItsLastEvent(t *testing.T) {
 	fillWork(t, memory)()
 }
 
-// A channel of a stream that holds more than two events needs answer.Taken, or a slow
-// client keeps that many large ones in the memory.
+// A channel of a stream that holds more than two events needs answer.Taken, so that one
+// large event at most waits there.
 func TestEveryChannelOfAStreamHoldsOneLargeEvent(t *testing.T) {
 	seen := 0
 	for _, dir := range []string{"a2a", "accountpool", "providers", "server", "translation"} {
