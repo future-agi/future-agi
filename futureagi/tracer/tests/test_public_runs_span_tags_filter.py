@@ -39,7 +39,7 @@ def test_public_runs_builder_filters_span_own_tags_not_trace_tags(monkeypatch):
     assert "JSONExtractArrayRaw(tags)" in runs_where
     assert "latest_native_trace_tags" not in runs_where
     assert "saved_tags" not in runs_where
-    assert any(v == ["vip"] for v in runs_builder.params.values())
+    assert any(v == ("vip",) for v in runs_builder.params.values())
 
     trace_filters = compile_public_filter(TRACES, 'contains(tags, "vip")')
     traces_builder = PublicObserveQueryBuilder(
@@ -82,8 +82,8 @@ def test_span_tags_rejects_non_contains_operators(builder_cls, bad_op):
     )
     leaf = {
         "column_id": SPAN_OWN_TAGS_COLUMN,
-        "column_type": "SYSTEM_METRIC",
         "filter_config": {
+            "col_type": "SYSTEM_METRIC",
             "filter_type": "array",
             "filter_op": bad_op,
             "filter_value": ["vip"],
