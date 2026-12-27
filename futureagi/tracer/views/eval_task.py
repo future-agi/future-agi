@@ -3556,6 +3556,18 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     "Only paused or failed tasks can be resumed."
                 )
 
+            from_now = (
+                request.validated_query_data["from_now"]
+                and eval_task.run_type == RunType.CONTINUOUS
+            )
+            if from_now and eval_task.sampling_policy:
+                # Without a cursor a policy is read from its own start, which
+                # goes back further than a plain resume does.
+                return self._gm.bad_request(
+                    "This task's sampling rule says from when it reads, so it "
+                    "can't go on from now. Resume it without from_now."
+                )
+
             recovered_from = eval_task.status
             undrained = EvalLogger.objects.filter(
                 eval_task_id=str(eval_task.id),
@@ -3564,10 +3576,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             eval_task.status = EvalTaskStatus.PENDING
             eval_task.failure_reason = None
             fields = ["status", "failure_reason"]
-            if (
-                request.validated_query_data["from_now"]
-                and eval_task.run_type == RunType.CONTINUOUS
-            ):
+            if from_now:
                 # As an explicit rerun does, coverage begins anew here: with no
                 # cursor the next pass is a complete proof from this floor, so
                 # it leaves out what came before and drops what was pending.

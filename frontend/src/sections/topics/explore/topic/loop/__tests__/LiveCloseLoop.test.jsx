@@ -1046,6 +1046,19 @@ describe("Create eval", () => {
     expect(h.start).not.toHaveBeenCalled();
   });
 
+  it("leaves the resume of an eval with a sampling rule to Tasks", async () => {
+    h.made = { eval: { ...EVAL, status: "paused", sampling_rate: null } };
+    mount();
+    fireEvent.click(tile("Create eval"));
+    const view = await drawer("Eval “Refund status”");
+    expect(within(view).queryByRole("button", { name: "Resume" })).toBeNull();
+    expect(view).toHaveTextContent(
+      "A sampling rule set in Tasks says what it answers, so it is resumed there, and answers the sessions that came while it was paused too.",
+    );
+    click(view, "Open in Tasks");
+    expect(where()).toBe(`/dashboard/tasks/${TASK}`);
+  });
+
   it("watches the whole topic, so none is created under a filter", () => {
     mount({ window: { ...range, cohort: "c1", filters: [FILTER] } });
     expect(tile("Create eval")).toHaveAttribute("aria-disabled", "true");

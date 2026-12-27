@@ -323,6 +323,37 @@ def test_start_transition_applies_the_coverage_floor_rule(
     assert continuous_coverage_floor(before, now=now) == expected
 
 
+def test_a_task_with_a_sampling_rule_is_not_resumed_from_now(
+    auth_client, eval_task, monkeypatch
+):
+    """Without a cursor a rule is read from its own start, which goes back
+    further than a plain resume: the request is refused and changes nothing."""
+    stopped = (timezone.now() - timedelta(hours=6)).replace(microsecond=0)
+    EvalTask.objects.filter(pk=eval_task.pk).update(
+        run_type=RunType.CONTINUOUS,
+        status=EvalTaskStatus.PAUSED,
+        start_time=stopped - timedelta(days=2),
+        continuous_cursor=stopped,
+        sampling_policy={"mode": "live"},
+    )
+    dispatched = _dispatch_recorder(monkeypatch)
+    url = f"{UNPAUSE}?eval_task_id={eval_task.pk}"
+
+    refused = auth_client.post(f"{url}&from_now=true", {}, format="json")
+
+    eval_task.refresh_from_db()
+    assert refused.status_code == 400, refused.content
+    assert (eval_task.status, eval_task.continuous_cursor, dispatched) == (
+        EvalTaskStatus.PAUSED,
+        stopped,
+        [],
+    )
+    resumed = auth_client.post(url, {}, format="json")
+    eval_task.refresh_from_db()
+    assert resumed.status_code == 200, resumed.content
+    assert (eval_task.continuous_cursor, dispatched) == (stopped, [eval_task.pk])
+
+
 @pytest.mark.parametrize("from_now", [False, True])
 def test_a_resume_goes_back_over_the_stop_unless_it_starts_from_now(
     auth_client, eval_task, custom_eval_config, monkeypatch, from_now

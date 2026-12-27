@@ -216,6 +216,8 @@ export default function EvalStep({
   const paused = made?.status === "paused";
   const answered = answeredWords(made, units);
   const sampled = answered !== answeredWords(null, units);
+  // A sampling rule reads from its own start: such an eval can't go on from now.
+  const ruled = made?.sampling_rate === null;
   const cases = caseCounts(topic, lens);
   const confirming = open && loop.isSuccess && (!made || changing);
   // It answers every new session, so it runs at the project's rate.
@@ -611,7 +613,7 @@ export default function EvalStep({
           openLabel="Open in Tasks"
           onOpen={() => navigate(taskPath(made.id))}
           action={
-            paused ? (
+            paused && ruled ? null : paused ? (
               <Button
                 size="small"
                 variant="contained"
@@ -654,7 +656,9 @@ export default function EvalStep({
           )}
           {paused && (
             <Typography variant="s1" color="text.secondary">
-              {`Resumed here, it goes on from now: the ${units.many} that came while it was paused stay unanswered. To have it answer those too, resume it in Tasks.`}
+              {ruled
+                ? `A sampling rule set in Tasks says what it answers, so it is resumed there, and answers the ${units.many} that came while it was paused too.`
+                : `Resumed here, it goes on from now: the ${units.many} that came while it was paused stay unanswered. To have it answer those too, resume it in Tasks.`}
             </Typography>
           )}
           {made.shared && (
