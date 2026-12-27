@@ -23,6 +23,7 @@ import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { paths } from "src/routes/paths";
 import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { useIsKnownRead } from "src/sections/topics/explore/observe/observeTopicColumn";
 import { copyToClipboard } from "src/utils/utils";
 import { userPageLink } from "../Insights/insightsLinks";
 import { readerSx } from "./reader/readerStyles";
@@ -45,7 +46,10 @@ import {
 } from "./screenWords";
 import useAnswers from "./useAnswers";
 import useBackStep, { useStepLeft } from "./useBackStep";
-import useSessionReading, { readingOfRow } from "./useSessionReading";
+import useSessionReading, {
+  readingOfRow,
+  useReadingAhead,
+} from "./useSessionReading";
 import useSessionWords, { useDrawn } from "./useSessionWords";
 import { useTraceDrawerStore } from "./useTraceDrawerStore";
 import useUnitWords from "./useUnitWords";
@@ -194,6 +198,9 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     useScreenChoices();
   const isInsights = fromTopic || width === "narrow" || !isSession;
   const wantsReading = isInsights || choosesReading;
+  // The list it was opened from may know as much as a topic or the map does.
+  const isListed = useIsKnownRead(projectId, isSession ? sessionId : null);
+  const awaits = wantsReading && (awaitsReading || isListed);
   const alone = useSessionReading({
     wanted: wantsReading,
     projectId,
@@ -202,6 +209,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     after: drawn,
     known,
     topic: fromTopic ? topic : null,
+    awaits,
   });
   // Of a run or a call its row says it until the one answer is there.
   const ofRowRead = useMemo(
@@ -382,6 +390,20 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     (text) => setLive((was) => (was === text ? `${text}\u00a0` : text)),
     [],
   );
+
+  // The next one's reading is read ahead like its words, once this one's is
+  // here.
+  useReadingAhead({
+    projectId,
+    id: nextId,
+    lens: topic?.lens,
+    enabled:
+      wantsReading &&
+      drawn &&
+      alone.may &&
+      !alone.waiting &&
+      Boolean(walk || walked.current),
+  });
 
   // ---- Annotations ----
   // The form stays open from session to session; from Observe's Sessions also
@@ -943,7 +965,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
             words={status === words.status ? words : { ...words, status }}
             session={session}
             fromTopic={fromTopic}
-            awaitsReading={awaitsReading && wantsReading}
+            awaitsReading={awaits}
             drawn={drawn}
             labels={outcomeLabels}
             can={canJudge}
