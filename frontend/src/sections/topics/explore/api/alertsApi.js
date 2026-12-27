@@ -133,6 +133,9 @@ export function useTopicAlerts(pid, topicId, { enabled = true } = {}) {
     queryFn: ({ signal }) => fetchTopicAlerts(pid, topicId, signal),
     enabled: Boolean(pid) && enabled !== false,
     staleTime: 30_000,
+    // An alert is muted, changed and removed in Alerts too: a page somebody
+    // comes back to looks again however soon that is.
+    refetchOnMount: "always",
     meta: { errorHandled: true },
   });
 }
