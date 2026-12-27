@@ -2254,23 +2254,33 @@ keys.
   Groq, Mistral, DeepSeek and OpenRouter with `reasoning_effort`, and Claude, directly and
   on Bedrock, with `output_config.effort`. A higher level makes longer and dearer answers.
 - A model gets the level that was asked for, or the next lower one that it has: `max` is
-  `xhigh` for GPT-5.4 and `high` for GPT-OSS. Mistral Medium 3.5 has `high` only, so `low`
-  and `medium` stay behind.
-- **Claude Code and its Agent SDK** name a level in each request by themselves. From them,
-  another vendor's model gets it only when it is not more than what the model does anyway,
-  so these chats do not become dearer: `low` reaches GPT-5.6, `high` does not, and GPT-5.4,
-  which does not reason by itself, gets none. Claude on Bedrock gets every level.
-  There is no way yet to ask for a higher level of another vendor's model on purpose from
-  Claude Code: neither a header, nor a setting of the key, nor a name of the model has one.
-  Any other client of `/v1/messages`, and `reasoning_effort` in chat completions, does.
+  `xhigh` for GPT-5.4 and `high` for GPT-OSS. GPT-6 has `max` over the Responses API only,
+  so without functions it gets `xhigh`. Mistral Medium 3.5 has `high` only, so `low` and
+  `medium` stay behind. On Groq only GPT-OSS gets a level: Qwen would write what it thinks
+  into its answer.
+- **Claude Code, its Agent SDK and Gemini CLI** name a level in each request by themselves.
+  From them a model gets it only when it is not more than what the model does anyway at this
+  provider, so these chats do not become dearer. That holds for Claude, too: `medium`
+  reaches GPT-5.6, and Opus 5.6 on Bedrock, `high` does not; GPT-5.4, and Opus 4.8 on
+  OpenRouter, which do not reason there by themselves, get none.
+  A higher level stays behind even when a person picked it there, for its request looks the
+  same, and there is no way yet to ask for one on purpose from these programs: neither a
+  header, nor a setting of the key, nor a name of the model has one. In any other client of
+  these two APIs, and with `reasoning_effort` in chat completions, there is.
 - The answer names `effort_unsupported`, for a Gemini client `thinking_config_unsupported`,
   when the level stays behind: for a model that does not reason, for a server that the
-  gateway does not know, for Gemini and Cohere, and for an OpenAI model beside a
+  gateway does not know, for an Azure deployment that does not have the name of its model,
+  for Gemini and Cohere, and for an OpenAI model beside a
   `temperature`, a `top_p` or log probabilities, which it takes only while it does not reason.
 - When a provider refuses the level, the request goes out once more without it, as before,
-  and for an hour at once. When an answer does not come in time, a level that takes longer
-  is left out for an hour for calls with as little time. After the last try of a request
-  that a provider failed (HTTP 500 or 502) it goes out once more without it, too.
+  and for an hour at once. After the last try of a request that a provider failed (HTTP 500
+  or 502) it goes out once more without it, too.
+- **The first call can end with a timeout.** A level above the model's own takes longer. When
+  an answer does not come in time, that call fails, and for an hour the level is left out
+  for calls with as little time. Then one is tried again.
+- With functions, a level takes a request for GPT-5.4 to OpenAI's Responses API, which chat
+  completions cannot answer. A key without the right to that API gets its answer from chat
+  completions as before, without the level.
 - A number of tokens (`thinking.budget_tokens`, `thinkingBudget`) says no level. It is left
   out and named as before.
 - A Messages client that switches thinking off (`"thinking": {"type": "disabled"}`) gets no

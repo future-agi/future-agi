@@ -348,6 +348,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.Model = upstreamModel
 	canonicalReq.Stream = action == "streamGenerateContent"
 	canonicalReq.TranslatedFrom = "google"
+	canonicalReq.EffortByProgram = canonicalReq.Effort != "" && namesLevelItself(r)
 	h.tellsFirstForm(ctx, rc)
 
 	switch action {

@@ -19,6 +19,15 @@ var EffortLevels = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 
 const reasoningEffort = "reasoning_effort"
 
+// EffortPlace is what an API of OpenAI's form does with a reasoning_effort beside the rest
+// of a request.
+type EffortPlace struct {
+	Takes    bool // its pages have the field, for this model and beside the rest
+	AnyLevel bool // it takes every level and puts it in the model's words itself
+	NoMax    bool // it can refuse "max" at the endpoint to which the request goes
+	Moves    bool // the request goes to the Responses API because of it
+}
+
 // EffortPart names the level of a Messages client that was left out, as the translators
 // name a field that has no place.
 const EffortPart = "effort_unsupported"

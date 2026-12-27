@@ -39,6 +39,7 @@ type attemptForms struct {
 	settings models.Added // and these settings
 	// The provider's own pages have the settings, so a failure of it has another reason.
 	documented bool
+	moved      bool // the effort is why it goes to another endpoint of the provider
 
 	started time.Time
 	within  time.Duration // the time that the attempt has, or unlimited
@@ -56,10 +57,9 @@ type toolSchemaAdder interface {
 	AddsToolSchemas(*models.ChatCompletionRequest) bool
 }
 
-// effortTaker is an adapter that can be sent reasoning_effort, and says whether it takes any
-// level of it.
+// effortTaker is an adapter that can be sent reasoning_effort.
 type effortTaker interface {
-	TakesEffort(*models.ChatCompletionRequest) (takes, anyLevel bool)
+	PlaceOfEffort(*models.ChatCompletionRequest) models.EffortPlace
 }
 
 type partsAdder interface {
@@ -109,9 +109,12 @@ func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at ho
 			first.Request = models.WithEarlierTools(first.Request)
 		}
 	}
-	level, longer := h.effortFor(rc, at, provider, req)
-	if level != "" {
-		first.Request = models.WithEffort(first.Request, level)
+	asked := h.effortFor(rc, at, provider, req)
+	if asked.moves && h.leftOut(rc, schemaSentOf(rc, provider, req).setting(models.AddsEffort, otherEndpoint), forms.within) {
+		asked = askedLevel{}
+	}
+	if asked.level != "" {
+		first.Request, forms.moved = models.WithEffort(first.Request, asked.level), asked.moves
 	}
 	if req.TranslatedFrom == "google" { // its translation left the pictures out
 		if without := models.WithoutResultPictures(first.Request); without != first.Request {
@@ -125,9 +128,9 @@ func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at ho
 		added := parts.AddsParts(first.Request)
 		forms.more, forms.settings = added&models.AddsPart != 0, added&^models.AddsPart
 	}
-	if level != "" {
+	if asked.level != "" {
 		forms.settings |= models.AddsEffort
-		if longer {
+		if asked.longer {
 			forms.settings |= models.AddsWork
 		}
 	}
@@ -140,6 +143,7 @@ func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at ho
 		first, forms.more = models.SentForm{Request: models.WithoutOtherParts(first.Request), LeftOut: without}, false
 	}
 	first.Request = h.withoutSettings(rc, &forms, first.Request, late)
+	forms.moved = forms.moved && forms.settings&models.AddsEffort != 0
 	first.LeftOut, earlier.LeftOut = models.NameEffort(first.Request, first.LeftOut), models.NameEffort(earlier.Request, earlier.LeftOut)
 	if !forms.schema && !forms.tools && !forms.more && forms.settings == models.AddsNothing { // nothing is added
 		return attemptForms{first: first}
@@ -172,14 +176,28 @@ func (h *Handlers) withoutSettings(rc *models.RequestContext, forms *attemptForm
 	return models.WithoutSettings(req, without)
 }
 
-// effortFor is the level of reasoning that a translated client asked for, in the words of the
-// model that this attempt asks, and "" when it stays behind. longer says that an answer can
-// take more time with it. Claude has a table of its own (models.ClaudeEffort), which its
-// adapters read. Any other model is sent a level only where the pages of its API have one,
-// and one that the model database says it has.
-func (h *Handlers) effortFor(rc *models.RequestContext, at hop, provider providers.Provider, req *models.ChatCompletionRequest) (level string, longer bool) {
+// askedLevel is a level of reasoning in the words of the model that an attempt asks.
+type askedLevel struct {
+	level  string // "" when it stays behind
+	longer bool   // an answer can take more time with it
+	moves  bool   // the request goes to another endpoint of the provider because of it
+}
+
+// otherEndpoint stands for each level that takes a request to another endpoint, in what is
+// remembered: a key can have the right to one of them only.
+const otherEndpoint = "other endpoint"
+
+// effortFor is the level of reasoning that a translated client asked for, for the model that
+// this attempt asks. Claude has a table of its own (models.ClaudeEffort), which its adapters
+// read. Any other model is sent a level only where the pages of its API have one, and one
+// that it has.
+//
+// Some programs name a level in each request by themselves (EffortByProgram). It goes on
+// only when it is not more than what the model does by itself at this provider: a chat does
+// not become dearer by a level that no person asked for.
+func (h *Handlers) effortFor(rc *models.RequestContext, at hop, provider providers.Provider, req *models.ChatCompletionRequest) askedLevel {
 	if req.Effort == "" {
-		return "", false
+		return askedLevel{}
 	}
 	with := models.WithEffort(req, req.Effort)
 	if claude, ok := provider.(interface {
@@ -187,34 +205,42 @@ func (h *Handlers) effortFor(rc *models.RequestContext, at hop, provider provide
 	}); ok {
 		route, drops := claude.ChatRouteDrops(with)
 		if route == models.RouteMessages || route == models.RouteBedrock {
-			if slices.Contains(drops, "reasoning_effort") {
-				return "", false
+			if _, longer := models.AsksClaude(with, false); req.EffortByProgram && longer || slices.Contains(drops, "reasoning_effort") {
+				return askedLevel{}
 			}
-			return req.Effort, false // AddsParts says whether it takes longer
+			return askedLevel{level: req.Effort} // AddsParts says whether it takes longer
 		}
 	}
 	host, ok := provider.(effortTaker)
 	if !ok {
-		return "", false
+		return askedLevel{}
 	}
-	takes, anyLevel := host.TakesEffort(with)
-	info := h.modelOf(rc, at, req)
-	if !takes || info != nil && !info.Capabilities.Reasoning {
-		return "", false
+	place := host.PlaceOfEffort(with)
+	// The levels are those of the model that is asked, and not of the name that the client
+	// has for it. Only a name that says nothing, as of a deployment, leaves the client's.
+	info := h.modelOf(rc, hop{at.provider, true}, req)
+	if info == nil && modeldb.EffortFor(nil, req.Model, "high") == "" {
+		info = h.modelOf(rc, at, req)
 	}
-	if level = req.Effort; !anyLevel {
-		level = modeldb.EffortFor(info, req.Model, level)
+	if !place.Takes || info != nil && !info.Capabilities.Reasoning {
+		return askedLevel{}
 	}
-	aClaude, longer := models.AsksClaude(with)
+	asked := askedLevel{level: req.Effort, moves: place.Moves}
+	if !place.AnyLevel {
+		if asked.level == "max" && place.NoMax {
+			asked.level = "xhigh"
+		}
+		asked.level = modeldb.EffortFor(info, req.Model, asked.level)
+	}
+	aClaude, longer := models.AsksClaude(with, true)
 	if !aClaude {
-		longer = modeldb.WorksLonger(info, req.Model, level)
+		longer = modeldb.WorksLonger(info, req.Model, asked.level)
 	}
-	// Claude Code names a level in each request, which is that of its own model. Another
-	// vendor's model would cost more with it although nobody asked for that.
-	if level == "" || req.EffortByProgram && longer && !aClaude {
-		return "", false
+	if asked.level == "" || req.EffortByProgram && longer {
+		return askedLevel{}
 	}
-	return level, longer
+	asked.longer = longer
+	return asked
 }
 
 func (forms *attemptForms) eachSetting() []models.Added {
@@ -351,12 +377,14 @@ const statusOverloaded = 529
 // say it with many a status.
 //
 //   - A wrong key, no money or no right has another reason. Bedrock says no right of a cache
-//     mark as well, and then its text names it.
+//     mark as well, and then its text names it. And where the effort takes the request to
+//     another endpoint, a key can have the right to the first one only.
 //   - After a limit or an overload a retry has to wait. When one follows, it goes out in
 //     the earlier form, and else this one does.
 //   - When the attempt's time ran out there is none left. That is remembered (tookTooLong),
 //     and the request's other tries go out without what can take longer. So they do after a
-//     provider that gave up by itself, which leaves time for another form (noteEarlierForm).
+//     provider that gave up by itself, which leaves time for another form (noteEarlierForm),
+//     and after a connection that ended while the model could work longer.
 //
 // Whatever else it was, the request's other tries at this provider go out as before, unless
 // err says nothing about what was added (attemptForms.notTheReason).
@@ -366,7 +394,7 @@ func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, 
 	}
 	status, answered := statusOf(err)
 	late := ranOutOfTime(err) || errors.Is(ctx.Err(), context.DeadlineExceeded)
-	if answered && forms.onlyTools() && !blamesTools(status) && forms.blamed(err) == models.AddsNothing {
+	if answered && forms.onlyTools() && !blamesTools(status) && !forms.noRightThere(status) && forms.blamed(err) == models.AddsNothing {
 		if ranOutOfTime(err) {
 			if rc != nil {
 				rc.FormTimedOut = true
@@ -375,7 +403,7 @@ func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, 
 		}
 		return false
 	}
-	if rc != nil && late {
+	if rc != nil && (late || forms.cut(err)) {
 		rc.FormTimedOut = true
 	} else if rc != nil {
 		rc.FailedForms = append(rc.FailedForms, askedOf(hopOf(rc), forms.first.Request))
@@ -387,10 +415,12 @@ func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, 
 		return false
 	}
 	switch status {
-	case http.StatusUnauthorized, http.StatusPaymentRequired:
+	case http.StatusPaymentRequired:
 		return false
+	case http.StatusUnauthorized:
+		return forms.noRightThere(status)
 	case http.StatusForbidden:
-		return forms.blamed(err) != models.AddsNothing
+		return forms.noRightThere(status) || forms.blamed(err) != models.AddsNothing
 	case http.StatusTooManyRequests, http.StatusServiceUnavailable, statusOverloaded:
 		return forms.blamed(err) != models.AddsNothing || !routing.TryFollows(ctx, err)
 	}
@@ -404,6 +434,7 @@ func (forms attemptForms) afterFirst(err error) attemptForms {
 	earlier := *forms.earlier
 	if forms.settings&models.AddsWork != 0 {
 		forms.settings &^= models.AddsEffort | models.AddsWork
+		forms.moved = false
 	}
 	if !ranOutOfTime(err) || forms.settings == models.AddsNothing {
 		return attemptForms{first: earlier}
@@ -462,6 +493,13 @@ func blamesTools(status int) bool {
 	return status == http.StatusBadRequest || status == http.StatusUnprocessableEntity || status == http.StatusInternalServerError
 }
 
+// noRightThere reports whether status is how a provider refuses a key the endpoint to which
+// the effort took the request. OpenAI gives a key the right to each one by itself:
+// https://developers.openai.com/api/docs/guides/error-codes (401, "insufficient permissions")
+func (forms attemptForms) noRightThere(status int) bool {
+	return forms.moved && slices.Contains([]int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound}, status)
+}
+
 // notTheReason reports whether settings are all that was added, and err surely has another
 // reason: a limit, an overload, a lack of time for a setting that needs none, or a failure
 // of the vendor's own server while another try follows. After the last try nobody is asked
@@ -484,8 +522,15 @@ func (forms attemptForms) notTheReason(ctx context.Context, err error) bool {
 	case http.StatusTooManyRequests, http.StatusServiceUnavailable, statusOverloaded:
 		return true
 	default:
-		return forms.documented && (status == 0 || status >= 500 && routing.TryFollows(ctx, err))
+		return forms.documented && (status == 0 && forms.settings&models.AddsWork == 0 || status >= 500 && routing.TryFollows(ctx, err))
 	}
+}
+
+// cut reports whether the connection ended without an answer while the model could work
+// longer than it does by itself: something on the way can cut a long silence.
+func (forms attemptForms) cut(err error) bool {
+	status, _ := statusOf(err)
+	return forms.settings&models.AddsWork != 0 && err != nil && status == 0
 }
 
 // statusOf is the provider's own status in err; answered is false when the error is the
@@ -809,7 +854,8 @@ func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms
 	slog.Info("a request went out once more as before, without what the gateway had added", "provider", provider,
 		"model", forms.earlier.Request.Model, "first_status", routing.AttemptStatus(first), "answered", second == nil)
 	switch {
-	case ranOutOfTime(first) && second != nil: // the provider can be in trouble with everything
+	case ranOutOfTime(first) && second != nil, // the provider can be in trouble with everything
+		forms.cut(first) && second == nil:
 		h.tookTooLong(forms, afterFailure)
 		return
 	case ranOutOfTime(first), ranOutOfTime(second): // or the refusal came too late for the answer
@@ -820,6 +866,10 @@ func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms
 		return
 	}
 	status, _ := statusOf(first)
+	if forms.noRightThere(status) {
+		h.schemas.refuse(forms.asked.setting(models.AddsEffort, otherEndpoint), schemaKept, unlimited)
+		return
+	}
 	if blamed := forms.blamed(first); blamed != models.AddsNothing {
 		for _, one := range forms.eachSetting() {
 			what := forms.asked.setting(one, forms.first.Request.SettingText(one))

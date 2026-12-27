@@ -37,15 +37,16 @@ func (s statedEfforts) efforts() []string {
 	return levels
 }
 
-// vendorsEfforts is what the vendors' pages say of the models for which the table is silent:
-// at which level they work by themselves, and which levels GPT-6 takes, whose newest models
-// the table does not have at first. A family is a name
+// vendorsEfforts is what the vendors' pages say where the table is silent or wrong: at which
+// level models work by themselves, and which levels GPT-6 takes, whose newest models the
+// table does not have at first, and Mistral Large 4. A family is a name
 // and every name that goes on after it with "-", but for the variants that are models of
 // their own (otherModels).
 //
 //   - https://developers.openai.com/api/docs/models (the page of each model)
 //   - https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/reasoning
 //   - https://api-docs.deepseek.com/guides/thinking_mode
+//   - https://docs.mistral.ai/capabilities/reasoning
 //   - https://openrouter.ai/api/v1/models (default_effort: GPT-6.2, GPT-6.3, gpt-oss)
 var vendorsEfforts = []struct {
 	family, own string
@@ -57,6 +58,7 @@ var vendorsEfforts = []struct {
 	{"gpt-6", "medium", fromLow}, {"gpt-6.1", "medium", fromLow}, {"gpt-6.2", "medium", fromLow}, {"gpt-6.3", "medium", fromLow},
 	{"gpt-oss", "medium", nil}, {"o1", "medium", nil}, {"o3", "medium", nil}, {"o4-mini", "medium", nil}, // calendar:allow callers use them until their last day
 	{"deepseek-v4", "high", nil}, {"deepseek-flash", "high", nil},
+	{"mistral-large-4", "high", []string{"low", "medium", "high"}},
 }
 
 var (
@@ -89,7 +91,7 @@ func EffortFor(info *ModelInfo, model, level string) string {
 	if info != nil && !info.Capabilities.Reasoning || info == nil && has == nil {
 		return ""
 	}
-	if info != nil && info.Efforts != nil {
+	if has == nil && info != nil {
 		has = info.Efforts
 	}
 	if has == nil {

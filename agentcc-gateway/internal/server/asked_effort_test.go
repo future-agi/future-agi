@@ -67,7 +67,9 @@ func TestTheLevelOfAClientInTheWordsOfTheModel(t *testing.T) {
 		{"OpenAI, does not reason", openai, "gpt-4o", "low", models.ChatCompletionRequest{}, "", false},
 		{"OpenAI, unknown", openai, "a-model-of-tomorrow", "low", models.ChatCompletionRequest{}, "", false},
 		{"OpenAI, the table names no levels", openai, "o3", "max", models.ChatCompletionRequest{}, "high", true},
-		{"OpenAI, the vendor's page does", openai, "gpt-6.3-astra", "max", models.ChatCompletionRequest{}, "max", true},
+		{"OpenAI, the vendor's page does", openai, "gpt-6.3-astra", "xhigh", models.ChatCompletionRequest{}, "xhigh", true},
+		{"OpenAI, only Responses takes max", openai, "gpt-6.3-astra", "max", models.ChatCompletionRequest{}, "xhigh", true},
+		{"OpenAI, over Responses", openai, "gpt-6.3-astra", "max", models.ChatCompletionRequest{Tools: tool}, "max", true},
 		{"OpenAI, what it does by itself", openai, "gpt-5.6", "medium", models.ChatCompletionRequest{}, "medium", false},
 		{"OpenAI, beside a temperature", openai, "gpt-5.2", "low", models.ChatCompletionRequest{Temperature: &warm}, "", false},
 		{"OpenAI, tools go over Responses", openai, "gpt-5.4", "low", models.ChatCompletionRequest{Tools: tool}, "low", true},
@@ -77,11 +79,14 @@ func TestTheLevelOfAClientInTheWordsOfTheModel(t *testing.T) {
 		{"Azure, a name of the owner", msAzure, "our-assistant", "low", models.ChatCompletionRequest{}, "", false},
 		{"Groq", groq, "openai/gpt-oss-120b", "high", models.ChatCompletionRequest{}, "high", true},
 		{"Groq, does not reason", groq, "llama-3.3-70b-versatile", "high", models.ChatCompletionRequest{}, "", false},
+		{"Groq, would think aloud in its answer", groq, "qwen/qwen3.8-27b", "high", models.ChatCompletionRequest{}, "", false},
 		{"Mistral", mistral, "mistral-medium-3-5", "xhigh", models.ChatCompletionRequest{}, "high", true},
 		{"Mistral, high is its only one", mistral, "mistral-medium-3-5", "low", models.ChatCompletionRequest{}, "", false},
+		{"Mistral, the vendor's page has more", mistral, "mistral-large-4-0", "low", models.ChatCompletionRequest{}, "low", false},
 		{"DeepSeek", deepseek, "deepseek-v4-pro", "medium", models.ChatCompletionRequest{}, "medium", false},
 		{"DeepSeek, does not reason", deepseek, "deepseek-chat", "medium", models.ChatCompletionRequest{}, "", false},
 		{"OpenRouter", router, "anthropic/claude-sonnet-5.5", "max", models.ChatCompletionRequest{}, "max", true},
+		{"OpenRouter, which wakes it", router, "anthropic/claude-opus-4.8", "low", models.ChatCompletionRequest{}, "low", true},
 		{"Claude", claude, "claude-haiku-5-5", "low", models.ChatCompletionRequest{}, "low", false},
 		{"Claude, without effort", claude, "claude-haiku-4-5", "low", models.ChatCompletionRequest{}, "", false},
 		{"Bedrock", aws, "anthropic.claude-haiku-5-5", "high", models.ChatCompletionRequest{}, "high", true},
@@ -97,7 +102,8 @@ func TestTheLevelOfAClientInTheWordsOfTheModel(t *testing.T) {
 				req := tc.more
 				req.Model, req.TranslatedFrom, req.Effort = tc.model, client, tc.asked
 				req.Messages = []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}
-				f.rc.Provider, f.rc.Model, f.rc.Request = tc.provider.ID(), tc.model, &req
+				// The client's own name for the model is another one's, which does not reason.
+				f.rc.Provider, f.rc.Model, f.rc.Request = tc.provider.ID(), "gpt-4o", &req
 				forms := f.handlers.formsOf(t.Context(), f.rc, tc.provider, &req)
 				var sent string
 				_ = json.Unmarshal(forms.first.Request.Extra["reasoning_effort"], &sent)
@@ -121,8 +127,10 @@ func TestTheLevelOfAClientInTheWordsOfTheModel(t *testing.T) {
 // levelHost is a stand-in that takes a level as OpenAI's own address does.
 type levelHost struct{ *openaiprov.Provider }
 
-func (levelHost) TakesEffort(*models.ChatCompletionRequest) (bool, bool) { return true, false }
-func (levelHost) DocumentsSettings() bool                                { return true }
+func (h levelHost) PlaceOfEffort(req *models.ChatCompletionRequest) models.EffortPlace {
+	return models.EffortPlace{Takes: true, Moves: h.ChatNeedsResponses(req) && !h.ChatNeedsResponses(req.WithoutEffort())}
+}
+func (levelHost) DocumentsSettings() bool { return true }
 
 const (
 	levelMessages = `{"model":"gpt-5.2","max_tokens":100,"stream":STREAM,"messages":[{"role":"user","content":"QUESTION"}],"output_config":{"effort":"low"}}`
@@ -148,12 +156,8 @@ func TestTheLevelOfAClientOnItsWay(t *testing.T) {
 						w.Header().Set("Content-Type", "application/json")
 						w.WriteHeader(status)
 						_, _ = io.WriteString(w, `{"error":{"message":"Unsupported parameter: 'reasoning_effort' is not supported with this model.","type":"invalid_request_error","param":"reasoning_effort","code":"unsupported_parameter"}}`)
-					case strings.Contains(string(raw), `"stream":true`):
-						w.Header().Set("Content-Type", "text/event-stream")
-						_, _ = io.WriteString(w, "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-5.2\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 					default:
-						w.Header().Set("Content-Type", "application/json")
-						_, _ = io.WriteString(w, chatAnswer)
+						answerChat(w, raw)
 					}
 				}))
 				t.Cleanup(upstream.Close)
@@ -203,51 +207,134 @@ func TestTheLevelOfAClientOnItsWay(t *testing.T) {
 func TestALevelThatTakesTooLong(t *testing.T) {
 	const limit = 300 * time.Millisecond
 	for name, tc := range map[string]struct {
-		answer func(w http.ResponseWriter, level bool)
+		fails  func(w http.ResponseWriter, level bool)
 		status []int
 		levels []bool
 	}{
-		"too slow with it": {func(w http.ResponseWriter, level bool) {
+		"too slow with it": {func(_ http.ResponseWriter, level bool) {
 			if level {
 				time.Sleep(2 * limit)
 			}
-			_, _ = io.WriteString(w, chatAnswer)
 		}, []int{504, 200, 200}, []bool{true, false, false}},
+		"cut each time": {func(_ http.ResponseWriter, level bool) {
+			if level {
+				panic(http.ErrAbortHandler)
+			}
+		}, []int{200, 200, 200}, []bool{true, false, false, false}},
 		"busy":     {func(w http.ResponseWriter, _ bool) { w.WriteHeader(http.StatusTooManyRequests) }, []int{502, 502}, []bool{true, true}},
 		"no right": {func(w http.ResponseWriter, _ bool) { w.WriteHeader(http.StatusForbidden) }, []int{502, 502}, []bool{true, true}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			var levels []bool
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				raw, _ := io.ReadAll(r.Body)
-				levels = append(levels, strings.Contains(string(raw), "reasoning_effort"))
-				w.Header().Set("Content-Type", "application/json")
-				tc.answer(w, levels[len(levels)-1])
-			}))
-			t.Cleanup(upstream.Close)
-			p, err := openaiprov.New("openai", config.ProviderConfig{BaseURL: upstream.URL, APIKey: "test-key"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			srv := newSchemaBridge(t)
-			srv.registry.RegisterProvider("openai", levelHost{p}, []string{"gpt-5.2"})
-			srv.handlers.tenantStore.Set("org-cache", &tenant.OrgConfig{Routing: &tenant.RoutingConfig{ModelTimeouts: map[string]string{"gpt-5.2": limit.String()}}})
-			for i, want := range tc.status {
-				w := askBridge(srv, "/v1/messages", strings.NewReplacer("QUESTION", fmt.Sprint(i), "STREAM", "false").Replace(levelMessages))
-				if w.Code != want {
-					t.Errorf("request %d: status %d, want %d: %s", i, w.Code, want, w.Body)
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, stream %t", name, stream), func(t *testing.T) {
+				var levels []bool
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, _ := io.ReadAll(r.Body)
+					levels = append(levels, strings.Contains(string(raw), "reasoning_effort"))
+					failed := httptest.NewRecorder()
+					if tc.fails(failed, levels[len(levels)-1]); failed.Code != http.StatusOK {
+						w.WriteHeader(failed.Code)
+						return
+					}
+					answerChat(w, raw)
+				}))
+				t.Cleanup(upstream.Close)
+				p, err := openaiprov.New("openai", config.ProviderConfig{BaseURL: upstream.URL, APIKey: "test-key"})
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			if !slices.Equal(levels, tc.levels) {
-				t.Errorf("sent with the level: %v, want %v", levels, tc.levels)
-			}
-		})
+				srv := newSchemaBridge(t)
+				srv.registry.RegisterProvider("openai", levelHost{p}, []string{"gpt-5.2"})
+				srv.handlers.tenantStore.Set("org-cache", &tenant.OrgConfig{Routing: &tenant.RoutingConfig{ModelTimeouts: map[string]string{"gpt-5.2": limit.String()}}})
+				for i, want := range tc.status {
+					w := askBridge(srv, "/v1/messages", strings.NewReplacer("QUESTION", fmt.Sprint(i), "STREAM", fmt.Sprint(stream)).Replace(levelMessages))
+					if w.Code != want {
+						t.Errorf("request %d: status %d, want %d: %s", i, w.Code, want, w.Body)
+					}
+				}
+				if !slices.Equal(levels, tc.levels) {
+					t.Errorf("sent with the level: %v, want %v", levels, tc.levels)
+				}
+			})
+		}
 	}
 }
 
-// Claude Code names a level in each request, whether somebody asked for it or not. Another
-// vendor's model gets it only when it is not more than what the model does by itself: a chat
-// does not become dearer by it. Claude gets every level, wherever it is served.
+// answerChat answers the chat request raw with "ok", whole or streamed.
+func answerChat(w http.ResponseWriter, raw []byte) {
+	if strings.Contains(string(raw), `"stream":true`) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-5.2\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, chatAnswer)
+}
+
+// OpenAI gives a key the right to each endpoint by itself. A level takes a request with
+// functions to another one for some models: a key without the right to it gets its answer
+// from the first one, and from then on at once, whatever the level is.
+func TestALevelOnlyWhereTheKeyMayGo(t *testing.T) {
+	const withTool = `{"model":"gpt-5.4","max_tokens":100,"stream":STREAM,"messages":[{"role":"user","content":"QUESTION"}],"output_config":{"effort":"LEVEL"},"tools":[{"name":"f","input_schema":{"type":"object"}}]}`
+	for name, tc := range map[string]struct {
+		status int
+		text   string
+	}{
+		"401": {401, "You have insufficient permissions for this operation. Missing scopes: api.responses.write. Check that you have the correct role in your organization."},
+		"403": {403, "You are not allowed to call this endpoint."},
+		"404": {404, "Not found."},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, stream %t", name, stream), func(t *testing.T) {
+				var sent []string
+				chat := http.StatusOK
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, _ := io.ReadAll(r.Body)
+					sent = append(sent, fmt.Sprintf("%s %t", r.URL.Path, strings.Contains(string(raw), `effort"`)))
+					switch {
+					case r.URL.Path == "/v1/responses":
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(tc.status)
+						_, _ = fmt.Fprintf(w, `{"error":{"message":%q,"type":"invalid_request_error","param":null,"code":null}}`, tc.text)
+					case chat != http.StatusOK:
+						w.WriteHeader(chat)
+					default:
+						answerChat(w, raw)
+					}
+				}))
+				t.Cleanup(upstream.Close)
+				p, err := openaiprov.New("openai", bridgeProviderConfig(upstream, false))
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv := newSchemaBridge(t)
+				srv.registry.RegisterProvider("openai", levelHost{p}, []string{"gpt-5.4"})
+				ask := func(body, question, level string, status int, dropped string, want ...string) {
+					t.Helper()
+					sent = nil
+					w := askBridge(srv, "/v1/messages", strings.NewReplacer("QUESTION", question, "STREAM", fmt.Sprint(stream), "LEVEL", level).Replace(body))
+					if w.Code != status || !slices.Equal(sent, want) || status == http.StatusOK && w.Header().Get("x-agentcc-translation-drops") != dropped {
+						t.Fatalf("%s at %s: status %d, named %q, sent %v, want %v: %s", question, level, w.Code, w.Header().Get("x-agentcc-translation-drops"), sent, want, w.Body)
+					}
+				}
+				const there, before, withLevel = "/v1/responses true", "/v1/chat/completions false", "/v1/chat/completions true"
+				if tc.status != http.StatusNotFound { // a key that is wrong everywhere: nothing is learnt from it
+					chat = tc.status
+					ask(withTool, "zero", "low", http.StatusBadGateway, "", there, before)
+					chat = http.StatusOK
+				}
+				ask(withTool, "one", "low", http.StatusOK, "effort_unsupported", there, before)
+				ask(withTool, "two", "low", http.StatusOK, "effort_unsupported", before)
+				ask(withTool, "three", "high", http.StatusOK, "effort_unsupported", before)
+				withoutTool := strings.Replace(withTool, `,"tools":[{"name":"f","input_schema":{"type":"object"}}]`, "", 1)
+				ask(withoutTool, "four", "high", http.StatusOK, "", withLevel)
+			})
+		}
+	}
+}
+
+// Claude Code names a level in each request, whether somebody asked for it or not. A model
+// gets it only when it is not more than what it does by itself at this provider, Claude like
+// any other: a chat does not become dearer by it.
 func TestTheLevelThatClaudeCodeNamesByItself(t *testing.T) {
 	aws, err := bedrock.New("bedrock", config.ProviderConfig{BaseURL: "https://bedrock-runtime.us-east-1.amazonaws.com", AWSRegion: "us-east-1", AWSAccessKeyID: "test-id", AWSSecretAccessKey: "test-secret"})
 	if err != nil {
@@ -271,7 +358,11 @@ func TestTheLevelThatClaudeCodeNamesByItself(t *testing.T) {
 		{openai, "gpt-5.6", "low", true}, {openai, "gpt-5.6", "medium", true}, {openai, "gpt-5.6", "high", false},
 		{openai, "o3", "low", true}, {openai, "gpt-5-pro", "low", false}, // nobody says what it does by itself
 		{router, "openai/gpt-5.6-sol", "medium", true}, {router, "openai/gpt-5.6-sol", "high", false}, {router, "qwen/a-model", "low", false},
-		{router, "anthropic/claude-sonnet-5.5", "max", true}, {aws, "us.anthropic.claude-haiku-5-5", "high", true},
+		{router, "anthropic/claude-sonnet-5.5", "max", false}, {router, "anthropic/claude-sonnet-5.5", "medium", true},
+		{router, "anthropic/claude-opus-4.8", "low", false}, {router, "anthropic/claude-opus-5", "high", true}, // the older one does not think there by itself
+		{aws, "us.anthropic.claude-opus-4-7", "xhigh", false}, {aws, "us.anthropic.claude-opus-4-7", "high", true},
+		{aws, "anthropic.claude-opus-5-6", "high", false}, {aws, "anthropic.claude-opus-5-6", "medium", true},
+		{aws, "us.anthropic.claude-haiku-5-5", "high", false}, {aws, "us.anthropic.claude-haiku-5-5", "low", true},
 	} {
 		f := newFormsFor(t)
 		req := &models.ChatCompletionRequest{Model: tc.model, TranslatedFrom: "anthropic", Effort: tc.asked, EffortByProgram: true, Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}}
@@ -282,9 +373,8 @@ func TestTheLevelThatClaudeCodeNamesByItself(t *testing.T) {
 		}
 	}
 
-	// The program is known by the header that it sends with each request, and by nothing
-	// else: another client gets its level in full, whatever its name is, and no request fails
-	// over the header.
+	// The programs are known by the header that Claude Code sends with each request, or by
+	// their own names. Another client gets its level in full, and no request fails over it.
 	var sent []string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
@@ -299,21 +389,31 @@ func TestTheLevelThatClaudeCodeNamesByItself(t *testing.T) {
 	}
 	srv := newSchemaBridge(t)
 	srv.registry.RegisterProvider("openai", levelHost{p}, []string{"gpt-5.2"})
-	for i, headers := range []map[string]string{{claudeCodeSession: "one"}, {"User-Agent": "claude-code-like/1.0", "x-app": "cli"}, {claudeCodeSession: " \"odd\" ;"}, {claudeCodeSession: ""}} {
-		session := headers[claudeCodeSession]
-		req := bridgeRequest("/v1/messages", strings.NewReplacer("QUESTION", fmt.Sprint("the same ", i/2), "STREAM", "false").Replace(levelMessages))
-		for name, value := range headers {
-			req.Header.Set(name, value)
-		}
-		w := httptest.NewRecorder()
-		srv.httpServer.Handler.ServeHTTP(w, req)
-		if w.Code != http.StatusOK || strings.Contains(w.Header().Get("x-agentcc-translation-drops"), "effort_unsupported") != (session != "") {
-			t.Errorf("session %q: status %d, named %q", session, w.Code, w.Header().Get("x-agentcc-translation-drops"))
-		}
-	}
-	for i, body := range sent {
-		if got := strings.Contains(body, `"reasoning_effort":"low"`); got != (i%2 == 1) || len(sent) != 4 {
-			t.Errorf("request %d of %d went out with the level = %t: %s", i, len(sent), got, body)
+	for i, tc := range []struct {
+		headers map[string]string
+		program bool
+	}{
+		{map[string]string{claudeCodeSession: "one"}, true},
+		{map[string]string{claudeCodeSession: " \"odd\" ;"}, true},
+		{map[string]string{claudeCodeSession: ""}, false},
+		{map[string]string{"User-Agent": "claude-cli/2.1.80 (external, cli)"}, true},
+		{map[string]string{"User-Agent": "GeminiCLI/0.74.1/gemini-3.8-flash (linux; x64; terminal)"}, true},
+		{map[string]string{"User-Agent": "GeminiCLI-acp/0.74.1/gemini-3.8-flash (linux; x64; terminal)"}, true},
+		{map[string]string{"User-Agent": "claude-code-like/1.0", "x-app": "cli"}, false},
+		{map[string]string{"User-Agent": "our-app/1.0 claude-cli/2.1.80 GeminiCLI/0.74.1"}, false},
+	} {
+		for path, body := range map[string]string{"/v1/messages": levelMessages, "/v1beta/models/gpt-5.2:generateContent": levelGemini} {
+			sent = nil
+			req := bridgeRequest(path, strings.NewReplacer("QUESTION", fmt.Sprint("program ", i), "STREAM", "false").Replace(body))
+			for name, value := range tc.headers {
+				req.Header.Set(name, value)
+			}
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+			named := strings.Contains(w.Header().Get("x-agentcc-translation-drops"), "_unsupported")
+			if w.Code != http.StatusOK || named != tc.program || len(sent) != 1 || strings.Contains(sent[0], `"reasoning_effort":"low"`) == tc.program {
+				t.Errorf("%s with %q: status %d, named %t, sent %s; a program = %t", path, tc.headers, w.Code, named, sent, tc.program)
+			}
 		}
 	}
 }

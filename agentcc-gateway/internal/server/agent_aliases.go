@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -20,6 +21,15 @@ type agentAlias struct {
 // claudeCodeSession is on each request of Claude Code and of its Agent SDK:
 // https://code.claude.com/docs/en/llm-gateway-protocol (request headers)
 const claudeCodeSession = "x-claude-code-session-id"
+
+// namesLevelItself reports whether r comes from a program that puts a level of reasoning
+// into each request without being asked: Claude Code and its Agent SDK, before 2.1.86
+// without the header, and Gemini CLI. It only decides about that level. A client that says
+// neither gets the level that it writes, whatever else it is called.
+func namesLevelItself(r *http.Request) bool {
+	agent := r.UserAgent()
+	return r.Header.Get(claudeCodeSession) != "" || strings.HasPrefix(agent, "claude-cli/") || strings.HasPrefix(agent, "GeminiCLI/") || strings.HasPrefix(agent, "GeminiCLI-")
+}
 
 // aliasSession is the session, which is not an AgentContext field index.
 const aliasSession = -1

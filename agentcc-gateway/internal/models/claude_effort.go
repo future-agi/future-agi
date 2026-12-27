@@ -72,10 +72,16 @@ func BedrockClaudeEffort(req *ChatCompletionRequest) string {
 }
 
 // AsksClaude reports whether req asks a Claude for an effort that it has, wherever it is
-// served, and whether that is more than what the model does by itself.
-func AsksClaude(req *ChatCompletionRequest) (asks, longer bool) {
-	asks = ClaudeEffort(req) != ""
-	return asks, asks && claudeWorksLonger(req)
+// served, and whether that is more than what the model does by itself. OpenRouter switches
+// the thinking of a Claude before Claude 5 on when it gets an effort, and leaves it off
+// otherwise: https://openrouter.ai/api/v1/models (reasoning.default_enabled)
+func AsksClaude(req *ChatCompletionRequest, atRouter bool) (asks, longer bool) {
+	if ClaudeEffort(req) == "" {
+		return false, false
+	}
+	family, version := claudeVersion(req.Model)
+	asleep := atRouter && version < 500 && family != "fable" && family != "mythos"
+	return true, asleep || claudeWorksLonger(req)
 }
 
 // ownHigh is the last version of each family that works at high by itself. Opus 5.5 and

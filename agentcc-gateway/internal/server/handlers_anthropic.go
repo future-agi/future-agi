@@ -295,7 +295,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.Model = upstreamModel
 	canonicalReq.Stream = isStream
 	drops = anthropictrans.ApplyGemini4Thinking(body, upstreamModel, canonicalReq, drops)
-	canonicalReq.EffortByProgram = canonicalReq.Effort != "" && r.Header.Get(claudeCodeSession) != ""
+	canonicalReq.EffortByProgram = canonicalReq.Effort != "" && namesLevelItself(r)
 	drops = append(drops, anthropictrans.LeaveOutServerTools(body, canonicalReq)...)
 	rc.TranslationDrops = drops
 	if len(drops) > 0 {
