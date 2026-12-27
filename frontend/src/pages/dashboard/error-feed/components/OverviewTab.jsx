@@ -2699,6 +2699,10 @@ export default function OverviewTab({
   // BE caps the card list (rep_limit, default 20); full membership lives in
   // the Traces tab.
   const repTotal = overview?.representative_total ?? traces.length;
+  const totalUsersAffected =
+    typeof currentError?.users_affected === "number"
+      ? currentError.users_affected
+      : null;
 
   // Per-cluster in Zustand so sidebar stays in sync.
   const selectedTraceId = useErrorFeedStore(
@@ -2866,7 +2870,7 @@ export default function OverviewTab({
             bgcolor: "background.paper",
           }}
         >
-          {/* Show chart only when enough volume; otherwise a clean 1-line 7d summary */}
+          {/* Show chart only when enough volume; otherwise a clean 1-line all-time summary */}
           <Box sx={{ flexShrink: 0 }}>
             {totalEventsInWindow >= 5 ? (
               <EventsUsersChart
@@ -2875,14 +2879,25 @@ export default function OverviewTab({
                 loading={isOverviewLoading && !overview}
               />
             ) : (
-              <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 1.5, pt: 1.25, pb: 0.5 }}>
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
+                sx={{ px: 1.5, pt: 1.25, pb: 0.5 }}
+              >
                 <Typography typography="s3" color="text.tertiary">
-                  Last 7 days
+                  All time
                 </Typography>
-                <Typography typography="s3" fontWeight={500} color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>
-                  {repTotal.toLocaleString()} {repTotal === 1 ? "event" : "events"} ·{" "}
-                  {(currentError?.users_affected ?? 1).toLocaleString()}{" "}
-                  {(currentError?.users_affected ?? 1) === 1 ? "user" : "users"}
+                <Typography
+                  typography="s3"
+                  fontWeight={500}
+                  color="text.secondary"
+                  sx={{ fontVariantNumeric: "tabular-nums" }}
+                >
+                  {repTotal.toLocaleString()}{" "}
+                  {repTotal === 1 ? "event" : "events"}
+                  {totalUsersAffected !== null &&
+                    ` · ${totalUsersAffected.toLocaleString()} ${totalUsersAffected === 1 ? "user" : "users"}`}
                 </Typography>
               </Stack>
             )}

@@ -63,6 +63,7 @@ import {
   QUERY_FAILED_RETRY_MESSAGE,
   createAggregationPollController,
   getAggregationRefreshState,
+  getChartRefusalMessage,
   getExactAggregationReadState,
   getQueryCompletedAt,
   getRenderableGraphData,
@@ -675,6 +676,7 @@ const PrimaryGraph = ({
     data: graphData,
     isLoading,
     isError: rawGraphError,
+    error: graphReadError,
     refetch,
   } = useQuery({
     queryKey: [
@@ -966,7 +968,7 @@ const PrimaryGraph = ({
   const graphStatusMessage = skillFilterBlocked
     ? OBSERVE_SKILL_COPY.skillsUnavailable
     : graphReadFailed
-    ? QUERY_FAILED_RETRY_MESSAGE
+    ? getChartRefusalMessage(graphReadError) || QUERY_FAILED_RETRY_MESSAGE
     : aggregationPollingPaused
       ? AGGREGATION_POLLING_PAUSED_MESSAGE
       : !displaySnapshot &&

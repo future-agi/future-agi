@@ -195,16 +195,30 @@ func nativeFinishUsage(u *models.Usage) (*models.Usage, bool) {
 		raw = bytes.TrimSpace(raw)
 		return len(raw) > 0 && raw[0] == '{'
 	}
+	// These types have no reader of their own: a count that is not written as one is no
+	// evidence.
+	type (
+		promptWritten     models.PromptTokensDetails
+		completionWritten models.CompletionTokensDetails
+	)
 	if raw := u.PromptTokensDetails; raw != nil {
-		var d models.PromptTokensDetails
-		if !object(*raw) || json.Unmarshal(*raw, &d) != nil || (u.PromptDetails != (models.PromptTokensDetails{}) && u.PromptDetails != d) {
+		var written promptWritten
+		if !object(*raw) || json.Unmarshal(*raw, &written) != nil {
+			return nil, false
+		}
+		d := models.PromptTokensDetails(written)
+		if u.PromptDetails != (models.PromptTokensDetails{}) && u.PromptDetails != d {
 			return nil, false
 		}
 		v.PromptDetails = d
 	}
 	if raw := u.CompletionTokensDetails; raw != nil {
-		var d models.CompletionTokensDetails
-		if !object(*raw) || json.Unmarshal(*raw, &d) != nil || (u.CompletionDetails != (models.CompletionTokensDetails{}) && u.CompletionDetails != d) {
+		var written completionWritten
+		if !object(*raw) || json.Unmarshal(*raw, &written) != nil {
+			return nil, false
+		}
+		d := models.CompletionTokensDetails(written)
+		if u.CompletionDetails != (models.CompletionTokensDetails{}) && u.CompletionDetails != d {
 			return nil, false
 		}
 		v.CompletionDetails = d

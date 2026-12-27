@@ -85,3 +85,53 @@ def test_call_log_scope_matches_analytics_and_rejects_unknown(settings):
     bad_resp = list_view(bad_req)
     assert bad_resp.status_code == 400
     assert "scope must be all, personal, or workspace" in str(bad_resp.data)
+
+
+def test_call_log_user_id_filter_matches_end_user_when_user_id_empty(settings):
+    settings.AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED = True
+    org, admin = _seed_org_admin()
+    recent = timezone.now() - timedelta(minutes=5)
+
+    end_user_call = AgentccToolCall.objects.create(
+        organization=org,
+        event_id="evt-end-user-only",
+        tool_call_id="tc-end-user-only",
+        server_id="srv-p",
+        tool="gmail.read",
+        outcome="success",
+        user_id="",
+        evidence={"end_user": "alice@example.test"},
+        started_at=recent,
+    )
+    # Row with explicit user_id must not be matched by its evidence.end_user alone
+    # when user_id points to someone else.
+    AgentccToolCall.objects.create(
+        organization=org,
+        event_id="evt-other-user",
+        tool_call_id="tc-other-user",
+        server_id="srv-p",
+        tool="gmail.read",
+        outcome="success",
+        user_id="bob-id",
+        evidence={"end_user": "alice@example.test"},
+        started_at=recent,
+    )
+
+    factory = APIRequestFactory()
+    list_view = MCPToolCallListView.as_view()
+    analytics_view = MCPAnalyticsView.as_view()
+
+    an_req = factory.get("/agentcc/mcp/analytics/")
+    force_authenticate(an_req, user=admin)
+    an_resp = analytics_view(an_req)
+    assert an_resp.status_code == 200
+    by_user = {row["user_id"]: row["calls"] for row in an_resp.data["by_user"]}
+    assert by_user.get("alice@example.test") == 1
+
+    list_req = factory.get(
+        "/agentcc/mcp/tool-calls/", {"user_id": "alice@example.test"}
+    )
+    force_authenticate(list_req, user=admin)
+    list_resp = list_view(list_req)
+    assert list_resp.status_code == 200
+    assert [row["id"] for row in list_resp.data["results"]] == [end_user_call.pk]

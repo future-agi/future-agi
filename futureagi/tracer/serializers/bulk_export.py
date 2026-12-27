@@ -5,13 +5,15 @@ from rest_framework import serializers
 from tracer.models.bulk_export import BulkExportJob
 from tracer.serializers.filters import JsonObjectQueryParamField, StrictInputSerializer
 from tracer.serializers.observation_span import SpanObserveListQuerySerializer
-from tracer.serializers.trace import TraceObserveListQuerySerializer
-from tracer.serializers.trace_session import TraceSessionListQuerySerializer
+from tracer.serializers.topics_assignments import (
+    TraceObserveListTopicQuerySerializer,
+    TraceSessionListTopicQuerySerializer,
+)
 
 QUERY_SERIALIZERS = {
-    "traces": TraceObserveListQuerySerializer,
+    "traces": TraceObserveListTopicQuerySerializer,
     "spans": SpanObserveListQuerySerializer,
-    "sessions": TraceSessionListQuerySerializer,
+    "sessions": TraceSessionListTopicQuerySerializer,
 }
 
 
@@ -59,6 +61,7 @@ def get_export_columns(row_type, project_id, validated_query=None):
         get_default_project_session_config,
         get_default_span_config,
         get_default_trace_config,
+        get_session_annotation_labels_for_project,
         update_column_config_based_on_eval_config,
         update_span_column_config_based_on_annotations,
     )
@@ -71,15 +74,11 @@ def get_export_columns(row_type, project_id, validated_query=None):
         )
         # A saved display configuration may omit standard exported row keys.
         columns = [*(saved or []), *get_default_project_session_config()]
-        from model_hub.models.develop_annotations import AnnotationsLabels
-
         columns = [
             *columns,
             *[
                 {"id": str(label.id), "name": label.name}
-                for label in AnnotationsLabels.objects.filter(
-                    project_id=project_id, deleted=False
-                )
+                for label in get_session_annotation_labels_for_project(project_id)
                 if str(label.id) not in {column["id"] for column in columns}
             ],
         ]

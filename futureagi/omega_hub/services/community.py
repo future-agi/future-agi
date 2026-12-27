@@ -26,6 +26,7 @@ from omega_hub.services import (
     cache_keys,
     email_verification,
     moderation,
+    names,
     notify,
     refs,
     waiting,
@@ -44,14 +45,44 @@ MAX_PICKS = 6
 # How to undo a decision that still stands. The outcome of an appeal is only recorded.
 UNSUSPEND = "Unsuspend the publisher on the Publishers page"
 UNDO_YANK = "Undo the yank on the entry's page"
+LIFT_ITS_BLOCK = "Lift its block on the Blocklist page."
 RANK_LATER = "Rank the entry again on its page when it is public again."
 AFTER_AN_APPEAL = {
     ("entry", "removed"): "Restore the entry on its page.",
     ("entry", "unranked"): "Rank the entry again on its page.",
     ("publisher", "suspended"): f"{UNSUSPEND}.",
 }
+# What undoes a decision that leaves its target public.
+AFTER_A_CHANGE = {
+    "entry.moved": "Move or rename the entry again on its page, to a name that was never used.",
+    "publisher.moved": "Rename the publisher again, to a handle that was never used.",
+    "publisher.unverified": "Verify the publisher on the Publishers page.",
+    "publisher.verification_declined": "Verify the publisher on the Publishers page.",
+}
+# What a maintainer decides about each of these, and tells the publisher with the way to appeal.
+DECISIONS = {
+    "entry": ("entry.removed", "entry.unranked", "entry.moved"),
+    "publisher": (
+        "publisher.suspended",
+        "publisher.moved",
+        "publisher.unverified",
+        "publisher.verification_declined",
+    ),
+    "version": ("version.yanked", "version.blocked"),
+}
+# How long our mails say that a decision can be appealed.
+APPEAL_DAYS = 30
 # The most entries a next step names one by one.
 NAMED = 8
+
+
+def listed_entries(publisher: Publisher):
+    """What a visitor of the publisher's page finds."""
+    return Entry.objects.filter(
+        publisher=publisher,
+        status=Entry.Status.LISTED,
+        latest_version__isnull=False,
+    )
 
 
 def _listed(entry: Entry) -> Entry:
@@ -203,30 +234,93 @@ def resolve_report(
     return report
 
 
-def _original_actor(target_type: str, target_id: str):
-    """Who made the decision being appealed."""
-    if target_type == "submission":
-        submission = Submission.objects.filter(pk=target_id).first()
-        return submission.decided_by_id if submission else None
-    actions = {
-        "entry": ("entry.removed", "entry.unranked"),
-        "publisher": ("publisher.suspended",),
-        "version": ("version.yanked",),
-    }.get(target_type)
-    if actions is None:
+def _appealed_id(target_type, value: object) -> str:
+    """The id of what an appeal is about. Our mails ask to quote its name, so a name will do too."""
+    if target_type not in ("submission", *DECISIONS):
         raise HubError(
             "OMEGA_HUB_INVALID",
             400,
             "targetType is submission, entry, version or publisher",
         )
-    event = (
-        AuditEvent.objects.filter(
-            target_type=target_type, target_id=str(target_id), action__in=actions
-        )
-        .order_by("-at")
-        .first()
+    target = str(value or "").strip()
+    found: Submission | Entry | Version | Publisher | None = None
+    if target_type == "publisher":
+        # A handle can look like an id.
+        found = names.publisher(target)
+        if found is None and names.is_id(target):
+            return target
+    elif names.is_id(target):
+        return target
+    else:
+        match = refs.REF.match(target.removeprefix("hub:"))
+        if match is None or (target_type != "entry" and match.group(3) is None):
+            example = "handle/name" if target_type == "entry" else "handle/name@1.0.0"
+            raise HubError(
+                "OMEGA_HUB_INVALID",
+                400,
+                f"targetId is an id, or the name that our mail quotes, such as {example}",
+            )
+        handle, name, version = match.group(1), match.group(2), match.group(3)
+        if target_type == "submission":
+            owner = names.publisher(handle)
+            if owner is not None:
+                uploads = names.submissions(owner, name, version).order_by(
+                    "-created_at"
+                )
+                found = (
+                    uploads.filter(status=Submission.Status.REJECTED).first()
+                    or uploads.first()
+                )
+        else:
+            entry = names.entry(handle, name)
+            found = entry
+            if entry is not None and target_type == "version":
+                found = entry.versions.filter(version=version).first()
+    if found is None:
+        raise HubError("OMEGA_HUB_NOT_FOUND", 404, f"the Hub has no {target}")
+    return str(found.pk)
+
+
+def _decision(target_type: str, target_id: str) -> AuditEvent | None:
+    """The decision being appealed: the one that still stands, else the newest."""
+    made = AuditEvent.objects.filter(
+        target_type=target_type,
+        target_id=target_id,
+        action__in=DECISIONS[target_type],
+    ).order_by("-at")
+    standing = f"{target_type}.{_state(target_type, target_id)}"
+    return made.filter(action=standing).first() or made.first()
+
+
+def _deciders(target_type: str, target_id: str) -> list:
+    """Who made a decision that can be appealed now, the appealed one first. An appeal does not say
+    which one it means, so none of them judges it."""
+    if target_type == "submission":
+        submission = Submission.objects.filter(pk=target_id).first()
+        return [submission.decided_by_id] if submission else []
+    event = _decision(target_type, target_id)
+    if event is None:
+        return []
+    since = timezone.now() - timedelta(days=APPEAL_DAYS)
+    lately = AuditEvent.objects.filter(
+        target_type=target_type,
+        target_id=target_id,
+        action__in=DECISIONS[target_type],
+        at__gte=since,
     )
-    return event.actor_id if event else None
+    return [event.actor_id, *lately.values_list("actor_id", flat=True)]
+
+
+def _publisher_of(target_type: str, target_id: str) -> Publisher | None:
+    if target_type == "publisher":
+        return Publisher.objects.filter(pk=target_id).first()
+    if target_type == "version":
+        rows = Version.objects.select_related("entry__publisher")
+        version = rows.filter(pk=target_id).first()
+        return version.entry.publisher if version else None
+    model = Submission if target_type == "submission" else Entry
+    row = model.objects.select_related("publisher").filter(pk=target_id).first()
+    return row.publisher if row else None
 
 
 def _state(target_type: str, target_id: str) -> str:
@@ -262,6 +356,9 @@ def appealed(target_type: str, target_id: str) -> dict:
         step = _version_step(
             Version.objects.select_related("entry__publisher").get(pk=target_id)
         )
+    if step is None and state in ("listed", "active"):
+        event = _decision(target_type, target_id)
+        step = AFTER_A_CHANGE.get(event.action) if event else None
     return {"state": state, "nextStep": step}
 
 
@@ -297,7 +394,30 @@ def _entry_step(entry: Entry) -> str | None:
         # Its page has nothing to rank then. The lower rank would still be there when a new
         # version lists it again.
         return None if entry.ranked else RANK_LATER
-    return _restore_step(entry)
+    blocked = [entry.name] if _blocked_besides_its_removal(entry) else []
+    return f"{_restore_step(entry)}{_and_blocked(blocked)}"
+
+
+def _blocked_besides_its_removal(entry: Entry) -> bool:
+    """Whether the files of a removed entry stay on the blocklist when it is restored."""
+    together = moderation.removed_by_suspension(entry.publisher)
+    entries = together if entry in together else [entry]
+    return entry.pk in blocklist.blocked_besides(entries)
+
+
+def _and_blocked(names: list[str]) -> str:
+    """A restore lifts the blocks of the removal, not one that somebody set for another reason."""
+    if not names:
+        return ""
+    return (
+        f" The files of {_named(names)} are on the blocklist for another reason. Lift the block "
+        "if it is wrong. Otherwise a restore leaves the blocked version off the Hub."
+    )
+
+
+def _named(names: list[str]) -> str:
+    more = f" and {len(names) - NAMED} more" if len(names) > NAMED else ""
+    return f"{', '.join(names[:NAMED])}{more}"
 
 
 def _restore_step(entry: Entry) -> str:
@@ -310,6 +430,9 @@ def _version_step(version: Version) -> str:
     """A version is removed with its entry; one that was yanked before is yanked again then."""
     entry = version.entry
     removed = entry.status == Entry.Status.REMOVED
+    if version.status == Version.Status.REMOVED and not removed:
+        # A restore left it off the Hub, and the lift of the block brings it back.
+        return f"{LIFT_ITS_BLOCK} {UNDO_YANK}." if version.yanked_at else LIFT_ITS_BLOCK
     restore = f"{_restore_step(entry)} " if removed else ""
     if restore and not version.yanked_at:
         return restore.strip()
@@ -318,7 +441,7 @@ def _version_step(version: Version) -> str:
     blocked = blocklist.is_blocked(
         version.digest, version.bundle_sha256, besides=entry if removed else None
     )
-    lift = "Lift its block on the Blocklist page. " if blocked else ""
+    lift = f"{LIFT_ITS_BLOCK} " if blocked else ""
     off = entry.status == Entry.Status.UNLISTED or moderation.unlisted_before(entry)
     later = " when it is public again" if off else ""
     return f"{restore}{lift}{UNDO_YANK}{later}."
@@ -327,21 +450,24 @@ def _version_step(version: Version) -> str:
 def _entries_to_restore(publisher: Publisher) -> str | None:
     """A suspension can end without bringing back the entries it removed."""
     left = moderation.left_by_suspension(publisher)
-    names = [moderation.called(entry, publisher) for entry in left]
-    if not names:
+    if not left:
         return None
-    more = f" and {len(names) - NAMED} more" if len(names) > NAMED else ""
+    names = {entry.pk: moderation.called(entry, publisher) for entry in left}
+    off = blocklist.blocked_besides(left)
+    blocked = [name for key, name in names.items() if key in off]
     return (
         "Restore the entries that the suspension removed, each on its page: "
-        f"{', '.join(names[:NAMED])}{more}."
+        f"{_named(list(names.values()))}.{_and_blocked(blocked)}"
     )
 
 
 def _unsuspend_first(entry: Entry) -> str:
     """While its publisher is suspended an entry cannot be restored."""
     publisher = entry.publisher
-    if not moderation.files_may_be_gone(publisher) and entry in (
-        moderation.removed_by_suspension(publisher)
+    if (
+        not moderation.files_may_be_gone(publisher)
+        and entry in moderation.removed_by_suspension(publisher)
+        and not _blocked_besides_its_removal(entry)
     ):
         return f"{UNSUSPEND} and bring back the entries there."
     return f"{UNSUSPEND}, then restore the entry on its page."
@@ -352,17 +478,19 @@ def record_appeal(user, *, target_type, target_id, outcome, note) -> AuditEvent:
     if outcome not in ("upheld", "granted"):
         raise HubError("OMEGA_HUB_INVALID", 400, "outcome is upheld or granted")
     note = moderation.text(note, "note")
-    original = _original_actor(target_type, str(target_id))
-    if original is None:
+    target_id = _appealed_id(target_type, target_id)
+    deciders = _deciders(target_type, target_id)
+    if not deciders or deciders[0] is None:
         raise HubError("OMEGA_HUB_NOT_FOUND", 404, "no decision to appeal")
-    if original == user.pk:
+    if user.pk in deciders:
         raise HubError("OMEGA_HUB_APPEAL_SELF", 403)
     return audit.record(
         f"appeal.{outcome}",
         target_type=target_type,
         target_id=target_id,
         actor=user,
-        data={"note": note, "originalActor": str(original)},
+        publisher=_publisher_of(target_type, target_id),
+        data={"note": note, "originalActor": str(deciders[0])},
     )
 
 
@@ -376,6 +504,12 @@ def add_pick(user, entry: Entry, *, week, why) -> Pick:
     _listed(entry)
     if not entry.ranked:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, "an unranked entry cannot be a pick")
+    if entry.latest_version_id is None:
+        raise HubError(
+            "OMEGA_HUB_BAD_STATE",
+            409,
+            "Every version of this entry is yanked, so nobody could use the pick.",
+        )
     try:
         week_date = date.fromisoformat(str(week)) if week else monday()
     except ValueError as exc:

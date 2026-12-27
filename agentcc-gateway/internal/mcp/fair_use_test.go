@@ -338,7 +338,9 @@ func TestFairUseCallALaterCheckRefusesIsNotCounted(t *testing.T) {
 			})
 			counts := &fairUseCounts{calls: map[string]int64{}, running: map[string]int64{}}
 			own := NewToolLimits(redisstate.NewMemoryToolCallCounts())
+			fixedNow := time.Now()
 			deps := h.s.Deps()
+			deps.Clock = func() time.Time { return fixedNow }
 			deps.RateLimiter = NewFairUse(FairUseLimits{OrgRPM: 4, MaxConcurrent: 1}, counts, own)
 			deps.ToolBudget, deps.RunGuard = own, NewRunGuard(RunGuardConfig{Calls: redisstate.NewMemoryToolCallCounts()})
 			h.s.SetDeps(*deps)
@@ -375,6 +377,27 @@ func TestFairUseCallALaterCheckRefusesIsNotCounted(t *testing.T) {
 				t.Errorf("the fifth call that would reach a tool: %s", raw)
 			}
 		})
+	}
+}
+
+func TestOrgToolRateLimitUsesInjectedClock(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 59, 0, time.UTC)
+	s := NewServer(ServerConfig{Separator: "_"})
+	t.Cleanup(s.Close)
+	deps := s.Deps()
+	deps.Clock = func() time.Time { return now }
+	s.SetDeps(*deps)
+
+	g := orgConfig(t, `{"mcp":{"guardrails":{"enabled":true,"tool_rate_limits":{"up_big":1}}}}`).MCP.Guardrails
+	if s.checkOrgToolRateLimit("org-1", g, "up_big", "up", "big") {
+		t.Fatal("first call in minute was unexpectedly rate-limited")
+	}
+	if !s.checkOrgToolRateLimit("org-1", g, "up_big", "up", "big") {
+		t.Fatal("second call in same frozen minute should be rate-limited")
+	}
+	now = now.Add(time.Second) // crosses minute boundary
+	if s.checkOrgToolRateLimit("org-1", g, "up_big", "up", "big") {
+		t.Fatal("first call in next minute should be admitted")
 	}
 }
 

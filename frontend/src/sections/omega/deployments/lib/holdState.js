@@ -57,6 +57,7 @@ const START_WAIT = new RegExp(
     "Revision \\d+ waits for its turn to start again on this server\\.",
     "Revision \\d+ ended soon after it started\\. The server starts it again after a wait, longer each time\\.",
     "Revision \\d+ is down\\. The server keeps trying to start it again\\.",
+    "Revision \\d+ is starting again\\. Calls are answered as soon as it is up\\.",
     "This server keeps trying to start it\\.",
   ].join("|")})$`,
 );
@@ -104,13 +105,20 @@ export const restsAtZero = ({ replicas, scale }) =>
   replicas.length > 0 &&
   replicas.every(isResting);
 
+/** EE has started it, and it has not answered yet. */
+export const isStartingAgain = (deployment) =>
+  / is starting again\./.test(startWaitOf(deployment) ?? "");
+
 /**
  * EE's sentence and what it means for callers; null while nothing waits. EE
  * says it only while no copy runs, however many the agent has.
  */
 export function startWaitWords(deployment) {
   const waits = startWaitOf(deployment);
-  return waits && `${waits} Until it runs, it answers no calls.`;
+  // That sentence says itself when calls are answered.
+  return waits && !isStartingAgain(deployment)
+    ? `${waits} Until it runs, it answers no calls.`
+    : waits;
 }
 
 /**

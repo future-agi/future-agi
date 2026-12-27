@@ -880,7 +880,9 @@ class TopicSessionFact(BaseModel):
 class TopicAssignment(BaseModel):
     """Where one unit sits in one lens: its topic (null is Other) and
     subtopic. A person's move (``assigned_by="human"``) is never replaced by
-    the sorting."""
+    the sorting. A subtopic without a topic is a note for the sorting alone,
+    of where a nightly run under way has the unit go: the unit is in Other
+    (``tracer.services.topics.night``)."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey(

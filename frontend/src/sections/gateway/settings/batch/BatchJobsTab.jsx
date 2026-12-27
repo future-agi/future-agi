@@ -574,6 +574,7 @@ const BatchJobsView = ({
           key={JSON.stringify([gatewayId, selectedJob])}
           gatewayId={gatewayId}
           batchId={selectedJob}
+          keptSeconds={batchConfig?.result_retention_s}
           onClose={closeJob}
           onCancel={requestCancel}
           canCancel={canEdit}
@@ -593,6 +594,20 @@ const BatchJobsView = ({
 // shares one query (same key), so the card's pill, meta lines and menu read
 // it once. Colours come from the one status map (src/utils/runStatus).
 
+const errorStatus = (error) => error?.statusCode ?? error?.response?.status;
+
+// The gateway has no such job any more, and the last answer about it says that
+// the time its results were kept is over.
+const keptTimeIsOver = (error, batch) =>
+  errorStatus(error) === 404 && Date.parse(batch?.expires_at) <= Date.now();
+
+const readFailure = (error, batch) =>
+  keptTimeIsOver(error, batch) ? "Expired" : "Read failed";
+
+// How many requests have ended: a gateway that says so tells it while the job
+// runs too, the summary comes with the end.
+const jobCounts = (batch) => batch?.summary ?? batch?.counts;
+
 const useJobStatus = (gatewayId, job) => {
   const { data, isLoading, error, dataUpdatedAt, errorUpdatedAt, refetch } =
     useBatchStatus(gatewayId, job.batch_id, {
@@ -601,10 +616,10 @@ const useJobStatus = (gatewayId, job) => {
   const checkedAt = error ? errorUpdatedAt : dataUpdatedAt;
   const status = error ? null : data;
   const batchStatus = error
-    ? "Read failed"
+    ? readFailure(error, data)
     : status?.status || (isLoading ? "Loading" : "Not reported");
-  const completed =
-    (status?.summary?.completed ?? 0) + (status?.summary?.failed ?? 0);
+  const counts = jobCounts(status);
+  const completed = (counts?.completed ?? 0) + (counts?.failed ?? 0);
   const total = status?.total ?? job.total;
   const progress = total > 0 ? (completed / total) * 100 : 0;
   return { batchStatus, checkedAt, total, progress, refetch };
@@ -762,9 +777,14 @@ const BatchJobRow = ({
 // Batch Detail Dialog — shows results once complete
 // ---------------------------------------------------------------------------
 
-const batchReadError = (error) => {
-  const status = error?.statusCode ?? error?.response?.status;
-  if (status === 404) return "Batch job not found or not accessible.";
+const batchReadError = (error, keptSeconds) => {
+  const status = errorStatus(error);
+  if (status === 404) {
+    const kept = formatKeptFor(keptSeconds);
+    return kept === NOT_REPORTED
+      ? "Batch job not found or not accessible."
+      : `Batch job not found or not accessible. This gateway keeps a batch for at least ${kept} after it ends, so an older one is not found.`;
+  }
   if (status === 403) return "You do not have access to this batch job.";
   if (status === 401) return "Sign in again to read this batch job.";
   return "Couldn't load this batch job. Its completion could not be checked.";
@@ -773,6 +793,7 @@ const batchReadError = (error) => {
 const BatchDetailDialog = ({
   gatewayId,
   batchId,
+  keptSeconds,
   onClose,
   onCancel,
   canCancel,
@@ -838,6 +859,7 @@ const BatchDetailDialog = ({
   };
 
   const summary = batch?.summary;
+  const counts = jobCounts(batch);
   const results = Array.isArray(batch?.results) ? batch.results : [];
   const isTerminal = ["completed", "failed", "cancelled"].includes(
     batch?.status,
@@ -856,7 +878,7 @@ const BatchDetailDialog = ({
     readError ||
     batch?.status === "failed";
   const hasProgress =
-    batch?.total > 0 && summary?.completed != null && summary?.failed != null;
+    batch?.total > 0 && counts?.completed != null && counts?.failed != null;
   // The gateway gives no reason of its own when each request ended in an error.
   const allFailed = batch?.total > 0 && summary?.failed === batch.total;
 
@@ -877,7 +899,7 @@ const BatchDetailDialog = ({
           <StatusBadge
             status={
               error
-                ? "Read failed"
+                ? readFailure(error, batch)
                 : batch?.status || (isLoading ? "Loading" : "Not reported")
             }
           />
@@ -899,6 +921,12 @@ const BatchDetailDialog = ({
           <Alert severity="info">
             Select a gateway to read this batch job.
           </Alert>
+        ) : keptTimeIsOver(error, batch) ? (
+          <Alert severity="info">
+            The results of this batch job were kept until{" "}
+            <EventTime value={batch.expires_at} />. The gateway does not have
+            them any more.
+          </Alert>
         ) : error ? (
           <Alert
             severity="error"
@@ -914,8 +942,8 @@ const BatchDetailDialog = ({
               </Button>
             }
           >
-            {batchReadError(error)} Trying again reads status only; it does not
-            submit or cancel work.
+            {batchReadError(error, keptSeconds)} Trying again reads status only;
+            it does not submit or cancel work.
           </Alert>
         ) : isLoading ? (
           <Stack
@@ -964,17 +992,17 @@ const BatchDetailDialog = ({
                 {
                   key: "completed",
                   label: "Completed",
-                  value: summary?.completed ?? "Not reported",
+                  value: counts?.completed ?? "Not reported",
                 },
                 {
                   key: "failed",
                   label: "Failed",
-                  value: summary?.failed ?? "Not reported",
+                  value: counts?.failed ?? "Not reported",
                 },
                 {
                   key: "cancelled",
                   label: "Cancelled",
-                  value: summary?.cancelled ?? "Not reported",
+                  value: counts?.cancelled ?? "Not reported",
                 },
                 {
                   key: "cost",
@@ -1010,7 +1038,7 @@ const BatchDetailDialog = ({
                 variant={hasProgress ? "determinate" : "indeterminate"}
                 value={
                   hasProgress
-                    ? ((summary.completed + summary.failed) / batch.total) * 100
+                    ? ((counts.completed + counts.failed) / batch.total) * 100
                     : 0
                 }
               />

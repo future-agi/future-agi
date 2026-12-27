@@ -113,8 +113,8 @@ func TestCallsWaitForTheSpendReadBackInEverySpelling(t *testing.T) {
 	})
 }
 
-// An alias call with limits on both models. Where the cost filled the limit of
-// the model asked for, a longer name of either does not move it away.
+// An alias call with limits on both models fills the serving model's limit
+// regardless of how many path segments the serving model name carries.
 func TestAliasCostStaysOnTheLimitItFills(t *testing.T) {
 	for _, tc := range []struct {
 		name, askedLimit, sentLimit, asked, sent string
@@ -122,8 +122,8 @@ func TestAliasCostStaysOnTheLimitItFills(t *testing.T) {
 	}{
 		{"short names", "asked", "sent", "asked", "sent", "sent"},
 		{"sent with its provider", "asked", "sent", "asked", "openrouter/sent", "sent"},
-		{"sent with a longer path", "asked", "sent", "asked", "openrouter/maker/sent", "asked"},
-		{"limit and sent with a longer path", "asked", "openrouter/maker/sent", "maker/asked", "openrouter/maker/sent", "asked"},
+		{"sent with a longer path", "asked", "sent", "asked", "openrouter/maker/sent", "sent"},
+		{"limit and sent with a longer path", "asked", "openrouter/maker/sent", "maker/asked", "openrouter/maker/sent", "sent"},
 		{"only the sent model limited", "", "openrouter/maker/sent", "asked", "sent", "sent"},
 		{"only the asked model limited", "openrouter/maker/asked", "", "openrouter/maker/asked", "sent", "asked"},
 	} {

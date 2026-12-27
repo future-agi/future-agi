@@ -2120,6 +2120,9 @@ def read_or_schedule_exact_snapshot(
     The hit is served at once, marked ``query_refreshing`` only when a claim
     was taken; this applies to cache-only probes too, which therefore
     schedule whenever they mark a hit refreshing.
+
+    A chart of an Insights topic with more units than one reads raises
+    ``observe_filter.TopicTooLarge`` where it would have to be made.
     """
 
     stale_identity = None
@@ -2179,6 +2182,12 @@ def read_or_schedule_exact_snapshot(
         return _decorate_refresh_state(
             previous, _served_refresh_state(namespace, normalized_identity, state)
         )
+    if state != "running" and _names_a_topic(identity):
+        # Nothing to serve and nothing on its way: this read would have the
+        # chart made. Of a topic too large for one it raises here.
+        from tracer.services.topics.observe_filter import refuse_too_large
+
+        refuse_too_large(str(identity["project_id"]), identity["filters"])
     if previous is None and state == "failed" and not refresh:
         return _decorate_refresh_state(pending_payload, state)
     if not schedule_on_miss:

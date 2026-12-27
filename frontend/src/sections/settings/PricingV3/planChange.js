@@ -46,3 +46,14 @@ export function downgradeNotice(result) {
     variant: "info",
   };
 }
+
+/** What changes with the plan, without the add-ons that the window names above it. */
+export const otherChanges = (preview) => {
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const named = list(preview?.removed_addons).map(
+    (addon) => `${addon.display_name} add-on removed`,
+  );
+  return list(preview?.lost_features).filter(
+    (item) => !named.some((start) => String(item).startsWith(start)),
+  );
+};

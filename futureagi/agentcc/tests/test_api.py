@@ -1673,6 +1673,7 @@ class TestAgentccAPIKeyBulkAPI:
             "limits": '{"rpm":10}',
             "tags": '["startup","sync"]',
             "org_id": str(organization.id),
+            "workspace_id": str(workspace.id),
         }
 
 

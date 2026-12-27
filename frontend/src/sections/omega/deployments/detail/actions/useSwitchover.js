@@ -4,7 +4,12 @@ import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { switchoverSentence } from "src/sections/omega/shell/switches";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
-import { SWITCHOVER, switchoverOf } from "../../lib/switchover";
+import {
+  SWITCHOVER,
+  hasBriefGap,
+  switchoverOf,
+  switchoverWords,
+} from "../../lib/switchover";
 
 /**
  * The switch-over part of a Roll back or Redeploy question: what callers will
@@ -25,21 +30,16 @@ export function useSwitchover(deployment, revision, pending) {
   const offered = mode === SWITCHOVER.CHOICE;
   const keep = offered && wanted;
 
-  let sentence;
-  if (mode === SWITCHOVER.DOWN)
-    sentence = `The agent answers calls again once revision ${revision} has started.`;
-  else if (mode === SWITCHOVER.CONTINUOUS)
-    sentence =
-      "New conversations and runs keep getting answers: more than one copy is running, and they are replaced one at a time. Calls of LangGraph clients, A2A, MCP and your own routes wait while the first one is replaced.";
-  else if (keep)
+  let sentence = switchoverWords(mode, revision);
+  if (!sentence && keep)
     sentence =
       revision === deployment.liveRevision
         ? "New conversations and runs keep getting answers while it starts."
         : `Revision ${deployment.liveRevision} keeps answering new conversations and runs until revision ${revision} is ready.`;
   // What the server says about this deployment counts more than the release.
-  else
+  if (!sentence)
     sentence = switchoverSentence(
-      noDowntime && deployment.rollbackContinuity !== "brief_interruption",
+      noDowntime && !hasBriefGap(deployment),
       revision,
     );
 

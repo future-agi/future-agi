@@ -2,6 +2,7 @@ package quota
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -22,6 +23,7 @@ import (
 const redisCmdTimeout = 1 * time.Second
 
 type RedisClient interface {
+	redis.Scripter
 	Get(ctx context.Context, key string) *redis.StringCmd
 	Pipeline() redis.Pipeliner
 }
@@ -30,6 +32,7 @@ type Plugin struct {
 	rdb     RedisClient
 	enabled bool
 	timeout time.Duration
+	places  *places // set by TakePlaces; nil when requests take none
 }
 
 func New(rdb RedisClient, enabled bool) *Plugin {
@@ -53,6 +56,18 @@ func (p *Plugin) Check(ctx context.Context) error {
 	return nil
 }
 
+// Value is what a key of the Redis holds that this plugin reads the pauses
+// from, empty when it holds none.
+func (p *Plugin) Value(ctx context.Context, key string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, redisCmdTimeout)
+	defer cancel()
+	value, err := p.rdb.Get(ctx, key).Result()
+	if err == redis.Nil {
+		return "", nil
+	}
+	return value, err
+}
+
 // SpendPaused reports whether the platform has paused what the org spends: its
 // model credits (managed_spend) or everything (total_spend).
 func (p *Plugin) SpendPaused(ctx context.Context, orgID string) (bool, error) {
@@ -68,20 +83,30 @@ func (p *Plugin) SpendPaused(ctx context.Context, orgID string) (bool, error) {
 	return credits.Val() != "" || total.Val() != "", nil
 }
 
-// readPauses runs pipe and fails when one of the pauses in it was not read.
-// Exec returns the first error only, which is redis.Nil for a missing key, and
-// hides a connection that broke after it.
+// readPauses runs pipe and fails when one of the pauses in it was not read. Another
+// command of pipe may fail, such as a place that this Redis may not keep. Exec
+// returns the first error only: redis.Nil for a missing key, what the Redis answered
+// to one command, or why it sent none. A refused login is such an answer too, and
+// then no command has an error of its own.
 func readPauses(ctx context.Context, pipe redis.Pipeliner, pauses ...*redis.StringCmd) error {
 	_, err := pipe.Exec(ctx)
+	if err == redis.Nil {
+		err = nil
+	}
+	var answer redis.Error
+	if err != nil && !errors.As(err, &answer) {
+		return err
+	}
 	for _, pause := range pauses {
-		if err == nil || err == redis.Nil {
-			err = pause.Err()
+		switch {
+		case pause.Err() == redis.Nil: // there is none
+		case pause.Err() != nil:
+			return pause.Err()
+		case pause.Val() == "" && err != nil: // it was not asked for
+			return err
 		}
 	}
-	if err == redis.Nil {
-		return nil
-	}
-	return err
+	return nil
 }
 
 // Priority 33: after auth (20), whose org it reads, and RBAC (30); before the
@@ -120,6 +145,8 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	lifetimeCmd := pipe.Get(ctx, lifetimeKey)
 	pauseCmd := pipe.Get(ctx, pauseKey)
 	totalSpendPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
+	// The last one: what goes wrong with it does not hide a pause.
+	placeCmd := p.places.ask(ctx, pipe, rc, orgID, usageKey, pauseKey, totalSpendPauseKey)
 	if err := readPauses(ctx, pipe, pauseCmd, totalSpendPauseCmd); err != nil {
 		slog.Warn("quota redis pipeline error, failing closed", "error", err, "org_id", orgID)
 		return pipeline.ResultError(&models.APIError{
@@ -132,12 +159,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	}
 
 	if pauseVal, _ := pauseCmd.Result(); pauseVal != "" {
-		return pipeline.ResultError((&models.APIError{
-			Status:  http.StatusTooManyRequests,
-			Type:    models.ErrTypeRateLimit,
-			Code:    "usage_paused",
-			Message: "Gateway requests paused — budget limit reached. Adjust your budget or contact support.",
-		}).MarkLimitRefusal())
+		return pipeline.ResultError(limitReached())
 	}
 	if totalPauseVal, _ := totalSpendPauseCmd.Result(); totalPauseVal != "" {
 		return pipeline.ResultError((&models.APIError{
@@ -151,28 +173,27 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	// No published limit means no limit. The billing service publishes one with
 	// every usage it counts and lets it expire while an organization is idle, so
 	// a guess here refused paying organizations on their first calls after that.
-	limit, published := readNumber(quotaCmd)
-	if !published || limit < 0 {
-		return pipeline.ResultContinue()
+	placed := p.places.taken(placeCmd, rc, orgID)
+	if limit, published := readNumber(quotaCmd); published && limit >= 0 {
+		// Prefer the lifetime counter over the monthly key when EE has written it,
+		// so a Developer org's allowance does not reset at the month boundary.
+		current, counted := readNumber(lifetimeCmd)
+		if !counted {
+			current, _ = readNumber(usageCmd)
+		}
+
+		if current >= limit {
+			p.places.giveBack(rc)
+			return pipeline.ResultError((&models.APIError{
+				Status:  http.StatusTooManyRequests,
+				Type:    models.ErrTypeRateLimit,
+				Code:    "quota_exceeded",
+				Message: fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to a paid plan or add credits to continue.", current, limit),
+			}).MarkLimitRefusal())
+		}
 	}
 
-	// Prefer the lifetime counter over the monthly key when EE has written it,
-	// so a Developer org's allowance does not reset at the month boundary.
-	current, counted := readNumber(lifetimeCmd)
-	if !counted {
-		current, _ = readNumber(usageCmd)
-	}
-
-	if current >= limit {
-		return pipeline.ResultError((&models.APIError{
-			Status:  http.StatusTooManyRequests,
-			Type:    models.ErrTypeRateLimit,
-			Code:    "quota_exceeded",
-			Message: fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to a paid plan or add credits to continue.", current, limit),
-		}).MarkLimitRefusal())
-	}
-
-	return pipeline.ResultContinue()
+	return placed
 }
 
 // readNumber is the whole number a key holds, false when it holds none.
@@ -184,6 +205,7 @@ func readNumber(cmd *redis.StringCmd) (int64, bool) {
 	return int64(f), true
 }
 
-func (p *Plugin) ProcessResponse(_ context.Context, _ *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessResponse(callCtx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	p.places.end(callCtx, rc)
 	return pipeline.ResultContinue()
 }

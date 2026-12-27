@@ -10,8 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from django.db import connections
 
-from omega_hub.models import Entry, Publisher
-from omega_hub.services import moderation
+from omega_hub.models import BlockedDigest, Entry, Publisher, Version
+from omega_hub.services import blocklist, moderation
 from omega_hub.tests.flows import publish
 from omega_hub.tests.helpers import session_client
 from omega_hub.tests.test_yank_with_unlist import _overlapping, _somebody_waits
@@ -134,3 +134,49 @@ def test_a_rename_of_the_new_publisher_waits_for_the_end(moved, monkeypatch):
     assert [a.status_code for a in answers] == [200, 200], answers[1].content
     for name in ("a-agent", "z-agent"):
         assert (_entry(name).ref, _entry(name).status) == (f"d-labs/{name}", "listed")
+
+
+def test_two_restores_that_lift_the_same_blocks(world, monkeypatch):
+    """Both entries have the same files, and both suspensions ended while each still saw the other
+    one. Each restore lifts the blocks of both entries."""
+    for name in ("first-agent", "notes-plugin"):
+        publish(world, name, token=world.token_c, publisher="c-test")
+    files = Version.objects.get(entry__name="first-agent")
+    Version.objects.filter(entry__name="notes-plugin").update(
+        digest=files.digest, bundle_sha256=files.bundle_sha256
+    )
+    other = Publisher.objects.create(
+        handle="d-test", kind="organization", owner_org=world.maint_org
+    )
+    Entry.objects.filter(name="notes-plugin").update(publisher=other)
+    one, two = session_client(world.maint_a), session_client(world.maint_b)
+    for handle in ("c-test", "d-test"):
+        _done(one, f"publishers/{handle}/suspend")
+    with monkeypatch.context() as patch:
+        patch.setattr(blocklist, "_forgotten", lambda rows: [])
+        for handle in ("c-test", "d-test"):
+            _done(one, f"publishers/{handle}/unsuspend", restoreEntries=True)
+    assert {_entry().status, _entry("notes-plugin").status} == {"removed"}
+    both, real = threading.Barrier(2, timeout=20), blocklist._others_with_the_files_of
+
+    def together(entries):
+        rows = real(entries)
+        both.wait()
+        return rows
+
+    monkeypatch.setattr(blocklist, "_others_with_the_files_of", together)
+
+    def restore(client, ref):
+        try:
+            return _post(client, f"entries/{ref}/restore")
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(2) as pool:
+        requests = [
+            pool.submit(restore, one, "c-test/first-agent"),
+            pool.submit(restore, two, "d-test/notes-plugin"),
+        ]
+        answers = [request.result(30) for request in requests]
+    assert [answer.status_code for answer in answers] == [200, 200]
+    assert not BlockedDigest.objects.filter(lifted_at__isnull=True).exists()

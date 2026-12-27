@@ -43,11 +43,17 @@ func ToolOutputs(body []byte) *View { return &View{body: body, read: readToolOut
 // query, a string or a list of strings, each as a user message.
 func VectorStoreSearch(body []byte) *View { return &View{body: body, read: readVectorStoreSearch} }
 
-// GeminiEmbedContent is an embedContent body: its content's text parts, as
-// a user message, and its title, as another. Its answer is an embedding, so
-// the checks on the answer do not read it (NoChatAnswerView).
-func GeminiEmbedContent(body []byte) NoChatAnswerView {
-	return NoChatAnswerView{&View{body: body, read: readGeminiEmbedContent}}
+// GeminiEmbedContent is an embedContent body sent to model: its content's text
+// parts, as a user message, and its title, as another. Its answer is an
+// embedding, so the checks on the answer do not read it (NoChatAnswerView).
+func GeminiEmbedContent(body []byte, model string) NoChatAnswerView {
+	return NoChatAnswerView{&View{body: body, read: func(d *doc) (*chat, error) {
+		c, err := readGeminiEmbedContent(d)
+		if err == nil {
+			c.req.Model = model
+		}
+		return c, err
+	}}}
 }
 
 // assistantsObject is an Assistants API body as an object. An empty body, or
@@ -366,7 +372,7 @@ func assistantsTools(b *builder, o map[string]json.RawMessage, at path) error {
 		}
 		kind, _ := stringField(t, iat, "type")
 		if kind != "function" {
-			b.tool(kind, "", nil)
+			b.tool(kind, "", nil, nil, "")
 			continue
 		}
 		fn, ok := b.d.object(t["function"])
@@ -378,7 +384,7 @@ func assistantsTools(b *builder, o map[string]json.RawMessage, at path) error {
 			return err
 		}
 		description, _ := stringField(fn, iat.to("function"), "description")
-		b.tool(name, description, fn["parameters"])
+		b.tool(name, description, fn["parameters"], iat.to("function"), "parameters")
 	}
 	return nil
 }

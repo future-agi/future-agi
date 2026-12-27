@@ -1,7 +1,7 @@
 package budget
 
 // OME-1159 (gwdurable5): a fallback or failover hop (CheckHop) is held to the
-// org's blocking budget levels of the seeded period exactly as the first
+// org's blocking budget levels of the periods not read yet exactly as the first
 // attempt is (checkLevel's unseededBudget): while the start-up spend seed is
 // pending, or the org is a held late org, a counter starts from zero, so an
 // exhausted org, team, user, key or tag budget would admit the hop's call.
@@ -132,8 +132,8 @@ func TestOME1159AfterTheSeedAHopPastItsLimitGetsTheNormalBlock(t *testing.T) {
 }
 
 // GUARDs: a hop is not held while the seed is pending by an org with
-// budgets.fail_mode=open, a warn or throttle level, a level of another
-// period than the seed's, a level the call is not held to, or no budget.
+// budgets.fail_mode=open, a warn or throttle level, a level the call is not
+// held to, or no budget.
 func TestOME1159AHopIsNotHeldByALevelTheFirstAttemptIsNotHeldTo(t *testing.T) {
 	soft := false
 	for _, tc := range []struct {
@@ -147,9 +147,6 @@ func TestOME1159AHopIsNotHeldByALevelTheFirstAttemptIsNotHeldTo(t *testing.T) {
 			Teams: map[string]*tenant.BudgetLevelConfig{"eng": {Limit: 5, Hard: &soft, PerModel: map[string]float64{"model-b": 5}}}}},
 		{"throttle key level", &tenant.BudgetsConfig{Enabled: true,
 			Keys: map[string]*tenant.BudgetLevelConfig{"svc-a": {Limit: 5, Action: tenant.BudgetActionThrottle, ThrottleRPM: 10, PerModel: map[string]float64{"model-b": 5}}}}},
-		{"daily org level", &tenant.BudgetsConfig{Enabled: true, OrgLimit: 5, HardLimit: true, OrgPeriod: "daily"}},
-		{"daily team level", &tenant.BudgetsConfig{Enabled: true,
-			Teams: map[string]*tenant.BudgetLevelConfig{"eng": {Limit: 5, Period: "daily", PerModel: map[string]float64{"model-b": 5}}}}},
 		{"a team the call is not in", &tenant.BudgetsConfig{Enabled: true,
 			Teams: map[string]*tenant.BudgetLevelConfig{"ops": {Limit: 5, PerModel: map[string]float64{"model-b": 5}}}}},
 		{"budgets disabled", &tenant.BudgetsConfig{Enabled: false, OrgLimit: 5, HardLimit: true}},

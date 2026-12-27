@@ -23,8 +23,8 @@ const maker = (removedBySuspension, tooLateToBringBack = []) => ({
 });
 const posted = () => calls.find((call) => call.method === "post")?.data;
 
-async function pressUnsuspend(names, tooLate, blockedFromComingBack) {
-  let current = { ...maker(names, tooLate), blockedFromComingBack };
+async function pressUnsuspend(names, tooLate, blockedFromComingBack, more) {
+  let current = { ...maker(names, tooLate), blockedFromComingBack, ...more };
   respond([
     ["get", "/omega-hub/v1/me", me],
     ["get", BASE, () => [current]],
@@ -74,7 +74,7 @@ describe("Unsuspend", () => {
       await pressUnsuspend(names, [], blocked);
       const box = await screen.findByRole("dialog");
       expect(box).toHaveTextContent(
-        "One entry stays removed, because its files are on the blocklist: notes-plugin. Lift the block first, or restore it on its page later.",
+        "One entry stays removed, because its files are on the blocklist: notes-plugin. Look at the block on the Blocklist page and lift it only when it is wrong. Otherwise restore the entry on its page later: a blocked version stays off the Hub then.",
       );
       expect(within(box).queryAllByRole("checkbox")).toHaveLength(names.length);
       fireEvent.click(within(box).getByRole("button", { name: /Unsuspend/ }));
@@ -118,6 +118,24 @@ describe("Unsuspend", () => {
       within(box).getByRole("button", { name: "Unsuspend publisher" }),
     );
     await waitFor(() => expect(posted()?.restoreEntries).toBe(false));
+  });
+
+  it("says what else comes back, and what is free after this", async () => {
+    await pressUnsuspend(["first-agent"], [], [], {
+      blockedYankedVersions: ["first-agent 1.0.0"],
+      freeAfterThis: ["d-test/first-agent"],
+    });
+    const box = await screen.findByRole("dialog");
+    const yanked =
+      "Yanked version with files on the blocklist: first-agent 1.0.0. It stays off the Hub until the block is lifted.";
+    const free =
+      "One entry with the same files stayed removed only because of this suspension: d-test/first-agent. After this, restore it on its page.";
+    expect(box).toHaveTextContent(yanked);
+    expect(box).toHaveTextContent(free);
+    // Nothing comes back without the tick.
+    fireEvent.click(within(box).getByRole("checkbox"));
+    expect(box).not.toHaveTextContent(yanked);
+    expect(box).not.toHaveTextContent(free);
   });
 
   it("needs no box when nothing was removed", async () => {

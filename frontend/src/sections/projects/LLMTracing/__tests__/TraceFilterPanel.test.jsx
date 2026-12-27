@@ -1952,6 +1952,65 @@ describe("TraceFilterPanel AI apply: schema grounding", () => {
     }
   });
 
+  it("omits oversized choice lists above 256 from smart-mode AI filter schema while keeping bounded choices", async () => {
+    parseQueryMock.mockResolvedValue([
+      { field: "status", operator: "equals", value: "ERROR" },
+    ]);
+    const smartProps = [
+      {
+        id: "status",
+        registryId: "system_attribute:traces:status",
+        name: "Status",
+        category: "system",
+        type: "string",
+        choices: ["OK", "ERROR", "UNSET"],
+      },
+      {
+        id: "intent_300",
+        registryId: "annotation:intent-300",
+        name: "Intent 300",
+        category: "annotation",
+        type: "categorical",
+        choices: Array.from({ length: 300 }, (_, i) => ({
+          value: `opt-${i + 1}`,
+          label: `opt-${i + 1}`,
+        })),
+      },
+    ];
+    const { anchorEl } = renderPanel({
+      properties: smartProps,
+      source: "traces",
+      projectId: "proj-1",
+    });
+    try {
+      const schema = aiFilterSchemaRef.current;
+      const byField = Object.fromEntries(
+        schema.map((entry) => [entry.field, entry]),
+      );
+      expect(byField.status.choices).toEqual(["OK", "ERROR", "UNSET"]);
+      expect(byField.intent_300).toBeDefined();
+      expect(byField.intent_300).not.toHaveProperty("choices");
+      for (const entry of schema) {
+        if (Array.isArray(entry.choices)) {
+          expect(entry.choices.length).toBeLessThanOrEqual(256);
+        }
+      }
+
+      ask("show traces with errors");
+      await waitFor(() => expect(parseQueryMock).toHaveBeenCalledTimes(1));
+      expect(parseQueryMock.mock.calls[0][0]).toBe("show traces with errors");
+      expect(parseQueryMock.mock.calls[0][1]).toEqual(
+        expect.objectContaining({
+          smart: true,
+          source: "traces",
+          projectId: "proj-1",
+        }),
+      );
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
   it("keeps the Ask AI box out of session replay when a field is", () => {
     const { anchorEl } = renderSchemaPanel();
     try {

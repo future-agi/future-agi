@@ -22,6 +22,8 @@ import structlog
 from django.db import transaction
 from django.utils import timezone
 
+from tracer.services.topics import night
+
 logger = structlog.get_logger(__name__)
 
 CHUNK = 200
@@ -339,6 +341,8 @@ def erase_project(project_id, *, accept_loss: bool = False) -> int:
             for read_from in (TopicMapPoint, TopicAssignment):
                 erased += read_from._base_manager.filter(fact_id__in=ids).delete()[0]
             erased += facts.filter(pk__in=ids).only("pk").delete()[0]
+            if ids:
+                night.note_removed(project_id)
         if len(ids) < CHUNK:
             break
     with transaction.atomic():

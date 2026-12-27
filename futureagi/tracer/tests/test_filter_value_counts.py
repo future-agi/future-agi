@@ -142,17 +142,59 @@ def test_model_values_the_catalog_lists_are_counted_too(monkeypatch):
     assert dashboard_view._catalog_value_counts(attribute, values, None) == {}
 
 
-def test_options_carry_their_counts_and_a_value_no_session_carried_counts_0():
+def test_options_carry_counts_and_omit_uncounted_values():
     options = [
         {"value": "gpt-5.1", "label": "gpt-5.1"},
         {"value": "o3", "label": "o3"},
+        {"value": None, "label": "None"},
     ]
-    assert counts.with_value_counts(options, {"gpt-5.1": 12}) == [
+    assert counts.with_value_counts(options, {"gpt-5.1": 12, "None": 4}) == [
         {"value": "gpt-5.1", "label": "gpt-5.1", "count": 12},
-        {"value": "o3", "label": "o3", "count": 0},
+        {"value": "o3", "label": "o3"},
+        {"value": None, "label": "None"},
+    ]
+    # Zero counts are not stamped onto options either.
+    assert counts.with_value_counts(options[:2], {"gpt-5.1": 12, "o3": 0}) == [
+        {"value": "gpt-5.1", "label": "gpt-5.1", "count": 12},
+        {"value": "o3", "label": "o3"},
     ]
     # Nothing counted: the options stay as they were.
     assert counts.with_value_counts(options, {}) is options
+
+
+def test_catalog_value_options_omit_count_for_values_older_than_7d(monkeypatch):
+    from tracer.views import dashboard as dashboard_view
+
+    monkeypatch.setattr(dashboard_view, "V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr(
+        dashboard_view,
+        "count_system_filter_values",
+        lambda *_args, **_kwargs: {"gpt-5.1": 9},
+    )
+    monkeypatch.setattr(
+        dashboard_view,
+        "parse_property_registry_id",
+        lambda _property_id: {"metric_name": "model"},
+    )
+    values = [
+        {"value": "gpt-5.1", "label": "gpt-5.1", "type": "string"},
+        {"value": "gpt-4o-legacy", "label": "gpt-4o-legacy", "type": "string"},
+    ]
+    params = {
+        "_property_kind": "system_attribute",
+        "property_id": "system_attribute:traces:model",
+        "project_ids": [PROJECT_ID],
+    }
+
+    counted = counts.with_value_counts(
+        values,
+        dashboard_view._catalog_value_counts(params, values, None),
+    )
+
+    assert counted == [
+        {"value": "gpt-5.1", "label": "gpt-5.1", "type": "string", "count": 9},
+        {"value": "gpt-4o-legacy", "label": "gpt-4o-legacy", "type": "string"},
+    ]
 
 
 def test_the_response_option_takes_a_count_additively():
