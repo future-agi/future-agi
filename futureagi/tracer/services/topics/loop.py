@@ -260,13 +260,15 @@ def topic_eval(project, ids: list[str]) -> dict | None:
         return None
     [config, *_] = [config for config in task.evals.all() if config.id in asked]
     same = [run for run in runs if run["evals__id"] == config.id]
-    # Create eval starts its run, then saves the live task: a run of the same
-    # question started later is someone's own.
+    # Create eval starts its run, then saves the live task, or has the one that
+    # asked this before answer from then on: a run of the same question started
+    # later is someone's own.
+    since = max(task.created_at, task.start_time or task.created_at)
     made_with = next(
         (
             run
             for run in same
-            if run["asked_topic"] in ids and run["created_at"] <= task.created_at
+            if run["asked_topic"] in ids and run["created_at"] <= since
         ),
         None,
     )

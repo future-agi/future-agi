@@ -260,6 +260,29 @@ class TestEval:
         # Nothing left to stop, and its answers are still there to read.
         assert (found["run_id"], found["answers_id"]) == (None, str(run.id))
 
+    def test_one_that_answers_from_now_again_goes_with_its_newest_run(
+        self, observe_project, eval_template
+    ):
+        """A change back to an earlier question reads the topic anew and has
+        that question's live task answer from then on."""
+        refunds = _topics.topic(observe_project, "Refunds")
+        first, live = _eval_for(observe_project, eval_template, refunds)
+        again = _task(
+            observe_project,
+            live.evals.get(),
+            topic=refunds,
+            status=EvalTaskStatus.RUNNING,
+        )
+
+        def read():
+            found = loop.loop_of(observe_project, refunds.id)["eval"]
+            return found["run_id"], found["answers_id"]
+
+        # Until then it is a run somebody started on their own.
+        assert read() == (None, str(first.id))
+        EvalTask.objects.filter(id=live.id).update(start_time=timezone.now())
+        assert read() == (str(again.id), str(again.id))
+
     def test_is_shared_while_ask_holds_a_run_of_its_question(
         self, observe_project, eval_template
     ):
