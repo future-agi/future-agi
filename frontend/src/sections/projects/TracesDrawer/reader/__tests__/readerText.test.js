@@ -170,9 +170,9 @@ describe("what the user repeats of a reply", () => {
 
 describe("the code of a reply", () => {
   it("is what stands between its fences", () => {
-    expect(codeLines("See\n```js\na = 1;  \n\n  b\n```\nand ```c``` end")).toEqual(
-      ["a = 1;", "", "  b"],
-    );
+    expect(
+      codeLines("See\n```js\na = 1;  \n\n  b\n```\nand ```c``` end"),
+    ).toEqual(["a = 1;", "", "  b"]);
     expect(codeLines("```\r\none\r\n```\n```py\ntwo\n  ```")).toEqual([
       "one",
       "two",

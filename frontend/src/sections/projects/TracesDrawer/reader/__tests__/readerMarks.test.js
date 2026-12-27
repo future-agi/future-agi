@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { element, textOf } from "src/sections/common/SafeMarkdown/markdownModel";
+import {
+  element,
+  textOf,
+} from "src/sections/common/SafeMarkdown/markdownModel";
 import { rehypeReader } from "../readerMarks";
 
 const text = (value) => ({ type: "text", value });
