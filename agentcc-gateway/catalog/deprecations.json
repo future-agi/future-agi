@@ -37,19 +37,19 @@
       "source": "https://platform.openai.com/docs/deprecations"
     },
     "azure/gpt-image-1-mini": {
-      "shutdown_date": "2027-04-07",
-      "replacement": "gpt-image-2",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+      "shutdown_date": "2027-03-01",
+      "replacement": "gpt-image-2.6-flare",
+      "source": "https://learn.microsoft.com/azure/foundry/concepts/model-lifecycle-retirement"
     },
     "azure/gpt-image-1.5": {
-      "shutdown_date": "2026-12-16",
-      "replacement": "gpt-image-2",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+      "shutdown_date": "2027-03-01",
+      "replacement": "gpt-image-2.6-flare",
+      "source": "https://learn.microsoft.com/azure/foundry/concepts/model-lifecycle-retirement"
     },
     "azure/gpt-image-1.5-2025-12-16": {
-      "shutdown_date": "2026-12-16",
-      "replacement": "gpt-image-2",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+      "shutdown_date": "2027-03-01",
+      "replacement": "gpt-image-2.6-flare",
+      "source": "https://learn.microsoft.com/azure/foundry/concepts/model-lifecycle-retirement"
     },
     "gemini-2.5-flash-image": {
       "shutdown_date": "2027-03-15",
@@ -102,14 +102,14 @@
       "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
     },
     "azure/gpt-5-mini": {
-      "shutdown_date": "2027-02-09",
+      "shutdown_date": "2027-07-13",
       "replacement": "gpt-6.1-terra",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+      "source": "https://learn.microsoft.com/azure/foundry/concepts/model-lifecycle-retirement"
     },
     "azure/gpt-5-mini-2025-08-07": {
-      "shutdown_date": "2027-02-09",
+      "shutdown_date": "2027-07-13",
       "replacement": "gpt-6.1-terra",
-      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+      "source": "https://learn.microsoft.com/azure/foundry/concepts/model-lifecycle-retirement"
     },
     "azure/gpt-5-nano": {
       "shutdown_date": "2027-02-09",

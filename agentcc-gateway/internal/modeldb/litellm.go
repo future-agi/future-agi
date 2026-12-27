@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -13,7 +14,7 @@ import (
 const (
 	// BundledPricingAuditedDate is the ISO date (UTC) when litellm.json and
 	// frontierModelSpecs were last audited against vendor price cards.
-	BundledPricingAuditedDate = "2026-12-10"
+	BundledPricingAuditedDate = "2026-12-27"
 	// BundledPricingMaxAge is the maximum age allowed in CI before bundled
 	// model pricing data must be refreshed via scripts/update-litellm-pricing.sh.
 	BundledPricingMaxAge = 90 * 24 * time.Hour
@@ -32,6 +33,20 @@ func CheckBundledPricingFreshness(now time.Time) error {
 			BundledPricingAuditedDate, int(age/(24*time.Hour)), int(BundledPricingMaxAge/(24*time.Hour)))
 	}
 	return nil
+}
+
+// editionDate is the day the catalogue in data was refreshed, as
+// scripts/merge_pricing.py writes it, or "" when data does not say.
+func editionDate(data []byte) string {
+	var file struct {
+		Spec struct {
+			Audited string `json:"audited"`
+		} `json:"sample_spec"`
+	}
+	if json.Unmarshal(data, &file) != nil {
+		return ""
+	}
+	return file.Spec.Audited
 }
 
 type liteLLMEntry struct {
@@ -331,7 +346,24 @@ func (e *liteLLMEntry) promptTiers() []promptTier {
 	tiers = appendFlatTier(tiers, 256_000, e.Input256k, e.Output256k, e.Read256k, e.Write256k, nil)
 	tiers = appendFlatTier(tiers, 272_000, e.Input272k, e.Output272k, e.Read272k, e.Write272k, e.HalfDayWrite272k)
 	tiers = appendFlatTier(tiers, 512_000, e.Input512k, e.Output512k, e.Read512k, e.Write512k, nil)
-	return append(tiers, e.Tiers...)
+	return append(tiers, openEnded(e.Tiers)...)
+}
+
+// openEnded is listed with a last tier that has no end. A list ends it at the
+// model's context, and a prompt counted a little above that (a file of unknown
+// size is counted whole) would fall back to the rates of a short one.
+func openEnded(listed []promptTier) []promptTier {
+	tiers := slices.Clone(listed)
+	last := -1
+	for i, t := range tiers {
+		if last < 0 || t.Range[1] > tiers[last].Range[1] {
+			last = i
+		}
+	}
+	if last >= 0 {
+		tiers[last].Range[1] = math.Inf(1)
+	}
+	return tiers
 }
 
 // rates are e's rate fields: every price the gateway reads from an entry.

@@ -857,6 +857,30 @@ OSS_AVAILABLE_MODELS = [
         "notes": "OpenAI GPT-6.2 Astra Pro flagship reasoning model; 1.05M context window.",
     },
     {
+        "model_name": "gpt-6.3-astra",
+        "providers": "openai",
+        "api_key_name": "OPENAI_API_KEY",
+        "mode": "chat",
+        "best_for": [
+            "frontier reasoning",
+            "coding",
+            "multimodal analysis",
+        ],
+        "use_case": [
+            "advanced problem solving",
+            "agentic workflows",
+            "code generation",
+        ],
+        "cutoff": "05-2026",
+        "context_window": 1050000,
+        "pricing": {
+            "input_per_1M_tokens": 8.0,
+            "output_per_1M_tokens": 40.0,
+            "cached_input_per_1M_tokens": 0.4,
+        },
+        "notes": "OpenAI GPT-6.3 Astra flagship reasoning model; 1.05M context window.",
+    },
+    {
         "model_name": "gpt-6.2-astra",
         "providers": "openai",
         "api_key_name": "OPENAI_API_KEY",
@@ -2610,6 +2634,54 @@ OSS_AVAILABLE_MODELS = [
         "pricing": {"input_per_1M_tokens": 1, "output_per_1M_tokens": 5},
     },
     {
+        "model_name": "claude-opus-5-6",
+        "providers": "anthropic",
+        "api_key_name": "ANTHROPIC_API_KEY",
+        "mode": "chat",
+        "best_for": [
+            "Frontier reasoning",
+            "Long-horizon agentic coding",
+            "Complex research and evaluation",
+        ],
+        "use_case": [
+            "Autonomous software engineering",
+            "LLM-as-judge evaluations",
+            "Research-grade analysis",
+        ],
+        "cutoff": "10-2026",
+        "context_window": 1000000,
+        "pricing": {
+            "input_per_1M_tokens": 4.0,
+            "output_per_1M_tokens": 20.0,
+            "cached_input_per_1M_tokens": 0.2,
+        },
+        "notes": "Anthropic Claude Opus 5.6; 1M context window.",
+    },
+    {
+        "model_name": "claude-sonnet-5-6",
+        "providers": "anthropic",
+        "api_key_name": "ANTHROPIC_API_KEY",
+        "mode": "chat",
+        "best_for": [
+            "Balanced frontier reasoning",
+            "Agentic coding",
+            "Everyday evaluation",
+        ],
+        "use_case": [
+            "Coding agents",
+            "LLM-as-judge evaluations",
+            "Document analysis",
+        ],
+        "cutoff": "10-2026",
+        "context_window": 1000000,
+        "pricing": {
+            "input_per_1M_tokens": 2.0,
+            "output_per_1M_tokens": 10.0,
+            "cached_input_per_1M_tokens": 0.1,
+        },
+        "notes": "Anthropic Claude Sonnet 5.6; 1M context window.",
+    },
+    {
         "model_name": "claude-opus-5-5",
         "providers": "anthropic",
         "api_key_name": "ANTHROPIC_API_KEY",
@@ -2749,6 +2821,29 @@ OSS_AVAILABLE_MODELS = [
         "context_window": 1000000,
         "pricing": {"input_per_1M_tokens": 10.0, "output_per_1M_tokens": 50.0},
         "notes": "Anthropic Claude Mythos 5; 1M context window.",
+    },
+    {
+        "model_name": "mistral/mistral-5-flash",
+        "providers": "mistral",
+        "api_key_name": "MISTRAL_API_KEY",
+        "mode": "chat",
+        "best_for": [
+            "fast reasoning",
+            "coding",
+            "multilingual tasks",
+        ],
+        "use_case": [
+            "agent workflows",
+            "code generation",
+            "evaluations",
+        ],
+        "context_window": 1048576,
+        "pricing": {
+            "input_per_1M_tokens": 0.21,
+            "output_per_1M_tokens": 0.6,
+            "cached_input_per_1M_tokens": 0.025,
+        },
+        "notes": "Mistral 5 Flash; 1M context window.",
     },
     {
         "model_name": "mistral/mistral-large-4-0",
@@ -3346,7 +3441,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 500},
         },
         "latency": 12,
-        "pricing": {"input_per_1M_tokens": 0.15, "output_per_1M_tokens": 0.6},
+        "pricing": {"input_per_1M_tokens": 0.33, "output_per_1M_tokens": 0.71},
     },
     {
         "model_name": "groq/meta-llama/llama-guard-4-12b",
@@ -3436,7 +3531,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 15, "requests_per_day": 700},
         },
         "latency": 8,
-        "pricing": {"input_per_1M_tokens": 0.075, "output_per_1M_tokens": 0.3},
+        "pricing": {"input_per_1M_tokens": 0.17, "output_per_1M_tokens": 0.36},
     },
     {
         "model_name": "groq/whisper-large-v3",
@@ -4275,7 +4370,7 @@ OSS_AVAILABLE_MODELS = [
         ],
         "cutoff": "11-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 1.25, "output_per_1M_tokens": 10.0},
+        "pricing": {"input_per_1M_tokens": 4.0, "output_per_1M_tokens": 20.0},
         "notes": "Google Gemini 4 Carbon flagship model; 1M context window.",
     },
     {
@@ -4289,6 +4384,29 @@ OSS_AVAILABLE_MODELS = [
         "context_window": 1048576,
         "pricing": {"input_per_1M_tokens": 4.0, "output_per_1M_tokens": 20.0},
         "notes": "Google Gemini 4 Argon flagship model; 1M context window.",
+    },
+    {
+        "model_name": "gemini/gemini-helium",
+        "providers": "gemini",
+        "api_key_name": "GEMINI_API_KEY",
+        "mode": "chat",
+        "best_for": [
+            "fast frontier reasoning",
+            "coding",
+            "multimodal",
+        ],
+        "use_case": [
+            "agent workflows",
+            "evaluations",
+            "long-context analysis",
+        ],
+        "context_window": 1048576,
+        "pricing": {
+            "input_per_1M_tokens": 1.5,
+            "output_per_1M_tokens": 7.5,
+            "cached_input_per_1M_tokens": 0.075,
+        },
+        "notes": "Google Gemini Helium model; 1M context window.",
     },
     {
         "model_name": "gemini/gemini-4-neon",
@@ -4311,7 +4429,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["evaluations", "production agents", "document processing"],
         "cutoff": "11-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 3.0},
+        "pricing": {"input_per_1M_tokens": 1.5, "output_per_1M_tokens": 7.5},
         "notes": "Google Gemini 4 Hydrogen model; 1M context window.",
     },
     {
@@ -5659,7 +5777,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2026-08",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 1.32, "output_per_1M_tokens": 3.96},
+        "pricing": {"input_per_1M_tokens": 0.9, "output_per_1M_tokens": 1.5},
         "notes": "DeepSeek V4 Pro via OpenRouter.",
     },
     {
@@ -5683,7 +5801,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2026-07",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.08778, "output_per_1M_tokens": 0.17556},
+        "pricing": {"input_per_1M_tokens": 0.09, "output_per_1M_tokens": 0.18},
         "notes": "DeepSeek V4 Flash via OpenRouter.",
     },
     {

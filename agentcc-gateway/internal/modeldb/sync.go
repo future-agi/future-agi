@@ -132,5 +132,10 @@ func (s *Syncer) fetch(ctx context.Context, zero priceDeclarations) (map[string]
 	if floor := max(minFetchedEntries, (s.bundledEntries+1)/2); len(models) < floor {
 		return nil, fmt.Errorf("catalogue has %d entries, fewer than the %d required", len(models), floor)
 	}
+	if edition := editionDate(body); s.url == DefaultCatalogueURL && edition < BundledPricingAuditedDate {
+		s.catalogue.keepBundled(models, zero)
+		slog.Info("the reviewed catalogue is older than the bundled one; it only adds models",
+			"edition", edition, "bundled_edition", BundledPricingAuditedDate, "added", len(models))
+	}
 	return models, nil
 }

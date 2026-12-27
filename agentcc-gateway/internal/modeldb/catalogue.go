@@ -26,7 +26,8 @@ type CatalogueInfo struct {
 }
 
 // Catalogue owns the layers under the live ModelDB: bundled, overlaid by
-// fetched (fetched wins on matching keys), then the managed providers' own
+// fetched (fetched wins on matching keys, except as keepStated and keepBundled
+// say), then the managed providers' own
 // models (withManaged), then config overrides. A bundled
 // model the fetch lacks stays, so a fetch cannot remove a bundled model. Each
 // accepted fetch replaces the previous one, so a model only an earlier fetch
@@ -116,18 +117,21 @@ func (c *Catalogue) overlay(fetched map[string]*ModelInfo, zero priceDeclaration
 	for k := range fetched {
 		delete(c.zero, k)
 	}
-	for k, v := range zero {
-		if fetched[k] == nil && c.base[k] != nil {
-			continue
-		}
-		c.zero[k] = v
-	}
 	merged := make(map[string]*ModelInfo, len(c.base)+len(fetched))
 	for id, m := range c.base {
 		merged[id] = m
 	}
+	for k, v := range zero {
+		// A model with a price does not become free, or lose the price, because
+		// one list says so: it keeps the last good one.
+		if last := c.models[k]; fetched[k] == nil && last != nil {
+			merged[k] = last
+			continue
+		}
+		c.zero[k] = v
+	}
 	for id, m := range fetched {
-		merged[id] = m
+		merged[id] = keepStated(m, c.base[id])
 	}
 	// A bundled copy (explicitly created via copyOf, or a bundled
 	// "openai/<model>" duplicate not itself updated in fetched) keeps the
@@ -136,7 +140,7 @@ func (c *Catalogue) overlay(fetched map[string]*ModelInfo, zero priceDeclaration
 		if m.copyOf != "" {
 			if plain := fetched[m.copyOf]; plain != nil && plain.Provider == m.Provider {
 				own := *m
-				own.Pricing = plain.Pricing
+				own.Pricing = merged[m.copyOf].Pricing
 				merged[id] = &own
 			}
 			continue
@@ -150,13 +154,54 @@ func (c *Catalogue) overlay(fetched map[string]*ModelInfo, zero priceDeclaration
 		}
 		if plain := fetched[plainID]; plain != nil && plain.Provider == "openai" {
 			own := *m
-			own.Pricing = syncMirroredPricing(m.Pricing, plain.Pricing)
+			own.Pricing = syncMirroredPricing(m.Pricing, merged[plainID].Pricing)
 			merged[id] = &own
 		}
 	}
 	c.models = merged
 	c.info = CatalogueInfo{Source: SourceFetched, URL: url, Fetched: len(fetched), LoadedAt: time.Now()}
 	c.rebuild()
+}
+
+// keepStated is the fetched entry m without what a list gets wrong about a
+// bundled model. The bundled list carries corrections read from the vendors'
+// pages (scripts/pricing_corrections.json).
+//
+//   - A validated capability the bundled entry has stays: on a no, the gateway
+//     refuses a request that the vendor answers.
+//   - An output price of 0 for a chat model whose output costs money is not
+//     taken: the prices stay as they are bundled.
+func keepStated(m, bundled *ModelInfo) *ModelInfo {
+	if bundled == nil {
+		return m
+	}
+	own := *m
+	caps := &own.Capabilities
+	for _, flag := range []struct {
+		has             bool
+		have, notStated *bool
+	}{
+		{bundled.Capabilities.FunctionCalling, &caps.FunctionCalling, &caps.FunctionCallingUnstated},
+		{bundled.Capabilities.Vision, &caps.Vision, &caps.VisionUnstated},
+		{bundled.Capabilities.ResponseSchema, &caps.ResponseSchema, &caps.ResponseSchemaUnstated},
+	} {
+		if flag.has {
+			*flag.have, *flag.notStated = true, false
+		}
+	}
+	if m.Mode == ModeChat && bundled.Mode == ModeChat && m.Pricing.OutputPerToken == 0 && bundled.Pricing.OutputPerToken > 0 {
+		own.Pricing = bundled.Pricing
+	}
+	return &own
+}
+
+// keepBundled takes the bundled models out of an older list, so that it only
+// adds the models the bundled one lacks.
+func (c *Catalogue) keepBundled(fetched map[string]*ModelInfo, zero priceDeclarations) {
+	for id := range c.base {
+		delete(fetched, id)
+		delete(zero, id)
+	}
 }
 
 // Info returns the loaded catalogue's source, size and load time.

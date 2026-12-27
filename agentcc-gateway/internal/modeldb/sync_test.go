@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // catalogueJSON is a LiteLLM-format catalogue of n chat models fetched-0..n-1
@@ -849,4 +851,139 @@ func TestSync_FallbackCatalogue(t *testing.T) {
 	if n := ptr.Load().Count(); n != 60 {
 		t.Fatalf("a bad fetch left %d entries, want 60", n)
 	}
+}
+
+// GPT-5.5 Pro answers in a JSON schema (its page: structured_outputs), and
+// LiteLLM's list says it does not.
+func TestSync_FetchKeepsACorrectedCapability(t *testing.T) {
+	schema := &models.ChatCompletionRequest{ResponseFormat: &models.ResponseFormat{Type: "json_schema"}}
+	const says = `"input_cost_per_token":4e-5,"output_cost_per_token":1.8e-4,"supports_response_schema":false}`
+	body := strings.TrimSuffix(catalogueJSON(60, 1e-6), "}") +
+		`,"gpt-5.5-pro":{"litellm_provider":"openai","mode":"responses",` + says +
+		`,"only-fetched":{"litellm_provider":"openai","mode":"chat",` + says + `}`
+	f := newFakeCatalogue(t, body)
+	s, ptr, c := newTestSyncer(f.URL, 100)
+	s.syncOnce(context.Background(), time.Second)
+	if c.Info().Source != SourceFetched {
+		t.Fatalf("the list was not taken: %+v", c.Info())
+	}
+	for id, want := range map[string]bool{"gpt-5.5-pro": true, "only-fetched": false} {
+		m, ok := ptr.Load().Get(id)
+		if !ok {
+			t.Fatalf("%s is missing", id)
+		}
+		if reason, ok := m.Capabilities.ValidateRequest(schema); ok != want {
+			t.Errorf("%s with a JSON schema: allowed = %v (%s), want %v", id, ok, reason, want)
+		}
+		if got := m.Pricing.InputPerToken; got != 4e-5 {
+			t.Errorf("%s input price = %g, want the fetched 4e-05", id, got)
+		}
+	}
+	if m, _ := New(BundledModels, nil).Get("gpt-5.5-pro"); m == nil || !m.Capabilities.ResponseSchema {
+		t.Error("the bundled gpt-5.5-pro does not answer in a JSON schema")
+	}
+}
+
+// One bad day of the list must not make a paid model free: neither a bundled
+// one, nor one that only an earlier fetch had. A model the list leaves out goes.
+func TestSync_AZeroPriceKeepsTheLastGoodOne(t *testing.T) {
+	row := func(id string, in, out float64) string {
+		return fmt.Sprintf(`,%q:{"litellm_provider":"openai","mode":"chat","input_cost_per_token":%g,"output_cost_per_token":%g}`, id, in, out)
+	}
+	list := func(rows ...string) string {
+		return strings.TrimSuffix(catalogueJSON(60, 1e-6), "}") + strings.Join(rows, "") + "}"
+	}
+	f := newFakeCatalogue(t, list(row("gpt-5.4", 3e-6, 2e-5), row("new-model", 4e-6, 2e-5), row("new-gone", 1e-6, 1e-6), row("new-free", 0, 0)))
+	s, ptr, _ := newTestSyncer(f.URL, 100)
+	s.syncOnce(context.Background(), time.Second)
+	bundled := BundledModels["gpt-5.4"].Pricing
+	check := func(when, id string, in, out float64) {
+		t.Helper()
+		m, ok := ptr.Load().Get(id)
+		if !ok {
+			t.Errorf("%s: %s has no price", when, id)
+			return
+		}
+		if m.Pricing.InputPerToken != in || m.Pricing.OutputPerToken != out {
+			t.Errorf("%s: %s costs %g/%g, want %g/%g", when, id, m.Pricing.InputPerToken, m.Pricing.OutputPerToken, in, out)
+		}
+	}
+	check("a good list", "gpt-5.4", 3e-6, 2e-5)
+	check("a good list", "new-model", 4e-6, 2e-5)
+
+	for _, bad := range []string{
+		list(row("gpt-5.4", 0, 0), row("new-model", 0, 0), row("new-free", 0, 0)),
+		list(row("gpt-5.4", 0, 0), row("new-model", 0, 0), row("new-free", 0, 0)), // and the day after
+	} {
+		f.body.Store(bad)
+		s.syncOnce(context.Background(), time.Second)
+		check("all 0", "gpt-5.4", 3e-6, 2e-5)
+		check("all 0", "new-model", 4e-6, 2e-5)
+		if ptr.Load().StatedFree("new-model", "openai", "") {
+			t.Error("new-model became free")
+		}
+		if !ptr.Load().StatedFree("new-free", "openai", "") {
+			t.Error("new-free was always free and is not now")
+		}
+		if _, ok := ptr.Load().Get("new-gone"); ok {
+			t.Error("a model the list leaves out stayed")
+		}
+	}
+
+	f.body.Store(list(row("gpt-5.4", 3e-6, 0)))
+	s.syncOnce(context.Background(), time.Second)
+	// An own-key call reads the second name first.
+	for _, id := range []string{"gpt-5.4", "openai/gpt-5.4"} {
+		check("only the output is 0", id, bundled.InputPerToken, bundled.OutputPerToken)
+	}
+}
+
+// The gateway may be newer than the reviewed list on main: a release from
+// another branch, or the hours before main has it.
+func TestSync_OlderReviewedCatalogueOnlyAdds(t *testing.T) {
+	if got := editionDate(liteLLMData); got != BundledPricingAuditedDate {
+		t.Fatalf("litellm.json is of %q, BundledPricingAuditedDate says %q", got, BundledPricingAuditedDate)
+	}
+	const rows = `,"gpt-6.2-astra":{"litellm_provider":"openai","mode":"chat","input_cost_per_token":4e-6,"output_cost_per_token":2e-5}`
+	for _, tc := range []struct {
+		name, spec string
+		own        bool
+		want       float64
+	}{
+		{"no date", ``, true, 8e-6},
+		{"older", `,"sample_spec":{"audited":"2026-12-10"}`, true, 8e-6},
+		{"the same", `,"sample_spec":{"audited":"` + BundledPricingAuditedDate + `"}`, true, 4e-6},
+		{"newer", `,"sample_spec":{"audited":"2099-01-01"}`, true, 4e-6},
+		{"another list", ``, false, 4e-6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeCatalogue(t, strings.TrimSuffix(catalogueJSON(60, 1e-6), "}")+rows+tc.spec+"}")
+			s, ptr, c := newTestSyncer(f.URL, 100)
+			if tc.own {
+				s.url = DefaultCatalogueURL
+				s.client = &http.Client{Transport: redirect(f.URL)}
+			}
+			s.syncOnce(context.Background(), time.Second)
+			if c.Info().Source != SourceFetched {
+				t.Fatalf("the list was not taken: %+v", c.Info())
+			}
+			if m, ok := ptr.Load().Get("gpt-6.2-astra"); !ok || m.Pricing.InputPerToken != tc.want {
+				t.Errorf("gpt-6.2-astra input price = %+v, want %g", m, tc.want)
+			}
+			if _, ok := ptr.Load().Get("fetched-7"); !ok {
+				t.Error("a model that is not bundled was not added")
+			}
+		})
+	}
+}
+
+// redirect sends every request to the test server at its own address.
+type redirect string
+
+func (to redirect) RoundTrip(r *http.Request) (*http.Response, error) {
+	own, err := http.NewRequestWithContext(r.Context(), r.Method, string(to), nil)
+	if err != nil {
+		return nil, err
+	}
+	return http.DefaultTransport.RoundTrip(own)
 }

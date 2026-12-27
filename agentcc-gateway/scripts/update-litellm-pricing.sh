@@ -9,7 +9,8 @@
 #
 # models.dev fills the models litellm does not list. Those entries carry
 # "source": "models.dev", are derived again on each run, and lose to litellm.
-# The merge lives in scripts/merge_pricing.py.
+# The merge lives in scripts/merge_pricing.py, and what a vendor states and
+# litellm has wrong in scripts/pricing_corrections.json.
 set -euo pipefail
 
 URL="https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
@@ -26,7 +27,5 @@ curl -sSfL "$URL" -o "$upstream"
 echo "Downloading models.dev pricing data..."
 curl -sSfL "$MODELS_DEV_URL" -o "$models_dev"
 
-python3 scripts/merge_pricing.py "$upstream" "$models_dev" "$DEST"
-
-cp "$DEST" "$COLLECTOR"
+python3 scripts/merge_pricing.py "$upstream" "$models_dev" "$DEST" "$COLLECTOR"
 echo "Saved to $DEST and $COLLECTOR"
