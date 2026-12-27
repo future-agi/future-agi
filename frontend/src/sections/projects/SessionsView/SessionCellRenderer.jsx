@@ -10,6 +10,7 @@ import { isJson } from "src/components/traceDetailDrawer/DrawerRightRenderer/get
 import CustomTooltip from "src/components/tooltip";
 import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { formatDuration } from "src/utils/format-time";
 import { formatCost } from "../LLMTracing/formatters";
 import ObservedUsageValue from "../LLMTracing/Renderers/ObservedUsageValue";
 
@@ -37,6 +38,25 @@ const formatDate = (date) => {
   } catch (e) {
     return "-";
   }
+};
+
+/** "2h 26m", "28m 23s"; under a minute as it is, "12.5s". */
+const durationText = (value) => {
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds) || seconds < 60) return `${value}s`;
+  return formatDuration(
+    seconds < 3600 ? Math.floor(seconds) : seconds - (seconds % 60),
+  );
+};
+
+/** A cost to three digits below a dollar and to the cent above; the whole
+ * amount is on hover. */
+const shortCost = (value) => {
+  if (typeof value !== "number" || !Number.isFinite(value))
+    return formatCost(value);
+  return formatCost(
+    Number(Math.abs(value) < 1 ? value.toPrecision(3) : value.toFixed(2)),
+  );
 };
 
 const SessionCellRenderer = (params) => {
@@ -131,7 +151,7 @@ const SessionCellRenderer = (params) => {
             marginRight="7px"
             sx={{ flexShrink: 0 }}
           />
-          {value}s
+          {durationText(value)}
         </Box>
       );
     }
@@ -148,7 +168,7 @@ const SessionCellRenderer = (params) => {
     if (colId === "total_cost") {
       return (
         <Box display="flex" alignItems="center" justifyContent={VALUE_JUSTIFY}>
-          {formatCost(value)}
+          {fromCell ? shortCost(value) : formatCost(value)}
         </Box>
       );
     }
@@ -223,7 +243,10 @@ const SessionCellRenderer = (params) => {
 
   return (
     <CustomTooltip
-      show={SHOW_TOOLTIPS.includes(colId)}
+      show={
+        SHOW_TOOLTIPS.includes(colId) ||
+        (colId === "total_cost" && shortCost(value) !== formatCost(value))
+      }
       title={
         <Box sx={{ maxHeight: 200, minWidth: "200px", overflowY: "auto" }}>
           {messageUnavailable && (

@@ -475,11 +475,13 @@ const SessionGrid = React.forwardRef(
       // Case 1: If no columns fetched yet → Return initial default columnDefs
       if (!columns || columns.length === 0) {
         return {
-          columnDefs: Object.keys(updateObj).map((title) => ({
+          // The rows come with the columns and are drawn in these first: the
+          // known ones as in their own columns, the others not at all.
+          columnDefs: Object.keys(updateObj).map((id) => ({
+            ...(id in initialVisibility
+              ? getSessionListColumnDef({ id, name: id, isVisible: true })
+              : { field: id, minWidth: 200, cellRenderer: () => null }),
             headerComponent: LoadingHeader,
-            field: title,
-            minWidth: 200,
-            flex: 1,
           })),
           bottomRow: [],
         };
