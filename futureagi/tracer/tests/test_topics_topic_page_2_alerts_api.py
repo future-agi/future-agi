@@ -104,9 +104,36 @@ def test_an_alert_is_an_observe_monitor(auth_client, observe_project):
     assert row["status"] == "on"
     assert row["disabled_reason"] is None
     assert row["frequency_min"] == 60
-    assert row["send_to"] == {"slack": True, "emails": []}
+    assert row["send_to"] == {"slack": True, "emails": [], "other": False}
     assert row["last_value"] == 0.61
     assert row["fires_now"] is True
+
+
+def test_a_row_says_when_nobody_is_told_any_more(auth_client, observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    made = create(
+        auth_client,
+        observe_project,
+        topic_id=str(refunds.id),
+        slack_webhook_url=None,
+        emails=["ops@example.com"],
+    ).json()["result"]["alert"]
+    monitor = UserAlertMonitor.objects.get(id=made["id"])
+
+    def send_to():
+        [row] = listed(auth_client, observe_project).json()["result"]["alerts"]
+        assert row["status"] == "on"
+        return row["send_to"]
+
+    # The link in its mails takes an address off (email_unsubscribe).
+    monitor.notification_emails = []
+    monitor.save()
+    assert send_to() == {"slack": False, "emails": [], "other": False}
+    # Set by the API, not by a form of Topics.
+    monitor.pagerduty_routing_key = "routing-key"
+    monitor.save()
+    assert send_to() == {"slack": False, "emails": [], "other": True}
 
 
 def test_a_second_alert_for_the_same_condition_updates_the_first(

@@ -4,7 +4,7 @@ import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import SideDrawer from "src/components/side-drawer";
 import { useTopicAlerts } from "../api/alertsApi";
 import { metric } from "../exploreModel";
-import { quietAlert } from "./loop/loopModel";
+import { quietAlert, reaches } from "./loop/loopModel";
 import {
   alertMeasureLabel,
   alertStatus,
@@ -129,7 +129,7 @@ export default function TopicAlertView({
   const rows = [
     ["Topic", `${topic.name}${lensName ? ` (${lensName})` : ""}`],
     ["When", when || "–"],
-    ["Send to", sendTo || "–"],
+    ["Send to", sendTo || (lead && !reaches(lead) ? "Nobody" : "–")],
     ["Status", quiet ? `On · ${quiet.state}` : lead ? alertStatus(lead) : "–"],
   ];
   const title = `Alert: ${topic.name}`;

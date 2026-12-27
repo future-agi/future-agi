@@ -117,8 +117,13 @@ class TopicAlertUpdateRequestSerializer(serializers.Serializer):
 
 
 class TopicAlertSendToSerializer(serializers.Serializer):
+    """Where an alert sends to. With nothing here it is still judged, but nobody
+    is told: an address takes itself off by the link in its mail."""
+
     slack = serializers.BooleanField()
     emails = serializers.ListField(child=serializers.CharField())
+    # A webhook, PagerDuty or Dynatrace, which no form of Topics sets.
+    other = serializers.BooleanField()
 
 
 class TopicAlertLevelSerializer(serializers.Serializer):

@@ -1950,6 +1950,39 @@ describe("Track", () => {
     });
   });
 
+  it("is not done by an alert with nobody left to tell, and asks for somebody", async () => {
+    const nobody = { slack: false, emails: [], other: false };
+    const alert = { ...ON, threshold: 0.9, send_to: nobody };
+    h.alerts.mockReturnValue({ data: { alerts: [alert] } });
+    const { unmount } = mount();
+    expect(tile("Track")).toHaveAttribute("data-step-done", "false");
+    expect(tile("Track")).toHaveTextContent("Sends to nobody");
+    expect(card()).toHaveTextContent("0/3 done");
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    const save = within(panel).getByRole("button", { name: "Save alert" });
+    expect(save).toBeDisabled();
+    expect(panel).toHaveTextContent(
+      "Add an email or a Slack webhook to send it to.",
+    );
+    fireEvent.change(within(panel).getByLabelText("Email recipient"), {
+      target: { value: "ops@example.com" },
+    });
+    fireEvent.click(save);
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    expect(h.save.mock.calls[0][0]).toMatchObject({
+      alertId: "a1",
+      body: { emails: ["ops@example.com"] },
+    });
+    unmount();
+    // One that goes elsewhere, as only the API sets it, is heard.
+    h.alerts.mockReturnValue({
+      data: { alerts: [{ ...alert, send_to: { ...nobody, other: true } }] },
+    });
+    mount();
+    expect(tile("Track")).toHaveAttribute("data-step-done", "true");
+  });
+
   it("keeps a saved alert's recipients when it is changed", async () => {
     const saved = {
       ...ON,

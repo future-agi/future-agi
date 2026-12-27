@@ -30,6 +30,7 @@ import {
   othersOn,
   ourAlert,
   planTip,
+  reaches,
   shortCount,
   stepNumbers,
   testsState,
@@ -154,7 +155,7 @@ export default function LiveCloseLoop({
       tests: made?.tests,
       shared: made?.shared,
     }).done,
-    [STEP_IDS.watch]: watched?.status === "on",
+    [STEP_IDS.watch]: watched?.status === "on" && reaches(watched),
   };
   const nDone = tracked.filter((id) => done[id]).length;
   // Days that hold none of the topic's sessions show the card for what was

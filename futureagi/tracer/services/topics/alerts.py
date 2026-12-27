@@ -689,6 +689,11 @@ def alert_row(
         "send_to": {
             "slack": bool(monitor.slack_webhook_url),
             "emails": list(monitor.notification_emails or []),
+            "other": bool(
+                monitor.webhook_url
+                or monitor.pagerduty_routing_key
+                or (monitor.dynatrace_environment_url and monitor.dynatrace_api_token)
+            ),
         },
         "last_value": last_value,
         "fires_now": fires_now(

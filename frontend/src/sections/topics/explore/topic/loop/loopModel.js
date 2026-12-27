@@ -817,6 +817,14 @@ export const mutedAlert = (alerts, shown) =>
       watches(alert) && alert.id !== shown?.id && alert.status === "muted",
   ) ?? null;
 
+/**
+ * Whether an alert has somebody to tell: the last address on it may have taken
+ * itself off in one of its mails. The page's own alert does not say (no
+ * `send_to`), which counts as yes.
+ */
+export const reaches = ({ send_to: to } = {}) =>
+  !to || Boolean(to.slack || to.other || to.emails?.length);
+
 /** The topic's alerts that are on, of any kind, beside the one shown. */
 export const othersOn = (alerts, shown) =>
   (alerts ?? []).filter(

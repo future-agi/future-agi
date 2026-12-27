@@ -28,6 +28,7 @@ import {
   makerWords,
   pastLine,
   quietLine,
+  reaches,
   tellsWhen,
   tooFewWords,
   watchCondition,
@@ -171,8 +172,10 @@ export default function WatchStep({
   const savedEmails = (savedTo?.emails ?? []).join(", ");
   const startRecipient = shownAlert ? savedEmails : user?.email || "";
   const recipient = typed === null ? startRecipient : typed;
-  // Untouched, a saved alert's recipients (and its Slack) stay as they are.
-  const keepRecipients = Boolean(shownAlert) && typed === null;
+  // Untouched, a saved alert's recipients (and its Slack) stay as they are,
+  // where it has any.
+  const keepRecipients =
+    Boolean(shownAlert) && typed === null && reaches(shownAlert);
   const [slack, setSlack] = useState("");
   const [error, setError] = useState(null);
   const [pending, setPending] = useState(false);
@@ -183,7 +186,10 @@ export default function WatchStep({
   // it is not done; one this step just saved is back on.
   const alertOff =
     !savedAlertId && Boolean(shownAlert?.status) && shownAlert.status !== "on";
-  const watching = Boolean(alertId) && !alertOff;
+  // One that is on but has nobody left to tell is not done either.
+  const unheard =
+    !savedAlertId && !alertOff && Boolean(shownAlert) && !reaches(shownAlert);
+  const watching = Boolean(alertId) && !alertOff && !unheard;
 
   const value = Number(threshold);
   const problem = lineProblem(threshold, counts);
@@ -439,14 +445,18 @@ export default function WatchStep({
       ? tooFew
         ? `${few} Click to view it.`
         : "Done. Click to view it. It is in Alerts."
-      : alertId
-        ? "This topic’s alert is off. Save it to turn it back on."
-        : `Tell me when ${condition}. Lands in Alerts.`;
+      : unheard
+        ? "This topic’s alert is on, but has nobody to tell. Click to say who."
+        : alertId
+          ? "This topic’s alert is off. Save it to turn it back on."
+          : `Tell me when ${condition}. Lands in Alerts.`;
   const meta = closed
     ? "Whole topic only"
-    : alertId && !watching
-      ? "Alert off"
-      : `${measureWord}, hourly`;
+    : unheard
+      ? "Sends to nobody"
+      : alertId && !watching
+        ? "Alert off"
+        : `${measureWord}, hourly`;
 
   return (
     <>
