@@ -1847,9 +1847,8 @@ class TestObservationSpanDeleteAnnotationLabelAPI:
             f"/tracer/observation-span/delete_annotation_label/?label_id={label.id}",
         )
         assert drawer_resp.status_code == status.HTTP_400_BAD_REQUEST
-        assert (
-            "Cannot delete label: it is in use by active annotation tasks"
-            in str(drawer_resp.json())
+        assert "Cannot delete label: it is in use by active annotation tasks" in str(
+            drawer_resp.json()
         )
         label.refresh_from_db()
         assert label.deleted is False
@@ -1868,6 +1867,7 @@ class TestObservationSpanDeleteAnnotationLabelAPI:
         from model_hub.models.annotation_queues import QueueItemSourceType
         from model_hub.models.score import Score
         from tfc.middleware.workspace_context import workspace_context
+
         label = AnnotationsLabels.objects.create(
             name=f"WS Archive Owner Restore {uuid.uuid4().hex[:8]}",
             type=AnnotationTypeChoices.THUMBS_UP_DOWN.value,
