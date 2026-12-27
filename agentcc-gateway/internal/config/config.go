@@ -2161,26 +2161,29 @@ func DefaultMaxInFlight() int {
 // of a flood of refused connections, and five times its body for a chat request
 // in progress. Five times the limit and the quarter that organizations may use
 // past it leave a tenth of the rest free. caches is the memory the response
-// caches may fill. The answers of models get their part first, see AnswerBytes, and a
-// quarter of it more for the small ones, which are not counted. It stops at
+// caches may fill. The answers of models get their part first, see allAnswerBytes. It stops at
 // maxDefaultInFlightBodyBytes. 0, no gate, without such a limit.
 func DefaultMaxInFlightBodyBytes(caches int64) int64 {
 	free, ok := freeMemory(caches)
 	if !ok {
 		return 0
 	}
-	return min(max((free-answerBytes(free)/4*5)/7, 16<<20), maxDefaultInFlightBodyBytes)
+	return min(max((free-allAnswerBytes(free))/memoryPerBodyByte, 16<<20), maxDefaultInFlightBodyBytes)
 }
 
 // freeMemory is what the Go memory limit leaves for requests, ok is false without one.
 func freeMemory(caches int64) (free int64, ok bool) {
 	limit := debug.SetMemoryLimit(-1)
-	return limit - (240 << 20) - caches, limit != math.MaxInt64
+	return limit - idleMemory - caches, limit != math.MaxInt64
 }
 
 // answerBytes is a fifth of free, and enough for one whole answer of the largest size
 // beside others.
 func answerBytes(free int64) int64 { return max(free/5, 120<<20) }
+
+// allAnswerBytes is answerBytes, and a quarter of it more for the small answers, which are
+// not counted.
+func allAnswerBytes(free int64) int64 { return answerBytes(free) / 4 * 5 }
 
 // AnswerBytes is the memory that the answers of models may take together while the
 // gateway reads them, works on them and sends them, 0 for no limit. bodies is the memory
@@ -2193,6 +2196,35 @@ func (c *Config) AnswerBytes() (own, bodies int64) {
 	}
 	return answerBytes(free), DefaultMaxInFlightBodyBytes(caches) * 5
 }
+
+// What DefaultMaxInFlightBodyBytes plans for a gateway without requests, and for each
+// byte of its limit.
+const (
+	idleMemory        = 240 << 20
+	memoryPerBodyByte = 7
+)
+
+// BatchResultsBytes is what the results that batches keep in memory may use on top of
+// what they borrow from the request bodies: the memory that no other limit plans for, and
+// never less than least. most is the limit of both: a quarter of what requests and results
+// share beside the answers of models stays free for calls. All are 0 without a Go memory
+// limit: then nothing limits the results.
+func (c *Config) BatchResultsBytes() (room, least, most int64) {
+	free, ok := freeMemory(c.Cache.memoryBytes())
+	if !ok {
+		return 0, 0, 0
+	}
+	least = max(debug.SetMemoryLimit(-1)/32, 24<<20)
+	free -= allAnswerBytes(free)
+	return roomForBatchResults(free-memoryPerBodyByte*c.Server.MaxInFlightBodyBytes, least), least, free - free/4
+}
+
+// maxBatchResults: a gateway that keeps more than this for an hour needs Redis.
+const maxBatchResults = 2 << 30
+
+// roomForBatchResults is the room for results when the other limits leave rest of the
+// Go memory limit.
+func roomForBatchResults(rest, least int64) int64 { return min(max(rest, least), maxBatchResults) }
 
 // maxDefaultInFlightBodyBytes: with more memory than this needs, the CPU and not
 // the memory decides how many large bodies end in time, and more of them at once

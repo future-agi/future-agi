@@ -81,6 +81,7 @@ func NewBodyBudget(totalLimit, perOrgLimit, orgMax int64, maxInFlight int) *Body
 		orgMax:       orgMax,
 		byOrg:        make(map[string]int64),
 		batchesByOrg: make(map[string]int64),
+		kept:         newKeptResults(),
 		places:       int(max(min(max(totalLimit, perOrgLimit)>>20, maxWaitingBodies), 1)),
 	}
 	if maxInFlight > 0 {
@@ -115,7 +116,7 @@ func (l *BodyLoan) Lend(n int64) bool {
 	b, n := l.tracker, bodyBytes(n)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.waiting) > 0 || l.lent+n > l.most || b.lent+n > l.all || b.total+n > b.totalLimit {
+	if len(b.waiting) > 0 || l.lent+n > l.most || b.lent+n > l.all || b.held()+n > b.totalLimit {
 		b.refusedLoan = true
 		return false
 	}
@@ -155,15 +156,19 @@ func (l *BodyLoan) Notify(changed func()) {
 }
 
 func (b *bodyBudgetTracker) wantsLoan() bool {
-	return b.lent > 0 && (len(b.waiting) > 0 || b.total > b.totalLimit)
+	return b.lent > 0 && (len(b.waiting) > 0 || b.held() > b.totalLimit)
 }
+
+// held is all that is taken of the budget, the part that the results of batches borrow
+// included. b.mu is held.
+func (b *bodyBudgetTracker) held() int64 { return b.total + b.partOfResults() }
 
 // tellBorrowers calls those that Notify named, if something changed for them. b.mu must
 // not be held: they ask for a loan, or give one back.
 func (b *bodyBudgetTracker) tellBorrowers() {
 	b.mu.Lock()
 	var tell []func()
-	if b.wantsLoan() || b.refusedLoan && len(b.waiting) == 0 && b.total < b.totalLimit {
+	if b.wantsLoan() || b.refusedLoan && len(b.waiting) == 0 && b.held() < b.totalLimit {
 		b.refusedLoan = false
 		tell = b.borrowers
 	}
@@ -347,6 +352,7 @@ type bodyBudgetTracker struct {
 	// What open batches hold, which is a part of total and of byOrg too.
 	batches      int64
 	batchesByOrg map[string]int64
+	kept         keptResults
 }
 
 // bodyTenant is whom a body counts for, as inFlightTenant names it.
@@ -367,7 +373,7 @@ type waitingBody struct {
 	n       int64
 	own     int64         // what its request holds already
 	patient bool          // see BodyWaitsForRoom
-	waits   bool          // false for one that gets room at once or never
+	loans   bool          // the loans count for it: it waits until they come back
 	since   time.Time     // when it started waiting
 	fits    chan struct{} // closed when release has charged it
 }
@@ -400,7 +406,7 @@ func (b *bodyBudgetTracker) add(ctx context.Context, org bodyTenant, n, own int6
 	patient := ctx.Value(bodyWaitKey{}) == bodyWaitsUntilDeadline
 	now := time.Now()
 	waits := ctx.Value(bodyWaitKey{}) != bodyNeverWaits
-	w := &waitingBody{org: org, n: n, own: own, patient: patient, waits: waits, since: now, fits: make(chan struct{})}
+	w := &waitingBody{org: org, n: n, own: own, patient: patient, loans: waits, since: now, fits: make(chan struct{})}
 	defer b.tellBorrowers() // the budget can be over its limit now
 	b.mu.Lock()
 	if !b.starvingWaiterAhead(w, now) && b.tryAdd(w) {
@@ -435,11 +441,19 @@ func (b *bodyBudgetTracker) add(ctx context.Context, org bodyTenant, n, own int6
 		defer timeout.Stop()
 		over = timeout.C
 	}
-	select {
-	case <-w.fits:
-		return true, true
-	case <-over:
-	case <-ctx.Done():
+	loans := time.NewTimer(bodyBudgetPriorityAfter)
+	defer loans.Stop()
+	for waits {
+		select {
+		case <-w.fits:
+			return true, true
+		case <-loans.C:
+			b.countNoLoans(w)
+		case <-over:
+			waits = false
+		case <-ctx.Done():
+			waits = false
+		}
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -450,6 +464,16 @@ func (b *bodyBudgetTracker) add(ctx context.Context, org bodyTenant, n, own int6
 	b.waiting = slices.Delete(b.waiting, i, i+1)
 	b.wakeWaiters(time.Now())
 	return true, false
+}
+
+// countNoLoans lets w in when it only waits for a loan to come back: a slow client can
+// keep that for longer than a body may wait. The budget is over its limit then.
+func (b *bodyBudgetTracker) countNoLoans(w *waitingBody) {
+	defer b.tellBorrowers()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	w.loans = false
+	b.wakeWaiters(time.Now())
 }
 
 // starvingWaiterAhead reports whether an older waiting body has waited at least
@@ -542,9 +566,9 @@ func (b *bodyBudgetTracker) mostOfOrg(org bodyTenant) int64 {
 }
 
 // usedBeside is what counts of the budget for w: for one that cannot wait for a loan to
-// come back, all but the loans.
+// come back, or has waited long enough for it, all but the loans.
 func (b *bodyBudgetTracker) usedBeside(w *waitingBody) int64 {
-	if w.waits {
+	if w.loans {
 		return b.total
 	}
 	return b.total - b.lent
@@ -554,6 +578,9 @@ func (b *bodyBudgetTracker) fits(w *waitingBody) bool {
 	org, n, own, used := w.org, w.n, w.own, b.usedBeside(w)
 	if held := b.byOrg[org.key]; held > own && n > b.mostOfOrg(org)-held {
 		return false
+	}
+	if b.total-b.lent-b.batches > own { // a body alone gets in whatever batches keep
+		used += b.partOfResults()
 	}
 	if b.totalLimit > 0 && n > b.totalLimit-used {
 		if b.perOrgLimit <= 0 || n > b.totalLimit+b.totalLimit/4-used {

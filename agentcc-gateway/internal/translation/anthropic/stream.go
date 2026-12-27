@@ -260,7 +260,7 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 		if err := finishTools(ctx, state, events); err != nil {
 			return err
 		}
-		state.pendingStopReason = reverseMapFinishReasonForStream(*choice.FinishReason)
+		state.pendingStopReason = streamStopReason(state, *choice.FinishReason)
 		// Flush once when chunks close, after every trailing usage report.
 		// This does not wait for the provider's auxiliary error channel.
 	}
