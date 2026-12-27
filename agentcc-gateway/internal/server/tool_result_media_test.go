@@ -125,7 +125,7 @@ func TestToolResultsKeepTheirPicturesAndErrors(t *testing.T) {
 		// Cohere has no place for a file: nothing is said of one that is not there.
 		{"chat to Cohere, a file and the next question", "command-a-03-2025", command, "/v1/chat/completions", paper, []string{`{"role":"tool","content":"4210 EUR","tool_call_id":"call_1"},{"role":"user","content":"Do not pay it yet."}]`}, "file_unsupported"},
 		{"chat to Cohere, a sound alone", "command-a-vision-test", command, "/v1/chat/completions", strings.Replace(paper, `{"type":"text","text":"4210 EUR"},{"type":"file","file":{"file_data":"data:application/pdf;base64,JVBERi0="}}`, `{"type":"input_audio","input_audio":{"data":"UklGRg==","format":"wav"}}`, 1),
-			[]string{`{"role":"tool","tool_call_id":"call_1"},{"role":"user","content":"Do not pay it yet."}]`}, "input_audio_unsupported"},
+			[]string{`{"role":"tool","tool_call_id":"call_1","content":[{"type":"document","document":{"data":{"output":""}}}]},{"role":"user","content":"Do not pay it yet."}]`}, "input_audio_unsupported"},
 		{"an empty text beside a picture, to Claude", "claude-test", claude, "/v1/chat/completions", strings.Replace(chat, `{"type":"text","text":"done"},`, `{"type":"text","text":"done"},{"type":"text","text":""},`, 1), []string{
 			`"content":[{"type":"text","text":"done"},{"type":"image",` + source + `}]`}, ""},
 		{"an empty text beside a picture, to Bedrock", "anthropic.claude-test-v1:0", amazon(messagesAnswer), "/v1/messages", strings.Replace(messages, `{"type":"text","text":"done"},`, `{"type":"text","text":""},`, 1), []string{
