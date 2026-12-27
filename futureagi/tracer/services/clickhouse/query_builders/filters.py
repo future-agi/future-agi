@@ -24,6 +24,7 @@ from tfc.settings.skill_load_via import (
     skill_load_via_denylist_digest,
 )
 from tracer.services.clickhouse.query_builders.voice_filter_expressions import (
+    VOICE_DURATION_FILTER_EXPRESSION,
     VOICE_NORMALIZED_ROOT_SYSTEM_METRIC_EXPRS,
     voice_conversation_root_expression,
 )
@@ -1391,10 +1392,7 @@ class ClickHouseFilterBuilder:
     VOICE_SYSTEM_METRIC_EXPRS: dict[str, str] = {
         # Duration: truncate to integer seconds to match the API's int()
         # (trace.py duration_seconds), so equals matches the displayed value.
-        "duration": (
-            "if(mapContains(span_attr_num, 'call.duration'), "
-            "toInt64(span_attr_num['call.duration']), null)"
-        ),
+        "duration": VOICE_DURATION_FILTER_EXPRESSION,
         "turn_count": (
             "if(mapContains(span_attr_num, 'call.total_turns'), "
             "round(span_attr_num['call.total_turns']), null)"
@@ -3595,6 +3593,62 @@ class ClickHouseFilterBuilder:
     _TRACE_TAGS_VERSION = "_peerdb_version"
     _TRACE_TAGS_DELETED = "(_peerdb_is_deleted OR deleted)"
 
+    def _tags_contains_predicate(
+        self,
+        tags_sql: str,
+        values: tuple[tuple[str, object], ...],
+        param_prefix: str,
+    ) -> str:
+        """Build the JSON array membership predicate for tag strings/objects."""
+        from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+            _json_array_membership_predicate,
+        )
+
+        predicate, values_params = _json_array_membership_predicate(
+            array_expression=f"JSONExtractArrayRaw({tags_sql})",
+            values=values,
+            operation="contains",
+            index=0,
+        )
+        string_param = "latest_filter_json_0_string"
+        if string_param in values_params and _saved_tags_enabled():
+            # With FI_SAVED_TAGS_ENABLED on, a saved tag is a string or a
+            # ``{"name", "color"}`` object: a string value also matches an
+            # object item by its name, never by its colour.
+            predicate = (
+                f"({predicate}) OR arrayExists(latest_json_item_0 -> "
+                "toString(JSONType(latest_json_item_0)) = 'Object' "
+                "AND JSONExtractString(latest_json_item_0, 'name') "
+                f"IN %({string_param})s, JSONExtractArrayRaw({tags_sql}))"
+            )
+        for name, value in values_params.items():
+            # Share the builder's counter, avoiding collisions with both
+            # other tag leaves and graph structured-attribute parameters.
+            param = self._next_param(param_prefix)
+            self._params[param] = value
+            predicate = predicate.replace(f"%({name})s", f"%({param})s")
+        return predicate
+
+    def _span_own_tags_condition(self, values: tuple[tuple[str, object], ...]) -> str:
+        """Match tags stored directly on the span row."""
+        exists = "toString(JSONType(tags)) = 'Array'"
+        predicate = self._tags_contains_predicate("tags", values, "span_tags")
+        return f"(({exists}) AND ({predicate}))"
+
+    def _build_span_own_tags_condition(
+        self, filter_type: str | None, filter_op: str | None, filter_value: Any
+    ) -> str:
+        from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+            _normalize_json_array_values,
+        )
+
+        if filter_type != "array" or filter_op != "contains":
+            raise ValueError("span tags supports only an array contains filter")
+        _, values = _normalize_json_array_values(
+            {"filter_op": filter_op, "filter_value": filter_value}
+        )
+        return self._span_own_tags_condition(values)
+
     def _build_native_trace_tags_condition(
         self, filter_type: str | None, filter_op: str | None, filter_value: Any
     ) -> str:
@@ -3607,7 +3661,6 @@ class ClickHouseFilterBuilder:
         """
 
         from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
-            _json_array_membership_predicate,
             _normalize_json_array_values,
         )
 
@@ -3624,29 +3677,7 @@ class ClickHouseFilterBuilder:
             # unlike raw structured-key presence, for which [] is present.
             predicate = f"({exists}) AND notEmpty(JSONExtractArrayRaw({tags}))"
         else:
-            predicate, values_params = _json_array_membership_predicate(
-                array_expression=f"JSONExtractArrayRaw({tags})",
-                values=values,
-                operation="contains",
-                index=0,
-            )
-            string_param = "latest_filter_json_0_string"
-            if string_param in values_params and _saved_tags_enabled():
-                # With FI_SAVED_TAGS_ENABLED on, a saved tag is a string or a
-                # ``{"name", "color"}`` object: a string value also matches an
-                # object item by its name, never by its colour.
-                predicate = (
-                    f"({predicate}) OR arrayExists(latest_json_item_0 -> "
-                    "toString(JSONType(latest_json_item_0)) = 'Object' "
-                    "AND JSONExtractString(latest_json_item_0, 'name') "
-                    f"IN %({string_param})s, JSONExtractArrayRaw({tags}))"
-                )
-            for name, value in values_params.items():
-                # Share the builder's counter, avoiding collisions with both
-                # other tag leaves and graph structured-attribute parameters.
-                param = self._next_param("native_trace_tags")
-                self._params[param] = value
-                predicate = predicate.replace(f"%({name})s", f"%({param})s")
+            predicate = self._tags_contains_predicate(tags, values, "native_trace_tags")
             predicate = (
                 f"NOT ({exists}) OR ({predicate})"
                 if negate_membership
@@ -3977,6 +4008,10 @@ class ClickHouseFilterBuilder:
             )
             inner = self._build_column_condition(
                 ch_col, filter_type, filter_op, filter_value
+            )
+        elif col_id == "span_tags":
+            inner = self._build_span_own_tags_condition(
+                filter_type, filter_op, filter_value
             )
         else:
             # Unknown system metric — treat as span attribute

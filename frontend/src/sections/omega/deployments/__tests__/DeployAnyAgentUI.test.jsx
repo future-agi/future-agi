@@ -112,7 +112,7 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
     );
     expect(screen.getByTestId("framework-tile-omega")).toBeTruthy();
     expect(screen.getByTestId("framework-tile-langgraph-js")).toBeTruthy();
-    expect(screen.getByText(/omega deploy --project \./)).toBeTruthy();
+    expect(screen.getByText("omega deploy --platform")).toBeTruthy();
 
     const checkboxes = screen.getAllByRole("checkbox");
     expect(checkboxes).toHaveLength(1);

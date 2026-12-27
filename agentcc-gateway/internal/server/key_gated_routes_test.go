@@ -150,11 +150,12 @@ func TestPipelineAuthenticatedRoutesNeverReachTheProviderWithoutAKey(t *testing.
 	srv.ready.Store(true)
 
 	routes := registeredRoutes(t, srv, pipelineAuthPrefix)
-	requireExemplars(t, routes, "POST /v1beta/models/{model_action}", "POST /v1beta/models/{provider}/{model_action}")
+	requireExemplars(t, routes, "POST /v1beta/models/{model_action}", "POST /v1beta/models/{provider}/{model_action...}")
 	body := `{"contents":[{"parts":[{"text":"hi"}]}]}`
 
 	for _, rt := range routes {
-		target := strings.Replace(concretePath(rt.Pattern), "canon-model_action", "gpt-4o:generateContent", 1)
+		target := strings.Replace(concretePath(rt.Pattern), "canon-model_action...", "gpt-4o:generateContent", 1)
+		target = strings.Replace(target, "canon-model_action", "gpt-4o:generateContent", 1)
 		target = strings.Replace(target, "canon-provider", "openai", 1)
 		for label, headers := range map[string]map[string]string{
 			"no key":               nil,

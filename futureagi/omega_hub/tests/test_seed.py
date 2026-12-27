@@ -13,6 +13,7 @@ from omega_hub import official_seed
 from omega_hub.models import AuditEvent, Entry, Submission
 from omega_hub.services import disclosure
 from omega_hub.services.bundles import read_canonical
+from omega_hub.tests.flows import publish
 from omega_hub.tests.helpers import FIXTURES, build_report, checker_client, post_result
 
 pytestmark = pytest.mark.django_db
@@ -168,7 +169,8 @@ def claimed_manifest(hub_settings, summary) -> dict:
     )
 
 
-def import_official(root, summary, *extra):
+def import_official(root, summary, *extra) -> str:
+    said = io.StringIO()
     call_command(
         "omega_hub_import_official",
         "--omega-dir",
@@ -178,8 +180,52 @@ def import_official(root, summary, *extra):
         "--submitted-by",
         summary["maintainerA"],
         *extra,
-        stdout=io.StringIO(),
+        stdout=said,
     )
+    return said.getvalue()
+
+
+def test_a_second_import_leaves_out_what_is_on_the_hub(world, tmp_path):
+    publish(world, "first-agent")
+    before = Submission.objects.count()
+    root = omega_tree(tmp_path, legacy=False)
+    said = import_official(root, {"maintainerA": world.maint_a.email}, "--fill-missing")
+    assert "first-agent 1.0.0 left out: This version is already published" in said
+    folders = [path.parent.name for path in (root / "hub").glob("*/omega.hub.json")]
+    imported = Submission.objects.count() - before
+    assert imported == len(folders) - 1 > 0
+    assert json.loads(said.splitlines()[-1]) == {
+        "commit": COMMIT,
+        "submissions": imported,
+        "leftOut": 1,
+    }
+
+
+def test_the_same_commit_does_not_replace_what_waits(world, tmp_path):
+    root = omega_tree(tmp_path, legacy=False)
+    summary = {"maintainerA": world.maint_a.email}
+    import_official(root, summary, "--only", "first-agent", "--fill-missing")
+    waiting = Submission.objects.get()
+    said = import_official(root, summary, "--only", "first-agent", "--fill-missing")
+    assert "first-agent 1.0.0 left out: the upload of this commit waits already" in said
+    assert Submission.objects.get().pk == waiting.pk
+    # An upload of another commit takes its place.
+    Submission.objects.update(github_commit="0" * 40)
+    import_official(root, summary, "--only", "first-agent", "--fill-missing")
+    assert Submission.objects.count() == 2
+
+
+def test_an_unknown_name_is_refused_and_nothing_is_imported(world, tmp_path):
+    root = omega_tree(tmp_path, legacy=False)
+    with pytest.raises(CommandError, match="frist-agent: .* has no such entry"):
+        import_official(
+            root,
+            {"maintainerA": world.maint_a.email},
+            "--only",
+            "notes-plugin, frist-agent",
+            "--fill-missing",
+        )
+    assert not Submission.objects.exists()
 
 
 def test_fill_missing_uses_the_seed_disclosure_written_from_the_code(

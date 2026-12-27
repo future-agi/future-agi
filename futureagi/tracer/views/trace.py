@@ -5,7 +5,7 @@ import json
 import math
 import re
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -71,7 +71,7 @@ from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
-from tracer.models.why import RESCORE_CONFIG_KEY
+from tracer.models.why import NOT_A_RESCORE_COPY as _NOT_A_RESCORE_COPY
 from tracer.renderers import TraceDetailJSONRenderer
 from tracer.selectors.trace_filter_reads import (
     CURSOR_REQUIRED_CODE,
@@ -134,6 +134,7 @@ from tracer.services.clickhouse.graph_action_deadline import (
     start_graph_action_deadline,
 )
 from tracer.services.clickhouse.graph_dispatch import (
+    AnnotationLabelNotAvailableError,
     enforce_exact_graph_data_contract,
     fetch_agent_graph_ch,
     fetch_annotation_graph_ch,
@@ -318,11 +319,6 @@ _TRAJECTORY_READ_ERRORS = (
     _trajectory_hydration.TrajectoryHydrationUnavailable,
     _trajectory_hydration.TrajectoryContentUnavailable,
 )
-
-# Leaves out a Why re-score's own pinned copies of an eval (configs holding
-# the re-score key), which the custom eval config views never show either: the
-# eval picker and the eval columns list the project's own evals only.
-_NOT_A_RESCORE_COPY = Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY)
 
 # Deterministic refusals: the same request is refused the same way every time,
 # so these messages say what to change instead of asking for a retry. Status
@@ -1494,6 +1490,24 @@ def _build_agent_graph_pg(project_id, filters, builder):
     }
 
 
+def _backfill_span_call_times(processed_log: Any, row: Mapping[str, Any]) -> None:
+    """Collector-routed calls carry no raw_log (OTLP); the root span's
+    start/end times are the call start and duration."""
+    if not processed_log.get("started_at"):
+        _st = row.get("start_time")
+        if _st:
+            processed_log["started_at"] = (
+                _st.isoformat() if hasattr(_st, "isoformat") else str(_st)
+            )
+    if processed_log.get("duration_seconds") is None:
+        _st, _et = row.get("start_time"), row.get("end_time")
+        if isinstance(_st, datetime) and isinstance(_et, datetime):
+            # Exact whole seconds, matching the SQL intDiv on microseconds.
+            processed_log["duration_seconds"] = max(
+                0, (_et - _st) // timedelta(seconds=1)
+            )
+
+
 def _get_request_organization(request):
     organization = getattr(request, "organization", None)
     if organization is None:
@@ -1767,7 +1781,14 @@ def _trace_session_queryset_for_request(request):
 
 @primary_required
 def _soft_delete_trace_tree(traces):
+    """Soft-delete Postgres traces and their dependent spans, evals, and scores.
+
+    Callers must enter ``cooperative_pg_response_writer()`` before acquiring any
+    row locks so score retirement can advance PG response revisions without
+    lock-order inversion.
+    """
     from tracer.services.analysis_retention import retire_analysis_sources
+    from tracer.services.trace_delete import retire_trace_scores
 
     traces = [trace for trace in traces if trace]
     trace_ids = [trace.id for trace in traces]
@@ -1778,12 +1799,12 @@ def _soft_delete_trace_tree(traces):
         project_ids = sorted({trace.project_id for trace in traces})
         # Match analysis materialization's project-first fence. NO KEY UPDATE
         # still permits concurrent FK checks; lock all projects in one order.
-        list(
+        org_of = dict(
             Project._base_manager.using("default")
             .select_for_update(no_key=True)
             .filter(pk__in=project_ids)
             .order_by("pk")
-            .values_list("pk", flat=True)
+            .values_list("pk", "organization_id")
         )
         for project_id in project_ids:
             selected = [trace for trace in traces if trace.project_id == project_id]
@@ -1800,11 +1821,6 @@ def _soft_delete_trace_tree(traces):
             )
 
         now = timezone.now()
-        project_orgs = dict(
-            Project._base_manager.using("default")
-            .filter(pk__in=project_ids)
-            .values_list("pk", "organization_id")
-        )
         # CH25: queue ClickHouse tombstones for the traces' mirrored spans on commit.
         from tracer.models.eval_task import EvalTask
         from tracer.services.clickhouse.v2 import span_writer
@@ -1813,7 +1829,7 @@ def _soft_delete_trace_tree(traces):
             project_trace_ids = [
                 trace.id for trace in traces if trace.project_id == project_id
             ]
-            project_org_id = project_orgs.get(project_id)
+            project_org_id = org_of.get(project_id)
             project_span_ids = list(
                 ObservationSpan.no_workspace_objects.filter(
                     trace_id__in=project_trace_ids, project_id=project_id
@@ -1823,6 +1839,16 @@ def _soft_delete_trace_tree(traces):
                 trace_id__in=project_trace_ids, project_id=project_id
             ).update(deleted=True, deleted_at=now)
             span_writer.retire_trace_spans_on_commit(project_id, project_trace_ids)
+            if project_org_id is not None:
+                retire_trace_scores(
+                    project_id,
+                    project_org_id,
+                    project_trace_ids,
+                    span_ids=ObservationSpan._base_manager.filter(
+                        project_id=project_id, trace_id__in=project_trace_ids
+                    ).values("id"),
+                    match_unstamped=True,
+                )
 
             task_ids = [
                 str(task_id)
@@ -1878,6 +1904,7 @@ def _soft_delete_trace_tree(traces):
 def _simulation_context_for_voice_call(
     *,
     organization_id,
+    run_scope_q: Q,
     span_attributes=None,
     eval_attributes=None,
     raw_log=None,
@@ -1909,8 +1936,11 @@ def _simulation_context_for_voice_call(
                 call = (
                     CallExecution.objects.select_related("test_execution", "scenario")
                     .filter(
+                        run_scope_q,
                         id=call_execution_id,
                         test_execution__run_test__organization_id=organization_id,
+                        test_execution__run_test__deleted=False,
+                        test_execution__deleted=False,
                     )
                     .first()
                 )
@@ -1936,7 +1966,10 @@ def _simulation_context_for_voice_call(
                     .filter(
                         Q(customer_call_id=provider_call_id)
                         | Q(service_provider_call_id=provider_call_id),
+                        run_scope_q,
                         test_execution__run_test__organization_id=organization_id,
+                        test_execution__run_test__deleted=False,
+                        test_execution__deleted=False,
                     )
                     .order_by("-created_at")
                     .first()
@@ -2851,7 +2884,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         return query_Set
 
     def perform_destroy(self, instance):
-        _soft_delete_trace_tree([instance])
+        from tracer.services.derived_metrics.pg_response_hooks import (
+            cooperative_pg_response_writer,
+        )
+
+        with cooperative_pg_response_writer():
+            _soft_delete_trace_tree([instance])
 
     def get_renderers(self):
         renderers = super().get_renderers()
@@ -3912,6 +3950,27 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                             "Evaluation config is not available for this project"
                         )
                     )
+            elif metric_type == "ANNOTATION":
+                try:
+                    UUID(str(metric_id or ""))
+                except (ValueError, TypeError, AttributeError):
+                    return finish(
+                        self._gm.bad_request(
+                            "Annotation label is not available for this project"
+                        )
+                    )
+                with graph_action_postgres_budget(deadline):
+                    annotation_label_available = (
+                        get_annotation_labels_for_project(project_id)
+                        .filter(id=metric_id)
+                        .exists()
+                    )
+                if not annotation_label_available:
+                    return finish(
+                        self._gm.bad_request(
+                            "Annotation label is not available for this project"
+                        )
+                    )
 
             # CH-only path post-migration. D-027: the previous PG fallback
             # (root_span_qs / all_span_qs Subquery annotations over Trace
@@ -4049,6 +4108,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "Graph data is temporarily unavailable. Please retry.",
                 code="service_unavailable",
+            )
+        except AnnotationLabelNotAvailableError:
+            return self._gm.bad_request(
+                "Annotation label is not available for this project"
             )
         except UnsupportedFilterShapeError:
             return self._gm.bad_request("Graph filter configuration is invalid")
@@ -5298,15 +5361,16 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         processed_log = ObservabilityService.process_raw_logs(
             raw_log, provider, span_attributes=span_attrs
         )
-        # Collector-routed pulls carry no raw_log (OTLP); span start_time is the call start.
-        if not raw_log and not processed_log.get("started_at"):
-            _st = row.get("start_time")
-            if _st:
-                processed_log["started_at"] = (
-                    _st.isoformat() if hasattr(_st, "isoformat") else str(_st)
-                )
+        # Collector-routed pulls carry no raw_log (OTLP); span start/end times
+        # are the call start/duration.
+        if not raw_log:
+            _backfill_span_call_times(processed_log, row)
+        from simulate.views.scoping import run_test_workspace_filter
+
+        organization_id = getattr(_get_request_organization(request), "id", None)
         simulation_context = _simulation_context_for_voice_call(
-            organization_id=getattr(_get_request_organization(request), "id", None),
+            organization_id=organization_id,
+            run_scope_q=run_test_workspace_filter(request, "test_execution__run_test"),
             span_attributes=span_attrs,
             eval_attributes=eval_attrs,
             raw_log=raw_log,
@@ -7248,7 +7312,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             count_mode=True,
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config,
+            annotation_labels,
+            project_id=None if org_scope else project_id,
+            project_ids=org_project_ids if org_scope else None,
         )
 
         # A trace linked, by any span of it, to a simulation call whose run
@@ -8410,7 +8477,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             count_mode=True,
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config, annotation_labels, project_id=project_id
         )
 
         # Assemble results
@@ -8452,18 +8519,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # Collector-routed pulls carry no raw_log (OTLP); span start/end times
             # are the call start/duration.
             if not raw_log:
-                if not processed_log.get("started_at"):
-                    _st = row.get("start_time")
-                    if _st:
-                        processed_log["started_at"] = (
-                            _st.isoformat() if hasattr(_st, "isoformat") else str(_st)
-                        )
-                if processed_log.get("duration_seconds") is None:
-                    _st, _et = row.get("start_time"), row.get("end_time")
-                    if _st and _et and hasattr(_st, "timestamp"):
-                        processed_log["duration_seconds"] = max(
-                            0, int(_et.timestamp() - _st.timestamp())
-                        )
+                _backfill_span_call_times(processed_log, row)
                 # The list's date column binds created_at.
                 if not processed_log.get("created_at"):
                     processed_log["created_at"] = processed_log.get("started_at")
@@ -9418,7 +9474,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             column_config, eval_configs
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config, annotation_labels, project_id=project_id
         )
 
         # A trace linked, by any span of it, to a simulation call whose run

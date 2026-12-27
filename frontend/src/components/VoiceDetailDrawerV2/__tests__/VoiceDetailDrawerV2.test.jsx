@@ -10,6 +10,13 @@ const mocks = vi.hoisted(() => ({
   toolbarProps: vi.fn(),
   imagineProps: vi.fn(),
   rightPanelProps: vi.fn(),
+  addTagsPopoverProps: vi.fn(),
+  useGetTraceDetail: vi.fn(() => ({
+    data: undefined,
+    isLoading: false,
+    isSuccess: false,
+    isPlaceholderData: false,
+  })),
 }));
 
 vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
@@ -34,13 +41,35 @@ vi.mock("../VoiceLeftPanel", () => ({
   default: () => <div data-testid="voice-left-panel" />,
 }));
 
+vi.mock("src/api/project/trace-detail", () => ({
+  useGetTraceDetail: (...args) => mocks.useGetTraceDetail(...args),
+}));
+
+vi.mock("src/components/traceDetail/AddTagsPopover", () => ({
+  default: (props) => {
+    mocks.addTagsPopoverProps(props);
+    return (
+      <div
+        data-testid="add-tags-popover"
+        data-open={String(props.open)}
+        data-trace-id={props.traceId}
+      />
+    );
+  },
+}));
+
 vi.mock("../VoiceRightPanel", () => ({
   default: (props) => {
     mocks.rightPanelProps(props);
     return (
-      <button type="button" onClick={() => props.onAction("queue")}>
-        Open queue action
-      </button>
+      <>
+        <button type="button" onClick={() => props.onAction("queue")}>
+          Open queue action
+        </button>
+        <button type="button" onClick={() => props.onAction("tags")}>
+          Open tags action
+        </button>
+      </>
     );
   },
 }));
@@ -385,5 +414,90 @@ describe("VoiceDetailDrawerV2 viewer write guard", () => {
       "data-open",
       "false",
     );
+  });
+});
+
+describe("VoiceDetailDrawerV2 Add tags popover", () => {
+  const tagA = { name: "A", color: "#888" };
+  const tagB = { name: "B", color: "#888" };
+
+  beforeEach(() => {
+    mocks.canEdit = true;
+  });
+
+  it("seeds AddTagsPopover from trace detail tags once loaded", async () => {
+    const user = userEvent.setup();
+    mocks.addTagsPopoverProps.mockClear();
+    mocks.useGetTraceDetail.mockClear();
+    mocks.useGetTraceDetail.mockReturnValue({
+      data: { trace: { tags: [tagA, tagB] } },
+      isSuccess: true,
+      isPlaceholderData: false,
+    });
+
+    renderWithClient(
+      <VoiceDetailDrawerV2
+        data={{ module: "project", trace_id: "t1", project_id: "p1" }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Open tags action" }));
+
+    expect(screen.getByTestId("add-tags-popover")).toHaveAttribute(
+      "data-trace-id",
+      "t1",
+    );
+    const lastProps = mocks.addTagsPopoverProps.mock.lastCall[0];
+    expect(lastProps.currentTags).toEqual([tagA, tagB]);
+    expect(lastProps.traceId).toBe("t1");
+  });
+
+  it("does not render AddTagsPopover while loading or after a failed trace detail fetch", async () => {
+    const user = userEvent.setup();
+
+    for (const queryState of [
+      { data: undefined, isLoading: true, isSuccess: false },
+      { data: undefined, isLoading: false, isError: true, isSuccess: false },
+    ]) {
+      mocks.useGetTraceDetail.mockReturnValue(queryState);
+
+      const { unmount } = renderWithClient(
+        <VoiceDetailDrawerV2
+          data={{ module: "project", trace_id: "t1", project_id: "p1" }}
+          onClose={vi.fn()}
+        />,
+      );
+
+      await user.click(
+        screen.getByRole("button", { name: "Open tags action" }),
+      );
+      expect(screen.queryByTestId("add-tags-popover")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("does not render AddTagsPopover or fetch trace detail for simulate calls", async () => {
+    const user = userEvent.setup();
+    mocks.useGetTraceDetail.mockClear();
+    mocks.useGetTraceDetail.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isSuccess: false,
+    });
+
+    renderWithClient(
+      <VoiceDetailDrawerV2
+        data={{ module: "simulate", trace_id: "t1", tags: [tagA] }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Open tags action" }));
+
+    expect(screen.queryByTestId("add-tags-popover")).toBeNull();
+    expect(mocks.useGetTraceDetail).toHaveBeenCalledWith(null, {
+      projectId: undefined,
+    });
   });
 });

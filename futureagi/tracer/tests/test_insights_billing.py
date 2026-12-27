@@ -97,7 +97,7 @@ def emitted(monkeypatch):
 def refuse(monkeypatch):
     """Billing refuses whatever is checked, with ``left`` credits left."""
 
-    def set_refusal(error_code="FREE_TIER_LIMIT", left=0.0):
+    def set_refusal(error_code="FREE_TIER_LIMIT", left=0.0, limit=100):
         checked = []
 
         def check_usage(org_id, event_type, amount=1):
@@ -107,7 +107,7 @@ def refuse(monkeypatch):
                 error_code=error_code,
                 reason="refused",
                 current_usage=100 - left,
-                limit=100,
+                limit=limit,
             )
 
         monkeypatch.setattr("ee.usage.services.metering.check_usage", check_usage)
@@ -325,10 +325,18 @@ class TestCharging:
 
 class TestCreditCap:
     @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        ("code", "limit", "words"),
+        [
+            ("FREE_TIER_LIMIT", 100, "you have none left this month"),
+            # The Developer plan includes no monthly AI credits: its limit is 0.
+            ("DEVELOPER_CREDITS_EXHAUSTED", 0, "your credits are used up"),
+        ],
+    )
     def test_a_report_over_the_cap_is_refused_before_it_starts(
-        self, auth_client, observe_project, started, refuse
+        self, auth_client, observe_project, started, refuse, code, limit, words
     ):
-        checked = refuse(left=0.0)
+        checked = refuse(error_code=code, left=0.0, limit=limit)
         response = auth_client.post(
             RUNS, new_run_body(observe_project, n=30, sample_size=10), format="json"
         )
@@ -336,10 +344,10 @@ class TestCreditCap:
         body = response.json()
         assert body["code"] == "insights_credits"
         detail = body["result"]
-        assert detail["error_code"] == "FREE_TIER_LIMIT"
+        assert detail["error_code"] == code
         assert detail["credits_estimate"] == billing.credits(billing.run_cost(10))
         assert detail["credits_left"] == 0.0
-        assert "you have none left this month" in detail["message"]
+        assert words in detail["message"]
         assert checked == [("insights_report", billing.credits(billing.run_cost(10)))]
         assert not InsightRun.objects.exists()
         assert started == []

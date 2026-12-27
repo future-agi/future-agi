@@ -9,6 +9,7 @@ const alertMocks = vi.hoisted(() => ({
   saveMutate: vi.fn(),
   deleteMutate: vi.fn(),
   testMutate: vi.fn(),
+  slackChannels: { data: { channels: [] } } as any,
 }));
 const { mockUseErrorFeedAlerts } = vi.hoisted(() => ({
   mockUseErrorFeedAlerts: vi.fn(),
@@ -44,7 +45,7 @@ vi.mock("src/api/integrations", () => ({
     isLoading: false,
     isError: false,
   }),
-  useSlackChannels: () => ({ data: { channels: [] } }),
+  useSlackChannels: () => alertMocks.slackChannels,
 }));
 
 const DRAFT_KEY = "error-feed-slack-alert-draft-v1";
@@ -349,5 +350,119 @@ describe("ErrorFeedAlerts Viewer role gating", () => {
       screen.getByRole("button", { name: "Delete Checkout spike" }),
     );
     expect(alertMocks.deleteMutate).toHaveBeenCalledWith("rule-1");
+  });
+});
+
+describe("Error Feed alert Slack channel edit submission (unit)", () => {
+  const slackRule = {
+    id: "rule-1",
+    name: "Checkout alerts",
+    project_id: "project-1",
+    trigger: "new_issue",
+    trigger_value: 1,
+    sources: [],
+    severities: [],
+    statuses: [],
+    issue_categories: [],
+    issue_groups: [],
+    slack_enabled: true,
+    slack_connection_id: "slack-1",
+    slack_channel_id: "C999",
+    slack_channel_name: "alerts-late",
+    email_enabled: false,
+    email_recipients: [],
+    cooldown_seconds: 900,
+    enabled: true,
+  };
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    window.history.replaceState({}, "", ALERTS_PATH);
+    alertMocks.canWrite = true;
+    alertMocks.rules = [slackRule];
+    alertMocks.saveMutate.mockReset();
+    alertMocks.slackChannels = {
+      data: { channels: [{ id: "C001", name: "general" }] },
+      isLoading: false,
+      isError: false,
+    };
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    alertMocks.rules = [];
+    alertMocks.slackChannels = { data: { channels: [] } };
+    sessionStorage.clear();
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("submits an edit when the saved Slack channel is not on page 1 of loaded channels", () => {
+    renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Checkout alerts" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Rule name" }), {
+      target: { value: "Checkout alerts renamed" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(alertMocks.saveMutate).toHaveBeenCalledTimes(1);
+    expect(alertMocks.saveMutate.mock.calls[0][0]).toMatchObject({
+      id: "rule-1",
+      name: "Checkout alerts renamed",
+      slack_connection_id: "slack-1",
+      slack_channel_id: "C999",
+    });
+    expect(
+      screen.queryByText("Choose an available Slack channel."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("submits an edit even when the Slack channel list query errors", () => {
+    alertMocks.slackChannels = {
+      data: undefined,
+      isLoading: false,
+      isError: true,
+    };
+
+    renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Checkout alerts" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Rule name" }), {
+      target: { value: "Checkout alerts renamed" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(alertMocks.saveMutate).toHaveBeenCalledTimes(1);
+    expect(alertMocks.saveMutate.mock.calls[0][0]).toMatchObject({
+      id: "rule-1",
+      name: "Checkout alerts renamed",
+      slack_connection_id: "slack-1",
+      slack_channel_id: "C999",
+    });
+    expect(
+      screen.queryByText(/Could not verify the Slack channel/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("displays server-side Slack channel validation errors under the Channel field", () => {
+    alertMocks.saveMutate.mockImplementation((_payload, options) => {
+      options?.onError?.({
+        response: {
+          data: {
+            attr: "slack_channel_id",
+            detail: "Slack channel is unavailable.",
+          },
+        },
+      });
+    });
+
+    renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Checkout alerts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(alertMocks.saveMutate).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Slack channel is unavailable.")).toBeVisible();
   });
 });

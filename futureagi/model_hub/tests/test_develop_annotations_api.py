@@ -1039,6 +1039,263 @@ class TestAnnotationsViewSetActions:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    @staticmethod
+    def _second_annotator_client(other_user, organization, workspace):
+        from accounts.models.workspace import WorkspaceMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        org_mem, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+            user=other_user,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
+                "is_active": True,
+            },
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=other_user,
+            workspace=workspace,
+            defaults={
+                "role": "workspace_member",
+                "level": Level.MEMBER,
+                "is_active": True,
+                "organization_membership": org_mem,
+            },
+        )
+        client = APIClient()
+        client.force_authenticate(user=other_user)
+        return client
+
+    @staticmethod
+    def _create_multi_response_task(
+        auth_client, dataset, annotation_label, user, other_user
+    ):
+        create_resp = auth_client.post(
+            "/model-hub/annotations/",
+            {
+                "name": "Multi-response task",
+                "dataset": str(dataset.id),
+                "labels": [{"id": str(annotation_label.id), "required": False}],
+                "responses": 2,
+                "assigned_users": [str(user.id), str(other_user.id)],
+                "static_fields": [],
+                "response_fields": [],
+            },
+            format="json",
+        )
+        assert create_resp.status_code in (
+            status.HTTP_200_OK,
+            status.HTTP_201_CREATED,
+        ), create_resp.content
+        task = Annotations.objects.filter(
+            dataset=dataset, name="Multi-response task"
+        ).latest("created_at")
+        source_id = f"{task.id}-sourceid-{annotation_label.id}"
+        cols = list(
+            Column.objects.filter(source_id=source_id, dataset=dataset).order_by(
+                "created_at"
+            )
+        )
+        assert len(cols) == 2
+        return task, cols
+
+    @staticmethod
+    def _label_entry(response):
+        payload = response.json()
+        result = payload.get("result", payload)
+        data = result.get("data", result)
+        return data["label"][0]
+
+    def test_annotate_row_returns_own_column_on_revisit(
+        self, auth_client, dataset, row, annotation_label, user, other_user
+    ):
+        task, (col0, _col1) = self._create_multi_response_task(
+            auth_client, dataset, annotation_label, user, other_user
+        )
+        first = auth_client.get(
+            f"/model-hub/annotations/{task.id}/annotate_row/?row_order={row.order}"
+        )
+        assert first.status_code == status.HTTP_200_OK
+        first_label = self._label_entry(first)
+        assert str(first_label["column_id"]) == str(col0.id)
+
+        save = auth_client.post(
+            f"/model-hub/annotations/{task.id}/update_cells/",
+            {
+                "label_values": [
+                    {
+                        "row_id": str(row.id),
+                        "label_id": str(annotation_label.id),
+                        "value": 5,
+                        "column_id": str(col0.id),
+                    }
+                ]
+            },
+            format="json",
+        )
+        assert save.status_code == status.HTTP_200_OK, save.content
+
+        revisit = auth_client.get(
+            f"/model-hub/annotations/{task.id}/annotate_row/?row_order={row.order}"
+        )
+        assert revisit.status_code == status.HTTP_200_OK
+        revisit_label = self._label_entry(revisit)
+        assert str(revisit_label["column_id"]) == str(col0.id)
+        assert float(revisit_label["cell_value"]) == 5.0
+
+    def test_update_cells_redirects_second_response_to_own_column(
+        self, auth_client, dataset, row, annotation_label, user, other_user
+    ):
+        task, (col0, col1) = self._create_multi_response_task(
+            auth_client, dataset, annotation_label, user, other_user
+        )
+        first_save = auth_client.post(
+            f"/model-hub/annotations/{task.id}/update_cells/",
+            {
+                "label_values": [
+                    {
+                        "row_id": str(row.id),
+                        "label_id": str(annotation_label.id),
+                        "value": 5,
+                        "column_id": str(col0.id),
+                    }
+                ]
+            },
+            format="json",
+        )
+        assert first_save.status_code == status.HTTP_200_OK
+
+        # Posting against col1 must redirect into the user's own slot (col0).
+        second_save = auth_client.post(
+            f"/model-hub/annotations/{task.id}/update_cells/",
+            {
+                "label_values": [
+                    {
+                        "row_id": str(row.id),
+                        "label_id": str(annotation_label.id),
+                        "value": 7,
+                        "column_id": str(col1.id),
+                    }
+                ]
+            },
+            format="json",
+        )
+        assert second_save.status_code == status.HTTP_200_OK
+
+        c0 = Cell.objects.get(dataset=dataset, row=row, column=col0, deleted=False)
+        assert str(c0.value) == "7"
+        assert c0.feedback_info["annotation"]["user_id"] == str(user.id)
+        c1 = Cell.objects.filter(
+            dataset=dataset, row=row, column=col1, deleted=False
+        ).first()
+        assert c1 is None or (
+            not c1.value
+            and not (c1.feedback_info or {}).get("annotation", {}).get("user_id")
+        )
+
+    def test_second_annotator_gets_free_slot_after_first_revisits(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        row,
+        annotation_label,
+        user,
+        other_user,
+    ):
+        task, (col0, col1) = self._create_multi_response_task(
+            auth_client, dataset, annotation_label, user, other_user
+        )
+        for val in (5, 7):
+            resp = auth_client.post(
+                f"/model-hub/annotations/{task.id}/update_cells/",
+                {
+                    "label_values": [
+                        {
+                            "row_id": str(row.id),
+                            "label_id": str(annotation_label.id),
+                            "value": val,
+                            "column_id": str(col0.id),
+                        }
+                    ]
+                },
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_200_OK
+
+        other_client = self._second_annotator_client(
+            other_user, organization, workspace
+        )
+        other_get = other_client.get(
+            f"/model-hub/annotations/{task.id}/annotate_row/?row_order={row.order}",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        assert other_get.status_code == status.HTTP_200_OK
+        other_label = self._label_entry(other_get)
+        assert other_label["can_annotate"] is True
+        assert str(other_label["column_id"]) == str(col1.id)
+
+        other_save = other_client.post(
+            f"/model-hub/annotations/{task.id}/update_cells/",
+            {
+                "label_values": [
+                    {
+                        "row_id": str(row.id),
+                        "label_id": str(annotation_label.id),
+                        "value": 9,
+                        "column_id": str(col1.id),
+                    }
+                ]
+            },
+            format="json",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        assert other_save.status_code == status.HTTP_200_OK
+
+        c0 = Cell.objects.get(dataset=dataset, row=row, column=col0, deleted=False)
+        c1 = Cell.objects.get(dataset=dataset, row=row, column=col1, deleted=False)
+        assert c0.feedback_info["annotation"]["user_id"] == str(user.id)
+        assert c1.feedback_info["annotation"]["user_id"] == str(other_user.id)
+
+    def test_allocation_prefers_earliest_owned_slot(
+        self, auth_client, workspace, dataset, row, annotation_label, user, other_user
+    ):
+        from model_hub.views.develop_annotations import AnnotationsViewSet
+
+        task, (col0, col1) = self._create_multi_response_task(
+            auth_client, dataset, annotation_label, user, other_user
+        )
+        # Insert col1 first, then col0, both owned by user.
+        Cell.objects.create(
+            dataset=dataset,
+            row=row,
+            column=col1,
+            value="later",
+            feedback_info={"annotation": {"user_id": str(user.id)}},
+        )
+        Cell.objects.create(
+            dataset=dataset,
+            row=row,
+            column=col0,
+            value="earlier",
+            feedback_info={"annotation": {"user_id": str(user.id)}},
+        )
+        view = AnnotationsViewSet()
+        view.request = SimpleNamespace(
+            user=user,
+            organization=user.organization,
+            workspace=workspace,
+            query_params={},
+        )
+        can_annotate, chosen = view.can_user_annotate(
+            task.id, row.id, annotation_label.id, user.id
+        )
+        assert can_annotate is True
+        assert chosen == col0.id
+
 
 # ==================== UserViewSet Tests ====================
 

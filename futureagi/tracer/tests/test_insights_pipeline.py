@@ -11,10 +11,11 @@ fit a category"."""
 
 import re
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
+from django.utils import timezone
 
 pytest.importorskip("ee.agenthub.insights")
 
@@ -1360,3 +1361,120 @@ def test_retry_failed_leaves_a_deleted_runs_units_alone(report, user, loaded):
     retried = pipeline.retry_failed(str(run.id))
     assert sorted(retried) == sorted(units.values_list("pk", flat=True))
     assert sorted(units.values_list("status", "error")) == [("pending", "")] * 3
+
+
+@pytest.mark.django_db(transaction=True)
+def test_an_expired_run_takes_no_younger_run_of_its_report_with_it(
+    auth_client, report, user, model, loaded, insight_enabled, monkeypatch
+):
+    """Every later run reuses the first one's categories and is compared with the
+    run before, and so it is saved with the date of the first one's oldest text.
+    Retention goes by what a run read itself, night after night."""
+    from tracer.services.analysis_retention import expire_analysis_data
+
+    now = timezone.now()
+    # What a night takes is given below. Where the private part of Cloud lies beside
+    # this one, its days would refuse the older texts at the start.
+    monkeypatch.setattr("tfc.ee_gates.trace_retention_cutoff", lambda *_a, **_k: None)
+    read = pipeline.load_units
+    runs = []
+    for days, orders in ((40, 3), (20, 6), (2, 9)):
+        arrived = now - timedelta(days=days)
+
+        def load_units(*args, _arrived=arrived):
+            texts = read(*args)
+            for text in texts.values():
+                text.source_created_at = _arrived
+                text.metrics["source_created_at"] = _arrived.isoformat()
+            return texts
+
+        monkeypatch.setattr(pipeline, "load_units", load_units)
+        themes = ids(order=orders, human=6, refund=6, stock=6)
+        runs.append(run_report(report, user, themes, model=model)[0])
+        report.refresh_from_db()
+    first, second, third = runs
+    assert [run.taxonomy_mode for run in runs] == ["discover", "classify", "classify"]
+    assert {run.source_created_at for run in runs} == {now - timedelta(days=40)}
+    written = third.result
+    assert written["changes"]["previous_run_id"] == str(second.id)
+
+    def night(kept_days):
+        counts = expire_analysis_data(
+            organization_id=report.organization_id,
+            cutoff=now - timedelta(days=kept_days),
+        )
+        for run in runs:
+            run.refresh_from_db()
+        return counts["insight_runs"]
+
+    assert (night(30), night(30)) == (1, 0)
+    assert (first.deleted, first.result) == (True, {})
+    assert not second.deleted and second.result["categories"]
+    assert "changes" not in second.result
+    assert second.source_created_at == now - timedelta(days=20)
+    assert not third.deleted and third.result == written
+
+    assert (night(10), night(10)) == (1, 0)
+    assert (second.deleted, second.result) == (True, {})
+    assert not third.deleted
+    assert third.source_created_at == now - timedelta(days=2)
+    own = {key: value for key, value in written.items() if key != "changes"}
+    assert third.result == own
+
+    page = f"/tracer/insights/runs/{third.id}/"
+    opened = auth_client.get(page).json()["result"]
+    assert opened["result"]["totals"]["count"] == 27
+    assert opened["result"]["categories"] == own["categories"]
+    assert opened["result"]["summary"] == own["summary"]
+    assert "changes" not in opened["result"]
+    units = auth_client.get(f"{page}units/?include_content=true&limit=50").json()
+    assert len(units["result"]["units"]) == 27
+    assert auth_client.get(f"/tracer/insights/runs/{second.id}/").status_code == 404
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("night_before", [False, True])
+def test_a_person_who_deletes_a_trace_takes_what_was_written_from_it(
+    auth_client, report, user, model, loaded, insight_enabled, monkeypatch, night_before
+):
+    """Whether retention has taken the run that read it or not: the younger runs were
+    sorted into the categories that the model wrote from it."""
+    from tracer.models.trace import Trace
+    from tracer.services.analysis_retention import expire_analysis_data
+
+    now = timezone.now()
+    trace = Trace.objects.create(project=report.project, name="deleted later")
+    # What a night takes is given below. Where the private part of Cloud lies beside
+    # this one, its days would refuse the older texts at the start.
+    monkeypatch.setattr("tfc.ee_gates.trace_retention_cutoff", lambda *_a, **_k: None)
+    read = pipeline.load_units
+    runs = []
+    for days in (40, 20, 2):
+        arrived = now - timedelta(days=days)
+        source = str(trace.pk) if not runs else "another"
+
+        def load_units(*args, _arrived=arrived, _source=source):
+            texts = read(*args)
+            for text in texts.values():
+                text.source_created_at = _arrived
+                text.metrics["source_created_at"] = _arrived.isoformat()
+                text.metrics["source_trace_ids"] = [_source]
+            return texts
+
+        monkeypatch.setattr(pipeline, "load_units", load_units)
+        themes = ids(order=6, human=6, refund=6, stock=6)
+        runs.append(run_report(report, user, themes, model=model)[0])
+        report.refresh_from_db()
+    pages = [f"/tracer/insights/runs/{run.id}/" for run in runs]
+    if night_before:
+        expire_analysis_data(
+            organization_id=report.organization_id, cutoff=now - timedelta(days=30)
+        )
+        assert [auth_client.get(page).status_code for page in pages] == [404, 200, 200]
+
+    assert auth_client.delete(f"/tracer/trace/{trace.pk}/").status_code == 204
+
+    assert [auth_client.get(page).status_code for page in pages] == [404, 404, 404]
+    for run in runs:
+        run.refresh_from_db()
+        assert (run.deleted, run.result, run.settings) == (True, {}, {})

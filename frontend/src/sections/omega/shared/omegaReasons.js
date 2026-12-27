@@ -293,7 +293,7 @@ export const REFUSAL_COPY = Object.freeze({
     state: OMEGA_STATE.ERROR,
     title: "A secret this deployment needs isn't ready",
     message:
-      "A secret this deployment references isn't available in this workspace's vault. Check it under Credentials, then deploy again.",
+      "A secret this deployment references isn't available in this workspace. Check it under Secrets on the Deployments page, then deploy again.",
     keepsNames: true,
   },
   // EE `project-deployments`: the bundle's package.json depends on a package

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -36,7 +37,7 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 				return
 			}
 			body, err := answer(r, orgID)
-			writeMCPAdmin(w, body, err)
+			writeMCPAdmin(r.Context(), w, body, err)
 		})
 	}
 	get("/-/mcp/status", func(_ *http.Request, org string) (any, error) { return m.AdminStatus(org) })
@@ -60,6 +61,7 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 		}
 		var req struct {
 			OrgID string `json:"org_id"`
+			VS    string `json:"vs"`
 			URI   string `json:"uri"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, mcpAdminMaxBody)).Decode(&req); err != nil {
@@ -74,8 +76,8 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 			models.WriteError(w, models.ErrBadRequest("missing_uri", "resource uri is required"))
 			return
 		}
-		res, err := m.AdminReadResource(r, req.OrgID, req.URI)
-		writeMCPAdmin(w, res, err)
+		res, err := m.AdminReadResource(r, req.OrgID, req.VS, req.URI)
+		writeMCPAdmin(r.Context(), w, res, err)
 	})
 	router.Handle("POST", "/-/mcp/prompts/get", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
@@ -83,6 +85,7 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 		}
 		var req struct {
 			OrgID     string            `json:"org_id"`
+			VS        string            `json:"vs"`
 			Name      string            `json:"name"`
 			Arguments map[string]string `json:"arguments"`
 		}
@@ -98,8 +101,8 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 			models.WriteError(w, models.ErrBadRequest("missing_name", "prompt name is required"))
 			return
 		}
-		res, err := m.AdminGetPrompt(r, req.OrgID, req.Name, req.Arguments)
-		writeMCPAdmin(w, res, err)
+		res, err := m.AdminGetPrompt(r, req.OrgID, req.VS, req.Name, req.Arguments)
+		writeMCPAdmin(r.Context(), w, res, err)
 	})
 	router.Handle("POST", "/-/mcp/test", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
@@ -132,7 +135,7 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 			r = mcp.WithTestRun(r)
 		}
 		res, err := m.AdminTestTool(r, req.OrgID, req.VS, req.Name, req.Arguments)
-		writeMCPAdmin(w, res, err)
+		writeMCPAdmin(r.Context(), w, res, err)
 	})
 
 	// /-/reload rebuilds the static YAML pool too: this replaces the core
@@ -169,11 +172,11 @@ func (r *statusRecorder) WriteHeader(code int) {
 }
 
 // writeMCPAdmin answers an admin call: the body, or the error's status.
-func writeMCPAdmin(w http.ResponseWriter, body any, err error) {
+func writeMCPAdmin(ctx context.Context, w http.ResponseWriter, body any, err error) {
 	switch {
 	case err == nil:
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(body)
+		writeAnswer(ctx, w, body)
 	case errors.Is(err, mcp.ErrUnknownOrg):
 		models.WriteError(w, models.ErrNotFound("org_not_found", "no MCP configuration for this org_id"))
 	case errors.Is(err, mcp.ErrUnknownVirtualServer):

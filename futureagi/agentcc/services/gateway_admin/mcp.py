@@ -13,9 +13,12 @@ RESOURCES_PATH = "/-/mcp/resources"
 PROMPTS_PATH = "/-/mcp/prompts"
 
 
-def get_status(org_id: str) -> dict[str, object]:
-    """Return the gateway's MCP status body for ``org_id``."""
-    body = _get(STATUS_PATH, org_id)
+def get_status(org_id: str, timeout: float | None = None) -> dict[str, object]:
+    """Return the gateway's MCP status body for ``org_id``.
+
+    ``timeout`` is in seconds, the client's own when it is not given.
+    """
+    body = _call("GET", STATUS_PATH, params={"org_id": org_id}, timeout=timeout)
     if not isinstance(body, dict):
         raise GatewayClientError(f"{STATUS_PATH} returned a {type(body).__name__}")
     servers = body.get("servers") or []
@@ -85,6 +88,7 @@ def _call(
     *,
     params: dict[str, str] | None = None,
     json: dict[str, object] | None = None,
+    timeout: float | None = None,
 ) -> object:
     client = GatewayClient(
         base_url=gateway_client.AGENTCC_GATEWAY_INTERNAL_URL,
@@ -92,7 +96,8 @@ def _call(
         admin_base_url=gateway_client.AGENTCC_ADMIN_URL or None,
     )
     try:
-        return client._request(method, path, params=params, json_body=json)
+        options = {} if timeout is None else {"timeout": timeout}
+        return client._request(method, path, params=params, json_body=json, **options)
     except httpx.HTTPError as exc:
         raise GatewayClientError(f"{path} transport error: {exc}") from exc
     except ValueError as exc:

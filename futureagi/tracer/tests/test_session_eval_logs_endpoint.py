@@ -34,7 +34,9 @@ from tracer.models.observation_span import (
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.tests._ch_seed import (
+    seed_ch_eval_loggers,
     seed_ch_eval_loggers_v2,
+    truncate_ch_eval_logger,
     truncate_ch_eval_logger_v2,
 )
 
@@ -364,3 +366,229 @@ class TestSessionEvalLogsPagination:
         response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
         assert response.status_code == status.HTTP_200_OK
         assert _result(response)["page_size"] == 25
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestSessionEvalLogsLifecycle:
+    """Lifecycle status and skipped_reason propagation for session eval logs."""
+
+    def test_skipped_row_reports_skipped_with_reason(
+        self,
+        auth_client,
+        observe_project,
+        custom_eval_config,
+        settings,
+        ch_eval_logger_table,
+    ):
+        settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+        truncate_ch_eval_logger()
+        try:
+            session = _make_session(observe_project, name="SkipSession")
+            row = _make_session_eval(
+                session,
+                custom_eval_config,
+                status="skipped",
+                skipped_reason="Weekly spend limit reached",
+                output_bool=None,
+                eval_explanation=None,
+            )
+            seed_ch_eval_loggers([row])
+
+            response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+            assert response.status_code == status.HTTP_200_OK
+            result = _result(response)
+            assert result["total"] == 1
+            item = result["items"][0]
+            assert item["status"] == "skipped"
+            assert item["eval_status"] == "skipped"
+            assert item["skipped_reason"] == "Weekly spend limit reached"
+            assert item["reason"] == "Weekly spend limit reached"
+            assert item["score"] is None
+        finally:
+            truncate_ch_eval_logger()
+
+    def test_pending_and_running_rows_are_not_success(
+        self,
+        auth_client,
+        observe_project,
+        custom_eval_config,
+        settings,
+        ch_eval_logger_table,
+    ):
+        settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+        truncate_ch_eval_logger()
+        try:
+            session = _make_session(observe_project, name="InFlightSession")
+            pending_row = _make_session_eval(
+                session,
+                custom_eval_config,
+                status="pending",
+                output_bool=None,
+                eval_explanation=None,
+            )
+            running_row = _make_session_eval(
+                session,
+                custom_eval_config,
+                status="running",
+                output_bool=None,
+                eval_explanation=None,
+            )
+            seed_ch_eval_loggers([pending_row, running_row])
+
+            response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+            assert response.status_code == status.HTTP_200_OK
+            result = _result(response)
+            assert result["total"] == 2
+            by_id = {item["id"]: item for item in result["items"]}
+            assert by_id[str(pending_row.id)]["eval_status"] == "pending"
+            assert by_id[str(pending_row.id)]["status"] == "pending"
+            assert by_id[str(running_row.id)]["eval_status"] == "running"
+            assert by_id[str(running_row.id)]["status"] == "running"
+        finally:
+            truncate_ch_eval_logger()
+
+    def test_completed_row_unchanged(
+        self,
+        auth_client,
+        observe_project,
+        custom_eval_config,
+        settings,
+        ch_eval_logger_table,
+    ):
+        settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+        truncate_ch_eval_logger()
+        try:
+            session = _make_session(observe_project, name="DoneSession")
+            row = _make_session_eval(
+                session,
+                custom_eval_config,
+                status="completed",
+                output_bool=True,
+                eval_explanation="Looks good",
+            )
+            seed_ch_eval_loggers([row])
+
+            response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+            assert response.status_code == status.HTTP_200_OK
+            result = _result(response)
+            assert result["total"] == 1
+            item = result["items"][0]
+            assert item["status"] == "success"
+            assert item["result"] == "Passed"
+            assert item["eval_status"] is None
+            assert item["skipped_reason"] is None
+            assert item["created_at"].endswith("Z")
+        finally:
+            truncate_ch_eval_logger()
+
+    def test_v2_table_rows_stay_completed(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        session = _make_session(observe_project, name="V2Session")
+        _seed(
+            _make_session_eval(
+                session,
+                custom_eval_config,
+                output_bool=True,
+                eval_explanation="v2 ok",
+            )
+        )
+
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        assert response.status_code == status.HTTP_200_OK
+        result = _result(response)
+        assert result["total"] == 1
+        item = result["items"][0]
+        assert item["status"] == "success"
+        assert item["eval_status"] is None
+        assert item["skipped_reason"] is None
+        assert item["created_at"].endswith("Z")
+
+    def test_eval_logs_created_at_is_utc_iso_for_naive_and_aware_datetimes(
+        self, auth_client, observe_project, custom_eval_config, monkeypatch
+    ):
+        from datetime import UTC, datetime, timedelta, timezone
+        from types import SimpleNamespace
+
+        from tracer.utils.helper import format_datetime_to_iso
+
+        # Verify helper handles naive UTC, aware UTC, aware non-UTC, and None.
+        naive_dt = datetime(2026, 12, 27, 10, 15, 30, 123456)
+        aware_utc = datetime(2026, 12, 27, 10, 15, 30, 123456, tzinfo=UTC)
+        aware_plus_5 = datetime(
+            2026, 12, 27, 15, 15, 30, 123456, tzinfo=timezone(timedelta(hours=5))
+        )
+        assert format_datetime_to_iso(naive_dt) == "2026-12-27T10:15:30.123456Z"
+        assert format_datetime_to_iso(aware_utc) == "2026-12-27T10:15:30.123456Z"
+        assert format_datetime_to_iso(aware_plus_5) == "2026-12-27T10:15:30.123456Z"
+        assert format_datetime_to_iso(None) is None
+
+        session = _make_session(observe_project, name="TzSession")
+        fake_rows = [
+            {
+                "id": str(uuid.uuid4()),
+                "custom_eval_config_id": str(custom_eval_config.id),
+                "output_bool": 1,
+                "output_float": None,
+                "output_str": None,
+                "error": False,
+                "error_message": None,
+                "eval_explanation": "legacy naive utc",
+                "results_explanation": None,
+                "status": "completed",
+                "skipped_reason": None,
+                "target_type": "session",
+                "created_at": naive_dt,
+            },
+            {
+                "id": str(uuid.uuid4()),
+                "custom_eval_config_id": str(custom_eval_config.id),
+                "output_bool": 1,
+                "output_float": None,
+                "output_str": None,
+                "error": False,
+                "error_message": None,
+                "eval_explanation": "v2 aware utc",
+                "results_explanation": None,
+                "status": "completed",
+                "skipped_reason": None,
+                "target_type": "session",
+                "created_at": aware_utc,
+            },
+            {
+                "id": str(uuid.uuid4()),
+                "custom_eval_config_id": str(custom_eval_config.id),
+                "output_bool": 1,
+                "output_float": None,
+                "output_str": None,
+                "error": False,
+                "error_message": None,
+                "eval_explanation": "missing timestamp",
+                "results_explanation": None,
+                "status": "completed",
+                "skipped_reason": None,
+                "target_type": "session",
+                "created_at": None,
+            },
+        ]
+
+        class _FakeAnalytics:
+            def execute_ch_query(self, query, params, **kwargs):
+                if "count()" in query:
+                    return SimpleNamespace(data=[{"cnt": len(fake_rows)}])
+                return SimpleNamespace(data=fake_rows)
+
+        monkeypatch.setattr(
+            "tracer.views.trace_session.V2AnalyticsQueryService",
+            lambda: _FakeAnalytics(),
+        )
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        assert response.status_code == status.HTTP_200_OK
+        items = _result(response)["items"]
+        assert [item["created_at"] for item in items] == [
+            "2026-12-27T10:15:30.123456Z",
+            "2026-12-27T10:15:30.123456Z",
+            "",
+        ]

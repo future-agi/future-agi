@@ -15,7 +15,6 @@ import useWorkflowExecution from "../../hooks/useWorkflowExecution";
 import useCanEditAgent from "../../hooks/useCanEditAgent";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import ContentSkeleton from "src/components/content-skeleton";
-import PlaygroundInput from "src/components/PlaygroundInput/PlaygroundInput";
 import { IMAGE_URL_RE } from "../../utils/constants";
 
 function FormField({ label, value, onChange, readOnly }) {
@@ -47,37 +46,35 @@ function FormField({ label, value, onChange, readOnly }) {
           fontWeight={"fontWeightMedium"}
         >{`{{${label}}}`}</Typography>
       </Box>
-      {isImageUrl ? (
-        <Box sx={{ p: 1, ...(readOnly && { pointerEvents: "none" }) }}>
-          <PlaygroundInput
-            fieldTitle=""
-            value={{ type: "image", value: "", url: value }}
-            onChange={(e) => {
-              if (!readOnly) {
-                onChange({ target: { value: e.url ?? "" } });
-              }
-            }}
-            inputType="image"
-            showTabs={false}
-          />
-        </Box>
-      ) : (
-        <TextField
-          size="small"
-          variant="outlined"
-          sx={{
-            "& .MuiOutlinedInput-notchedOutline": {
-              border: "none",
+      <TextField
+        size="small"
+        variant="outlined"
+        sx={{
+          "& .MuiOutlinedInput-notchedOutline": {
+            border: "none",
+          },
+          ...(readOnly && {
+            "& .MuiInputBase-input": {
+              cursor: "default",
             },
-            ...(readOnly && {
-              "& .MuiInputBase-input": {
-                cursor: "default",
-              },
-            }),
+          }),
+        }}
+        value={value}
+        onChange={onChange}
+        InputProps={{ readOnly }}
+      />
+      {isImageUrl && (
+        <Box
+          component="img"
+          src={value}
+          alt={`${label} preview`}
+          sx={{
+            alignSelf: "flex-start",
+            maxHeight: 80,
+            maxWidth: "100%",
+            objectFit: "contain",
+            p: 1,
           }}
-          value={value}
-          onChange={onChange}
-          InputProps={{ readOnly }}
         />
       )}
     </Stack>

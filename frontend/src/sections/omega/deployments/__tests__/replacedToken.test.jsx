@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
 
 import DeploymentDetailPage from "../DeploymentDetailPage";
+import DeploymentsListPage from "../DeploymentsListPage";
 import AccessTokenNotice from "../components/AccessTokenNotice";
 import {
   accessTokenEntry,
@@ -328,6 +329,25 @@ describe("After the person's own request for a new token got no answer", () => {
     },
   );
 
+  // Nothing was live, so the token came with the last change, a colleague's.
+  it("does not take the maker of an earlier change for the maker of the token", () => {
+    resetAccessTokensForTests();
+    keepAccessToken(
+      {
+        id: ID,
+        accessToken: "their-token",
+        operation: { ...operation(4, "deploy", "failed"), by: "acc_ada" },
+      },
+      TOKEN_OWNER,
+    );
+    doubtAccessToken(ID);
+    read({ history: [{ ...past(NEWER)[0], by: "acc_me" }] });
+    show();
+    expect(screen.getByTestId("access-token-replaced")).toHaveTextContent(
+      "did not reach this page",
+    );
+  });
+
   it("starts afresh with a token that does reach the page", () => {
     doubtAccessToken(ID);
     keepAccessToken(
@@ -392,4 +412,41 @@ describe("After the person's own request for a new token got no answer", () => {
       ).toHaveTextContent(GONE);
     },
   );
+});
+
+describe("The list of deployments", () => {
+  const list = (over) => {
+    const api = fakeApi({
+      get: vi.fn(async () => detailView({ history: past(OWN), ...over })),
+    });
+    renderDeployments(<DeploymentsListPage />, { api });
+    return api;
+  };
+
+  it("says by itself that a newer token was made elsewhere", async () => {
+    const api = list({ history: past(OWN, NEWER) });
+    expect(
+      await screen.findByTestId("access-token-replaced"),
+    ).toHaveTextContent("no longer works: a newer one was made in another tab");
+    expect(screen.queryByTestId("access-token-notice")).toBeNull();
+    expect(api.get).toHaveBeenCalledWith(ID);
+  });
+
+  it("goes on showing one that still counts", async () => {
+    const api = list();
+    expect(
+      await screen.findByTestId("access-token-notice"),
+    ).toHaveTextContent("Copy it now and keep it safe");
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.getByTestId("access-token-notice")).toBeVisible();
+  });
+
+  it("reads no deployment whose token this tab does not hold", async () => {
+    resetAccessTokensForTests();
+    const api = list();
+    await screen.findAllByTestId("deployment-row");
+    await act(async () => {});
+    expect(api.get).not.toHaveBeenCalled();
+  });
 });

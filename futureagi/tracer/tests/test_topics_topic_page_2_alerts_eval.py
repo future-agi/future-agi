@@ -110,7 +110,12 @@ def fired(monitor) -> int:
     return UserAlertMonitorLog.objects.filter(alert=monitor).count()
 
 
-def test_measure_below_fires_once_a_day(observe_project, monkeypatch, senders):
+def test_measure_below_fires_once_a_day(
+    observe_project, monkeypatch, senders, settings
+):
+    # As settings.py leaves them: APP_URL is a bare host, FRONTEND_BASE_URL is not.
+    settings.APP_URL = "app.example.com"
+    settings.FRONTEND_BASE_URL = "https://app.example.com"
     live(observe_project)
     refunds = topic(observe_project, "Refund status")
     Store(monkeypatch, value=0.61)
@@ -125,9 +130,9 @@ def test_measure_below_fires_once_a_day(observe_project, monkeypatch, senders):
         "Refund status: resolution rate is 61% over the last 24 hours (alert below 85%). "
         "100 sessions."
     )
-    assert (
-        f"/dashboard/topics/{observe_project.id}/topic/want/{refunds.id}?source=live"
-        in message
+    assert message.splitlines()[-1] == (
+        f"https://app.example.com/dashboard/topics/{observe_project.id}"
+        f"/topic/want/{refunds.id}?source=live"
     )
 
     # A day later it may fire again.

@@ -7,6 +7,7 @@ from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import structlog
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
@@ -123,6 +124,7 @@ def start_scheduled_run(experiment, version, execution_key):
     ).exists():
         from tfc.temporal.experiments import start_experiment_v2_workflow
 
+        target_admission.experiments_admitted([str(experiment.id)], request=None)
         ExperimentsTable.no_workspace_objects.filter(pk=experiment.pk).update(
             status=StatusType.QUEUED.value
         )
@@ -232,6 +234,12 @@ def send_alert_email(emails, payload):
             "alert_name": payload["experiment_name"],
             "alert_message": message,
             "alert_type": "regression",
+            "alert_url": (
+                f"{settings.FRONTEND_BASE_URL}/dashboard/develop/experiment/"
+                f"{payload['experiment_id']}/data"
+            ),
+            "alert_action": "Open experiment",
+            "alert_hint": "Open the experiment to see which results changed.",
         },
         to_email_list=list(emails),
     )

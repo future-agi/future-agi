@@ -3893,6 +3893,9 @@ def _generate_cases_for_intent_sync(
                 custom_columns=custom_columns,
                 property_list=property_list,
                 graph_id=graph_id,
+                usage_event_id=_scenario_usage_event_id(
+                    usage_scope, "generate_cases_for_intent", intent_id
+                ),
             )
 
             # v3: Categorize branches inline (ThreadPoolExecutor)

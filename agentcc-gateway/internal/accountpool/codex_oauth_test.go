@@ -476,3 +476,32 @@ func TestIsCodexOAuthProviderAndHeaders(t *testing.T) {
 		t.Fatalf("unexpected custom originator header: %q", customReq.Header.Get("originator"))
 	}
 }
+
+// A model that reasons has begun its stream, although the caller gets nothing of
+// it. That the answer was accepted says nothing yet.
+func TestCodexUpstream_ReasoningBeginsTheStream(t *testing.T) {
+	allowInsecureLoopbackForTest.Store(true)
+	defer allowInsecureLoopbackForTest.Store(false)
+	for name, events := range map[string]string{
+		"accepted only": "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n",
+		"reasoning":     "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\ndata: {\"type\":\"response.reasoning_text.delta\",\"delta\":\"so\"}\n\n",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(events))
+		}))
+		defer srv.Close()
+		ctx, cancel := models.WithStreamLimit(t.Context(), time.Minute)
+		defer cancel()
+		chunks, errs := NewCodexUpstreamProvider("tok", "acct", srv.URL, srv.Client()).StreamChatCompletion(ctx, &models.ChatCompletionRequest{
+			Model: "openai/gpt-5.3-codex", Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}, Stream: true,
+		})
+		for range chunks {
+		}
+		for range errs {
+		}
+		if _, waits := models.StreamStartDeadline(ctx); waits != (name == "accepted only") {
+			t.Errorf("%s: the stream still has to begin: %v", name, waits)
+		}
+	}
+}

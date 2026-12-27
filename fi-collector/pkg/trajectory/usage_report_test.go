@@ -131,8 +131,9 @@ func TestBilledClaimTTLCoversMaxReuseAge(t *testing.T) {
 // TestCheckWithinRequestDuplicates: without a seen store, a repeat within the
 // request is a credited duplicate, and CommitItems carries the committer.
 func TestCheckWithinRequestDuplicates(t *testing.T) {
-	a := Item{ProjectID: "p", ScopeID: "s", ItemHash: strings.Repeat("a", 32), Content: "A"}
-	b := Item{ProjectID: "p", ScopeID: "s", ItemHash: strings.Repeat("b", 32), Content: "B"}
+	const pid = "11111111-1111-4111-8111-111111111111"
+	a := Item{ProjectID: pid, ScopeID: "s", ItemHash: strings.Repeat("a", 32), Content: "A"}
+	b := Item{ProjectID: pid, ScopeID: "s", ItemHash: strings.Repeat("b", 32), Content: "B"}
 	c := CheckWithinRequest([]Item{a, b, a}, "tok")
 	if c.Count(SeenNew) != 2 || c.Count(SeenDuplicate) != 1 {
 		t.Fatalf("classes new=%d dup=%d", c.Count(SeenNew), c.Count(SeenDuplicate))

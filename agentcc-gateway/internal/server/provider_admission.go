@@ -98,9 +98,10 @@ func (h *Handlers) callProvider(ctx context.Context, registry *routing.CircuitBr
 // routing.IsGatewayToolRefusal: an error built by models.ErrToolRefusal, matched
 // by its marker, never by code or message text). Another model would not make
 // the request valid, and a provider that ignores the setting would answer 200 and
-// hide the refusal. An upstream's own 400 is not marked and keeps its policy.
+// hide the refusal. An upstream's own 400 is not marked and keeps its policy, and one
+// that another provider would not make (routing.LacksTool) lets the request move on.
 func isGatewayToolRequestError(err error) bool {
-	return routing.IsGatewayToolRefusal(err)
+	return routing.IsGatewayToolRefusal(err) && !routing.LacksTool(err)
 }
 
 // isProviderPrefixedModel reports whether upstream is simply model with its

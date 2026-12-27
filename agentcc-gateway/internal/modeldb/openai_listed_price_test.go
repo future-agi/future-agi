@@ -130,3 +130,28 @@ func TestBundledOpenAINamesHaveOnePrice(t *testing.T) {
 		t.Fatalf("checked %d models, want at least 16", checked)
 	}
 }
+
+// When a fetched catalogue updates a plain OpenAI model's base price without
+// listing "openai/<model>", the bundled duplicate row follows the fetched
+// price instead of serving the older bundled rate.
+func TestFetchedOpenAIPriceUpdatesBundledDuplicateRow(t *testing.T) {
+	const updated = `,"gpt-4o":{"litellm_provider":"openai","mode":"chat","input_cost_per_token":1.5e-6,"output_cost_per_token":6e-6}}`
+	f := newFakeCatalogue(t, strings.TrimSuffix(catalogueJSON(60, 1e-6), "}")+updated)
+	s, fetched, _ := newTestSyncer(f.URL, 100)
+	s.syncOnce(context.Background(), time.Second)
+	db := fetched.Load()
+	if _, ok := db.Get("fetched-7"); !ok {
+		t.Fatal("the fetched list is not in use")
+	}
+
+	price, ok := db.ProviderPricing("gpt-4o", "openai", "openai")
+	if !ok {
+		t.Fatal("openai/gpt-4o is not listed")
+	}
+	if got := price.Calculate(1_000_000, 1_000_000, CostOptions{}); math.Abs(got-7.5) > 1e-9 {
+		t.Fatalf("ProviderPricing(gpt-4o, openai) = $%v, want $7.50 from fetched row", got)
+	}
+	if own, ok := db.Get("openai/gpt-4o"); !ok || math.Abs(own.Pricing.InputPerToken-1.5e-6) > 1e-12 || math.Abs(own.Pricing.OutputPerToken-6e-6) > 1e-12 {
+		t.Fatalf("Get(openai/gpt-4o) = %+v (ok=%v), want fetched rates 1.5e-6 / 6e-6", own, ok)
+	}
+}
