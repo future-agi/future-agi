@@ -10,17 +10,48 @@ server needs the organization's own OAuth app.
 
 import posixpath
 import re
+import time
 import unicodedata
 from collections.abc import Iterator, Mapping
 from urllib.parse import SplitResult, unquote, urlsplit
 
 import idna
+import structlog
 
 from agentcc.services import connector_catalog_oauth as catalog
 from agentcc.services.connector_oauth_discovery import (
     ConnectRefused,
     is_canonical_endpoint_url,
 )
+
+logger = structlog.get_logger(__name__)
+
+# Single wall-clock budget shared by all discovery lookups inside one
+# borrowed-sign-in check so catalog loops cannot stack unbounded network waits.
+DISCOVERY_BUDGET_SECONDS = 8.0
+
+
+class _DiscoveryMemo:
+    """Per-request OAuth discovery cache with one shared wall-clock budget."""
+
+    def __init__(self, budget_seconds: float = DISCOVERY_BUDGET_SECONDS) -> None:
+        self._deadline = time.monotonic() + budget_seconds
+        self._cache: dict[str, object | None] = {}
+
+    def discover(self, url: str) -> object | None:
+        if url in self._cache:
+            return self._cache[url]
+        if time.monotonic() >= self._deadline:
+            return None
+        from agentcc.services import mcp_upstream_oauth as connect
+
+        try:
+            found = connect.discover(url)
+        except ConnectRefused:
+            found = None
+        self._cache[url] = found
+        return found
+
 
 _STRIP_ENDS = re.compile(r"^[\x00-\x20]+|[\x00-\x20]+$")
 _REMOVE_INNER = re.compile(r"[\t\r\n]+")
@@ -183,21 +214,24 @@ def _address(url: str) -> tuple[str, str]:
     return parts.netloc.lower().removesuffix(":443"), parts.path.rstrip("/")
 
 
-def _same_sign_in(url: str, page: str, found) -> bool | None:
+def _same_sign_in(
+    url: str,
+    page: str,
+    found,
+    *,
+    memo: _DiscoveryMemo | None = None,
+) -> bool | None:
     """Whether the catalogue's server at ``url`` signs people in where ``found``
     does (matching any of issuer, authorization or token endpoint); None when
     that cannot be told."""
-    from agentcc.services import mcp_upstream_oauth as connect
-
     auth = getattr(found, "authorization_endpoint", "")
     token = getattr(found, "token_endpoint", "")
     if page and _same_url(page, auth, fold_path=True):
         return True
     if not url or "{" in url:
         return None
-    try:
-        own = connect.discover(url)
-    except ConnectRefused:
+    own = (memo or _DiscoveryMemo()).discover(url)
+    if own is None:
         return None
     return any(
         (
@@ -214,11 +248,11 @@ def _matches_provider_strict(
     token_url: str,
     domains: list[str],
     found,
+    *,
+    memo: _DiscoveryMemo | None = None,
 ) -> bool:
     """Whether every OAuth endpoint of ``found`` strictly matches the catalogue
     provider at ``url`` (canonical HTTPS required, no mixed-vendor endpoints)."""
-    from agentcc.services import mcp_upstream_oauth as connect
-
     if found is None:
         return False
     issuer = getattr(found, "issuer", "")
@@ -229,10 +263,7 @@ def _matches_provider_strict(
     ):
         return False
     if url and "{" not in url:
-        try:
-            own = connect.discover(url)
-        except ConnectRefused:
-            own = None
+        own = (memo or _DiscoveryMemo()).discover(url)
         if own is not None:
             return (
                 _same_url(own.issuer, issuer, require_https=True)
@@ -248,7 +279,9 @@ def _matches_provider_strict(
     )
 
 
-def _is_the_vendors(server_url: str, found, bundle) -> bool:
+def _is_the_vendors(
+    server_url: str, found, bundle, *, memo: _DiscoveryMemo | None = None
+) -> bool:
     """Whether the server is one of the catalogue's own, added by its address: at
     the very address of an app's server, or on its host and with all of its
     sign-in endpoints. A vendor may be on hosts that its listed domains leave out,
@@ -286,8 +319,11 @@ def _is_the_vendors(server_url: str, found, bundle) -> bool:
                 domains,
             )
         )
+    shared = memo or _DiscoveryMemo()
     return any(
-        _matches_provider_strict(url, page, token_url, list(domains), found)
+        _matches_provider_strict(
+            url, page, token_url, list(domains), found, memo=shared
+        )
         for url, page, token_url, domains in set(beside)
     )
 
@@ -311,8 +347,14 @@ def _lender_with_host(server_url: str, found) -> tuple[str, str] | None:
         return None
     try:
         bundle = catalog.load_bundle()
-    except catalog.ConnectorCatalogError:
-        return None
+    except catalog.ConnectorCatalogError as exc:
+        logger.exception("connector_catalog_unavailable", server_url=server_url)
+        raise ConnectRefused(
+            "catalog_unavailable",
+            "Connector catalog is temporarily unavailable.",
+            503,
+        ) from exc
+    memo = _DiscoveryMemo()
     for app_id, app in bundle.apps.items():
         domains, sign_ins = _domains(app), list(_sign_ins(bundle, app_id))
         if _under(server, domains):
@@ -326,9 +368,9 @@ def _lender_with_host(server_url: str, found) -> tuple[str, str] | None:
         if matched is None:
             continue
         for url, page in sign_ins:
-            if _same_sign_in(url, page, found) is False:
+            if _same_sign_in(url, page, found, memo=memo) is False:
                 continue
-            if _is_the_vendors(server_url, found, bundle):
+            if _is_the_vendors(server_url, found, bundle, memo=memo):
                 return None
             return str(app.get("name") or app_id), matched
     return None

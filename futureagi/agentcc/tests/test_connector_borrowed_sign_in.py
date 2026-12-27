@@ -10,7 +10,7 @@ from agentcc.services import connector_catalog_oauth as catalog
 from agentcc.services import connector_oauth_discovery as discovery
 from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.tests.mcp_upstream_oauth_helpers import ISSUER, _response, seed_config
-from agentcc.tests.test_connector_registers_by_itself import (  # noqa: F401
+from agentcc.tests.test_connector_registers_by_itself import (  # noqa: F401 - pytest fixture imported into module scope
     APP_URL,
     AppVendor,
     _query,
@@ -88,7 +88,7 @@ def _added(url, **more):
 def test_a_server_with_an_apps_sign_in_is_refused(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
     moved,
     app_answers,
@@ -123,7 +123,7 @@ def test_a_server_with_an_apps_sign_in_is_refused(
 def test_other_servers_sign_in_as_before(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
     url,
     issuer,
@@ -141,7 +141,7 @@ def test_with_the_organizations_own_app_the_server_signs_in(
     auth_client,
     organization,
     user,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
 ):
     from agentcc.tests.test_mcp_connections import ORG_CLIENT_ID, _org_app
@@ -155,7 +155,7 @@ def test_with_the_organizations_own_app_the_server_signs_in(
 
 def test_an_app_whose_vendor_signs_in_at_another_ones_is_no_borrower(
     auth_client,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
 ):
     """As Trello does at Atlassian."""
@@ -220,7 +220,7 @@ class Web:
 def test_a_vendors_own_server_added_by_its_address_signs_in(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     server,
     path,
 ):
@@ -245,7 +245,7 @@ def test_a_vendors_own_server_added_by_its_address_signs_in(
 def test_the_host_alone_makes_no_server_the_vendors(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     url,
     lent,
 ):
@@ -338,7 +338,7 @@ class _EndpointNeighbours(AppVendor):
 def test_a_server_with_an_apps_authorize_or_token_endpoint_is_refused(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
     authorize,
     token,
@@ -365,7 +365,7 @@ def test_a_server_with_an_apps_authorize_or_token_endpoint_is_refused(
 def test_an_issuer_with_another_port_still_matches_the_app(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
 ):
     alt_port = f"{ISSUER}:8443"
@@ -391,7 +391,7 @@ def test_an_issuer_with_another_port_still_matches_the_app(
 def test_a_distinct_issuer_path_at_the_same_host_still_starts(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
 ):
     tenant = f"{ISSUER}/tenant"
@@ -413,7 +413,7 @@ def test_a_distinct_issuer_path_at_the_same_host_still_starts(
 def test_datadog_eu_is_refused_elsewhere_and_allowed_on_datadog(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
 ):
     eu_url = "https://mcp.datadoghq.eu/v1/mcp"
     eu_issuer = "https://mcp.datadoghq.eu/v1/mcp"
@@ -437,7 +437,7 @@ def test_datadog_eu_is_refused_elsewhere_and_allowed_on_datadog(
 def test_neon_on_neon_tech_signs_in_when_catalogue_address_is_unavailable(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
 ):
     neon_sse = "https://mcp.neon.tech/sse"
     neon_issuer = "https://mcp.neon.tech"
@@ -482,7 +482,7 @@ def test_neon_on_neon_tech_signs_in_when_catalogue_address_is_unavailable(
 def test_a_server_with_a_non_canonical_endpoint_path_is_refused(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
     authorize,
     token,
@@ -509,7 +509,7 @@ def test_a_server_with_a_non_canonical_endpoint_path_is_refused(
 def test_an_http_endpoint_for_a_catalogue_vendor_is_refused(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
 ):
     http_server = "http://mcp.other.example/mcp"
@@ -586,7 +586,7 @@ def test_an_http_endpoint_for_a_catalogue_vendor_is_refused(
 def test_a_shared_host_server_mixing_another_vendors_endpoint_is_refused(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     monkeypatch,
     issuer,
     authorize,
@@ -689,7 +689,7 @@ def test_a_shared_host_server_mixing_another_vendors_endpoint_is_refused(
 def test_a_vendors_own_server_on_another_path_starts_when_catalogue_address_is_503(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
 ):
     trello_v2 = "https://mcp.trello.com/v2/mcp"
     trello_issuer = "https://auth.atlassian.com/trello"
@@ -812,7 +812,7 @@ def test_a_vendors_own_server_on_another_path_starts_when_catalogue_address_is_5
 def test_a_server_with_a_non_canonical_endpoint_url_fails_discovery(
     auth_client,
     organization,
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
     authorize,
     token,
@@ -993,7 +993,7 @@ def test_endpoint_of_validates_canonical_endpoint_urls(fn):
     ],
 )
 def test_borrowed_sign_in_refuses_non_canonical_endpoint_urls_directly(
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     vendor_domains,
     authorize,
     token,
@@ -1038,7 +1038,7 @@ def test_borrowed_sign_in_refuses_non_canonical_endpoint_urls_directly(
     ],
 )
 def test_shared_host_lookup_does_not_accept_non_canonical_endpoint_urls(
-    answers,  # noqa: F811
+    answers,  # noqa: F811 - pytest fixture imported into module scope
     authorize,
 ):
     turso_v2 = "https://mcp.turso.ai/v2/mcp"
@@ -1088,3 +1088,136 @@ def test_shared_host_lookup_does_not_accept_non_canonical_endpoint_urls(
         borrowed.refuse(turso_v2, found)
 
     assert (exc_info.value.status, exc_info.value.code) == (409, CODE)
+
+
+def test_catalog_error_fails_closed_with_503(
+    auth_client,
+    organization,
+    answers,  # noqa: F811 - pytest fixture imported into module scope
+    monkeypatch,
+):
+    answers(Neighbours())
+    seed_config(organization, {"other": _added(OTHER)})
+    monkeypatch.setattr(
+        catalog,
+        "load_bundle",
+        lambda: (_ for _ in ()).throw(
+            catalog.ConnectorCatalogError("catalog_corrupt", "corrupt bundle")
+        ),
+    )
+
+    from types import SimpleNamespace
+
+    with pytest.raises(discovery.ConnectRefused) as exc_info:
+        borrowed.refuse(
+            OTHER,
+            SimpleNamespace(
+                resource=OTHER,
+                issuer=ISSUER,
+                authorization_endpoint=f"{ISSUER}/authorize",
+                token_endpoint=f"{ISSUER}/token",
+            ),
+        )
+    assert exc_info.value.code == "catalog_unavailable"
+    assert exc_info.value.status == 503
+
+    response = _start(auth_client, "other")
+    assert response.status_code == 503
+    assert response.json()["code"] == "catalog_unavailable"
+
+
+def test_discovery_memoizes_duplicate_urls_and_enforces_overall_deadline(monkeypatch):
+    from types import SimpleNamespace
+
+    same_url = "https://mcp.same.vendor.example/mcp"
+    first_url = "https://mcp.one.vendor.example/mcp"
+    second_url = "https://mcp.two.vendor.example/mcp"
+    third_url = "https://mcp.three.vendor.example/mcp"
+
+    found = SimpleNamespace(
+        resource=OTHER,
+        issuer="https://auth.vendor.example",
+        authorization_endpoint="https://auth.vendor.example/authorize",
+        token_endpoint="https://auth.vendor.example/token",
+    )
+    different = SimpleNamespace(
+        resource=same_url,
+        issuer="https://other.vendor.example",
+        authorization_endpoint="https://other.vendor.example/authorize",
+        token_endpoint="https://other.vendor.example/token",
+    )
+
+    # 1. Duplicate URLs across providers only trigger connect.discover once.
+    dup_apps = {
+        "dup": {"name": "DupVendor", "vendor": {"domains": ["vendor.example"]}},
+    }
+    dup_providers = {
+        "p1": {
+            "app": "dup",
+            "kind": "vendor_mcp",
+            "auth": {"kind": "mcp_oauth"},
+            "transport": {"url": same_url},
+        },
+        "p2": {
+            "app": "dup",
+            "kind": "vendor_mcp",
+            "auth": {"kind": "mcp_oauth"},
+            "transport": {"url": same_url},
+        },
+    }
+    dup_bundle = catalog.CatalogBundle(
+        dup_apps, dup_providers, {"dup": [dup_providers["p1"], dup_providers["p2"]]}
+    )
+    monkeypatch.setattr(catalog, "load_bundle", lambda: dup_bundle)
+    calls: list[str] = []
+    monkeypatch.setattr(
+        connect,
+        "discover",
+        lambda url: (calls.append(url), different)[1],
+    )
+    assert borrowed.lender(OTHER, found) is None
+    assert calls == [same_url]
+
+    # 2. Overall request deadline stops discovery loops and fails closed.
+    multi_providers = {
+        "p1": {
+            "app": "dup",
+            "kind": "vendor_mcp",
+            "auth": {"kind": "mcp_oauth"},
+            "transport": {"url": first_url},
+        },
+        "p2": {
+            "app": "dup",
+            "kind": "vendor_mcp",
+            "auth": {"kind": "mcp_oauth"},
+            "transport": {"url": second_url},
+        },
+        "p3": {
+            "app": "dup",
+            "kind": "vendor_mcp",
+            "auth": {"kind": "mcp_oauth"},
+            "transport": {"url": third_url},
+        },
+    }
+    multi_bundle = catalog.CatalogBundle(
+        dup_apps,
+        multi_providers,
+        {"dup": list(multi_providers.values())},
+    )
+    monkeypatch.setattr(catalog, "load_bundle", lambda: multi_bundle)
+
+    now = [100.0]
+    monkeypatch.setattr(borrowed.time, "monotonic", lambda: now[0])
+    deadline_calls: list[str] = []
+
+    def slow_discover(url: str):
+        deadline_calls.append(url)
+        now[0] += borrowed.DISCOVERY_BUDGET_SECONDS + 1.0
+        return different
+
+    monkeypatch.setattr(connect, "discover", slow_discover)
+    # First provider consumes the entire 8s budget and mismatches; second
+    # provider hits the exhausted deadline without calling connect.discover
+    # and fails closed as a borrowed sign-in.
+    assert borrowed.lender(OTHER, found) == "DupVendor"
+    assert deadline_calls == [first_url]
