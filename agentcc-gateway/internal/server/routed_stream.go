@@ -71,12 +71,10 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		models.StreamAgain(hopCtx)
 		callCtx, cancelModelTimeout, _ := h.withModelAttemptTimeout(hopCtx, rc, orgCfg, asked, rc.Request.Model)
 		defer cancelModelTimeout()
-		if err := h.settleMessagesThinkingForDispatch(callCtx, rc, providerID); err != nil {
-			return err
-		}
 		if refusal := h.scheduledDispatchRefusal(callCtx, rc); refusal != nil {
 			return routing.RejectDispatch(refusal)
 		}
+		h.settleMessagesThinking(rc, providerID, rc.Request)
 		if err := h.uncheckedInputRefusalForProvider(callCtx, rc, callProvider, providerID); err != nil {
 			return err
 		}

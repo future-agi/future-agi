@@ -33,6 +33,7 @@ import (
 type inspectedAdmissionRecord struct {
 	Model           string
 	ReasoningEffort string
+	MaxTokens       *int
 	Complete        bool
 }
 
@@ -67,9 +68,15 @@ func (p *inspectedAdmissionProbe) ProcessResponse(_ context.Context, _ *models.R
 
 func (p *inspectedAdmissionProbe) AdmitSelectedRequest(ctx context.Context, rc *models.RequestContext) *models.APIError {
 	if rc != nil && rc.Request != nil {
+		var maxTokens *int
+		if rc.Request.MaxTokens != nil {
+			v := *rc.Request.MaxTokens
+			maxTokens = &v
+		}
 		rec := inspectedAdmissionRecord{
 			Model:           rc.Request.Model,
 			ReasoningEffort: string(rc.Request.Extra["reasoning_effort"]),
+			MaxTokens:       maxTokens,
 			Complete:        rc.Inspection.IsComplete(models.InspectionInput, rc.Request),
 		}
 		p.mu.Lock()
@@ -1056,6 +1063,9 @@ func TestAnthropicMessages_Gemini3LowEffortWithKeyPolicyAndGatewayWrites(t *test
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status=%d body=%s, want 200", rec.Code, rec.Body.String())
 			}
+			if stream && !strings.Contains(rec.Body.String(), "event: message_stop") {
+				t.Fatalf("stream response missing message_stop: %s", rec.Body.String())
+			}
 			reqs := up.snapshot()
 			if len(reqs) != 1 {
 				t.Fatalf("upstream calls=%d, want 1", len(reqs))
@@ -1128,6 +1138,9 @@ func TestAnthropicMessages_Gemini3LowEffortWithKeyPolicyAndGatewayWrites(t *test
 			if rec.Code != http.StatusOK {
 				t.Fatalf("failover status=%d body=%s, want 200", rec.Code, rec.Body.String())
 			}
+			if stream && !strings.Contains(rec.Body.String(), "event: message_stop") {
+				t.Fatalf("stream failover response missing message_stop: %s", rec.Body.String())
+			}
 			primaryReqs := primaryUp.snapshot()
 			backupReqs := backupUp.snapshot()
 			if len(primaryReqs) != 1 || len(backupReqs) != 1 {
@@ -1145,8 +1158,207 @@ func TestAnthropicMessages_Gemini3LowEffortWithKeyPolicyAndGatewayWrites(t *test
 				t.Fatalf("backup maxOutputTokens=%v, want %d", gc["maxOutputTokens"], limit)
 			}
 			recs := probe.snapshot()
-			if len(recs) != 1 || recs[0].ReasoningEffort != `"low"` || !recs[0].Complete {
-				t.Fatalf("re-admission records=%+v, want 1 complete record with reasoning_effort=\"low\"", recs)
+			if len(recs) != 1 || recs[0].ReasoningEffort != `"low"` || recs[0].MaxTokens != nil || !recs[0].Complete {
+				t.Fatalf("re-admission records=%+v, want 1 complete record with reasoning_effort=\"low\" and nil caller MaxTokens", recs)
+			}
+		})
+
+		t.Run(fmt.Sprintf("provider_failover_monitor_key_policy_skips_re_admission/stream=%v", stream), func(t *testing.T) {
+			primaryUp := newGemini3TestUpstream(t, func(string, int) bool { return true })
+			backupUp := newGemini3TestUpstream(t, nil)
+			probe := &inspectedAdmissionProbe{}
+			off := false
+			reasoningOff := false
+
+			srv := newInspectedEffortServer(t, inspectedEffortOpts{
+				probe: probe,
+				customizeOrg: func(org *tenant.OrgConfig) {
+					org.Guardrails.KeyPolicies[0].Mode = "monitor"
+					org.ModelDatabase = &tenant.ModelDatabaseOrgConfig{
+						Overrides: map[string]*tenant.ModelOverrideOrgConfig{
+							"vertex-primary/gemini-3.8-flash": {
+								Capabilities: &tenant.CapabilityOverrideOrg{Reasoning: &reasoningOff},
+							},
+						},
+					}
+				},
+				configure: func(cfg *config.Config) {
+					cfg.Providers["vertex-primary"] = config.ProviderConfig{
+						BaseURL:      primaryUp.srv.URL,
+						APIKey:       "test-key",
+						APIFormat:    "gemini",
+						Models:       []string{"gemini-3.8-flash"},
+						AutoDiscover: &off,
+					}
+					cfg.Providers["vertex-backup"] = config.ProviderConfig{
+						BaseURL:      backupUp.srv.URL,
+						APIKey:       "test-key",
+						APIFormat:    "gemini",
+						Models:       []string{"gemini-3.8-flash"},
+						AutoDiscover: &off,
+					}
+					cfg.Routing.Failover = config.FailoverConfig{
+						Enabled:       true,
+						MaxAttempts:   2,
+						OnStatusCodes: []int{503},
+					}
+					cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+						"gemini-3.8-flash": {
+							{Provider: "vertex-primary", Priority: 1},
+							{Provider: "vertex-backup", Priority: 2},
+						},
+					}
+				},
+			})
+
+			body := fmt.Sprintf(`{"model":"gemini-3.8-flash","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hello"}]}`, stream)
+			rec := g3PostMessages(srv, body, hdrs)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("monitor failover status=%d body=%s, want 200", rec.Code, rec.Body.String())
+			}
+			if stream && !strings.Contains(rec.Body.String(), "event: message_stop") {
+				t.Fatalf("stream monitor failover missing message_stop: %s", rec.Body.String())
+			}
+			backupReqs := backupUp.snapshot()
+			if len(backupReqs) != 1 {
+				t.Fatalf("backup calls=%d, want 1", len(backupReqs))
+			}
+			lvl, hasLvl, inc, _, _ := geminiThinkingDetails(backupReqs[0].Body)
+			if !hasLvl || lvl != "low" || inc {
+				t.Fatalf("backup thinking=(%q,%v) includeThoughts=%v, want low without summaries", lvl, hasLvl, inc)
+			}
+			if got := probe.snapshot(); len(got) != 0 {
+				t.Fatalf("monitor-mode failover ran %d re-admissions, want 0: %+v", len(got), got)
+			}
+		})
+
+		t.Run(fmt.Sprintf("provider_failover_second_model_refusal_precedes_key_policy/stream=%v", stream), func(t *testing.T) {
+			oaiUp := newOpenAITestUpstream(t, func(string, int) bool { return true })
+			backupUp := newGemini3TestUpstream(t, nil)
+			probe := &inspectedAdmissionProbe{}
+			off := false
+
+			srv := newInspectedEffortServer(t, inspectedEffortOpts{
+				probe: probe,
+				customizeOrg: func(org *tenant.OrgConfig) {
+					org.Guardrails.Checks = map[string]*tenant.GuardrailCheck{
+						"deny-backup-model": {
+							Enabled:             true,
+							Action:              "block",
+							ConfidenceThreshold: 0.5,
+							Config:              map[string]interface{}{"expression": `request.model == "gemini-3.8-flash"`},
+						},
+					}
+				},
+				configure: func(cfg *config.Config) {
+					cfg.Providers["openai-primary"] = config.ProviderConfig{
+						BaseURL:      oaiUp.srv.URL + "/v1",
+						APIKey:       "test-key",
+						APIFormat:    "openai",
+						Models:       []string{"gpt-4o"},
+						AutoDiscover: &off,
+					}
+					cfg.Providers["vertex-backup"] = config.ProviderConfig{
+						BaseURL:      backupUp.srv.URL,
+						APIKey:       "test-key",
+						APIFormat:    "gemini",
+						Models:       []string{"gemini-3.8-flash"},
+						AutoDiscover: &off,
+					}
+					cfg.Routing.Failover = config.FailoverConfig{
+						Enabled:       true,
+						MaxAttempts:   2,
+						OnStatusCodes: []int{503},
+					}
+					cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+						"gpt-4o": {
+							{Provider: "openai-primary", Priority: 1},
+							{Provider: "vertex-backup", Priority: 2, ModelOverride: "gemini-3.8-flash"},
+						},
+					}
+				},
+			})
+
+			body := fmt.Sprintf(`{"model":"gpt-4o","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hello"}]}`, stream)
+			rec := g3PostMessages(srv, body, hdrs)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("second-model refusal status=%d body=%s, want 403", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), "content_blocked") {
+				t.Fatalf("expected content_blocked refusal, got %s", rec.Body.String())
+			}
+			if len(backupUp.snapshot()) != 0 {
+				t.Fatalf("backup called %d times after second-model refusal, want 0", len(backupUp.snapshot()))
+			}
+			if got := probe.snapshot(); len(got) != 0 {
+				t.Fatalf("key-policy re-admission ran %d times before second-model refusal, want 0: %+v", len(got), got)
+			}
+		})
+
+		t.Run(fmt.Sprintf("provider_failover_backup_only_alias_reasoning_off/stream=%v", stream), func(t *testing.T) {
+			primaryUp := newGemini3TestUpstream(t, func(string, int) bool { return true })
+			backupUp := newGemini3TestUpstream(t, nil)
+			off := false
+			reasoningOff := false
+
+			srv := newInspectedEffortServer(t, inspectedEffortOpts{
+				customizeOrg: func(org *tenant.OrgConfig) {
+					org.ModelDatabase = &tenant.ModelDatabaseOrgConfig{
+						Overrides: map[string]*tenant.ModelOverrideOrgConfig{
+							"vertex-backup/fast-alias": {
+								Capabilities: &tenant.CapabilityOverrideOrg{Reasoning: &reasoningOff},
+							},
+						},
+					}
+				},
+				configure: func(cfg *config.Config) {
+					cfg.Providers["vertex-primary"] = config.ProviderConfig{
+						BaseURL:      primaryUp.srv.URL,
+						APIKey:       "test-key",
+						APIFormat:    "gemini",
+						Models:       []string{"gemini-3.8-flash"},
+						AutoDiscover: &off,
+					}
+					cfg.Providers["vertex-backup"] = config.ProviderConfig{
+						BaseURL:      backupUp.srv.URL,
+						APIKey:       "test-key",
+						APIFormat:    "gemini",
+						Models:       []string{"gemini-3.8-flash"},
+						AutoDiscover: &off,
+					}
+					cfg.Routing.Failover = config.FailoverConfig{
+						Enabled:       true,
+						MaxAttempts:   2,
+						OnStatusCodes: []int{503},
+					}
+					cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+						"fast-alias": {
+							{Provider: "vertex-primary", Priority: 1, ModelOverride: "gemini-3.8-flash"},
+							{Provider: "vertex-backup", Priority: 2, ModelOverride: "gemini-3.8-flash"},
+						},
+					}
+				},
+			})
+
+			body := fmt.Sprintf(`{"model":"fast-alias","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hello"}]}`, stream)
+			rec := g3PostMessages(srv, body, hdrs)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("backup alias reasoning-off status=%d body=%s, want 200", rec.Code, rec.Body.String())
+			}
+			if stream && !strings.Contains(rec.Body.String(), "event: message_stop") {
+				t.Fatalf("stream backup alias response missing message_stop: %s", rec.Body.String())
+			}
+			primaryReqs := primaryUp.snapshot()
+			backupReqs := backupUp.snapshot()
+			if len(primaryReqs) != 1 || len(backupReqs) != 1 {
+				t.Fatalf("calls primary=%d backup=%d, want 1 and 1", len(primaryReqs), len(backupReqs))
+			}
+			lvl0, has0, _, _, _ := geminiThinkingDetails(primaryReqs[0].Body)
+			if !has0 || lvl0 != "low" {
+				t.Fatalf("primary thinking=(%q,%v), want low", lvl0, has0)
+			}
+			if _, hasLvl, _, _, hasCfg := geminiThinkingDetails(backupReqs[0].Body); hasCfg || hasLvl {
+				t.Fatalf("backup (alias reasoning disabled) unexpectedly received thinkingConfig: %v", backupReqs[0].Body)
 			}
 		})
 	}

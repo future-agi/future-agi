@@ -43,11 +43,26 @@ func TestBuildCacheKey_ReasoningEffort(t *testing.T) {
 			t.Fatalf("expected distinct semantic partitions across levels: none=%q low=%q high=%q", pNone, pLow, pHigh)
 		}
 
-		lowCopy := makeReq("gemini-3.8-flash", "hello")
-		lowCopy.TranslatedFrom = "anthropic"
-		lowCopy.Extra = map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"low"`)}
-		if got := BuildCacheKey(cache.NoOrgScope, "default", lowCopy); got != kLow {
-			t.Fatalf("same level across routes should share key: got %q, want %q", got, kLow)
+		// Translated Messages calls to Gemini 3 suppress thought summaries upstream,
+		// so they must not share exact or semantic cache entries with chat calls.
+		lowMessages := makeReq("gemini-3.8-flash", "hello")
+		lowMessages.TranslatedFrom = "anthropic"
+		lowMessages.Extra = map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"low"`)}
+		if got := BuildCacheKey(cache.NoOrgScope, "default", lowMessages); got == kLow {
+			t.Fatalf("Gemini 3 Messages low-effort key collided with chat key: %q", got)
+		}
+		if got := semanticPartition(cache.NoOrgScope, "default", lowMessages); got == pLow {
+			t.Fatalf("Gemini 3 Messages low-effort semantic partition collided with chat partition: %q", got)
+		}
+
+		// Gemini 4 requests thought summaries on both routes and keeps a shared key.
+		g4Chat := makeReq("gemini-4-hydrogen", "hello")
+		g4Chat.Extra = map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"low"`)}
+		g4Messages := makeReq("gemini-4-hydrogen", "hello")
+		g4Messages.TranslatedFrom = "anthropic"
+		g4Messages.Extra = map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"low"`)}
+		if got, want := BuildCacheKey(cache.NoOrgScope, "default", g4Messages), BuildCacheKey(cache.NoOrgScope, "default", g4Chat); got != want {
+			t.Fatalf("Gemini 4 same level across routes should share key: got %q, want %q", got, want)
 		}
 	})
 }

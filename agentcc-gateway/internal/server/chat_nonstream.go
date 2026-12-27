@@ -265,9 +265,7 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 		return nil, err
 	}
 	// Mutating rc.Request in place relies on hedgePlan keeping racing off.
-	if err := h.settleMessagesThinkingForDispatch(ctx, rc, providerID); err != nil {
-		return nil, err
-	}
+	h.settleMessagesThinking(rc, providerID, rc.Request)
 	if err := h.uncheckedInputRefusalForProvider(ctx, rc, p, providerID); err != nil {
 		return nil, err
 	}

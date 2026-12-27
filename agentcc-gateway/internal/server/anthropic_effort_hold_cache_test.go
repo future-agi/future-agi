@@ -462,6 +462,83 @@ func TestAnthropicMessages_CacheKeySeparatesEffortLevels(t *testing.T) {
 			t.Fatalf("cached response invalid JSON: %v", err)
 		}
 	})
+
+	t.Run("messages_low_does_not_contaminate_chat_reasoning_content", func(t *testing.T) {
+		var mu sync.Mutex
+		var bodies []map[string]any
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"models":[]}`))
+				return
+			}
+			var reqBody map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&reqBody)
+			mu.Lock()
+			bodies = append(bodies, reqBody)
+			mu.Unlock()
+			_, _, inc, _, _ := geminiThinkingDetails(reqBody)
+			w.Header().Set("Content-Type", "application/json")
+			if inc {
+				_, _ = w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"plan"},{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15}}`))
+		}))
+		t.Cleanup(upstream.Close)
+
+		off := false
+		srv, hdrs := newCachedGemini3Gateway(t, func(cfg *config.Config) {
+			cfg.Providers["vertex"] = config.ProviderConfig{
+				BaseURL:      upstream.URL,
+				APIKey:       "test-key",
+				APIFormat:    "gemini",
+				Models:       []string{"gemini-3.8-flash"},
+				AutoDiscover: &off,
+			}
+		})
+
+		msgBody := `{"model":"gemini-3.8-flash","max_tokens":64,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"cross-route prompt"}]}`
+		chatBody := `{"model":"gemini-3.8-flash","max_tokens":64,"reasoning_effort":"low","messages":[{"role":"user","content":"cross-route prompt"}]}`
+
+		recMsg1 := g3PostMessages(srv, msgBody, hdrs)
+		if recMsg1.Code != http.StatusOK {
+			t.Fatalf("messages 1 status=%d body=%s", recMsg1.Code, recMsg1.Body.String())
+		}
+		recChat1 := g3PostChat(srv, chatBody, hdrs)
+		if recChat1.Code != http.StatusOK {
+			t.Fatalf("chat 1 status=%d body=%s", recChat1.Code, recChat1.Body.String())
+		}
+		if !strings.Contains(recChat1.Body.String(), `"reasoning_content":"plan"`) {
+			t.Fatalf("chat 1 lost reasoning_content (contaminated by messages cache): %s", recChat1.Body.String())
+		}
+		mu.Lock()
+		callCount := len(bodies)
+		var inc0, inc1 bool
+		if callCount == 2 {
+			_, _, inc0, _, _ = geminiThinkingDetails(bodies[0])
+			_, _, inc1, _, _ = geminiThinkingDetails(bodies[1])
+		}
+		mu.Unlock()
+		if callCount != 2 || inc0 || !inc1 {
+			t.Fatalf("upstream calls=%d inc=(%v,%v), want 2 with (false,true)", callCount, inc0, inc1)
+		}
+
+		recMsg2 := g3PostMessages(srv, msgBody, hdrs)
+		recChat2 := g3PostChat(srv, chatBody, hdrs)
+		if recMsg2.Code != http.StatusOK || !strings.HasPrefix(recMsg2.Header().Get("x-agentcc-cache"), "hit") {
+			t.Fatalf("messages 2 should hit its own cache: status=%d cache=%q", recMsg2.Code, recMsg2.Header().Get("x-agentcc-cache"))
+		}
+		if recChat2.Code != http.StatusOK || !strings.HasPrefix(recChat2.Header().Get("x-agentcc-cache"), "hit") || !strings.Contains(recChat2.Body.String(), `"reasoning_content":"plan"`) {
+			t.Fatalf("chat 2 should hit its own cache with reasoning_content: status=%d cache=%q body=%s", recChat2.Code, recChat2.Header().Get("x-agentcc-cache"), recChat2.Body.String())
+		}
+		mu.Lock()
+		afterCount := len(bodies)
+		mu.Unlock()
+		if afterCount != 2 {
+			t.Fatalf("expected 2 total upstream calls after cache hits, got %d", afterCount)
+		}
+	})
 }
 
 func TestGemini3CreditCallCarriesLowEffortAndGatewayOutputLimit(t *testing.T) {
@@ -633,6 +710,63 @@ func TestGemini3CreditCallCarriesLowEffortAndGatewayOutputLimit(t *testing.T) {
 			}
 			if got := w.Header().Get(clampedHeader); got != "" {
 				t.Fatalf("%s = %q, want empty", clampedHeader, got)
+			}
+			if after := g.account(t, "org-m").HeldMicros; after != 0 {
+				t.Fatalf("outstanding hold after completion: %d", after)
+			}
+		})
+
+		t.Run("messages_zero_max_tokens_fallback_to_gemini3_uses_gateway_limit_and_low_effort", func(t *testing.T) {
+			cfg := managedOptIn()
+			cfg.Routing = &tenant.RoutingConfig{
+				FallbackEnabled: true,
+				ModelFallbacks:  map[string][]string{limitModel: {g3Model}},
+			}
+			g := newManagedTestGatewayWith(t, cfg, managedGatewayOptions{})
+			installBillabilityModels(map[string]*catalog.Model{
+				limitModel: {
+					ID:                  limitModel,
+					Created:             1790000000,
+					ContextLength:       1_000_000,
+					MaxOutputTokens:     64_000,
+					InputModalities:     []string{"text", "image"},
+					OutputModalities:    []string{"text"},
+					SupportedParameters: []string{"tools", "structured_outputs", "reasoning"},
+					InputPerToken:       2e-6,
+					OutputPerToken:      10e-6,
+				},
+				g3Model: {
+					ID:                  g3Model,
+					Created:             1790000000,
+					ContextLength:       1_000_000,
+					MaxOutputTokens:     64_000,
+					InputModalities:     []string{"text", "image"},
+					OutputModalities:    []string{"text"},
+					SupportedParameters: []string{"tools", "structured_outputs", "reasoning"},
+					InputPerToken:       2e-6,
+					OutputPerToken:      10e-6,
+				},
+			})(t, g)
+			g.credits.SetMaxOutput(func(providerID, model string) int {
+				if m, ok := g.srv.handlers.catalog.Load().Get(providerID, model); ok {
+					return m.MaxOutputTokens
+				}
+				return 0
+			})
+			g.grant(t, "org-m", plentyMicros)
+			g.managed.failFor.Store(limitModel, http.StatusServiceUnavailable)
+
+			body := fmt.Sprintf(`{"model":%q,"stream":%v,"max_tokens":0,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`, limitModel, stream)
+			w := postMessages(g.srv, body)
+			if w.Code != http.StatusOK {
+				t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
+			}
+			wantLimits(t, g.managed, 64_000, 64_000)
+			if got := g.managed.reasoningEffortList(); fmt.Sprint(got) != fmt.Sprint([]string{"", `"low"`}) {
+				t.Fatalf("reasoning_efforts = %v, want [\"\" \"\\\"low\\\"\"]", got)
+			}
+			if !strings.Contains(w.Header().Get("x-agentcc-translation-drops"), "max_tokens_unsupported") {
+				t.Fatalf("x-agentcc-translation-drops = %q, want max_tokens_unsupported", w.Header().Get("x-agentcc-translation-drops"))
 			}
 			if after := g.account(t, "org-m").HeldMicros; after != 0 {
 				t.Fatalf("outstanding hold after completion: %d", after)

@@ -298,11 +298,11 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.Model = upstreamModel
 	canonicalReq.Stream = isStream
 	drops, intent := anthropictrans.SettleMessagesThinking(body, upstreamModel, canonicalReq, drops)
-	if orgGemini3ReasoningOff(orgCfg, rc.Provider, upstreamModel, false, rc.RoutedModel, rc.Model) {
-		setReasoningEffort(canonicalReq, "")
-	} else if orgGemini3ReasoningOff(orgCfg, rc.Provider, upstreamModel, true, rc.Model) {
-		setReasoningEffort(canonicalReq, "")
+	if anthropictrans.IsGemini3TextModel(upstreamModel) && !sameUnprefixedModel(upstreamModel, rc.Model) {
 		intent.DirectOffModel = upstreamModel
+	}
+	if orgGemini3ReasoningOff(orgCfg, rc.Provider, upstreamModel, true, rc.RoutedModel, rc.Model) {
+		setReasoningEffort(canonicalReq, "")
 	}
 	rc.MessagesThinkingIntent = intent
 	drops = append(drops, anthropictrans.LeaveOutServerTools(body, canonicalReq)...)
@@ -1182,15 +1182,6 @@ func orgGemini3ReasoningOff(orgCfg *tenant.OrgConfig, providerID, model string, 
 		}
 	}
 	return false
-}
-
-func (h *Handlers) settleMessagesThinkingForDispatch(ctx context.Context, rc *models.RequestContext, providerID string) error {
-	if h.settleMessagesThinking(rc, providerID, rc.Request) {
-		if inspErr := h.reAdmitChangedInspectionForProvider(ctx, rc, providerID); inspErr != nil {
-			return routing.RejectDispatch(inspErr)
-		}
-	}
-	return nil
 }
 
 func (h *Handlers) settleMessagesThinking(rc *models.RequestContext, providerID string, req *models.ChatCompletionRequest) bool {
