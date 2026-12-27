@@ -249,6 +249,12 @@ func (db *ModelDB) isSourcedEntry(info *ModelInfo, key, model, provider, table s
 	return true
 }
 
+// PriceSetInConfig reports whether the operator's config sets a price for model, bare
+// or under the provider's name or its prefix in the price list.
+func (db *ModelDB) PriceSetInConfig(provider, model string) bool {
+	return db != nil && (db.priceOverridden[model] || db.priceOverridden[provider+"/"+model] || db.priceOverridden[DBPrefix(provider)+"/"+model])
+}
+
 // WithSourcedPricing returns info with Pricing cleared when info comes from an
 // unsourced cross-vendor fallback rather than provider's own price table.
 // Capabilities, limits, and deprecation metadata stay intact.

@@ -3,6 +3,7 @@ package routing
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -39,6 +40,9 @@ type AutoCandidate struct {
 	Health              *ProviderHealth    // nil when the provider has no history
 	Ended               bool               // past a day of its vendor: may be gone, so the plan gets one more try for it
 	ComputerUseBindings []models.NativeRouteBinding
+	// OnlyAlone is a model that is left out of the choice as long as another
+	// candidate can take the request (AutoOnlyWhenNamedReason).
+	OnlyAlone bool
 }
 
 // AutoPolicy is the org's tuning, merged with the request's override.
@@ -174,6 +178,9 @@ const autoDefaultOutputTokens = 500
 // maxAutoFallbacks is how many runners-up become the fallback chain.
 const maxAutoFallbacks = 2
 
+// AutoOnlyWhenNamedReason is why an AutoCandidate with OnlyAlone was left out.
+const AutoOnlyWhenNamedReason = "a new model, which auto takes only when routing.auto.candidates names it or no other model can take the request"
+
 // ChooseAuto picks the model for req among candidates.
 func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, policy AutoPolicy) (*AutoDecision, error) {
 	pref := policy.Preference
@@ -197,6 +204,7 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 		AutoRanked
 		blendedPerMTok float64
 		ended          bool
+		onlyAlone      bool
 	}
 	var pool []eligible
 	seen := make(map[string]bool, len(candidates))
@@ -219,6 +227,7 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 			},
 			blendedPerMTok: (3*p.InputPerToken + p.OutputPerToken) / 4 * 1_000_000,
 			ended:          c.Ended,
+			onlyAlone:      c.OnlyAlone,
 		}
 		if c.Health != nil {
 			e.LatencyMs = c.Health.LatencyEWMAMs
@@ -230,6 +239,14 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 	}
 	if len(pool) == 0 {
 		return nil, &NoAutoCandidateError{Needs: d.Needs, Required: d.Required, Rejected: d.Rejected}
+	}
+	if slices.ContainsFunc(pool, func(e eligible) bool { return !e.onlyAlone }) {
+		pool = slices.DeleteFunc(pool, func(e eligible) bool {
+			if e.onlyAlone {
+				d.Rejected = append(d.Rejected, AutoRejection{Model: e.Model, Reason: AutoOnlyWhenNamedReason})
+			}
+			return e.onlyAlone
+		})
 	}
 
 	// Place each model on the tier scale by log price among the eligible.
