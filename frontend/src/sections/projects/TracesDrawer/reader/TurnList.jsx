@@ -123,7 +123,8 @@ function useFigures(exchanges, figure) {
     const values = exchanges.map((one) => of(one) || 0);
     const top = Math.max(0, ...values);
     const alone =
-      exchanges.length > 2 && values.filter((value) => value === top).length < 2;
+      exchanges.length > 2 &&
+      values.filter((value) => value === top).length < 2;
     return (one) => {
       const value = of(one);
       const isTop = alone && value > 0 && value === top;
@@ -311,7 +312,8 @@ function useArrows(reading, onPress) {
       const to = all[all.indexOf(button) + way];
       if (!to) return;
       to.focus();
-      if (to.dataset.v && to.dataset.to) act.toWords(to.dataset.v, { stay: true });
+      if (to.dataset.v && to.dataset.to)
+        act.toWords(to.dataset.v, { stay: true });
       else if (to.dataset.go) take(Number(to.dataset.go) - 1);
     },
     [model, act, reading, onPress],
@@ -404,7 +406,10 @@ export default function TurnList({
   const shown = model.turns.some((turn) => turn.index === reading);
   const last = model.turns.at(-1);
   const silent =
-    !rest && over?.failed && over.brokeAt !== null && over.brokeAt === last?.index;
+    !rest &&
+    over?.failed &&
+    over.brokeAt !== null &&
+    over.brokeAt === last?.index;
   return (
     <nav
       className="turns"
@@ -433,9 +438,7 @@ export default function TurnList({
           const gap = gaps.get(index);
           return (
             <React.Fragment key={index}>
-              {gap && (
-                <NotLoaded from={gap[0]} to={gap[1]} onLoad={onLoad} />
-              )}
+              {gap && <NotLoaded from={gap[0]} to={gap[1]} onLoad={onLoad} />}
               <li>
                 <Line
                   turn={turn}
@@ -581,7 +584,12 @@ export function TurnRail({
   const skip = (key, name, onClick) => (
     <li key={key}>
       <Tooltip title={name} arrow>
-        <Press className="skip" tabIndex={-1} aria-label={name} onClick={onClick}>
+        <Press
+          className="skip"
+          tabIndex={-1}
+          aria-label={name}
+          onClick={onClick}
+        >
           …
         </Press>
       </Tooltip>
@@ -600,7 +608,9 @@ export function TurnRail({
       <ol ref={ref} onKeyDown={onKeyDown}>
         {items.map((n, k) => {
           if (n < 0) {
-            return skip(n, gapName(model.turns, items, k), () => onPress(-n - 1));
+            return skip(n, gapName(model.turns, items, k), () =>
+              onPress(-n - 1),
+            );
           }
           const turn = model.at(n - 1);
           const mine = over?.turns.get(turn.index);
@@ -620,9 +630,7 @@ export function TurnRail({
                       .filter(Boolean)
                       .join(" ")}
                     data-go={n}
-                    tabIndex={
-                      turn.index === reading || (!shown && !k) ? 0 : -1
-                    }
+                    tabIndex={turn.index === reading || (!shown && !k) ? 0 : -1}
                     aria-current={turn.index === reading ? "true" : undefined}
                     aria-label={`${onChoose ? "It broke in turn" : "Turn"} ${n}${mine?.tag ? `, ${mine.tag.text}` : ""}${withQuotes(letters)}`}
                     onClick={(event) => onPress(turn.index, event.detail === 0)}

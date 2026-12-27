@@ -99,11 +99,7 @@ function brokenOf(exchanges, said, reading, calls) {
   };
 }
 
-const QUALITY = [
-  (at) => at.exact && at.whole,
-  (at) => at.exact,
-  () => true,
-];
+const QUALITY = [(at) => at.exact && at.whole, (at) => at.exact, () => true];
 
 // Every quote, tied to the words it was taken from: those of the reply that
 // broke first, then the user's there, then those of the trace it was noted
@@ -157,7 +153,9 @@ function tieQuotes(said, reading, broken) {
       also: one.msg
         ? one.at.filter(
             (msg) =>
-              msg !== one.msg && msg.role === one.msg.role && !covered(one, msg),
+              msg !== one.msg &&
+              msg.role === one.msg.role &&
+              !covered(one, msg),
           )
         : [],
     }))
@@ -194,7 +192,11 @@ function notesOf({ broken, quotes, counted, back, home }) {
     const to = { index: ask.at.index, at: "ask", v: id };
     notes.push(
       rest
-        ? { text: `${cap(text)} `, to: { ...to, text: "the user asked for" }, rest }
+        ? {
+            text: `${cap(text)} `,
+            to: { ...to, text: "the user asked for" },
+            rest,
+          }
         : {
             text: `${cap(text)}, the user asked for `,
             to: { ...to, text: `“${q}”` },
@@ -205,9 +207,7 @@ function notesOf({ broken, quotes, counted, back, home }) {
   const { reply } = broken;
   if (!reply?.text.trim() || !quotes.length) return notes;
   // One that was not found may well be of this reply.
-  if (
-    quotes.some((v) => !v.msg || v.msg === reply || v.also.includes(reply))
-  ) {
+  if (quotes.some((v) => !v.msg || v.msg === reply || v.also.includes(reply))) {
     return notes;
   }
   const none = "The reading quotes no words of this reply";
@@ -360,9 +360,9 @@ export function readingOver(exchanges, reading, { calls = null } = {}) {
     list.set(key, [...(list.get(key) ?? []), one]);
   };
   quotes.forEach((v) =>
-    [v.msg, ...v.also].filter(Boolean).forEach((msg) =>
-      mark(msg, { q: v.q, n: v.n, red: isRed(msg) }),
-    ),
+    [v.msg, ...v.also]
+      .filter(Boolean)
+      .forEach((msg) => mark(msg, { q: v.q, n: v.n, red: isRed(msg) })),
   );
   if (back) mark(reply, { q: back.q, n: null, red: false });
   if (counted?.id === ASKED) {
@@ -383,9 +383,7 @@ export function readingOver(exchanges, reading, { calls = null } = {}) {
     const by = people.same && !people.quiet ? `, by ${people.by}` : "";
     turn.here = {
       message: reply ? reply.at.message : null,
-      text: people.quiet
-        ? "The reading says it broke here"
-        : `Broke here${by}`,
+      text: people.quiet ? "The reading says it broke here" : `Broke here${by}`,
       reason: mute ? "the agent did not answer" : reason,
       red: !people.quiet && (borneOut || people.same),
       notes: people.quiet

@@ -91,7 +91,10 @@ function Sentence({ over, id }) {
     const [, lead] = /(\S*)$/.exec(text.slice(done, door.from));
     const [tail] = /^\S*/.exec(text.slice(door.to));
     out.push(
-      <Ticks key={`t${done}`} text={text.slice(done, door.from - lead.length)} />,
+      <Ticks
+        key={`t${done}`}
+        text={text.slice(done, door.from - lead.length)}
+      />,
     );
     const next = doors.find((one) => one.from > door.from)?.from ?? Infinity;
     const end = Math.min(door.to + tail.length, next);
@@ -111,7 +114,10 @@ function Sentence({ over, id }) {
     </p>
   );
 }
-Sentence.propTypes = { over: PropTypes.object.isRequired, id: PropTypes.string };
+Sentence.propTypes = {
+  over: PropTypes.object.isRequired,
+  id: PropTypes.string,
+};
 
 function Letter({ quote }) {
   const { act } = useReader();
@@ -196,12 +202,7 @@ function WhatIsRight({ choosing, turns, wide, onChoosing, onPlace, same }) {
     );
   }
   const put = (text, onClick) => (
-    <Button
-      variant="outlined"
-      color="inherit"
-      size="small"
-      onClick={onClick}
-    >
+    <Button variant="outlined" color="inherit" size="small" onClick={onClick}>
       {text}
     </Button>
   );
@@ -409,7 +410,10 @@ function Ending({ endings, inFull }) {
     </Row>
   );
 }
-Ending.propTypes = { endings: PropTypes.object.isRequired, inFull: PropTypes.bool };
+Ending.propTypes = {
+  endings: PropTypes.object.isRequired,
+  inFull: PropTypes.bool,
+};
 
 // The topic, and the way out of it at its name, in Observe as in Insights.
 function TopicRow({ topic, href, one, can, wrong, removal, onRemove, busy }) {
@@ -445,9 +449,7 @@ function TopicRow({ topic, href, one, can, wrong, removal, onRemove, busy }) {
         </Tooltip>
       )}
       {wrong && (
-        <span className="still">
-          Still counted there until it is removed.
-        </span>
+        <span className="still">Still counted there until it is removed.</span>
       )}
     </Row>
   );
@@ -725,22 +727,15 @@ export default function SessionReading({
       <Sentence over={over} id={id ? `${id}-why` : undefined} />
       {words && <Spots over={over} lone={lone} by={person} one={one} />}
       {!inFull && review(id ? `${id}-state` : undefined)}
-      <Audit
-        items={items}
-        onLoadAll={onLoadAll}
-        onOpenTrace={onOpenTrace}
-      />
+      <Audit items={items} onLoadAll={onLoadAll} onOpenTrace={onOpenTrace} />
       <dl>
-        {wanted && (inFull || !(wide && isEchoed(reading.diagnosis, exchanges))) && (
-          <Row label="Wanted">
-            <Ticks text={wanted} />
-          </Row>
-        )}
-        <Ending
-          key={given.unitId}
-          endings={endings}
-          inFull={inFull}
-        />
+        {wanted &&
+          (inFull || !(wide && isEchoed(reading.diagnosis, exchanges))) && (
+            <Row label="Wanted">
+              <Ticks text={wanted} />
+            </Row>
+          )}
+        <Ending key={given.unitId} endings={endings} inFull={inFull} />
         {evals && (
           <Row label="Evals">
             {evals.missed ? (

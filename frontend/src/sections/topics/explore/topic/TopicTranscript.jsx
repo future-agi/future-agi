@@ -236,8 +236,7 @@ export default function TopicTranscript({
     }),
     [projectId, lens, topicId, topicName],
   );
-  const onUndoMove =
-    typeof moved[id] === "string" ? () => onUndo?.(id) : null;
+  const onUndoMove = typeof moved[id] === "string" ? () => onUndo?.(id) : null;
   return (
     <ListContext.Provider value={list}>
       <ConversationReader

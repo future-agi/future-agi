@@ -65,7 +65,10 @@ export function cutsOf({ text, bottom, tall, rows, slack, quote = null }) {
       // From the first word that is folded to the last one: the break before
       // it still stands on the line above.
       const high = bottom(back(one.to) - 1) - bottom(on(one.from));
-      const blank = text.slice(one.from, one.to).trim().match(/\n(?=[ \t]*\n)/g);
+      const blank = text
+        .slice(one.from, one.to)
+        .trim()
+        .match(/\n(?=[ \t]*\n)/g);
       const lines = Math.round(high / LINE) + 1 - (blank?.length ?? 0);
       return { ...one, lines: Math.max(1, lines) };
     })

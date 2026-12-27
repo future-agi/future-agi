@@ -120,10 +120,7 @@ vi.mock("../../../conversation/ConversationReader", () => ({
           </button>
         ))}
         {removal && !removal.movedFrom && (
-          <button
-            type="button"
-            onClick={() => removal.run(rowData.session_id)}
-          >
+          <button type="button" onClick={() => removal.run(rowData.session_id)}>
             Remove
           </button>
         )}
@@ -514,24 +511,26 @@ const BROKE = {
 };
 // The list Prev and Next go through, as useConversationWalk gives it, with
 // what the topic's list holds of the conversation that is open.
-const walkOf = (ids, row = null) => ({ id }) => {
-  const index = ids.indexOf(id);
-  return {
-    ids,
-    total: ids.length,
-    index,
-    stand: Math.max(index, 0),
-    away: "",
-    which: "",
-    checked: null,
-    counts: {},
-    rowAt: () => row,
-    nameAt: () => "",
-    prevId: ids[index - 1] ?? null,
-    nextId: ids[index + 1] ?? null,
-    show: () => {},
+const walkOf =
+  (ids, row = null) =>
+  ({ id }) => {
+    const index = ids.indexOf(id);
+    return {
+      ids,
+      total: ids.length,
+      index,
+      stand: Math.max(index, 0),
+      away: "",
+      which: "",
+      checked: null,
+      counts: {},
+      rowAt: () => row,
+      nameAt: () => "",
+      prevId: ids[index - 1] ?? null,
+      nextId: ids[index + 1] ?? null,
+      show: () => {},
+    };
   };
-};
 const conversation = () => screen.getByRole("dialog", { name: "Conversation" });
 // What the page handed the screen last.
 const handed = () => h.screen.mock.calls.at(-1)[0];
@@ -2940,9 +2939,7 @@ describe("live topic conversations", () => {
       op: "move_session",
       unit_ids: ["u1"],
     });
-    expect(
-      within(drawer).queryByRole("button", { name: "Remove" }),
-    ).toBeNull();
+    expect(within(drawer).queryByRole("button", { name: "Remove" })).toBeNull();
     pressIn("Undo");
     await waitFor(() => expect(h.undo).toHaveBeenCalled());
     expect(
@@ -3020,16 +3017,19 @@ describe("live topic conversations", () => {
   it.each([
     [{ turn: 6 }, { turn: 6 }],
     [{ trace: "tr-6" }, { traceId: "tr-6" }],
-  ])("keeps the turn of a link (%o) only for the conversation it names", async (named, at) => {
-    h.walk.mockImplementation(walkOf(["u1", "u2"]));
-    mount({ example: "u1", ...named });
-    expect(handed().at).toMatchObject(at);
-    pressIn("Next");
-    expect(handed().at).toBeUndefined();
-    await waitFor(() => expect(search().get("example")).toBe("u2"));
-    expect(search().has("turn")).toBe(false);
-    expect(search().has("trace")).toBe(false);
-  });
+  ])(
+    "keeps the turn of a link (%o) only for the conversation it names",
+    async (named, at) => {
+      h.walk.mockImplementation(walkOf(["u1", "u2"]));
+      mount({ example: "u1", ...named });
+      expect(handed().at).toMatchObject(at);
+      pressIn("Next");
+      expect(handed().at).toBeUndefined();
+      await waitFor(() => expect(search().get("example")).toBe("u2"));
+      expect(search().has("turn")).toBe(false);
+      expect(search().has("trace")).toBe(false);
+    },
+  );
 
   it("shows the next conversation at once, its address when one rests on it", async () => {
     h.walk.mockImplementation(walkOf(["u1", "u2", "u3"]));

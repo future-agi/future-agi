@@ -198,10 +198,15 @@ export function ToolList({
   onToggle,
 }) {
   const tools = useMemo(
-    () => calls.map((call, k) => ({ call, k })).filter(({ call }) => call.kind !== "step"),
+    () =>
+      calls
+        .map((call, k) => ({ call, k }))
+        .filter(({ call }) => call.kind !== "step"),
     [calls],
   );
-  const own = calls.map((call, k) => ({ call, k })).filter(({ call }) => call.kind === "step");
+  const own = calls
+    .map((call, k) => ({ call, k }))
+    .filter(({ call }) => call.kind === "step");
   const list = useMemo(() => tools.map(({ call }) => call), [tools]);
   const { failed, later } = useMemo(() => failuresOf(list), [list]);
   const marksAt = (at) => marks?.get(tools[at].k) ?? NONE;
@@ -274,7 +279,9 @@ export function ToolList({
       )}
       {own
         // Unless a tool's row says the same.
-        .filter(({ call }) => !call.failed || !toldFailures.includes(failureOf(call)))
+        .filter(
+          ({ call }) => !call.failed || !toldFailures.includes(failureOf(call)),
+        )
         .map(({ call, k }) => (
           <OwnStep
             key={k}

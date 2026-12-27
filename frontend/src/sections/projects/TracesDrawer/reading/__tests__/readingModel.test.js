@@ -109,9 +109,7 @@ describe("a reading laid over the words", () => {
     ];
     const data = refund({ diagnosis: found({ quotes }) });
     data.exchanges.push({ turn: 9, trace_id: "t-9", started_at: null });
-    expect(
-      lay(data).quotes.map((v) => [v.at, v.replaced, v.away]),
-    ).toEqual([
+    expect(lay(data).quotes.map((v) => [v.at, v.replaced, v.away])).toEqual([
       [null, false, null],
       [null, true, null],
       [null, false, "t-9"],
@@ -138,7 +136,9 @@ describe("a reading laid over the words", () => {
     expect(over.quotes[0].at).toMatchObject({ index: 0, call: 0 });
     expect(over.turns.get(0).callMarks.get(0)[0].n).toBe("A");
     // The list says what the reply rests on.
-    expect(over.turns.get(0).proof).toBe('refund.create: {"status": "pending"}');
+    expect(over.turns.get(0).proof).toBe(
+      'refund.create: {"status": "pending"}',
+    );
   });
 });
 
@@ -179,9 +179,9 @@ describe("the line above the reply that broke", () => {
   });
 
   it("says nothing of a quote that was not found, for it may be of this reply", () => {
-    expect(lineOf({ text: "Words that are nowhere here", turn: 1 }).notes).toEqual(
-      [],
-    );
+    expect(
+      lineOf({ text: "Words that are nowhere here", turn: 1 }).notes,
+    ).toEqual([]);
   });
 
   it("marks what the user repeats of a reply no quote is from", () => {
@@ -286,7 +286,9 @@ describe("where it broke", () => {
       refund({ diagnosis: found({ read_at: "2026-12-20T09:00:30Z" }) }),
     );
     expect(over.lateFrom).toBe(1);
-    expect(over.turns.get(1).above).toBe("What follows came after the reading.");
+    expect(over.turns.get(1).above).toBe(
+      "What follows came after the reading.",
+    );
     expect(lay(refund()).lateFrom).toBeNull();
   });
 });
@@ -302,7 +304,10 @@ describe("what people say of it", () => {
       text: "The reading says it broke here",
       red: false,
     });
-    expect(over.turns.get(0).tag).toMatchObject({ text: "AI: broke", red: false });
+    expect(over.turns.get(0).tag).toMatchObject({
+      text: "AI: broke",
+      red: false,
+    });
   });
 
   it("names the person's place beside it", () => {
@@ -313,7 +318,10 @@ describe("what people say of it", () => {
       text: "Broke here, by Asha",
       red: true,
     });
-    expect(over.turns.get(1).tag).toEqual({ text: "broke, by Asha", red: true });
+    expect(over.turns.get(1).tag).toEqual({
+      text: "broke, by Asha",
+      red: true,
+    });
   });
 
   it("keeps the place where only the reason was another one", () => {

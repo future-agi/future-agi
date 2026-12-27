@@ -379,7 +379,8 @@ export default function useReaderPlace({
         if (least) col.style.minHeight = `${least + moved}px`;
         sc.scrollTop += moved;
       }
-      if (aim.current) aim.current = { ...aim.current, top: aim.current.top + moved };
+      if (aim.current)
+        aim.current = { ...aim.current, top: aim.current.top + moved };
     }
     look();
   };
@@ -449,7 +450,8 @@ export default function useReaderPlace({
     if (out) {
       // The turn stands at the top when its words are then on the screen, else
       // the words themselves do.
-      const fits = bottomOf(el) - topOf(turn) <= view.height - headroom() - FOOT;
+      const fits =
+        bottomOf(el) - topOf(turn) <= view.height - headroom() - FOOT;
       const top = fits ? bring(turn) : bring(el, { below: 72 });
       aim.current = { index: place.index, top };
     }
@@ -608,7 +610,8 @@ export default function useReaderPlace({
    * on the way there; false where the browser does it by itself. */
   const toEnd = (way) => {
     if (!all || !find(".run")) return false;
-    const last = way < 0 ? turns.slice(0, NEXT_TURNS) : turns.slice(-NEXT_TURNS);
+    const last =
+      way < 0 ? turns.slice(0, NEXT_TURNS) : turns.slice(-NEXT_TURNS);
     flushSync(() =>
       setShown((was) => new Set([...was, ...last.map((turn) => turn.n)])),
     );

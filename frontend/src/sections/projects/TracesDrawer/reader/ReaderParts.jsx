@@ -204,9 +204,7 @@ const ARROWS = /^.*\n[^\S\n]*[\^~]+[^\S\n]*$/gm;
 /** Whether code may wrap without an arrow in it pointing elsewhere: no line
  * with one under it is longer than there are letters on a line. */
 export const mayWrap = (code, letters) =>
-  [...code.matchAll(ARROWS)].every(
-    ([lines]) => lines.indexOf("\n") <= letters,
-  );
+  [...code.matchAll(ARROWS)].every(([lines]) => lines.indexOf("\n") <= letters);
 // So many letters of code stand on a line of a user's message, at the least.
 const ON_A_LINE = { wide: 60, narrow: 40 };
 
@@ -321,7 +319,9 @@ export function MarkedText({
     const { words, mark, last, hit, mono } = piece;
     let drawn = mono ? words : airy(words);
     if (mark) {
-      drawn = <Marked words={words} mark={mark} last={last} letters={letters} />;
+      drawn = (
+        <Marked words={words} mark={mark} last={last} letters={letters} />
+      );
     }
     if (hit) {
       drawn = (

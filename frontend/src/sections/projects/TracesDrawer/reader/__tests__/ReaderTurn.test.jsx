@@ -46,7 +46,12 @@ function mount(data, { read = true, home, change, ...props } = {}) {
     </Themed>
   );
   const page = render(show());
-  return { ...page, exchanges, over, again: (more) => page.rerender(show(more)) };
+  return {
+    ...page,
+    exchanges,
+    over,
+    again: (more) => page.rerender(show(more)),
+  };
 }
 
 afterEach(() => {
@@ -69,7 +74,9 @@ describe("a turn without a reading", () => {
     fireEvent.click(within(second).getByRole("button", { name: "Open trace" }));
     expect(onTurn).toHaveBeenCalledWith("trace", 1);
     fireEvent.click(
-      within(second).getByRole("button", { name: "Copy the trace ID of turn 2" }),
+      within(second).getByRole("button", {
+        name: "Copy the trace ID of turn 2",
+      }),
     );
     expect(copied).toHaveBeenCalledWith("t-2");
     fireEvent.click(
@@ -131,9 +138,9 @@ describe("what failed is said without a click", () => {
       "2 tool calls, refund.status failed",
     );
     expect(line({ ...failed, failedTools: [] })).toBe("2 tool calls, 1 failed");
-    expect(line({ toolCount: null, failedToolCount: null, failedTools: [] })).toBe(
-      "Tool calls",
-    );
+    expect(
+      line({ toolCount: null, failedToolCount: null, failedTools: [] }),
+    ).toBe("Tool calls");
   });
 
   it("says that the run failed, and why where that is known", () => {
@@ -141,7 +148,9 @@ describe("what failed is said without a click", () => {
       read: false,
       change: session({ failure: "timed out after 10 s" }),
     });
-    expect(screen.getByText("The run failed: timed out after 10 s.")).toBeVisible();
+    expect(
+      screen.getByText("The run failed: timed out after 10 s."),
+    ).toBeVisible();
     unmount();
     mount(refund(), { read: false, change: session({ failure: "" }) });
     expect(screen.getByText("The run failed.")).toBeVisible();
@@ -501,9 +510,7 @@ describe("a reading laid over the words", () => {
     expect(
       within(reply).getByRole("heading", { name: "Broke here" }),
     ).toBeVisible();
-    expect(reply.querySelector("mark.red")).toHaveTextContent(
-      "Your refund is",
-    );
+    expect(reply.querySelector("mark.red")).toHaveTextContent("Your refund is");
     expect(
       within(reply).getByRole("button", { name: /^Quote A/ }),
     ).toBeVisible();

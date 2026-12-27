@@ -243,7 +243,8 @@ export default function useConversationWalk({
 
   // What waits there; where that has the name of this one, what its user asked
   // tells the two apart.
-  const title = index >= 0 && rowAt(index) ? nameOf(rowAt(index).diagnosis) : "";
+  const title =
+    index >= 0 && rowAt(index) ? nameOf(rowAt(index).diagnosis) : "";
   const nameAt = (step) => {
     const row = index === null ? null : rowAt(step < 0 ? prevAt : nextAt);
     if (!row) return "";

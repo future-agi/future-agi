@@ -78,7 +78,8 @@ function TurnHead({ turn, foldable, current, now, onFold, link, onOpenTrace }) {
   const { exchange, at, before, lone, runs, n } = turn;
   const { traceId, latencyMs, tokens, cost } = exchange;
   const facts = [
-    at && `${before && !sameDay(before, at) ? `${dayOf(at)}, ` : ""}${time(at)}`,
+    at &&
+      `${before && !sameDay(before, at) ? `${dayOf(at)}, ` : ""}${time(at)}`,
     latencyMs > 0 && lasted(latencyMs),
     tokens > 0 && count(tokens, "token"),
     money(cost),
@@ -163,7 +164,9 @@ const CopyIt = ({ text, name }) => (
     icon="solar:copy-linear"
     className="ib cp"
     name={`Copy the ${name}`}
-    onClick={() => copy(text, `${name[0].toUpperCase()}${name.slice(1)} copied`)}
+    onClick={() =>
+      copy(text, `${name[0].toUpperCase()}${name.slice(1)} copied`)
+    }
   />
 );
 CopyIt.propTypes = {
@@ -1022,9 +1025,7 @@ function Turn({
       {!said && asked && !lone && (
         <p className="empty">No reply was recorded.</p>
       )}
-      {!messages.length && (
-        <p className="empty">No messages in this trace</p>
-      )}
+      {!messages.length && <p className="empty">No messages in this trace</p>}
       <Foot
         long={long}
         whole={whole}

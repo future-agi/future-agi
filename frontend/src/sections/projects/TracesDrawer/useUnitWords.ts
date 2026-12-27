@@ -71,7 +71,9 @@ export function exchangesOf(answer: TopicTranscriptApi): Exchange[] {
       groups.push({ turn, messages: [messageOf(one)] });
     } else last.messages.push(messageOf(one));
   });
-  const split = groups.some((one, k) => k > 0 && one.turn === groups[k - 1].turn);
+  const split = groups.some(
+    (one, k) => k > 0 && one.turn === groups[k - 1].turn,
+  );
   const metrics = answer.diagnosis?.metrics;
   const lone = groups.length === 1;
   return groups.map(({ turn, messages }, k) => {
@@ -86,10 +88,10 @@ export function exchangesOf(answer: TopicTranscriptApi): Exchange[] {
     return {
       traceId: known?.trace_id || answer.unit_id,
       index: split ? k : turn - 1,
-      startedAt: first ? (known?.started_at ?? null) : null,
-      latencyMs: shared ? null : (known?.latency_ms ?? null),
-      cost: lone ? (metrics?.cost_usd ?? null) : null,
-      tokens: lone ? (metrics?.tokens ?? null) : null,
+      startedAt: first ? known?.started_at ?? null : null,
+      latencyMs: shared ? null : known?.latency_ms ?? null,
+      cost: lone ? metrics?.cost_usd ?? null : null,
+      tokens: lone ? metrics?.tokens ?? null : null,
       userId: null,
       evals: [],
       unavailable: [],
@@ -157,12 +159,14 @@ export default function useUnitWords(
     const split = exchanges.some(
       (one, k) => k > 0 && one.traceId === exchanges[k - 1].traceId,
     );
+    // The turns of a recorded call are counted here, not by the server.
+    const counted = split ? last : Math.max(last, metrics?.turns ?? 0);
     return {
       status,
       gone,
       exchanges,
       loaded: stretchesOf(exchanges),
-      total: answer ? (split ? last : Math.max(last, metrics?.turns ?? 0)) : null,
+      total: answer ? counted : null,
       facts: answer
         ? {
             startedAt: answer.started_at,

@@ -66,7 +66,12 @@ const failureWords = (error) =>
  * it back), and `turnOf(traceId)` is the number the reading gives the turn of
  * this trace, for a word that names it.
  */
-export default function useVerdicts({ projectId, topicId = null, reading, at }) {
+export default function useVerdicts({
+  projectId,
+  topicId = null,
+  reading,
+  at,
+}) {
   const client = useQueryClient();
   const id = reading?.unitId ?? null;
   const lens = reading?.lens ?? null;

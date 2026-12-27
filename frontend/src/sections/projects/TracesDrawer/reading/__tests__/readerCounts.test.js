@@ -131,8 +131,6 @@ describe("what the page counts of a claim", () => {
     const list = Array.from({ length: 59 }, (_, k) => `${k + 1}. formula`);
     const claim = "Agent gave about 59 when asked for 100 different ones.";
     const model = read("i need 100 formulas", list.join("\n"), "Short", claim);
-    expect(line(model)).toBe(
-      "59 items in its list, the user asked for “100”.",
-    );
+    expect(line(model)).toBe("59 items in its list, the user asked for “100”.");
   });
 });

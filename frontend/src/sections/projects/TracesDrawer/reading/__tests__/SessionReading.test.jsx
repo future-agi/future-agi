@@ -98,7 +98,10 @@ const ui = (data, props) => (
 );
 const mount = (data, props) => {
   const page = render(ui(data, props));
-  return { ...page, again: (more) => page.rerender(ui(data, { ...props, ...more })) };
+  return {
+    ...page,
+    again: (more) => page.rerender(ui(data, { ...props, ...more })),
+  };
 };
 const claim = () => document.querySelector(".claimed");
 const button = (name) => screen.getByRole("button", { name });
@@ -295,7 +298,9 @@ describe("whether it is so", () => {
     h.turnOf.mockResolvedValue(7);
     mount(long(6, 2));
     fireEvent.click(button("Another turn"));
-    expect(claim()).toHaveTextContent("Which turn? Choose it in the list below.");
+    expect(claim()).toHaveTextContent(
+      "Which turn? Choose it in the list below.",
+    );
     await act(() => choose(4));
     // The fifth turn on the screen, found by its trace.
     expect(h.turnOf).toHaveBeenCalledWith("t-5");
@@ -309,10 +314,9 @@ describe("whether it is so", () => {
     fireEvent.click(button("Another turn"));
     await act(() => choose(4));
     expect(h.say).not.toHaveBeenCalled();
-    expect(h.snack).toHaveBeenCalledWith(
-      expect.stringMatching(/^Not saved/),
-      { variant: "error" },
-    );
+    expect(h.snack).toHaveBeenCalledWith(expect.stringMatching(/^Not saved/), {
+      variant: "error",
+    });
   });
 
   it("offers no turn of a recorded call, which is one trace", () => {
@@ -341,7 +345,9 @@ describe("a reading somebody found wrong", () => {
     expect(act1.go).toHaveBeenCalledWith(1, "reply");
     const over = h.over.mock.calls.at(-1)[0];
     expect(over.quotes.every((quote) => !quote.red)).toBe(true);
-    expect(claim()).toHaveTextContent("Still counted there until it is removed.");
+    expect(claim()).toHaveTextContent(
+      "Still counted there until it is removed.",
+    );
   });
 });
 

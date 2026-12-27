@@ -143,7 +143,10 @@ describe("a reading that comes after the words", () => {
 });
 
 describe("what draws the words", () => {
-  const folder = resolve(process.cwd(), "src/sections/projects/TracesDrawer/reader");
+  const folder = resolve(
+    process.cwd(),
+    "src/sections/projects/TracesDrawer/reader",
+  );
   const files = readdirSync(folder).filter((name) => /\.jsx?$/.test(name));
   const sourceOf = (name) => readFileSync(resolve(folder, name), "utf8");
 

@@ -9,7 +9,12 @@ vi.mock("src/api/contracts/api-surface", () => ({
   apiPath: (template) => template,
 }));
 
-import { answer, called, refund, said } from "../reading/__tests__/conversations";
+import {
+  answer,
+  called,
+  refund,
+  said,
+} from "../reading/__tests__/conversations";
 import useUnitWords, { exchangesOf, stretchesOf } from "../useUnitWords";
 
 const call = () =>
@@ -101,7 +106,9 @@ describe("its words and its reading", () => {
     }).result;
   beforeEach(() => {
     vi.clearAllMocks();
-    client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+    client = new QueryClient({
+      defaultOptions: { queries: { retryDelay: 0 } },
+    });
   });
 
   it("come in one answer, whole", async () => {
@@ -112,7 +119,10 @@ describe("its words and its reading", () => {
     const { words, reading } = result.current;
     expect(words).toMatchObject({ total: 3, full: true, gone: null });
     expect(words.loaded).toEqual([[0, 2]]);
-    expect(reading.reading).toMatchObject({ lens: "short", unitId: call().unit_id });
+    expect(reading.reading).toMatchObject({
+      lens: "short",
+      unitId: call().unit_id,
+    });
     expect(http.get).toHaveBeenCalledTimes(1);
   });
 

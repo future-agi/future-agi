@@ -6,7 +6,11 @@ import PropTypes from "prop-types";
 // is to check it against.
 
 /** `gone` as SessionWords gives it; `one` what the conversation is called. */
-export default function WordsGone({ gone = "deleted", one = "session", reading }) {
+export default function WordsGone({
+  gone = "deleted",
+  one = "session",
+  reading,
+}) {
   const quotes = reading?.diagnosis.quotes ?? [];
   return (
     <div className="gone" data-testid="session-words-gone">

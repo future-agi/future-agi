@@ -93,7 +93,9 @@ describe("the turns of a conversation", () => {
   });
 
   it("begin with the agent where the user said nothing", () => {
-    const [one] = readConversation(talk([null, "Hello, how can I help?"])).turns;
+    const [one] = readConversation(
+      talk([null, "Hello, how can I help?"]),
+    ).turns;
     expect([one.first, one.says]).toEqual(["agent", "Hello, how can I help?"]);
     expect(replyOf(one.exchange)).toBe(0);
     const [mute] = readConversation(talk(["Hello?", null])).turns;

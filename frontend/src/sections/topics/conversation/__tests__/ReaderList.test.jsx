@@ -68,7 +68,8 @@ function mount(given = listOf(), props = {}) {
   const page = render(ui(given));
   return { ...calls, given, again: (now) => page.rerender(ui(now)) };
 }
-const list = () => screen.getByRole("group", { name: /^Conversations of this/ });
+const list = () =>
+  screen.getByRole("group", { name: /^Conversations of this/ });
 const lines = () => within(list()).getAllByRole("listitem");
 const line = () => document.activeElement.dataset.line;
 const press = (key, extra) =>
@@ -135,7 +136,9 @@ describe("the list a conversation was opened from", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next not opened" }));
     expect(onPick).toHaveBeenCalledWith("c");
     again(listOf({ given: { opened: new Set(IDS) } }));
-    expect(screen.queryByRole("button", { name: "Next not opened" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Next not opened" }),
+    ).toBeNull();
   });
 
   it("gives back with Escape the part and the conversation it was opened at", () => {

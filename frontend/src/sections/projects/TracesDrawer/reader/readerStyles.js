@@ -899,7 +899,10 @@ const twoColumns = {
         mx: 0,
         maxWidth: "calc(100cqi - 48px)",
       },
-      "& > .md-code": { minWidth: "calc(100% + 64px)", containerType: "normal" },
+      "& > .md-code": {
+        minWidth: "calc(100% + 64px)",
+        containerType: "normal",
+      },
       "& > .md-table": { minWidth: "calc(100% + 22px)" },
     },
     "& .col .tools": {

@@ -22,17 +22,18 @@ import useSessionReading from "../useSessionReading";
 
 const ID = refund().unit_id;
 const OPEN = { readable: true, asking: false, unit: "sessions" };
-const answers = (data) => http.get.mockResolvedValue({ data: { result: data } });
+const answers = (data) =>
+  http.get.mockResolvedValue({ data: { result: data } });
 
 let client;
 const wrapper = ({ children }) => (
   <QueryClientProvider client={client}>{children}</QueryClientProvider>
 );
 const mount = (props) =>
-  renderHook(
-    (now) => useSessionReading({ projectId: "p1", id: ID, ...now }),
-    { wrapper, initialProps: props },
-  );
+  renderHook((now) => useSessionReading({ projectId: "p1", id: ID, ...now }), {
+    wrapper,
+    initialProps: props,
+  });
 const row = (extra = {}) => ({
   unit_id: ID,
   outcome: "unresolved",
@@ -54,7 +55,10 @@ describe("in Observe", () => {
     const hook = mount({ after: false });
     expect(gate.asked).toHaveBeenLastCalledWith("p1", false);
     expect(http.get).not.toHaveBeenCalled();
-    expect(hook.result.current).toMatchObject({ reading: null, waiting: false });
+    expect(hook.result.current).toMatchObject({
+      reading: null,
+      waiting: false,
+    });
     hook.rerender({ after: true });
     expect(hook.result.current.waiting).toBe(true);
     await waitFor(() => expect(hook.result.current.reading).not.toBeNull());
@@ -89,7 +93,10 @@ describe("in Observe", () => {
     gate.answer = answer;
     const hook = mount({ after: true });
     expect(http.get).not.toHaveBeenCalled();
-    expect(hook.result.current).toMatchObject({ reading: null, waiting: false });
+    expect(hook.result.current).toMatchObject({
+      reading: null,
+      waiting: false,
+    });
   });
 
   it("is waiting while it is not known whether there may be one", () => {
