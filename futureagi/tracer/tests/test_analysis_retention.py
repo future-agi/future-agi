@@ -285,40 +285,121 @@ def test_span_copy_retirement_skips_already_deleted_tasks(
     assert InstantEvalRow.objects.filter(task=task).count() == 1
 
 
-def test_taxonomy_and_comparison_descendants_expire_but_rediscovery_survives(
-    observe_project, cutoff
-):
-    config, origin, _ = report(observe_project, cutoff - timedelta(days=1))
-    taxonomy = {
-        "source_run_id": str(origin.id),
-        "subs": [{"name": "private source phrase"}],
-    }
-    config.taxonomy = taxonomy
-    config.save(update_fields=["taxonomy"])
-    _, child, _ = report(
-        observe_project, cutoff + timedelta(days=1), config=config, taxonomy=taxonomy
+def run_again(origin, previous, *, arrived, stored=None):
+    """A later run of ``origin``'s report as the pipeline saves it: sorted into
+    the origin's categories, compared with ``previous``, and with the oldest
+    date of them all."""
+    taxonomy = {"source_run_id": str(origin.id), "subs": [{"name": "Refunds"}]}
+    _, run, unit = report(
+        origin.project,
+        stored or origin.source_created_at,
+        config=origin.config,
+        taxonomy=taxonomy,
     )
-    _, grandchild, _ = report(
-        observe_project, cutoff + timedelta(days=2), config=config
-    )
-    grandchild.result = {
+    unit.metrics = {"source_created_at": arrived.isoformat()}
+    unit.save(update_fields=["metrics"])
+    run.result = {
+        "summary": {"quote": "words of its own"},
+        "categories": [{"name": "Refunds"}],
         "changes": {
-            "previous_run_id": str(child.id),
-            "summary": "private copied comparison",
-        }
+            "previous_run_id": str(previous.id),
+            "metrics": [{"previous": 0.5}],
+        },
     }
-    grandchild.save(update_fields=["result"])
+    run.save(update_fields=["result"])
+    return run
+
+
+def expire(project, cutoff):
+    return retention.expire_analysis_data(
+        organization_id=project.organization_id, cutoff=cutoff
+    )["insight_runs"]
+
+
+def test_a_later_run_goes_by_the_text_it_read_itself(observe_project, cutoff):
+    config, origin, _ = report(observe_project, cutoff - timedelta(days=9))
+    config.taxonomy = {
+        "source_run_id": str(origin.id),
+        "subs": [{"name": "Refunds"}],
+    }
+    config.save(update_fields=["taxonomy"])
+    second = run_again(origin, origin, arrived=cutoff - timedelta(days=1))
+    third = run_again(origin, second, arrived=cutoff + timedelta(days=8))
+    fourth = run_again(origin, third, arrived=cutoff + timedelta(days=15))
     _, independent, _ = report(
         observe_project, cutoff + timedelta(days=3), config=config
     )
-    retention.expire_analysis_data(
-        organization_id=observe_project.organization_id, cutoff=cutoff
-    )
-    for run in (origin, child, grandchild):
-        expired(run)
+
+    assert expire(observe_project, cutoff) == 2
+
+    expired(origin)
+    expired(second)
+    for run, arrived in ((third, 8), (fourth, 15)):
+        run.refresh_from_db()
+        assert (run.deleted, run.status) == (False, "completed")
+        assert run.result["summary"] == {"quote": "words of its own"}
+        assert run.result["categories"] == [{"name": "Refunds"}]
+        assert run.source_created_at == cutoff + timedelta(days=arrived)
+    # The numbers of the second run are gone with it; the third one is still there.
+    assert "changes" not in third.result
+    assert fourth.result["changes"]["previous_run_id"] == str(third.id)
     assert InsightRun.objects.filter(id=independent.id).exists()
+    # The next run finds new categories.
     config.refresh_from_db()
     assert config.taxonomy == {}
+    assert expire(observe_project, cutoff) == 0
+
+
+def test_a_comparison_goes_with_the_run_it_names_whatever_the_dates_say(
+    observe_project, cutoff
+):
+    """As after a night that broke off between the two, or in later nights,
+    when the later run has its own date already."""
+    _, origin, _ = report(observe_project, cutoff - timedelta(days=1))
+    later = run_again(
+        origin,
+        origin,
+        arrived=cutoff + timedelta(days=5),
+        stored=cutoff + timedelta(days=5),
+    )
+    retention._retire_insight(origin.id, observe_project.organization_id)
+
+    assert expire(observe_project, cutoff) == 0
+
+    later.refresh_from_db()
+    assert not later.deleted
+    assert later.result == {
+        "summary": {"quote": "words of its own"},
+        "categories": [{"name": "Refunds"}],
+    }
+
+
+def test_a_later_run_with_text_of_unknown_age_goes_by_the_date_it_took_over(
+    observe_project, cutoff
+):
+    _, origin, _ = report(observe_project, cutoff - timedelta(days=1))
+    later = run_again(origin, origin, arrived=cutoff + timedelta(days=5))
+    InsightUnit.objects.create(run=later, unit_id="skipped", status="skipped")
+    unknown = run_again(origin, origin, arrived=cutoff + timedelta(days=5))
+    InsightUnit.objects.create(run=unknown, unit_id="undated", content="old words")
+
+    assert expire(observe_project, cutoff) == 2
+
+    expired(unknown)
+    later.refresh_from_db()
+    assert not later.deleted
+
+
+def test_a_deleted_trace_still_takes_every_run_that_copied_from_it(
+    observe_project, cutoff
+):
+    _, origin, unit = report(observe_project, cutoff + timedelta(days=1), unit="traces")
+    later = run_again(origin, origin, arrived=cutoff + timedelta(days=5))
+    retention.retire_analysis_sources(
+        project_id=observe_project.id, trace_ids=[unit.unit_id]
+    )
+    expired(origin)
+    expired(later)
 
 
 def test_units_readback_refuses_after_source_retention(

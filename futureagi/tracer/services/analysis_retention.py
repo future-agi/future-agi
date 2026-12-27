@@ -2,12 +2,15 @@
 
 A report's quotations and categories cannot be safely separated from one
 expired source, so the whole affected report is retired. Unrelated reports
-remain intact. Work is bounded by runs/tasks; source data is never scanned.
+remain intact. A later run of the same report goes by the text it read itself,
+not by the older run whose categories it reuses or with which it is compared.
+Work is bounded by runs/tasks; source data is never scanned.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING
@@ -21,7 +24,12 @@ from django.utils import timezone
 
 from tfc.routers import primary_required
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
-from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
+from tracer.models.insights import (
+    InsightConfig,
+    InsightRun,
+    InsightUnit,
+    InsightUnitType,
+)
 from tracer.models.instant_eval import InstantEvalRow, InstantEvalRun
 
 if TYPE_CHECKING:
@@ -30,6 +38,15 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 BATCH_SIZE = 200
 POLICY_UNREAD = object()
+# A unit that was not read holds no copy of its source.
+_NO_TEXT: dict[str, object] = {
+    "content": "",
+    "excerpt": "",
+    "summary": "",
+    "lens_answer": "",
+    "label": "",
+    "facets": {},
+}
 EXPIRED = "source_expired"
 EXPIRED_MESSAGE = (
     "The report's source data expired or was deleted. Run it again over retained data."
@@ -68,26 +85,31 @@ def require_retained_source(
         raise AnalysisSourceExpired(EXPIRED_MESSAGE)
 
 
-def _legacy_source_time(run) -> datetime | None:
-    """Bounded backfill from copied source timestamps, never run.created_at.
+def _own_source_times(run_ids) -> dict[UUID, datetime | None]:
+    """When the oldest text that each run read itself arrived, from the
+    timestamps copied into its units, never run.created_at.
+
+    ``InsightRun.source_created_at`` can be older: a run takes over the date of
+    the run whose categories it reuses and of the one it is compared with.
 
     Only an explicit source arrival is valid; event time/first_seen and run
-    creation time must not extend or prematurely shorten source retention.
-    Unknown legacy provenance cannot establish finite-policy eligibility.
+    creation time must not extend or prematurely shorten source retention. The
+    time of a call is its arrival. A run without any text, or with text of
+    unknown arrival, has None.
     """
-    earliest = None
-    found = False
-    for row in (
-        InsightUnit.objects.filter(run_id=run.id)
-        .values("time", "metrics")
+    times: dict[UUID, datetime | None] = {}
+    for run_id, unit, time, arrival in (
+        InsightUnit.objects.filter(run_id__in=run_ids)
+        .exclude(**_NO_TEXT)
+        .values_list("run_id", "run__unit", "time", "metrics__source_created_at")
         .iterator(chunk_size=BATCH_SIZE)
     ):
-        found = True
-        stamp = source_time((row["metrics"] or {}).get("source_created_at"))
-        if stamp is None:
-            return None
-        earliest = oldest_source(earliest, stamp)
-    return earliest if found else None
+        stamp = source_time(time if unit == InsightUnitType.CALLS else arrival)
+        if stamp is None or times.get(run_id, stamp) is None:
+            times[run_id] = None
+        else:
+            times[run_id] = oldest_source(times.get(run_id), stamp)
+    return {run_id: times.get(run_id) for run_id in run_ids}
 
 
 @primary_required
@@ -98,7 +120,7 @@ def taxonomy_source_time(taxonomy: dict) -> datetime | None:
     origin = InsightRun._base_manager.using("default").filter(id=source_id).first()
     if origin is None or origin.deleted:
         raise AnalysisSourceExpired(EXPIRED_MESSAGE)
-    return origin.source_created_at or _legacy_source_time(origin)
+    return origin.source_created_at or _own_source_times([origin.id])[origin.id]
 
 
 def _uuids(values) -> list[str]:
@@ -497,82 +519,7 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
                 ).update(deleted=True, deleted_at=timezone.now())
             counts["instant_eval_runs"] += 1
 
-    # Backfill legacy provenance in keyset batches without a migration that
-    # rewrites the table. Empty pending runs are not materialized copies yet.
-    cursor = None
-    while True:
-        candidates = (
-            InsightRun._base_manager.using("default")
-            .filter(organization_id=organization_id, source_created_at__isnull=True)
-            .annotate(
-                has_units=Exists(
-                    InsightUnit.objects.filter(run_id=OuterRef("pk")).exclude(
-                        content="",
-                        excerpt="",
-                        summary="",
-                        lens_answer="",
-                        label="",
-                        facets={},
-                    )
-                )
-            )
-            # Units stay after a run is marked deleted, so they select only a
-            # live run; a deleted run is still picked up by its payload.
-            .filter(
-                Q(has_units=True, deleted=False)
-                | ~Q(result={})
-                | Q(settings__has_key="taxonomy")
-                | Q(progress__has_key="recent")
-            )
-        )
-        if cursor is not None:
-            candidates = candidates.filter(pk__gt=cursor)
-        batch = list(candidates.order_by("pk")[:BATCH_SIZE])
-        if not batch:
-            break
-        cursor = batch[-1].pk
-        for run in batch:
-            stamp = _legacy_source_time(run)
-            try:
-                inherited = taxonomy_source_time(
-                    (run.settings or {}).get("taxonomy") or {}
-                )
-            except AnalysisSourceExpired:
-                stamp = None
-            else:
-                stamp = oldest_source(stamp, inherited) if stamp else None
-            if stamp is None or stamp < cutoff:
-                counts["insight_runs"] += retire_insight_runs(
-                    [run.id], organization_id=organization_id
-                )
-            else:
-                InsightRun._base_manager.using("default").filter(
-                    id=run.id, source_created_at__isnull=True
-                ).update(source_created_at=stamp)
-    while True:
-        expired = (
-            InsightRun._base_manager.using("default")
-            .filter(organization_id=organization_id, source_created_at__lt=cutoff)
-            # Units stay after a run is marked deleted, so they no longer select
-            # it. A live run, or a deleted one still carrying a copied payload,
-            # is retired; retirement clears that payload, which ends the loop.
-            .filter(
-                Q(deleted=False)
-                | ~Q(result={})
-                | Q(settings__has_key="taxonomy")
-                | Q(progress__has_key="recent")
-            )
-        )
-        ids = list(
-            expired.order_by("source_created_at", "id").values_list("id", flat=True)[
-                :BATCH_SIZE
-            ]
-        )
-        if not ids:
-            break
-        counts["insight_runs"] += retire_insight_runs(
-            ids, organization_id=organization_id
-        )
+    counts["insight_runs"] = _expire_insights(organization_id, cutoff)
     counts["why_explanations"] = _expire_why_explanations(organization_id, cutoff)
     facts_expired = _expire_topic_facts(organization_id, cutoff)
     logger.info(
@@ -581,6 +528,101 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
         rows=facts_expired,
     )
     return counts
+
+
+def _insights_to_date(
+    organization_id, cutoff: datetime
+) -> Iterator[tuple[UUID, datetime | None]]:
+    """The organization's runs whose stored date is before ``cutoff`` or missing,
+    each with the date of the text it read itself. A run whose own date is
+    unknown has its stored one, and None without either."""
+    runs = (
+        InsightRun._base_manager.using("default")
+        .filter(organization_id=organization_id)
+        .annotate(
+            has_text=Exists(
+                InsightUnit.objects.filter(run_id=OuterRef("pk")).exclude(**_NO_TEXT)
+            )
+        )
+        # Units stay after a run is marked deleted, so they select only a live
+        # run; a deleted run is still picked up by its payload. Empty pending
+        # runs are not materialized copies yet.
+        .filter(
+            Q(source_created_at__lt=cutoff, deleted=False)
+            | Q(source_created_at__isnull=True, has_text=True, deleted=False)
+            | (
+                (Q(source_created_at__lt=cutoff) | Q(source_created_at__isnull=True))
+                & (
+                    ~Q(result={})
+                    | Q(settings__has_key="taxonomy")
+                    | Q(progress__has_key="recent")
+                )
+            )
+        )
+        .order_by("pk")
+    )
+    cursor = None
+    while True:
+        page = runs if cursor is None else runs.filter(pk__gt=cursor)
+        stored = dict(page.values_list("pk", "source_created_at")[:BATCH_SIZE])
+        if not stored:
+            return
+        cursor = next(reversed(stored))
+        own = _own_source_times(list(stored))
+        for run_id, date in stored.items():
+            yield run_id, own[run_id] or date
+
+
+def _compared_with_expired(organization_id) -> list[UUID]:
+    """The live runs that still show a comparison with a retired run."""
+    runs = InsightRun._base_manager.using("default").filter(
+        organization_id=organization_id
+    )
+    previous = {
+        run_id: str(previous_id)
+        for run_id, previous_id in runs.filter(
+            deleted=False, result__changes__has_key="previous_run_id"
+        ).values_list("pk", "result__changes__previous_run_id")
+        if previous_id
+    }
+    retired = {
+        str(run_id)
+        for run_id in runs.filter(
+            pk__in=_uuids(previous.values()), stage="expired", deleted=True
+        ).values_list("pk", flat=True)
+    }
+    return [run_id for run_id, before in previous.items() if before in retired]
+
+
+def _drop_comparison(run_id) -> None:
+    with transaction.atomic():
+        runs = InsightRun._base_manager.using("default").filter(id=run_id)
+        run = runs.select_for_update(of=("self",)).first()
+        if run is None or "changes" not in (run.result or {}):
+            return
+        own = {key: value for key, value in run.result.items() if key != "changes"}
+        runs.update(result=own, updated_at=timezone.now())
+
+
+def _expire_insights(organization_id, cutoff: datetime) -> int:
+    """Retire the runs that read text from before ``cutoff``, or text of unknown
+    age. A younger run keeps what it wrote. It loses the comparison with a run
+    that went, and gets its own date where it had taken over an older one.
+    Returns how many were retired."""
+    retired = 0
+    for run_id, date in _insights_to_date(organization_id, cutoff):
+        if date is None or date < cutoff:
+            retired += int(_retire_insight(run_id, organization_id))
+        else:
+            InsightRun._base_manager.using("default").filter(
+                Q(source_created_at__isnull=True) | Q(source_created_at__lt=cutoff),
+                id=run_id,
+            ).update(source_created_at=date)
+    # After every run of the organization, so that a night that broke off in the
+    # middle is made good by the next one.
+    for run_id in _compared_with_expired(organization_id):
+        _drop_comparison(run_id)
+    return retired
 
 
 # Where a saved change explanation keeps its example pair; of each of the

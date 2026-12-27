@@ -11,10 +11,11 @@ fit a category"."""
 
 import re
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
+from django.utils import timezone
 
 pytest.importorskip("ee.agenthub.insights")
 
@@ -1360,3 +1361,47 @@ def test_retry_failed_leaves_a_deleted_runs_units_alone(report, user, loaded):
     retried = pipeline.retry_failed(str(run.id))
     assert sorted(retried) == sorted(units.values_list("pk", flat=True))
     assert sorted(units.values_list("status", "error")) == [("pending", "")] * 3
+
+
+@pytest.mark.django_db(transaction=True)
+def test_an_expired_first_run_takes_no_younger_run_with_it(
+    report, user, model, loaded, monkeypatch
+):
+    """Every later run reuses the first one's categories and is compared with the
+    run before, and so it is saved with the date of the first one's oldest text.
+    Retention goes by what a run read itself."""
+    from tracer.services.analysis_retention import expire_analysis_data
+
+    now = timezone.now()
+    read = pipeline.load_units
+    runs = []
+    for days in (40, 20, 2):
+        arrived = now - timedelta(days=days)
+
+        def load_units(*args, _arrived=arrived):
+            texts = read(*args)
+            for text in texts.values():
+                text.source_created_at = _arrived
+                text.metrics["source_created_at"] = _arrived.isoformat()
+            return texts
+
+        monkeypatch.setattr(pipeline, "load_units", load_units)
+        themes = ids(order=6, human=6, refund=6, stock=6)
+        runs.append(run_report(report, user, themes, model=model)[0])
+    first, second, third = runs
+    assert {run.source_created_at for run in runs} == {now - timedelta(days=40)}
+    written = third.result
+
+    counts = expire_analysis_data(
+        organization_id=report.organization_id, cutoff=now - timedelta(days=30)
+    )
+
+    assert counts["insight_runs"] == 1
+    for run in runs:
+        run.refresh_from_db()
+    assert (first.deleted, first.result) == (True, {})
+    assert not second.deleted and second.result["categories"]
+    assert "changes" not in second.result
+    assert second.source_created_at == now - timedelta(days=20)
+    assert not third.deleted and third.result == written
+    assert third.result["changes"]["previous_run_id"] == str(second.id)
