@@ -77090,6 +77090,7 @@ export interface RcaTrailStepApi {
   fix?: string;
   /** @minLength 1 */
   confidence?: string;
+  suggested_questions?: string[];
 }
 
 export interface RcaSummaryApi {
