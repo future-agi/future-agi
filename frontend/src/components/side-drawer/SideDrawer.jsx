@@ -99,9 +99,7 @@ export default function SideDrawer({
       const opener = openerRef.current;
       openerRef.current = null;
       const find = () =>
-        opener && document.contains(opener)
-          ? opener
-          : (focusBackRef.current?.() ?? null);
+        opener?.isConnected ? opener : focusBackRef.current?.();
       const target = typeof document === "undefined" ? null : find();
       if (typeof target?.focus === "function") {
         target.focus();
