@@ -82,10 +82,10 @@ class Command(BaseCommand):
             return
 
         ids = [row["label_id"] for row in grouped]
-        labels_by_id = {
-            lbl.pk: lbl
-            for lbl in models.QuerySet(model=AnnotationsLabels).filter(pk__in=ids)
-        }
+        labels: list[AnnotationsLabels] = list(
+            models.QuerySet(model=AnnotationsLabels).filter(pk__in=ids)
+        )
+        labels_by_id = {lbl.pk: lbl for lbl in labels}
         reused_label_ids = set(
             Score.all_objects.filter(label_id__in=ids, deleted=False)
             .values_list("label_id", flat=True)
@@ -128,10 +128,10 @@ class Command(BaseCommand):
             )
 
     def _apply(self, label_ids: list[uuid.UUID]) -> None:
-        labels_by_id = {
-            lbl.pk: lbl
-            for lbl in models.QuerySet(model=AnnotationsLabels).filter(pk__in=label_ids)
-        }
+        labels: list[AnnotationsLabels] = list(
+            models.QuerySet(model=AnnotationsLabels).filter(pk__in=label_ids)
+        )
+        labels_by_id = {lbl.pk: lbl for lbl in labels}
         for label_id in label_ids:
             lbl = labels_by_id.get(label_id)
             if lbl is None:
