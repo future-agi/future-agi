@@ -176,6 +176,21 @@ def test_a_session_shows_the_latest_score_that_holds_an_answer(monkeypatch):
 
 @pytest.mark.parametrize("rows", [trace_rows, clickhouse_trace_rows])
 @pytest.mark.parametrize(
+    "label_type,values,average",
+    [("star", (1, 2, 2), 5 / 3), ("numeric", (0.7,), 0.7)],
+)
+def test_a_trace_shows_the_whole_average_and_of_how_many_answers(
+    monkeypatch, rows, label_type, values, average
+):
+    scores = [stored_score({"value": one}, label_type=label_type) for one in values]
+    entry = rows(monkeypatch, scores, label_type)["item-0"][LABEL]
+    assert entry["score"] == pytest.approx(average)
+    assert entry["count"] == len(values)
+    assert not [key for key in entry if key.startswith("_")]
+
+
+@pytest.mark.parametrize("rows", [trace_rows, clickhouse_trace_rows])
+@pytest.mark.parametrize(
     "label_type,value,cell",
     [
         ("text", {"value": "Too long"}, {"value": "Too long"}),

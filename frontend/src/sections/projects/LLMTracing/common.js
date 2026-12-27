@@ -889,6 +889,7 @@ export const generateAnnotationColumnsForTracing = (
       const displayName = metric?.name?.replace(/_/g, " ") || metricId;
       const outputType = metric?.annotationLabelType;
       const settings = metric?.settings || {};
+      const answerCount = (data) => data?.[metricId]?.count;
       const isExpanded =
         outputType === "text" || expandedMetrics.includes(metricId);
 
@@ -911,6 +912,7 @@ export const generateAnnotationColumnsForTracing = (
           cellRendererParams: {
             annotationType: outputType,
             isAverage: true,
+            answerCount,
             settings,
             originType: "Tracing",
           },
@@ -942,6 +944,7 @@ export const generateAnnotationColumnsForTracing = (
         cellRendererParams: {
           annotationType: outputType,
           isAverage: true,
+          answerCount,
           settings,
           originType: "Tracing",
         },
