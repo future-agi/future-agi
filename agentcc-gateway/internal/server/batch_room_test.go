@@ -175,3 +175,51 @@ func TestABatchThatDoesNotDecodeSaysWhy(t *testing.T) {
 		}
 	}
 }
+
+// Two batches ask for more items at once than max_in_flight. Together they run half of it.
+func TestItemsOfBatchesTakeHalfOfMaxInFlight(t *testing.T) {
+	items, end := make(chan struct{}, 100), make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "aaa") { // roomBatch
+			items <- struct{}{}
+			<-end
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"c","object":"chat.completion","model":"slow","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+	}))
+	defer up.Close()
+	cfg := config.DefaultConfig()
+	cfg.Server.MaxInFlight = 8
+	cfg.Providers["slow"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "sk-test", APIFormat: "openai", Models: []string{"slow"}, MaxConcurrent: 8, QueueTimeout: 200 * time.Millisecond}
+	srv, keys, _ := newCallerAPITestServerWith(t, up.URL, cfg)
+	defer close(end) // before the server stops, which waits for the items
+	keyOf := func(org string) string {
+		k, key := keys.Create(org, "owner", nil, nil, map[string]string{"org_id": org})
+		k.KeyType = "internal" // it uses the gateway's provider
+		return key
+	}
+	one, two := keyOf("one"), keyOf("two")
+	batch := strings.ReplaceAll(`{"max_concurrency":1000,`+roomBatch(3, 3, 3, 3, 3, 3, 3, 3, 3, 3)[1:], "gpt-4o-mini", "slow")
+	for range 2 {
+		if w := callerAPIReq(t, srv, http.MethodPost, "/v1/batches", one, batch); w.Code != http.StatusAccepted {
+			t.Fatalf("the batch = %d %s", w.Code, w.Body)
+		}
+	}
+	for range 4 {
+		select {
+		case <-items:
+		case <-time.After(clusterWait):
+			t.Fatal("the batches do not run half of max_in_flight at once")
+		}
+	}
+	for org, key := range map[string]string{"the same organization": one, "another organization": two} {
+		w := callerAPIReq(t, srv, http.MethodPost, "/v1/chat/completions", key, `{"model":"slow","messages":[{"role":"user","content":"hi"}]}`)
+		if w.Code != http.StatusOK {
+			t.Errorf("a call of %s = %d %s", org, w.Code, w.Body)
+		}
+	}
+	if len(items) > 0 {
+		t.Errorf("%d more items run", len(items))
+	}
+}

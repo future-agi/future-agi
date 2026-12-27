@@ -460,7 +460,7 @@ func (r *attemptRun) finish(resp any, usage *models.Usage, err error) {
 	if busy {
 		r.rc.Billing.BusyCredential = r.cred
 	}
-	if busy || !r.feedsHealth(outcome, class, origin) {
+	if busy || models.NotSent(err) || !r.feedsHealth(outcome, class, origin) {
 		return
 	}
 	// A stream's latency sample is its time to first chunk.

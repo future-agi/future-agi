@@ -694,6 +694,18 @@ func (ks *KeyStore) Get(id string) *APIKey {
 	return ks.byID[id]
 }
 
+// IsActiveForOrg reports whether the key with id exists, is active (not revoked
+// or expired), and belongs to orgID, all checked under the store lock.
+func (ks *KeyStore) IsActiveForOrg(id, orgID string) bool {
+	ks.mu.RLock()
+	defer ks.mu.RUnlock()
+	k := ks.byID[id]
+	if k == nil || !k.IsActive() {
+		return false
+	}
+	return k.Metadata["org_id"] == orgID
+}
+
 // List returns all canonical keys. Snapshot each before reading mutable fields.
 func (ks *KeyStore) List() []*APIKey {
 	ks.mu.RLock()
@@ -1466,9 +1478,10 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 			continue
 		}
 		if existing, exists := ks.byHash[sk.KeyHash]; exists {
-			// The key already holds this secret: a push may still end its
-			// previous secret early (TH-14033).
-			ks.shortenPreviousLocked(existing, sk)
+			// The key already holds this secret: apply any notice updates to
+			// its previous secret, prefix, and expiry without waiting for the
+			// next periodic walk.
+			ks.applyNoticeUpdateLocked(existing, sk)
 			continue
 		}
 
@@ -1476,8 +1489,9 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		if id == "" {
 			id = newKeyID()
 		}
-		// A secret rotation: the same key under a new hash (TH-14033).
-		if existing := ks.byID[id]; existing != nil && sk.PrevExpiresAt != nil {
+		// A secret rotation: the same key under a new hash (either with a
+		// grace expiry or naming the replaced hash directly).
+		if existing := ks.byID[id]; existing != nil && isRotationNotice(existing, sk) {
 			if ks.rotateLocked(existing, sk) {
 				added++
 			}

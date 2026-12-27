@@ -48,7 +48,7 @@ func TestAssistants_ReadEveryText(t *testing.T) {
 		{"tool outputs", ToolOutputs([]byte(`{"tool_outputs":[{"tool_call_id":"c1","output":"o1"},{"tool_call_id":"c2","output":"o2"}]}`)),
 			[]string{"tool: o1", "tool: o2"}},
 		{"vector store search", VectorStoreSearch([]byte(`{"query":["q1","q2"]}`)), []string{"user: q1", "user: q2"}},
-		{"embedContent", GeminiEmbedContent([]byte(`{"content":{"parts":{"text":"p"}},"title":"t"}`)).View, []string{"user: p", "user: t"}},
+		{"embedContent", GeminiEmbedContent([]byte(`{"content":{"parts":{"text":"p"}},"title":"t"}`), "m").View, []string{"user: p", "user: t"}},
 	} {
 		got := readView(t, tc.v)
 		if strings.Join(got, "|") != strings.Join(tc.want, "|") {
@@ -113,7 +113,7 @@ func TestAssistants_ReadTheTools(t *testing.T) {
 // The Messages and generateContent views have a chat answer.
 func TestViews_SayWhichHaveNoChatAnswer(t *testing.T) {
 	var noAnswer = []models.PassThroughRequest{
-		AnthropicCountTokens([]byte(`{}`)), GeminiCountTokens([]byte(`{}`), "m"), GeminiEmbedContent([]byte(`{}`)),
+		AnthropicCountTokens([]byte(`{}`)), GeminiCountTokens([]byte(`{}`), "m"), GeminiEmbedContent([]byte(`{}`), "m"),
 	}
 	for _, v := range noAnswer {
 		if _, ok := v.(models.NoChatAnswer); !ok {

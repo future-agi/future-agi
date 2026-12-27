@@ -27,6 +27,7 @@ import TracingControls from "src/sections/projects/LLMTracing/TracingControls";
 import AlertDateRangeStrip from "../AlertDateRangeStrip";
 import {
   alertChartSeriesName,
+  computeStaticChartBounds,
   getAlertChartXAxisRange,
   getCompareChartConfig,
   getDefaultDateRange,
@@ -194,11 +195,10 @@ export default function AlertsSheetView() {
 
       if (selectedThresHoldType === "static") {
         const values = data?.result?.map((res) => res?.value) || [];
-        let max = values.length ? Math.max(...values, 100) : 100;
-        let min = values.length ? Math.min(...values) : 0;
-
-        min = Math.max(0, Math.floor(min * 0.9));
-        max = Math.ceil(max * 1.1);
+        const { min, max } = computeStaticChartBounds(values, [
+          alertRuleDetails?.criticalThresholdValue,
+          alertRuleDetails?.warningThresholdValue,
+        ]);
 
         // A level saved as infinity or not-a-number comes with its words and
         // no number, and draws no line.

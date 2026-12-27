@@ -36,6 +36,9 @@ var defaultCreditWait = creditWait{first: 2 * time.Second, longest: 30 * time.Se
 // the others again, one at a time.
 type places struct {
 	wait creditWait
+	// gate has the places of all batches. A place here comes with one there.
+	gate   *sharedPlaces
+	tenant string
 
 	mu         sync.Mutex
 	most       int // max_concurrency
@@ -77,7 +80,7 @@ func (p *places) take(ctx context.Context, stop <-chan struct{}) bool {
 		ended = true
 	default:
 	}
-	if !ended {
+	if !ended && p.gate.take(ctx, stop, p) {
 		return true
 	}
 	p.mu.Lock()
@@ -102,11 +105,12 @@ func (p *places) next() {
 
 // release gives back the place of an item that has its result.
 func (p *places) release(paid bool) {
+	p.gate.leave(p)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.running--
 	if paid {
-		p.refusedAt, p.pause, p.over = time.Time{}, 0, false
+		p.refusedAt, p.pause, p.paused, p.over = time.Time{}, 0, false, false
 	}
 	p.answered++
 	if p.answered >= p.need {
@@ -134,6 +138,7 @@ func (p *places) refused() bool {
 		p.over, p.open = true, p.most
 		return false
 	}
+	p.gate.leave(p)
 	p.triedAgain++
 	p.running--
 	if p.opened { // too early: open the next one later

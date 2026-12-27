@@ -64,8 +64,13 @@ type ChatCompletionRequest struct {
 	// SchemaAsBefore and AsBefore mark the earlier form of an attempt: every adapter
 	// sends the schema of its answer, and everything else, as it did before the gateway
 	// added anything to a client's request (added_parts.go).
+	// ToolsAsBefore is the same for the schemas of its functions alone.
 	SchemaAsBefore bool `json:"-"`
-	AsBefore       bool `json:"-"`
+	ToolsAsBefore  bool `json:"-"`
+	// ToolWords keeps how the functions go to Gemini, so that a hold, a note and an
+	// attempt ask it once (gemini_tool_schema.go). nil works, too.
+	ToolWords *ToolWords `json:"-"`
+	AsBefore  bool       `json:"-"`
 
 	Model               string          `json:"model"`
 	Messages            []Message       `json:"messages"`
@@ -642,6 +647,14 @@ type Message struct {
 	// on OpenAI-compatible responses. Managed requests refuse this response-only
 	// field: priced input images must use the bounded content-part shape.
 	Images json.RawMessage `json:"images,omitempty"`
+	// Option marks the text of an option of a picture or sound call in the view that the
+	// checks read (requestview). A provider reads it beside what the caller says, so the
+	// rules on the length, the language and the topic of that do not count it.
+	Option bool `json:"-"`
+	// Sample marks an Option that has numbers of persons in it by chance: a picture or a
+	// sound in base64, which is long too, or an identifier of a user. The checks on personal
+	// data and on injected instructions pass it over.
+	Sample bool `json:"-"`
 }
 
 // MessageAudio is generated chat audio (or an ID-only reference to prior audio).

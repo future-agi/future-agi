@@ -14,12 +14,21 @@ from tracer.services.score_analytics import (
 DEFAULT_WINDOW_DAYS = 30
 
 
+class _OffsetPreservingDateTimeField(serializers.DateTimeField):
+    """Preserve an incoming aware offset instead of normalizing to default TZ."""
+
+    def enforce_timezone(self, value):
+        if timezone.is_aware(value):
+            return value
+        return super().enforce_timezone(value)
+
+
 class ScoreAnalyticsQuerySerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     label_id = serializers.UUIDField(required=False)
     compare_label_id = serializers.UUIDField(required=False)
-    start_date = serializers.DateTimeField(required=False)
-    end_date = serializers.DateTimeField(required=False)
+    start_date = _OffsetPreservingDateTimeField(required=False)
+    end_date = _OffsetPreservingDateTimeField(required=False)
     score_source = serializers.ChoiceField(
         choices=[source.value for source in ScoreSource], required=False
     )

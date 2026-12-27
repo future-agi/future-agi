@@ -153,3 +153,11 @@ func ErrEndedBeforeCall(ctx context.Context) *APIError {
 	}
 	return ErrRequestTimeout("request timed out before provider call")
 }
+
+// ErrEndedBeforeSend is ErrEndedBeforeCall for a call whose adapter had sent nothing
+// (APIError.NotSent).
+func ErrEndedBeforeSend(ctx context.Context) *APIError {
+	err := ErrEndedBeforeCall(ctx)
+	err.NotSent = true
+	return err
+}

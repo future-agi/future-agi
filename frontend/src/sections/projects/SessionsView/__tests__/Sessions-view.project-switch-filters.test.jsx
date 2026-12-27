@@ -26,7 +26,7 @@ vi.mock("notistack", async (importOriginal) => ({
   enqueueSnackbar: harness.toast,
 }));
 vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ role: "Admin", user: {} }),
+  useAuthContext: () => ({ role: "Admin", user: { id: "u-1" } }),
 }));
 vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
 vi.mock("react-router", async (importOriginal) => ({
@@ -118,6 +118,10 @@ vi.mock("src/api/project/project-detail", () => ({
   useGetProjectDetails: () => ({ data: { source: "traces" } }),
 }));
 vi.mock("src/api/project/saved-views", () => ({
+  classifySavedViewError: () => ({ kind: "unknown" }),
+  useGetSavedViews: () => ({ data: { custom_views: [] } }),
+  useGetWorkspaceSavedViews: () => ({ data: { custom_views: [] } }),
+  useRefreshSavedViews: () => vi.fn(),
   useUpdateSavedView: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateWorkspaceSavedView: () => ({ mutate: vi.fn(), isPending: false }),
 }));
@@ -157,11 +161,11 @@ describe("SessionsView project switch resets filters", () => {
 
   it("clears project A saved filters when switching to project B with no saved filters, and loads project C saved filters", async () => {
     localStorage.setItem(
-      "observe-sessions-filters-project-a",
+      "observe-sessions-filters-u-1-workspace-1-project-a",
       JSON.stringify({ extra_filters: [aliceFilter] }),
     );
     localStorage.setItem(
-      "observe-sessions-filters-project-c",
+      "observe-sessions-filters-u-1-workspace-1-project-c",
       JSON.stringify({ extra_filters: [bobFilter] }),
     );
 

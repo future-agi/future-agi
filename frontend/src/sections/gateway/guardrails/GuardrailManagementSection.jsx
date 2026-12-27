@@ -20,6 +20,7 @@ import {
 } from "../hooks/useConfigPatch";
 import { useOrgConfig } from "../providers/hooks/useOrgConfig";
 import GuardrailConfigTab from "../settings/GuardrailConfigTab";
+import { badCheckTimeout } from "../settings/valueProblems";
 import {
   enabledChecksMissingCredentials,
   MODEL_GUARDRAIL_CHECKS,
@@ -53,6 +54,10 @@ const GuardrailConfigurationTab = () => {
     MODEL_GUARDRAIL_CHECKS,
   );
   const hasMissingCredentials = missingCredentialChecks.length > 0;
+  // The field says what is wrong with the timeout.
+  const saveBlocked =
+    hasMissingCredentials ||
+    badCheckTimeout(guardrailData, orgConfig?.guardrails);
 
   const handleChange = (updated) => {
     setLocalGuardrails(updated);
@@ -64,7 +69,7 @@ const GuardrailConfigurationTab = () => {
   // stored shape, _policy and credentials. Only the guardrails are sent, so
   // this page puts no other setting back that was changed since it was opened.
   const handleSave = () => {
-    if (hasMissingCredentials) return;
+    if (saveBlocked) return;
     const guardrails = guardrailsForSave(
       localGuardrails,
       orgConfig?.guardrails,
@@ -135,7 +140,7 @@ const GuardrailConfigurationTab = () => {
                 variant="contained"
                 color="primary"
                 onClick={handleSave}
-                disabled={saveConfig.isPending || hasMissingCredentials}
+                disabled={saveConfig.isPending || saveBlocked}
               >
                 {saveConfig.isPending ? "Saving…" : "Save and activate"}
               </Button>

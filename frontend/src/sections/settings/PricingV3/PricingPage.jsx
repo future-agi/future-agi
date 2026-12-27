@@ -49,10 +49,12 @@ import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/CustomDialog";
 import ConfirmDowngrade from "src/pages/dashboard/settings/ConfirmDowngrade";
+import InvoiceDetailsHint from "./InvoiceDetailsHint";
 
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
+import { formatUsdCents } from "src/sections/common/format/money";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { canonicalEntries } from "src/utils/utils";
 import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
@@ -60,7 +62,10 @@ import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCust
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
 import PendingCancelNotice from "src/sections/settings/BillingV2/PendingCancelNotice";
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
+import BankPaymentNotice from "./BankPaymentNotice";
+import { forgetBankPayment, goToTheBank, useBankPayment } from "./bankPayment";
 import CardProblemNotice from "./CardProblemNotice";
+import LatePaymentNotice from "./LatePaymentNotice";
 import SalesPlanCard from "./SalesPlanCard";
 import PlanSetupNotice from "./PlanSetupNotice";
 import {
@@ -110,15 +115,19 @@ import {
   billingDay,
   downgradeNotice,
   errorReason,
+  otherChanges,
 } from "./planChange";
 import {
   annualPlanSavings,
   annualSavingsLabel,
   catalogPlansByKey,
+  joinWithAnd,
   resolveOneTimeCreditTerms,
   resolvePlanIntervalQuote,
   securityPackFeatureLabels,
+  securityPackKeeps,
 } from "./pricingV2Catalog";
+import SecurityPackEnds from "./SecurityPackEnds";
 import SingleSignOnNotice from "./SingleSignOnNotice";
 import YearlyChangeDialog from "./YearlyChangeDialog";
 import { isPaidByTheYear, yearlyChangeOffer } from "./yearlyChange";
@@ -149,12 +158,36 @@ function storageBillingNote(storage) {
 
 // ── Pricing V2 catalog helpers ─────────────────────────────────────────────
 
+// One part of what is charged today, under the sum. Named to the cent, as on the
+// invoice.
+function ChargePart({ label, amount }) {
+  return (
+    <Stack direction="row" justifyContent="space-between" mt={0.5}>
+      <Typography variant="caption" color="text.secondary">
+        {label}
+      </Typography>
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        {amount}
+      </Typography>
+    </Stack>
+  );
+}
+
+ChargePart.propTypes = { label: PropTypes.string, amount: PropTypes.string };
+
 // For a window without an amount. A saved payment method is charged at once;
 // only without one does Stripe's page open first.
 const CHARGED_ON_CONFIRM =
   "The exact amount cannot be shown here right now. Your saved payment method is charged as soon as you confirm.";
 const CHARGED_ON_CONFIRM_IF_SAVED =
   "The exact amount cannot be shown here right now. If you have a saved payment method, it is charged as soon as you confirm. If not, Stripe shows the amount before you pay.";
+
+const PLAN_UNKNOWN =
+  "It is not known whether your plan was changed. Please check your plan here before you choose it again.";
 
 const V2_PLAN_KEYS = ["developer", "team", "business", "enterprise"];
 const V2_ADDON_KEYS = ["security_pack", "sandbox_burst"];
@@ -173,11 +206,11 @@ const removeAddonRequest = (key) =>
 // The bank wants the customer to confirm the payment, so nothing has changed
 // yet. Sends them to the confirmation page, or passes on the server's message
 // when there is none. True when the reply was such a request.
-function handlePaymentConfirmation(result) {
+function handlePaymentConfirmation(result, what) {
   if (result?.requires_action !== true) return false;
   const confirmUrl = result.checkout_url || result.hosted_invoice_url;
   if (confirmUrl) {
-    window.location.href = confirmUrl;
+    goToTheBank(confirmUrl, what);
   } else {
     enqueueSnackbar(
       result.message || "Your bank needs you to confirm this payment.",
@@ -195,12 +228,6 @@ function isV2AddonKey(key, pricingV2) {
     return catalogAddons.some((addon) => addon?.key === key);
   }
   return false;
-}
-
-function joinWithAnd(items) {
-  if (items.length <= 1) return items.join("");
-  if (items.length === 2) return `${items[0]} and ${items[1]}`;
-  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
 const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -1569,7 +1596,8 @@ export default function PricingPage() {
             );
             return;
           }
-          if (handlePaymentConfirmation(result)) return;
+          if (handlePaymentConfirmation(result, bought)) return;
+          forgetBankPayment();
           enqueueSnackbar("Plan upgraded successfully!", {
             variant: "success",
           });
@@ -1704,13 +1732,15 @@ export default function PricingPage() {
         // The browser can show this page again as it was left: it must not wait
         // for the purchase from before, and nothing is being set up for this one.
         endPurchase();
-        savePurchase({
+        const bought = {
           plan: payload.plan,
           interval: payload.billing_interval,
           before: String(data?.plan_v2 || "").toLowerCase(),
-          cap: data?.hard_cap_usd,
-        });
-        window.location.href = result.checkout_url;
+        };
+        savePurchase({ ...bought, cap: data?.hard_cap_usd });
+        if (!handlePaymentConfirmation(result, bought)) {
+          window.location.href = result.checkout_url;
+        }
         return result;
       }
       return result;
@@ -1719,7 +1749,8 @@ export default function PricingPage() {
     onMutate: () => setCardProblem(null),
     onSuccess: (result) => {
       if (result?.checkout_url) return;
-      if (handlePaymentConfirmation(result)) {
+      const bought = { plan: result?.plan, before: data?.plan_v2 };
+      if (handlePaymentConfirmation(result, bought)) {
         closeUpgradeDialog();
         return;
       }
@@ -1735,6 +1766,7 @@ export default function PricingPage() {
       }
       // Chosen again, or another plan, while the page still waited.
       endPurchase();
+      forgetBankPayment();
       enqueueSnackbar("Plan updated successfully!", { variant: "success" });
       announceLimitOf(result);
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
@@ -1743,6 +1775,15 @@ export default function PricingPage() {
       closeUpgradeDialog();
     },
     onError: (err) => {
+      if (!isRefusal(err)) {
+        // No answer, or a fault in the middle: it can have been changed and paid.
+        enqueueSnackbar(errorReason({ result: err?.result }, PLAN_UNKNOWN), {
+          variant: "warning",
+        });
+        readPlanAgain();
+        closeUpgradeDialog();
+        return;
+      }
       if (showChangeError(err, "Upgrade failed")) closeUpgradeDialog();
     },
   });
@@ -1785,10 +1826,16 @@ export default function PricingPage() {
         return;
       }
       const result = res.data?.result;
-      if (handlePaymentConfirmation(result)) {
+      const bought = {
+        addon: plan,
+        before: data?.plan_v2,
+        packs: data?.burst_packs,
+      };
+      if (handlePaymentConfirmation(result, bought)) {
         closeDialog();
         return;
       }
+      forgetBankPayment();
       // The reply's own `plan` is the plan the add-on sits on.
       const addonName = data?.addons?.find((a) => a.key === plan)?.display_name;
       enqueueSnackbar(`${addonName || "Add-on"} add-on activated!`, {
@@ -1819,6 +1866,7 @@ export default function PricingPage() {
       axios.post(endpoints.settings.v2.removeAddon, removeAddonRequest(plan)),
     meta: { errorHandled: true },
     onSuccess: (res, plan) => {
+      forgetBankPayment();
       const action = res?.data?.result?.action;
       const removedImmediately =
         plan === "security_pack" ||
@@ -1884,6 +1932,7 @@ export default function PricingPage() {
         : axios.post(endpoints.settings.v2.downgradeToFree, {}),
     meta: { errorHandled: true },
     onSuccess: (res) => {
+      forgetBankPayment();
       const { message, variant } = downgradeNotice(res?.data?.result);
       enqueueSnackbar(message, { variant });
     },
@@ -2018,13 +2067,37 @@ export default function PricingPage() {
     forgetPurchase();
     setPurchase(null);
   }, [purchase, isPlanThere]);
-  const planSetupNotice = isWaitingForPlan && (
+  // Bought by a colleague, or in another window, and not there yet.
+  const setUpByOthers = purchase ? null : data?.plan_being_set_up;
+  const bankPayment = useBankPayment(data);
+  const isAnyPlanAwaited = Boolean(setUpByOthers || bankPayment);
+  useEffect(() => {
+    if (!isAnyPlanAwaited) return undefined;
+    const timer = setInterval(
+      () => queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY }),
+      15_000,
+    );
+    return () => clearInterval(timer);
+  }, [isAnyPlanAwaited, queryClient]);
+  const planSetupNotice = isWaitingForPlan ? (
     <PlanSetupNotice isLate={isPurchaseLate} isDone={purchase.isDone} />
+  ) : setUpByOthers ? (
+    <PlanSetupNotice
+      planOfOthers={
+        catalogPlansByKey(data.pricing_v2)[setUpByOthers.plan]?.display_name ||
+        "A new plan"
+      }
+    />
+  ) : (
+    bankPayment && (
+      <BankPaymentNotice url={bankPayment.url} onClose={forgetBankPayment} />
+    )
   );
   // Off only while the page can expect the answer. After that the purchase can
   // have ended at the bank, and these buttons are the way there.
   const arePlansLocked =
-    isWaitingForPlan && !isPurchaseLate && !purchase.canChooseAgain;
+    Boolean(setUpByOthers) ||
+    (isWaitingForPlan && !isPurchaseLate && !purchase.canChooseAgain);
 
   if (isLoading) {
     return (
@@ -2124,6 +2197,31 @@ export default function PricingPage() {
         ? explicitCurrentTier
         : null;
   const dialogAddon = addons.find((a) => a.key === addonDialog.plan);
+  // Of the Security Pack, by the server: had before it, or from another pack.
+  const rightsThatStay = Array.isArray(data?.security_pack_rights_that_stay)
+    ? data.security_pack_rights_that_stay
+    : [];
+  const removedPack = previewState.data?.removed_addons?.find?.(
+    (one) => one.addon === "security_pack",
+  );
+  const packKeeps = securityPackKeeps(
+    addons.find((a) => a.key === "security_pack"),
+    data?.pricing_v2,
+    rightsThatStay,
+  );
+  const packEndNotice = removedPack && (
+    <>
+      {packKeeps && (
+        <Typography variant="caption" data-testid="security-pack-keeps">
+          {packKeeps}
+        </Typography>
+      )}
+      {!rightsThatStay.includes("saml_sso") && (
+        <SingleSignOnNotice removedOn={removedPack.effective_date} />
+      )}
+    </>
+  );
+  const changesWithPlan = otherChanges(previewState.data);
   const isDialogLoading = addonMutation.isPending || removeMutation.isPending;
   const storageNote = storageBillingNote(data?.pricing?.storage);
 
@@ -2191,6 +2289,8 @@ export default function PricingPage() {
       )}
 
       {planSetupNotice}
+
+      <LatePaymentNotice payment={data?.late_payment} />
 
       {planChangeLocked && (
         <Alert severity="info" sx={{ mb: 3 }}>
@@ -2889,9 +2989,38 @@ export default function PricingPage() {
                     fontWeight={600}
                     sx={{ fontVariantNumeric: "tabular-nums" }}
                   >
-                    {fCurrency(previewState.data.estimated_charge_today_usd)}
+                    {formatUsdCents(
+                      previewState.data.estimated_charge_today_usd,
+                    )}
                   </Typography>
                 </Stack>
+                {Boolean(
+                  previewState.data.unused_plan_usd ||
+                    previewState.data.other_today_usd,
+                ) && (
+                  <Box data-testid="upgrade-charge-parts">
+                    <ChargePart
+                      label={`${previewState.data.target_plan_display_name} for the rest of this period`}
+                      amount={formatUsdCents(
+                        previewState.data.new_plan_today_usd,
+                      )}
+                    />
+                    {previewState.data.unused_plan_usd > 0 && (
+                      <ChargePart
+                        label={`Unused time on ${previewState.data.current_plan_display_name}`}
+                        amount={`-${formatUsdCents(previewState.data.unused_plan_usd)}`}
+                      />
+                    )}
+                    {Boolean(previewState.data.other_today_usd) && (
+                      <ChargePart
+                        label="Earlier changes, account credit, discounts and tax"
+                        amount={formatUsdCents(
+                          previewState.data.other_today_usd,
+                        )}
+                      />
+                    )}
+                  </Box>
+                )}
                 <Stack
                   direction="row"
                   justifyContent="space-between"
@@ -2955,38 +3084,39 @@ export default function PricingPage() {
                     ))}
                   </Alert>
                 )}
-              {Array.isArray(previewState.data.lost_features) &&
-                previewState.data.lost_features.length > 0 && (
-                  <Box data-testid="upgrade-lost-features">
+              {packEndNotice}
+              {changesWithPlan.length > 0 && (
+                <Box data-testid="upgrade-lost-features">
+                  <Typography
+                    variant="caption"
+                    fontWeight={600}
+                    display="block"
+                  >
+                    Features changing
+                    {previewState.data.effective_date
+                      ? ` effective ${previewState.data.effective_date}`
+                      : ""}
+                    :
+                  </Typography>
+                  {changesWithPlan.map((item) => (
                     <Typography
+                      key={item}
                       variant="caption"
-                      fontWeight={600}
+                      color="text.secondary"
                       display="block"
                     >
-                      Features changing
-                      {previewState.data.effective_date
-                        ? ` effective ${previewState.data.effective_date}`
-                        : ""}
-                      :
+                      • {item}
                     </Typography>
-                    {previewState.data.lost_features.map((item) => (
-                      <Typography
-                        key={item}
-                        variant="caption"
-                        color="text.secondary"
-                        display="block"
-                      >
-                        • {item}
-                      </Typography>
-                    ))}
-                  </Box>
-                )}
+                  ))}
+                </Box>
+              )}
             </Stack>
           ) : (
             <Alert severity="info" sx={{ my: 1 }}>
               {previewState.error || CHARGED_ON_CONFIRM_IF_SAVED}
             </Alert>
           )}
+          {!upgradeDialog.isLower && <InvoiceDetailsHint />}
         </DialogContent>
       </CustomDialog>
 
@@ -3144,7 +3274,9 @@ export default function PricingPage() {
                   <Stack spacing={0.5} data-testid="addon-proration-preview">
                     <Typography variant="body2" fontWeight={600}>
                       Estimated charge today:{" "}
-                      {fCurrency(previewState.data.estimated_charge_today_usd)}
+                      {formatUsdCents(
+                        previewState.data.estimated_charge_today_usd,
+                      )}
                       {previewState.data.next_renewal_date
                         ? ` · Renews ${previewState.data.next_renewal_date}`
                         : ""}
@@ -3185,16 +3317,21 @@ export default function PricingPage() {
                 color="text.secondary"
                 fontWeight={"500"}
               >
-                {addonDialog.plan === "security_pack"
-                  ? `Removing Security Pack turns off ${joinWithAnd(
-                      securityPackFeatureLabels(dialogAddon, data?.pricing_v2),
-                    )} immediately. Unused time is prorated on your next invoice.`
-                  : "Your add-on will remain active until the end of the current billing period"}
+                {addonDialog.plan === "security_pack" ? (
+                  <SecurityPackEnds
+                    addon={dialogAddon}
+                    pricingV2={data?.pricing_v2}
+                    staying={rightsThatStay}
+                  />
+                ) : (
+                  "Your add-on will remain active until the end of the current billing period"
+                )}
               </Typography>
             </Box>
           )}
           {addonDialog.action === "remove" &&
-            addonDialog.plan === "security_pack" && <SingleSignOnNotice />}
+            addonDialog.plan === "security_pack" &&
+            !rightsThatStay.includes("saml_sso") && <SingleSignOnNotice />}
           {addonDialog.action === "add" &&
             addonDialog.plan === "security_pack" && (
               <Typography
@@ -3220,21 +3357,23 @@ export default function PricingPage() {
 
       <ConfirmDowngrade
         open={downgradeOpen}
-        onClose={() => {
-          setDowngradeOpen(false);
+        onClose={() => setDowngradeOpen(false)}
+        // Not before: the title and the text would change while it closes.
+        onExited={() =>
           setPreviewState({
             loading: false,
             data: null,
             error: null,
             unavailable: false,
-          });
-        }}
+          })
+        }
         onConfirm={handleDowngradeConfirm}
         isLoading={removeMutation.isPending || downgradeMutation.isPending}
         preview={previewState.data}
         previewLoading={previewState.loading}
         previewError={previewState.error}
         previewUnavailable={previewState.unavailable}
+        removedAddonsNotice={packEndNotice}
       />
     </Box>
   );

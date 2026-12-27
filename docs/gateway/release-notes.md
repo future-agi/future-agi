@@ -7,6 +7,32 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The tool search finds the tools that a key can call
+
+- `POST /v1/tools/search` and `GET /v1/tools` knew the catalogue of apps only. A key can
+  call a tool of the catalogue only when its organization has connected the app, and the
+  tools of the organization's own servers were missing.
+- The tools that the MCP endpoint offers the key come first now, in the search those that
+  share a word with the question. Access rules, the key's tool lists and reviews count as
+  on that endpoint.
+- Each entry has `callable`: whether the key can call it on the MCP endpoint by its
+  `full_name`. `own_tool_count` is how many such tools there are. `own_tools_unknown` is
+  there when they could not be read.
+- `total_matched` is the number to page `GET /v1/tools` by. `tool_count` and `totalTools`
+  count the catalogue alone.
+- `connector` also takes the ID of a server of the organization.
+- `POST /v1/tools/execute` still runs nothing. For a tool of the organization it says where
+  to call it.
+
+Proof: `TestTheCallersOwnToolsAreFoundFirst`, `TestTheCatalogIsStillSearched`,
+`TestOwnToolsKeepToTheFiltersOfASearch`, `TestAListHasTheCallersOwnToolsFirst`,
+`TestOfferedToolsAreThoseOfTheMCPEndpoint`, `TestASearchWithoutAMatchIsAnEmptyList`,
+`TestToolsRoutesHaveTheOrganizationsOwnTools`.
+
+**Who notices:** agents and programs that search for a tool there. A search still answers
+with at most `top_k` tools, so entries of the catalogue that no key can call may give way.
+**What to do:** nothing. To see only what a key can call, keep the entries with `callable`.
+
 ### A call on credits that ended before it was settled is charged later
 
 - A call on credits that ended before it was settled is charged later, once. When the
@@ -72,6 +98,17 @@ without cluster mode for `redis.address`.
 
 Proof: `TestARedisInClusterModeGetsAWarning`.
 
+### Reading an answer of an MCP tool takes less processor time
+
+- Reading an answer of an MCP tool takes less processor time. What the gateway accepts
+  and refuses, and how it says so, did not change.
+
+**Who notices:** nobody. **What to do:** nothing.
+
+Proof: `TestPlainTextStepChangesNoResult`, `TestPlainTextStepAtTheEndOfARead`,
+`TestAPartOfAnAcceptedTextKeepsItsResult`,
+`TestAPartOfAnAcceptedTextKeepsEveryLimit`, `TestAPartHasTheLimitsOfTheWholeText`.
+
 ### A cost counts once on a budget when the answer of Redis is lost
 
 - When the gateway adds a cost to a budget and Redis does not answer, the gateway can
@@ -132,8 +169,19 @@ Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps
   a model does not make it another one, unless the provider lists it so: then the policy
   reads the listed name. A second provider of the model that an alias stands for is not
   checked again.
-- On `/v1/responses` a policy reads the name that the caller asked for, also when it is an
-  alias of another model. A second provider of that model is not checked again.
+- On `/v1/responses` a policy reads the name that the caller asked for. A rule that denies a
+  model by its name also holds for the name under which the call is sent: for a model that is
+  asked for with its provider in front (`provider/model`), and for an alias of another model.
+  A second provider of that model is not checked again.
+- What a rule refuses by the asked name stays refused. A rule that allows the asked name
+  alone still answers the call, and so do most rules about the length or the form of a name.
+- An alias is a setting of the gateway itself (`routing.targets`, or a conditional route), for
+  keys that may use its own providers (key type `internal`). When a rule allows the alias
+  and not the model behind it, the timeline of the request in the log says so. That is no
+  match: the request does not count as triggered, no alert is raised, and the headers of the
+  answer do not show it.
+- A policy that warns or logs, or is only watched, counts a match for such a call too: the
+  headers of the answer name the check, and a warning can raise the guardrail alert.
 - A fallback model that the policy refuses ends the request with 403. It is not tried
   again at another provider, and no other fallback model is tried after it.
 - A policy that is only watched runs its checks for the second model on chat and on
@@ -155,12 +203,21 @@ Proof: `TestKeyPolicy_KeepsItsDecisionForWhatTheGatewayWrites`,
 `TestKeyPolicy_ChecksASecondModelOnEveryAPI`,
 `TestKeyPolicy_ASecondCheckReadsWhatTheCallerSent`,
 `TestKeyPolicy_AnotherChangeAfterTheCheckIsNotLetThrough`,
-`TestKeyPolicy_RefusesRoutingFieldsThatItCannotCheckBeforeTheCall`.
+`TestKeyPolicy_RefusesRoutingFieldsThatItCannotCheckBeforeTheCall`,
+`TestKeyPolicy_ResponsesReadsTheRoutedModelToo`,
+`TestKeyPolicy_ResponsesReadsTheRoutedModelWithoutItsProvider`,
+`TestARuleThatNamesTheRoutedModelIsToldFromAListOfAllowedOnes`,
+`TestTheWalkOverARuleSaysWhatItsCasesSay`, `TestARuleAboutTheFormOfANameNamesNoModel`,
+`TestALongRuleIsReadAndAskedQuickly`, `TestTheMemoryOfThePatternsHasALimit`,
+`test_a_note_beside_a_match_is_no_trigger`.
 
 **Who notices:** organizations with an enforced policy that blocks on a key, whose
-calls were refused with `input_guardrail_unsupported`. **What to do:** nothing. An
-application that sends routing fields for OpenRouter with such a key leaves them
-out, or uses a key without the policy.
+calls were refused with `input_guardrail_unsupported`; and organizations whose policy
+has a rule that denies a model by its name, while an application asks for that model on
+`/v1/responses` as `provider/model` or by an alias: the rule holds for that call too.
+**What to do:** nothing in the first case. In the second, take the model out of the rule if
+such calls may go on. An application that sends routing fields for OpenRouter with such a
+key leaves them out, or uses a key without the policy.
 
 ### A changed gateway key takes effect on every gateway
 
@@ -251,6 +308,64 @@ Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
 **Who notices:** companies that make keys through the API with a limit. **What to do:**
 check the numbers that your program sends: they count now for each new key.
 
+### Options of picture and sound calls reach the provider
+
+- `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/speech/stream` and
+  `/v1/audio/transcriptions` send more of what the caller asks for to OpenAI and Azure:
+  the fields that these providers document, such as `background`, `output_format`,
+  `moderation`, `instructions`, `chunking_strategy` and `include[]`. Before, they were left
+  out without a word.
+- **Everything else is left out as before**, and the response header
+  `x-agentcc-translation-drops` names it. That holds for a field that the provider does not
+  document, and for every such field at another host, also one with OpenAI's API.
+- A provider can ask for all of them, for a proxy or a server of your own: with **Send all
+  picture and sound options** in its advanced connection settings on the **Providers** page,
+  or with `pass_unknown_options: true` in the API or the gateway's config file. Then each
+  field goes out as it came, and the answer of that server is the answer. It is off until
+  somebody turns it on. A gateway of the release before does not know the setting: it keeps
+  the settings that it had when somebody turns it on, until it reads all of them again.
+- Left out and named as well are fields that make a call cost more than the gateway
+  records: `svg`, each `output_format` but `png`, `jpeg` and `webp`, `frame_count`,
+  `frame_duration_ms`, `partial_images` and `known_speaker_references[]`, and with these the
+  `known_speaker_names[]` that belong to them.
+- When OpenAI or Azure refuses one of these fields by its name, with 400 or 422, the call is
+  made once more without it. When another one is refused then, it is made a last time
+  without any of them, as before. The header names what was left out. Any other refusal is
+  the answer after one call.
+- The gateway's own fields, `session_id` and `agent` and `omega` in `metadata`, are not
+  sent on, as on chat. Nor are the fields that choose a provider on chat, such as `models`
+  and `provider`, and `extra_body`.
+- Guardrails read the free texts among the options that are sent, such as `instructions`,
+  and rewrite them where the provider reads them. A setting such as `webp` or `low` is not
+  read, nor is a picture or a sound as a data address. PII detection and the check on
+  injected instructions do not read a picture or a sound in base64, nor `safety_identifier`,
+  as they do not read `user`. Rules on the length, the language and the topic of a request
+  judge its prompt or input alone, as before.
+- A picture with `stream: true` is answered with the events of the API
+  (`image_generation.completed`), made when the whole answer is there. Before, the answer
+  was one JSON object, which the client libraries read as a stream without events.
+- A transcript with `stream: true` is answered with events too (`transcript.text.delta`,
+  `transcript.text.done`, and `transcript.text.segment` for one with speakers) when they
+  carry all of it. One with the times of its words, segments, its language or log
+  probabilities, one as text, `srt` or `vtt`, and each of a model with `whisper` in its
+  name is answered whole, as before.
+- `/v1/audio/speech/stream` packs the sound in pieces of its own, so `stream_format` is
+  left out there.
+
+Proof: `TestMediaOptionsReachTheProvider`, `TestAnEntryCanGetEveryField`,
+`TestAMediaCallIsNotRefusedForItsOptions`, `TestARefusalOfTheContentIsNotAskedAgain`,
+`TestAPictureThatCostsMoreIsNotAskedFor`, `TestTwoRefusedOptionsCostNoPicture`,
+`TestAMediaCallThatAsksForAStreamGetsEvents`,
+`TestAnAnswerThatEventsCannotCarryStaysWhole`, `TestTheGatewaysOwnFieldsStayHere`,
+`TestChecksReadTheTextsOfMediaOptions`, `TestSettingsAreNoTexts`,
+`TestSpeechRecordsTheInstructionsThatWereSent`.
+
+**Who notices:** programs that send such options to OpenAI or Azure: they work now, and an
+option can change what the provider charges on the organization's own key. Organizations
+with guardrails: such options are sent and checked now, so a blocked word in an option such
+as `instructions` refuses the call. **What to do:** a program that sends `stream: true` with
+a picture or a transcript and reads the answer as one JSON object leaves `stream` out.
+
 ### One agent run is found at once in a large request log
 
 - Opening one agent run read every request of the organization, and stopping one read
@@ -299,6 +414,72 @@ Proof: `test_an_old_value_deletes_nothing_until_it_is_saved_again`,
 to start, tick "When I save, start deleting logs older than … days" beside the number and
 save, or send `privacy.retention.request_log_days` once more through `update-config`. To
 keep all logs, do nothing or clear the field.
+
+### A tag budget counts every request that carries its tag
+
+- A budget for the tag `season:winter` counts a request that sends it in the header
+  `x-agentcc-tags: season:winter`, in its metadata (`x-agentcc-metadata:
+{"season": "winter"}`, or `metadata` in the body), or with a gateway key that has
+  the metadata `tag:season` = `winter`. Before, it counted only a metadata entry named
+  `tag:season`, which no guide described, so such a budget stayed at zero and blocked
+  nothing. A request that carries the tag in several ways counts once.
+- The header counts on every route, also on `/v1/messages`, `/v1/responses`, Gemini and
+  speech, which did not read it before. Chat still refuses tags that are not valid. The
+  other routes leave them out and serve the request, as before. A batch does not pass its
+  own headers on: each of its calls needs the tag in its metadata. An async job, which
+  only the operator's own keys can start, still counts by `tag:<name>` alone when jobs
+  are shared through Redis.
+- **A tag budget from before the update refuses nothing new by itself.** It counts all
+  these requests from the update on and shows the spend, but it blocks or throttles
+  them only after somebody has changed it and saved, or let it. Until then it holds what
+  it held before, and the Budgets page says so: "Blocks only tag:season". What was
+  counted since the update counts at once when it is saved. A budget that only warns
+  needs no save. Once saved, a budget stays so, also when an older version of the
+  settings is put back or brings a removed budget back.
+- **In the period of the update** a saved budget can let through more than its limit, at
+  most twice that. Requests with `tag:<name>` from before the update stand in one count
+  and the others in a second one, and each is held to the limit by itself. The page shows
+  the larger of the two. With the next period both start again from zero, so this ends
+  there. For a budget with the period "total" it does not end: set its limit with that in
+  mind.
+- Budgets shows what the gateway counted for each tag. Before, it showed no amount. With
+  Redis that is the count of the whole period; requests that were counted only since the
+  update are in it from the update on. Without Redis a gateway counts in its own memory.
+  When it was started inside the period, the page shows no amount and says from when it
+  counts. A gateway that gets a Redis for the first time counts there from then on.
+- A member who opens Budgets no longer reads "0% used" for the organization's budget.
+  In the default workspace a member reads the organization's spend, as in Analytics,
+  from the request logs that are still kept. Elsewhere the page says that only an Owner
+  or Admin sees it.
+- `GET /agentcc/gateways/default/config/` has `waiting_tag_budgets`: the tag budgets that
+  count and do not block yet. `GET /agentcc/spend-summary/` answers an Owner or Admin
+  with `tag_spend` and `tag_spend_since`, and a member of the default workspace with
+  `organization_spend`. On the gateway, `GET /-/orgs/{org_id}/budgets/tags` has the
+  spend of each tag budget.
+- **The settings can still be read by the release before**, when you go back to it or
+  while both run. Which budgets were saved is stored apart from the settings, in a new
+  table that the older app does not read. There, tag budgets hold what they held before;
+  after the next update they hold as saved. A gateway that is still the older one gets
+  the settings without the mark, and the save says so. For going back past a migration
+  see `FI_ALLOW_UNKNOWN_MIGRATIONS` in `INSTALLATION.md`; if you undo the migration
+  instead, each tag budget waits for a save again.
+- Tag budgets in the gateway's own config file (`budgets.tags`) count as before, only a
+  metadata entry named `tag:<name>`.
+
+Proof: `TestATagBudgetHoldsEveryRequestWithItsTag`,
+`TestATagInTheHeaderCountsOnEveryRoute`,
+`TestATagBudgetFromBeforeCountsThemAndRefusesWhatItDidBefore`,
+`TestARequestWithATagInSeveralWaysCountsOnce`, `TestTheSpendOfATagIsTheLargerCount`,
+`TestAGatewayWithoutASharedLedgerSaysFromWhenItCounts`,
+`test_only_a_save_of_the_budget_itself_marks_it`,
+`test_an_older_gateway_gets_the_settings_without_the_mark`,
+`test_a_member_reads_the_organizations_spend_where_analytics_shows_it`.
+
+**Who notices:** companies with a budget for a tag. **What to do:** to let a budget from
+before block, open Gateway settings, Org config, Budgets, Tag budgets, choose "Let it
+block all" and save; or send `"request_tags": true` in the budget's entry through
+`update-config`. Look at the spend first: a budget that is already past its limit blocks
+from the save on.
 
 ### The key self-check says what the key's budget has spent
 
@@ -373,6 +554,23 @@ Proof: `TestSavedRulesActAsTheAppSays`,
 **Who notices:** programs that save expression rules or patterns. **What to do:**
 correct what the answer names. For older checks, open Guardrails > Rules and
 Guardrails > Policies.
+
+### A guardrail policy of a key sees the model in Google's format too
+
+- On `generateContent` and `streamGenerateContent`, when a provider in Google's format gets
+  the request as it was written, a key's policy reads the model under which it is sent. A
+  rule that allows a model lets its calls through there, and one that denies a model refuses
+  them, as on the other APIs. The organization's own checks see the model on `embedContent`
+  as well.
+- The gateway's own log has one line for each key when its policy first refuses such a call
+  for its model.
+
+Proof: `TestAPolicyReadsTheModelOnEveryRoute`,
+`TestTheFirstRefusalOfAModelInGooglesFormatIsLogged`.
+
+**Who notices:** organizations with a policy on a key, or a check of their own, that has a
+rule on the model, while an application calls the gateway in Google's format. **What to do:**
+take the model out of the rule if calls that it denies may go on there.
 
 ### Daily caps cannot be turned on by API either
 
@@ -723,13 +921,20 @@ Proof: `catalog.test.js`, `SiemExportDrawer.test.jsx`, `GeneralTab.siem.test.jsx
   that was sent with it, exact to a minute. Calls from before this version do not count.
 - When a server refused such a token, agents were told to connect their account, which
   nobody has there. They are told now that the server refused its stored credential, that
-  it has expired, or that the gateway could not connect with it, and who can replace it.
-  The code is `auth_required`, as before.
+  it has expired, was changed or removed, or that none is stored, and who can put that
+  right. For a server that does not answer they are told that it may be down. The code is
+  `auth_required`, as before.
+- A server can take such a token when the gateway connects and refuse it later, for example
+  when the token runs out. A call that gets a 401 then is answered in the same way, with
+  `auth_required`. It was `upstream_error` with the server's text.
 
-Proof: `TestStoredCredentialIsNamedAsThat`, `TestLastUseOfAStoredCredential`.
+Proof: `TestStoredCredentialIsNamedAsThat`,
+`TestAStoredCredentialRefusedInACallIsNamedAsThat`, `TestLastUseOfAStoredCredential`.
 
 **Who notices:** Owners and Admins, and people whose agents use such a server. **What to
 do:** before you revoke a credential with no last use, wait until its agents have run.
+Update the app before the gateway or together with it: an older app shows "failed" for a
+server whose credential has expired or was removed.
 
 ### The Webhooks page says when nothing is sent
 
@@ -932,8 +1137,10 @@ in the gateway's settings.
   second after it, or sends more than 10 MiB, it goes out as it came, without the field: a
   `charged` in it is then the provider's own word. In a stream that is held for a check it
   waits for the settlement all the same.
-- An error that is no JSON goes out as it came. So does the event of any other call, at once:
-  we charge nothing for that.
+- An error that is no JSON goes out as it came, and so does one whose `metadata` is a text or
+  a list. So does the event of any other call, at once: we charge nothing for that.
+- A stream that is held for a check goes out whole once the check has passed it. Before, one
+  that ended within some bytes of the 10 MiB that a held stream can have could arrive empty.
 - With `x-agentcc-include-metadata`, `/v1/responses` keeps at most 10 MiB of what a provider
   sends after its last event. With more, the stream goes out as it came, without the
   metadata.
@@ -943,7 +1150,8 @@ in the gateway's settings.
 Proof: `TestACallOnCreditsSaysWhetherItWasCharged`,
 `TestACallOnAnOwnKeySaysWhoseKeyItWas`, `TestARefusalBeforeACallSaysThatItIsFree`,
 `TestARefusalUnderAPolicySaysWhetherItWasCharged`,
-`TestACallOnAPrepaidKeySaysWhetherItsBalanceWasTaken`.
+`TestACallOnAPrepaidKeySaysWhetherItsBalanceWasTaken`,
+`TestAHeldStreamIsNotCutAfterItsChecks`.
 
 **Who notices:** programs that ask again after an error. **What to do:** ask again
 without a second charge when `charged` is `false` and `own_key` is not there.
@@ -1172,11 +1380,16 @@ each batch that has to run.
 - A batch that the gateway ended early says why, for example that the gateway
   stopped while it ran. One whose requests all failed says that. Before, both
   read "Batch failed." and nothing else.
+- A job that runs says how many of its requests have completed and failed so far. The
+  page read "Not reported" until the job had ended. `GET /v1/batches/{id}` and
+  `GET /-/batches/{id}` have the numbers as `counts` while a batch runs, as the
+  listings do. After its end they stand in `summary`, as before.
 - `GET /agentcc/gateways/{id}/config/` has `batch.result_retention_s`, and the
   API contract of `get-batch` names `expires_at` and `error_code`, which the
   gateway already sent.
 
-Proof: `BatchJobsTab.kept.test.jsx`,
+Proof: `BatchJobsTab.kept.test.jsx`, `BatchJobsTab.counts.test.jsx`,
+`TestClusterBatchGetAndListAnswerTheSameOnEveryReplica`,
 `test_config_read_passes_through_gateway_batch_settings`.
 
 **Who notices:** everyone who reads batch jobs in the console. **What to do:**
@@ -1514,6 +1727,18 @@ Proof: `TestMemoryHoldsNoResultThatRedisHas`, `TestNoResultIsLostWhenRedisMisses
 `TestABatchEndsWithAResultOfEachItem`, `TestABatchWhoseResultsRedisLostEndsWithErrors`,
 `TestABatchThatTheStoreLostStartsNoOtherItem`.
 
+### Items of batches take at most half of `server.max_in_flight`
+
+Items of batches take at most half of `server.max_in_flight`, and those of one
+organization at most half of a `server.max_in_flight_per_org` that is set. An eighth of
+these places is kept for organizations that run few items. An item above that waits for
+its turn, so a batch can take longer. With `max_in_flight: 0` nothing changes.
+
+Proof: `TestBatchesRunHalfOfMaxInFlight`, `TestItemsOfBatchesTakeHalfOfMaxInFlight`,
+`TestWhichItemGetsAFreePlace`, `TestASmallBatchIsNotSlowBesideALargeOne`,
+`TestALargeBatchGoesOnWhileSmallOnesKeepComing`, `TestBatchesLeaveTheirPlaces`,
+`TestAnEighthOfThePlacesIsForTenantsWithFewItems`.
+
 ### A key check no longer waits behind large requests
 
 - The gateway decodes only a few large request bodies at once: one fewer than it
@@ -1546,6 +1771,24 @@ Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 wait, and some get this 503.
 **What to do:** nothing. If you see that 503 often, give the gateway more CPU.
 
+### Large answers of MCP tools and A2A agents take turns too
+
+- Large answers of MCP tools and A2A agents take turns too, as large answers of providers
+  do (see the next section). Small answers do not wait.
+- The gateway holds no turn while it waits for a tool, an agent or the caller. It refuses
+  no answer because of a turn.
+- The lease of a stored task is renewed until its text is made.
+
+**Who notices:** callers that get many large answers at the same moment can wait longer for
+some of them. **What to do:** nothing.
+
+Proof: `TestTheStepsOfALargeToolAnswer`, `TestLargeToolAnswersWaitForTheirTurn`,
+`TestNoPlaceIsHeldWhileAToolCallWaits`,
+`TestAToolAnswerIsChargedWhenItsCallerLeavesTheLine`,
+`TestASmallToolAnswerPassesALargeOneThatWaits`,
+`TestATaskThatRunsOnTakesTheTurnsOfItsRequest`,
+`TestTheResultInARecordAndATraceTakesTurns`, `TestALeaseIsRenewedWhileItsTaskWaits`.
+
 ### Large answers take turns
 
 - The gateway decodes large answers one after another, as many at once as it has
@@ -1565,6 +1808,22 @@ Proof: `TestLargeAnswersWaitForTheirTurnOnEveryRoute`,
 
 **Who notices:** nobody has to change anything.
 **What to do:** nothing.
+
+### An answer that waits to be read takes less memory
+
+- An answer that waits to be read takes less memory, for example a stream whose client
+  reads slowly. On a gateway with a small memory limit, a very large answer from a
+  distant provider can take longer to arrive.
+- With a high memory limit (`GOMEMLIMIT`) nothing changes.
+
+Proof: `TestAnUnreadAnswerHoldsWhatSuitsTheMemory`,
+`TestEveryClientThatCallsModelsUsesTransport`.
+
+**Who notices:** a gateway with a small memory limit that gets very large answers over
+a slow line.
+**What to do:** nothing in most cases. If a very large image or audio answer now ends at
+a time limit, raise the memory limit of the gateway, or both
+`server.default_request_timeout` and the `default_timeout` of that provider.
 
 ### Long lists count for the memory they use
 
@@ -1676,6 +1935,34 @@ Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInpu
 **Who notices:** a gateway with many requests with long lists at the same time.
 **What to do:** nothing.
 
+### Gemini sees what the schema of a function says with a reference
+
+- Gemini refuses many keywords of JSON Schema in a function's parameters, and the
+  gateway takes them out. An argument with `$ref`, as Pydantic and Zod write it for an
+  enumeration, reached the model without its type and its values. Now the gateway says
+  the same in words that Gemini takes: a reference stays, with what it leads to once in
+  `$defs`, a `const` is an `enum` of one, `["string","null"]` stays, and a whole number
+  over 0 is one from 1.
+- What is still missing (`not`, `if`, `patternProperties`, other limits, several types
+  at once, a reference that leads to no definition) is named as `tool_schema_unsupported`
+  in `x-agentcc-translation-drops`.
+- When Gemini refuses a request with such a schema (HTTP 400 or 422), it goes out once
+  more with the functions exactly as before, and for an hour at once. After a 500, or when
+  the answer took too long, that holds for five minutes. It holds for one model at one
+  address, so Vertex AI and the Gemini API are asked apart, and for functions alone: the
+  schema of an answer stays as it is. The refused call costs nothing.
+- `x-agentcc-max-cost-usd` and the amount that is held count what goes out at each address.
+- Google's page for Vertex AI names `$ref` and `$defs` among what a function can have. The
+  Gemini API's page names no keywords. The gateway was tried with a stand-in, not with
+  Google itself.
+- The examples in a tool of a Messages client (`input_examples`) have a place in
+  Anthropic's own API only. Elsewhere the answer names `input_examples_unsupported`.
+- **Who notices:** agents with tools on Gemini and Vertex, also on the bill. The part that
+  was left out counts as input at each call now. A function is about as long as the client
+  wrote it: one of 4,100 characters, with a definition of 1,000 characters that is used at
+  100 places, went out with 1,100 and goes out with 4,100. **What to do:** nothing, or
+  shorten the description of a tool that a model does not need in full.
+
 ### The answers of agents and of text to speech have a size limit
 
 - The answer of an A2A agent can have up to 10 MiB, as the answer of a provider, and its
@@ -1774,6 +2061,15 @@ Proof: `TestTranslateRequest_MergesManyToolMessages`,
 
 **Who notices:** agents that call many tools in one turn with a model on Bedrock.
 **What to do:** nothing.
+
+### Files that a call to Claude on Bedrock names by address have a limit
+
+- Files that a chat call to Claude on Amazon Bedrock names by address now count toward
+  a limit for one call, and their download ends with the call.
+
+Proof: `TestNamedFilesHaveOneLimitTogether`, `TestADownloadEndsWithItsCall`.
+
+**Who notices:** callers that send such files. **What to do:** nothing.
 
 ### Claude Code works with failover, retries, fallbacks and routing strategies
 
@@ -2291,6 +2587,33 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### PII detection can find phone numbers of other countries, and IBANs with spaces
+
+- The check found phone numbers in the forms of the US only, and an IBAN only when it was
+  written without spaces. A rule with the new setting **Phone numbers of all countries, and
+  IBANs with spaces** also finds a number of another country when it starts with `+` and the
+  country code, in the usual groupings (`+34 612 345 678`, `+44 (0)20 7946 0958`,
+  `+49 30 / 1234567`, `+4915123456789`), and an IBAN in groups of four when its check digits
+  are right.
+- **A rule that exists goes on as it is**, also when something else of it is edited. A new
+  rule from the page starts with the setting on, and it can be turned on for an old one.
+  In the config file and the API it is `international_formats: true` in the check's
+  `config`; without it nothing changes. A save with a new value that is neither true nor
+  false is refused.
+- It does not find a number without the `+` or with `00` before it, one of less than nine
+  digits, and nine digits written whole. A day behind a `+` (`+2026-12-26 10:20`) is no
+  phone number, and neither is a number with a decimal point and no other sign, such as a
+  place on a map (`+46.86008365`) or a phone number that is written so (`+44.2079460958`).
+  A long amount with a `+` and spaces between its thousands can have the length of a phone
+  number, and is taken for one then.
+
+Proof: `TestNumbersOfOtherCountries`, `TestNoNumberOfTheUSIsLost`,
+`TestARuleWithoutTheKeyFindsWhatItFound`, `internationalFormats.test.jsx`,
+`test_a_new_setting_that_is_neither_on_nor_off_is_refused`.
+
+**Who notices:** nobody by the update alone. **What to do:** turn the setting on for a rule
+that has to find these numbers.
+
 ### Checks on an answer run to their end
 
 - A check on an answer runs to its end, within its own time limit, also when the
@@ -2788,6 +3111,54 @@ Proof: `agentcc/tests/test_org_config_list_pages.py`,
 faster. A script that sent `limit` to this endpoint now gets that many
 versions, or a 400 above 100; it was ignored before. **What to do:** such a
 script must follow `next_before_version`, or leave `limit` out.
+
+### Email alerts say when a mail server's certificate cannot be verified
+
+An email alert over SMTP with TLS works as `docs/gateway/alerts.md` describes: when the
+certificate of the mail server cannot be verified, nothing is sent, and the alert and
+**Send test** say why. This holds for a new alert, and for one that exists once its host,
+port, username, password or TLS changes. Until then it goes on as it is, whatever else is
+edited, and a notice above **Email alerts** says what to do.
+
+Proof: `test_email_alert_certificate.py`.
+
+**Who notices:** companies whose mail server has a certificate of an authority of their
+own, or one that has ended. **What to do:** set `SSL_CERT_FILE` for the service that sends
+alerts, then use **Send test**.
+
+### Email alerts send every event, also those of the cooldown
+
+- **Error Occurred**, **Guardrail Triggered** and **Budget Exceeded:** what came while the
+  cooldown of an alert ran was lost. It goes out together now, in one email within a
+  minute after the cooldown, as the page always said. The first event is sent at once, as
+  before.
+- A failed send is tried again after 5 minutes, and then less and less often, up to once
+  an hour. The event was lost with the first failure.
+- **Send test** starts no cooldown any more, and none stops it. The first real event after
+  a test was never sent. A test that works also ends the wait after a failed send.
+- A used-up budget is told once for its period, as with webhooks, and not once for each
+  cooldown. An email names each budget that was used up since the last one, up to ten,
+  and the next email names the rest: what the gateway said, the time, the key, the request
+  and the model. A budget counts as told when the mail server or the provider confirmed the
+  email. After a send that failed, or that a restart cut off, it is named again.
+- A mail server or provider that has the whole email and is slow to answer does not get it
+  again. The alert and **Send test** say then that it is not confirmed yet.
+- A save writes what was changed. Events that come while an alert is saved are kept. When
+  somebody else moved the alert to another mail server or provider since the form was
+  opened, a password or an API key typed there is not saved, and the page says why.
+- Events that an alert no longer names, and those that waited when it was switched off, are
+  not sent.
+- When a mail server cannot be reached, refuses the password or refuses the message, the
+  page says which. Emails have a date and an id.
+- The card says that no such email comes while request logging is off. A Viewer finds its
+  buttons switched off; the server refused them.
+
+Proof: `test_events_in_the_cooldown_go_out_together_in_the_next_email`,
+`test_a_test_email_leaves_the_cooldown_alone`, `test_email_alert_waiting.py`,
+`EmailAlertDialog.test.jsx`, `EmailAlertDialog.R7Alerts.test.jsx`.
+
+**Who notices:** everybody with an email alert for these events.
+**What to do:** nothing.
 
 ### The cost of a background response is booked when its answer is read
 
@@ -5017,6 +5388,73 @@ organization sets `enabled: true`. Nothing else changes: managed calls still
 need `tools.managed.enabled`, an account and credit (`402` when credit is
 short, `503 managed_billing_unavailable` with no account), are held and
 settled as before, and respect `max_cost_usd_per_call`.
+
+### A save of a Virtual MCP bundle changes only what it names
+
+- What a save does not name stays as it is. What a connector's own server hides,
+  denies or lists for approval counts in the bundle from the next save on.
+- The approval rule of a virtual server has a new list, `also_tools`, for
+  `require: write` and `require: destructive`. The tools in it wait for approval
+  beside those that the rule holds, for example one that only reads. A `tools`
+  list beside these two rules has no effect, as before.
+- A name with a star on one connector's own server, such as `*` or `*delete*`, is
+  about the tools of that connector. Before, a save applied it to every connector
+  of the bundle.
+- What a connector's own server denies or lists for approval holds for the same
+  connector with an account too, whichever form of the tool's name the list uses,
+  also when that server gives the tool another name. For a name over 64 signs a client
+  sees the first 55 and a checksum. When such a list has that short form, the bundle
+  holds or refuses every tool of the connector whose name begins like it. A list that
+  allows tools opens none by the short form in a bundle that has the connector with an
+  account: write the tool's full name there.
+- The answer of a save has two new lists, and the bundle builder says what is in
+  them: `closed_tools`, the tools that the bundle refuses since that save, to everybody
+  or to some callers, and `waiting_tools`, the tools that it put on the bundle's
+  approval list. A name with a star stands for some or all of the tools that it fits.
+  When a list has more than 100 names with a star, `closed_tools` can also name a tool
+  that was closed before.
+- When a connector's own server has thousands of names with a star and thousands of
+  tools with another name, the rest of these names holds for all of these tools.
+- An access rule of the bundle can allow the same tools of one connector as a rule on
+  that connector's own server, and every tool of each other connector the bundle has at
+  that time. A save takes such a rule for one that a save wrote: a connector that comes
+  in, or comes back, is allowed in it too. To keep one closed, deny its tools in the
+  bundle, for example `jira/*`.
+- `require_approval_for_write: false` alone does not switch off the rule of a
+  bundle that asks for writes: it is answered 409 `bundle_approval_rule_on`.
+
+Proof: `TestW5ApprovalPolicy`, `test_a_list_that_another_rule_left_has_no_effect`,
+`test_a_save_says_what_it_closed_and_what_waits`, `test_random_histories`,
+`test_what_an_own_server_denies_or_holds_is_so_with_an_account_too`,
+`test_a_list_uses_the_name_that_a_client_sees`,
+`test_a_list_uses_the_short_form_of_a_long_name`,
+`test_long_lists_take_no_time`,
+`test_a_connector_that_comes_later_is_open_like_the_others`,
+`test_the_list_goes_out_of_every_virtual_server_at_once`,
+`test_is_not_dropped_by_a_page_that_does_not_know_it`.
+
+**Who notices:** organizations that use a name with a star on the own server of one
+connector, that hide a tool on a connector's own server while a bundle still shows it,
+that list a tool for approval there which runs in a bundle until now, or whose programs
+switch a bundle's approval off. **What to do:** to refuse a tool on every connector,
+write the name on the bundle itself, under Gateway > Connectors & MCP > MCP servers &
+bundles, Virtual servers. A tool that a save hid stays hidden in the bundle: to have it
+back, show it on the connector's own server and take it out of the bundle's hidden
+tools there. A program that switches approval off sends
+`approval_policy: {"mode": "none"}`.
+
+**Update the app and the gateway together, and go back with both together.** An older
+gateway refuses the push of a configuration that has `also_tools`, takes the rest at
+its next regular load, and lets the tools in that list run without a yes. An older app
+refuses such a configuration as a whole: the model calls of that organization are
+answered 503, and its gateway settings cannot be saved. **Before going back**, look for
+`also_tools` under `mcp.virtual_servers` in the organization's configuration, and take
+it out of every virtual server that has it in one call of
+`POST /agentcc/gateways/default/update-config/`:
+`{"mcp": {"virtual_servers": {"team": {"approval": {"also_tools": null}}, "jira": {"approval": {"also_tools": null}}}}}`.
+The tools in the list then run without a yes. The same call works in the older app.
+There a save of one bundle after the other does not: each is refused while another
+virtual server still has the list.
 
 ### A virtual bundle, the managed tools switch or a guardrail policy sync no longer loses a config save made at the same moment
 

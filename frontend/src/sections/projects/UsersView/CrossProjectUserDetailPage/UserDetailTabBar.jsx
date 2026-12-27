@@ -25,6 +25,7 @@ import {
   SAVED_VIEWS_KEY,
 } from "src/api/project/saved-views";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import { useSearchParams } from "react-router-dom";
 import { carryUserDetailDateWindow } from "./userDetailDateWindow";
 
@@ -51,6 +52,7 @@ const FIXED_TABS = [
 //   subTab + filter/display state so clicking one jumps to that subTab and
 //   restores its config via the parent's imperative api refs.
 const UserDetailTabBar = ({ activeTab, onTabChange }) => {
+  const { canEdit } = useObserveProjectPermissions();
   const { data: savedViewsData } =
     useGetWorkspaceSavedViews(USER_DETAIL_TAB_TYPE);
   const customViews = useMemo(
@@ -238,6 +240,11 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
             onTabChange?.("sessions", "sessions");
           }
         },
+        onError: (err) =>
+          enqueueSnackbar(
+            getRequestErrorMessage(err, "Failed to delete view"),
+            { variant: "error" },
+          ),
       });
     },
     [
@@ -370,51 +377,56 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
             onContextMenu={(x, y, id) => setRenamingId(id)}
             onRenameSubmit={handleRenameSubmit}
             onRenameCancel={() => setRenamingId(null)}
+            canManage={canEdit}
           />
         ))}
       </Box>
 
-      <CustomTooltip
-        show
-        title="Save current view"
-        placement="bottom"
-        arrow
-        size="small"
-        type="black"
-      >
-        <ButtonBase
-          data-create-view-btn
-          onClick={(e) => setSaveViewAnchor(e.currentTarget)}
-          sx={{
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            height: 26,
-            width: 26,
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: "4px",
-            bgcolor: "background.paper",
-            flexShrink: 0,
-            "&:hover": { bgcolor: "background.neutral" },
-          }}
+      {canEdit && (
+        <CustomTooltip
+          show
+          title="Save current view"
+          placement="bottom"
+          arrow
+          size="small"
+          type="black"
         >
-          <Iconify
-            icon="solar:add-linear"
-            width={14}
-            sx={{ color: "text.primary" }}
-          />
-        </ButtonBase>
-      </CustomTooltip>
+          <ButtonBase
+            data-create-view-btn
+            onClick={(e) => setSaveViewAnchor(e.currentTarget)}
+            sx={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              height: 26,
+              width: 26,
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: "4px",
+              bgcolor: "background.paper",
+              flexShrink: 0,
+              "&:hover": { bgcolor: "background.neutral" },
+            }}
+          >
+            <Iconify
+              icon="solar:add-linear"
+              width={14}
+              sx={{ color: "text.primary" }}
+            />
+          </ButtonBase>
+        </CustomTooltip>
+      )}
 
-      <SaveViewPopover
-        anchorEl={saveViewAnchor}
-        open={Boolean(saveViewAnchor)}
-        onClose={() => setSaveViewAnchor(null)}
-        onSave={handleSaveViewConfirm}
-        isLoading={isSavingView}
-        existingNames={customViews.map((v) => v.name)}
-      />
+      {canEdit && (
+        <SaveViewPopover
+          anchorEl={saveViewAnchor}
+          open={Boolean(saveViewAnchor)}
+          onClose={() => setSaveViewAnchor(null)}
+          onSave={handleSaveViewConfirm}
+          isLoading={isSavingView}
+          existingNames={customViews.map((v) => v.name)}
+        />
+      )}
     </Box>
   );
 };
