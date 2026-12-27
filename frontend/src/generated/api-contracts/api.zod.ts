@@ -202342,14 +202342,14 @@ export const TracerTopicsTranscriptListResponse = zod.object({
     timeline: zod.array(
       zod.object({
         turn: zod.number(),
-        role: zod.enum(["user", "agent", "tool"]),
+        role: zod.enum(["user", "agent", "tool", "other"]),
         status: zod.enum(["ok", "error", "broke"]),
       }),
     ),
     turns: zod.array(
       zod.object({
         index: zod.number(),
-        role: zod.enum(["user", "agent", "tool"]),
+        role: zod.enum(["user", "agent", "tool", "other"]),
         text: zod.string(),
         tool: zod.union([
           zod.object({
@@ -202992,7 +202992,9 @@ export const TracerTopicsRootCauseCreateResponse = zod.object({
 /**
  * A topic's units in the window: three examples that cover how they
 end, every unit newest first, the units that ended badly with 14 days
-of counts, or just their ids.
+of counts, or just their ids. A unit that was deleted is no row, also
+while its reading is not removed yet; the page and the ids keep its
+place.
  */
 export const TracerTopicsSessionsListParams = zod.object({
   topic_id: zod.string(),

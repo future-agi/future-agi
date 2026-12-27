@@ -88433,6 +88433,7 @@ export const TopicTranscriptTimelineApiRole = {
   user: "user",
   agent: "agent",
   tool: "tool",
+  other: "other",
 } as const;
 
 export type TopicTranscriptTimelineApiStatus =
@@ -88457,6 +88458,7 @@ export const TopicTranscriptTurnApiRole = {
   user: "user",
   agent: "agent",
   tool: "tool",
+  other: "other",
 } as const;
 
 export type TopicTranscriptToolApiStatus =

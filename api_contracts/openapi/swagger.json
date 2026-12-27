@@ -155483,7 +155483,7 @@
         "/tracer/topics/{topic_id}/sessions/": {
             "get": {
                 "operationId": "tracer_topics_sessions_list",
-                "description": "A topic's units in the window: three examples that cover how they\nend, every unit newest first, the units that ended badly with 14 days\nof counts, or just their ids.",
+                "description": "A topic's units in the window: three examples that cover how they\nend, every unit newest first, the units that ended badly with 14 days\nof counts, or just their ids. A unit that was deleted is no row, also\nwhile its reading is not removed yet; the page and the ids keep its\nplace.",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -155603,6 +155603,12 @@
                         }
                     },
                     "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
@@ -402307,7 +402313,8 @@
                     "enum": [
                         "user",
                         "agent",
-                        "tool"
+                        "tool",
+                        "other"
                     ]
                 },
                 "status": {
@@ -402388,7 +402395,8 @@
                     "enum": [
                         "user",
                         "agent",
-                        "tool"
+                        "tool",
+                        "other"
                     ]
                 },
                 "text": {

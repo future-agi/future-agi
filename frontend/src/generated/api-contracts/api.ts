@@ -171979,9 +171979,14 @@ export type tracerTopicsSessionsListResponse409 = {
   status: 409;
 };
 
+export type tracerTopicsSessionsListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
 export type tracerTopicsSessionsListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 409>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 409 | 503>;
 };
 
 export type tracerTopicsSessionsListResponseSuccess =
@@ -171994,6 +171999,7 @@ export type tracerTopicsSessionsListResponseError = (
   | tracerTopicsSessionsListResponse403
   | tracerTopicsSessionsListResponse404
   | tracerTopicsSessionsListResponse409
+  | tracerTopicsSessionsListResponse503
   | tracerTopicsSessionsListResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -172029,7 +172035,9 @@ export const getTracerTopicsSessionsListUrl = (
 /**
  * A topic's units in the window: three examples that cover how they
 end, every unit newest first, the units that ended badly with 14 days
-of counts, or just their ids.
+of counts, or just their ids. A unit that was deleted is no row, also
+while its reading is not removed yet; the page and the ids keep its
+place.
  */
 export const tracerTopicsSessionsList = async (
   topicId: string,
