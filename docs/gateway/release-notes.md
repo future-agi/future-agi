@@ -7,6 +7,20 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### Counting tokens does not use up a limit of tokens per minute
+
+- `POST /v1/messages/count_tokens` and Gemini's `countTokens` use none of a limit of tokens
+  per minute: not the organization's, a key's or a provider's. A prompt larger than the
+  whole limit can be counted too. That is how v1.68 does it.
+- A count is still a request: it counts toward a limit of requests per minute, and it is
+  refused with 429 while other calls have used up the tokens of the minute.
+
+**Who notices:** programs that count the tokens of a prompt before they send it, such as
+coding agents, under a limit of tokens per minute.
+**What to do:** nothing.
+
+Proof: `TestMultiScope_TokenCountsUseNoTokens`, `TestR7RoutesAnthropicCountTokensUsesNoTokens`.
+
 ### The tool search finds the tools that a key can call
 
 - `POST /v1/tools/search` and `GET /v1/tools` knew the catalogue of apps only. A key can
