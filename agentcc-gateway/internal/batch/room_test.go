@@ -18,7 +18,10 @@ type testRoom struct {
 	kept atomic.Int64
 	gone atomic.Bool
 	full atomic.Bool  // no item starts
+	over atomic.Bool  // and none ever will
 	asks atomic.Int32 // of items that have a place
+	runs atomic.Int32 // items that have started and not ended
+	all  atomic.Int32 // items that have started
 	read atomic.Bool
 }
 
@@ -33,21 +36,38 @@ func (r *testRoom) Forget() {
 	r.kept.Store(0)
 }
 
-func (r *testRoom) WaitToStart(ctx context.Context, stop <-chan struct{}) {
-	for r.full.Load() && ctx.Err() == nil {
+func (r *testRoom) Start(ctx context.Context, stop <-chan struct{}) (ok, full bool) {
+	for r.full.Load() && !r.over.Load() {
 		select {
+		case <-ctx.Done():
+			return false, false
 		case <-stop:
-			return
+			return false, false
 		case <-time.After(time.Millisecond):
 		}
 	}
+	if r.over.Load() {
+		return false, true
+	}
+	r.runs.Add(1)
+	r.all.Add(1)
+	return true, false
 }
 
-func (r *testRoom) MayStart() bool {
+func (r *testRoom) StillFits() bool {
 	if r.asks.Add(1) > 1000 {
 		r.full.Store(false) // ends a busy loop, which stops the clock of synctest
 	}
-	return !r.full.Load()
+	if r.full.Load() {
+		r.runs.Add(-1)
+		return false
+	}
+	return true
+}
+
+func (r *testRoom) Ended(n int64) {
+	r.runs.Add(-1)
+	r.Keep(n)
 }
 
 func (r *testRoom) WasRead(bool, func()) { r.read.Store(true) }
@@ -59,6 +79,9 @@ func newTestRoom(t *testing.T) *testRoom {
 	t.Cleanup(func() {
 		if n := r.back.Load(); n > 1 {
 			t.Errorf("the room was given back %d times, want once", n)
+		}
+		if n := r.runs.Load(); n != 0 && r.isGiven() {
+			t.Errorf("%d items count as running at the end", n)
 		}
 	})
 	return r

@@ -85,6 +85,7 @@ from tracer.services.clickhouse.graph_action_deadline import (
     start_graph_action_deadline,
 )
 from tracer.services.clickhouse.graph_dispatch import (
+    AnnotationLabelNotAvailableError,
     enforce_exact_graph_data_contract,
     fetch_annotation_graph_ch,
     fetch_eval_graph_ch,
@@ -1785,6 +1786,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             organization_id=graph_organization_id,
                             workspace_id=str(workspace_id) if workspace_id else None,
                         )
+                    except AnnotationLabelNotAvailableError:
+                        raise
                     except Exception as e:
                         logger.exception(
                             "ClickHouse user annotation graph failed",
@@ -1809,6 +1812,10 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             # Fallback: empty
             return finish(
                 self._gm.success_response({"metric_name": metric_id, "data": []})
+            )
+        except AnnotationLabelNotAvailableError:
+            return self._gm.bad_request(
+                "Annotation label is not available for this project"
             )
         except GraphActionUnavailable:
             if deadline_injected:

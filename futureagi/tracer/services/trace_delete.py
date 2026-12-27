@@ -28,6 +28,9 @@ from tfc.routers import primary_required
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2 import collector_tombstones
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -412,7 +415,6 @@ def _retire_ch_only_dependents(
     either, that raises, and the caller has the whole cascade run again rather
     than lose it.
     """
-    from model_hub.models.score import Score
     from tracer.models.trace_annotation import TraceAnnotation
     from tracer.services.analysis_retention import retire_analysis_sources
     from tracer.tasks.trace_delete_cascade import retire_ch_only_session_copies_task
@@ -420,22 +422,23 @@ def _retire_ch_only_dependents(
     now = timezone.now()
     until = {"created_at__lte": cutoff} if cutoff is not None else {}
     span_ids = list(span_ids)
-    with transaction.atomic():
+    # The scores go in this transaction, and their writer gate is taken before
+    # any row: the project first and the gate after it could deadlock with a
+    # Postgres trace delete.
+    with cooperative_pg_response_writer(), transaction.atomic():
         _hold_project(project.id)
         # The Ask runs end before their results are swept, as in the Postgres
         # delete: a result being stored is waited for and swept with the rest,
         # and none is stored after it.
         retire_analysis_sources(project_id=project.id, trace_ids=ch_ids, cutoff=cutoff)
         _sweep_results(project.id, Q(trace_id__in=ch_ids), cutoff=cutoff)
-        # updated_at moves too, so the public scores listing by update time
-        # sees the delete.
-        Score.no_workspace_objects.filter(
-            Q(trace_id__in=ch_ids) | Q(observation_span_id__in=span_ids),
-            tracer_project_id=project.id,
-            organization_id=project.organization_id,
-            deleted=False,
-            **until,
-        ).update(deleted=True, deleted_at=now, updated_at=now)
+        retire_trace_scores(
+            project.id,
+            project.organization_id,
+            ch_ids,
+            span_ids=span_ids,
+            cutoff=cutoff,
+        )
         TraceAnnotation.no_workspace_objects.filter(
             annotation_label__project_id=project.id,
             trace_id__in=ch_ids,
@@ -597,6 +600,41 @@ def _trace_id_spellings(trace_ids) -> list[str]:
         canonical = str(parsed)
         spellings += [canonical, canonical.upper(), parsed.hex, parsed.hex.upper()]
     return list(dict.fromkeys(spellings))
+
+
+def retire_trace_scores(
+    project_id,
+    organization_id,
+    trace_ids,
+    *,
+    span_ids=(),
+    match_unstamped: bool = False,
+    cutoff=None,
+) -> int:
+    """Soft-delete ``Score`` rows owned by deleted traces or their spans.
+
+    ``span_ids`` may be a list or a lazy Django ``QuerySet``; its truthiness is
+    never evaluated so a ``QuerySet`` stays an inline SQL subquery. When
+    ``match_unstamped`` is True (Postgres-backed traces proven owned by
+    ``project_id``), scores whose ``tracer_project_id`` is ``NULL`` within the
+    same organization are retired alongside project-stamped rows.
+    """
+    from model_hub.models.score import Score
+
+    now = timezone.now()
+    until = {"created_at__lte": cutoff} if cutoff is not None else {}
+    owner = Q(trace_id__in=trace_ids) | Q(observation_span_id__in=span_ids)
+    project = Q(tracer_project_id=project_id)
+    if match_unstamped:
+        project |= Q(tracer_project_id__isnull=True)
+    # updated_at moves too, so the public scores listing by update time
+    # sees the delete.
+    return Score.no_workspace_objects.filter(
+        project & owner,
+        organization_id=organization_id,
+        deleted=False,
+        **until,
+    ).update(deleted=True, deleted_at=now, updated_at=now)
 
 
 def _retire_comments(project, trace_ids, *, span_ids=(), cutoff=None) -> int:
@@ -767,8 +805,9 @@ def _delete_traces(
         # this is counted under the lock.
         if _over_cap(found, missing, ch_counts, cap):
             raise DeleteTooLarge
-        with transaction.atomic():
-            # The project before its traces, as every other removal takes them.
+        with cooperative_pg_response_writer(), transaction.atomic():
+            # The project before its traces, as every other removal takes them,
+            # and the gate of the score writers before either.
             _hold_project(project.id)
             traces = list(
                 rows.select_for_update(of=("self",))

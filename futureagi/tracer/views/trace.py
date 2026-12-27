@@ -134,6 +134,7 @@ from tracer.services.clickhouse.graph_action_deadline import (
     start_graph_action_deadline,
 )
 from tracer.services.clickhouse.graph_dispatch import (
+    AnnotationLabelNotAvailableError,
     enforce_exact_graph_data_contract,
     fetch_agent_graph_ch,
     fetch_annotation_graph_ch,
@@ -1788,17 +1789,27 @@ def _trace_session_queryset_for_request(request):
 
 @primary_required
 def _soft_delete_trace_tree(traces, *, session_aliases=None):
-    """Delete these traces and what hangs off them. ``session_aliases`` is
-    ``read_session_aliases`` of their sessions, for a caller that holds the
+    """Soft-delete Postgres traces and their dependent spans, evals, and scores.
+
+    Callers must enter ``cooperative_pg_response_writer()`` before acquiring any
+    row locks so score retirement can advance PG response revisions without
+    lock-order inversion.
+
+    ``session_aliases`` is ``read_session_aliases`` of the traces' sessions, a
+    ClickHouse read, for a caller that has entered that writer or holds the
     project already; without it they are read here, before the project is
-    locked."""
+    locked.
+    """
     from tracer.services.analysis_retention import (
         merged_ids,
         read_session_aliases,
         retire_analysis_sources,
         retire_session_copies,
     )
-    from tracer.services.trace_delete import retire_merged_copies_later
+    from tracer.services.trace_delete import (
+        retire_merged_copies_later,
+        retire_trace_scores,
+    )
 
     traces = [trace for trace in traces if trace]
     trace_ids = [trace.id for trace in traces]
@@ -1813,12 +1824,12 @@ def _soft_delete_trace_tree(traces, *, session_aliases=None):
         project_ids = sorted({trace.project_id for trace in traces})
         # Match analysis materialization's project-first fence. NO KEY UPDATE
         # still permits concurrent FK checks; lock all projects in one order.
-        list(
+        org_of = dict(
             Project._base_manager.using("default")
             .select_for_update(no_key=True)
             .filter(pk__in=project_ids)
             .order_by("pk")
-            .values_list("pk", flat=True)
+            .values_list("pk", "organization_id")
         )
         for project_id in project_ids:
             selected = [trace for trace in traces if trace.project_id == project_id]
@@ -1839,11 +1850,6 @@ def _soft_delete_trace_tree(traces, *, session_aliases=None):
             retire_merged_copies_later(project_id, unchecked)
 
         now = timezone.now()
-        project_orgs = dict(
-            Project._base_manager.using("default")
-            .filter(pk__in=project_ids)
-            .values_list("pk", "organization_id")
-        )
         # CH25: queue ClickHouse tombstones for the traces' mirrored spans on commit.
         from tracer.models.eval_task import EvalTask
         from tracer.services.clickhouse.v2 import span_writer
@@ -1852,7 +1858,7 @@ def _soft_delete_trace_tree(traces, *, session_aliases=None):
             project_trace_ids = [
                 trace.id for trace in traces if trace.project_id == project_id
             ]
-            project_org_id = project_orgs.get(project_id)
+            project_org_id = org_of.get(project_id)
             project_span_ids = list(
                 ObservationSpan.no_workspace_objects.filter(
                     trace_id__in=project_trace_ids, project_id=project_id
@@ -1862,6 +1868,16 @@ def _soft_delete_trace_tree(traces, *, session_aliases=None):
                 trace_id__in=project_trace_ids, project_id=project_id
             ).update(deleted=True, deleted_at=now)
             span_writer.retire_trace_spans_on_commit(project_id, project_trace_ids)
+            if project_org_id is not None:
+                retire_trace_scores(
+                    project_id,
+                    project_org_id,
+                    project_trace_ids,
+                    span_ids=ObservationSpan._base_manager.filter(
+                        project_id=project_id, trace_id__in=project_trace_ids
+                    ).values("id"),
+                    match_unstamped=True,
+                )
 
             # Deleted ones too: an Ask run that read these traces has just been
             # ended (retire_analysis_sources), and its results go with them.
@@ -2899,7 +2915,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         return query_Set
 
     def perform_destroy(self, instance):
-        _soft_delete_trace_tree([instance])
+        from tracer.services.analysis_retention import read_session_aliases
+        from tracer.services.derived_metrics.pg_response_hooks import (
+            cooperative_pg_response_writer,
+        )
+
+        # A ClickHouse read, so before the writer: every other one waits for it.
+        session_aliases = read_session_aliases(
+            [instance.session_id] if instance.session_id else []
+        )
+        with cooperative_pg_response_writer():
+            _soft_delete_trace_tree([instance], session_aliases=session_aliases)
 
     def get_renderers(self):
         renderers = super().get_renderers()
@@ -3967,6 +3993,27 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                             "Evaluation config is not available for this project"
                         )
                     )
+            elif metric_type == "ANNOTATION":
+                try:
+                    UUID(str(metric_id or ""))
+                except (ValueError, TypeError, AttributeError):
+                    return finish(
+                        self._gm.bad_request(
+                            "Annotation label is not available for this project"
+                        )
+                    )
+                with graph_action_postgres_budget(deadline):
+                    annotation_label_available = (
+                        get_annotation_labels_for_project(project_id)
+                        .filter(id=metric_id)
+                        .exists()
+                    )
+                if not annotation_label_available:
+                    return finish(
+                        self._gm.bad_request(
+                            "Annotation label is not available for this project"
+                        )
+                    )
 
             # CH-only path post-migration. D-027: the previous PG fallback
             # (root_span_qs / all_span_qs Subquery annotations over Trace
@@ -4108,6 +4155,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         except TopicTooLarge as exc:
             return self._gm.custom_error_response(
                 status.HTTP_400_BAD_REQUEST, exc.message, code=exc.code
+            )
+        except AnnotationLabelNotAvailableError:
+            return self._gm.bad_request(
+                "Annotation label is not available for this project"
             )
         except UnsupportedFilterShapeError:
             return self._gm.bad_request("Graph filter configuration is invalid")
@@ -7308,7 +7359,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             count_mode=True,
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config,
+            annotation_labels,
+            project_id=None if org_scope else project_id,
+            project_ids=org_project_ids if org_scope else None,
         )
 
         # A trace linked, by any span of it, to a simulation call whose run
@@ -8478,7 +8532,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             count_mode=True,
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config, annotation_labels, project_id=project_id
         )
 
         # Assemble results
@@ -9475,7 +9529,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             column_config, eval_configs
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config, annotation_labels, project_id=project_id
         )
 
         # A trace linked, by any span of it, to a simulation call whose run

@@ -9,10 +9,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from clickhouse_driver.errors import ErrorCodes, ServerException
 from django.core.cache import cache
 
 from tracer.serializers.dashboard import DashboardFilterValueOptionSerializer
 from tracer.services.clickhouse import filter_value_counts as counts
+from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 PROJECT_ID = "00000000-0000-4000-8000-000000000001"
@@ -26,16 +28,25 @@ def _clear_cache():
 
 
 class Analytics:
-    def __init__(self, rows=(), fail=False):
+    def __init__(self, rows=(), fail=False, raises=None):
         self.rows = list(rows)
         self.fail = fail
+        self.raises = raises
         self.calls = []
 
     def execute_ch_query(self, query, params, **kwargs):
         self.calls.append((query, params, kwargs))
+        if self.raises is not None:
+            raise self.raises
         if self.fail:
             raise TimeoutError("too slow")
         return SimpleNamespace(data=self.rows)
+
+
+def _cap_hit() -> ReadDeadlineExceeded:
+    err = ReadDeadlineExceeded("count cap exceeded")
+    err.__cause__ = ServerException("timeout", code=ErrorCodes.TIMEOUT_EXCEEDED)
+    return err
 
 
 def _count(analytics, metric_name="model", values=("gpt-5.1", "claude"), **kwargs):
@@ -206,3 +217,86 @@ def test_the_response_option_takes_a_count_additively():
         data={"value": "gpt-5.1", "label": "gpt-5.1"}
     )
     assert without.is_valid(), without.errors
+
+
+def test_the_count_statement_is_capped_at_the_count_timeout():
+    analytics = Analytics([{"val": "gpt-5.1", "n": 4}])
+    assert _count(analytics, values=("gpt-5.1",)) == {"gpt-5.1": 4}
+    ((_query, _params, kwargs),) = analytics.calls
+    assert kwargs["timeout_ms"] == counts.COUNT_TIMEOUT_MS
+    assert kwargs["server_execution_cap_ms"] == counts.COUNT_TIMEOUT_MS
+
+    short_deadline = SimpleNamespace(remaining_ms=lambda _default: 3000)
+    short_analytics = Analytics([{"val": "claude", "n": 2}])
+    short_result = _count(short_analytics, values=("claude",), deadline=short_deadline)
+    assert short_result == {"claude": 2}
+    ((_query2, _params2, short_kwargs),) = short_analytics.calls
+    assert short_kwargs["timeout_ms"] == 2250
+    assert short_kwargs["server_execution_cap_ms"] == 2250
+
+
+def test_a_count_that_hits_the_full_cap_skips_counting_for_other_pages_of_the_field():
+    failing = Analytics(raises=_cap_hit())
+    assert _count(failing, values=("gpt-5.1",)) == {}
+    assert len(failing.calls) == 1
+
+    # Another page of the same field in the same hour is skipped.
+    next_page = Analytics([{"val": "o3", "n": 9}])
+    assert _count(next_page, values=("o3",)) == {}
+    assert next_page.calls == []
+
+    # A different field still runs.
+    other_field = Analytics([{"val": "openai", "n": 5}])
+    assert _count(other_field, metric_name="provider", values=("openai",)) == {
+        "openai": 5
+    }
+    assert len(other_field.calls) == 1
+
+    # A later hour bucket still runs.
+    next_hour = Analytics([{"val": "o3", "n": 9}])
+    next_hour_result = counts.count_system_filter_values(
+        next_hour,
+        project_ids=[PROJECT_ID],
+        metric_name="model",
+        values=("o3",),
+        now=NOW + timedelta(hours=1),
+    )
+    assert next_hour_result == {"o3": 9}
+    assert len(next_hour.calls) == 1
+
+
+def test_an_expired_request_sets_no_skip_marker():
+    def expired(_default):
+        raise ReadDeadlineExceeded("request expired")
+
+    first = Analytics([{"val": "gpt-5.1", "n": 4}])
+    deadline = SimpleNamespace(remaining_ms=expired)
+    assert _count(first, values=("gpt-5.1",), deadline=deadline) == {}
+    assert first.calls == []
+
+    second = Analytics([{"val": "o3", "n": 3}])
+    assert _count(second, values=("o3",)) == {"o3": 3}
+    assert len(second.calls) == 1
+
+
+def test_a_cap_shortened_by_the_request_sets_no_skip_marker():
+    short_deadline = SimpleNamespace(remaining_ms=lambda _default: 3000)
+    failing = Analytics(raises=_cap_hit())
+    assert _count(failing, values=("gpt-5.1",), deadline=short_deadline) == {}
+    assert len(failing.calls) == 1
+
+    second = Analytics([{"val": "o3", "n": 3}])
+    assert _count(second, values=("o3",)) == {"o3": 3}
+    assert len(second.calls) == 1
+
+
+def test_a_transport_timeout_sets_no_skip_marker():
+    transport_timeout = ReadDeadlineExceeded("socket timeout")
+    transport_timeout.__cause__ = TimeoutError("socket")
+    failing = Analytics(raises=transport_timeout)
+    assert _count(failing, values=("gpt-5.1",)) == {}
+    assert len(failing.calls) == 1
+
+    second = Analytics([{"val": "o3", "n": 3}])
+    assert _count(second, values=("o3",)) == {"o3": 3}
+    assert len(second.calls) == 1

@@ -116,7 +116,7 @@ func (l *BodyLoan) Lend(n int64) bool {
 	b, n := l.tracker, bodyBytes(n)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.waiting) > 0 || l.lent+n > l.most || b.lent+n > l.all || b.held()+n > b.totalLimit {
+	if len(b.waiting) > 0 || l.lent+n > l.most || b.lent+n > l.all || b.planned()+n > b.totalLimit {
 		b.refusedLoan = true
 		return false
 	}
@@ -161,14 +161,19 @@ func (b *bodyBudgetTracker) wantsLoan() bool {
 
 // held is all that is taken of the budget, the part that the results of batches borrow
 // included. b.mu is held.
-func (b *bodyBudgetTracker) held() int64 { return b.total + b.partOfResults() }
+func (b *bodyBudgetTracker) held() int64 { return b.total + b.partOfResults(b.kept.borrowed()) }
+
+// planned is held with the results that the running items of batches will have. b.mu is held.
+func (b *bodyBudgetTracker) planned() int64 {
+	return b.total + b.partOfResults(b.kept.borrowedBy(b.kept.all+b.kept.running))
+}
 
 // tellBorrowers calls those that Notify named, if something changed for them. b.mu must
 // not be held: they ask for a loan, or give one back.
 func (b *bodyBudgetTracker) tellBorrowers() {
 	b.mu.Lock()
 	var tell []func()
-	if b.wantsLoan() || b.refusedLoan && len(b.waiting) == 0 && b.held() < b.totalLimit {
+	if b.wantsLoan() || b.refusedLoan && len(b.waiting) == 0 && b.planned() < b.totalLimit {
 		b.refusedLoan = false
 		tell = b.borrowers
 	}
@@ -580,7 +585,7 @@ func (b *bodyBudgetTracker) fits(w *waitingBody) bool {
 		return false
 	}
 	if b.total-b.lent-b.batches > own { // a body alone gets in whatever batches keep
-		used += b.partOfResults()
+		used += b.partOfResults(b.kept.borrowed())
 	}
 	if b.totalLimit > 0 && n > b.totalLimit-used {
 		if b.perOrgLimit <= 0 || n > b.totalLimit+b.totalLimit/4-used {

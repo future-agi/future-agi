@@ -247,8 +247,8 @@ invitee for you to share. To have them emailed, see [Email](#email).
 
 Public sign-up closes once the first account exists, so everyone else comes in
 by invite. `SIGNUP_MODE=open` in `.env`, followed by `docker compose up -d`, opens
-the sign-up API again to anyone who can reach it. The sign-up page still leads to
-the sign-in page, so invite people also then.
+sign-up again, the page and the API, to anyone who can reach it. "Create an
+account" on the sign-in page leads there.
 
 ### Stop, start and remove
 

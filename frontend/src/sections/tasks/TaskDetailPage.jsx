@@ -137,18 +137,35 @@ const TaskDetailPage = () => {
   const formValues = useWatch({ control });
 
   const hydratedConfigRef = useRef(null);
+  const hydratedTaskIdRef = useRef(null);
 
   // Populate form once task is loaded, or when its saved config changes.
   useEffect(() => {
     if (!taskDetails) return;
     const key = JSON.stringify([taskId, getTaskConfigSignature(taskDetails)]);
     if (hydratedConfigRef.current === key) return;
+    const sameTask = hydratedTaskIdRef.current === taskId;
     hydratedConfigRef.current = key;
+    hydratedTaskIdRef.current = taskId;
+    const defaults = getDefaultTaskValues(taskDetails, null);
+    const currentEvals = sameTask ? getValues("evalsDetails") || [] : [];
+    const draftsById = new Map(
+      currentEvals
+        .filter((item) => item?.pendingUpdate && item?.id)
+        .map((item) => [item.id, item]),
+    );
+    const mergedEvals =
+      draftsById.size > 0
+        ? (defaults.evalsDetails || []).map(
+            (item) => draftsById.get(item?.id) || item,
+          )
+        : defaults.evalsDetails;
     reset({
-      ...getDefaultTaskValues(taskDetails, null),
+      ...defaults,
+      evalsDetails: mergedEvals,
       samplingTaskId: taskId,
     });
-  }, [taskDetails, taskId, reset]);
+  }, [taskDetails, taskId, reset, getValues]);
 
   // ── Mutations ──
   const { mutate: updateTask, isPending: isUpdating } = useMutation({
@@ -162,6 +179,22 @@ const TaskDetailPage = () => {
           : {}),
       }),
     onSuccess: (_data, { mode, payload: { eval_task_id: updatedId } }) => {
+      const currentEvals = getValues("evalsDetails");
+      if (
+        Array.isArray(currentEvals) &&
+        currentEvals.some((item) => item?.pendingUpdate)
+      ) {
+        setValue(
+          "evalsDetails",
+          currentEvals.map((item) => {
+            if (!item?.pendingUpdate) return item;
+            const { pendingUpdate: _unused, ...rest } = item;
+            return rest;
+          }),
+          { shouldDirty: false },
+        );
+      }
+      hydratedConfigRef.current = null;
       // A fresh run archives/replaces the cohort. Do not leave its old audit
       // visible while the current cohort is being fetched or has not frozen.
       queryClient.resetQueries({ queryKey: ["samplingAudit", updatedId] });
@@ -311,6 +344,14 @@ const TaskDetailPage = () => {
       ? formValues
       : getDefaultTaskValues(taskDetails, null);
 
+    if ((src.evalsDetails || []).some((item) => item?.pendingUpdate)) {
+      enqueueSnackbar(
+        "Save the task or discard the evaluator changes before duplicating it.",
+        { variant: "error" },
+      );
+      return;
+    }
+
     const samplingError = samplingContextError(src);
     if (samplingError) {
       enqueueSnackbar(samplingError, { variant: "error" });
@@ -402,9 +443,16 @@ const TaskDetailPage = () => {
         filterFields = { ...filterFields, filters: nextFilters };
       }
 
+      const evalConfigUpdates = (data.evalsDetails || [])
+        .filter((item) => item?.pendingUpdate)
+        .map((item) => ({ id: item.id, ...item.pendingUpdate }));
+
       const transformedData = {
         eval_task_id: taskId,
         evals: data.evalsDetails?.map((item) => item.id || item) || [],
+        ...(evalConfigUpdates.length
+          ? { eval_config_updates: evalConfigUpdates }
+          : {}),
         ...filterFields,
         project_id: data.project,
         name: data.name,

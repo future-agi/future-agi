@@ -42,6 +42,12 @@ pytestmark = pytest.mark.django_db
 AGES = (20, 200, 400)
 
 
+@pytest.fixture(autouse=True)
+def _deletion_is_turned_on(settings):
+    """These tests are about what goes then. Off: test_retention_counts_before_it_deletes."""
+    settings.RETENTION_DELETES_DATA = True
+
+
 @pytest.fixture
 def billing():
     """The billing state of Cloud: everybody is on Business. For the organizations in
