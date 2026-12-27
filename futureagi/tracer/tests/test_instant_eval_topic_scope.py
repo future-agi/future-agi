@@ -338,6 +338,54 @@ def test_only_the_same_step_is_handed_an_earlier_run(
     assert start(yes_no) != first
 
 
+@override_settings(INSTANT_EVAL_MAX_ACTIVE_PER_ORG=10)
+def test_a_question_reworded_past_what_a_runs_name_holds_is_asked_anew(
+    auth_client, observe_project, eval_template, refunds, started
+):
+    """Two questions that differ only near the end have one name: the run of
+    the first must not be taken for the second's."""
+    refund, *_ = refunds
+    start_of_both = f"Did the agent get this right? {'It is long. ' * 24}"
+
+    def ask(ending):
+        question = CustomEvalConfig.objects.create(
+            name=f"{ending} {uuid.uuid4().hex[:6]}",
+            project=observe_project,
+            eval_template=eval_template,
+            config={
+                "instant_eval": {
+                    "question": f"{start_of_both}{ending}",
+                    "answer_type": "yes_no",
+                    "labels": ["Yes", "No"],
+                    "reads": "transcript",
+                    "unit": "sessions",
+                }
+            },
+            mapping={"transcript": "transcript"},
+            filters={},
+        )
+        response = _start(
+            auth_client,
+            observe_project,
+            refund,
+            question,
+            sample_size=5,
+            reuse_existing=True,
+        )
+        return question, response.json()["result"]
+
+    _, first = ask("It says pending.")
+    reworded, second = ask("It says when the money arrives.")
+
+    names = EvalTask.objects.filter(id__in=[first["task_id"], second["task_id"]])
+    assert len(set(names.values_list("name", flat=True))) == 1
+    assert (second["reused"], second["config_ids"]) == (False, [str(reworded.id)])
+    assert second["task_id"] != first["task_id"]
+    # The same words saved by somebody else are still handed the run.
+    _, again = ask("It says pending.")
+    assert (again["reused"], again["task_id"]) == (True, first["task_id"])
+
+
 @override_settings(INSTANT_EVAL_MAX_ROWS=8)
 def test_a_run_keeps_at_most_the_rows_one_run_reads_picked_by_hash_not_time(
     auth_client, observe_project, refunds, yes_no, started

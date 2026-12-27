@@ -34,7 +34,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import TooManyFieldsSent
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Prefetch
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.gzip import gzip_page
@@ -93,6 +93,7 @@ from tracer.services.instant_eval_run import (
     _unit_of,
     _view,
     _workflow_gone,
+    asked_order,
     check_credits,
     compute_split,
     compute_summary,
@@ -1325,23 +1326,47 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
 _SAME_START = timedelta(minutes=10)
 
 
-def _same_topic_runs(project, topic_id, name) -> list:
-    """The runs that started just now and ask the question ``name`` names of
-    the topic, newest first."""
-    return list(
+def _run_name(configs) -> str:
+    """What a run is called: its first question, as far as a name holds it."""
+    return f"{INSTANT_TASK_PREFIX} · {_question(configs[0])['question']}"[:255]
+
+
+def _asked(configs) -> list[dict]:
+    """The questions as they were saved: each in full, with its answers, their
+    definitions, what it reads and its unit."""
+    return [(config.config or {}).get("instant_eval") or {} for config in configs]
+
+
+def _same_topic_runs(project, topic_id, configs) -> list:
+    """The runs that started just now and ask the topic the same questions as
+    ``configs``, newest first. A name holds only the start of a long question,
+    so the questions themselves are compared; two people can each have saved
+    the same one."""
+    runs = (
         InstantEvalRun.objects.filter(
             project=project,
             cancelled_at__isnull=True,
             created_at__gt=timezone.now() - _SAME_START,
             eval_task__deleted=False,
-            eval_task__name=name,
+            eval_task__name=_run_name(configs),
             eval_task__filters__instant_topic__topic_id=str(topic_id),
         )
         .exclude(eval_task__run_type=RunType.CONTINUOUS)
         .exclude(eval_task__status=EvalTaskStatus.FAILED)
         .select_related("eval_task")
+        .prefetch_related(
+            Prefetch(
+                "eval_task__evals", queryset=CustomEvalConfig.objects.using("default")
+            )
+        )
         .order_by("-created_at")
     )
+    asked = _asked(configs)
+    return [
+        run
+        for run in runs
+        if _asked(asked_order(run.eval_task, list(run.eval_task.evals.all()))) == asked
+    ]
 
 
 def _started(run, *, population, credits, reused=False) -> dict:
@@ -1399,11 +1424,10 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
         if missing := _jev_key_missing(self._gm, project, configs.values()):
             return missing
         ordered = [configs[c] for c in dict.fromkeys(wanted)]
-        name = f"{INSTANT_TASK_PREFIX} · {_question(ordered[0])['question']}"[:255]
         reuses = data["reuse_existing"] and data.get("topic")
         active = _active_runs(org)
         if len(active) >= max_active() and not (
-            reuses and _same_topic_runs(project, data["topic"]["topic_id"], name)
+            reuses and _same_topic_runs(project, data["topic"]["topic_id"], ordered)
         ):
             return _busy_response(self._gm, active)
         try:
@@ -1488,7 +1512,7 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
                 id=org.id
             ).first()
             if reuses and topic is not None:
-                for run in _same_topic_runs(project, topic["topic_id"], name):
+                for run in _same_topic_runs(project, topic["topic_id"], ordered):
                     if (run.date_from, run.date_to, run.rows_requested) == (
                         population.date_from,
                         population.date_to,
@@ -1504,7 +1528,7 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
                 return _busy_response(self._gm, active)
             task = EvalTask.objects.create(
                 project=project,
-                name=name,
+                name=_run_name(ordered),
                 filters=filters,
                 sampling_rate=100,
                 spans_limit=rows,
