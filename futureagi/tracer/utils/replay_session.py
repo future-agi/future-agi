@@ -1019,9 +1019,9 @@ def fail_replay_scenario(scenario: Scenarios, error: BaseException) -> None:
     from simulate.services.scenario_failure import apply_failure_reason
 
     apply_failure_reason(scenario, error)
-    Scenarios.objects.filter(
-        id=scenario.id, status=StatusType.PROCESSING.value
-    ).update(status=StatusType.FAILED.value, metadata=scenario.metadata)
+    Scenarios.objects.filter(id=scenario.id, status=StatusType.PROCESSING.value).update(
+        status=StatusType.FAILED.value, metadata=scenario.metadata
+    )
 
 
 def parse_trace_input_for_graph_chat_scenario(trace_input: list[dict]) -> dict | None:
