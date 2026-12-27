@@ -76,14 +76,15 @@ def test_serializers_accept_budget_warning_event():
     )
     assert email_ser.is_valid(), email_ser.errors
 
-    webhook_ser = AgentccWebhookSerializer(
-        data={
-            "name": "budget-warn-webhook",
-            "url": "https://hooks.example.com/budget",
-            "events": ["budget.warning"],
-        }
-    )
-    assert webhook_ser.is_valid(), webhook_ser.errors
+    with patch("agentcc.serializers.webhook.ensure_public_http_url"):
+        webhook_ser = AgentccWebhookSerializer(
+            data={
+                "name": "budget-warn-webhook",
+                "url": "https://hooks.example.com/budget",
+                "events": ["budget.warning"],
+            }
+        )
+        assert webhook_ser.is_valid(), webhook_ser.errors
 
 
 def test_budget_warning_dedupes_per_threshold_and_rearms_on_new_period(organization):
@@ -94,7 +95,7 @@ def test_budget_warning_dedupes_per_threshold_and_rearms_on_new_period(organizat
         events=["budget.warning"],
         is_active=True,
     )
-    alert = AgentccEmailAlert.objects.create(
+    AgentccEmailAlert.objects.create(
         organization=organization,
         name="Budget Warnings Email",
         recipients=["ops@example.com"],
@@ -111,7 +112,7 @@ def test_budget_warning_dedupes_per_threshold_and_rearms_on_new_period(organizat
         below = [_warning_entry("req-below")]
         log_ingestion._dispatch_webhook_events(organization, below)
         log_ingestion._send_email_alerts(organization, below)
-        alert_dispatcher.dispatch_pending([alert.id])
+        alert_dispatcher.dispatch_pending(organization.id)
         assert AgentccWebhookEvent.objects.filter(webhook=webhook).count() == 0
         assert deliver_mock.call_count == 0
 
@@ -120,7 +121,7 @@ def test_budget_warning_dedupes_per_threshold_and_rearms_on_new_period(organizat
         at85 = [_warning_entry("req-85-a", warnings=[w85])]
         log_ingestion._dispatch_webhook_events(organization, at85)
         log_ingestion._send_email_alerts(organization, at85)
-        alert_dispatcher.dispatch_pending([alert.id])
+        alert_dispatcher.dispatch_pending(organization.id)
 
         events = list(
             AgentccWebhookEvent.objects.filter(webhook=webhook).order_by("created_at")
@@ -137,7 +138,7 @@ def test_budget_warning_dedupes_per_threshold_and_rearms_on_new_period(organizat
         repeat85 = [_warning_entry("req-85-b", warnings=[w85])]
         log_ingestion._dispatch_webhook_events(organization, repeat85)
         log_ingestion._send_email_alerts(organization, repeat85)
-        alert_dispatcher.dispatch_pending([alert.id])
+        alert_dispatcher.dispatch_pending(organization.id)
         assert AgentccWebhookEvent.objects.filter(webhook=webhook).count() == 1
         assert deliver_mock.call_count == 1
 
@@ -146,7 +147,7 @@ def test_budget_warning_dedupes_per_threshold_and_rearms_on_new_period(organizat
         at95 = [_warning_entry("req-95", warnings=[w95])]
         log_ingestion._dispatch_webhook_events(organization, at95)
         log_ingestion._send_email_alerts(organization, at95)
-        alert_dispatcher.dispatch_pending([alert.id])
+        alert_dispatcher.dispatch_pending(organization.id)
         assert AgentccWebhookEvent.objects.filter(webhook=webhook).count() == 2
         assert deliver_mock.call_count == 2
         assert "95%" in deliver_mock.call_args.args[3]
@@ -166,6 +167,6 @@ def test_budget_warning_dedupes_per_threshold_and_rearms_on_new_period(organizat
         ]
         log_ingestion._dispatch_webhook_events(organization, next_period)
         log_ingestion._send_email_alerts(organization, next_period)
-        alert_dispatcher.dispatch_pending([alert.id])
+        alert_dispatcher.dispatch_pending(organization.id)
         assert AgentccWebhookEvent.objects.filter(webhook=webhook).count() == 3
         assert deliver_mock.call_count == 3
