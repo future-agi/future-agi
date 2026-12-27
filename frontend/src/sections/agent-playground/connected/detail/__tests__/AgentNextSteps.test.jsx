@@ -562,6 +562,27 @@ describe("AgentNextSteps", () => {
     ).toHaveLength(0);
   });
 
+  it("goes by the agent's own count when the environments list cannot be read", async () => {
+    const failed = Promise.reject(new Error("503"));
+    failed.catch(() => {});
+    environments.current = failed;
+    const { unmount } = renderCard(
+      codeAgent({ environment_count: 2, observe_project: PRODUCTION }),
+    );
+    expect(
+      await within(environment()).findByText("2 environments"),
+    ).toBeInTheDocument();
+    expect(
+      within(environment()).getByRole("button", { name: "View environments" }),
+    ).toBeEnabled();
+    unmount();
+
+    renderCard(
+      codeAgent({ environment_count: 0, observe_project: PRODUCTION }),
+    );
+    expect(await findBuild()).toBeEnabled();
+  });
+
   it("blocks viewers from linking, changing, unlinking, or building while still letting them read Set up tracing", async () => {
     auth.role = "workspace_viewer";
     environments.current = NO_ENVIRONMENTS;

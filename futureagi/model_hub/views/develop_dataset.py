@@ -280,6 +280,7 @@ from model_hub.services.derived_variable_service import (
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.eval_template_scope import scoped_eval_template
 from model_hub.services.huggingface_access import hub_headers, organization_hub_token
+from model_hub.services.knowledge_base_scope import with_indexed_content
 from model_hub.services.row_activity_writes import row_activity_requests
 from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
@@ -18539,7 +18540,10 @@ class ListKnowledgeBaseDetailsView(APIView):
             if search:
                 kbs = kbs.filter(name__icontains=search)
 
-            if status:
+            if status == "indexed":
+                # Usable for synthetic data: at least one file is indexed.
+                kbs = list(with_indexed_content(kbs).values("id", "name"))  # type: ignore[assignment]  # its rows, as below
+            elif status:
                 kbs = list(
                     kbs.filter(status=StatusType.COMPLETED.value).values("id", "name")
                 )

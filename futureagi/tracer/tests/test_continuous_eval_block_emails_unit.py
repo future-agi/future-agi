@@ -101,6 +101,7 @@ class TestClassificationUnit:
             ("RATE_LIMITED", EvalBlockCause.RATE_LIMIT),
             ("insufficient_credits", EvalBlockCause.INSUFFICIENT_CREDITS),
             ("FREE_TIER_LIMIT", EvalBlockCause.INSUFFICIENT_CREDITS),
+            ("DEVELOPER_CREDITS_EXHAUSTED", EvalBlockCause.INSUFFICIENT_CREDITS),
             (BALANCE_EXHAUSTED, EvalBlockCause.INSUFFICIENT_CREDITS),
             ("BUDGET_PAUSED", None),
         )
@@ -125,6 +126,12 @@ class TestClassificationUnit:
             ("usage_limit: RATE_LIMITED: Too many requests", EvalBlockCause.RATE_LIMIT),
             (
                 "usage_limit: FREE_TIER_LIMIT: Free tier exhausted",
+                EvalBlockCause.INSUFFICIENT_CREDITS,
+            ),
+            (
+                "usage_limit: DEVELOPER_CREDITS_EXHAUSTED: Developer plan allowance "
+                "(0) and onboarding/wallet credits ($0.00 available) are exhausted "
+                "for ai_credits.",
                 EvalBlockCause.INSUFFICIENT_CREDITS,
             ),
             (
