@@ -109,6 +109,7 @@ describe("L1 the list's columns on the real backend", () => {
       "numberOfExperiments",
       "createdAt",
       "numberOfOptimisations",
+      "derivedDatasets",
       "owner",
       "source",
       "updatedAt",
@@ -160,6 +161,7 @@ describe("L1 the list's columns on the real backend", () => {
       "createdAt",
       "owner",
       "numberOfOptimisations",
+      "derivedDatasets",
       "source",
       "actions",
     ]);

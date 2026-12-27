@@ -4479,6 +4479,8 @@ export interface MCPOAuthConfigurationApi {
   configured: boolean;
   mode: MCPOAuthConfigurationApiMode;
   registration: MCPOAuthConfigurationApiRegistration;
+  /** Whether vendors that would register Future AGI by themselves may not do so on this deployment, so that the app needs the organization's own OAuth app. */
+  app_registration_off?: boolean;
   has_secret: boolean;
   /** @minLength 1 */
   discovery_url: string;
@@ -5636,6 +5638,12 @@ export interface GatewayMCPFeaturesApi {
   catalog?: boolean;
   credential_vault?: boolean;
   client_oauth?: boolean;
+  /** Whether people can sign in to connector apps and MCP servers with an account at the vendor. */
+  upstream_oauth?: boolean;
+  /** Whether the Google and Microsoft sign-in apps are offered. */
+  k2_apps?: boolean;
+  /** Whether a finished sign-in leads back to the app it was for. */
+  connector_oauth_callback_v2?: boolean;
   /** Whether this deployment lists MCP tool calls in the Call log. */
   tool_call_explorer?: boolean;
   /** Whether the Call log can be exported as a file. Off when the Call log is off. */
@@ -7500,7 +7508,7 @@ export const MCPOwnConnectionStartApiState = {
 } as const;
 
 /**
- * Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.
+ * Why the state is what it is. registers_by_itself: an Owner or Admin set the app up, and its vendor registers Future AGI as a client. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.
  */
 export type MCPOwnConnectionStartApiReason =
   (typeof MCPOwnConnectionStartApiReason)[keyof typeof MCPOwnConnectionStartApiReason];
@@ -7508,6 +7516,7 @@ export type MCPOwnConnectionStartApiReason =
 export const MCPOwnConnectionStartApiReason = {
   org_oauth_app: "org_oauth_app",
   platform_oauth_app: "platform_oauth_app",
+  registers_by_itself: "registers_by_itself",
   org_oauth_app_required: "org_oauth_app_required",
   oauth_client_unreadable: "oauth_client_unreadable",
   client_not_confirmed: "client_not_confirmed",
@@ -7523,7 +7532,7 @@ export const MCPOwnConnectionStartApiReason = {
 export interface MCPOwnConnectionStartApi {
   /** ready: you can start a sign-in now. needs_admin: an Owner or Admin must register the organization's own OAuth app for this server (org_oauth_app_required), or replace an unreadable one, first. unknown: the organization stored no OAuth app for this server, and whether the server accepts a sign-in without one is known only once a sign-in starts. unavailable: no sign-in can start here. */
   state: MCPOwnConnectionStartApiState;
-  /** Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release. */
+  /** Why the state is what it is. registers_by_itself: an Owner or Admin set the app up, and its vendor registers Future AGI as a client. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release. */
   reason: MCPOwnConnectionStartApiReason;
 }
 

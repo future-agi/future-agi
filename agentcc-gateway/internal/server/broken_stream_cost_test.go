@@ -20,17 +20,36 @@ func TestABrokenStreamCostsWhatItDid(t *testing.T) {
 		cohere      = "data: {\"type\":\"message-start\",\"id\":\"c1\"}\n\ndata: {\"type\":\"content-delta\",\"delta\":{\"message\":{\"content\":{\"text\":\"hello\"}}}}\n\n"
 		withUsage   = "data: {\"type\":\"message-end\",\"delta\":{\"finish_reason\":\"ERROR\",\"usage\":{\"tokens\":{\"input_tokens\":10,\"output_tokens\":500}}}}\n\n"
 	)
+	aws := func(event, payload string) string {
+		w := httptest.NewRecorder()
+		presenceAWSFrame(w, event, payload)
+		return w.Body.String()
+	}
+	claude := func(line string) (stream string) {
+		for _, event := range []string{`{"type":"message_start","message":{"id":"m","model":"m","usage":{"input_tokens":10,"output_tokens":1}}}`,
+			`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}`} {
+			if line == "" {
+				stream += aws("chunk", event)
+			} else {
+				stream += fmt.Sprintf(line, event)
+			}
+		}
+		return stream
+	}
 	for name, tc := range map[string]struct {
 		adapter      int
 		stream       string
 		small, large int64 // with an output limit of 64 and of 4096 tokens
 	}{
-		"Gemini, nothing told":          {3, fmt.Sprintf(gemini, ""), 656, 40976},
-		"Gemini, thoughts told":         {3, fmt.Sprintf(gemini, `,"usageMetadata":{"promptTokenCount":10,"thoughtsTokenCount":500,"totalTokenCount":510}`) + fmt.Sprintf(gemini, ""), 5303, 40976},
-		"Cohere, nothing told":          {4, cohere, 656, 40976},
-		"Cohere, ERROR and usage":       {4, cohere + withUsage, 5271, 5271},
-		"Cohere, no text and usage":     {4, cohereStart + withUsage, 5271, 5271},
-		"Cohere, no text, nothing told": {4, cohereStart + "data: {\"type\":\"message-end\",\"delta\":{\"finish_reason\":\"ERROR\"}}\n\n", 0, 0},
+		"Gemini, nothing told":           {3, fmt.Sprintf(gemini, ""), 656, 40976},
+		"Gemini, thoughts told":          {3, fmt.Sprintf(gemini, `,"usageMetadata":{"promptTokenCount":10,"thoughtsTokenCount":500,"totalTokenCount":510}`) + fmt.Sprintf(gemini, ""), 5303, 40976},
+		"Cohere, nothing told":           {4, cohere, 656, 40976},
+		"Cohere, ERROR and usage":        {4, cohere + withUsage, 5271, 5271},
+		"Cohere, no text and usage":      {4, cohereStart + withUsage, 5271, 5271},
+		"Anthropic, the input told":      {2, claude("data: %s\n\n"), 656, 40976},
+		"Bedrock, the input told":        {5, claude(""), 656, 40976},
+		"Bedrock converse, nothing told": {6, aws("messageStart", `{"role":"assistant"}`) + aws("contentBlockDelta", `{"contentBlockIndex":0,"delta":{"text":"hello"}}`), 656, 40976},
+		"Cohere, no text, nothing told":  {4, cohereStart + "data: {\"type\":\"message-end\",\"delta\":{\"finish_reason\":\"ERROR\"}}\n\n", 0, 0},
 	} {
 		for limit, want := range map[int]int64{64: tc.small, 4096: tc.large} {
 			for _, path := range managedSurfaces {

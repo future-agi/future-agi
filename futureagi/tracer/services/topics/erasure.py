@@ -81,95 +81,129 @@ def example_text(quote) -> str:
     return " ".join(str(text or "").split())[:EXAMPLE_CHARS]
 
 
-def _scrub_examples(project_id, review_id, gone: set[str]) -> int:
-    """Drops from the topics made by accepting a suggestion the examples
-    with these words, copied from quotes it no longer has. The copies name no
-    session, but such a topic names its suggestion, and nobody types examples
-    into it."""
+def _citing_review_items(project_id, ids: set[str], among=None) -> list[tuple]:
+    """The review items (``among`` these, when given) that cite these units,
+    each with the quotes that stay and the words that no quote of it says any
+    more, as ``example_text`` has them."""
+    from tracer.models.topics import TopicReviewItem
+
+    items = TopicReviewItem._base_manager.filter(project_id=project_id)
+    if among is not None:
+        items = items.filter(pk__in=among)
+    citing = []
+    rows = items.exclude(quotes=[]).order_by("pk").values_list("pk", "quotes")
+    for pk, quotes in rows.iterator(chunk_size=CHUNK):
+        kept = _uncited(quotes, ids, _REVIEW_KEYS)
+        if len(kept) == len(_listed(quotes)):
+            continue
+        # Words another session's quote still says stay an example.
+        gone = {example_text(quote) for quote in _listed(quotes)}
+        gone -= {example_text(quote) for quote in kept}
+        citing.append((pk, kept, gone))
+    return citing
+
+
+def _copying_topics(project_id, gone: dict[str, set[str]]) -> list[tuple]:
+    """The topics made by accepting one of these suggestions that hold an
+    example with the words it no longer has, copied from its quotes, each with
+    the examples that stay. The copies name no session, but such a topic names
+    its suggestion, and nobody types examples into it."""
     from tracer.models.topics import Topic, TopicOrigin
 
-    changed = 0
     topics = Topic._base_manager.filter(
         project_id=project_id,
         origin=TopicOrigin.REVIEW,
-        origin_ref__review_id=str(review_id),
+        origin_ref__review_id__in=list(gone),
     )
-    for pk, examples in topics.order_by("pk").values_list("pk", "examples"):
-        examples = examples if isinstance(examples, list) else []
-        kept = [example for example in examples if example not in gone]
+    copying = []
+    rows = topics.order_by("pk").values_list("pk", "origin_ref__review_id", "examples")
+    for pk, review_id, examples in rows:
+        examples = _listed(examples)
+        kept = [example for example in examples if example not in gone[review_id]]
         if len(kept) != len(examples):
-            changed += Topic._base_manager.filter(pk=pk).update(examples=kept)
-    return changed
+            copying.append((pk, kept))
+    return copying
 
 
 def _scrub_review_quotes(project_id, ids: set[str]) -> int:
-    from tracer.models.topics import ProjectDeleted, TopicReviewItem
+    from tracer.models.topics import ProjectDeleted, Topic, TopicReviewItem
     from tracer.services.topics import store
 
-    items = TopicReviewItem._base_manager.filter(project_id=project_id).order_by("pk")
-    rows = items.exclude(quotes=[]).values_list("pk", "quotes")
-    pending = [
-        pk
-        for pk, quotes in rows.iterator(chunk_size=CHUNK)
-        if len(_uncited(quotes, ids, _REVIEW_KEYS)) != len(_listed(quotes))
-    ]
+    pending = [pk for pk, *_ in _citing_review_items(project_id, ids)]
     changed = 0
     for start in range(0, len(pending), CHUNK):
+        chunk = pending[start : start + CHUNK]
         try:
             with transaction.atomic():
                 # The nightly run refreshes quotes under this lock: read
                 # again under it, so what it wrote since is not undone.
                 store.lock_project(project_id)
-                chunk = items.filter(pk__in=pending[start : start + CHUNK])
-                for pk, quotes in list(chunk.values_list("pk", "quotes")):
-                    kept = _uncited(quotes, ids, _REVIEW_KEYS)
-                    if len(kept) == len(_listed(quotes)):
-                        continue
-                    # Words another session's quote still says stay an example.
-                    gone = {example_text(quote) for quote in _listed(quotes)}
-                    gone -= {example_text(quote) for quote in kept}
+                gone: dict[str, set[str]] = {}
+                for pk, kept, words in _citing_review_items(project_id, ids, chunk):
                     # The guarded queryset locks the project as its deletion
                     # does, so quotes cleared by a deletion never come back.
                     changed += TopicReviewItem.no_workspace_objects.filter(
                         pk=pk
                     ).update(quotes=kept)
-                    # With the quotes, which are what the copies are known by.
-                    changed += _scrub_examples(project_id, pk, gone)
+                    gone[str(pk)] = words
+                # With the quotes, which are what the copies are known by.
+                for pk, kept in _copying_topics(project_id, gone):
+                    changed += Topic._base_manager.filter(pk=pk).update(examples=kept)
         except ProjectDeleted:
             # Deleting the project already cleared every quote it held.
             break
     return changed
 
 
+def _citing_root_causes(project_id, ids: set[str], among=None) -> list[tuple]:
+    """The topics (``among`` these, when given) whose root cause cites these
+    units, each with the root cause that stays."""
+    from tracer.models.topics import Topic
+
+    topics = Topic._base_manager.filter(project_id=project_id)
+    if among is not None:
+        topics = topics.filter(pk__in=among)
+    citing = []
+    rows = topics.exclude(root_cause={}).order_by("pk").values_list("pk", "root_cause")
+    for pk, cause in rows.iterator(chunk_size=CHUNK):
+        evidence = _listed(cause.get("evidence")) if isinstance(cause, dict) else []
+        kept = _uncited(evidence, ids, _EVIDENCE_KEYS)
+        if len(kept) != len(evidence):
+            citing.append((pk, {**cause, "evidence": kept}))
+    return citing
+
+
 def _scrub_root_cause(project_id, ids: set[str]) -> int:
     from tracer.models.topics import Topic
     from tracer.services.topics import store
 
-    def evidence_of(cause) -> list:
-        return _listed(cause.get("evidence")) if isinstance(cause, dict) else []
-
-    topics = Topic._base_manager.filter(project_id=project_id).order_by("pk")
-    rows = topics.exclude(root_cause={}).values_list("pk", "root_cause")
-    pending = [
-        pk
-        for pk, cause in rows.iterator(chunk_size=CHUNK)
-        if len(_uncited(evidence_of(cause), ids, _EVIDENCE_KEYS))
-        != len(evidence_of(cause))
-    ]
+    pending = [pk for pk, _ in _citing_root_causes(project_id, ids)]
     changed = 0
     for start in range(0, len(pending), CHUNK):
+        chunk = pending[start : start + CHUNK]
         with transaction.atomic():
             # Read again under the lock a new root cause is saved under.
             store.lock_project(project_id)
-            chunk = topics.filter(pk__in=pending[start : start + CHUNK])
-            for pk, cause in list(chunk.values_list("pk", "root_cause")):
-                kept = _uncited(evidence_of(cause), ids, _EVIDENCE_KEYS)
-                if len(kept) == len(evidence_of(cause)):
-                    continue
+            for pk, cause in _citing_root_causes(project_id, ids, chunk):
                 changed += Topic.no_workspace_objects.filter(pk=pk).update(
-                    root_cause={**cause, "evidence": kept}
+                    root_cause=cause
                 )
     return changed
+
+
+def count_quotes(project_id, unit_ids) -> int:
+    """How many rows ``scrub_quotes`` would change, the accepted topics' copied
+    examples among them. Changes nothing and takes no lock."""
+    ids = _spellings(unit_ids)
+    if not ids:
+        return 0
+    items = _citing_review_items(project_id, ids)
+    gone = {str(pk): words for pk, _, words in items}
+    return (
+        len(items)
+        + len(_copying_topics(project_id, gone))
+        + len(_citing_root_causes(project_id, ids))
+    )
 
 
 def scrub_quotes(project_id, unit_ids) -> int:

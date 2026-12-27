@@ -11,7 +11,9 @@ matches.
 Every organization's own app's client (end users' sign-ins) shares one
 redirect URI, the hosted callback, so those are told apart by
 ``--organization``: with it, the command forgets that organization's app's
-client; without it, Future AGI's shared client.
+client; without it, Future AGI's shared client. A vendor that does not name
+itself in its answers sends people back to an address of its own; when only
+that one has a client, the command says which it is.
 """
 
 from django.core.exceptions import ValidationError
@@ -19,6 +21,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from agentcc.models.mcp_upstream_oauth import AgentccMCPUpstreamClient
+from agentcc.services.mcp_upstream_oauth import own_address
 
 
 class Command(BaseCommand):
@@ -80,6 +83,11 @@ class Command(BaseCommand):
                     if apps
                     else ""
                 )
+                own = own_address(redirect, issuer)
+                if AgentccMCPUpstreamClient.objects.filter(
+                    issuer=issuer, redirect_uri=own, **owner
+                ).exists():
+                    hint = f" (its client is stored with redirect {own})"
                 self.stdout.write(
                     f"no registered client for {where}; nothing deleted{hint}"
                 )
