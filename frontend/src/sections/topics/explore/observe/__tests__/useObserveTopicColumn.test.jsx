@@ -31,6 +31,7 @@ vi.mock("../../api/configApi", async (importOriginal) => ({
 }));
 
 import { useObserveTopicColumn } from "../useObserveTopicColumn";
+import { useTopicsReadable } from "../useTopicsReadable";
 
 function makeWrapper() {
   const client = new QueryClient({
@@ -95,12 +96,67 @@ describe("useObserveTopicColumn config gating", () => {
     );
     await waitFor(() => expect(result.current.enabled).toBe(true));
     expect(state.fetchConfig).toHaveBeenCalledTimes(1);
+    // Nobody asked for Topics in Observe: a refusal is not told of.
     expect(state.fetchConfig).toHaveBeenCalledWith(
       "p1",
       expect.any(AbortSignal),
+      { upgradeRefusalHandled: true },
     );
     expect(result.current.lenses).toEqual([
       { id: "want", name: "What users want" },
     ]);
+  });
+});
+
+describe("whether Topics can be read elsewhere in Observe", () => {
+  const read = (options) =>
+    renderHook(() => useTopicsReadable("p1", options), {
+      wrapper: makeWrapper(),
+    }).result;
+
+  it("is known from the project's settings, with what Topics counts", async () => {
+    state.fetchConfig.mockResolvedValue({
+      project_id: "p1",
+      status: "live",
+      unit: "traces",
+    });
+    const result = read();
+    // Not known yet is not the same as no.
+    expect(result.current).toMatchObject({ readable: false, asking: true });
+    await waitFor(() => expect(result.current.readable).toBe(true));
+    expect(result.current).toMatchObject({ asking: false, unit: "traces" });
+  });
+
+  it("asks nothing before it is wanted", () => {
+    expect(read({ enabled: false }).current).toMatchObject({
+      readable: false,
+      asking: false,
+    });
+    expect(state.fetchConfig).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the switch is off", () => (state.hub = false)],
+    ["live Topics is off", () => (state.live = false)],
+    [
+      "the plan has no Insights",
+      () => (state.insights = { allowed: false, isLoading: false }),
+    ],
+  ])("asks nothing where %s", (_, change) => {
+    change();
+    expect(read().current.readable).toBe(false);
+    expect(state.fetchConfig).not.toHaveBeenCalled();
+  });
+
+  it("is no where the server refuses, or Topics is not live", async () => {
+    state.fetchConfig.mockRejectedValueOnce({ statusCode: 402 });
+    const refused = read();
+    await waitFor(() => expect(refused.current.asking).toBe(false));
+    expect(state.fetchConfig).toHaveBeenCalledTimes(1);
+    expect(refused.current.readable).toBe(false);
+    state.fetchConfig.mockResolvedValue({ project_id: "p1", status: "off" });
+    const off = read();
+    await waitFor(() => expect(off.current.config).toBeTruthy());
+    expect(off.current.readable).toBe(false);
   });
 });
