@@ -261,6 +261,7 @@ type orgBudgetCounter struct {
 	modelSpend  map[string]float64
 	heldSpend   int64 // micro-dollars, as the shared ledger holds them: a sum of floats need not return to 0
 	modelHeld   map[string]int64
+	largest     int64 // the most one call was recorded at in the period, in micro-dollars (unpricedHold)
 	periodStart time.Time
 	doubts      budgetpkg.Doubts // SeedDoubt
 
@@ -633,7 +634,10 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	var holdAmt int64
 	if c.blocks() {
 		strict = c.estimate.strict(c.admit)
-		holdAmt = p.holdAmount(rc.Provider, c.estimate)
+		holdAmt = p.holdAmount(c.estimate)
+		if unpricedOnOwnKey(rc, c.estimate) {
+			holdAmt = unpricedHold(bc, c.limit, 0)
+		}
 	}
 	refusalLevel := budgetpkg.RefusalLevel(c.level, c.key)
 	period := budgetpkg.RefusalPeriod(c.period)
@@ -1070,6 +1074,7 @@ func (p *Plugin) recordToCounter(bc *orgBudgetCounter, model string, cost float6
 	// Recorded as the shared ledger records it, so the ledgers agree.
 	cost = models.SpendUSD(cost)
 	bc.totalSpend += cost
+	bc.largest = max(bc.largest, models.SpendMicros(cost))
 	if model != "" {
 		bc.modelSpend[model] += cost
 	}
@@ -1306,7 +1311,7 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext) {
 	if !p.unpricedWarned.first(model) {
 		return
 	}
-	slog.Warn("budget: no pricing for model; a budget counts its requests at the estimate made before each, or at $0 without one or on Future AGI credits",
+	slog.Warn("budget: no pricing for model; a budget counts its requests at the estimate made before each, and without one a budget that blocks counts each at its dearest request so far, or at its whole limit before the first; on Future AGI credits at $0",
 		"alert", "budget_cost_source_unpriced",
 		"cost_source", string(models.CostSourceUnpriced),
 		"model", model,

@@ -5610,17 +5610,22 @@ a start or at a new budget period.
 - With no room left beside the calls in flight, a call answers 429
   `budget_throttled` with `Retry-After: 1`. The budget is not spent. A call
   that runs alone is accepted while there is money left.
-- Any other call to a model with no price holds nothing, also when the
-  provider's answer states a cost, and also an embedding or image call to
-  OpenRouter, Perplexity or xAI. A stated cost is counted when the call ends;
-  with none, the call adds $0 and is marked `unpriced`. Before, it was charged
-  up to the whole limit. A price of 0 is a price.
+- A model without a price fills or closes a hard budget as in v1.68: nobody
+  can say what such a call costs, so a budget that blocks holds it at the
+  dearest call it has counted in the period, and at its whole limit before the
+  first. That is also what it counts when the answer states no cost, and the
+  call is marked `unpriced`. A cost that the answer states is counted instead.
+  With Redis the call is refused when that amount does not fit in what is left,
+  and nothing is counted. A price of your own for the model cures it. Usage and
+  logs never show the amount as the call's cost. A budget that only warns or
+  throttles counts $0. A price of 0 is a price.
 - When a call had a price before it was sent and its answer is recorded with no
   cost, the budget counts the estimate of the attempt that answered, and the
   call is marked `unpriced`. An example is a text call to
   `gemini-3.1-pro-preview` on Vertex. Before, it was charged what it held. The
-  default hold is never charged. A call paid with Future AGI credits adds $0 in
-  that case, because the credits charge nothing for it.
+  default hold is never charged: such a call whose answer states no cost counts
+  as one to a model without a price. A call paid with Future AGI credits adds $0
+  in these cases, because the credits charge nothing for it.
 - A chat model that is listed with a price for an image it makes, such as that
   one, holds the price of its tokens.
 - Before a fallback or failover target is called, the hold is raised to what
@@ -5672,19 +5677,15 @@ An estimate that is counted because the answer has no cost includes the
 request's output limit up to 4,096 tokens, so a short answer is counted too
 high, and a longer one too low. In strict mode it includes the full limit.
 
-When a provider other than OpenRouter, Perplexity or xAI states the cost of a
-model that has no price here, the call holds nothing, so calls at the same time
-can pass the limit by their cost. An organization that wants a hold sets its
-own price for the model.
-
 Proof: `internal/plugins/budget` `TestHoldAttempt*`, `TestThreeReplicas*`,
-`TestUnpricedCallHoldsAndBooksNothing`, `TestUnpricedAnswer*`;
+`TestCallsWithNoPriceCloseEachLevel`,
+`TestReplicasShareTheHoldOfACallWithNoPrice`, `TestUnpricedAnswer*`;
 `internal/plugins/cost` `TestAdmissionPrice*`; `cmd/agentcc`
 `TestABurstStopsAtTheLimit`, `TestAListedModelRecordedWithNoCostClosesTheBudget`,
 `TestACallOnCreditsRecordedWithNoCostAddsNothingToTheBudget`,
 `TestParallelCallsWithAHighOutputLimitAreAdmitted`,
 `TestStrictAdmissionCountsTheWholeOutputLimit`,
-`TestCallsWithNoPriceLeaveRoomForPaidOnes`; `internal/server`
+`TestCallsWithNoPriceDoNotPassAHardBudgetTogether`; `internal/server`
 `TestModelFallbackWaitsForBudgetRoom`,
 `TestResponsesFailoverWaitsForBudgetRoom`,
 `TestNoBudgetRoomForAnyTargetIsTheAnswer`,
@@ -5692,10 +5693,10 @@ Proof: `internal/plugins/budget` `TestHoldAttempt*`, `TestThreeReplicas*`,
 `TestAsyncJobThatSentNothingFailsWithTheCallsError`.
 
 **Who notices:** an organization with a hard budget: parallel calls stop near
-the limit and not before it, and calls to a model with no price no longer
-spend the budget. **What to do:** retry `budget_throttled` after its
-`Retry-After`. Set a price for each model that must count. To keep chat at its
-full output limit, turn on `budgets.admission_estimate`.
+the limit and not before it. **What to do:** retry `budget_throttled` after its
+`Retry-After`. Set a price for each model without one, or its calls close the
+budget early. To keep chat at its full output limit, turn on
+`budgets.admission_estimate`.
 
 ### Rules on an answer read the tool calls of a stream
 

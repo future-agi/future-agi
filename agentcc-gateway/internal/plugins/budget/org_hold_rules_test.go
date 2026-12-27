@@ -71,49 +71,6 @@ func keySpend(p *Plugin) float64 {
 	return total
 }
 
-// An unpriced call counts for nothing: it holds nothing, books nothing (not
-// the limit, not the default hold) and is marked.
-func TestUnpricedCallHoldsAndBooksNothing(t *testing.T) {
-	log := captureSlog(t)
-	cfg := keyBudget(&tenant.BudgetLevelConfig{Limit: 5})
-	cfg.OrgLimit, cfg.Action = 1000, tenant.BudgetActionBlock
-	p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, cfg))
-
-	p.SetAdmissionEstimator(fixedEstimate(1))
-	settle(p, admit(t, p, holdRulesRC("priced")), "3")
-
-	inFlight := admit(t, p, holdRulesRC("priced")) // holds $1
-	p.SetAdmissionEstimator(stateEstimate(Unpriced))
-	var open []*models.RequestContext
-	for range 20 {
-		open = append(open, admit(t, p, holdRulesRC("in-house")))
-	}
-	p.SetAdmissionEstimator(fixedEstimate(1))
-	other := admit(t, p, holdRulesRC("priced")) // $3 + $1 + $1 = $5: the unpriced calls took nothing
-	for _, rc := range open {
-		settle(p, rc, "")
-		if rc.Metadata["budget_unpriced_warning"] != "true" {
-			t.Fatal("an unpriced call is not marked")
-		}
-	}
-	if got := keySpend(p); got != 3 {
-		t.Fatalf("spend after 20 unpriced calls = $%v, want $3", got)
-	}
-	if n := strings.Count(log.String(), "budget: no pricing for model"); n != 1 {
-		t.Errorf("warned %d times for one model under an org budget, want 1", n)
-	}
-	if !strings.Contains(log.String(), "cost_tracking.custom_pricing") {
-		t.Error("the warning does not say how to price the model")
-	}
-
-	settle(p, inFlight, "1")
-	settle(p, other, "1")
-	p.SetAdmissionEstimator(stateEstimate(Unpriced))
-	if err := refuse(t, p, holdRulesRC("in-house")); err.Code != "org_budget_exceeded" {
-		t.Errorf("a spent level answered an unpriced call %s, want org_budget_exceeded", err.Code)
-	}
-}
-
 // A model priced at 0, by the catalogue or by the org, is not unpriced.
 func TestFreeModelIsNotMarkedUnpriced(t *testing.T) {
 	for _, source := range []string{"catalogue", string(models.CostSourceOrgCustom)} {
