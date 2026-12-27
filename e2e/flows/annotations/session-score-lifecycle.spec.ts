@@ -6,7 +6,7 @@ import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { readJsonWithin } from '../../lib/response-body';
 
-// InlineAnnotator + api/scores/scores.js; model_hub/serializers/scores.py.
+// TracesDrawer/useAnswers.js + api/scores/scores.js; model_hub/serializers/scores.py.
 const SCORES = '/model-hub/scores/';
 // model_hub/serializers/{develop_annotations,annotation_queues}.py.
 const LABELS = '/model-hub/annotations-labels/';
