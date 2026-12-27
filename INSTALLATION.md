@@ -2408,7 +2408,8 @@ the updater can measure: Docker Desktop and other VM-backed or remote contexts
 are refused. The checkout, its `.env` and Compose files, their parent
 directories and your home directory must be owned by you (or root) and must not
 be group- or world-writable: a clone made with umask `0002` is, so run
-`chmod -R go-w` on the checkout first. Setup installs nothing and
+`chmod -R go-w` on the checkout first, and `umask 022` before a later `git pull`,
+which writes files with your umask again. Setup installs nothing and
 changes no global Docker or host setting. When something is missing it prints
 `Setup incomplete` with the reason, then, where it can, a `Failing check:` line
 naming the prerequisite, and exits `3`; `./bin/install` still finishes and
