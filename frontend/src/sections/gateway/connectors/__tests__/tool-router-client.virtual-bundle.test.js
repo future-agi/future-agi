@@ -113,7 +113,7 @@ describe("buildVirtualMcpBundlePlan", () => {
   it("binds Copy config to backend-returned slug and endpoint when returned slug differs from requested", () => {
     const plan = buildVirtualMcpBundlePlan({
       bundleName: "Ops Bundle",
-      connectors: ["aws-s3", "aws-lambda"],
+      connectors: ["google-sheets", "google-drive"],
       mode: "router",
       requireApprovalForWrite: true,
       baseUrl: "https://gw.example.com/v1",

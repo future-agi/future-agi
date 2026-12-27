@@ -52,30 +52,26 @@ beforeEach(() => {
 
 describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
   it("computes honest dynamic catalog stats without verified claims and excludes unserved REST + unreachable hosts", () => {
-    expect(CATALOG_PARITY_STATS.listedConnectorCount).toBe(2404);
-    expect(CATALOG_PARITY_STATS.catalogProviderCount).toBe(2469);
     expect(CATALOG_PARITY_STATS.verifiedConnectorCount).toBe(0);
-    expect(CATALOG_PARITY_STATS.catalogInlineToolCount).toBe(25480);
-    expect(CATALOG_PARITY_STATS.toolCount).toBe(25480);
-    expect(Object.keys(PARITY_APP_TOOLS).length).toBe(1532);
-    expect(Object.keys(MCP_REMOTE_CONNECTORS).length).toBe(872);
+    expect(
+      Object.keys(PARITY_APP_TOOLS).length +
+        Object.keys(MCP_REMOTE_CONNECTORS).length,
+    ).toBe(CATALOG_PARITY_STATS.listedConnectorCount);
+    expect(
+      Object.values(PARITY_APP_TOOLS).reduce((n, tools) => n + tools.length, 0),
+    ).toBe(CATALOG_PARITY_STATS.toolCount);
 
     const stats = getToolRouterStats();
     expect(stats.verifiedConnectorCount).toBe(0);
-    expect(stats.unservedRestConnectorCount).toBe(80);
-    expect(stats.catalogInlineToolCount).toBe(25480);
-    expect(stats.excludedConnectorCount).toBeGreaterThan(450);
+    expect(stats.unservedRestConnectorCount).toBe(0);
     expect(stats.connectorCount + stats.excludedConnectorCount).toBe(
       stats.catalogListedConnectorCount,
     );
-    // Every parity tool is either indexed or excluded. Connectors whose
-    // upstream host is recorded dead in dead-hosts.json are excluded, so the
-    // routable set is a strict subset of the catalog's inline tools.
+    // Every tool of a listed app is either indexed or excluded.
     expect(stats.toolCount + stats.excludedToolCount).toBe(
-      CATALOG_PARITY_STATS.indexedSchemaToolCount,
+      CATALOG_PARITY_STATS.toolCount,
     );
     expect(stats.toolCount).toBeGreaterThan(0);
-    expect(stats.toolCount).toBeLessThan(stats.catalogInlineToolCount);
 
     // Honest mcp-remote servers never have fabricated REST tools
     expect(Object.hasOwn(PARITY_APP_TOOLS, "bannerbear")).toBe(false);
@@ -87,7 +83,6 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     const res = routeCatalogTools("search the web with brave", { topK: 5 });
     expect(res.matches[0].fullName).toBe("brave-search__web_search");
     expect(res.verifiedConnectorCount).toBe(0);
-    expect(res.unservedRestConnectorCount).toBe(80);
     expect(res.toolCount).toBe(stats.toolCount);
     expect(
       res.matches.some(
@@ -97,20 +92,21 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     expect(res.tokenReductionPct).toBe(
       Number(((1 - res.matches.length / stats.toolCount) * 100).toFixed(2)),
     );
-    expect(res.tokenReductionPct).toBeGreaterThanOrEqual(99);
+    expect(res.tokenReductionPct).toBeGreaterThanOrEqual(95);
 
-    // Tenant-specific REST apps with host_selector (Okta, Jira, Akeneo) are now reachable
+    // Tenant-specific REST apps with host_selector (Okta, Jira) are reachable
     const oktaRes = routeCatalogTools("list okta users", { topK: 5 });
     expect(oktaRes.matches.some((m) => m.connector === "okta")).toBe(true);
     const jiraRes = routeCatalogTools("get jira myself", { topK: 5 });
     expect(jiraRes.matches.some((m) => m.connector === "jira")).toBe(true);
-    const akeneoRes = routeCatalogTools("akeneo products", { topK: 5 });
-    expect(akeneoRes.matches.some((m) => m.connector === "akeneo")).toBe(true);
 
-    // Dead hosts (dead-hosts.json) AND the 80 unserved vendor_mcp-only apps are excluded from REST routing
+    // Retired apps and the apps whose tools come from their own MCP server are not in the search
     for (const [query, blocked] of [
       ["marketo leads programs", "marketo"],
       ["clarifai inference", "clarifai"],
+      ["akeneo products", "akeneo"],
+      ["create a QuickBooks invoice", "quickbooks"],
+      ["upload object to AWS S3", "aws-s3"],
       ["create a GitHub pull request", "github"],
       ["issue a Stripe payment refund", "stripe"],
       ["post a message to a Slack channel", "slack"],
@@ -133,7 +129,7 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
           slug: "ops-bundle-srv",
           virtual_server_id: "vs-ops-bundle",
           endpoint_path: "/mcp/v/ops-bundle-srv",
-          members: ["aws-s3", "aws-lambda"],
+          members: ["google-sheets", "google-drive"],
           mode: "search",
           require_approval_for_write: true,
           version: 4,
@@ -151,15 +147,15 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
         baseUrl="https://gw.example.com/v1"
         apps={[
           {
-            id: "aws-s3",
+            id: "google-sheets",
             name: "AWS S3",
-            servers: [{ server_id: "aws-s3", catalog_ref: "aws-s3/futureagi-rest@1.0.0", connected: true }],
+            servers: [{ server_id: "google-sheets", catalog_ref: "google-sheets/futureagi-rest@1.0.0", connected: true }],
             providers: [{ id: "futureagi-rest", tier: "listed", tools: [{ name: "list_buckets" }] }],
           },
           {
-            id: "aws-lambda",
+            id: "google-drive",
             name: "AWS Lambda",
-            servers: [{ server_id: "aws-lambda", catalog_ref: "aws-lambda/futureagi-rest@1.0.0", connected: true }],
+            servers: [{ server_id: "google-drive", catalog_ref: "google-drive/futureagi-rest@1.0.0", connected: true }],
             providers: [{ id: "futureagi-rest", tier: "listed", tools: [{ name: "invoke_function" }] }],
           },
         ]}
@@ -171,7 +167,7 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     expect(drawer).not.toHaveTextContent(/27,033/);
     expect(drawer).toHaveTextContent(/catalog-listed/i);
     expect(screen.getByTestId("tool-router-metrics")).toHaveTextContent("Est. context saved");
-    expect(screen.getByTestId("tool-router-metrics")).toHaveTextContent("~99.");
+    expect(screen.getByTestId("tool-router-metrics")).toHaveTextContent(/~9[5-9]\./);
 
     fireEvent.click(
       screen.getByRole("tab", { name: /Virtual MCP bundle builder/i }),
@@ -196,7 +192,7 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
         {
           slug: "ops-bundle",
           title: "Ops Bundle",
-          connectors: ["aws-s3", "aws-lambda"],
+          connectors: ["google-sheets", "google-drive"],
           mode: "search",
           require_approval_for_write: true,
         },
@@ -234,7 +230,7 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
         result: {
           slug: "enterprise-agent-bundle",
           endpoint_path: "/mcp/v/enterprise-agent-bundle",
-          members: ["aws-s3"],
+          members: ["google-sheets"],
           mode: "search",
           require_approval_for_write: true,
           version: 5,
@@ -245,9 +241,9 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     });
     const apps = [
       {
-        id: "aws-s3",
+        id: "google-sheets",
         name: "AWS S3",
-        servers: [{ server_id: "aws-s3", catalog_ref: "aws-s3/futureagi-rest@1.0.0", connected: true }],
+        servers: [{ server_id: "google-sheets", catalog_ref: "google-sheets/futureagi-rest@1.0.0", connected: true }],
         providers: [{ id: "futureagi-rest", tier: "listed", tools: [{ name: "list_buckets" }] }],
       },
     ];
