@@ -191859,6 +191859,18 @@
                     "title": "Budget",
                     "type": "string"
                 },
+                "budget_warning": {
+                    "title": "Budget warning",
+                    "description": "The key budgets that no gateway API key matches: not in force.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "period": {
+                    "title": "Period",
+                    "description": "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+                    "type": "string",
+                    "minLength": 1
+                },
                 "server": {
                     "title": "Server",
                     "type": "string"
@@ -192689,6 +192701,18 @@
                 "budget": {
                     "title": "Budget",
                     "type": "string"
+                },
+                "budget_warning": {
+                    "title": "Budget warning",
+                    "description": "The key budgets that no gateway API key matches: not in force.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "period": {
+                    "title": "Period",
+                    "description": "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+                    "type": "string",
+                    "minLength": 1
                 },
                 "server": {
                     "title": "Server",

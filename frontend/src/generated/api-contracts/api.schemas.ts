@@ -5737,6 +5737,16 @@ export interface GatewayMutationResultApi {
   /** Saved checks with a mistake, and what each does all the same. */
   guardrail_notes?: string[];
   budget?: string;
+  /**
+   * The key budgets that no gateway API key matches: not in force.
+   * @minLength 1
+   */
+  budget_warning?: string;
+  /**
+   * Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.
+   * @minLength 1
+   */
+  period?: string;
   server?: string;
   enabled?: boolean;
 }
@@ -6110,6 +6120,16 @@ export interface GatewayMCPServerUpdateResultApi {
   /** Saved checks with a mistake, and what each does all the same. */
   guardrail_notes?: string[];
   budget?: string;
+  /**
+   * The key budgets that no gateway API key matches: not in force.
+   * @minLength 1
+   */
+  budget_warning?: string;
+  /**
+   * Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.
+   * @minLength 1
+   */
+  period?: string;
   server?: string;
   enabled?: boolean;
   config_saved: boolean;
