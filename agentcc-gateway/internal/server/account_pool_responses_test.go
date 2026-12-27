@@ -39,16 +39,16 @@ func (u *responsesAccountUpstream) ServeHTTP(w http.ResponseWriter, r *http.Requ
 	if strings.Contains(string(body), `"stream":true`) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "event: response.completed\n"+
-			`data: {"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","model":"gpt-4o-mini","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}`+"\n\n")
+			`data: {"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","model":"grok-4.5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}`+"\n\n")
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = io.WriteString(w, `{"id":"resp_1","object":"response","status":"completed","model":"gpt-4o-mini","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}`)
+	_, _ = io.WriteString(w, `{"id":"resp_1","object":"response","status":"completed","model":"grok-4.5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}`)
 }
 
 func TestResponsesUsesConnectedAccount(t *testing.T) {
-	const model = "gpt-4o-mini"
+	const model = "grok-4.5"
 	for _, tc := range []struct {
 		name string
 		body string
@@ -87,7 +87,7 @@ func TestResponsesUsesConnectedAccount(t *testing.T) {
 }
 
 func TestResponsesRateLimitRestsModelAndPointsToNextAccount(t *testing.T) {
-	const model = "gpt-4o-mini"
+	const model = "grok-4.5"
 	for _, tc := range []struct {
 		name string
 		body string
@@ -143,7 +143,7 @@ func TestResponsesRateLimitRestsModelAndPointsToNextAccount(t *testing.T) {
 }
 
 func TestResponsesRestingAccountHonorsFallbackOff(t *testing.T) {
-	const model = "gpt-4o-mini"
+	const model = "grok-4.5"
 	g := newRestingGateway(t, &tenant.OrgConfig{})
 	up := &responsesAccountUpstream{}
 	upstream := httptest.NewServer(up)
