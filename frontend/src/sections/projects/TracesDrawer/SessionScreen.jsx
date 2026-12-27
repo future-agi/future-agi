@@ -550,7 +550,9 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     };
     if (body.current) body.current.keep(change);
     else change();
-    root.current?.querySelector("[data-find]")?.focus({ preventScroll: true });
+    // To read on, as after every other button of the bar: in one column search
+    // is in the menu, and has no button to go back to.
+    body.current?.focusWords();
   };
   const onKey = (event) => {
     const { target } = event;
