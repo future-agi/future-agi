@@ -24,6 +24,10 @@ COUNT_LIMIT_MS = 60_000
 _QUERY_CANCELED = "57014"
 
 
+def runs_cloud() -> bool:
+    return apps.is_installed("ee.cloud.control_plane")
+
+
 def retention_deletes(*, entered: bool = False) -> bool:
     """Whether expired data may be deleted for good.
 
@@ -34,7 +38,7 @@ def retention_deletes(*, entered: bool = False) -> bool:
     switch: bool | None = settings.RETENTION_DELETES_DATA
     if switch is not None:
         return switch
-    return entered and not apps.is_installed("ee.cloud.control_plane")
+    return entered and not runs_cloud()
 
 
 @dataclass(frozen=True)

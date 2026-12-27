@@ -7,7 +7,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from django.db import connection
+from django.db import connection, transaction
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -364,12 +364,22 @@ def test_prune_old_live_view_events_preserves_unreceipted_turns_and_prunes_heart
         live_seq=1,
     )
 
+    # Not turned on: heartbeats go, the turns are counted.
+    turns = HostedHarnessEvent.no_workspace_objects.filter(
+        event_type=AlkV14EventType.SCENARIO_TURN.value
+    )
+    turns_before = turns.count()
     with (
+        transaction.atomic(),
         override_settings(RETENTION_DELETES_DATA=None),
         patch("simulate.services.live_view_retention.logger") as logger,
     ):
-        assert prune_old_live_view_events_rows(now=now)["deleted"] == 0
-    assert logger.info.call_args.kwargs["rows"] == 6
+        heartbeats = prune_old_live_view_events_rows(now=now)["deleted"]
+        assert heartbeats > 0
+        assert turns.count() == turns_before
+        transaction.set_rollback(True)
+    waiting = logger.info.call_args_list[0].kwargs
+    assert (waiting["data"], waiting["rows"]) == ("live_view_turns", 6 - heartbeats)
 
     with override_settings(LIVE_VIEW_EVENT_RETENTION_DAYS=14):
         summary = prune_old_live_view_events_rows(batch_size=2, now=now)

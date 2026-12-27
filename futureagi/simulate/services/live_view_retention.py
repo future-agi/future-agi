@@ -59,7 +59,9 @@ def prune_old_live_view_events_rows(
 ) -> dict[str, int]:
     """Delete aged heartbeat rows and receipt-backed scenario_turn rows for terminal jobs.
 
-    While ``retention_deletes`` says no, they are counted and logged instead.
+    A turn can still be read from the events of a finished run. So turns wait for
+    ``retention_deletes``, and are counted until then. Heartbeats, one every 5 seconds of
+    a running job, say nothing once it has ended, and always go.
     """
     resolved_days = (
         max(1, int(retention_days))
@@ -104,27 +106,24 @@ def prune_old_live_view_events_rows(
             _payload_scenario_key=KeyTextTransform("scenario_key", "payload"),
             _has_receipt=receipt_exists,
         )
-        .filter(
-            Q(event_type=AlkV14EventType.HEARTBEAT.value)
-            | Q(
-                event_type=AlkV14EventType.SCENARIO_TURN.value,
-                _has_receipt=True,
-            )
-        )
         .order_by("created_at", "event_id")
     )
-
-    if not retention_deletes():
-        waiting = candidate_queryset.order_by()[: _COUNT_UP_TO + 1].count()
-        if waiting:
+    heartbeats = Q(event_type=AlkV14EventType.HEARTBEAT.value)
+    turns = Q(event_type=AlkV14EventType.SCENARIO_TURN.value, _has_receipt=True)
+    if retention_deletes():
+        candidate_queryset = candidate_queryset.filter(heartbeats | turns)
+    else:
+        waiting = candidate_queryset.filter(turns).order_by()
+        rows = waiting[: _COUNT_UP_TO + 1].count()
+        if rows:
             logger.info(
                 "retention_would_delete",
-                data="live_view_events",
+                data="live_view_turns",
                 days=resolved_days,
-                rows=min(waiting, _COUNT_UP_TO),
-                there_are_more=waiting > _COUNT_UP_TO,
+                rows=min(rows, _COUNT_UP_TO),
+                there_are_more=rows > _COUNT_UP_TO,
             )
-        return {"deleted": 0, "batches": 0, "retention_days": resolved_days}
+        candidate_queryset = candidate_queryset.filter(heartbeats)
 
     started_at = monotonic()
     total_deleted = 0

@@ -1637,6 +1637,7 @@ class OrganizationRetentionPolicyAdmin(admin.ModelAdmin):
         "pending_effective_at",
         "custom_enterprise_override",
         "set_by",
+        "days_saved_at",
         "updated_at",
     )
     list_filter = (
@@ -1645,7 +1646,12 @@ class OrganizationRetentionPolicyAdmin(admin.ModelAdmin):
         "custom_enterprise_override",
     )
     search_fields = ("organization__name",)
-    readonly_fields = ("created_at", "updated_at")
+    readonly_fields = ("days_saved_at", "created_at", "updated_at")
+
+    def save_model(self, request, obj, form, change):
+        # Whoever saves the form means the days in it, also when they are the old ones.
+        obj.days_saved_at = timezone.now()
+        super().save_model(request, obj, form, change)
 
     def has_add_permission(self, request):
         from ee.usage.services.retention_policy import (

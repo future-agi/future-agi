@@ -72,9 +72,13 @@ def counted():
 
 
 def _with_more(company):
-    """Costs, an outcome, and logs that are hidden from the customer already."""
+    """Costs, an outcome, logs that are hidden from the customer already, and saved days
+    that hold on Cloud, too."""
     org = company[0]
     now = timezone.now()
+    rp.OrganizationRetentionPolicy.objects.filter(organization=org).update(
+        days_saved_at=now
+    )
     AgentccRequestLog._base_manager.filter(organization=org).update(
         cost="0.25", api_key_id="key-1", model="a-model"
     )

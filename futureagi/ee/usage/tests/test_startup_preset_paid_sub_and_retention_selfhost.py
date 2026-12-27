@@ -9,6 +9,7 @@ import pytest
 from django.contrib import admin
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.test import RequestFactory
+from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
@@ -189,6 +190,8 @@ class TestSelfHostedRetentionEffectiveDays:
     def test_cloud_reports_stored_days_even_if_worker_probe_false(self):
         org = Organization.objects.create(name="CloudOrg")
         self._policy(org)
+        # Days from before the update would wait for a save there.
+        OrganizationRetentionPolicy.objects.update(days_saved_at=timezone.now())
         with (
             patch.object(retention_svc.apps, "is_installed", return_value=True),
             patch.object(
