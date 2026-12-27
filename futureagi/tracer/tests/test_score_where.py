@@ -225,6 +225,47 @@ class TestWhere:
         assert response.status_code == 404
 
 
+def _sorted_by_topic(shares, before=None):
+    """Every topic's traces, one answer each: {topic: (traces, thumbs up)}."""
+    periods, values = [], {}
+    for period in (shares, before or {}):
+        numbers = {}
+        for topic, (traces, up) in period.items():
+            for index in range(traces):
+                trace_id = f"{len(periods)}-{topic}-{index}"
+                numbers[trace_id] = [float(index < up)]
+                values.setdefault(topic, set()).add(trace_id)
+        periods.append(numbers)
+    prop = TraceProperty("topic", {k: frozenset(v) for k, v in values.items()})
+    found = score_where.sort_by([prop], *periods)["values"]
+    return {one["value"]: (one["differs"], one["moved"]) for one in found}
+
+
+@pytest.mark.unit
+def test_one_low_topic_does_not_put_the_others_above_the_rest():
+    usual = {f"t{index}": (200, 150) for index in range(4)}
+    low = {"Delivery": (300, 60)}
+    assert _sorted_by_topic(low | usual) == {
+        "Delivery": (True, False),
+        **dict.fromkeys(usual, (False, False)),
+    }
+    # One that is high also without the low one is named beside it.
+    found = _sorted_by_topic(low | usual | {"Sizing": (200, 194)})
+    assert {topic for topic, (differs, _) in found.items() if differs} == {
+        "Delivery",
+        "Sizing",
+    }
+
+
+@pytest.mark.unit
+def test_one_topic_that_fell_does_not_make_the_others_rise():
+    before = {f"t{index}": (300, 210) for index in range(4)}
+    found = _sorted_by_topic(
+        {"Delivery": (300, 60), **before}, {"Delivery": (300, 210), **before}
+    )
+    assert {topic for topic, (_, moved) in found.items() if moved} == {"Delivery"}
+
+
 @pytest.mark.unit
 def test_a_page_on_which_nothing_happened_seldom_names_anything():
     """One in a hundred is what the bar allows, whatever the number of topics:

@@ -144,6 +144,7 @@ def sort_by(
     for one in asked:
         one["differs"] = is_unlikely(one["gap"], tried)
         one["moved"] = is_unlikely(one["shift"], tried)
+    _keep_what_is_its_own(asked, now, before, tried)
     return {"tried": tried, "values": asked}
 
 
@@ -152,6 +153,44 @@ def _strength(one: dict[str, Any]) -> float:
     return min(
         chance for chance in (one["gap"], one["shift"], 1.0) if chance is not None
     )
+
+
+def _keep_what_is_its_own(
+    asked: Sequence[dict[str, Any]],
+    now: Mapping[str, list[float]],
+    before: Mapping[str, list[float]],
+    tried: int,
+) -> None:
+    """One low topic puts every other one above the rest. Of each attribute the
+    value that stands out most is a finding; the next one is only where it is
+    also apart from the others without those found before it."""
+    found: dict[str, frozenset[str]] = defaultdict(frozenset)
+    for one in sorted(asked, key=_strength):
+        if not (one["differs"] or one["moved"]):
+            continue
+        named = found[one["key"]]
+        if named:
+            groups = []
+            for numbers in (now, before):
+                inside, outside = _sorted_out(
+                    {
+                        trace: values
+                        for trace, values in numbers.items()
+                        if trace in one["traces"] or trace not in named
+                    },
+                    one["traces"],
+                )
+                groups += [inside, outside]
+            can_be_compared = [group.can_be_compared for group in groups]
+            traces = [group.traces for group in groups]
+            one["differs"] &= all(can_be_compared[:2]) and is_unlikely(
+                chance_of_gap(*traces[:2]), tried
+            )
+            one["moved"] &= all(can_be_compared) and is_unlikely(
+                chance_of_shift(traces[0], traces[2], traces[1], traces[3]), tried
+            )
+        if one["differs"] or one["moved"]:
+            found[one["key"]] = named | one["traces"]
 
 
 def _grouped(asked: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
