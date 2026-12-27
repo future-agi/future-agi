@@ -616,6 +616,7 @@ describe("Where it is open", () => {
       TRACE(2),
     );
     expect(app.trace.projectId).toBe(PROJECT);
+    expect(app.trace.takesFocus).toBe(true);
     fireEvent.click(button("Close trace"));
     expect(screen.queryByTestId("trace-detail-drawer")).toBeNull();
     expect(turnsShown()).toEqual([1, 2, 3]);

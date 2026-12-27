@@ -1070,6 +1070,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
         <TraceDetailDrawerV2
           traceId={trace.traceId}
           open={trace.open}
+          takesFocus
           onClose={() => setTrace((was) => was && { ...was, open: false })}
           projectId={projectId || traceDetail?.trace?.project || undefined}
           hasPrev={false}

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import SideDrawer, { SIDE_DRAWER_WIDTHS } from "../SideDrawer";
 
@@ -79,6 +79,47 @@ describe("SideDrawer (OME-1755)", () => {
     const presentation = document.querySelector(".MuiDrawer-root");
     fireEvent.keyDown(presentation, { key: "Escape", code: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the focus back to the drawer it covered, once that one shows again", async () => {
+    // As in a browser: what is hidden takes no focus.
+    const { focus } = HTMLElement.prototype;
+    const taking = vi
+      .spyOn(HTMLElement.prototype, "focus")
+      .mockImplementation(function take(...options) {
+        if (window.getComputedStyle(this).visibility === "hidden") return;
+        focus.apply(this, options);
+      });
+    try {
+      const Two = () => {
+        const [inner, setInner] = useState(false);
+        return (
+          <ThemeProvider theme={theme}>
+            <SideDrawer open variant="persistent">
+              <button type="button" onClick={() => setInner(true)}>
+                Open trace
+              </button>
+            </SideDrawer>
+            <SideDrawer open={inner} variant="persistent">
+              <button type="button" onClick={() => setInner(false)}>
+                Close trace
+              </button>
+            </SideDrawer>
+          </ThemeProvider>
+        );
+      };
+      render(<Two />);
+      const opener = screen.getByText("Open trace");
+      opener.focus();
+      fireEvent.click(opener);
+      expect(opener).not.toBeVisible();
+      const close = screen.getByText("Close trace");
+      close.focus();
+      fireEvent.click(close);
+      await waitFor(() => expect(opener).toHaveFocus());
+    } finally {
+      taking.mockRestore();
+    }
   });
 
   it("restores focus to the opener element when a nested drawer closes", () => {
