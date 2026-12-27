@@ -181,6 +181,10 @@ function itemsOf(claim, text, asks) {
   return null;
 }
 
+// The note that stands where words were left out of a message.
+const LEFT_OUT_HERE = /\[\d+ characters left out by this analysis\]/;
+const isPart = (one) => Boolean(one.part) || LEFT_OUT_HERE.test(one.text);
+
 /**
  * What the page counted of the claim in the reply that broke: `{text, rest,
  * ask, q, bears, subject}` or null. `text` is what it counted and `rest` how
@@ -190,14 +194,20 @@ function itemsOf(claim, text, asks) {
  */
 export function countedOf(model) {
   const { broken, msgs } = model;
-  if (!broken?.text.trim()) return null;
+  // Of a reply that is here only in part nothing can be counted.
+  if (!broken?.text.trim() || isPart(broken)) return null;
   const claim = `${model.title}. ${model.why}`;
   const asks = msgs
     .filter((one) => one.role === "user" && one.index < broken.index)
     .reverse();
   return (
     lengthOf(claim, broken.text, asks) ??
-    listedOf(claim, broken.text, asks) ??
+    // Nor how many words were listed in a message that is.
+    listedOf(
+      claim,
+      broken.text,
+      asks.filter((one) => !isPart(one)),
+    ) ??
     codeOf(claim, broken.text, asks) ??
     itemsOf(claim, broken.text, asks)
   );

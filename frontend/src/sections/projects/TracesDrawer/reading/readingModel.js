@@ -18,21 +18,29 @@ const isReplaced = (quote) =>
   /<[A-Z_]+/.test(quote) && !/[\p{L}\p{N}]/u.test(quote.replace(REPLACED, ""));
 
 // Everything that was said or done in the turns that are there, in order.
-// `n` is the turn's number on the screen, `index` the place among all of it.
+// `x` is the turn's number on the screen, `index` the place among all of it,
+// `part`: only a part of the message is here.
+const SIDE = { user: "input", agent: "output" };
 function wordsOf(exchanges, calls) {
   const out = [];
-  exchanges.forEach(({ index, traceId, messages }) => {
-    const add = (place, text, tool) =>
+  exchanges.forEach(({ index, traceId, messages, unavailable }) => {
+    const add = (place, text, tool, part = false) =>
       out.push({
         role: place.role,
         index: out.length,
         x: index + 1,
         text: String(text ?? ""),
         tool,
+        part,
         at: { index, traceId, ...place },
       });
-    messages.forEach(({ role, text, tool }, message) =>
-      add({ message, role }, text, tool),
+    messages.forEach(({ role, text, tool, cut }, message) =>
+      add(
+        { message, role },
+        text,
+        tool,
+        Boolean(cut) || Boolean(unavailable?.includes(SIDE[role])),
+      ),
     );
     // What a tool gave back is loaded on its own. It was there before the
     // reply, but stands after the words: those are looked at first.

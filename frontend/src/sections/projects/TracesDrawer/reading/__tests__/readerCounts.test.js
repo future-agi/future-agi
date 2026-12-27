@@ -6,9 +6,9 @@ import { answer, found, said, talkOf } from "./conversations";
 
 const words = (n) => Array.from({ length: n }, () => "word").join(" ");
 
-const read = (ask, reply, title, sentence) => {
+const read = (ask, reply, title, sentence, { cut = null } = {}) => {
   const { exchanges, reading } = talkOf(
-    answer([said(1, "user", ask), said(1, "agent", reply)], {
+    answer([said(1, "user", ask), said(1, "agent", reply, { cut })], {
       diagnosis: found({
         title,
         sentence,
@@ -99,6 +99,17 @@ describe("what the page counts of a claim", () => {
     // Another length than the one the claim names is not the one meant.
     const named = "Agent fell short of the 800 words.";
     expect(read(ask, words(9), "Too short", named).counted).toBeNull();
+  });
+
+  it("counts nothing of a reply that is here only in part", () => {
+    const ask = "Write at least 500 words";
+    const claim = "Agent fell short of the 500 words.";
+    const counted = (reply, more) =>
+      read(ask, reply, "Too short", claim, more).counted;
+    expect(counted(words(300))).toMatchObject({ text: "300 words" });
+    expect(counted(words(300), { cut: 40000 })).toBeNull();
+    const note = "[900 characters left out by this analysis]";
+    expect(counted(`${words(300)} ${note}`)).toBeNull();
   });
 
   it("finds a missing block of code, and nothing where there is one", () => {
