@@ -1852,6 +1852,75 @@ describe("Track", () => {
     expect(h.save.mock.calls[0][0]).not.toHaveProperty("alertId");
   });
 
+  describe("opened on the alert an address names", () => {
+    const send_to = { slack: false, emails: ["ops@example.com"] };
+    // Both conditions of one goal, newest first, as the page's Alert me saves
+    // them.
+    const back = { ...ON, id: "back", threshold: 0.9, send_to };
+    const drop = {
+      ...ON,
+      id: "drop",
+      kind: "measure_below",
+      threshold: 0.56,
+      send_to,
+    };
+    const line = (panel) => within(panel).getByRole("spinbutton");
+
+    it("changes that one, and goes on showing it", async () => {
+      h.alerts.mockReturnValue({ data: { alerts: [back, drop] } });
+      mount({}, "/topic?action=watch&alert=drop");
+      const panel = await drawer("Track");
+      expect(line(panel)).toHaveValue(56);
+      fireEvent.change(line(panel), { target: { value: "50" } });
+      click(panel, "Save alert");
+      await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+      expect(h.save.mock.calls[0][0]).toMatchObject({
+        alertId: "drop",
+        body: { kind: "measure_below", threshold: 0.5 },
+      });
+      await waitFor(() => expect(where()).toBe("/topic"));
+      fireEvent.click(tile("Track"));
+      expect(
+        await drawer("Alert: Refund status drops below 56%"),
+      ).toBeVisible();
+    });
+
+    it("does not make it the other one's double", async () => {
+      h.alerts.mockReturnValue({ data: { alerts: [drop, back] } });
+      mount({}, "/topic?action=watch&alert=back");
+      const panel = await drawer("Track");
+      fireEvent.change(line(panel), { target: { value: "50" } });
+      expect(panel).toHaveTextContent(
+        "It is at 61% now, and another alert tells you when it drops. Keep this one above 61%.",
+      );
+      expect(
+        within(panel).getByRole("button", { name: "Save alert" }),
+      ).toBeDisabled();
+      fireEvent.change(line(panel), { target: { value: "80" } });
+      click(panel, "Save alert");
+      await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+      expect(h.save.mock.calls[0][0]).toMatchObject({
+        alertId: "back",
+        body: { kind: "measure_above", threshold: 0.8 },
+      });
+    });
+
+    it("opens none in its place while it is read, or once it is gone", () => {
+      h.alerts.mockReturnValue({ data: undefined, isFetching: true });
+      const url = "/topic?action=watch&alert=drop";
+      const { unmount } = mount({ alert: back }, url);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(card()).not.toHaveTextContent("no longer on this topic");
+      unmount();
+      h.alerts.mockReturnValue({ data: { alerts: [back] } });
+      mount({ alert: back }, url);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(card()).toHaveTextContent(
+        "The alert you came to change is no longer on this topic.",
+      );
+    });
+  });
+
   it("keeps a saved alert's recipients when it is changed", async () => {
     const saved = {
       ...ON,

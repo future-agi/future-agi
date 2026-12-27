@@ -153,7 +153,10 @@ describe("an alert on an Insights topic, in Alerts", () => {
   it("is changed by the topic's Track step", async () => {
     show(detail());
     fireEvent.click(await screen.findByRole("button", { name: "Edit Rule" }));
-    await waitFor(() => expect(where()).toBe(`${TOPIC}?action=watch`));
+    // It names the alert: the topic can have others.
+    await waitFor(() =>
+      expect(where()).toBe(`${TOPIC}?action=watch&alert=alert-t`),
+    );
   });
 
   it("offers no edit of a condition Track does not set", async () => {

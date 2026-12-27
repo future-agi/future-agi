@@ -27,11 +27,13 @@ import {
   goalLine,
   goalTip,
   mutedAlert,
+  othersOn,
   ourAlert,
   planTip,
   shortCount,
   stepNumbers,
   testsState,
+  watches,
 } from "./loopModel";
 import { useLeadBack } from "./useLeadBack";
 import { useLoopSteps } from "./useLoopSteps";
@@ -127,10 +129,23 @@ export default function LiveCloseLoop({
   const count =
     !basic && lens === SHORT ? shortCount(countGoal, topic, window) : null;
   const alerts = useTopicAlerts(projectId, topic.id, { enabled: canRun });
-  const watched = ourAlert(
+  const own = ourAlert(
     alerts.data?.alerts ?? [alert],
     count ? "count" : basic ? "errors" : "resolution",
   );
+  // An address names the alert somebody came to change (`?alert=`): Track
+  // opens on that one, never on another of the topic's in its place, and goes
+  // on showing it while it is on.
+  const [named, setNamed] = useState(null);
+  const tracking = active?.step === STEP_IDS.watch;
+  const namedAlert =
+    alerts.data?.alerts?.find((one) => one.id === named && watches(one)) ??
+    null;
+  const watched =
+    namedAlert && (tracking || namedAlert.status === "on") ? namedAlert : own;
+  const awaited = tracking && Boolean(named) && !namedAlert;
+  const missing =
+    awaited && !alerts.isFetching && Boolean(alerts.isError || alerts.data);
   const made = loop.data;
   const done = {
     [STEP_IDS.eval]: Boolean(made?.eval) && made.eval.status !== "paused",
@@ -163,6 +178,7 @@ export default function LiveCloseLoop({
     card.current?.scrollIntoView?.({ block: "center" });
     card.current?.focus?.({ preventScroll: true });
     if (!asked || !stepKey.split(",").includes(asked.step)) return undefined;
+    if (asked.step === STEP_IDS.watch) setNamed(params.get("alert"));
     // An alert watches the whole topic, so not with filters on.
     if (canRun && !(filtered && asked.step === STEP_IDS.watch))
       setActive(asked);
@@ -182,14 +198,19 @@ export default function LiveCloseLoop({
       (current) => {
         const next = new URLSearchParams(current);
         next.delete("action");
-        // The eval's seeded "Passes when" goes with the step that read it.
+        // The eval's seeded "Passes when" goes with the step that read it, and
+        // so does the alert Track was opened on.
         next.delete("passes");
+        next.delete("alert");
         return next;
       },
       { replace: true },
     );
   };
-  const open = (step) => () => setActive({ step });
+  const open = (step) => () => {
+    if (!namedAlert) setNamed(null);
+    setActive({ step });
+  };
   const close = () => {
     setActive(null);
     leaveAction();
@@ -255,6 +276,7 @@ export default function LiveCloseLoop({
     return (
       <WatchStep
         {...props}
+        open={tracking && !awaited}
         lens={lens}
         basic={basic}
         now={now ?? undefined}
@@ -264,6 +286,7 @@ export default function LiveCloseLoop({
         count={count}
         alert={watched}
         muted={mutedAlert(alerts.data?.alerts, watched)}
+        others={othersOn(alerts.data?.alerts, watched)}
         filtered={filtered}
       />
     );
@@ -413,6 +436,13 @@ export default function LiveCloseLoop({
           <React.Fragment key={id}>{stepOf(id)}</React.Fragment>
         ))}
       </Box>
+      {missing && (
+        <Typography variant="s1" color="text.secondary" role="status">
+          {alerts.isError
+            ? "The alert to change couldn't be read. Reload the page to try again."
+            : "The alert you came to change is no longer on this topic."}
+        </Typography>
+      )}
       {showErrors && (
         <Stack
           direction="row"

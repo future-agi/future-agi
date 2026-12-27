@@ -26,11 +26,13 @@ export function topicAlert(details) {
     topicId &&
     (kind === "volume_below" ||
       (LEVEL_KINDS.has(kind) && TRACKED.has(measure)));
+  // A topic can have several alerts: Track opens the one that is named.
+  const track = new URLSearchParams({ action: "watch", alert: details.id });
   return {
     // The server names it in words: "Topic · Refunds · back above 90%".
     condition: String(details.name ?? "").replace(/^Topic · /, ""),
     page,
-    edit: tracked ? `${page}?action=watch` : null,
+    edit: tracked ? `${page}?${track}` : null,
     label: topicId ? "Open topic" : "Open Topics",
   };
 }

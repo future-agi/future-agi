@@ -83,6 +83,7 @@ export default function WatchStep({
   count = null,
   alert = null,
   muted = null,
+  others = [],
   filtered = false,
   open,
   onOpen,
@@ -215,11 +216,22 @@ export default function WatchStep({
   const reads = read.value ?? pageNow;
   const hasNow = Number.isFinite(reads);
 
-  const kind = counts
+  const fits = counts
     ? COUNT_KIND
     : !errors && !hasNow && shownAlert
       ? shownAlert.kind
       : watchKind({ basic: errors, now: reads, threshold: value });
+  // Where another alert of the topic tells of the other side already, this one
+  // keeps to its own: two would tell the same, and one side would be lost.
+  const taken =
+    Boolean(shownAlert) &&
+    fits !== shownAlert.kind &&
+    others.some((other) => other.kind === fits && watches(other) === shows);
+  const kind = taken ? shownAlert.kind : fits;
+  const crossed =
+    taken && value !== savedLine
+      ? `It is at ${formatPercent(reads)} now, and another alert tells you ${fits === "measure_below" ? "when it drops" : "when it is back above"}. Keep this one ${fits === "measure_below" ? "above" : "below"} ${formatPercent(reads)}.`
+      : null;
   const condition = watchCondition({
     name: topic.name,
     basic: errors,
@@ -259,7 +271,8 @@ export default function WatchStep({
     : counts
       ? `${daily(reads)} a day ${when}.`
       : `${formatPercent(reads)} ${errors ? "had an error" : "resolved"} ${when}.`;
-  const watchHelp = problem ?? [nowText, watchNote].filter(Boolean).join(" ");
+  const watchHelp =
+    problem ?? crossed ?? [nowText, watchNote].filter(Boolean).join(" ");
   const rateNow = !counts && !errors && hasNow;
 
   const emails = keepRecipients ? [] : emailsOf(recipient);
@@ -273,7 +286,8 @@ export default function WatchStep({
     .filter(Boolean)
     .join(" and ");
   const nowhere = !emails.length && !webhook && !keepRecipients;
-  const invalid = Boolean(problem) || nowhere || emailBad || webhookBad;
+  const invalid =
+    Boolean(problem ?? crossed) || nowhere || emailBad || webhookBad;
   const close = () => {
     if (pending) return;
     setError(null);
@@ -511,7 +525,7 @@ export default function WatchStep({
             value={threshold}
             inputProps={counts ? { min: 1 } : { min: 1, max: 99 }}
             onChange={(event) => setThreshold(event.target.value)}
-            error={Boolean(problem)}
+            error={Boolean(problem ?? crossed)}
             helperText={watchHelp}
           />
           <TextField
@@ -630,6 +644,8 @@ WatchStep.propTypes = {
   alert: PropTypes.object,
   // Another of the topic's that is muted (`mutedAlert`), or null.
   muted: PropTypes.object,
+  // The topic's other alerts that are on (`othersOn`).
+  others: PropTypes.array,
   filtered: PropTypes.bool,
   open: PropTypes.bool.isRequired,
   onOpen: PropTypes.func.isRequired,

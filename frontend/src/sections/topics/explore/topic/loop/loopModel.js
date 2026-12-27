@@ -804,6 +804,12 @@ export const mutedAlert = (alerts, shown) =>
       watches(alert) && alert.id !== shown?.id && alert.status === "muted",
   ) ?? null;
 
+/** The topic's alerts that are on, of any kind, beside the one shown. */
+export const othersOn = (alerts, shown) =>
+  (alerts ?? []).filter(
+    (alert) => alert.id !== shown?.id && alert.status === "on",
+  );
+
 /**
  * How often an alert of this kind tells: a drop is told again while it lasts,
  * once the `days` it was judged on have passed, the others each time the line

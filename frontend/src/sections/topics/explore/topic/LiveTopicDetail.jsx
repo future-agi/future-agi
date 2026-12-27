@@ -1344,6 +1344,7 @@ function ScopedTopic({
     }
     const next = new URLSearchParams(params);
     next.set("action", "watch");
+    next.set("alert", alert.id);
     setParams(next, { replace: true });
   };
   const alertable =
