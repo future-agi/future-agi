@@ -323,7 +323,7 @@ func TestCorrectnessPromotedRetainedAndEncodingHeap(t *testing.T) {
 				r.Body.Close()
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), ContentLength: 0, Request: r}, err
 			})
-			writer := newSpanTestWriter(t, "http://offline.invalid", t.TempDir()+"/dl")
+			writer := newSpanTestWriter(t, "https://offline.invalid", t.TempDir()+"/dl")
 			defer writer.Close()
 			s := New(Config{}, writer, nil, nil, nil)
 			s.enqueue(rows, ids)

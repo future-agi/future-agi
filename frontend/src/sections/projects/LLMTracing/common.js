@@ -995,8 +995,16 @@ export const generateAnnotationColumnsForTracing = (
               isTextType: true,
               showActions: false,
             },
-            valueGetter: (params) =>
-              annotationCellValue(params?.data?.[metricId]),
+            // No column has a person's name here, so an answer that names
+            // nobody (an end user's) stands in this one.
+            valueGetter: (params) => {
+              const cell = params?.data?.[metricId];
+              return (
+                annotationCellValue(cell) ??
+                cell?.annotators?.None?.value ??
+                null
+              );
+            },
             cellRenderer: NewAnnotationCellRenderer,
             cellRendererParams: {
               annotationType: outputType,

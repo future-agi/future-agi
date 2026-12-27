@@ -89,18 +89,18 @@ func TestBatchCarriesGPT56ToolsOverResponses(t *testing.T) {
 	if status := b.GetStatus(); status != "completed" {
 		t.Fatalf("batch status = %q, want completed", status)
 	}
-	if len(b.Results) != 1 || b.Results[0] == nil {
-		t.Fatalf("batch results = %+v, want one", b.Results)
+	results := resultsOf(t, b)
+	if len(results) != 1 {
+		t.Fatalf("batch results = %s, want one", results)
 	}
-	result := b.Results[0]
-	if result.Status != "success" {
-		t.Fatalf("batch result = %s %q, want success", result.Status, result.Error)
+	var result struct {
+		Status   string
+		Response json.RawMessage
 	}
-	raw, err := json.Marshal(result.Response)
-	if err != nil {
-		t.Fatal(err)
+	if err := json.Unmarshal([]byte(results[0]), &result); err != nil || result.Status != "success" {
+		t.Fatalf("batch result = %s, %v, want success", results[0], err)
 	}
-	checkToolCompletion(t, raw)
+	checkToolCompletion(t, result.Response)
 	checkHits(t, upstream, 0, 1)
 }
 
@@ -219,9 +219,9 @@ func TestChatCompletionsCarriesFilePartsOverResponses(t *testing.T) {
 // part.
 func TestChatCompletionsRefusesWhatResponsesCannotCarry(t *testing.T) {
 	for _, tt := range []struct{ name, body, want string }{
-		{"custom tool beside a function tool", `{"model":"gpt-5.6-terra",
-			"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}},{"type":"custom","custom":{"name":"run_sql"}}],
-			"messages":[{"role":"user","content":"Hi"}]}`, `a non-function tool`},
+		{"another tool beside a function tool", `{"model":"gpt-5.6-terra",
+			"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}},{"type":"web_search"}],
+			"messages":[{"role":"user","content":"Hi"}]}`, `a tool that is neither`},
 		{"audio input", `{"model":"gpt-5.6-terra",
 			"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}}],
 			"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"UklGRg==","format":"wav"}}]}]}`, `"input_audio" content part`},
@@ -253,11 +253,11 @@ func TestChatCompletionsRefusesWhatResponsesCannotCarry(t *testing.T) {
 	}
 }
 
-// A gpt-5.6 request whose only tools are custom tools needs no Responses route
-// and goes to chat completions as on any other model.
-func TestChatCompletionsKeepsCustomOnlyToolsOnChatCompletions(t *testing.T) {
+// A model that takes no tools on chat completions while it reasons gets custom tools
+// there only when reasoning is off.
+func TestChatCompletionsKeepsCustomToolsOnChatCompletionsWithoutReasoning(t *testing.T) {
 	srv, upstream := newResponsesBridgeServer(t)
-	body := `{"model":"gpt-5.6-terra","tools":[{"type":"custom","custom":{"name":"run_sql"}}],"messages":[{"role":"user","content":"Hi"}]}`
+	body := `{"model":"gpt-5.6-terra","reasoning_effort":"none","tools":[{"type":"custom","custom":{"name":"run_sql"}}],"messages":[{"role":"user","content":"Hi"}]}`
 	w := postBridgeChat(t, srv, body, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())

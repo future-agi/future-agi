@@ -88,6 +88,7 @@ from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
+from evaluations.usage_step import single_run_event_id
 from model_hub.constants import (
     PROMPT_CURL_CODE,
     PROMPT_GO_CODE,
@@ -2674,6 +2675,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                 if emit is not None and UsageEvent is not None:
                                     emit(
                                         UsageEvent(
+                                            event_id=single_run_event_id(),
                                             org_id=str(organization.id),
                                             event_type=APICallTypeChoices.PROMPT_BENCH.value,
                                             properties={
@@ -3744,6 +3746,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 ):
                     emit(
                         UsageEvent(
+                            event_id=single_run_event_id(),
                             org_id=str(org.id),
                             event_type=BillingEventType.EVAL_EXPLANATION,
                             **own_key_fee_event(

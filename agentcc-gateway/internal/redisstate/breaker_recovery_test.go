@@ -150,7 +150,6 @@ func sharedStoreOps(c *Client, prefix string) map[string]func() error {
 			return !r.AcquireN([]LeaseCheck{{Key: "{org}:conc", Limit: 1000}}, "lease", time.Minute).Local
 		}),
 		"spend guard": func() error { _, err := NewSpendGuardStore(c, prefix).Unpause(ctx, "org"); return err },
-		"cluster":     func() error { return answered(NewClusterStore(c, time.Minute, prefix).Heartbeat(ClusterNode{ID: "n"})) },
 		"tool call budget": func() error {
 			_, _, err := NewToolCallBudget(c, prefix).Counts(ctx, "org", "run", ToolCounterSearches)
 			return err

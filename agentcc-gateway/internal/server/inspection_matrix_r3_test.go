@@ -53,7 +53,7 @@ func TestInspectionR3ExpandedUnknownStageMatrixHTTP(t *testing.T) {
 					}
 					for _, action := range variants {
 						path := row.Pattern
-						replacements := []string{"{model_action}", "gemini-3.8-flash:" + action, "{provider}", "gemini", "{model}", "gpt-5.5"}
+						replacements := []string{"{model_action}", "gemini-3.8-flash:" + action, "{model_action...}", "gemini-3.8-flash:" + action, "{provider}", "gemini", "{model}", "gpt-5.5"}
 						path = strings.NewReplacer(replacements...).Replace(path)
 						parts := strings.Split(path, "/")
 						for i, part := range parts {

@@ -582,3 +582,25 @@ func TestSignRequest_DifferentRegionsProduceDifferentSignatures(t *testing.T) {
 		t.Error("different regions should produce different Authorization headers")
 	}
 }
+
+// Signing hashes the body as it stands, and leaves it unread and uncopied.
+func TestSignRequest_LeavesTheBodyAsItIs(t *testing.T) {
+	const text = `{"messages":[]}`
+	req, err := http.NewRequest("POST", "https://bedrock-runtime.us-east-1.amazonaws.com/model/m/invoke", strings.NewReader(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := req.Body
+	if err := signRequest(req, &Credentials{AccessKeyID: "a", SecretAccessKey: "b"}, "us-east-1", "bedrock"); err != nil {
+		t.Fatal(err)
+	}
+	if req.Body != body {
+		t.Error("the body was replaced")
+	}
+	if left, _ := io.ReadAll(req.Body); string(left) != text {
+		t.Errorf("the body is %q, want %q", left, text)
+	}
+	if got := req.Header.Get("x-amz-content-sha256"); got != hashSHA256([]byte(text)) {
+		t.Errorf("x-amz-content-sha256 = %q", got)
+	}
+}

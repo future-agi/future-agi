@@ -472,7 +472,7 @@ describe("BillingPageV2", () => {
       expect(banner).toHaveTextContent(/Suggested monthly spend limit/i);
       expect(banner).toHaveTextContent(/\$700\.00/);
 
-      const capInput = screen.getByLabelText("Monthly hard cap (USD)");
+      const capInput = screen.getByLabelText("Monthly spend limit (USD)");
       expect(capInput).toHaveValue("700");
 
       fireEvent.click(

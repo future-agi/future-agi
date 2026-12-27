@@ -58,6 +58,7 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import (
     calculate_total_cost,
     cost_is_unknown,
 )
+from agentic_eval.core_evals.run_prompt.model_pricing import platform_price_instant
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
@@ -1436,7 +1437,9 @@ class LLM:
         if self._cost_is_unknown():
             return
         effective_model = model_name or self.model_name
-        catalog = calculate_total_cost(effective_model, added)
+        catalog = calculate_total_cost(
+            effective_model, added, at=platform_price_instant()
+        )
 
         if catalog.get("pricing_source") not in ("default", "unknown"):
             self._add_cost(catalog)

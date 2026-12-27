@@ -17,7 +17,7 @@ from simulate.models import HarnessAuthoringRequest
 from simulate.services import harness_usage
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_harness_authoring_meter import bound as bound
-from simulate.tests.test_harness_authoring_meter import entry, post
+from simulate.tests.test_harness_authoring_meter import entry, post, settle
 from simulate.tests.test_harness_usage import hosted_attempt as hosted_attempt
 
 # No ee/cloud billing needed: the charge is checked against the event's own
@@ -34,6 +34,13 @@ CROSSINGS = (
     pytest.param(LAST_2026, FIRST_2027, id="observed-2026-priced-in-2027"),
     pytest.param(FIRST_2027, LAST_2026, id="observed-2027-priced-in-2026"),
 )
+
+
+@pytest.fixture(autouse=True)
+def prices_follow_the_schedule(settings):
+    """Cloud holds the prices of 2026 for these charges until somebody decides
+    otherwise. Which instant decides is only seen where nothing is held."""
+    settings.PLATFORM_AI_PRICES_AT = None
 
 
 def set_clock(monkeypatch, instant):
@@ -74,7 +81,8 @@ def charged(request, events):
 def test_a_delivered_request_is_priced_when_it_was_observed(
     bound, monkeypatch, django_capture_on_commit_callbacks, observed, clock
 ):
-    _, key, _, events, _ = bound
+    attempt, key, _, events, _ = bound
+    settle(attempt)
     set_clock(monkeypatch, clock)
     with django_capture_on_commit_callbacks(execute=True):
         assert post(entry(key, timestamp=observed.isoformat())).status_code == 200
@@ -93,6 +101,7 @@ def test_a_replayed_request_is_priced_when_it_was_observed(
     from simulate.services import harness_authoring_meter as meter
 
     attempt, key, _, events, _ = bound
+    settle(attempt)
     # Pricing is unavailable when the request arrives, so it waits for replay.
     set_clock(monkeypatch, observed)
     with monkeypatch.context() as outage:

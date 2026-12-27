@@ -357,9 +357,38 @@ const RL_UI_NULLABLE_REFS = {
   RlUiWeightedReward: ["progress", "score"],
   RlUiWorkspaceRunRow: ["active_lock", "run"],
 };
+// Annotation scores: a number with no answers behind it, a score that says no
+// range, a period before without scores, and an item without a title are null.
+const SCORE_PAGE_NULLABLE_REFS = {
+  ScoreAnalyticsDistribution: [],
+  ScoreAnalyticsTrendPoint: [],
+  ScoreAnalyticsPoint: [],
+  ScoreAnalyticsPair: [],
+  ScoreAnalyticsAgreement: [],
+  ScoreAnalyticsResponse: ["distribution", "agreement", "details"],
+  ScoreItemRef: [],
+  ScoreHeadline: [],
+  ScoreBefore: [],
+  ScoreChange: [],
+  ScoreScale: [],
+  ScoreGiver: [],
+  ScoreGivenBy: [],
+  ScoreReviewerAnswer: [],
+  ScoreDifference: [],
+  ScoreReviewers: [],
+  ScoreEndUsers: [],
+  ScoreCompareWith: [],
+  ScoreWritten: [],
+  ScoreDetails: ["before", "change", "reviewers", "end_users"],
+  ScoreSpreadBar: [],
+  ScoreOverviewRow: ["before", "change"],
+  ScoreOverviewResponse: [],
+};
 // Existing definitions where only the listed fields should become nullable,
 // keeping the rest of each definition's schema unchanged.
 const NULLABLE_FIELDS_ONLY = {
+  // No latency when none of the requests reached the provider.
+  GatewayProviderStatus: ["avg_latency"],
   RunExecution: ["cost"],
   HarnessJobRead: ["cost"],
   HarnessRunCreate: ["max_credits"],
@@ -372,6 +401,14 @@ const NULLABLE_FIELDS_ONLY = {
   EvalBindingSummary: ["name", "avg_score"],
   // A template reports no total when none of its bindings has anything graded.
   EvalTemplateSummary: ["total_pass_rate", "total_avg", "total_choices_avg"],
+  // A version nobody put back into use, or a person the reader may not see named.
+  OrgConfigVersion: [
+    "created_by_name",
+    "last_activation",
+    "last_guardrail_change",
+  ],
+  OrgConfigActivation: ["by", "from_version"],
+  OrgConfigGuardrailChange: ["by"],
   // A run with no optimiser analysis yet returns { response: null, status: "completed" }.
   OptimiserAnalysisResultPayload: ["response"],
 };
@@ -388,6 +425,7 @@ const NULLABLE_REFS = {
   ...ASK_LISTING_NULLABLE_REFS,
   ...RUN_BUDGET_NULLABLE_REFS,
   ...RL_UI_NULLABLE_REFS,
+  ...SCORE_PAGE_NULLABLE_REFS,
   // No nested refs; listed so a member's issue ids and a last page's next keep null.
   HarnessSuiteMember: [],
   HarnessSuiteMemberPage: [],

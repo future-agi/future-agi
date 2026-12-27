@@ -9,6 +9,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/audit"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +22,7 @@ import (
 	catalogdata "github.com/futureagi/agentcc-gateway/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/a2a"
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/async"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/batch"
@@ -66,6 +68,8 @@ type Server struct {
 	configPath           string
 	reloadHooks          []func(*config.Config) // run after a config reload applied
 	httpServer           *http.Server
+	bodyLine             *middleware.BodyLine
+	bodyBudget           *middleware.BodyBudget
 	httpsServer          *http.Server
 	certs                *certReloader
 	lifecycle            sync.Mutex
@@ -121,6 +125,9 @@ type Server struct {
 	redisClient            *redisstate.Client
 	stateRedisClient       *redisstate.Client
 	initialSyncDone        atomic.Bool
+	usageState             func(context.Context) error // usage_state_ready.go
+	usageStateRead         atomic.Bool
+	usageStateMissing      func() bool // SetUsageStateMissing
 	startupCtx             context.Context
 	pcaeGate               *pcae.Gate
 	pcaeClassifier         func(serverID, method, path string) pcae.EffectClass
@@ -153,6 +160,13 @@ type Server struct {
 	// gateway does not seed budget spend.
 	budgetSeedHold func() (bool, string)
 	spendReseed    func() bool
+
+	// budgetLevelSpend reads what a budget level has spent, for GET /v1/key
+	// (key_budget_spend.go); nil on a gateway without the budget plugin.
+	budgetLevelSpend func(orgID, level, key, period string) (usd float64, known bool)
+	// tagBudgetSpend reads what a tag budget has spent, for the Budgets page
+	// (admin_tag_budgets.go).
+	tagBudgetSpend func(orgID, key, period string) (usd float64, known bool, since time.Time)
 
 	// internalInspections records non-HTTP internal execution entrypoints in
 	// the route inspection inventory.
@@ -229,11 +243,13 @@ func (s *Server) SetEnvelopeNonceStore(store auth.NonceStore) {
 // checked against the key store's delegations. A cluster node with Redis
 // keeps its batches there, under the gateway's key prefix, so the replica
 // that took a batch runs it and any replica gets, lists and cancels it; the
-// batch's owner is this node's cluster id.
-func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Processor {
+// batch's owner is this node's cluster id. extra comes after the options of
+// this function.
+func (s *Server) newBatchProcessor(redisClient *redisstate.Client, extra ...batch.Option) *batch.Processor {
 	opts := []batch.Option{
 		batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled),
 		batch.WithRetention(s.cfg.Batches.Retention(redisClient != nil)),
+		batch.WithItemLimit(s.cfg.Server.MaxBatchItemsInFlight()),
 	}
 	handler := batch.RunAsChatRequest(func() http.Handler { return middleware.BodyWaitsForRoom(s.httpServer.Handler) })
 	if redisClient != nil {
@@ -262,7 +278,7 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Proces
 		opts = append(opts, batch.WithSharedStore(redisstate.NewBatchStore(redisClient, prefix+"batch:"), nodeID))
 		return batch.NewSharedProcessor(handler, batch.NewRedisStore(redisClient, prefix+"batch:v2:"), opts...)
 	}
-	return batch.NewProcessor(handler, opts...)
+	return batch.NewProcessor(handler, append(opts, extra...)...)
 }
 
 // PriceTableName is the name the price table keys a provider's models under,
@@ -270,6 +286,18 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Proces
 // instance when the org has one, else the config.yaml provider with that ID.
 // The cost plugin reads it (cost.Plugin.SetPriceTables).
 func (s *Server) PriceTableName(orgID, providerID string) string {
+	return providers.PriceTableName(s.providerOf(orgID, providerID))
+}
+
+// ProviderVendor is the vendor whose own address the provider of PriceTableName
+// calls (providers.Vendor), for the cost plugin (cost.Plugin.SetVendors).
+func (s *Server) ProviderVendor(orgID, providerID string) string {
+	return providers.Vendor(s.providerOf(orgID, providerID))
+}
+
+// providerOf is the org's own instance of providerID when it has one, else the
+// config.yaml provider with that ID, or nil.
+func (s *Server) providerOf(orgID, providerID string) providers.Provider {
 	var p providers.Provider
 	if orgID != "" && s.OrgProviderCache != nil {
 		p = s.OrgProviderCache.Get(orgID, providerID)
@@ -277,7 +305,7 @@ func (s *Server) PriceTableName(orgID, providerID string) string {
 	if p == nil && s.registry != nil {
 		p, _ = s.registry.GetProvider(providerID)
 	}
-	return providers.PriceTableName(p)
+	return p
 }
 
 // ReportedCostVendor is the vendor whose own statement of what rc cost the
@@ -332,6 +360,14 @@ func (s *Server) SetKeyRevocationPublisher(pub KeyRevocationPublisher) {
 func (s *Server) SetSharedCreatedKeyStore(store SharedCreatedKeyStore) {
 	if s.keyHandlers != nil {
 		s.keyHandlers.SetSharedCreatedKeyStore(store)
+	}
+}
+
+// SetKeyCreditStore attaches a shared Redis credit store so managed-key credit
+// top-ups update Redis atomically across replicas.
+func (s *Server) SetKeyCreditStore(store SharedKeyCreditStore) {
+	if s.keyHandlers != nil {
+		s.keyHandlers.SetCreditStore(store)
 	}
 }
 
@@ -544,6 +580,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		if rl, ok := engine.Plugin("ratelimit").(*ratelimitplugin.Plugin); ok && rl != nil {
 			if tenantStore != nil {
 				rl.SetTenantStore(tenantStore)
+				rl.SetModelProviders(handlers.providersListing)
 			}
 			if modelDBPtr != nil {
 				rl.SetModelDB(func() *modeldb.ModelDB { return modelDBPtr.Load() })
@@ -717,12 +754,14 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		if apiErr := handlers.orgPolicyRefusal(rc, orgCfg, rc.Provider, rc.Request.Model, provider); apiErr != nil {
 			return nil, nil, apiErr
 		}
+		handlers.noteEndedModel(rc, orgCfg, rc.Provider, rc.Request.Model)
 
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
 			handlers.rewriteUpstreamRouting(callRC, provider, callRC.Request)
 			noteRouteDrops(nil, callRC, provider, callRC.Request)
-			resp, err := provider.ChatCompletion(callCtx, callRC.Request)
+			resp, err := handlers.sendChat(callCtx, callRC, provider, callRC.Request, provider.ChatCompletion)
 			if err != nil {
+				stampProvider(callRC, err, callRC.Provider)
 				return err
 			}
 			recordServedBy(callRC, provider)
@@ -736,7 +775,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		for k, v := range rc.Metadata {
 			meta[k] = v
 		}
-		return rc.Response, meta, err
+		return rc.Response, meta, endedModelFailure(rc, err)
 	}
 
 	workerCfg := asyncWorkerConfig(cfg)
@@ -836,9 +875,24 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	router.handleInspected("DELETE", "/v1/responses/{id}", "", handlers.DeleteResponse, RouteInspection{Auth: inspectionAuthStored})
 	// Files API.
 	router.Handle("POST", "/v1/files", handlers.UploadFile)
-	router.Handle("GET", "/v1/files", handlers.ListFiles)
-	router.Handle("GET", "/v1/files/{file_id}", handlers.GetFile)
-	router.Handle("DELETE", "/v1/files/{file_id}", handlers.DeleteFile)
+	router.HandleInspected("GET", "/v1/files", handlers.ListFiles, models.InspectionContract{
+		Operation: "files.list",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file listing returns stored file metadata only; it neither accepts nor returns model content",
+	})
+	router.HandleInspected("GET", "/v1/files/{file_id}", handlers.GetFile, models.InspectionContract{
+		Operation: "files.get",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file metadata lookup returns stored file metadata only; it neither accepts nor returns model content",
+	})
+	router.HandleInspected("DELETE", "/v1/files/{file_id}", handlers.DeleteFile, models.InspectionContract{
+		Operation: "files.delete",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file deletion removes a stored file by identifier; it neither accepts nor returns model content",
+	})
 	router.Handle("GET", "/v1/files/{file_id}/content", handlers.GetFileContent)
 
 	// Native Anthropic Messages API.
@@ -905,7 +959,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		{Operation: "embedContent", Reason: "native embedding input and response shape are not completely inspected"},
 	}}
 	router.handleInspected("POST", "/v1beta/models/{model_action}", "", handlers.GenAIHandler, genaiInspection)
-	router.handleInspected("POST", "/v1beta/models/{provider}/{model_action}", "", handlers.GenAIHandler, genaiInspection)
+	// A provider's own model names can hold slashes (groq/openai/gpt-oss-120b),
+	// so everything behind the provider is the model and its action.
+	router.handleInspected("POST", "/v1beta/models/{provider}/{model_action...}", "", handlers.GenAIHandler, genaiInspection)
 
 	// Search API.
 	router.Handle("POST", "/v1/search", handlers.Search)
@@ -1012,6 +1068,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			sharedKeys := redisstate.NewSharedKeyStore(stateRedis, redisPrefix+"created_key:")
 			keyStore.SetSharedKeyLookup(sharedKeys.Lookup)
 			s.keyHandlers.SetSharedCreatedKeyStore(sharedKeys)
+			s.keyHandlers.SetCreditStore(redisstate.NewCreditStore(stateRedis, redisPrefix+"credits:"))
 		}
 		adminRouter.Handle("GET", "/-/keys", s.keyHandlers.ListKeys)
 		adminRouter.Handle("POST", "/-/keys", s.keyHandlers.CreateKey)
@@ -1034,6 +1091,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		adminRouter.Handle("PUT", "/-/orgs/{org_id}/config", orgHandlers.SetOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/config", orgHandlers.GetOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/ratelimits/usage", s.adminOrgRateLimitUsage)
+		adminRouter.Handle("GET", "/-/orgs/{org_id}/budgets/tags", s.adminOrgTagBudgets)
 		runGuards := newAdminRunGuardHandlers(orgHandlers, redisClient, cfg.Redis.Prefix)
 		adminRouter.handleEscapedParam("GET", "/-/orgs/{org_id}/runs/{run_id}/guard", "run_id", runGuards.handle(runGuardRead))
 		adminRouter.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/stop", "run_id", runGuards.handle(runGuardStop))
@@ -1146,8 +1204,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 				httpReq.Header.Set("x-agentcc-trace-id", traceID)
 			}
 
+			own, done := answer.WithOwnMemory(ctx, ctx) // a task can last longer than its request
+			defer done()
 			rec := httptest.NewRecorder()
-			a2aChat.ServeHTTP(rec, httpReq)
+			a2aChat.ServeHTTP(rec, httpReq.WithContext(own))
 
 			if rec.Code >= http.StatusBadRequest {
 				var errResp models.ErrorResponse
@@ -1161,7 +1221,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			}
 
 			var resp models.ChatCompletionResponse
-			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			if err := answer.Unmarshal(ctx, rec.Body.Bytes(), &resp); err != nil {
 				return nil, err
 			}
 			return &resp, nil
@@ -1171,6 +1231,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			a2a.WithPipeline(engine, registry),
 			a2a.WithChatCompletionExecutor(a2aExecutor),
 			a2a.WithCaller(handlers.a2aCaller),
+			a2a.WithMaxBodySize(cfg.Server.MaxRequestBodySize),
 		}
 		if stateRedis != nil {
 			a2aOpts = append(a2aOpts, a2a.WithRedisTasks(stateRedis, redisPrefix+"a2a:v1:"))
@@ -1272,10 +1333,20 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		slog.Info("scheduled completions enabled", "workers", cfg.Routing.Scheduled.WorkerCount)
 	}
 	sessionStreams := newSessionStreamRoutes(cfg)
+	s.bodyLine = newBodyLine(cfg.Server)
+	handler = answersTakeTurns(s.bodyLine)(handler)
+	s.bodyBudget = middleware.NewBodyBudget(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight)
+	s.bodyBudget.ResultsMayUse(cfg.BatchResultsBytes())
+	handler = answersTakeMemory(newAnswerMemory(cfg, s.bodyBudget))(handler)
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
+	bodies := s.bodyLine
+	if cfg.Server.MaxWaitingBodies <= 0 {
+		bodies = nil
+	}
+	handler = waitToDecode(bodies, cfg.Server.MaxRequestBodySize, checksOfCaller(engine))(handler)
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
-	handler = middleware.MaxInFlightBodyBytes(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight, cfg.Server.ReadTimeout, sessionStreams.match)(handler)
+	handler = s.bodyBudget.Limit(cfg.Server.ReadTimeout, sessionStreams.match)(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the
 	// exception: the GET stream sets its own write deadline on every write,
@@ -1341,6 +1412,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		handler = serviceAuth.Observe(handler)
 	}
 	handler = router.preserveEscapedRoutePath(handler)
+	handler = serveGoogleV1(handler)
 	s.reqBaseCtx, s.cancelRequests = context.WithCancelCause(context.Background())
 
 	handler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(handler)
@@ -1374,6 +1446,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	s.configureInternalListener(handler)
 	if adminAddr != "" {
 		var adminHandler http.Handler = adminRouter
+		adminHandler = answersTakeTurns(s.bodyLine)(adminHandler)
 		adminHandler = s.trustedAccountPoolAdminMiddleware(adminHandler)
 		adminHandler = middleware.CanonicalBearerScheme(adminHandler)
 		adminHandler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(adminHandler)
@@ -1473,7 +1546,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	// Stop starting batch items now. Let in-flight items write to Redis while
 	// the listeners and other workers stop, but not past the shutdown deadline.
 	if s.batchProcessor != nil {
-		s.batchProcessor.Stop()
+		s.batchProcessor.StopWithin(ctx)
 	}
 	if s.scheduler != nil {
 		s.scheduler.BeginStop()
@@ -1527,6 +1600,8 @@ func (s *Server) shutdown(ctx context.Context) error {
 	}
 
 	err := s.shutdownListeners(ctx)
+	// The items of batches that still run may use what is closed below.
+	err = errors.Join(err, drainBatches())
 	// Close the MCP server's upstream clients, so each stdio child runs its
 	// shutdown ladder instead of being orphaned in its own process group
 	// Clients close in parallel within ctx.
@@ -1544,7 +1619,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	s.keyScopes.stop(ctx)
 	// A listener or worker drain that ran out of time is reported, but never
 	// skips the closes below: they release what the process still holds.
-	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A(), drainScheduled(), s.stopCleaningResponses(ctx))
+	shutdownErr := errors.Join(err, drainAsync(), drainA2A(), drainScheduled(), s.stopCleaningResponses(ctx))
 	if shutdownErr != nil {
 		slog.Warn("shutdown: listeners or the batch drain did not finish in time; closing the remaining resources")
 	}
@@ -1675,6 +1750,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		redisDegraded = s.redisClient.Ping(ctx) != nil
 		cancel()
 	}
+	usageStateHold, usageStateDegraded := s.usageStateReady(r.Context())
 	switch {
 	case s.accountPoolInitErr != nil:
 		writeBody(http.StatusServiceUnavailable, map[string]any{
@@ -1695,6 +1771,11 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 			"status": "not_ready",
 			"reason": "waiting for the first org config load from the control plane",
 		})
+	case usageStateHold:
+		writeBody(http.StatusServiceUnavailable, map[string]any{
+			"status": "not_ready",
+			"reason": "waiting for the first answer of the Redis in AGENTCC_QUOTA_REDIS_URL",
+		})
 	case s.waitForKeyList && s.keyStore != nil && s.keyStore.ControlPlanePre733():
 		body := map[string]any{
 			"status":               "ready",
@@ -1705,6 +1786,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
+		s.addUsageState(body, usageStateDegraded)
 		writeBody(http.StatusOK, body)
 	default:
 		// A saturated provider entry (admission) does not make the replica
@@ -1730,6 +1812,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
+		s.addUsageState(body, usageStateDegraded)
 		writeBody(http.StatusOK, body)
 	}
 }
@@ -1903,8 +1986,9 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"include_bodies":  cfg.Logging.RequestLogging.IncludeBodies,
 			"content_mode":    contentMode,
 		},
-		// Batches live in this node's memory, or, on a cluster node with
-		// Redis, in Redis, where every replica reads them. A submission's own
+		// Batches live in this node's memory, or in its state folder, or, on
+		// a cluster node with Redis, in Redis, where every replica reads
+		// them. A submission's own
 		// max_concurrency wins; 10 is what an unset one gets
 		// (batch.Processor), and 10 MiB is the submit body cap
 		// (submitBatchHandler).
@@ -1980,12 +2064,16 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // batchStorage is where this node keeps its batches: "redis" with a shared
-// batch store, else "memory".
+// batch store, "disk" with a state folder, else "memory".
 func (s *Server) batchStorage() string {
-	if s.batchProcessor.Shared() {
+	switch {
+	case s.batchProcessor.Shared():
 		return "redis"
+	case s.batchProcessor.OnDisk():
+		return "disk"
+	default:
+		return "memory"
 	}
-	return "memory"
 }
 
 func (s *Server) catalogueSourceHandler(w http.ResponseWriter, r *http.Request) {
@@ -2022,6 +2110,10 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 	if s.refuseDelegatedBatchOnCluster(w) {
 		return
 	}
+	// Verifying the request reads its body, and its organization is known only then.
+	if s.bodyBudget.RefusedBatch(w, r) {
+		return
+	}
 	var ok bool
 	r, ok = s.verifyDelegatedRequest(w, r)
 	if !ok {
@@ -2045,13 +2137,11 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// Limit batch request body to 10MB to prevent OOM.
-	const maxBatchBodySize = 10 << 20
 	limited := io.LimitReader(r.Body, maxBatchBodySize+1)
 
 	var body struct {
-		Requests       []*models.ChatCompletionRequest `json:"requests"`
-		MaxConcurrency int                             `json:"max_concurrency"`
+		Requests       []batchItem `json:"requests"`
+		MaxConcurrency int         `json:"max_concurrency"`
 	}
 	if err := json.NewDecoder(limited).Decode(&body); err != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -2072,12 +2162,18 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, item := range body.Requests {
-		if item == nil {
+		if item.request == nil {
 			models.WriteError(w, models.ErrBadRequest("invalid_request", "requests must not contain null items"))
 			return
 		}
 	}
 	if refusal := capGateBatchSubmit(r); refusal != nil {
+		models.WriteError(w, refusal)
+		return
+	}
+
+	caller, requests, refusal := s.roomForBatch(r.Context(), caller, auth.Identity{OrgID: caller.OrgID, KeyID: caller.KeyID}, idempotencyKey, body.Requests, body.MaxConcurrency)
+	if refusal != nil {
 		models.WriteError(w, refusal)
 		return
 	}
@@ -2091,7 +2187,7 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 	if idempotencyKey != "" || s.batchProcessor.KeepsUnkeyedInReplicatedStore() {
 		// Owned by the caller's org (or its key id when it has none); each item
 		// runs as the caller, as SubmitFor's do.
-		b, err = s.batchProcessor.SubmitWithKeyAs(r.Context(), caller, idempotencyKey, w.Header().Get("x-agentcc-trace-id"), body.Requests, body.MaxConcurrency)
+		b, err = s.batchProcessor.SubmitWithKeyAs(r.Context(), caller, idempotencyKey, w.Header().Get("x-agentcc-trace-id"), requests, body.MaxConcurrency)
 		if errors.Is(err, batch.ErrIdempotencyKeyReused) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnprocessableEntity)
@@ -2120,7 +2216,7 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		b, err = s.batchProcessor.SubmitFor(body.Requests, body.MaxConcurrency, w.Header().Get("x-agentcc-trace-id"), caller)
+		b, err = s.batchProcessor.SubmitFor(requests, body.MaxConcurrency, w.Header().Get("x-agentcc-trace-id"), caller)
 		if writeBatchOutcomeUnknown(w, err) {
 			return
 		}
@@ -2176,29 +2272,38 @@ func (s *Server) getBatchHandler(w http.ResponseWriter, r *http.Request) {
 	if orgID == "" && s.batchProcessor.HasReplicatedStore() {
 		orgID = r.Header.Get(batchOwnerHeader)
 	}
-	b, err := s.batchProcessor.GetFor(batchID, orgID)
+	b, err := s.batchProcessor.GetForContext(r.Context(), batchID, orgID)
 	if writeBatchLookupError(w, err) {
 		return
 	}
-	writeBatchJSON(w, batchGetResponse(b))
+	writeBatch(w, r, b, nil, writeBatchLookupError)
 }
 
-// batchGetResponse is get's answer for the batch's own org: identity, state,
-// and once it has ended (completed, cancelled, or failed when its owner was
-// lost) its results and summary.
-func batchGetResponse(b *batch.Batch) map[string]interface{} {
+const batchOwnerLostText = "The gateway that ran this batch stopped before the batch had ended. " +
+	"Items without a result may have run all the same, and have been charged; they are not run again."
+
+// writeBatch is get's answer for the batch's own org: identity, state, extra,
+// how many of its items have ended while it runs, and once it has ended
+// (completed, cancelled, or failed when its owner was lost) its results and
+// summary. The results go out as they are read, in the JSON that is stored.
+// refuse answers an error before the first of them; after it the connection
+// ends, so that a part never looks like the whole answer. all is true when the last item
+// had ended and every result went out.
+func writeBatch(w http.ResponseWriter, r *http.Request, b *batch.Batch, extra map[string]interface{}, refuse func(http.ResponseWriter, error) bool) (all bool) {
 	snapshot := b.Snapshot()
 	resp := map[string]interface{}{
 		"batch_id":        snapshot.ID,
 		"org_id":          snapshot.OrgID,
 		"key_id":          snapshot.KeyID,
-		"status":          snapshot.Status,
-		"total":           snapshot.Total,
 		"max_concurrency": snapshot.MaxConc,
 		"created_at":      snapshot.CreatedAt,
 	}
+	maps.Copy(resp, extra)
 	if snapshot.ErrorCode != "" {
 		resp["error_code"] = snapshot.ErrorCode
+	}
+	if snapshot.ErrorCode == batch.OwnerLost {
+		resp["error"] = batchOwnerLostText
 	}
 	if snapshot.CompletedAt != nil {
 		resp["completed_at"] = snapshot.CompletedAt
@@ -2206,12 +2311,60 @@ func batchGetResponse(b *batch.Batch) map[string]interface{} {
 	if snapshot.ExpiresAt != nil {
 		resp["expires_at"] = snapshot.ExpiresAt
 	}
-
-	if snapshot.Status == "completed" || snapshot.Status == "cancelled" || snapshot.Status == "failed" {
-		resp["results"] = snapshot.Results
-		resp["summary"] = b.Summary()
+	if snapshot.Status != "completed" && snapshot.Status != "cancelled" && snapshot.Status != "failed" {
+		resp["status"], resp["total"], resp["counts"] = snapshot.Status, snapshot.Total, b.Counts()
+		writeBatchJSON(w, resp)
+		return false
 	}
-	return resp
+
+	head, err := json.Marshal(resp) // its keys sort before "results"
+	if err != nil {
+		refuse(w, err)
+		return false
+	}
+	head = append(head[:len(head)-1], `,"results":[`...)
+	begun := false
+	// The time of the request is the limit until the first byte. After it the
+	// write deadline is, which is later, as for an answer that is written at once.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
+	begin := context.AfterFunc(r.Context(), cancel)
+	status, summary, err := b.EachResult(ctx, func(text []byte) error {
+		before := []byte{','}
+		if !begun {
+			w.Header().Set("Content-Type", "application/json")
+			before, begun = head, true
+			begin()
+		}
+		if _, err := w.Write(before); err != nil {
+			return err
+		}
+		_, err := w.Write(text)
+		return err
+	})
+	var tail []byte
+	if err == nil {
+		tail, err = json.Marshal(struct {
+			Status  string        `json:"status"`
+			Summary batch.Summary `json:"summary"`
+			Total   int           `json:"total"`
+		}{status, summary, snapshot.Total})
+	}
+	switch {
+	case err == nil:
+		if !begun {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(head)
+		}
+		_, err = w.Write(append(append([]byte("],"), tail[1:]...), '\n'))
+		return err == nil && snapshot.CompletedAt != nil
+	case !begun:
+		refuse(w, err)
+	default:
+		slog.Warn("the results of a batch were not sent to the end", "batch_id", snapshot.ID, "error", err)
+		panic(http.ErrAbortHandler)
+	}
+	return false
 }
 
 func writeBatchJSON(w http.ResponseWriter, resp map[string]interface{}) {
@@ -2279,7 +2432,7 @@ func writeBatchOutcomeUnknown(w http.ResponseWriter, err error) bool {
 // caller must not take a batch it could not see for gone.
 func writeBatchStateUnavailable(w http.ResponseWriter, message string) {
 	apiErr := models.ErrServiceUnavailable(message)
-	apiErr.Code = "batch_state_unavailable"
+	apiErr.Code, apiErr.RetryAfterSec = "batch_state_unavailable", 5
 	models.WriteError(w, apiErr)
 }
 
@@ -2292,6 +2445,10 @@ func writeBatchLookupError(w http.ResponseWriter, err error) bool {
 		return false
 	case errors.Is(err, batch.ErrNotFound):
 		writeBatchNotFound(w)
+	case errors.Is(err, batch.ErrReadsBusy):
+		apiErr := models.ErrServiceUnavailable("the gateway is reading other large batches; ask again shortly")
+		apiErr.Code, apiErr.RetryAfterSec = "batch_state_unavailable", 5
+		models.WriteError(w, apiErr)
 	default:
 		writeBatchStateUnavailable(w, batchStateUnreadable)
 	}

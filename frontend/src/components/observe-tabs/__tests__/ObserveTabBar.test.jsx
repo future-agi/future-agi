@@ -15,6 +15,11 @@ import { typingInto } from "../shortcutGuards";
 import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
+import { useTabStore } from "src/sections/projects/LLMTracing/tabStore";
+import {
+  commandScore,
+  useCommandStore,
+} from "src/sections/common/CommandPalette/commandRegistry";
 
 // Creating a view needs edit rights on Observe projects in this workspace.
 const workspace = vi.hoisted(() => ({
@@ -116,6 +121,46 @@ const typeAndSubmit = async (name) => {
   const saveBtn = screen.getByRole("button", { name: /save|create/i });
   fireEvent.click(saveBtn);
 };
+
+describe("ObserveTabBar — Annotation scores", () => {
+  const command = () =>
+    (
+      useCommandStore.getState().sources["observe-annotation-scores"] ?? []
+    ).find((entry) => entry.id === "go.annotation-scores");
+
+  it("is found in the search of commands, by its earlier name too", () => {
+    const onTabChange = vi.fn();
+    const { unmount } = renderWithCtx({ onTabChange, projectName: "Shop" });
+    expect(command()).toMatchObject({
+      label: "Go to Annotation scores",
+      hint: "Shop",
+    });
+    for (const words of ["annotation scores", "score analytics", "feedback"])
+      expect(commandScore(command(), words)).toBeGreaterThan(0);
+    command().run();
+    expect(onTabChange).toHaveBeenCalledWith("score-analytics");
+    unmount();
+    expect(command()).toBeUndefined();
+  });
+
+  it("is not offered where the project has no such tab", () => {
+    renderWithCtx({ projectSource: "simulator" });
+    expect(command()).toBeUndefined();
+  });
+
+  it("brings the open tab into view", () => {
+    const seen = [];
+    Element.prototype.scrollIntoView = function scrollIntoView() {
+      seen.push(this.getAttribute("aria-label"));
+    };
+    try {
+      renderWithCtx({ activeTab: "score-analytics" });
+      expect(seen).toEqual(["Annotation scores"]);
+    } finally {
+      delete Element.prototype.scrollIntoView;
+    }
+  });
+});
 
 describe("ObserveTabBar — Query integration", () => {
   beforeEach(() => {
@@ -735,12 +780,18 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
 });
 
 describe("typingInto, the guard of the tab shortcuts", () => {
+  const hosts = [];
   const el = (html) => {
     const host = document.createElement("div");
     host.innerHTML = html;
     document.body.appendChild(host);
+    hosts.push(host);
     return host.firstElementChild;
   };
+
+  afterEach(() => {
+    while (hosts.length) hosts.pop().remove();
+  });
 
   it("skips fields, editable elements and open menus", () => {
     expect(typingInto(el("<input />"))).toBe(true);
@@ -775,5 +826,40 @@ describe("ObserveTabBar — bulk selection toolbar wrapping", () => {
     expect(window.getComputedStyle(toolbarGroup).flexWrap).toBe("wrap");
     expect(window.getComputedStyle(toolbarGroup).marginLeft).toBe("auto");
     expect(window.getComputedStyle(slot).flexWrap).toBe("wrap");
+  });
+});
+
+describe("ObserveTabBar — saveAsNewRequested handling", () => {
+  beforeEach(() => {
+    mockSavedViewsList = [];
+    capabilities.denied = new Set();
+    workspace.currentWorkspaceRole = "workspace_member";
+    useTabStore.setState({ saveAsNewRequested: false });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("drops a stale saveAsNewRequested flag present before mount without opening the popover", () => {
+    useTabStore.setState({ saveAsNewRequested: true });
+
+    renderWithCtx({ activeTab: "traces", canSaveView: true });
+
+    expect(screen.queryByText("Save a view")).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(useTabStore.getState().saveAsNewRequested).toBe(false);
+  });
+
+  it("opens the Save view popover when requestSaveAsNew fires while mounted", async () => {
+    renderWithCtx({ activeTab: "traces", canSaveView: true });
+
+    act(() => {
+      useTabStore.getState().requestSaveAsNew();
+    });
+
+    expect(await screen.findByText("Save a view")).toBeInTheDocument();
+    expect(await screen.findByRole("textbox")).toBeInTheDocument();
+    expect(useTabStore.getState().saveAsNewRequested).toBe(false);
   });
 });

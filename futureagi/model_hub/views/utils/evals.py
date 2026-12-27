@@ -56,6 +56,7 @@ from model_hub.utils.eval_metadata import (
     read_evaluation_workspace,
 )
 from model_hub.utils.eval_usage_log_config import merge_under_server_fields
+from model_hub.utils.function_eval_params import inputs_kept_over_params
 from model_hub.views.eval_runner import (
     EvaluationRunner,
     _extract_column_id_and_path,
@@ -768,7 +769,21 @@ def run_eval_func(
                 safe_config.get("params", {}) if isinstance(safe_config, dict) else {}
             )
             if isinstance(code_eval_params, dict):
-                _run_kwargs.update(code_eval_params)
+                # The evaluator page sends "" for a field left blank: that is
+                # not an input, so the param's default still applies. In a real
+                # run "" is the mapped value. A child of a composite reads the
+                # mapping all children share, so the value set on that child
+                # stays its own.
+                test_page = str(source).startswith("eval_playground")
+                kept = {
+                    key
+                    for key in inputs_kept_over_params(template, _run_kwargs)
+                    if not kwargs.get("composite_child")
+                    and not (test_page and _run_kwargs[key] == "")
+                }
+                _run_kwargs.update(
+                    {k: v for k, v in code_eval_params.items() if k not in kept}
+                )
         if row_context is not None:
             _run_kwargs["row_context"] = row_context
         if span_context is not None:
@@ -1319,7 +1334,10 @@ def process_eval_for_single_row(
             and isinstance(runtime_config, dict)
             and isinstance(runtime_config.get("params"), dict)
         ):
-            eval_inputs.update(runtime_config["params"])
+            kept = inputs_kept_over_params(eval_template, eval_inputs)
+            eval_inputs.update(
+                {k: v for k, v in runtime_config["params"].items() if k not in kept}
+            )
 
         eval_result = eval_instance.run(**eval_inputs)
 

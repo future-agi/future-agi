@@ -27,6 +27,7 @@ import TracingControls from "src/sections/projects/LLMTracing/TracingControls";
 import AlertDateRangeStrip from "../AlertDateRangeStrip";
 import {
   alertChartSeriesName,
+  computeStaticChartBounds,
   getAlertChartXAxisRange,
   getCompareChartConfig,
   getDefaultDateRange,
@@ -90,8 +91,13 @@ export default function AlertsSheetView() {
         refreshMainGrid();
       },
     });
-  const alertIsMuted = isAlertMuted(alertRuleDetails);
-  const hasLoadedAlertDetails = Boolean(alertRuleDetails?.id);
+  const hasLoadedAlertDetails = Boolean(
+    openSheetView &&
+      alertRuleDetails?.id != null &&
+      String(alertRuleDetails.id) === String(openSheetView),
+  );
+  const matchingAlertDetails = hasLoadedAlertDetails ? alertRuleDetails : null;
+  const alertIsMuted = isAlertMuted(matchingAlertDetails);
   // The trace link is built from the details response (project, filters,
   // window), so the button waits for it rather than silently doing nothing.
   const canViewTrace =
@@ -100,7 +106,7 @@ export default function AlertsSheetView() {
   // The edit/duplicate drawer names its preview chart (legend and y-axis unit)
   // from the store's alertType, so start it on this alert's own metric.
   const syncAlertTypeWithRule = () => {
-    if (alertRuleDetails?.metricType) {
+    if (hasLoadedAlertDetails && alertRuleDetails?.metricType) {
       handleChangeAlertType(alertRuleDetails.metricType);
     }
   };
@@ -189,11 +195,10 @@ export default function AlertsSheetView() {
 
       if (selectedThresHoldType === "static") {
         const values = data?.result?.map((res) => res?.value) || [];
-        let max = values.length ? Math.max(...values, 100) : 100;
-        let min = values.length ? Math.min(...values) : 0;
-
-        min = Math.max(0, Math.floor(min * 0.9));
-        max = Math.ceil(max * 1.1);
+        const { min, max } = computeStaticChartBounds(values, [
+          alertRuleDetails?.criticalThresholdValue,
+          alertRuleDetails?.warningThresholdValue,
+        ]);
 
         // A level saved as infinity or not-a-number comes with its words and
         // no number, and draws no line.
@@ -295,14 +300,14 @@ export default function AlertsSheetView() {
   useEffect(() => () => closeSheetOnLeaveRef.current?.(), []);
 
   useEffect(() => {
-    if (!alertRuleDetails?.id) return;
+    if (!hasLoadedAlertDetails) return;
     trackEvent(Events.alertConfigLoaded, {
       [PropertyName.id]: alertRuleDetails.id,
     });
-  }, [alertRuleDetails?.id]);
+  }, [hasLoadedAlertDetails, alertRuleDetails?.id]);
 
   const handleEditClick = () => {
-    if (!alertRuleDetails?.id) {
+    if (!hasLoadedAlertDetails) {
       return;
     }
     if (mainPage && alertRuleDetails?.project) {
@@ -327,7 +332,7 @@ export default function AlertsSheetView() {
   };
 
   const handleToggleMute = () => {
-    if (openSheetView) {
+    if (openSheetView && hasLoadedAlertDetails) {
       trackEvent(Events.alertMuteClicked, {
         [PropertyName.list]: [openSheetView],
         [PropertyName.toggle]: alertIsMuted ? "Unmute" : "Mute",
@@ -405,10 +410,10 @@ export default function AlertsSheetView() {
                   variant="m3"
                   color={"text.primary"}
                   fontWeight={"fontWeightSemiBold"}
-                  title={alertRuleDetails?.name || undefined}
+                  title={matchingAlertDetails?.name || undefined}
                   sx={{ minWidth: 0, overflowWrap: "anywhere" }}
                 >
-                  {alertRuleDetails?.name}
+                  {matchingAlertDetails?.name}
                 </Typography>
               </Stack>
               <IconButton
@@ -488,7 +493,11 @@ export default function AlertsSheetView() {
                               <SvgColor src="/assets/icons/ic_unmute.svg" />
                             )
                           }
-                          disabled={isMutingAlerts || !canManageAlerts}
+                          disabled={
+                            isMutingAlerts ||
+                            !canManageAlerts ||
+                            !hasLoadedAlertDetails
+                          }
                           onClick={handleToggleMute}
                         >
                           {alertIsMuted ? "Unmute" : "Mute"}

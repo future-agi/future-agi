@@ -5,6 +5,11 @@ import structlog
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.billing import own_key_fee_event
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import EvaluationRunner
 from sdk.utils.helpers import (
@@ -205,6 +210,11 @@ def _emit_external_eval_usage(
                             "source_id": str(config.id),
                             **token_usage_properties(log_config.get("token_usage", {})),
                         },
+                    ),
+                    **usage_event_id_kwargs(
+                        activity_event_id(
+                            scheduled_activity(), "external_eval", config.id
+                        )
                     ),
                 )
             )

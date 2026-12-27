@@ -476,18 +476,27 @@ def test_a_topic_guard_refuses_a_report_sample(pairs_story, editor):
 
 
 def test_a_failing_sessions_root_is_the_exchange_it_broke_on(monkeypatch):
+    from contextlib import nullcontext
+
     from tracer.services import analysis_retention
-    from tracer.services.topics import unit_data
 
-    def root(trace, span, minute):
+    def root(session, trace, span, minute):
         at = DAY + timedelta(minutes=minute)
-        return SimpleNamespace(trace_id=trace, id=span, start_time=at)
+        return SimpleNamespace(
+            trace_session_id=session, trace_id=trace, id=span, start_time=at
+        )
 
-    found = {
-        "s1": [root("t1", "r1", 1), root("t2", "r2", 2), root("t3", "r3", 3)],
-        "s2": [root("t4", "r4", 1), root("t5", "r5", 2)],
-    }
-    monkeypatch.setattr(unit_data, "roots_for_units", lambda *_args: found)
+    found = [
+        root("s1", "t1", "r1", 1),
+        root("s1", "t2", "r2", 2),
+        root("s1", "t3", "r3", 3),
+        root("s2", "t4", "r4", 1),
+        root("s2", "t5", "r5", 2),
+    ]
+    reader = SimpleNamespace(roots_by_session_ids=lambda ids, *, project_id: found)
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader", lambda: nullcontext(reader)
+    )
     # The retention sweep has taken the second session's last root.
     monkeypatch.setattr(
         analysis_retention,

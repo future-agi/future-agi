@@ -190,7 +190,7 @@ func TestProviderOutcomeWithTheClientConnectedStillCountsInHealthAndLatency(t *t
 }
 
 // A managed (Future AGI credits) request its client cancels after the
-// upstream has it is charged as before, at its attempt's hold, and counts
+// upstream has it is charged as before, at its attempt's estimate, and counts
 // toward no provider's health.
 func TestManagedClientCancelledRequestKeepsItsChargeAndCountsTowardNoHealth(t *testing.T) {
 	probe := &atHoldWindowProbe{}
@@ -209,7 +209,7 @@ func TestManagedClientCancelledRequestKeepsItsChargeAndCountsTowardNoHealth(t *t
 	if g.managed.calls() != 1 {
 		t.Fatalf("upstream calls = %d, want 1", g.managed.calls())
 	}
-	assertSettledAtHold(t, g, probe, held.Load())
+	assertUnansweredCharge(t, g, probe, held.Load(), unansweredCharge("/v1/chat/completions"))
 	for _, h := range g.srv.handlers.healthMonitor.GetAllHealth() {
 		if h.RequestCount != 0 || h.ErrorCount != 0 {
 			t.Errorf("provider %s health: %d requests, %d errors after a request the client cancelled; want none counted",

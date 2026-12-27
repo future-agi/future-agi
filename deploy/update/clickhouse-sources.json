@@ -375,7 +375,7 @@
     {
       "pattern": "fi-collector/pkg/auth/allowances_test.go",
       "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): the two CREATE TABLE statements run in the disposable per-test PostgreSQL database named by OBS_TEST_PG_DSN, standing in for usage_organizationsubscription and usage_planentitlement; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
-      "sha256": "48d73c94afbefb032d6b5b276936a52de2e07c1da84dbe290ae43156e9fd4351"
+      "sha256": "809fd56ed14948dc4f281d8dd16f9d650ca6eb99ea62e785343c15f7a634f42c"
     },
     {
       "pattern": "fi-collector/pkg/auth/billingmode_pg_test.go",
@@ -489,8 +489,8 @@
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
-      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED, INVITE_PENDING_EXPIRED, OMEGA_HUB_CHECKER_NOT_CONFIGURED, MISSING_NAME, ONLY_OWNER_CAN_DELETE_WORKSPACES and WEBHOOK_* messages and UsageLimitDeclined exception do not execute SQL. The added managed (one key) refusal tables and their classifiers, the Omega Hub, rollout, observe and agent error messages and KEY_LIMIT_NOT_ENFORCED are display text and dict lookups that do not execute SQL. Re-pinned after the added NO_COLUMNS_SELECTED and DATASET_AND_FILES_PROVIDED knowledge-base messages, which are display text. Re-pinned again for the main release merge, which adds the WAITLISTED, WAITLIST_RELEASE_PENDING and WAITLIST_POST_NOT_ALLOWED launch-waitlist messages; they are display text and do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "43cac72a91d8dd5017eac80a26f2e0c41f281633be03698eec067304b7fb4df8"
+      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED, INVITE_PENDING_EXPIRED, OMEGA_HUB_CHECKER_NOT_CONFIGURED, MISSING_NAME, ONLY_OWNER_CAN_DELETE_WORKSPACES and WEBHOOK_* messages and UsageLimitDeclined exception do not execute SQL. The added managed (one key) refusal tables and their classifiers, the Omega Hub, rollout, observe and agent error messages and KEY_LIMIT_NOT_ENFORCED are display text and dict lookups that do not execute SQL. Re-pinned after the added NO_COLUMNS_SELECTED and DATASET_AND_FILES_PROVIDED knowledge-base messages, which are display text. Re-pinned again for the main release merge, which adds the WAITLISTED, WAITLIST_RELEASE_PENDING and WAITLIST_POST_NOT_ALLOWED launch-waitlist messages; they are display text and do not execute SQL. Re-pinned again after updating the paused-run recovery navigation text in MANAGED_REFUSAL_ERROR_CODES, which is display text and executes no SQL. Re-pinned again after rewording what to do for OMEGA_HUB_BUNDLE_TOO_LARGE and OMEGA_HUB_BUNDLE_TYPE, two display texts that execute no SQL. Re-pinned again after adding _with_held_credit_reason, which compares the status, code and headers of a refusal and executes no SQL. Re-pinned again after the recovery text in MANAGED_RUN_STOPPED names AI Gateway > Runs first, which is display text and executes no SQL. Re-pinned again after adding the ATTRIBUTE_KEYS_OVER_BUDGET display message, which executes no SQL. No removed ClickHouse operation.",
+      "sha256": "7e1efc817e93e1949ab26b76c8ac119c9f873b363a6b10f7895c15174437e38b"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",
@@ -504,8 +504,8 @@
     },
     {
       "pattern": "futureagi/tracer/services/instant_eval_answers.py",
-      "reason": "Inspected dev-added blob: forget_answers executes DELETE FROM ... USING via django.db.connection.cursor on the default alias; tfc.settings.settings._pg_config fixes its ENGINE to django.db.backends.postgresql. All cursors and analyze use that PostgreSQL backend, not the separate ClickHouse client. No prior blob or removed operation. Re-pinned after _lock_retained_run re-reads the task with an ORM exists() query, which adds no statement. Re-pinned after forget_answers locks the retained InstantEvalRun in transaction.atomic() before DELETE FROM, which adds no ClickHouse statement.",
-      "sha256": "2179550c5f3161fb4bcf75a27c95414916baf8fc6f3e07be11a054c894c4620f"
+      "reason": "Inspected dev-added blob: forget_answers executes DELETE FROM ... USING via django.db.connection.cursor on the default alias; tfc.settings.settings._pg_config fixes its ENGINE to django.db.backends.postgresql. All cursors and analyze use that PostgreSQL backend, not the separate ClickHouse client. No prior blob or removed operation. Re-pinned after _lock_retained_run re-reads the task with an ORM exists() query, which adds no statement. Re-pinned after forget_answers locks the retained InstantEvalRun in transaction.atomic() before DELETE FROM, which adds no ClickHouse statement. Re-pinned after _bump_cancelled_version increments InstantEvalRun.answers_version via Django ORM on late answer writes for cancelled runs, which adds no ClickHouse statement.",
+      "sha256": "e5f82a3c2f4d4b334fdd4b26020705bf41f4ec89e6d2ac3a8f072353eee1e6fd"
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",

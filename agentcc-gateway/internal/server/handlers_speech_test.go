@@ -174,6 +174,9 @@ func TestSpeechRelayPluginContextUsesSessionDeadlineNotDialTimeout(t *testing.T)
 	spy.mu.Lock()
 	hasDeadline, remaining := spy.hasDeadline, spy.remaining
 	spy.mu.Unlock()
+	if remaining < speechMaxSession {
+		t.Errorf("the checks end after %v, before a session of %v that starts after the dial", remaining, speechMaxSession)
+	}
 	if !hasDeadline {
 		t.Fatal("expected speech relay plugin context to carry speechMaxSession deadline")
 	}

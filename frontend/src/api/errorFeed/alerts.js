@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
+import { getErrorMessage } from "src/sections/settings/integrations/utils";
 
 const alertKeys = {
   all: ["errorFeed", "alerts"],
@@ -84,9 +85,12 @@ export const useSaveErrorFeedAlert = ({ showErrorToast = true } = {}) => {
       enqueueSnackbar("Alert rule saved.", { variant: "success" });
       return queryClient.invalidateQueries({ queryKey: alertKeys.all });
     },
-    onError: () => {
+    onError: (error) => {
       if (showErrorToast)
-        enqueueSnackbar("Could not save the alert rule.", { variant: "error" });
+        enqueueSnackbar(
+          getErrorMessage(error, "Could not save the alert rule."),
+          { variant: "error" },
+        );
     },
   });
 };
@@ -99,8 +103,11 @@ export const useDeleteErrorFeedAlert = () => {
       enqueueSnackbar("Alert rule deleted.", { variant: "success" });
       return queryClient.invalidateQueries({ queryKey: alertKeys.all });
     },
-    onError: () =>
-      enqueueSnackbar("Could not delete the alert rule.", { variant: "error" }),
+    onError: (error) =>
+      enqueueSnackbar(
+        getErrorMessage(error, "Could not delete the alert rule."),
+        { variant: "error" },
+      ),
   });
 };
 
@@ -111,8 +118,9 @@ export const useTestErrorFeedAlert = () =>
       enqueueSnackbar("Test notification sent.", {
         variant: "success",
       }),
-    onError: () =>
-      enqueueSnackbar("Test notification could not be sent.", {
-        variant: "error",
-      }),
+    onError: (error) =>
+      enqueueSnackbar(
+        getErrorMessage(error, "Test notification could not be sent."),
+        { variant: "error" },
+      ),
   });

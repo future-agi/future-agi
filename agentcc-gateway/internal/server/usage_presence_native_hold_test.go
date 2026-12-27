@@ -10,7 +10,7 @@ import (
 )
 
 // Money-pair addendum 9: a credit-funded native call with incomplete usage
-// must consume its full admission estimate (or fence), not release the hold
+// must cost its full credit estimate (or fence), not release the hold
 // for a zero/partial charge. Complete and explicit-zero evidence stay exact.
 func TestUsagePresenceNativeFullHold(t *testing.T) {
 	for _, a := range upInt2Adapters[2:] {
@@ -38,7 +38,7 @@ func TestUsagePresenceNativeFullHold(t *testing.T) {
 							t.Fatalf("request and attempt money do not reconcile: %v", rec)
 						}
 						hold, err := strconv.ParseInt(rec["hold_micros"], 10, 64)
-						if err != nil || hold <= 0 {
+						if err != nil || hold <= r.estimate {
 							t.Fatalf("invalid admission: %v", rec)
 						}
 						switch c.name {
@@ -52,12 +52,12 @@ func TestUsagePresenceNativeFullHold(t *testing.T) {
 							}
 						default:
 							// Messages requests cap output at 64, so the measured
-							// 1000-input/500-output fixtures exceed that hold. The
+							// 1000-input/500-output fixtures exceed that estimate. The
 							// floor must never cap the stronger token evidence.
 							oracle, _ := presenceRun(t, upInt2Adapters[0], surface, stream, true, c.oracle)
-							want := max(hold, oracle.spent)
+							want := max(r.estimate, oracle.spent)
 							if r.spent != want || rec["kind"] != "spend" || rec["usage_estimated"] != "1" {
-								t.Errorf("native incomplete metering settled %d, want %d (hold=%d, token evidence=%d), kind=%s estimated=%s", r.spent, want, hold, oracle.spent, rec["kind"], rec["usage_estimated"])
+								t.Errorf("native incomplete metering settled %d, want %d (estimate=%d, token evidence=%d), kind=%s estimated=%s", r.spent, want, r.estimate, oracle.spent, rec["kind"], rec["usage_estimated"])
 							}
 						}
 					})

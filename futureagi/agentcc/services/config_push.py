@@ -78,6 +78,12 @@ from agentcc.services.credential_manager import (
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from agentcc.services.provider_key_hint import KEY_HINT_FIELD
+from agentcc.services.request_tag_budgets import (
+    refuses_request_tags,
+    remember_older_gateway,
+    with_request_tags,
+    without_request_tags,
+)
 from agentcc.services.routing_policy_merge import apply_routing_policies
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.general_methods import GeneralMethods
@@ -1091,6 +1097,11 @@ def _provider_entry(provider_name, raw):
     A number that is not finite (a weight saved as "NaN" or 1e999 before such
     values were refused) cannot be rendered as JSON, and would fail the
     gateway's bulk sync. It is left out, so the gateway's default applies.
+
+    A setting without a value is left out too. That matters for one that is new in the
+    contract: a gateway of the release before refuses the push of an organization that
+    names a setting it does not know, and keeps what it had until it next fetches the
+    settings itself. So a new setting may be sent for those who use it, never for all.
     """
     try:
         entry = GatewayProviderConfig.model_validate(raw).model_dump(
@@ -2067,7 +2078,7 @@ def _build_payload(org_id, config, *, refuse_collisions=False, with_upstream_key
         ),
         "cache": normalize_cache_config(config.cache),
         "rate_limiting": config.rate_limiting,
-        "budgets": _transform_budgets(config.budgets),
+        "budgets": with_request_tags(config, _transform_budgets(config.budgets)),
         "cost_tracking": config.cost_tracking,
         "ip_acl": config.ip_acl,
         "alerting": _normalize_alerting(config.alerting),
@@ -2382,6 +2393,33 @@ def lock_org_payload(org_id: object) -> None:
         cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_id])
 
 
+def _duplicate_virtual_server_id_error(mcp) -> str | None:
+    """Return an error string if two virtual MCP servers in ``mcp`` share an id."""
+    if not isinstance(mcp, dict):
+        return None
+    vservers = mcp.get("virtual_servers")
+    if vservers is None:
+        vservers = mcp.get("virtualServers")
+    if not isinstance(vservers, dict):
+        return None
+    seen: dict[str, str] = {}
+    for slug in sorted(vservers, key=str):
+        entry = vservers[slug]
+        if not isinstance(entry, dict):
+            continue
+        vs_id = entry.get("id")
+        if not isinstance(vs_id, str) or not vs_id:
+            continue
+        prior = seen.get(vs_id)
+        if prior is not None:
+            return (
+                f"mcp.virtual_servers.{slug}.id duplicates "
+                f"mcp.virtual_servers.{prior}.id"
+            )
+        seen[vs_id] = str(slug)
+    return None
+
+
 def validate_org_config(config, *, stored_routing=None):
     """
     Raise OrgConfigRejected if the gateway cannot accept `config`.
@@ -2400,6 +2438,8 @@ def validate_org_config(config, *, stored_routing=None):
     providers instead.
     """
     if reason := guardrail_check_config_error(config.guardrails):
+        raise OrgConfigRejected(f"The gateway cannot accept this config: {reason}")
+    if reason := _duplicate_virtual_server_id_error(getattr(config, "mcp", None)):
         raise OrgConfigRejected(f"The gateway cannot accept this config: {reason}")
     from agentcc.services.model_fallback_bounds import validate_routing_fallbacks
 
@@ -2454,7 +2494,19 @@ def validate_org_config(config, *, stored_routing=None):
 def _set_org_config(client, org_id, config, payload):
     """Push payload and return whether the gateway applied it, not kept a newer
     config of the org."""
-    answer = client.set_org_config(org_id, payload)
+    plain = without_request_tags(payload)
+    older = False
+    try:
+        answer = client.set_org_config(org_id, payload)
+    except GatewayClientError as e:
+        if plain is None or not refuses_request_tags(e):
+            raise
+        # A gateway of the release before refuses the whole config for a name that it
+        # does not know. Its tag budgets hold what they held before.
+        answer, older = client.set_org_config(org_id, plain), True
+        logger.info("gateway_does_not_count_request_tags", org_id=org_id)
+    if plain is not None:
+        remember_older_gateway(org_id, older)
     # A gateway from before this field leaves it out: it counts as applied.
     if isinstance(answer, dict) and answer.get("applied") is False:
         logger.warning("config_push_not_applied", org_id=org_id, version=config.version)
