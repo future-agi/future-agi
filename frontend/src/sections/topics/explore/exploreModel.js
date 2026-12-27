@@ -298,6 +298,16 @@ const labelDay = new Intl.DateTimeFormat("en-US", {
 export const shortDay = (day) =>
   Number.isFinite(Date.parse(day)) ? labelDay.format(new Date(day)) : "–";
 /**
+ * The days of a window, first to last: "Dec 22 – Dec 23", or "Dec 23" for one.
+ * A window ends where its `end` begins, so at midnight the day before is its
+ * last.
+ */
+export function windowDays(start, end) {
+  const last = new Date(Date.parse(end) - 1);
+  const [from, to] = [shortDay(start), shortDay(last)];
+  return from === to ? from : `${from} – ${to}`;
+}
+/**
  * The days a chart draws, first to last: "Dec 15 to 26", "Nov 28 to Dec 11".
  * A daily chart's days are its own whatever the time range, so its caption
  * names them.

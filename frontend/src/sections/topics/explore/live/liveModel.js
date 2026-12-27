@@ -3,7 +3,7 @@ import {
   fiGetRequest,
   requestSnippets,
 } from "src/sections/common/commands/requestSnippets";
-import { shortDay } from "../exploreModel";
+import { windowDays } from "../exploreModel";
 import { csvCell } from "../topicsCsv";
 import { defaultMeasureId, isTested } from "../measures";
 
@@ -96,7 +96,7 @@ export function addressedPeriod(params, shortView = false) {
   const [asked, start, end] = [from, begins, to].map((at) =>
     new Date(at).toISOString(),
   );
-  const labelOf = (first) => `${shortDay(first)} – ${shortDay(end)}`;
+  const labelOf = (first) => windowDays(first, end);
   return {
     id: "custom",
     label: labelOf(start),

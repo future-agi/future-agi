@@ -927,7 +927,7 @@ export function GroupList({ groups, onPick, onClose }) {
             key={group.topic.id}
             role="option"
             aria-selected={false}
-            title={`${group.topic.name} ·${formatCount(size)} · ${unresolved} unresolved · ${change}`}
+            title={`${groupName(group.topic)} · ${formatCount(size)} · ${unresolved} unresolved · ${change}`}
             onClick={() => onPick(group.topic.id)}
             sx={{
               display: "grid",

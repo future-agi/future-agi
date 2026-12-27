@@ -72,7 +72,8 @@ describe("the dates an address names", () => {
   it("are the range, unless it names a preset or the server can't read them", () => {
     expect(read("start=2026-12-16&end=2026-12-19")).toEqual({
       id: "custom",
-      label: "Dec 16 – Dec 19",
+      // The range ends as Dec 19 begins, which is not read any more.
+      label: "Dec 16 – Dec 18",
       disabled: true,
       days: 3,
       window: {
@@ -85,13 +86,17 @@ describe("the dates an address names", () => {
     expect(read("start=2026-12-19&end=2026-12-16")).toBeNull();
     expect(read("start=2026-12-16")).toBeNull();
     expect(read("start=2026-01-01&end=2026-12-19")).toBeNull();
+    // One day alone, and one that is read up to an hour of it.
+    expect(read("start=2026-12-18&end=2026-12-19").label).toBe("Dec 18");
+    const until = "start=2026-12-16&end=2026-12-19T09:00:00Z";
+    expect(read(until).label).toBe("Dec 16 – Dec 19");
   });
 
   it("are their last two weeks on a view that draws no more, which it says", () => {
     const period = read("start=2026-11-19&end=2026-12-19", true);
     expect(period.window.start).toBe("2026-12-05T00:00:00.000Z");
     expect(period.note).toBe(
-      "This view shows two weeks at most. Nov 19 – Dec 19 stays chosen for the other views.",
+      "This view shows two weeks at most. Nov 19 – Dec 18 stays chosen for the other views.",
     );
   });
 });

@@ -2451,8 +2451,9 @@ describe("Opening Topics again", () => {
   it("reads the dates its address names, and shows them as the range", async () => {
     setup({ entry: "/?start=2026-12-16&end=2026-12-19" });
     await table();
+    // It ends as Dec 19 begins.
     const range = screen.getByRole("button", {
-      name: "Time range: Dec 16 – Dec 19",
+      name: "Time range: Dec 16 – Dec 18",
     });
     for (const kind of ["overview", "changes"])
       expect(

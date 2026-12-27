@@ -2308,6 +2308,71 @@ describe("what the map says and how it is used", () => {
     expect(screen.queryByText("Suggested")).toBeNull();
   });
 
+  it("names each group in the hint of its row as the row does", () => {
+    const clusters = payload.clusters.map((c) =>
+      c.id === "sug:1" ? { ...c, name: "method · cybercrime" } : c,
+    );
+    show(cloud({ clusters }));
+    fireEvent.click(label("More map options"));
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: /List groups/ }),
+    );
+    const list = screen.getByRole("listbox", { name: "Groups" });
+    const hints = within(list)
+      .getAllByRole("option")
+      .map((option) => option.title);
+    expect(hints[0]).toMatch(/^Refunds · 12,480 · /);
+    expect(hints).toContainEqual(
+      expect.stringMatching(/^New group · 1,180 · /),
+    );
+  });
+
+  it("lets go of the map where a press on a name is released outside of it", async () => {
+    // jsdom has no pointer events here, and tells an event of another kind no
+    // place.
+    vi.stubGlobal(
+      "PointerEvent",
+      class extends MouseEvent {
+        constructor(type, init) {
+          super(type, init);
+          this.pointerId = init.pointerId;
+          this.isPrimary = init.isPrimary;
+        }
+      },
+    );
+    // A pointer is told where it is, or to what took it with the press.
+    let held = null;
+    const proto = window.Element.prototype;
+    const { setPointerCapture } = proto;
+    proto.setPointerCapture = function hold() {
+      held = this;
+    };
+    onTestFinished(() => {
+      proto.setPointerCapture = setPointerCapture;
+      vi.unstubAllGlobals();
+    });
+    const drawn = () =>
+      act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    show(model);
+    const name = label("Promo code, 9,000 sessions");
+    const pointer = { pointerId: 1, isPrimary: true, button: 0 };
+    fireEvent.pointerDown(name, { ...pointer, clientX: 20, clientY: 20 });
+    // One quick move takes it out of the map, where it is let go.
+    const out = { ...pointer, clientX: 900, clientY: 20 };
+    fireEvent.pointerMove(held ?? document.body, { ...out, buttons: 1 });
+    fireEvent.pointerUp(held ?? document.body, out);
+    held = null;
+    await drawn();
+    const before = spots();
+    const back = { ...pointer, buttons: 0, clientX: 300, clientY: 200 };
+    fireEvent.pointerMove(
+      document.querySelector("svg:has(g[data-kind])"),
+      back,
+    );
+    await drawn();
+    expect(spots()).toEqual(before);
+  });
+
   it("leaves out what a dot stands for where it is one session", () => {
     const one = cloud({
       meta: { sessions_per_point: 1, total: 685 },

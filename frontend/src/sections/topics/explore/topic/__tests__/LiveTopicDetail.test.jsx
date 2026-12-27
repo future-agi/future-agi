@@ -3559,8 +3559,9 @@ describe("live topic scope controls", () => {
 
   it("names a window that matches no preset by its dates", () => {
     mount({ start: "2026-11-20T00:00:00.000Z" });
+    // It ends as Dec 2 begins, so Dec 1 is its last day.
     expect(
-      screen.getByRole("button", { name: "Time range: Nov 20 – Dec 2" }),
+      screen.getByRole("button", { name: "Time range: Nov 20 – Dec 1" }),
     ).toBeVisible();
     // The way back keeps those dates: it opened Past 7D before.
     const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });

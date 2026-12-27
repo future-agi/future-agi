@@ -1206,7 +1206,11 @@ export default function ConversationPlot({
             onHover={hoverLabel}
             onClick={(event) => pickLabel(label, event)}
             pointer={{
-              onPointerDown: (event) => press(event, true),
+              // Held, so that a release outside of the map is heard as well.
+              onPointerDown: (event) => {
+                if (!press(event, true)) return;
+                event.currentTarget.setPointerCapture?.(event.pointerId);
+              },
               onPointerMove: (event) => overLabel(label, event),
               // Not dragged, it is a click of the label's.
               onPointerUp: () => {

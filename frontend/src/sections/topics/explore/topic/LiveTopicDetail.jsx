@@ -77,8 +77,8 @@ import {
   drawnDays,
   greyTip,
   metric,
-  shortDay,
   signedChange,
+  windowDays,
 } from "../exploreModel";
 import { isTested } from "../measures";
 import { panel, titleStyle } from "../TopicAttention";
@@ -601,7 +601,7 @@ export default function LiveTopicDetail() {
     : [
         {
           id: "custom",
-          label: `${shortDay(start)} – ${shortDay(end)}`,
+          label: windowDays(start, end),
           disabled: true,
         },
         ...PERIODS,
