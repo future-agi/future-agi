@@ -262,6 +262,9 @@ export interface Reading {
   verdicts: TopicVerdictApi[];
   /** Whether the text of the conversation is not stored any more. */
   textMissing: boolean;
+  /** Of how many messages the AI was given none and only a part: known of a run
+   * or a call, whose words come with the reading. */
+  given?: { of: number; left: number; part: number } | null;
   /** It is from the row it was opened by: which traces it names is not known
    * yet, and nothing is said to be missing. */
   partial?: boolean;

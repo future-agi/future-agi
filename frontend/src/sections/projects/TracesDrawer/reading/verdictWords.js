@@ -32,11 +32,16 @@ const wordOf = (said, broke, numberOf) =>
   [said.verdict, placeOf(said, broke, numberOf)].filter(Boolean).join(", ");
 
 /** Who says what of a reading, as `[name, rest]`: only a name may be cut.
- * "Asha: wrong, nothing broke." */
-export const stateParts = (said, broke, numberOf) =>
-  said
-    ? [cap(whoOf(said)), `: ${wordOf(said, broke, numberOf)}.`]
-    : ["", "AI reading, not reviewed."];
+ * "Asha: wrong, nothing broke.", "Found wrong by you: nothing broke." */
+export function stateParts(said, broke, numberOf) {
+  if (!said) return ["", "AI reading, not reviewed."];
+  if (!said.mine) {
+    return [cap(whoOf(said)), `: ${wordOf(said, broke, numberOf)}.`];
+  }
+  if (!isWrong(said)) return ["", "AI reading, found right by you."];
+  const place = placeOf(said, broke, numberOf);
+  return ["", `Found wrong by you${place ? `: ${place}` : ""}.`];
+}
 
 export const stateWords = (said, broke, numberOf) =>
   stateParts(said, broke, numberOf).join("");

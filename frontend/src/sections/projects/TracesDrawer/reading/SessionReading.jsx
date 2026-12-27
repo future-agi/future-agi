@@ -252,12 +252,10 @@ function Review({ id, list, broke, numberOf, mine, can, onAnswer }) {
           id={id}
           tabIndex={newest ? 0 : undefined}
         >
-          {who && (
-            <>
-              <span className="sr">AI reading. </span>
-              <bdi>{who}</bdi>
-            </>
+          {(who || isWrong(newest)) && (
+            <span className="sr">AI reading. </span>
           )}
+          {who && <bdi>{who}</bdi>}
           <span>{rest}</span>
           {others > 0 && (
             <span>

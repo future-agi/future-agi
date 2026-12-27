@@ -27,6 +27,7 @@ import {
 import { readingOver } from "../reading/readingModel";
 import useSessionReading, {
   breakOf,
+  brokeTraceOf,
   isLaid,
   knowsBreak,
   readingOfRow,
@@ -205,6 +206,13 @@ describe("where a session opened from its topic begins", () => {
     const reading = readingOfRow(row(), TOPIC);
     expect(breakOf({ exchanges, reading })).toBeNull();
     expect(breakOf({ exchanges, reading: null })).toBeNull();
+  });
+
+  it("is known by its trace while its turn is not loaded", () => {
+    const { exchanges, reading } = talkOf(broke({ broke_turn: 2 }));
+    expect(breakOf({ exchanges: exchanges.slice(0, 1), reading })).toBeNull();
+    expect(brokeTraceOf(reading)).toBe("t-2");
+    expect(brokeTraceOf(null)).toBeNull();
   });
 
   it("is what was laid over them, once it is of these turns", () => {

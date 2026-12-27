@@ -220,7 +220,7 @@ describe("whether it is so", () => {
     });
     fireEvent.click(within(group).getByRole("button", { name: "Right" }));
     expect(h.say).toHaveBeenCalledWith(RIGHT);
-    expect(h.speak).toHaveBeenCalledWith("You: right.");
+    expect(h.speak).toHaveBeenCalledWith("AI reading, found right by you.");
     // A press of the mouse needs no way back but the same press.
     expect(h.snack).not.toHaveBeenCalled();
   });

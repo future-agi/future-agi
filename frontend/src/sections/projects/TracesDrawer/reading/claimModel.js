@@ -1,4 +1,4 @@
-import { count, letters, same, tidy } from "../reader/readerText";
+import { count, grouped, letters, same, tidy } from "../reader/readerText";
 import { dot, inWords } from "../reader/words";
 import { endingOf, missedOf, reactionOf, wantedOf } from "./readingWords";
 
@@ -71,10 +71,26 @@ export function misfits({ over, reading, exchanges, total, asksAll = false }) {
       rest: ".",
     });
   }
-  const missed = missedOf(diagnosis).evals;
+  const { evals: missed, errors } = missedOf(diagnosis);
   if (missed.length) {
     out.push({
       text: `${inWords(missed)} failed it, the reading found no failure.`,
+    });
+  }
+  if (errors) {
+    out.push({
+      text: `${count(errors, "step")} failed, the reading does not mention ${errors === 1 ? "it" : "them"}.`,
+    });
+  }
+  // Known of a run or a call alone, whose words come with their reading.
+  const { of = 0, left = 0, part = 0 } = reading.given ?? {};
+  if (left) {
+    out.push({
+      text: `The AI read ${grouped(of - left)} of these ${count(of, "message")}.`,
+    });
+  } else if (part) {
+    out.push({
+      text: `The AI read ${count(part, "long message")} only in part.`,
     });
   }
   if (over.lateFrom !== null) {
