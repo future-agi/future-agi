@@ -34,9 +34,8 @@ UPDATE_SAFETY = {
         "busy machine: 94 s, 292 MB WAL, a second run 4 s; sign-ups beside it waited "
         "3.6 s at most."
     ),
-    # Both are filled in with the review of this migration on its pull request.
-    "reviewer": "pending",
-    "review": "pending",
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/17463#discussion_r5065715216",
     "large_volume_rehearsal": True,
 }
 
