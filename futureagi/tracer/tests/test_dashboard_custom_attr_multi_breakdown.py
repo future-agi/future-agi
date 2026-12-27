@@ -87,8 +87,7 @@ def test_custom_attribute_two_field_breakdown_joins_both_dimensions():
 
     assert "concat(toString(" in sql
     expected_tail = (
-        ", ' / ', toString(span_attr_str[%(_custom_bd_key_0)s])) "
-        "AS breakdown_value"
+        ", ' / ', toString(span_attr_str[%(_custom_bd_key_0)s])) AS breakdown_value"
     )
     assert expected_tail in sql
     assert "GROUP BY time_bucket, breakdown_value" in sql
