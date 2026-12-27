@@ -34,7 +34,8 @@ const ConsoleFramePage = lazyWithRetry(
 // again once it answers (routes/sections/index.jsx), as it does for Falcon
 // AI's "pending". With the switch off ("0", or unset and no gateway), the same
 // paths stay registered with the not-enabled page, so a deep link says why
-// instead of a 404; only sign-in's landing ("home") stays Future AGI's.
+// instead of a 404; only sign-in's landing ("home") stays Future AGI's. (On
+// hosted that page is the one of ProductGate: request access, or the 404.)
 // Each product route also renders only when the server admits the org and
 // workspace to that product (READINESS 3.13): otherwise the standard 404, or
 // the paused copy for an admitted org whose product is paused (ProductGate).
@@ -134,19 +135,30 @@ const holdRoute = (route) => ({
   ...(route.children ? { children: route.children.map(holdRoute) } : {}),
 });
 
+// The product of a gated page (`gated` above); undefined for a page of none.
+const productOf = (element) =>
+  element.type === SandboxesGate
+    ? OMEGA_PRODUCT.SANDBOXES
+    : element.props.product;
+
 // The switch is off: the same path (and children), every page swapped for
-// the not-enabled page. No product gate: the product does not run here.
+// the not-enabled page. No product gate: the product does not run here. The
+// page is told the product, for its words on hosted.
 const offRoute = (element) => (route) => ({
   ...route,
-  ...(route.element ? { element } : {}),
+  ...(route.element
+    ? {
+        element: element || (
+          <OmegaNotEnabledPage product={productOf(route.element)} />
+        ),
+      }
+    : {}),
   ...(route.children
     ? { children: route.children.map(offRoute(element)) }
     : {}),
 });
 
-const NOT_ENABLED = <OmegaNotEnabledPage />;
-
-const switched = (enabled, pending, routes, offElement = NOT_ENABLED) => {
+const switched = (enabled, pending, routes, offElement) => {
   if (enabled) return routes;
   if (pending) return routes.map(holdRoute);
   return routes.map(offRoute(offElement));
@@ -264,7 +276,7 @@ export function omegaStandaloneRoutes({
     // menu and a way back), still behind sign-in.
     <AuthGuard>
       <InsideApp>
-        <OmegaNotEnabledPage />
+        <OmegaNotEnabledPage product={OMEGA_PRODUCT.CONSOLE} />
       </InsideApp>
     </AuthGuard>,
   );
