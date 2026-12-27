@@ -140,6 +140,12 @@ export default function WatchStep({
         behind: start.data.behind ?? undefined,
       }
     : { now, goal, behind };
+  // The card shows the page's own goal beside it: say why this one is another.
+  const otherGoal =
+    shows === "resolution" &&
+    !shownAlert &&
+    Number.isFinite(goal) &&
+    formatPercent(from.goal) !== formatPercent(goal);
   const startThreshold = () => {
     if (counts)
       return String(Math.round(shownAlert?.threshold ?? count?.goal ?? 1));
@@ -589,6 +595,11 @@ export default function WatchStep({
                 : "Optional. Send it to a Slack channel as well as, or instead of, email."
             }
           />
+          {otherGoal && (
+            <Typography variant="s1" color="text.secondary">
+              {`The card’s goal, ${formatPercent(goal)}, is of the days this page shows. The alert reads ${daysWords(start.data.level?.days)}: their goal is ${formatPercent(from.goal)}.`}
+            </Typography>
+          )}
           {alertId && (
             <Typography variant="s1" color="text.secondary">
               Saving changes the alert already on this topic.

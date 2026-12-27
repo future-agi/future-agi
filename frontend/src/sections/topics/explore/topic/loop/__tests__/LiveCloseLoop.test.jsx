@@ -1824,6 +1824,10 @@ describe("Track", () => {
     expect(
       within(panel).getByLabelText("Resolution back above (%)"),
     ).toHaveValue(45);
+    // Not the goal the card shows, and why.
+    expect(panel).toHaveTextContent(
+      "The card’s goal, 95%, is of the days this page shows. The alert reads the last 14 days: their goal is 45%.",
+    );
     expect(panel).toHaveTextContent("41% resolved over the last 14 days.");
     expect(panel).toHaveTextContent(
       "It tells you from 56% on: with 210 sessions over the last 14 days, a rate closer to 45% could be chance.",
