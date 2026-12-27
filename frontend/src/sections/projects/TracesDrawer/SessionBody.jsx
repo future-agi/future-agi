@@ -22,6 +22,7 @@ import SessionEvalsList from "./SessionEvalsList";
 import SessionHead from "./SessionHead";
 import SessionTimeline from "./SessionTimeline";
 import { useScreenChoices } from "./screenChoices";
+import selectedWords from "./selectedWords";
 import { count, factsLine } from "./screenWords";
 import { MAX_LOADED_TRACES } from "./sessionView";
 import useFind from "./useFind";
@@ -573,6 +574,15 @@ const SessionBody = React.forwardRef(function SessionBody(
               aria-label={`The ${unit}${isThere ? `, ${count(model.of, "turn")}` : ""}`}
               tabIndex={wide ? -1 : undefined}
               data-testid="session-conversation-stream"
+              onCopy={(event) => {
+                const text = selectedWords(
+                  window.getSelection(),
+                  event.currentTarget,
+                );
+                if (text === null) return;
+                event.preventDefault();
+                event.clipboardData.setData("text/plain", text);
+              }}
             >
               {!wide && isThere && listed && (
                 <TurnRail {...list}>

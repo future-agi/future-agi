@@ -237,6 +237,32 @@ describe("The words of a session", () => {
   });
 });
 
+describe("A selection that is copied", () => {
+  it("holds the words that are folded away, and none of the page's own", async () => {
+    const long = `**Begins** here. ${"More words follow. ".repeat(30)}And ends.`;
+    open([
+      traceRow(0, { input: "Tell me", output: long }),
+      traceRow(1, { input: "And then?", output: "Nothing." }),
+    ]);
+    await showsTurns([1, 2]);
+    fireEvent.click(button("Fold replies"));
+    const talk = screen.getByTestId("session-conversation-stream");
+    window.getSelection().selectAllChildren(talk);
+    const setData = vi.fn();
+    fireEvent.copy(talk, { clipboardData: { setData } });
+    expect(setData).toHaveBeenCalledTimes(1);
+    const [kind, text] = setData.mock.calls[0];
+    expect(kind).toBe("text/plain");
+    expect(text.split("\n").filter(Boolean)).toEqual([
+      "Tell me",
+      long,
+      "And then?",
+      "Nothing.",
+    ]);
+    window.getSelection().removeAllRanges();
+  });
+});
+
 describe("The turns beside the words", () => {
   it("list what the user wrote with one figure, and lead there", async () => {
     open([
