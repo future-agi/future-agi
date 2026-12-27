@@ -171,10 +171,12 @@ from simulate.utils.recording_visibility import (
     without_urls,
 )
 from simulate.views.scoping import run_test_workspace_filter
+from tfc.utils import storage_client
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.serializer_fields import JsonValueField
+from tfc.utils.storage_config import rewrites_old_links
 from tracer.services.clickhouse.client import CHError
 
 logger = structlog.get_logger(__name__)
@@ -2261,6 +2263,8 @@ def _call_detail_etag(call: CallExecution, *, workspace: Any = None) -> str:
         "chat_messages": _relation_stamp(call.chat_messages),
         "snapshots": _relation_stamp(call.snapshots),
     }
+    if rewrites_old_links(storage_client.STORAGE_BACKEND):
+        fingerprint["links_for"] = storage_client.STORAGE_BACKEND
     digest = hashlib.sha256(
         json.dumps(fingerprint, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()[:24]
@@ -2324,9 +2328,10 @@ class CallExecutionV3DetailView(APIView):
                 "test_execution__simulator_agent",
             ).prefetch_related("transcripts", "chat_messages", "snapshots"),
         )
+        detail = build_call_execution_detail(call, request=request)
+        # Here, because a response with an ETag is not rewritten on its way out.
         return Response(
-            build_call_execution_detail(call, request=request),
-            headers=cache_headers,
+            storage_client.relink_saved_urls_in(detail), headers=cache_headers
         )
 
 

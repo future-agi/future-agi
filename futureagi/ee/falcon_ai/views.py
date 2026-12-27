@@ -1232,5 +1232,6 @@ class FileDownloadView(FalconAILicenseRequired, APIView):
         response["Content-Disposition"] = f'attachment; filename="{safe_name}"'
         response["Content-Security-Policy"] = "sandbox"
         response["X-Content-Type-Options"] = "nosniff"
-        response["Cache-Control"] = "private, no-store"
+        # no-transform: the stored bytes, with no saved URL in them rewritten.
+        response["Cache-Control"] = "private, no-store, no-transform"
         return response

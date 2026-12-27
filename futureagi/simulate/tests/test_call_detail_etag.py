@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from simulate.views.run_results_v3 import CallExecutionV3DetailView, _call_detail_etag
@@ -250,6 +250,31 @@ class CallDetailETagTests(SimpleTestCase):
         self.assertEqual(second_resp["Cache-Control"], "private, no-cache")
         self.assertIsNone(second_resp.data)
         mock_build.assert_not_called()
+
+    def test_saved_links_name_the_current_store_and_change_the_etag(self) -> None:
+        call = _make_call(updated_at=datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC))
+        key = "call-recordings/project-1/call.mp3"
+        saved = f"https://uploads.s3.us-east-2.amazonaws.com/{key}"
+        payload = {"recordings": [{"url": saved}]}
+
+        with (
+            override_settings(UPLOAD_BUCKET_NAME="uploads"),
+            patch("tfc.utils.storage_client.STORAGE_BACKEND", "gcs"),
+        ):
+            with patch.dict("os.environ", {"STORAGE_REWRITE_OLD_LINKS": "false"}):
+                before, _ = _call_get(call, detail_payload=payload)
+            with patch.dict("os.environ", {"STORAGE_REWRITE_OLD_LINKS": "true"}):
+                after, _ = _call_get(
+                    call, detail_payload=payload, if_none_match=before["ETag"]
+                )
+
+        self.assertEqual(before.data, payload)
+        self.assertEqual(after.status_code, 200)
+        self.assertNotEqual(after["ETag"], before["ETag"])
+        self.assertEqual(
+            after.data["recordings"][0]["url"],
+            f"https://storage.googleapis.com/uploads/{key}",
+        )
 
     def test_get_after_call_or_eval_update_returns_200_with_new_etag(self) -> None:
         ts1 = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)

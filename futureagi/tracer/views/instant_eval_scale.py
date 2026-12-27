@@ -54,6 +54,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.serializer_fields import StringOrObjectField
+from tfc.utils.storage_client import relink_saved_urls_in
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import (
     RESUMABLE_TASK_STATUSES,
@@ -1966,7 +1967,8 @@ class InstantEvalRowsView(_InstantEvalSelectionView):
             return self._gm.custom_error_response(
                 503, "The run's rows can't be read right now. Please retry."
             )
-        return self._gm.success_response(page)
+        # Here, because the response leaves this view compressed.
+        return self._gm.success_response(relink_saved_urls_in(page))
 
     # Large chart selections carry the same query in JSON, without a URL limit.
     post = get

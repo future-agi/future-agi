@@ -79,7 +79,7 @@ def test_download_uses_owned_file_identity_and_closes_connection(download_case):
     assert b"".join(response.streaming_content) == b"owned file bytes"
     response.close()
     assert response.status_code == 200
-    assert response["Cache-Control"] == "private, no-store"
+    assert response["Cache-Control"] == "private, no-store, no-transform"
     assert response["Content-Type"] == "text/plain"
     assert (
         response["Content-Disposition"]

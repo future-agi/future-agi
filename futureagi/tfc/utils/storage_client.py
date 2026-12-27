@@ -20,7 +20,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from typing import Any, cast
+from functools import lru_cache
+from typing import Any, AnyStr, cast
 from urllib.parse import SplitResult, unquote, urlparse, urlsplit
 from xml.etree import ElementTree as ET
 
@@ -40,6 +41,7 @@ from tfc.utils.storage_config import (
     resolve_legacy_storage,
     resolve_media_credentials,
     resolve_storage_config,
+    rewrites_old_links,
 )
 from tfc.utils.storage_config import (
     storage_http_client as _storage_http_client,
@@ -283,14 +285,126 @@ def relink_object(text: str, bucket_name: str, key: str, new_key: str) -> str:
     return text.replace(key, new_key)
 
 
+# The folders of the upload bucket whose files open by plain URL on either
+# cloud store. A saved URL of any other folder stays as it is: written for the
+# current store it would be refused there.
+_PLAIN_URL_FOLDERS = (
+    "tempcust",
+    "tempaudio",
+    "images",
+    "audio",
+    "documents",
+    "call-recordings",
+    "alk-harness",
+    "alk-sim",
+)
+# How far a saved URL is followed after its bucket to see whether it has a
+# query. Longer than any object key.
+_SAVED_URL_KEY_MAX = 4096
+# What a saved URL never holds, so it ends a URL in JSON, CSV, HTML and text.
+_SAVED_URL_ENDS = tuple(bytes([char]) for char in b" \t\n\r\f\v\"'<>,")
+_SAVED_URL_SCHEME = b"https:"
+
+
+@lru_cache(maxsize=8)
+def _saved_url_patterns(
+    backend: str, bucket_name: str
+) -> tuple[str, re.Pattern[str], re.Pattern[bytes]]:
+    """What every upload-bucket URL written on the store other than ``backend``
+    contains, and the pattern of one of _PLAIN_URL_FOLDERS up to its key, for
+    str and for bytes.
+
+    The two forms are those of cloud_object_key. Each slash may be escaped by
+    backslashes, as in JSON, also JSON inside a JSON string; ``slash`` is one
+    as it is written there. A URL with a query (a signed one) does not
+    match: its signature is for the host it names.
+    """
+    bucket = re.escape(bucket_name)
+    if backend == "gcs":
+        marker = f"{bucket_name}.s3."
+        base = rf"{bucket}\.s3\.[a-z0-9-]+\.amazonaws\.com(?P=slash)"
+    else:
+        marker = "storage.googleapis.com"
+        base = rf"storage\.googleapis\.com(?P=slash){bucket}(?P=slash)"
+    folders = "|".join(_PLAIN_URL_FOLDERS)
+    pattern = (
+        rf"https:(?P<slash>\\{{0,8}}/)(?P=slash){base}"
+        rf"(?=(?:{folders})(?P=slash))"
+        rf"(?!(?:[^\s\"'<>\\,?]|\\{{1,8}}/){{0,{_SAVED_URL_KEY_MAX}}}\?[A-Za-z0-9])"
+    )
+    return marker, re.compile(pattern, re.ASCII), re.compile(pattern.encode("ascii"))
+
+
+def relink_saved_urls(text: AnyStr) -> AnyStr:
+    """``text`` with every saved URL of the upload bucket that names the other
+    cloud store written as get_object_url writes it on the current one.
+
+    Only with STORAGE_REWRITE_OLD_LINKS; otherwise, and when there is no such
+    URL, ``text`` itself comes back. Other buckets, folders not in
+    _PLAIN_URL_FOLDERS, URLs with a query and percent-encoded URLs are left as
+    they are.
+    """
+    if not text or not rewrites_old_links(STORAGE_BACKEND):
+        return text
+    from tfc.utils.private_storage import upload_bucket_name
+
+    bucket = upload_bucket_name()
+    if not bucket:
+        return text
+    marker, str_pattern, bytes_pattern = _saved_url_patterns(STORAGE_BACKEND, bucket)
+    base = get_object_url(bucket, "")
+    if isinstance(text, bytes):
+        if marker.encode("ascii") not in text:
+            return text
+        bytes_base = base.encode("ascii")
+        return bytes_pattern.sub(
+            lambda url: bytes_base.replace(b"/", url["slash"]), text
+        )
+    if marker not in text:
+        return text
+    return str_pattern.sub(lambda url: base.replace("/", url["slash"]), text)
+
+
+def relink_saved_urls_in(value: Any) -> Any:
+    """relink_saved_urls on every string in nested lists and dicts, such as the
+    messages of a model call. ``value`` is not changed: what holds a rewritten
+    URL is copied, the rest is the same object."""
+    if isinstance(value, str):
+        return relink_saved_urls(value)
+    if isinstance(value, dict):
+        fields = {key: relink_saved_urls_in(item) for key, item in value.items()}
+        changed = any(fields[key] is not item for key, item in value.items())
+        return fields if changed else value
+    if isinstance(value, list):
+        items = [relink_saved_urls_in(item) for item in value]
+        changed = any(new is not old for new, old in zip(items, value, strict=True))
+        return items if changed else value
+    return value
+
+
+def saved_url_cut(data: bytes) -> int:
+    """Where to cut ``data`` when more follows, so that relink_saved_urls sees
+    each URL whole: the start of a URL that may go on, else the end."""
+    start = max(0, len(data) - 2 * _SAVED_URL_KEY_MAX)
+    last_end = max(data.rfind(end, start) for end in _SAVED_URL_ENDS)
+    found = data.find(_SAVED_URL_SCHEME, max(start, last_end + 1))
+    if found >= 0:
+        return found
+    for size in range(len(_SAVED_URL_SCHEME) - 1, 0, -1):
+        if data.endswith(_SAVED_URL_SCHEME[:size]):
+            return len(data) - size
+    return len(data)
+
+
 def server_reachable_url(file_url: str) -> str:
     """The same object, addressed the way a process inside the deployment can reach it.
 
     A stored MinIO URL names the browser host, which is not resolvable server side; S3 and GCS
-    URLs already are, so they come back unchanged.
+    URLs already are, so they come back unchanged, or as URLs of the current store
+    (relink_saved_urls).
     """
     if STORAGE_BACKEND != "minio":
-        return file_url
+        return relink_saved_urls(file_url)
     try:
         browser_host, _ = _parse_endpoint(
             os.getenv("MINIO_URL", "http://localhost:9005")

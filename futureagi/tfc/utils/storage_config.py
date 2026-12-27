@@ -357,6 +357,32 @@ def resolve_legacy_storage(
     return LegacyStorageConfig(backend=legacy_backend, buckets=buckets)
 
 
+def rewrites_old_links(
+    backend: str,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    """Whether saved links of the upload bucket on the other cloud are read and
+    sent out as links to the current store (STORAGE_REWRITE_OLD_LINKS).
+
+    Off unless set. Only S3 and GCS have a counterpart, and a value that is
+    neither true nor false raises instead of being taken for one of them.
+    """
+    env = os.environ if environ is None else environ
+    value = env.get("STORAGE_REWRITE_OLD_LINKS", "").strip().lower()
+    if value in ("", "false"):
+        return False
+    if value != "true":
+        raise StorageConfigurationError(
+            "STORAGE_REWRITE_OLD_LINKS must be true or false"
+        )
+    if backend not in _MOVABLE_BACKENDS:
+        raise StorageConfigurationError(
+            "STORAGE_REWRITE_OLD_LINKS needs STORAGE_BACKEND to be s3 or gcs"
+        )
+    return True
+
+
 # Named references may use existing Secret delivery, but must name dedicated
 # purpose credentials, not the known public-media/root credential variables.
 _SHARED_CREDENTIAL_VARIABLES = frozenset(

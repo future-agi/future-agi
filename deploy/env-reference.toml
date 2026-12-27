@@ -2704,6 +2704,13 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "The buckets that are moving, as `current=other` pairs separated by commas, where `current` is the name on `STORAGE_BACKEND`. Must name `UPLOAD_BUCKET_NAME` and `PRIVATE_STORAGE_BUCKET`, or the app does not start. Swap the names of each pair when `STORAGE_BACKEND` and `STORAGE_LEGACY_BACKEND` are swapped. Give the upload bucket the same name on both stores: saved links are recognised by it. Buckets not named here are never looked for on the second store, though `STORAGE_BACKEND` moves every bucket the app uses. Not for a bucket whose file versions the app manages (Omega Hub)."
 
     [[part.section.row]]
+    keys = ["STORAGE_REWRITE_OLD_LINKS"]
+    default = "`false`"
+    setups = ["D", "H"]
+    audience = "internal"
+    text = "`true` or `false`. After uploads moved between S3 and GCS, saved links to files of `UPLOAD_BUCKET_NAME` still name the store they were made on. With `true`, the app writes them for `STORAGE_BACKEND` in the text it sends (API, MCP, CSV and other text downloads, sockets), when it downloads such a link itself, and in the messages it sends to model providers. Nothing saved is changed. Only links to the folders `tempcust/`, `tempaudio/`, `images/`, `audio/`, `documents/`, `call-recordings/`, `alk-harness/` and `alk-sim/` are written anew: these must open by plain link on `STORAGE_BACKEND`. Links to other folders or buckets and links with a query, such as signed ones, stay as they are. Turn it on, on the backend and on every worker, only once every file is on `STORAGE_BACKEND`. When the two stores are swapped back, set it to `false` in the same deploy: files uploaded since the move are not on the other store yet, and their links still work as saved. Turn it on again only when a check shows that no file is missing there. Needs `STORAGE_BACKEND` to be `s3` or `gcs`; with another value the app does not start."
+
+    [[part.section.row]]
     keys = ["ALLOW_INSECURE_GCS_SINGLE_BUCKET"]
     default = "`false`"
     setups = ["S", "D", "H"]

@@ -24,6 +24,8 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
 
+from tfc.utils.storage_client import relink_saved_urls_in
+
 WITHHELD_REFERENCE_PLACEHOLDER = "[withheld-reference]"
 
 # Matches any URI with a scheme and authority/path separator (e.g. s3://, gs://,
@@ -245,7 +247,8 @@ def _sanitize_content_value(
                 ),
             }
         if block_type in ("image_url", "image", "input_audio", "video_url"):
-            return dict(value)
+            # The model provider opens the URL itself.
+            return dict(relink_saved_urls_in(value))
         return {
             key: _sanitize_content_value(val, predicate) for key, val in value.items()
         }

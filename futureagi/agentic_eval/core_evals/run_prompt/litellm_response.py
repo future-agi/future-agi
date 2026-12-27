@@ -60,6 +60,7 @@ import base64
 import copy
 import io
 from tfc.utils.media_tools import MediaToolUnavailable
+from tfc.utils.storage_client import relink_saved_urls_in
 
 import structlog
 
@@ -244,7 +245,8 @@ class RunPrompt:
         num_retries=None,
     ):
         self.model = model
-        self.messages = messages
+        # The model provider opens the file URLs in the messages itself.
+        self.messages = relink_saved_urls_in(messages)
         self.run_prompt_config = run_prompt_config or {}
         # For all LLM params: use the direct value if provided, fall back to
         # run_prompt_config, and ultimately allow None (let litellm use its own defaults).
