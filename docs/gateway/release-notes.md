@@ -293,6 +293,20 @@ Proof: `TestPlaces_RequestsAtOneMomentStayWithinTheLimit`,
 `TestPlaces_ARequestCostsOneRoundTripAsBefore`,
 `TestPlaces_ARedisThatKeepsNoneIsLeftAloneForAWhile`, `TestPlaces_RandomLives`.
 
+### A key's own tags `ttl_seconds` and `expires_at` set no expiry
+
+- The metadata of a key is for your own tags. A new key with a tag named `ttl_seconds` or
+  `expires_at` was taken for a key that ends by itself: it stopped when that time was over,
+  or never worked when the date had passed. Such a tag is a tag again, as in 1.68.
+- The keys that Future AGI makes for the time of a sandbox run (`ephemeral` is `true` in
+  their metadata) still end at the time their metadata names.
+- An expiry date of a key is set in its own field, as before.
+
+Proof: `TestCreate_TagsNamedLikeAnExpirySetNone`,
+`TestSyncFromList_VersionedRowRemovesTheExpiryOfATaggedKey`.
+
+**Who notices:** companies that tag their keys with such names. **What to do:** nothing.
+
 ### A request or token limit given to a new key holds
 
 - A key made with `rate_limit_rpm` or `rate_limit_tpm` (`POST /agentcc/api-keys/`) is
