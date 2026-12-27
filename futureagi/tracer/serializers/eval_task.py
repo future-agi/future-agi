@@ -16,6 +16,15 @@ from tracer.models.eval_task import (
 )
 from tracer.models.project import Project
 from tracer.serializers.eval_sampling import SamplingPolicySerializer
+from tracer.serializers.eval_task_conditions import (
+    RunConditionSerializer,
+    validate_run_condition,
+)
+from tracer.serializers.eval_task_webhook import (
+    WebhookConditionSerializer,
+    WebhookURLField,
+    validate_task_webhook,
+)
 from tracer.serializers.filters import (
     SortParamListQueryParamField,
     StrictInputSerializer,
@@ -347,6 +356,9 @@ class EvalTaskDetailsResultSerializer(serializers.Serializer):
         choices=[*RunType.choices, ("", "")], allow_null=True, allow_blank=True
     )
     row_type = serializers.ChoiceField(choices=RowType.choices)
+    run_condition = serializers.JSONField(allow_null=True)
+    webhook_configured = serializers.BooleanField()
+    webhook_condition = serializers.JSONField(allow_null=True)
 
 
 class EvalTaskDetailsResponseSerializer(serializers.Serializer):
@@ -538,6 +550,12 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     # Create only, never stored: hand back a live task with the same row type,
     # evaluators, filters and sampling instead of saving a second one.
     reuse_existing = serializers.BooleanField(required=False, write_only=True)
+    run_condition = RunConditionSerializer(required=False, allow_null=True)
+    webhook_url = WebhookURLField(
+        max_length=2048, required=False, allow_blank=True, write_only=True
+    )
+    webhook_condition = WebhookConditionSerializer(required=False, allow_null=True)
+    webhook_configured = serializers.SerializerMethodField()
 
     def get_fields(self):
         fields = super().get_fields()
@@ -597,6 +615,10 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "failed_spans",
             "progress",
             "reuse_existing",
+            "run_condition",
+            "webhook_url",
+            "webhook_condition",
+            "webhook_configured",
         ]
         read_only_fields = ["start_time", "end_time"]
 
@@ -613,6 +635,9 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         validated_data.pop("reuse_existing", None)
         return update_task_configuration(instance, validated_data)
+
+    def get_webhook_configured(self, obj) -> bool:
+        return bool(obj.webhook_url)
 
     def get_progress(self, obj):
         if obj.run_type != RunType.HISTORICAL:
@@ -726,6 +751,25 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             )
         if run_type == RunType.CONTINUOUS:
             attrs.pop("spans_limit", None)
+        if not self.context.get("sampling_edit_preflight"):
+            preserved = self.context.get("preserved_eval_ids") or ()
+            if "evals" in attrs and preserved:
+                preserved_configs = list(
+                    CustomEvalConfig.objects.using("default").filter(id__in=preserved)
+                )
+                check_attrs = {**attrs, "evals": [*attrs["evals"], *preserved_configs]}
+            else:
+                check_attrs = attrs
+            if any(
+                key in attrs
+                for key in ("run_condition", "evals", "project", "row_type")
+            ):
+                validate_run_condition(check_attrs, instance=self.instance)
+            if any(
+                key in attrs
+                for key in ("webhook_url", "webhook_condition", "evals", "project")
+            ):
+                validate_task_webhook(check_attrs, instance=self.instance)
         return attrs
 
 
@@ -780,6 +824,11 @@ class EditEvalTaskSerializer(serializers.Serializer):
     )
     evals = serializers.ListField(child=serializers.UUIDField(), required=False)
     eval_config_updates = EvalConfigUpdateItemSerializer(many=True, required=False)
+    run_condition = RunConditionSerializer(required=False, allow_null=True)
+    webhook_url = WebhookURLField(
+        max_length=2048, required=False, allow_blank=True, write_only=True
+    )
+    webhook_condition = WebhookConditionSerializer(required=False, allow_null=True)
     edit_type = serializers.ChoiceField(
         choices=[("edit_rerun", "edit_rerun"), ("fresh_run", "fresh_run")],
         required=True,

@@ -75310,6 +75310,49 @@ export interface SamplingPolicyApi {
   prn_start?: number;
 }
 
+export type RunConditionApiOperator =
+  (typeof RunConditionApiOperator)[keyof typeof RunConditionApiOperator];
+
+export const RunConditionApiOperator = {
+  gt: "gt",
+  lt: "lt",
+  eq: "eq",
+  fail: "fail",
+} as const;
+
+export type RunConditionApiValue = { [key: string]: unknown } | null;
+
+export interface RunConditionApi {
+  eval_config_id: string;
+  operator: RunConditionApiOperator;
+  value?: RunConditionApiValue;
+  task_id: string;
+}
+
+export type WebhookConditionApiOperator =
+  (typeof WebhookConditionApiOperator)[keyof typeof WebhookConditionApiOperator];
+
+export const WebhookConditionApiOperator = {
+  gt: "gt",
+  lt: "lt",
+  eq: "eq",
+  fail: "fail",
+} as const;
+
+export type WebhookConditionApiValue = { [key: string]: unknown } | null;
+
+export interface WebhookConditionApi {
+  eval_config_id: string;
+  operator: WebhookConditionApiOperator;
+  value?: WebhookConditionApiValue;
+}
+
+export type EvalTaskDetailsResultApiRunCondition = { [key: string]: unknown };
+
+export type EvalTaskDetailsResultApiWebhookCondition = {
+  [key: string]: unknown;
+};
+
 export interface EvalTaskApi {
   readonly id?: string;
   project: string;
@@ -75347,6 +75390,11 @@ export interface EvalTaskApi {
   failed_spans?: EvalTaskApiFailedSpans;
   readonly progress?: string;
   reuse_existing?: boolean;
+  run_condition?: RunConditionApi;
+  /** @maxLength 2048 */
+  webhook_url?: string;
+  webhook_condition?: WebhookConditionApi;
+  readonly webhook_configured?: boolean;
 }
 
 /**
@@ -75683,6 +75731,9 @@ export interface EvalTaskDetailsResultApi {
   last_run: string | null;
   run_type: EvalTaskDetailsResultApiRunType | null;
   row_type: EvalTaskDetailsResultApiRowType;
+  run_condition: EvalTaskDetailsResultApiRunCondition | null;
+  webhook_configured: boolean;
+  webhook_condition: EvalTaskDetailsResultApiWebhookCondition | null;
 }
 
 export interface EvalTaskDetailsResponseApi {
@@ -76518,6 +76569,10 @@ export interface EvalTaskUpdateRequestApi {
   status?: EvalTaskUpdateRequestApiStatus;
   evals?: string[];
   eval_config_updates?: EvalConfigUpdateItemApi[];
+  run_condition?: RunConditionApi;
+  /** @maxLength 2048 */
+  webhook_url?: string;
+  webhook_condition?: WebhookConditionApi;
   edit_type: EvalTaskUpdateRequestApiEditType;
   eval_task_id: string;
 }
