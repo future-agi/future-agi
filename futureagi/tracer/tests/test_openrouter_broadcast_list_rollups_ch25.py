@@ -839,6 +839,7 @@ def test_usage_sort_bounds_outer_final_read_to_window_and_prunes_partitions(ch):
     aggregate excludes that late child while the unsorted rollup includes it.
     """
     ch.execute(_SPANS_DDL)
+    ch.execute(_TRACES_DDL)
     project_id = str(uuid4())
     anchor = datetime(2026, 10, 26, 12, 0, tzinfo=UTC)
     window_start = anchor - timedelta(days=60)

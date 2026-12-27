@@ -775,16 +775,23 @@ class TestUsageSortedSingleQuery:
                 "tracer.views.trace._project_queryset_for_request",
                 return_value=project_qs,
             ),
+            mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
+            mock.patch(
+                "tracer.views.trace.get_annotation_labels_for_project",
+                return_value=[],
+            ),
             mock.patch(
                 "tracer.views.trace.V2AnalyticsQueryService",
                 return_value=analytics,
             ),
             mock.patch("tracer.views.trace.logger") as mock_logger,
         ):
+            eval_config.objects.filter.return_value.select_related.return_value = []
             status_code, _message, extra = inspect.unwrap(
                 TraceView.list_traces_of_session
             )(view, request)
 
+        analytics.execute_ch_query.assert_called_once()
         assert status_code == 503
         assert extra["code"] == "service_unavailable"
         warning_events = [
