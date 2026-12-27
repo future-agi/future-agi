@@ -1653,10 +1653,11 @@ def contract_retention_days(org_id: str, data_type: str) -> int:
     )
     if agreed is not None and int(agreed) > 0:
         return int(agreed) if runs else 0
-    # Nothing says when a contract without a last day was stopped. It was saved then.
-    ended_on = end if is_over else contract.updated_at.date()
-    if not runs and today > ended_on + timedelta(days=SHORTENING_GRACE_DAYS):
-        return 0
+    if not runs:
+        # Nothing says when a contract was stopped before its last day. It was saved then.
+        ended_on = end if end is not None and is_over else contract.updated_at.date()
+        if today > ended_on + timedelta(days=SHORTENING_GRACE_DAYS):
+            return 0
     return PLAN_RETENTION_CONFIGS[
         PLAN_TO_RETENTION_TIER[contract.plan_key]
     ].included_days
