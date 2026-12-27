@@ -117,6 +117,7 @@ from agentcc.models.mcp_upstream_oauth import (
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.serializers.org_config import connector_catalog_ref, has_catalog_ref_key
 from agentcc.services import (
+    connector_borrowed_sign_in,
     connector_icon,
     connector_k2,
     connector_org_app_oauth,
@@ -1137,10 +1138,13 @@ def choose_client(
         raise ConnectRefused(refused[0], refused[1], 409)
     if chosen is not None:
         return chosen
+    # From here on it is a client of Future AGI's own, or of the organization's app.
+    entry = server_entry(org.pk, server_id, include_hidden=hosted) or {}
+    if not _catalog_callback_app(entry)[0]:
+        # A catalogue app at its own address may sign in at another vendor's.
+        connector_borrowed_sign_in.refuse(str(entry.get("url") or ""), found)
     registers_at = confirmed_host(org, server_id)
-    if hosted or (
-        registers_at and has_catalog_ref_key(server_entry(org.pk, server_id))
-    ):
+    if hosted or (registers_at and has_catalog_ref_key(entry)):
         require_app_registration()
     if uses_client_document(found, registers_at):
         return connect_clients.Client(

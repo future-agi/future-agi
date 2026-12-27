@@ -1,7 +1,10 @@
 package cost
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
@@ -29,8 +32,10 @@ func TestAPriceForOpenRouterIsNotTheModelsVendors(t *testing.T) {
 		return p
 	}
 	with, without := plugin(modeldb.New(modeldb.BundledModels, overrides)), plugin(modeldb.New(modeldb.BundledModels, nil))
+	tier := "" // the one that the answer names
 	cost := func(p *Plugin, provider, model string, in int) (string, float64) {
 		rc := newRC(model, in, 1000)
+		rc.Response.Usage.ServiceTier = tier
 		rc.Provider, rc.ResolvedModel, rc.EndpointType = provider, model, "chat"
 		rc.Request = &models.ChatCompletionRequest{Model: model}
 		rc.Metadata["billing_mode"] = models.BillingModeBYOK
@@ -67,5 +72,29 @@ func TestAPriceForOpenRouterIsNotTheModelsVendors(t *testing.T) {
 				t.Errorf("%s at %s, %d tokens: recorded %q and held %v, want the config's price, %v", tc.model, tc.provider, in, got, held, want)
 			}
 		}
+	}
+
+	// So at a service tier: the vendor's price of it counts, and the log does not say
+	// that there is none.
+	var log bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	for _, model := range []string{"gpt-6-luna", "gpt-6.1-sol"} {
+		tier = ""
+		standard, _ := cost(with, "openai", model, 1000)
+		for _, tier = range []string{"flex", "priority"} {
+			got, _ := cost(with, "openai", model, 1000)
+			if list, _ := cost(without, "openai", model, 1000); got != list || got == standard {
+				t.Errorf("%s at the tier %s: recorded %q, want the list's %q and not the %q of an ordinary call", model, tier, got, list, standard)
+			}
+		}
+	}
+	if strings.Contains(log.String(), "no price of this service tier") {
+		t.Errorf("the log misses a price that was used:\n%s", log.String())
+	}
+	tier = "nobody-has-it"
+	if cost(with, "openai", "gpt-6.1-sol", 1000); !strings.Contains(log.String(), "no price of this service tier") {
+		t.Errorf("the log says nothing about a tier without a price:\n%s", log.String())
 	}
 }
