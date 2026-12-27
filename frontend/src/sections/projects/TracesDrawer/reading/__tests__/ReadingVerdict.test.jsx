@@ -253,6 +253,22 @@ describe("a reading somebody found wrong", () => {
     ).toBeInTheDocument();
   });
 
+  it("says so where the sentence leads to a quote, as at its letter", () => {
+    const diagnosis = found({
+      sentence: "The agent said “refund is done” while it was pending",
+    });
+    const place = (words) => {
+      const { unmount } = mount(refund({ diagnosis }), { words });
+      const title = reader().querySelector("button.door").title;
+      unmount();
+      return title;
+    };
+    expect(place([])).toBe("Quote A, Agent, turn 1, where it broke");
+    expect(place([asha()])).toBe(
+      "Quote A, Agent, turn 1, where the reading says it broke",
+    );
+  });
+
   it("is red again once a newer word finds it right", () => {
     mount(refund(), { words: [asha()] });
     key("r");

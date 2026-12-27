@@ -90,10 +90,12 @@ Letter.propTypes = {
  * is. */
 export function Door({ door, words }) {
   const { model, act } = useReader();
+  const verdict = useVerdict();
   const { n, v, id, msg } = door;
   let where = `Turn ${noOf(model, n ?? msg.x)}`;
-  if (v && v.n !== ASKED) where = `Quote ${v.n}, ${aboutQuote(model, v)}`;
-  else if (msg) where = `${WHO[msg.role]}, turn ${noOf(model, msg.x)}`;
+  if (v && v.n !== ASKED) {
+    where = `Quote ${v.n}, ${aboutQuote(model, v, verdict)}`;
+  } else if (msg) where = `${WHO[msg.role]}, turn ${noOf(model, msg.x)}`;
   return (
     <Tooltip title={where} arrow describeChild>
       <Press
