@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
+from django_redis import get_redis_connection
 from django_redis.serializers.pickle import PickleSerializer
 
 from tfc.utils.redis_serializer import SignedSafeCacheSerializer
@@ -91,13 +92,14 @@ class TestSessionEntriesDuringARollingUpdate:
     """
 
     @staticmethod
-    def _session() -> dict:
+    def _session(token: str = "token_digest") -> dict:
         # The cached user is a Django object, so the entry is never pure JSON.
-        return {"token": "encrypted-token", "user": SimpleNamespace(pk=uuid4())}
+        return {token: "0" * 64, "user": SimpleNamespace(pk=uuid4())}
 
-    def test_session_entry_carries_the_prefix_and_roundtrips(self):
+    @pytest.mark.parametrize("token", ["token_digest", "token"])
+    def test_session_entry_carries_the_prefix_and_roundtrips(self, token):
         ser = SignedSafeCacheSerializer({})
-        session = self._session()
+        session = self._session(token)
 
         raw = ser.dumps(session)
 
@@ -158,6 +160,7 @@ class TestSessionEntriesDuringARollingUpdate:
             {"k": [1, 2.5, None]},
             {"token": "mcp-token", "client_id": "c"},
             {"token": "t", "user": "plain text"},
+            {"token_digest": "d", "at": datetime(2026, 12, 26, tzinfo=UTC)},
             {"user": UUID(int=1)},
             {"token": "t", "at": datetime(2026, 12, 26, tzinfo=UTC)},
             [{"token": "t", "user": UUID(int=1)}],
@@ -171,3 +174,57 @@ class TestSessionEntriesDuringARollingUpdate:
 
         assert raw.startswith((b"v2:json:", b"v2:hmac:"))
         assert ser.loads(raw) == value
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_a_real_sign_in_is_no_cached_entry_for_an_old_pod(
+    api_client, user, django_capture_on_commit_callbacks, settings
+):
+    """What a sign-in and a request leave in Redis, as v1.67.0 reads it."""
+    settings.CACHES = {
+        **settings.CACHES,
+        "default": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": settings.REDIS_URL,
+            "KEY_PREFIX": f"old-pods-{uuid4().hex}",
+            "TIMEOUT": 60,
+            "OPTIONS": {
+                "SERIALIZER": "tfc.utils.redis_serializer.SignedSafeCacheSerializer",
+            },
+        },
+    }
+    redis = get_redis_connection("default")
+    pattern = f"{settings.CACHES['default']['KEY_PREFIX']}:*access_token_*"
+
+    def sessions():
+        return [redis.get(key) for key in redis.scan_iter(match=pattern)]
+
+    def signed_in():
+        with django_capture_on_commit_callbacks(execute=True):
+            answer = api_client.post(
+                "/accounts/token/",
+                {"email": user.email, "password": "testpassword123"},
+                format="json",
+            )
+        return answer.json()["access"]
+
+    try:
+        api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {signed_in()}")
+        [after_the_sign_in] = sessions()
+        redis.delete(*redis.scan_iter(match=pattern))
+        with django_capture_on_commit_callbacks(execute=True):
+            assert api_client.get("/accounts/user-info/").status_code == 200
+        [after_a_request] = sessions()
+
+        for raw in (after_the_sign_in, after_a_request):
+            assert raw.startswith(b"N.v2:hmac:")
+            assert PickleSerializer({}).loads(raw) is None
+            assert SignedSafeCacheSerializer({}).loads(raw)["user"].pk == user.pk
+        # and the session goes on from the cache
+        assert api_client.get("/accounts/user-info/").status_code == 200
+    finally:
+        for key in redis.scan_iter(
+            match=f"{settings.CACHES['default']['KEY_PREFIX']}:*"
+        ):
+            redis.delete(key)

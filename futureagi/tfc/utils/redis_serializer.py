@@ -38,6 +38,8 @@ _HMAC_HEX_LEN = 64
 # v1.67.0 and older call pickle.loads() on every value. A pickle ends at its STOP
 # opcode, so they read this prefix as None, a cache miss, instead of failing.
 _OLD_READER_MISS = b"N."
+# How a cached session names its token: by the digest, before December 2026 by itself.
+_SESSION_TOKEN = {"token_digest", "token"}
 _KEY_DOMAIN = b"futureagi/redis-cache-serializer/v2"
 
 
@@ -87,7 +89,7 @@ class SignedSafeCacheSerializer(BaseSerializer):
         raw = _HMAC_PREFIX + tag + b":" + payload
         # A cached session. During a rolling update old pods read it too, and
         # would answer a valid session with 401.
-        if type(value) is dict and "token" in value and "user" in value:
+        if type(value) is dict and "user" in value and _SESSION_TOKEN & value.keys():
             return _OLD_READER_MISS + raw
         return raw
 
