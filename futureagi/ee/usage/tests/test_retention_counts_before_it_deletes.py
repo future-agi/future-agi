@@ -68,6 +68,27 @@ def cloud():
 
 
 @pytest.fixture
+def own_server():
+    """Also where the private part of Cloud lies beside this one."""
+    installed = apps.is_installed
+    with patch.object(
+        apps,
+        "is_installed",
+        side_effect=lambda name: name != "ee.cloud.control_plane" and installed(name),
+    ):
+        yield
+
+
+@pytest.fixture
+def without_the_job_of_cloud():
+    """Its days come from the plan of every company, and these tests have none."""
+    from ee.usage.tasks import retention as cloud_job
+
+    with patch.object(cloud_job, "days_by_org", lambda *_asked: {}, create=True):
+        yield
+
+
+@pytest.fixture
 def counted():
     """What the jobs log in place of a deletion, by kind of data."""
     with patch.object(retention_switch, "logger") as logger:
@@ -192,6 +213,7 @@ def test_what_was_counted_is_what_goes_when_it_is_turned_on(
 )
 def test_on_a_server_of_ones_own_the_saved_days_delete(
     billing,  # noqa: F811
+    own_server,
     counted,
     settings,
     switch,
@@ -217,6 +239,7 @@ def test_on_a_server_of_ones_own_the_saved_days_delete(
 
 def test_shorter_days_of_a_plan_are_counted_beside_saved_ones(
     billing,  # noqa: F811
+    own_server,
     counted,
 ):
     company = _company("both")
@@ -281,6 +304,7 @@ def _report(*args) -> str:
 def test_one_command_shows_it_and_changes_nothing(
     billing,  # noqa: F811
     cloud,
+    without_the_job_of_cloud,
     settings,
     switch,
 ):
