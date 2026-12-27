@@ -352,16 +352,18 @@ export default function SessionBar({
     <header className="bar">
       {place &&
         (walk.onList ? (
-          <Press
-            className="nth"
-            data-list=""
-            aria-expanded={Boolean(walk.listOpen)}
-            aria-label={`${walk.spoken}: show the list`}
-            onClick={walk.onList}
-          >
-            <span>{place}</span>
-            <Iconify icon={DOWN} width={12} />
-          </Press>
+          <Tooltip title={walk.listOf ?? ""} arrow describeChild>
+            <Press
+              className="nth"
+              data-list=""
+              aria-expanded={Boolean(walk.listOpen)}
+              aria-label={`${walk.spoken}: show the list`}
+              onClick={walk.onList}
+            >
+              <span>{place}</span>
+              <Iconify icon={DOWN} width={12} />
+            </Press>
+          </Tooltip>
         ) : (
           <span className="nth" aria-label={walk.spoken}>
             {place}

@@ -1,4 +1,5 @@
 import React, {
+  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -9,12 +10,14 @@ import React, {
 import { flushSync } from "react-dom";
 import PropTypes from "prop-types";
 import { Button, Tooltip } from "@mui/material";
+import { useGetTraceDetail } from "src/api/project/trace-detail";
 import Iconify from "src/components/iconify";
 import { firstTurns, readConversation } from "./reader/conversationModel";
 import { ReaderContext } from "./reader/readerContext";
 import { Press } from "./reader/ReaderParts";
 import TurnList, { TurnRail } from "./reader/TurnList";
 import useReaderPlace from "./reader/useReaderPlace";
+import ReadingPlace, { useLaid, useWelcome } from "./ReadingPlace";
 import { GivenAnswers } from "./SessionAnnotations";
 import { SessionDetails } from "./SessionBar";
 import SessionConversation from "./SessionConversation";
@@ -24,8 +27,15 @@ import SessionTimeline from "./SessionTimeline";
 import { useScreenChoices } from "./screenChoices";
 import selectedWords from "./selectedWords";
 import { count, factsLine } from "./screenWords";
-import { MAX_LOADED_TRACES } from "./sessionView";
+import { callsOf, MAX_LOADED_TRACES } from "./sessionView";
 import useFind from "./useFind";
+import {
+  breakOf,
+  brokeTraceOf,
+  knowsBreak,
+  langOf,
+} from "./useSessionReading";
+import WordsGone from "./WordsGone";
 
 // One open conversation: the left column with its turns, and the words with
 // what stands over them. It is made anew for every session; what was open in
@@ -36,6 +46,8 @@ const ALL_AT_ONCE = 28;
 const PAGE = 10;
 // A match lands this far down the words.
 const MATCH_AT = 0.38;
+// Opened from its topic the words wait at most this long for where it broke.
+const PATIENT_MS = 1500;
 const NONE = new Set();
 
 const toggled = (set, one, on) => {
@@ -190,9 +202,14 @@ const SessionBody = React.forwardRef(function SessionBody(
     query,
     onQuery,
     form = null,
-    claim = null,
-    over = null,
-    soft = null,
+    session,
+    fromTopic = false,
+    awaitsReading = false,
+    drawn = false,
+    labels,
+    can = false,
+    removal = null,
+    onOpenTrace,
     given,
     facts,
     details,
@@ -207,10 +224,95 @@ const SessionBody = React.forwardRef(function SessionBody(
   ref,
 ) {
   const { status, exchanges, total, loaded } = words;
-  const opening = useOpening(at, words);
-  // Opened at its first turn it opens at its beginning.
-  const home = opening.index ? opening.index + 1 : null;
-  const waiting = status === "waiting" || opening.seeking;
+  const ready = status === "ready";
+
+  // ---- The reading over the words ----
+  // What it says of them is there with them, or it comes later and moves none
+  // of them. While somebody answers labels it is hidden until asked for.
+  const column = useRef(null);
+  const wordsDrawn = useRef(false);
+  const placeRef = useRef(null);
+  const hold = useCallback((change) => {
+    if (placeRef.current) placeRef.current.keep(change);
+    else change();
+  }, []);
+  const reading1 = useWelcome({
+    id: sessionId,
+    reading: session.reading,
+    column: wide ? column : null,
+    late: !fromTopic && wordsDrawn.current,
+    keep: wide ? null : hold,
+  });
+  const laid = useLaid({
+    id: sessionId,
+    drawn: wordsDrawn.current,
+    inSight: () => placeRef.current?.inSight() ?? [],
+    keep: hold,
+  });
+  const { meet, lay } = laid;
+  const whole = reading1 ? laid.over : null;
+  const [asksReading, setAsksReading] = useState(false);
+  const isQuiet = Boolean(form) && !asksReading;
+  const over = isQuiet ? null : whole;
+  const soft = isQuiet ? null : laid.soft;
+  // One that goes for a moment, as from the column into the form, leaves what
+  // it laid where it is.
+  const onOver = useCallback(
+    (next, partial) => {
+      if (next) lay(next, partial);
+    },
+    [lay],
+  );
+
+  // ---- Where it opens ----
+  // At the turn a link names, from a topic at the one that broke, else, and
+  // always with the label form, at its beginning. Where it opened stays,
+  // whatever is laid over the words later. What draws the reading may be a
+  // moment behind the words; they do not wait for it for long.
+  const [patient, setPatient] = useState(true);
+  useEffect(() => {
+    if (!ready) return undefined;
+    const timer = setTimeout(() => setPatient(false), PATIENT_MS);
+    return () => clearTimeout(timer);
+  }, [ready]);
+  const link = at?.traceId || at?.turn ? at : null;
+  const isOpened = held.home !== undefined;
+  const toBreak = fromTopic && !link && !form && !isOpened;
+  const waits =
+    fromTopic &&
+    !form &&
+    !isOpened &&
+    ready &&
+    exchanges.length > 0 &&
+    patient &&
+    !knowsBreak({ exchanges, over: whole, waiting: session.waiting }) &&
+    Boolean(session.reading || session.waiting);
+  // The turn that broke may stand on a page that is not here yet.
+  const far = useMemo(() => {
+    if (!toBreak || waits || !ready) return null;
+    const traceId = brokeTraceOf(session.reading);
+    if (!traceId || exchanges.some((one) => one.traceId === traceId)) {
+      return null;
+    }
+    return { traceId, turn: session.reading.diagnosis.broke_turn };
+  }, [toBreak, waits, ready, session.reading, exchanges]);
+  const opening = useOpening(link ?? far, words);
+  const settled = ready && !opening.seeking && !waits;
+  if (settled && !isOpened) {
+    let index = null;
+    // A link to its first turn opens it at its beginning.
+    if (link) index = opening.index || null;
+    else if (toBreak) {
+      index = breakOf({ exchanges, reading: session.reading, over: whole });
+    }
+    held.home = index === null ? null : index + 1;
+  }
+  const home = held.home ?? null;
+  const waiting = status === "waiting" || (ready && !settled);
+  // Only words that are on the screen can be moved by what is laid over them.
+  useEffect(() => {
+    wordsDrawn.current = settled;
+  });
 
   const was = useRef(null);
   const model = useMemo(() => {
@@ -264,6 +366,7 @@ const SessionBody = React.forwardRef(function SessionBody(
   // once; many at a time come in as one scrolls.
   const known = useRef(NONE);
   useLayoutEffect(() => {
+    if (!settled) return;
     const before = known.current;
     known.current = new Set(turns.map(({ n }) => n));
     if (!before.size) {
@@ -275,14 +378,25 @@ const SessionBody = React.forwardRef(function SessionBody(
     setShown((now) => new Set([...now, ...fresh]));
     // Only when the turns that are loaded change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [turns]);
+  }, [turns, settled]);
 
   // ---- Where one is ----
-  const openTurn = (n) =>
+  const openTurn = (n) => {
     setView((now) => ({
       ...now,
       but: toggled(now.but, n - 1, !isOpenAtFirst(now, home, n - 1)),
     }));
+    // Whoever goes to a turn sees all that is said of it.
+    meet(n - 1);
+  };
+  // In one column the claim opens over the words (`told`). "Another turn":
+  // where it broke is chosen in the list (`choosing`).
+  const [told, setTold] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const choose = useRef(null);
+  const registerChoice = useCallback((take) => {
+    choose.current = take;
+  }, []);
   const place = useReaderPlace({
     root,
     wide,
@@ -296,7 +410,44 @@ const SessionBody = React.forwardRef(function SessionBody(
     ready: !waiting && turns.length > 0 && tab === "words",
     kept: held.place,
     say,
+    onTell: setTold,
   });
+  placeRef.current = place;
+
+  // What the tools gave back in the turn that broke is a part of what is
+  // looked through. It is asked for only for a reading, and only where tools
+  // were called; opened at that turn it stands there open, and the line above
+  // the reply that broke keeps its place.
+  const broken = exchanges.find((one) => one.index === whole?.broke?.index);
+  const brokenId =
+    broken?.toolCount > 0 && !broken.messages.some((message) => message.tool)
+      ? broken.traceId
+      : null;
+  const { data: brokenTrace } = useGetTraceDetail(drawn ? brokenId : null, {
+    projectId,
+  });
+  const calls = useMemo(
+    () =>
+      brokenId && brokenTrace
+        ? new Map([[brokenId, callsOf(brokenTrace)]])
+        : null,
+    [brokenId, brokenTrace],
+  );
+  const opensCalls =
+    calls !== null && fromTopic && home !== null && broken?.index === home - 1;
+  useEffect(() => {
+    if (!opensCalls) return;
+    queueMicrotask(() =>
+      placeRef.current?.keep(
+        () =>
+          setView((now) => ({
+            ...now,
+            calls: toggled(now.calls, home - 1, true),
+          })),
+        `#turn-${home} .reply`,
+      ),
+    );
+  }, [opensCalls, home]);
 
   // ---- The search ----
   const [current, setCurrent] = useState(null);
@@ -325,6 +476,8 @@ const SessionBody = React.forwardRef(function SessionBody(
     exchanges,
     onTrace,
     onCopyTurn,
+    tab,
+    onTab,
   };
   const applyQuery = (text) =>
     place.keep(() => {
@@ -384,7 +537,10 @@ const SessionBody = React.forwardRef(function SessionBody(
             })),
           `#turn-${index + 1}`,
         );
-        if (next) return;
+        if (next) {
+          meet(index);
+          return;
+        }
         // Folded away under one's eyes: its turn comes back into sight.
         const box = newest.current.place.scroller();
         const turn = root.current.querySelector(`#turn-${index + 1}`);
@@ -408,19 +564,39 @@ const SessionBody = React.forwardRef(function SessionBody(
       trace: (index) => newest.current.onTrace(index),
       link: (index) => newest.current.onCopyTurn(index),
     }),
-    [root],
+    [root, meet],
   );
-  const act = useMemo(
-    () => ({
-      go: (...args) => newest.current.place.go(...args),
-      toWords: (...args) => newest.current.place.toWords(...args),
+  // What the reading leads to is in the words.
+  const act = useMemo(() => {
+    const inWords = () => {
+      setTold(false);
+      if (newest.current.tab !== "words") {
+        flushSync(() => newest.current.onTab("words"));
+      }
+    };
+    return {
+      go: (...args) => {
+        inWords();
+        newest.current.place.go(...args);
+      },
+      toWords: (...args) => {
+        inWords();
+        newest.current.place.toWords(...args);
+      },
       toClaim: (...args) => newest.current.place.toClaim(...args),
-    }),
-    [],
-  );
+    };
+  }, []);
+  const lang = langOf(session.reading);
   const shared = useMemo(
-    () => ({ model: steady, wide, rows: place.rows, kept: held.turns, act }),
-    [steady, wide, place.rows, held, act],
+    () => ({
+      model: steady,
+      wide,
+      lang,
+      rows: place.rows,
+      kept: held.turns,
+      act,
+    }),
+    [steady, wide, lang, place.rows, held, act],
   );
   const isOpen = (index) =>
     (searching && found.turns.has(index)) ||
@@ -445,6 +621,15 @@ const SessionBody = React.forwardRef(function SessionBody(
     /** The place of the turn one is on. */
     reading: () => newest.current.reading,
     goTo,
+    /** Takes back what the reading opened; false where nothing is open. */
+    escape: () => {
+      if (choosing) setChoosing(false);
+      else if (told) {
+        flushSync(() => setTold(false));
+        place.comeBack();
+      } else return false;
+      return true;
+    },
   }));
 
   // ---- What stands where ----
@@ -461,6 +646,7 @@ const SessionBody = React.forwardRef(function SessionBody(
     onLoad: (index) => {
       words.loadAt(index).catch(() => {});
     },
+    onChoose: choosing ? (index) => choose.current?.(index) : null,
   };
   const foldable = !raw && turns.length > 1 && exchanges.some(isLong);
   const everyOpen = (view.all ?? home === null) && view.but.size === 0;
@@ -470,12 +656,73 @@ const SessionBody = React.forwardRef(function SessionBody(
     );
   const isThere = !waiting && status !== "failed";
   const noList = status === "failed" || (facts?.traces ?? total ?? 0) < 2;
-  const isBare = !claim && !given.length && (isThere ? !listed : noList);
+  // Words that are not stored any more, of a conversation that is known.
+  const isGone =
+    ready &&
+    exchanges.length === 0 &&
+    Boolean(words.gone || session.reading);
+  // The place of the reading is there with it, or held where the opener knows
+  // that there is one; else nothing stands there, no gap and no word.
+  const holds = awaitsReading || fromTopic;
+  const comes =
+    session.waiting ||
+    Boolean(session.reading && !reading1) ||
+    (awaitsReading && !drawn && status !== "failed");
+  const isSaid = Boolean(reading1) || (holds && comes);
+  const isBare = !isSaid && !given.length && (isThere ? !listed : noList);
   const detailList = <SessionDetails rows={details} />;
   const line = factsLine(facts, unit);
+  const claim = isSaid && (
+    <ReadingPlace
+      projectId={projectId}
+      reading={reading1}
+      at={session.at}
+      waiting={comes}
+      held={holds}
+      exchanges={exchanges}
+      total={total}
+      calls={calls}
+      barred={!wide && isThere && home === null}
+      told={told}
+      onTold={setTold}
+      hidden={isQuiet}
+      one={unit}
+      labels={labels}
+      can={can}
+      removal={removal}
+      choosing={choosing}
+      onChoosing={setChoosing}
+      register={registerChoice}
+      onOver={onOver}
+      onLoadAll={words.full ? undefined : words.loadAll}
+      onOpenTrace={onOpenTrace}
+      say={say}
+    />
+  );
+  // Beside the answers the reading is there only for who asks for it.
+  const beside = isSaid && (
+    <>
+      {isQuiet && reading1 && (
+        <p className="lead2">
+          {"The AI's reading is hidden while you answer. "}
+          <Press
+            className="ref"
+            onClick={() => place.keep(() => setAsksReading(true))}
+          >
+            Show
+          </Press>
+        </p>
+      )}
+      {wide && claim}
+    </>
+  );
 
-  const column = (
-    <section className="claim" aria-label={`About this ${unit}`}>
+  const column1 = (
+    <section
+      ref={column}
+      className="claim"
+      aria-label={`About this ${unit}`}
+    >
       <div className="read">
         {claim}
         {wide && isThere && listed && (
@@ -523,7 +770,7 @@ const SessionBody = React.forwardRef(function SessionBody(
   return (
     <ReaderContext.Provider value={shared}>
       <div className="sheet" tabIndex={wide ? undefined : -1}>
-        {(wide && form) || column}
+        {wide && form ? form(beside) : column1}
         <div className="main">
           <SessionHead
             tab={tab}
@@ -549,7 +796,8 @@ const SessionBody = React.forwardRef(function SessionBody(
                 : null
             }
           />
-          {tab === "words" && isThere && (
+          {/* A run or a call is one trace: there is no time between several. */}
+          {tab === "words" && isThere && unit === "session" && (
             <SessionTimeline
               turns={exchanges}
               total={total}
@@ -593,34 +841,44 @@ const SessionBody = React.forwardRef(function SessionBody(
                   )}
                 </TurnRail>
               )}
-              <SessionConversation
-                words={
-                  opening.seeking ? { ...words, status: "waiting" } : words
-                }
-                made={model.at}
-                unit={unit}
-                projectId={projectId}
-                wide={wide}
-                raw={raw}
-                shown={inPage}
-                onShow={(from, to) =>
-                  place.keep(() =>
-                    setShown((now) => {
-                      const next = new Set(now.size ? now : inPage);
-                      for (let n = from; n <= to; n += 1) next.add(n);
-                      return next;
-                    }),
-                  )
-                }
-                reading={reading}
-                home={home}
-                isOpen={isOpen}
-                callsOpen={view.calls}
-                finds={searching ? found.finds : null}
-                over={over}
-                soft={soft}
-                on={on}
-              />
+              {isGone ? (
+                <div className="col">
+                  <WordsGone
+                    gone={words.gone ?? undefined}
+                    reading={session.reading}
+                    one={unit}
+                  />
+                </div>
+              ) : (
+                <SessionConversation
+                  words={
+                    ready && waiting ? { ...words, status: "waiting" } : words
+                  }
+                  made={model.at}
+                  unit={unit}
+                  projectId={projectId}
+                  wide={wide}
+                  raw={raw}
+                  shown={inPage}
+                  onShow={(from, to) =>
+                    place.keep(() =>
+                      setShown((now) => {
+                        const next = new Set(now.size ? now : inPage);
+                        for (let n = from; n <= to; n += 1) next.add(n);
+                        return next;
+                      }),
+                    )
+                  }
+                  reading={reading}
+                  home={home}
+                  isOpen={isOpen}
+                  callsOpen={view.calls}
+                  finds={searching ? found.finds : null}
+                  over={over}
+                  soft={soft}
+                  on={on}
+                />
+              )}
             </div>
           ) : (
             <div
@@ -643,7 +901,7 @@ const SessionBody = React.forwardRef(function SessionBody(
           )}
         </div>
       </div>
-      {!wide && form}
+      {!wide && form?.(beside)}
     </ReaderContext.Provider>
   );
 });
@@ -668,12 +926,25 @@ SessionBody.propTypes = {
   onFinding: PropTypes.func.isRequired,
   query: PropTypes.string.isRequired,
   onQuery: PropTypes.func.isRequired,
-  // The label form, in the place of the column.
-  form: PropTypes.node,
-  // What is said of the conversation, above its turns.
-  claim: PropTypes.node,
-  over: PropTypes.object,
-  soft: PropTypes.instanceOf(Set),
+  // The label form, in the place of the column: a function that is given what
+  // stands above its labels.
+  form: PropTypes.func,
+  // useSessionReading's answer: the AI's reading, or that there is none.
+  session: PropTypes.object.isRequired,
+  // Opened from its topic: it opens where it broke.
+  fromTopic: PropTypes.bool,
+  // The opener knows that it was read: the reading's place is held.
+  awaitsReading: PropTypes.bool,
+  // The words are on the screen: other things may be asked for now.
+  drawn: PropTypes.bool,
+  // The project's words for the outcomes.
+  labels: PropTypes.object,
+  // Whether this person may answer the reading.
+  can: PropTypes.bool,
+  // Remove from topic, where the opener does it itself.
+  removal: PropTypes.object,
+  // Opens a trace by its id.
+  onOpenTrace: PropTypes.func,
   given: PropTypes.array.isRequired,
   facts: PropTypes.object,
   details: PropTypes.array.isRequired,

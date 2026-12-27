@@ -16,6 +16,16 @@ import { useTopicsReadable } from "src/sections/topics/explore/observe/useTopics
 
 const MODEL_READ = (diagnosis) => Boolean(diagnosis?.by_model);
 
+const LANGS = { arabic: "ar", chinese: "zh", japanese: "ja", korean: "ko" };
+/** The language of the conversation where its letters need to be told, by what
+ * the reading noted of it. */
+export const langOf = (reading) =>
+  LANGS[
+    String(
+      reading?.chips?.find((chip) => chip?.key === "language")?.value ?? "",
+    ).toLowerCase()
+  ];
+
 /** The turns an answer of the transcript endpoint names, by their trace. */
 export const namedOf = (exchanges) =>
   (exchanges ?? [])

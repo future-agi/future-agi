@@ -22,9 +22,12 @@ import { useGetTraceDetail } from "src/api/project/trace-detail";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { paths } from "src/routes/paths";
 import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { copyToClipboard } from "src/utils/utils";
 import { userPageLink } from "../Insights/insightsLinks";
 import { readerSx } from "./reader/readerStyles";
+import { light } from "./reader/useReaderPlace";
+import { grouped } from "./reader/readerText";
 import { cap } from "./reader/words";
 import { AnnotationForm } from "./SessionAnnotations";
 import SessionBar from "./SessionBar";
@@ -33,10 +36,18 @@ import { NoWords } from "./SessionConversation";
 import { useSessionEvals } from "./SessionEvalsList";
 import { useScreenChoices } from "./screenChoices";
 import { screenSx } from "./screenStyles";
-import { asPlainText, count, detailsOf } from "./screenWords";
+import {
+  asPlainText,
+  awayWords,
+  count,
+  detailsOf,
+  factsOfRow,
+} from "./screenWords";
 import useAnswers from "./useAnswers";
-import useSessionWords from "./useSessionWords";
+import useSessionReading, { readingOfRow } from "./useSessionReading";
+import useSessionWords, { useDrawn } from "./useSessionWords";
 import { useTraceDrawerStore } from "./useTraceDrawerStore";
+import useUnitWords from "./useUnitWords";
 
 // The session screen: the same wherever it opens, in a drawer beside the page
 // one came from (TracesDrawer), or as a page of its own. The opener says which
@@ -76,7 +87,14 @@ const isCovered = (el) => !el || getComputedStyle(el).visibility === "hidden";
 const hasDialog = () =>
   Boolean(document.querySelector(".MuiModal-root:not(.MuiModal-hidden)"));
 
+// Parts one stays in after a button of theirs was pressed: also the reading,
+// for whoever judges one after the other.
+const KEEPS_FOCUS =
+  ".ann, .search, .tabs2, .turns, .rail, .bar .fline, .bar .nth, .claimed, .stuck, .list";
+
 const NO_ACTIONS = [];
+// Opened counts what was in sight for so long, not what one ran past.
+const SEEN_MS = 1000;
 
 const SessionScreen = React.forwardRef(function SessionScreen(
   {
@@ -85,12 +103,17 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     projectId: projectIdProp,
     unit = "session",
     rowData,
-    facts: known = null,
+    facts: ofRow = null,
     at = null,
     topic = null,
+    known = null,
+    labels: outcomeLabels,
+    awaitsReading = false,
+    removal = null,
     navigationContext,
     walk = null,
     onShow,
+    onSeen,
     userIdForUserMode,
     actions = NO_ACTIONS,
     more = NO_ACTIONS,
@@ -125,23 +148,82 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   const [moved, setMoved] = useState({ opening, id: null });
   const sessionId =
     (moved.opening === opening && moved.id) || rowData?.session_id;
-  const words = useSessionWords({
-    sessionId,
+  // A run or a call is no session to query: its words and its reading come in
+  // one answer.
+  const isSession = unit === "session";
+  const ofSession = useSessionWords({
+    sessionId: isSession ? sessionId : null,
     navigationContext,
     userId: userIdForUserMode,
     open,
   });
-  const { drawn, exchanges, readAhead, status } = words;
+  const ofUnit = useUnitWords(isSession ? null : sessionId ?? null, {
+    projectId,
+    lens: topic?.lens,
+    userId: known?.user_id,
+    enabled: open,
+  });
+  const words = isSession ? ofSession : ofUnit.words;
+  const { exchanges } = words;
+  const { readAhead } = ofSession;
+  const unitDrawn = useDrawn(
+    !isSession && words.status === "ready" ? sessionId : null,
+  );
+  const drawn = isSession ? ofSession.drawn : unitDrawn;
 
   // The page behind marks the row of the one that is shown.
   useEffect(() => {
     if (open) onShow?.(sessionId);
   }, [open, onShow, sessionId]);
 
+  // ---- The AI's reading ----
+  // Asked for once the words are drawn, and only where this person may see
+  // Topics of the project. Opened from its topic it is known to be read, and
+  // is asked for beside the words.
+  const fromTopic = Boolean(known || topic?.id);
+  const alone = useSessionReading({
+    projectId,
+    id: open && isSession ? sessionId : null,
+    lens: topic?.lens,
+    after: drawn,
+    known,
+    topic: fromTopic ? topic : null,
+  });
+  // Of a run or a call its row says it until the one answer is there.
+  const ofRowRead = useMemo(
+    () =>
+      !isSession && known && String(known.unit_id) === String(sessionId)
+        ? readingOfRow(known, topic, topic?.lens)
+        : null,
+    // The topic is a new object with every drawing of the opener.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isSession, known, sessionId, topic?.id, topic?.name, topic?.lens],
+  );
+  const session = isSession
+    ? alone
+    : {
+        ...ofUnit.reading,
+        // Its answer counts also where it says that there is none any more.
+        reading:
+          words.status === "ready" || words.status === "missing"
+            ? ofUnit.reading.reading
+            : ofRowRead,
+      };
+  const canJudge = useCanStartRuns();
+  // A session whose text was deleted is not found any more, and what was read
+  // of it still is.
+  const isRead = Boolean(session.reading);
+  const missing =
+    words.status === "missing" && !isRead && !(fromTopic && session.waiting);
+  const status =
+    words.status === "missing" && !missing
+      ? (isRead && "ready") || "waiting"
+      : words.status;
+
   // ---- The words on their way ----
   // What the opener's row knows stands from the first paint.
   const isFirst = sessionId === rowData?.session_id;
-  const facts = words.facts ?? (isFirst ? known : null);
+  const facts = words.facts ?? (isFirst ? ofRow ?? factsOfRow(known) : null);
 
   // ---- Prev and Next ----
   const { neighbours } = words;
@@ -176,9 +258,43 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     if (walk) walk.onOpen(id);
     else setMoved({ opening, id });
   };
+  // The list behind "6 of 58". While it is open J, K, Prev and Next move in it,
+  // and with two columns the words beside it follow: that is looking, and does
+  // not count as opened until one rests on it.
+  const { List } = walk ?? {};
+  const [listOpen, setListOpen] = useState(false);
+  const listMove = useRef(null);
+  const registerMove = useCallback((move) => {
+    listMove.current = move;
+  }, []);
+  const cameFrom = useRef(null);
+  const passing = useRef(false);
+  const openList = () => {
+    cameFrom.current = sessionId;
+    setListOpen(true);
+  };
+  const closeList = ({ back = false, undo = false } = {}) => {
+    setListOpen(false);
+    passing.current = false;
+    if (undo && cameFrom.current !== sessionId) goTo(cameFrom.current, true);
+    if (back) root.current?.querySelector("[data-list]")?.focus();
+  };
+  // What stood in sight for a second counts as opened.
+  const seen = useRef(onSeen);
+  seen.current = onSeen;
+  useEffect(() => {
+    if (!open || !drawn || passing.current) return undefined;
+    const timer = setTimeout(() => seen.current?.(sessionId), SEEN_MS);
+    return () => clearTimeout(timer);
+  }, [open, drawn, sessionId, listOpen]);
+
   // A step asked for before the neighbours are known is taken once they are.
   const wanted = useRef(null);
   const step = (way, stay = false) => {
+    if (listOpen && listMove.current) {
+      listMove.current(way);
+      return;
+    }
     const id = way > 0 ? near?.nextId : near?.prevId;
     if (id) goTo(id, stay);
     else if (near?.waiting) wanted.current = { way, stay, sessionId };
@@ -417,7 +533,12 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     };
     const key = event.key.toLowerCase();
     if (key === "escape") {
-      if (tab === "words" && finding) closeFind();
+      // One step at a time, the last thing that was opened first.
+      if (listOpen) closeList({ back: true, undo: true });
+      else if (!typing(target) && body.current?.escape()) {
+        take();
+        return;
+      } else if (tab === "words" && finding) closeFind();
       else if (typing(target)) target.closest("[data-field]")?.focus();
       else if (showsForm) label(false);
       // A page of its own is left with the browser, not by one key too many.
@@ -517,14 +638,21 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   const onClick = (event) => {
     const button = event.target.closest?.("button");
     if (!button || event.detail === 0 || !root.current.contains(button)) return;
-    if (button.closest(".ann, .search, .tabs2, .turns, .rail, .bar .fline")) {
-      return;
-    }
+    if (button.closest(KEEPS_FOCUS)) return;
     if (button.getAttribute("aria-haspopup")) return;
     if (document.activeElement !== button) return;
     const turn = button.closest(".turn");
     if (turn) turn.focus({ preventScroll: true });
     else body.current?.focusWords();
+  };
+  // A letter and the words it stands for light up together.
+  const lit = useRef(null);
+  const onPoint = (event) => {
+    const item = event.target.closest?.("[data-v]");
+    const letter = item ? item.dataset.v : null;
+    if (letter === lit.current) return;
+    lit.current = letter;
+    light(root.current, letter);
   };
 
   // ---- Where each of them leads ----
@@ -623,9 +751,15 @@ const SessionScreen = React.forwardRef(function SessionScreen(
         ]
       : [],
   ];
-  const nth = walk && walk.index !== null && walk.index >= 0;
+  // "6 of 58", or why it has no place in the list it was opened from.
   const which = walk?.which ? ` ${walk.which}` : "";
-  const missing = status === "missing";
+  let nth = "";
+  if (walk && walk.index !== null) {
+    nth =
+      walk.index < 0
+        ? awayWords(walk.away)
+        : `${grouped(walk.index + 1)} of ${grouped(walk.total)}${which}`;
+  }
   const workspace = currentWorkspaceDisplayName || "the workspace";
 
   return (
@@ -642,6 +776,8 @@ const SessionScreen = React.forwardRef(function SessionScreen(
       sx={[readerSx, screenSx]}
       onClick={onClick}
       onKeyDown={onKeyInside}
+      onMouseOver={onPoint}
+      onFocus={onPoint}
     >
       {children}
       <SessionBar
@@ -656,11 +792,12 @@ const SessionScreen = React.forwardRef(function SessionScreen(
         walk={
           near && {
             ...near,
-            place: nth
-              ? `${walk.index + 1} of ${walk.total}${which}`
-              : undefined,
-            spoken: nth
-              ? `${cap(unit)} ${walk.index + 1} of ${walk.total}${which}`
+            place: nth || undefined,
+            spoken: walk?.index >= 0 ? `${cap(unit)} ${nth}` : nth || undefined,
+            listOf: topic?.name,
+            listOpen,
+            onList: List
+              ? () => (listOpen ? closeList({ back: true }) : openList())
               : undefined,
             names: {
               prev: walk?.nameAt?.(-1) ?? "",
@@ -691,7 +828,8 @@ const SessionScreen = React.forwardRef(function SessionScreen(
                 role="alert"
                 data-testid="session-missing"
                 action={
-                  projectId && (
+                  projectId &&
+                  isSession && (
                     <Button
                       variant="outlined"
                       color="inherit"
@@ -715,7 +853,15 @@ const SessionScreen = React.forwardRef(function SessionScreen(
             key={heldKey}
             ref={body}
             root={root}
-            words={words}
+            words={status === words.status ? words : { ...words, status }}
+            session={session}
+            fromTopic={fromTopic}
+            awaitsReading={awaitsReading}
+            drawn={drawn}
+            labels={outcomeLabels}
+            can={canJudge}
+            removal={removal}
+            onOpenTrace={(traceId) => setTrace({ traceId, open: true })}
             unit={unit}
             sessionId={sessionId ?? ""}
             projectId={projectId}
@@ -731,19 +877,23 @@ const SessionScreen = React.forwardRef(function SessionScreen(
             query={query}
             onQuery={setQuery}
             form={
-              showsForm ? (
-                <AnnotationForm
-                  sessionId={sessionId}
-                  unit={unit}
-                  labels={labels}
-                  answers={answers}
-                  // Until it is known there may be one: a press waits for it.
-                  hasNext={Boolean(near?.nextId || near?.waiting)}
-                  onNext={() => step(1)}
-                  onClose={() => label(false)}
-                  onAddLabel={() => setAdding(true)}
-                />
-              ) : null
+              showsForm
+                ? (about) => (
+                    <AnnotationForm
+                      sessionId={sessionId}
+                      unit={unit}
+                      labels={labels}
+                      answers={answers}
+                      // Until it is known there may be one: a press waits.
+                      hasNext={Boolean(near?.nextId || near?.waiting)}
+                      onNext={() => step(1)}
+                      onClose={() => label(false)}
+                      onAddLabel={() => setAdding(true)}
+                    >
+                      {about}
+                    </AnnotationForm>
+                  )
+                : null
             }
             given={answers.given}
             facts={facts}
@@ -761,6 +911,22 @@ const SessionScreen = React.forwardRef(function SessionScreen(
             say={say}
           />
         )
+      )}
+      {listOpen && List && (
+        <List
+          wide={wide}
+          onPick={(id) => {
+            closeList();
+            if (id !== sessionId) goTo(id);
+            else body.current?.focusWords();
+          }}
+          onShow={(id) => {
+            passing.current = true;
+            goTo(id, true);
+          }}
+          onClose={closeList}
+          register={registerMove}
+        />
       )}
       <Popover
         open={noLabels && !adding}
@@ -862,11 +1028,26 @@ SessionScreen.propTypes = {
     traceId: PropTypes.string,
     turn: PropTypes.number,
   }),
-  topic: PropTypes.shape({ name: PropTypes.string, href: PropTypes.string }),
+  topic: PropTypes.shape({
+    id: PropTypes.string,
+    name: PropTypes.string,
+    href: PropTypes.string,
+    lens: PropTypes.string,
+  }),
+  // Its row in the topic's list.
+  known: PropTypes.object,
+  // The project's words for the outcomes.
+  labels: PropTypes.object,
+  // The opener knows that it was read: the reading's place is held.
+  awaitsReading: PropTypes.bool,
+  // Remove from topic, where the opener does it itself.
+  removal: PropTypes.object,
   navigationContext: PropTypes.object,
   walk: PropTypes.object,
   // Told which session is shown, also after Prev and Next.
   onShow: PropTypes.func,
+  // Told which one stood in sight long enough to count as opened.
+  onSeen: PropTypes.func,
   userIdForUserMode: PropTypes.string,
   actions: PropTypes.array,
   more: PropTypes.array,

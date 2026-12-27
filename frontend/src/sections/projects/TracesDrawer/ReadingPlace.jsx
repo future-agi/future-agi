@@ -54,13 +54,15 @@ const LINES = [
   ["76%", 10, 14],
   ["54%", 10, 0],
 ];
+// In one column the reading is a line of this height under the bar.
+const barRoom = { height: 36, display: "flex", alignItems: "center" };
 /** The grey lines that hold the reading's place. */
 export function HeldPlace({ bar = false }) {
   if (bar) {
     return (
-      <div className="barwait" aria-hidden="true">
+      <Box className="barwait" aria-hidden="true" sx={barRoom}>
         <Box component="i" className="sk" sx={{ width: "56%", height: 12 }} />
-      </div>
+      </Box>
     );
   }
   return (
@@ -96,22 +98,32 @@ const isBusy = (column) =>
  * The reading that may be shown now: one that comes after the words waits
  * until the mouse and the keyboard have left the column it steps into. One
  * that was there from the start, or that follows another one, waits for
- * nothing.
+ * nothing. In one column there is nothing to wait for (`column` null): its line
+ * comes in over the words, and `keep(change)` holds them still.
  */
-export function useWelcome({ id, reading, column, late }) {
+export function useWelcome({ id, reading, column, late, keep = null }) {
   const [shown, setShown] = useState(() => ({ id, reading: null }));
   const there = shown.id === id && shown.reading !== null;
   const waits = Boolean(reading) && late && !there;
+  const hold = useRef(keep);
+  hold.current = keep;
   useEffect(() => {
     if (!waits) return undefined;
+    let live = true;
+    const show = () => live && setShown({ id, reading });
     const look = () => {
-      if (isBusy(column.current)) return false;
-      setShown({ id, reading });
+      if (column && isBusy(column.current)) return false;
+      // After what is being drawn now, and before it is painted.
+      if (hold.current) queueMicrotask(() => live && hold.current(show));
+      else show();
       return true;
     };
-    if (look()) return undefined;
+    if (look()) return () => (live = false);
     const timer = setInterval(() => look() && clearInterval(timer), LOOK_MS);
-    return () => clearInterval(timer);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
   }, [waits, id, reading, column]);
   if (waits) return null;
   if (reading && shown.reading !== reading) setShown({ id, reading });
@@ -200,7 +212,7 @@ export default function ReadingPlace({
   if (!reading) return waiting ? grey : null;
   return (
     <Quiet>
-      {bar && <div className="barroom" />}
+      {bar && !props.hidden && <Box className="barroom" sx={barRoom} />}
       <Suspense fallback={grey}>
         <SessionReading reading={reading} wide={wide} {...props} />
       </Suspense>

@@ -15,6 +15,8 @@ import type {
   Figure,
   Message,
   SessionFacts,
+  TopicRow,
+  WalkAway,
 } from "./screenTypes";
 
 // What the session screen says about a conversation as a whole: its facts,
@@ -62,6 +64,30 @@ export function factsLine(
     facts.userId,
   ].filter((one): one is string => Boolean(one));
 }
+
+/** What the row of a topic's list knows of the conversation as a whole. */
+export function factsOfRow(row: TopicRow | null): SessionFacts | null {
+  const metrics = row?.diagnosis?.metrics;
+  if (!row || !metrics) return null;
+  return {
+    startedAt: row.started_at ?? null,
+    durationMs: metrics.duration_ms ?? null,
+    traces: metrics.turns ?? null,
+    cost: metrics.cost_usd ?? null,
+    tokens: metrics.tokens ?? null,
+    userId: row.user_id || null,
+  };
+}
+
+const AWAY: Record<WalkAway, string> = {
+  "": "",
+  left: "No longer in this topic",
+  badly: "Not in the part you chose",
+  past: "Not among the newest 5,000",
+  range: "Not in this time range",
+};
+/** Why a conversation has no place in the list, in words (`walk.away`). */
+export const awayWords = (away?: WalkAway): string => AWAY[away ?? ""] ?? "";
 
 // Every digit that was recorded, without the noise of adding floats, and
 // whole cents.
