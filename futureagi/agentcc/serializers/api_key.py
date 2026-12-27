@@ -37,7 +37,12 @@ MAX_ACCESS_PATTERN_WILDCARDS = 8
 def _validate_access_patterns(value, *, field_label: str) -> list[str]:
     cleaned: list[str] = []
     for raw in value:
-        pattern = raw.strip()
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+            raise serializers.ValidationError(
+                f"Malformed {field_label.lower()} pattern {raw!r}: "
+                "whitespace and control characters are not allowed."
+            )
+        pattern = raw.strip(" ")
         if not pattern:
             raise serializers.ValidationError(
                 f"{field_label} patterns cannot be empty or whitespace-only."
@@ -192,10 +197,10 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
     name = serializers.CharField(max_length=255, required=False)
     owner = serializers.CharField(max_length=255, required=False, allow_blank=True)
     allowed_models = serializers.ListField(
-        child=serializers.CharField(), required=False
+        child=serializers.CharField(trim_whitespace=False), required=False
     )
     allowed_providers = serializers.ListField(
-        child=serializers.CharField(), required=False
+        child=serializers.CharField(trim_whitespace=False), required=False
     )
     allowed_ips = serializers.ListField(child=serializers.CharField(), required=False)
     metadata = serializers.DictField(required=False)
@@ -239,10 +244,14 @@ class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
         max_length=255, required=False, default="", allow_blank=True
     )
     allowed_models = serializers.ListField(
-        child=serializers.CharField(), required=False, default=list
+        child=serializers.CharField(trim_whitespace=False),
+        required=False,
+        default=list,
     )
     allowed_providers = serializers.ListField(
-        child=serializers.CharField(), required=False, default=list
+        child=serializers.CharField(trim_whitespace=False),
+        required=False,
+        default=list,
     )
     metadata = serializers.DictField(required=False, default=dict)
     metadata_enforcement = serializers.ChoiceField(
