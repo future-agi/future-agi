@@ -20,6 +20,7 @@ Pin four things:
      ``total`` reflects the unpaginated count.
 """
 
+import threading
 import uuid
 
 import pytest
@@ -637,19 +638,54 @@ class TestSessionEvalCountInTheWords:
     def test_nobody_else_is_told_or_waits_for_it(
         self, auth_client, trace_session, params, monkeypatch
     ):
-        def count(*_args):
-            raise AssertionError("counted for a caller that did not ask")
-
-        monkeypatch.setattr("tracer.views.trace_session._count_session_evals", count)
+        counted = []
+        monkeypatch.setattr(
+            "tracer.views.trace_session._count_session_evals",
+            lambda *args, **limits: counted.append((args, limits)),
+        )
         assert "total_evals" not in self._words(auth_client, trace_session, **params)
+        assert counted == []
 
     def test_the_words_come_without_a_number_that_could_not_be_read(
         self, auth_client, trace_session, monkeypatch
     ):
-        def count(*_args):
+        tried = []
+
+        def count(*args, **limits):
+            tried.append((args, limits))
             raise RuntimeError("the eval table can't be read")
 
         monkeypatch.setattr("tracer.views.trace_session._count_session_evals", count)
         metadata = self._words(auth_client, trace_session)
+        assert len(tried) == 1
         assert metadata["session_id"] == str(trace_session.id)
         assert metadata["total_evals"] is None
+
+    def test_clickhouse_itself_ends_a_count_that_takes_too_long(
+        self, auth_client, trace_session, monkeypatch
+    ):
+        from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+        from tracer.services.clickhouse.v2.query_service import (
+            V2AnalyticsQueryService,
+        )
+
+        execute = V2AnalyticsQueryService.execute_ch_query
+        ended = threading.Event()
+
+        def slow(self, query, params=None, *args, **kwargs):
+            if "eval_scan" not in query or "count()" not in query:
+                return execute(self, query, params, *args, **kwargs)
+            assert 0 < kwargs["server_execution_cap_ms"] <= 1_000
+            # Hours of work: only the end the server puts to it is an end.
+            query = "SELECT sum(sipHash64(number)) AS cnt FROM numbers(1000000000000)"
+            try:
+                return execute(self, query, {}, *args, **kwargs)
+            except ReadDeadlineExceeded:
+                ended.set()
+                raise
+
+        monkeypatch.setattr(V2AnalyticsQueryService, "execute_ch_query", slow)
+        metadata = self._words(auth_client, trace_session)
+        assert metadata["session_id"] == str(trace_session.id)
+        assert metadata["total_evals"] is None
+        assert ended.wait(10)

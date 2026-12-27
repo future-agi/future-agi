@@ -168,7 +168,14 @@ class TraceSessionRetrieveQuerySerializer(StrictInputSerializer):
 
 
 class TraceSessionDetailResultSerializer(serializers.Serializer):
-    session_metadata = JsonObjectField()
+    session_metadata = JsonObjectField(
+        help_text=(
+            "The facts of the session as a whole. With 'navigation=none' the first "
+            "page also has 'total_evals': how many eval results the whole session "
+            "has, those of its single traces not counted, or null when they could "
+            "not be counted."
+        )
+    )
     cost_coverage = CostCoverageSerializer(required=False)
     capture_coverage = CaptureCoverageSerializer(required=False)
     response = serializers.ListField(child=JsonObjectField())
