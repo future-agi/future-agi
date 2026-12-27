@@ -284,6 +284,7 @@ export default function ObservePicker({
       term ||
       (scope.filters?.length ?? 0) > 0 ||
       !list.isSuccess ||
+      list.hasNextPage ||
       rows.length > 0
     )
       return;
@@ -298,12 +299,24 @@ export default function ObservePicker({
     term,
     scope.filters,
     list.isSuccess,
+    list.hasNextPage,
     rows.length,
   ]);
-  const first = list.data?.pages[0];
-  const total = first?.total ?? null;
-  const lowerBound = Boolean(first?.totalIsLowerBound);
-  const degraded = Boolean(list.data?.pages.some((page) => page.degraded));
+  // Under load a page can come back part read: fewer rows or none, a count it
+  // is not sure of, and where to go on. The next ones bring the rest, so what
+  // is said here is of all pages read, and of the last one's state.
+  const pages = list.data?.pages ?? [];
+  const degraded = Boolean(pages.at(-1)?.degraded);
+  const counted = pages.reduce<(typeof pages)[number] | undefined>(
+    (most, page) => ((page.total ?? -1) >= (most?.total ?? -1) ? page : most),
+    undefined,
+  );
+  // Unknown until there is a row or nothing more to read.
+  const total =
+    counted?.total == null || (!rows.length && list.hasNextPage)
+      ? null
+      : Math.max(counted.total, rows.length);
+  const lowerBound = Boolean(counted?.totalIsLowerBound);
 
   // The count drives the cost warning, so it must be exact: a lower-bound
   // total is counted again. Over one import's cap, nothing is selected.
@@ -426,6 +439,7 @@ export default function ObservePicker({
     onlyPicks &&
     filterKey === handedKey.current &&
     list.isSuccess &&
+    !hasNextPage &&
     total === 0 &&
     !degraded;
   const pickedIds =
@@ -476,7 +490,8 @@ export default function ObservePicker({
 
   const noun = KIND_NOUN[kind];
   let body;
-  if (list.isLoading) {
+  // No rows yet, and more to read: that is no empty list.
+  if (list.isLoading || (!rows.length && hasNextPage && !list.error)) {
     body = <ContentSkeleton variant="rows" rows={6} sx={{ mt: 1 }} />;
   } else if (list.error) {
     body = (
@@ -593,7 +608,7 @@ export default function ObservePicker({
                           <Typography
                             sx={{ typography: "s3", color: "text.tertiary" }}
                           >
-                            Passed
+                            {OBSERVE_COPY.noError}
                           </Typography>
                         )
                       ) : null}
@@ -711,7 +726,11 @@ export default function ObservePicker({
                   count,
                   selection.mode === "all"
                     ? selection.count.toLocaleString("en-US")
-                    : totalText,
+                    : // Picks not listed yet are among those to come.
+                      formatTotal(
+                        total == null ? null : Math.max(total, count),
+                        lowerBound,
+                      ),
                 )
               : OBSERVE_COPY.inRange(totalText, kind)}
             {topicWords && count

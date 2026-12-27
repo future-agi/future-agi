@@ -468,11 +468,18 @@ const ExperimentRow = () => {
   // recorded, or running work no run row shows) still spends: while it
   // runs, Stop cancels it whole with the empty-body stop, as production's
   // Stop does, whatever the run-control setting. Running and Queued are the
-  // states that stop accepts.
+  // states that stop accepts. Once every run has finished there is nothing left
+  // to stop: the experiment itself reads finished a few seconds later.
+  const allFinished =
+    runs.length > 0 &&
+    runs.every((r) =>
+      ["Completed", "PartialCompleted", "Failed"].includes(getRunStatus(r).key),
+    );
   const wholeStopOnly =
     activeRuns.length === 0 &&
     (retryStop ||
-      ["Running", "Queued"].includes(getRunStatus(experiment?.status).key));
+      (!allFinished &&
+        ["Running", "Queued"].includes(getRunStatus(experiment?.status).key)));
   const failedRuns = rerunHere.here.filter(
     (r) => (r.progress?.errors ?? 0) > 0,
   );

@@ -308,7 +308,9 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     str(request.user.id),
                     metadata=metadata,
                 )
-                column_span_mapping = create_new_columns(dataset, mapping_config)
+                column_span_mapping = create_new_columns(
+                    dataset, mapping_config, input_field="input" if topic else None
+                )
 
                 if bulk_sync:
                     bulk_result = import_spans_bulk(
@@ -1194,7 +1196,9 @@ def create_new_dataset(
     )
 
 
-def create_new_columns(dataset, mapping_config):
+def create_new_columns(dataset, mapping_config, *, input_field=None):
+    """The mapped columns, made where the dataset has none of the name. One that
+    is read from ``input_field`` is marked as the dataset's input."""
     if not isinstance(mapping_config, list):
         raise ValueError("Mapping config must be a list")
 
@@ -1234,6 +1238,8 @@ def create_new_columns(dataset, mapping_config):
             columns_to_create.append(column)
             column_order.append(str(column.id))
             column_config[str(column.id)] = {"is_visible": True, "is_frozen": None}
+            if input_field and span_col_name == input_field:
+                column_config[str(column.id)]["role"] = "input"
             column_span_mapping_dict[new_col_name] = span_col_name
 
     if len(columns_to_create) > 0:

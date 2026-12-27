@@ -467,6 +467,18 @@ describe.each([
   );
 
   it(
+    "offers no Stop beside runs that all finished, though the experiment still reads Running",
+    async () => {
+      server.runControl = false;
+      server.detail = { ...newExperiment(), runs: [run("Completed")] };
+      await openPage({ shown });
+      expect(screen.getByText("Ticket triage")).toBeInTheDocument();
+      expect(screen.queryByTestId("exp-stop")).toBeNull();
+    },
+    SLOW,
+  );
+
+  it(
     "an experiment made before runs were recorded offers no Stop once it finished",
     async () => {
       server.runControl = false;
