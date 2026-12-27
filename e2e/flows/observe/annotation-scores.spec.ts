@@ -1,4 +1,4 @@
-import { test, expect } from '../../lib/scope-actors';
+import { test, expect as expectNow } from '../../lib/scope-actors';
 import type { Page } from '@playwright/test';
 import { newBackendRequest } from '../../lib/backend-request';
 import { flowAnnotation } from '../../lib/flow-meta';
@@ -6,6 +6,10 @@ import { E2E } from '../../lib/env';
 import { sendTrace } from '../../lib/otlp';
 import { TRACE_LIST_PATH, UI_READY } from '../../lib/saved-view-dates';
 import { POLL } from '../../lib/state-probe';
+
+// What the page shows waits on reads of the store, on a busy stack for longer
+// than the 10 seconds an expectation has by itself.
+const expect = expectNow.configure({ timeout: UI_READY });
 
 // The Annotation scores tab (frontend/src/sections/projects/ScoreAnalytics):
 // every score of the project at once, one score in full, and the traces behind
