@@ -203,7 +203,7 @@ func (p *Provider) chatPartner(ctx context.Context, req *models.ChatCompletionRe
 // has the error ready before it closes the chunks: the server looks for it then
 // and does not wait.
 func (p *Provider) streamPartner(ctx context.Context, req *models.ChatCompletionRequest, api vertexAPI, model string) (<-chan models.StreamChunk, <-chan error) {
-	chunks := make(chan models.StreamChunk, 64)
+	chunks := make(chan models.StreamChunk, 1) // the adapter has the places
 	errs := make(chan error, 1)
 	adapter, partnerReq, err := p.partnerRequest(req, api, model)
 	if err != nil {
@@ -222,13 +222,6 @@ func (p *Provider) streamPartner(ctx context.Context, req *models.ChatCompletion
 			case chunks <- chunk:
 			case <-ctx.Done(): // nobody reads on; the adapter ends too
 			}
-			size := 0
-			for _, c := range chunk.Choices {
-				if size += c.Delta.CallBytes(); c.Delta.Content != nil {
-					size += len(*c.Delta.Content)
-				}
-			}
-			answer.Taken(ctx, chunks, size)
 		}
 		for err := range adapterErrs {
 			errs <- p.partnerError(refusal, err)

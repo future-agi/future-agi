@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -114,7 +115,13 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		begun := func(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error) (err error) {
 			candidateChunks, candidateErrCh = chunks, errs
 			if chunks != nil {
-				chunk, prefixes, err = waitForManagedStreamStart(ctx, chunks, errs, credentialType(rc) == models.CredentialManaged)
+				managed := credentialType(rc) == models.CredentialManaged
+				chunk, prefixes, err = waitForManagedStreamStart(ctx, chunks, errs, managed)
+				if err != nil && ctx.Err() == context.DeadlineExceeded && attemptCtx.Err() == nil && models.StreamIsPaused(ctx) {
+					// The provider has begun to answer, and the gateway lets that wait for
+					// memory. Only the limits of the stream end it, no other call is made.
+					chunk, prefixes, err = waitForManagedStreamStart(attemptCtx, chunks, errs, managed, prefixes...)
+				}
 			}
 			if err != nil && sent.preparing.Load() && ctx.Err() == context.DeadlineExceeded {
 				err = models.ErrEndedBeforeSend(ctx) // as the adapter says a moment later
@@ -197,12 +204,12 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		}
 		if err != nil {
 			if known == nil {
-				h.recordProviderOutcome(attemptCtx, callProvider, time.Since(started), answered)
+				h.recordProviderOutcome(attemptCtx, callProvider, answer.Elapsed(attemptCtx, started), answered)
 			}
 			cancelAndDrainStream(attemptCancel, candidateChunks)
 			return wrapAttemptTimeout(hopCtx, callCtx, err)
 		}
-		latency := time.Since(started)
+		latency := answer.Elapsed(attemptCtx, started)
 
 		if upstreamStreamCancel != nil {
 			cancelAndDrainStream(upstreamStreamCancel, chunks)

@@ -43,6 +43,15 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 	var prefixes []models.StreamChunk
 	requiredChunks, requiredBytes := 0, 0
 	metadataChunks, metadataBytes := 0, 0
+	ended := func() error {
+		err := closedStreamOutcome(ctx, errs).err
+		if err == context.DeadlineExceeded && models.StreamIsPaused(ctx) {
+			waited := models.ErrGatewayTimeout("upstream provider request timed out")
+			waited.WaitedForMemory = true
+			return waited
+		}
+		return err
+	}
 	for {
 		var chunk models.StreamChunk
 		var ok bool
@@ -68,7 +77,7 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 				default:
 				}
 				if !queued {
-					return &pending, nil, closedStreamOutcome(ctx, errs).err
+					return &pending, prefixes, ended()
 				}
 			}
 		}
@@ -77,7 +86,7 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 			// adapter stops on it): answer it exactly as the ctx.Done case
 			// does, whichever of the two the select above saw first.
 			if ctx.Err() != nil {
-				return &pending, nil, closedStreamOutcome(ctx, errs).err
+				return &pending, nil, ended()
 			}
 			select {
 			case err := <-errs:

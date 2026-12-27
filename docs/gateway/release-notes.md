@@ -2303,16 +2303,18 @@ memory.
 ### A large event of a streamed answer shares that memory
 
 - An event of more than 64 KiB in a streamed answer now counts in the memory for large
-  answers, from its arrival until the client has read it. When there is no room, the
-  stream waits and then goes on. The events before it have gone to the client.
-- The gateway ends no stream because of this. The wait counts toward the time limit of
-  the call, and says nothing about the provider in its circuit breaker, its health and
-  its latency.
-- A client that reads slowly has at most one large event of its stream waiting in the
-  gateway. The gateway reads the next one from the provider after that.
+  answers, from its arrival until it has gone to the client. When there is no room, the
+  stream waits and then goes on. Events that arrive together with it can wait too.
+- The stream waits as long as its call may last. When that time ends first, the stream
+  ends as it does for a slow provider. The wait says nothing about the provider in its
+  circuit breaker, its health and its latency.
+- For a client that reads slowly, the gateway keeps far fewer large events of its stream
+  than before, and reads the next one from the provider later.
 - Smaller events go on as before. Without a Go memory limit no event waits for memory.
 
 Proof: `TestAStreamThatWaitsForMemoryIsNoFailureOfTheProvider`,
+`TestAnAnswerThatBeginsWithALargeEventWaitsForMemory`,
+`TestALargeEventHoldsUpNoneBeforeIt`,
 `TestAStreamThatWaitsForMemoryEndsWithItsCaller`,
 `TestStreamsThatGrowTogetherAllEnd`,
 `TestALargeEventKeepsItsPartUntilTheClientHasIt`,

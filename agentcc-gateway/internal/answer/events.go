@@ -22,66 +22,85 @@ const eventWeight = 7
 // smaller ones it only looks for their ends.
 type Events struct {
 	ends   func(p []byte) (ended, open int)
+	pause  func() (goOn func())
 	holder *holder
+	open   int  // what has arrived of the next event
 	small  bool // a small event has ended, and no large one has begun since
 	holds  bool // a large event has taken memory since the last give-back of Next
 	begun  time.Time
 	waited time.Duration
 
-	mu    sync.Mutex // for Close, which can come at any time
-	text  *room.Text // of the event that arrives; share is nil then
-	share *room.Share
-	reads bool // see holder.begin
+	mu     sync.Mutex // for Close, which can come at any time
+	closed bool
+	text   *room.Text // of the event that arrives; share is nil then
+	share  *room.Share
+	reads  bool // see holder.begin
 }
 
 // NewEvents is for a stream of the media type kind that the request of ctx reads, nil
-// when it has no events or there is no limit.
-func NewEvents(ctx context.Context, kind string) *Events {
+// when it has no events or there is no limit. pause is called when the stream waits for
+// memory, and what it returns when it goes on.
+func NewEvents(ctx context.Context, kind string, pause func() (goOn func())) *Events {
 	h := holderOf(ctx)
 	if h.memory == nil {
 		return nil
 	}
+	e := &Events{pause: pause, holder: h, begun: time.Now()}
 	switch kind {
 	case "text/event-stream":
-		return &Events{ends: new(lines).ends, holder: h, begun: time.Now()}
+		e.ends = new(lines).ends
 	case "application/vnd.amazon.eventstream":
-		return &Events{ends: new(frames).ends, holder: h, begun: time.Now()}
+		e.ends = new(frames).ends
+	default:
+		return nil
 	}
-	return nil
+	return e
 }
 
 // Next says that the reader comes for more. It has passed on the events that have ended,
-// and when a small one was among them, the client has the large one before it (Taken). The
-// part of that one stays while more large ones follow.
-func (e *Events) Next() {
-	if e == nil || !e.small || !e.holds {
-		return
-	}
-	e.holds = false
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.giveBack()
-}
-
-// Arrived counts p, which has just arrived. For a large event it waits for memory, as long
-// as the call of ctx lasts, and never while it holds a part for its work.
-func (e *Events) Arrived(ctx context.Context, p []byte) error {
+// and when a small one was among them, it has passed on the large one before it too
+// (Taken): the part of that one goes back. For a large event that has begun to arrive,
+// Next waits for memory as long as the call of ctx lasts.
+func (e *Events) Next(ctx context.Context) error {
 	if e == nil {
 		return nil
 	}
-	ended, open := e.ends(p)
-	e.small = e.small || ended > 0
-	if size := max(ended, open); size > SmallText {
-		e.small, e.holds = false, true
-		return e.take(ctx, int64(size), size == ended)
+	if e.small && e.holds {
+		e.holds = false
+		e.mu.Lock()
+		e.giveBack()
+		e.mu.Unlock()
+	}
+	if e.open > SmallText {
+		return e.take(ctx, int64(e.open), false)
 	}
 	return nil
 }
 
-// take makes the stream hold what an event needs of which size bytes are here.
+// Arrived counts p, which has just arrived. A large event that ends in it gets the memory
+// for the work on it before anything decodes it.
+func (e *Events) Arrived(ctx context.Context, p []byte) error {
+	if e == nil || len(p) == 0 {
+		return nil
+	}
+	var ended int
+	ended, e.open = e.ends(p)
+	e.small = e.small || ended > 0
+	if ended > SmallText {
+		return e.take(ctx, int64(ended), true)
+	}
+	return nil
+}
+
+// take makes the stream hold what an event needs of which size bytes are here. It never
+// waits while the stream holds a part for its work.
 func (e *Events) take(ctx context.Context, size int64, whole bool) error {
+	e.small, e.holds = false, true
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.closed {
+		return nil
+	}
 	h := e.holder
 	if !e.reads {
 		h.begin()
@@ -97,8 +116,13 @@ func (e *Events) take(ctx context.Context, size int64, whole bool) error {
 	if e.text == nil {
 		e.text = h.memory.texts.Text(h.caller, usualText)
 	}
+	held := e.text.Held()
+	if held >= size && !whole {
+		return nil
+	}
+	defer e.pause()()
 	start, waited, err := time.Now(), false, error(nil)
-	if held := e.text.Held(); held < size {
+	if held < size {
 		waited, err = e.text.Take(ctx, 2*size-held) // the buffers of the readers double too
 	}
 	if err == nil && whole {
@@ -145,6 +169,7 @@ func (e *Events) Close() {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.closed = true
 	if !e.reads {
 		return
 	}
@@ -163,9 +188,8 @@ func (e *Events) Close() {
 const longestLook = 50 * time.Millisecond
 
 // Taken is for an event of size bytes that has just gone into events. After a large one, and
-// after the small one that follows it, it waits until events is empty or ctx ends. So one
-// large event at most waits there for the client, and the small one tells that the client
-// has it.
+// after the small one that follows it, it waits until events is empty or ctx ends. So at
+// most one large event waits there, and the small one tells that it has left.
 func Taken[T any](ctx context.Context, events chan<- T, size int) {
 	h, ok := ctx.Value(holderKey{}).(*holder)
 	if !ok || size <= SmallText && !h.passes.Load() {

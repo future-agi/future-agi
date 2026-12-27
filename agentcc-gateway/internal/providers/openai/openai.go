@@ -702,7 +702,15 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure != nil {
+			var chunk, evidence models.StreamChunk
+			var failure *models.APIError
+			var err error
+			answer.EventInTurn(ctx, len(data), func() {
+				if failure, evidence = streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure == nil {
+					err = json.Unmarshal([]byte(data), &chunk)
+				}
+			})
+			if failure != nil {
 				if evidence.Usage != nil || evidence.UpstreamProvider != "" || evidence.ID != "" || evidence.Model != "" {
 					select {
 					case chunks <- evidence:
@@ -713,8 +721,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- failure
 				return
 			}
-			var chunk models.StreamChunk
-			if err := answer.UnmarshalEvent(ctx, data, &chunk); err != nil {
+			if err != nil {
 				slog.Warn("failed to parse stream chunk",
 					models.ErrorTypeAttr(err),
 					"provider", p.id,

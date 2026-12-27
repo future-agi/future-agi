@@ -519,7 +519,7 @@ func (p *CopilotUpstreamProvider) StreamChatCompletion(ctx context.Context, req 
 		}
 		if err := scanner.Err(); err != nil && ctx.Err() == nil {
 			select {
-			case errCh <- err:
+			case errCh <- readError(err):
 			case <-ctx.Done():
 			}
 		}

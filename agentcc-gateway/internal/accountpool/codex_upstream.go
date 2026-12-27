@@ -531,7 +531,7 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 			return nil, common.ReadError(err, 0, "codex upstream")
 		}
 		var ev codexSSEEvent
-		if json.Unmarshal([]byte(data), &ev) != nil {
+		if answer.UnmarshalEvent(ctx, data, &ev) != nil {
 			continue
 		}
 		switch ev.Type {
@@ -611,7 +611,7 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		return nil, readError(err)
 	}
 
 	toolCalls := make([]models.ToolCall, 0, len(toolOrder))
@@ -675,10 +675,12 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 		defer resp.Body.Close()
 
 		answered := false // a part of the answer went out
+		size := 0         // of the last event
 		sendChunk := func(chunk models.StreamChunk) bool {
 			select {
 			case chunks <- chunk:
 				answered = answered || chunk.CarriesAnswer()
+				answer.Taken(ctx, chunks, size)
 				return true
 			case <-ctx.Done():
 				return false
@@ -701,8 +703,7 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-		var data string
-		for ; scanner.Scan(); answer.Taken(ctx, chunks, len(data)) {
+		for scanner.Scan() {
 			if ctx.Err() != nil {
 				sendErr(ctx.Err())
 				return
@@ -711,7 +712,7 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 			if !strings.HasPrefix(line, "data:") {
 				continue
 			}
-			data = strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 			if data == "" || data == "[DONE]" {
 				continue
 			}
@@ -719,6 +720,7 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 				sendErr(common.ReadError(err, 0, "codex upstream"))
 				return
 			}
+			size = len(data)
 			var ev codexSSEEvent
 			if answer.UnmarshalEvent(ctx, data, &ev) != nil {
 				continue
@@ -936,11 +938,20 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 			}
 		}
 		if err := scanner.Err(); err != nil && ctx.Err() == nil {
-			sendErr(err)
+			sendErr(readError(err))
 		}
 	}()
 
 	return chunks, errCh
+}
+
+// readError is err, which ended an answer of an account. When the gateway had let that
+// answer wait for memory, it says nothing about the account (models.NotTheProviders).
+func readError(err error) error {
+	if answer.HasWaited(err) {
+		return common.ReadError(err, 0, "upstream")
+	}
+	return err
 }
 
 type codexSSEError struct {

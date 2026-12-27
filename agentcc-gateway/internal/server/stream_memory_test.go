@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
@@ -77,6 +78,90 @@ func TestAStreamThatWaitsForMemoryIsNoFailureOfTheProvider(t *testing.T) {
 	waitProbeState(t, circuit, routing.StateOpen)
 }
 
+// An answer whose first words are in a large event waits for memory before it has begun. It
+// goes on then: no limit for its begin counts that time, and no other call is made. When the
+// time for the whole call ends first, the provider has not failed.
+func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
+	const timeLimit = 300 * time.Millisecond
+	chunk := func(delta string) string {
+		return `data: {"id":"c","object":"chat.completion.chunk","model":"primary","choices":[{"index":0,"delta":` + delta + `}]}` + "\n\n"
+	}
+	for name, tc := range map[string]struct {
+		set func(cfg *config.Config)
+		cut bool
+	}{
+		"limit of the request": {set: func(cfg *config.Config) { cfg.Server.DefaultRequestTimeout = timeLimit }},
+		"limit of the model": {set: func(cfg *config.Config) {
+			cfg.Routing.ModelTimeouts = map[string]time.Duration{"primary": timeLimit}
+		}},
+		"limit of the provider": {set: func(cfg *config.Config) {
+			p := cfg.Providers["probe"]
+			p.DefaultTimeout = timeLimit
+			cfg.Providers["probe"] = p
+		}},
+		"limit of the whole call": {cut: true, set: func(cfg *config.Config) { cfg.Server.MaxRequestTimeout = timeLimit }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				if r.Method != http.MethodPost {
+					return
+				}
+				calls.Add(1)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, chunk(`{"role":"assistant"}`))
+				w.(http.Flusher).Flush()
+				_, _ = io.WriteString(w, chunk(fmt.Sprintf(`{"content":%q}`, largeAnswer))+chunk(`{"content":"last"}`)+
+					`data: {"id":"c","object":"chat.completion.chunk","model":"primary","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+			}))
+			t.Cleanup(upstream.Close)
+			cfg := probeConfig(upstream.URL)
+			p := cfg.Providers["probe"]
+			p.Models = []string{"primary", "other"}
+			cfg.Providers["probe"] = p
+			cfg.Routing.ModelFallbacks = map[string][]string{"primary": {"other"}}
+			tc.set(cfg)
+			srv, _ := newProbeServer(t, cfg, nil)
+			memory := answer.NewMemory(1)
+			gateway := httptest.NewServer(answersTakeMemory(memory)(srv.httpServer.Handler))
+			t.Cleanup(gateway.Close)
+			free := fillTexts(t, memory)
+			time.AfterFunc(3*timeLimit, free)
+			req, _ := http.NewRequest(http.MethodPost, gateway.URL+"/v1/chat/completions", strings.NewReader(`{"model":"primary","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+			req.Header.Set("Content-Type", "application/json")
+			start := time.Now()
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, _ := io.ReadAll(resp.Body)
+			took := time.Since(start)
+			if tc.cut {
+				if resp.StatusCode != http.StatusGatewayTimeout || took >= 3*timeLimit {
+					t.Errorf("status %d after %v: %.300s", resp.StatusCode, took, body)
+				}
+			} else if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "last") || !strings.Contains(string(body), "assistant") || took < 3*timeLimit {
+				t.Errorf("status %d after %v: %.300s", resp.StatusCode, took, body)
+			}
+			if n := calls.Load(); n != 1 {
+				t.Errorf("%d calls of the provider", n)
+			}
+			got := srv.handlers.healthMonitor.GetHealth("probe")
+			if state := srv.handlers.healthMonitor.CircuitBreakerRegistry().Get("probe").State(); state != routing.StateClosed || got.ErrorCount != 0 {
+				t.Errorf("the circuit is %v after %d errors of the provider", state, got.ErrorCount)
+			}
+			if got.LatencyEWMAMs >= timeLimit.Milliseconds() {
+				t.Errorf("the wait counts as time of the provider: %d ms", got.LatencyEWMAMs)
+			}
+			free()
+			fillTexts(t, memory)()
+			fillWork(t, memory)()
+		})
+	}
+}
+
 // A caller that leaves while its stream waits for memory pays what it pays when the
 // provider sends nothing at that point, and the stream ends then.
 func TestAStreamThatWaitsForMemoryEndsWithItsCaller(t *testing.T) {
@@ -123,6 +208,37 @@ func TestAStreamThatWaitsForMemoryEndsWithItsCaller(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A guardrail that stops a stream ends it at once, also while its next event waits for
+// memory. The call's own time goes on.
+func TestAStoppedStreamDoesNotWaitForMemory(t *testing.T) {
+	memory := answer.NewMemory(1)
+	free := fillTexts(t, memory)
+	g := newPostBlockGateway(t, postBlockSetup{staticRule: leakageCheck,
+		streaming: &config.StreamingGuardrailConfig{Enabled: true, CheckInterval: 30, FailureAction: "stop"},
+		upstream: func(w http.ResponseWriter, r *http.Request) {
+			if body, _ := io.ReadAll(r.Body); !strings.Contains(string(body), `"stream":true`) {
+				return
+			}
+			writeStreamedAnswer(w, r.URL.Path, "gpt-4o", []string{strings.Join(heldLeakDeltas, ""), ""}, func() {
+				_, _ = io.WriteString(w, "data: "+largeAnswer)
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			})
+		}})
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(answerChatBody(true)))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer "+postBlockKey)
+	w, start := httptest.NewRecorder(), time.Now()
+	answersTakeMemory(memory)(g.srv.httpServer.Handler).ServeHTTP(w, r)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("the request ended after %v", took)
+	}
+	assertStreamEndsWithGuardrailError(t, w.Body.String(), "stream_blocked")
+	free()
+	fillTexts(t, memory)()
+	fillWork(t, memory)()
 }
 
 // What the last event of a stream holds is free again when the request has ended.

@@ -22,7 +22,8 @@ func DoStream(client *http.Client, req *http.Request) (*http.Response, error) {
 	if client.Timeout <= 0 {
 		resp, err := client.Do(req)
 		if err == nil {
-			resp.Body = &streamBody{ReadCloser: resp.Body, ctx: req.Context(), cancel: func() {}, events: answer.NewEvents(req.Context(), eventsOf(resp))}
+			ctx, cancel := context.WithCancel(req.Context())
+			resp.Body = &streamBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel, events: eventsOf(ctx, kindOf(resp))}
 		}
 		return resp, err
 	}
@@ -35,8 +36,8 @@ func DoStream(client *http.Client, req *http.Request) (*http.Response, error) {
 		return resp, err
 	}
 	models.StreamOpened(ctx)
-	kind := eventsOf(resp)
-	body := &streamBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel, begins: anyByte, events: answer.NewEvents(ctx, kind)}
+	kind := kindOf(resp)
+	body := &streamBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel, begins: anyByte, events: eventsOf(ctx, kind)}
 	if kind == "text/event-stream" {
 		body.begins = new(firstEvent).in
 	}
@@ -44,8 +45,13 @@ func DoStream(client *http.Client, req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// eventsOf is the media type of resp, empty when its bytes are encoded.
-func eventsOf(resp *http.Response) string {
+// eventsOf counts the events of a stream. The limits of its call rest while it waits.
+func eventsOf(ctx context.Context, kind string) *answer.Events {
+	return answer.NewEvents(ctx, kind, func() func() { return models.StreamPaused(ctx) })
+}
+
+// kindOf is the media type of resp, empty when its bytes are encoded.
+func kindOf(resp *http.Response) string {
 	if resp.Header.Get("Content-Encoding") != "" {
 		return ""
 	}
@@ -70,7 +76,9 @@ type streamBody struct {
 }
 
 func (b *streamBody) Read(p []byte) (int, error) {
-	b.events.Next()
+	if err := b.events.Next(b.ctx); err != nil {
+		return 0, err
+	}
 	models.StreamWait(b.ctx)
 	n, err := b.ReadCloser.Read(p)
 	models.StreamGot(b.ctx, n > 0)
@@ -79,13 +87,13 @@ func (b *streamBody) Read(p []byte) (int, error) {
 		models.StreamStarted(b.ctx)
 	}
 	if noRoom := b.events.Arrived(b.ctx, p[:n]); noRoom != nil {
-		return 0, noRoom
+		return n, noRoom
 	}
 	return n, b.events.Failed(err)
 }
 
 func (b *streamBody) Close() error {
-	defer b.events.Close() // it can wait for a read that ends with ctx
+	defer b.events.Close() // a read that waits for memory ends with ctx
 	defer b.cancel()
 	return b.ReadCloser.Close()
 }

@@ -24,14 +24,19 @@ func frameOf(size int) string {
 	return string(binary.BigEndian.AppendUint32(nil, uint32(size))) + strings.Repeat("\n", size-4)
 }
 
+// noPause is for a stream whose call has no limit that rests.
+func noPause() func() { return func() {} }
+
 // events is a stream of the request of ctx, and a function that reads it as an adapter
 // does: it comes for more, and piece bytes arrive.
 func events(ctx context.Context, kind string) (*Events, func(text string, piece int) error) {
-	e := NewEvents(ctx, kind)
+	e := NewEvents(ctx, kind, noPause)
 	return e, func(text string, piece int) error {
 		for len(text) > 0 {
 			n := min(piece, len(text))
-			e.Next()
+			if err := e.Next(ctx); err != nil {
+				return err
+			}
 			if err := e.Arrived(ctx, []byte(text[:n])); err != nil {
 				return err
 			}
@@ -84,12 +89,11 @@ func TestSmallEventsTakeNothing(t *testing.T) {
 	h := holderOf(ctx)
 	h.mu.Lock() // a small event that takes it hangs here
 	defer h.mu.Unlock()
-	e, out := NewEvents(ctx, sse), make(chan int, 1)
+	e, out := NewEvents(ctx, sse, noPause), make(chan int, 1)
 	out <- 1
 	text := []byte(sseEvent(SmallText))
 	if n := testing.AllocsPerRun(100, func() {
-		e.Next()
-		if err := e.Arrived(ctx, text); err != nil {
+		if err := errors.Join(e.Next(ctx), e.Arrived(ctx, text)); err != nil {
 			t.Fatal(err)
 		}
 		Taken(ctx, out, len(text))
@@ -162,14 +166,34 @@ func TestALargeEventKeepsItsPartUntilTheClientHasIt(t *testing.T) {
 			next(large)
 			check("another one of its size", false, true)
 			next(event(100))
-			e.Next()
+			_ = e.Next(ctx)
 			check("a small one was passed on", false, false)
 			next(event(100) + large)
 			e.Close()
-			next(event(100)) // nobody reads after Close, but a read can still run
+			next(large)
+			next(large[:200_000]) // Close can come from elsewhere, before the last read
 			done()
 			allFree(t, m)
 		})
+	}
+}
+
+// An event that arrives waits for memory only when the ones before it have been passed on.
+func TestALargeEventHoldsUpNoneBeforeIt(t *testing.T) {
+	m := NewMemory(1)
+	full := m.texts.Text("others", 4*usualText)
+	_, _ = full.Take(t.Context(), 4*usualText)
+	ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
+	defer done()
+	call, leave := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer leave()
+	e := NewEvents(call, sse, noPause)
+	defer e.Close()
+	if err := e.Arrived(call, []byte(sseEvent(100)+sseEvent(2 * SmallText)[:SmallText+100])); err != nil || call.Err() != nil {
+		t.Errorf("the events before it waited: %v", err)
+	}
+	if err := e.Next(call); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("it did not wait: %v", err)
 	}
 }
 
@@ -198,8 +222,9 @@ func TestAWaitOfAStreamEndsWithItsCall(t *testing.T) {
 				ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
 				call, leave := context.WithCancelCause(ctx)
 				time.AfterFunc(time.Hour, func() { leave(broken) })
-				e, start := NewEvents(call, sse), time.Now()
-				err := e.Arrived(call, []byte(sseEvent(3*mib)))
+				e, read := events(call, sse)
+				start := time.Now()
+				err := read(sseEvent(3*mib), mib)
 				if fill == nil {
 					out := make(chan int, 1)
 					out <- 1
@@ -251,8 +276,8 @@ func TestOneLargeEventWaitsForTheClient(t *testing.T) {
 func TestAStreamWithoutEventsCountsNothing(t *testing.T) {
 	ctx, done := WithMemory(t.Context(), NewMemory(1), "a", chatWeight)
 	defer done()
-	for _, e := range []*Events{NewEvents(t.Context(), sse), NewEvents(ctx, "application/json")} {
-		e.Next()
+	for _, e := range []*Events{NewEvents(t.Context(), sse, noPause), NewEvents(ctx, "application/json", noPause)} {
+		_ = e.Next(ctx)
 		if err := e.Arrived(ctx, bytes.Repeat([]byte("x"), 3*mib)); e != nil || err != nil || e.Failed(io.EOF) != io.EOF {
 			t.Errorf("%v, %v", e, err)
 		}
