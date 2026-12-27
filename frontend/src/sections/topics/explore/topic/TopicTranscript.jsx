@@ -16,10 +16,10 @@ import { ListContext, TopicList } from "../../conversation/ReaderList";
 import { unitOf } from "../../conversation/readAhead";
 import useConversationWalk, {
   ALL,
-  BADLY,
   useOpened,
 } from "../../conversation/useConversationWalk";
 import { liveTopicHref } from "../live/liveModel";
+import useFocusBack, { focusAgain } from "../useFocusBack";
 import { conversationLink, focusConversation } from "./conversationMark";
 
 // One conversation of a topic in the session screen. This file brings what the
@@ -35,28 +35,34 @@ const AddDataset = lazy(
 );
 
 /**
- * The conversation on the screen, one step ahead of the address: `[shown,
- * show(id)]`. The whole page behind it is drawn again when the address changes,
- * so the next conversation is on the screen first, and the address follows once
- * whoever goes through them rests on one.
+ * The conversation on the screen and the part of the list it is gone through
+ * in, `{id, only}`, one step ahead of the address: `[shown, show]`. The whole
+ * page behind it is drawn again when the address changes, so the next
+ * conversation is on the screen first, and the address follows once whoever
+ * goes through them rests on one.
  */
 const REST_MS = 400;
-function useAhead(id, open) {
-  const [shown, show] = useState(id);
-  const told = useRef(id);
+const isSame = (a, b) => a.id === b.id && a.only === b.only;
+function useAhead({ id, only }, openedTimes, open) {
+  const [shown, show] = useState({ id, only });
+  const told = useRef(shown);
+  const times = useRef(openedTimes);
   const tell = useRef(open);
   tell.current = open;
-  // Back, Forward or a link changed it, not this.
+  // Back, Forward, a link or the page behind changed it, not this. The page
+  // counts also where it opens the one again that the address still names.
   useEffect(() => {
-    if (id === told.current) return;
-    told.current = id;
-    show(id);
-  }, [id]);
+    const there = { id, only };
+    if (times.current === openedTimes && isSame(there, told.current)) return;
+    times.current = openedTimes;
+    told.current = there;
+    show((was) => (isSame(was, there) ? was : there));
+  }, [id, only, openedTimes]);
   useEffect(() => {
-    if (shown === told.current) return undefined;
+    if (isSame(shown, told.current)) return undefined;
     const timer = setTimeout(() => {
       told.current = shown;
-      tell.current(shown);
+      tell.current(shown.id, shown.only);
     }, REST_MS);
     return () => clearTimeout(timer);
   }, [shown]);
@@ -64,8 +70,10 @@ function useAhead(id, open) {
 }
 
 /**
- * `open(id)` changes the conversation, `known` is its row where it was
- * opened from, `turn` or `trace` the turn a link names. `listName` is the list
+ * `open(id, only)` changes the conversation and the part of the topic's list
+ * Next goes through (`only` of useConversationWalk), both of which stand in
+ * the address. `known` is its row where it was opened from, `turn` or `trace`
+ * the turn a link names. `listName` is the list
  * the topic's sessions open in ("Sessions" or "Trace") and `openAll` that
  * list's address for the topic. `fixPlan` ({fix, endedBadly, onOpen}) is the
  * topic's suggested fix, with how many of its conversations ended badly in
@@ -83,7 +91,7 @@ export default function TopicTranscript({
   known: from = null,
   turn: named = null,
   trace = null,
-  endedBadlyOnly = false,
+  only: part = ALL,
   openedTimes = 0,
   unitOne = "session",
   labels,
@@ -95,7 +103,11 @@ export default function TopicTranscript({
   openAll,
   fixPlan,
 }) {
-  const [id, show] = useAhead(addressed, open);
+  const [{ id, only }, show] = useAhead(
+    { id: addressed, only: part },
+    openedTimes,
+    open,
+  );
   // What a link says is of the opened one, not of the next one.
   const linked = id === addressed;
   // The same object while the page is drawn again, for the screen looks for
@@ -109,18 +121,6 @@ export default function TopicTranscript({
   );
   const one = unitOf(unitOne);
   const [opened, onOpened] = useOpened(topicId);
-  // Which part Next goes through: at first as the list it was opened from,
-  // then as the screen's own list says.
-  const first = endedBadlyOnly ? BADLY : ALL;
-  const [only, setOnly] = useState(first);
-  // The page behind stays alive: another of its lists or cards may open one
-  // here, and then that list counts, not the part chosen before.
-  const opening = `${first}:${openedTimes}`;
-  const [cameFrom, setCameFrom] = useState(opening);
-  if (cameFrom !== opening) {
-    setCameFrom(opening);
-    setOnly(first);
-  }
   const walk = useConversationWalk({
     projectId,
     topicId,
@@ -156,25 +156,25 @@ export default function TopicTranscript({
         onClick: fixPlan.onOpen,
       },
   ].filter(Boolean);
-  // The drawer does not look after the focus itself: once it is gone, also by
-  // Back, the conversation last read has it, unless something else took it.
+  // Closed, also by Back, one is where one opened it: at a card, a row or a
+  // quoted sentence. Whoever went on to another conversation is at that one's.
   const last = useRef(id);
   last.current = id;
-  useEffect(
-    () => () => {
-      setTimeout(() => {
-        const at = document.activeElement;
-        if (!at || at === document.body) focusConversation(last.current);
-      });
-    },
-    [],
-  );
+  const first = useRef(null);
+  if (first.current?.times !== openedTimes) {
+    first.current = { times: openedTimes, id: addressed };
+  }
+  useFocusBack(openedTimes, (from) => {
+    if (last.current === first.current.id && focusAgain(from)) return;
+    focusConversation(last.current, from);
+  });
   // The topic's address, for it brings the list along.
   const copyLink = (traceId, turn) => {
     const { start: since, end } = range;
     copyToClipboard(
       conversationLink(window.location.href, {
         id,
+        only,
         trace: traceId,
         turn,
         start: since,
@@ -188,7 +188,7 @@ export default function TopicTranscript({
   const list = {
     walk,
     only,
-    onOnly: setOnly,
+    onOnly: (next) => show((was) => ({ ...was, only: next })),
     name: topicName,
     labels,
     one,
@@ -221,7 +221,11 @@ export default function TopicTranscript({
         labels={labels}
         // Every conversation of a topic was read.
         awaitsReading
-        walk={{ ...walk, List: TopicList, onOpen: show }}
+        walk={{
+          ...walk,
+          List: TopicList,
+          onOpen: (next) => show((was) => ({ ...was, id: next })),
+        }}
         actions={actions}
         more={
           openAll
@@ -278,8 +282,8 @@ TopicTranscript.propTypes = {
   // number the reading gives it.
   turn: PropTypes.number,
   trace: PropTypes.string,
-  // It was opened from the list of those that ended badly.
-  endedBadlyOnly: PropTypes.bool,
+  // The part of the topic's list Next goes through, as the address names it.
+  only: PropTypes.string,
   // Another number whenever the page opens one here.
   openedTimes: PropTypes.number,
   unitOne: PropTypes.string,

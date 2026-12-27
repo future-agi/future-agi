@@ -53,6 +53,7 @@ import {
 } from "../../why/whyEntry";
 import { useWhyInTopics } from "../../why/whyList";
 import TopicsActionSlot from "../../TopicsActionSlot";
+import { ALL, BADLY, partIn } from "../../conversation/useConversationWalk";
 import { useTopicsConfig } from "../api/configApi";
 import { useLiveRead } from "../live/liveApi";
 import {
@@ -603,6 +604,7 @@ export default function LiveTopicDetail() {
     next.set("start", span.start);
     next.set("end", span.end);
     next.delete("example");
+    next.delete("only");
     next.delete("goal");
     setParams(next);
   };
@@ -614,6 +616,7 @@ export default function LiveTopicDetail() {
       if (key) next.set("cohort", key);
       else next.delete("cohort");
       next.delete("example");
+      next.delete("only");
       next.delete("goal");
       setParams(next);
     } catch {
@@ -837,11 +840,7 @@ function ScopedTopic({
   // their cards say so until the page is left.
   const [moved, setMoved] = useState({});
   // Where the open conversation was opened from (`open` below).
-  const [readFrom, setReadFrom] = useState({
-    row: null,
-    endedBadly: false,
-    times: 0,
-  });
+  const [readFrom, setReadFrom] = useState({ row: null, times: 0 });
   // The read-only alert view the Alert on chip opens.
   const [alertView, setAlertView] = useState(false);
   // The Track drawer Alert me and Edit alert open.
@@ -1085,19 +1084,13 @@ function ScopedTopic({
   // number where it is far down, or by that alone in links sent before.
   const exampleTrace = params.get("trace");
   const exampleTurn = Number(params.get("turn")) || null;
-  // `row`: what the card or list it is opened from knows of it. From a list
-  // of those that ended badly, Next goes through that list.
+  // The part of the topic's list Next goes through stands beside it, so that a
+  // reload, Back and a copied link go on in the same one.
+  const examplePart = partIn(params.get("only"));
   // The drawer covers a phone, where Back is how one closes it: opening one
   // from the page adds a step to the history, going on to the next replaces
   // it, and closing takes it back. One opened by its own link has none.
-  const open = (id, row, { endedBadly } = {}) => {
-    const badly = endedBadly ?? (Boolean(example) && readFrom.endedBadly);
-    setReadFrom((was) => ({
-      row: row ?? null,
-      endedBadly: Boolean(id && badly),
-      // Only the page says how, and what it says counts anew every time.
-      times: was.times + (endedBadly === undefined ? 0 : 1),
-    }));
+  const open = (id, part = ALL) => {
     const stepped = location.state?.conversation;
     if (!id && stepped) {
       navigate(-1);
@@ -1106,6 +1099,8 @@ function ScopedTopic({
     const next = new URLSearchParams(params);
     if (id) next.set("example", id);
     else next.delete("example");
+    if (id && part !== ALL) next.set("only", part);
+    else next.delete("only");
     next.delete("turn");
     next.delete("trace");
     const adds = Boolean(id) && !example;
@@ -1115,9 +1110,12 @@ function ScopedTopic({
     });
   };
   // Opened from the page, also while another one is open: Next goes through all
-  // of them, but from the list of those that ended badly.
-  const openFromPage = (id, row, { endedBadly = false } = {}) =>
-    open(id, row, { endedBadly });
+  // of them, but from the list of those that ended badly through that one.
+  // `row`: what the card or list it is opened from knows of it.
+  const openFromPage = (id, row, { endedBadly = false } = {}) => {
+    setReadFrom((was) => ({ row: row ?? null, times: was.times + 1 }));
+    open(id, endedBadly ? BADLY : ALL);
+  };
   // Where Ask and Reports lead back to, and the question Ask starts with.
   const backToTopic = {
     label: "Back to topic",
@@ -2028,6 +2026,7 @@ function ScopedTopic({
                 onUndo={undoMove}
                 canEdit={canRun}
                 openAll={openAll}
+                opened={example}
               />
               {parts.map || null}
               <TopicExploreFold
@@ -2081,7 +2080,7 @@ function ScopedTopic({
           projectId={projectId}
           lens={lens}
           id={example}
-          open={(id) => open(id)}
+          open={open}
           close={() => open(null)}
           topicId={topicId}
           topicName={topic.name}
@@ -2089,7 +2088,7 @@ function ScopedTopic({
           known={readFrom.row?.unit_id === example ? readFrom.row : null}
           turn={exampleTurn}
           trace={exampleTrace}
-          endedBadlyOnly={readFrom.endedBadly}
+          only={examplePart}
           openedTimes={readFrom.times}
           unitOne={data.unit_label?.one || "session"}
           labels={data.outcome_labels}

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -35,7 +35,7 @@ import {
 } from "src/sections/projects/TracesDrawer/reading/readingWords";
 import { rowWords } from "src/sections/projects/TracesDrawer/reading/verdictWords";
 import { rowSx } from "../../conversation/listStyles";
-import { useRestAhead } from "../../conversation/readAhead";
+import { useRestAhead, useSightAhead } from "../../conversation/readAhead";
 import { ConversationRow } from "../../conversation/ReaderList";
 import { useOpened } from "../../conversation/useConversationWalk";
 import { useTopicSessions } from "../api/topicSessionsApi";
@@ -521,9 +521,9 @@ export default function TopicConversations({
   onUndo,
   canEdit = false,
   openAll = null,
+  opened = null,
 }) {
   const [all, setAll] = useState(false);
-  const ahead = useRestAhead({ projectId, lens, one: unitOne });
   const query = useTopicSessions(projectId, topicId, {
     ...range,
     kind: "examples",
@@ -531,6 +531,16 @@ export default function TopicConversations({
   });
   const rows = query.data?.rows ?? [];
   const total = query.data?.total;
+  // The words of a conversation take a moment: those of the cards in sight are
+  // read once the page is quiet, and of any one the mouse rests on.
+  const conversations = { projectId, lens, one: unitOne };
+  const cards = useRef(null);
+  const read = useSightAhead(conversations, {
+    box: cards,
+    ids: rows.map((item) => item.unit_id).filter((id) => !moved[id]),
+    opened,
+  });
+  const ahead = useRestAhead(conversations, read);
   return (
     <Stack
       spacing={1.5}
@@ -583,7 +593,7 @@ export default function TopicConversations({
           ))}
         </Box>
       ) : rows.length ? (
-        <Box sx={grid}>
+        <Box sx={grid} ref={cards}>
           {rows.map((item) =>
             moved[item.unit_id] ? (
               <MovedCard
@@ -645,4 +655,7 @@ TopicConversations.propTypes = {
   canEdit: PropTypes.bool,
   // {to, tip}: every conversation of the topic in Sessions (or Trace).
   openAll: PropTypes.object,
+  // The one that is open over the page, by its unit id: no other is read ahead
+  // of here meanwhile.
+  opened: PropTypes.string,
 };

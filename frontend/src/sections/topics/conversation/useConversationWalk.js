@@ -105,6 +105,10 @@ export const ENDS = [
   "resolved",
 ];
 
+/** The part an address names; every conversation where it names none. */
+export const partIn = (value) =>
+  value === BADLY || ENDS.includes(value) ? value : ALL;
+
 const partOf = (only) => {
   if (only === ALL) return {};
   return only === BADLY ? { ended_badly: true } : { outcome: only };

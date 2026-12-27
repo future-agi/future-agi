@@ -141,11 +141,11 @@ describe("the list a conversation was opened from", () => {
     ).toBeNull();
   });
 
-  it("gives back with Escape the part and the conversation it was opened at", () => {
+  it("closes with Escape and keeps the part that was chosen in it", () => {
     const { onClose, given, again } = mount();
     again({ ...given, only: "badly" });
     press("Escape");
-    expect(given.onOnly).toHaveBeenCalledWith("");
+    expect(given.onOnly).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledWith({ back: true, undo: true });
   });
 });

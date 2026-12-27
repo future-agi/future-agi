@@ -5,6 +5,14 @@ import axios from "src/utils/axios";
 // put before that one, which answers for the sessions.
 
 export const TOPIC = "f0000000-0000-4000-8000-000000000001";
+const BADLY = ["unresolved", "escalated"];
+const NONE = {
+  unresolved: 0,
+  partial: 0,
+  unclear: 0,
+  escalated: 0,
+  resolved: 0,
+};
 
 /** `readings`: what the transcript endpoint holds, by conversation, in the
  * order of the topic's list. */
@@ -47,11 +55,28 @@ export function serveTopic(readings) {
   };
   const answer = (path, params, body) => {
     if (path.endsWith("/sessions/")) {
-      const list = { total: ids.length, next_cursor: null, daily: null };
-      if (params.kind === "ids") return { ...list, ids, rows: [] };
+      const badly = (id) => BADLY.includes(readings[id].outcome);
+      const part = ids.filter(
+        (id) =>
+          (!params.outcome || readings[id].outcome === params.outcome) &&
+          (!params.ended_badly || badly(id)),
+      );
+      const list = { total: part.length, next_cursor: null, daily: null };
+      if (params.kind === "ids") {
+        const outcomes = { ...NONE };
+        part.forEach((id) => {
+          outcomes[readings[id].outcome] += 1;
+        });
+        return {
+          ...list,
+          ids: part,
+          rows: [],
+          ...(params.outcomes ? { outcomes } : {}),
+        };
+      }
       const from = params.offset ?? 0;
-      const rows = ids.slice(from, from + (params.page_size ?? 20)).map(rowOf);
-      return { ...list, rows };
+      const rows = part.slice(from, from + (params.page_size ?? 20));
+      return { ...list, rows: rows.map(rowOf) };
     }
     if (path.endsWith("/verdicts/")) {
       if (body) said.push(body);

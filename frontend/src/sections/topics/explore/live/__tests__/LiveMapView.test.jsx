@@ -10,7 +10,13 @@ import {
   within,
 } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { MemoryRouter } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { palette } from "src/theme/palette";
@@ -42,7 +48,13 @@ const shown = vi.hoisted(() => ({ screen: vi.fn() }));
 vi.mock("src/sections/projects/TracesDrawer/TracesDrawer", () => ({
   default: (props) => {
     shown.screen(props);
-    return <div role="dialog" aria-label="Conversation" />;
+    return (
+      <div role="dialog" aria-label="Conversation">
+        <button type="button" onClick={props.onClose}>
+          Close the screen
+        </button>
+      </div>
+    );
   },
 }));
 vi.mock("notistack", async (importOriginal) => ({
@@ -194,6 +206,7 @@ const view = (extra = {}) => {
         {...extra}
       />
     </ThemeProvider>,
+    { wrapper: MemoryRouter },
   );
 };
 
@@ -363,6 +376,7 @@ describe("live conversation map", () => {
           onOpenTopic={vi.fn()}
         />
       </ThemeProvider>,
+      { wrapper: MemoryRouter },
     );
     fireEvent.click(
       screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
@@ -663,6 +677,43 @@ describe("live conversation map", () => {
     ).toHaveTextContent("Promo code");
   });
 
+  it("says which group the keyboard is on, and Enter leads into its panel and Escape back", () => {
+    view();
+    const map = screen.getByRole("group", { name: "Conversation map" });
+    const said = () => map.querySelector("[aria-live]").textContent;
+    const panel = () =>
+      screen.queryByRole("complementary", { name: "Cluster details" });
+    const press = (key) => fireEvent.keyDown(document.activeElement, { key });
+    expect(map).toHaveAccessibleDescription(/Enter opens the one you are on/);
+    map.focus();
+    // Nothing to open yet.
+    press("Enter");
+    expect(panel()).toBeNull();
+    press("Tab");
+    expect(said()).toBe(
+      "Refunds, 12,480 sessions, 100% of all, 0% failed, group 1 of 4",
+    );
+    press("Tab");
+    // The panel says 72% in its tooltip and 40% failed in its bar.
+    expect(said()).toBe(
+      "Promo code, 9,000 sessions, 72% of all, 40% failed, group 2 of 4",
+    );
+    press("Enter");
+    expect(panel()).toHaveFocus();
+    expect(panel()).toHaveTextContent("Promo code");
+    press("Escape");
+    expect(panel()).toBeNull();
+    expect(map).toHaveFocus();
+    // The one that was closed is still the one the keyboard is on.
+    press("Enter");
+    expect(panel()).toHaveFocus();
+    expect(panel()).toHaveTextContent("Promo code");
+    fireEvent.click(screen.getByRole("button", { name: "Close cluster" }));
+    expect(map).toHaveFocus();
+    press("Tab");
+    expect(said()).toMatch(/^Price match request, suggested, 1,180 sessions/);
+  });
+
   it("flies to a group on Tab, but not on a topic page's map", () => {
     // A camera flight runs on animation frames: count the ones asked for.
     const frames = vi.fn(() => 1);
@@ -894,6 +945,7 @@ describe("live conversation map", () => {
             onOpenTopic={vi.fn()}
           />
         </ThemeProvider>,
+        { wrapper: MemoryRouter },
       );
     const first = keep();
     fireEvent.click(screen.getByRole("button", { name: "More map options" }));
@@ -1949,6 +2001,122 @@ describe("a map label", () => {
     expect(screen.getByText("Grew +119%")).toHaveStyle({
       color: theme.palette.text.secondary,
     });
+  });
+});
+
+describe("a conversation opened from the map", () => {
+  let go;
+  let place;
+  function Where() {
+    go = useNavigate();
+    place = useLocation().pathname;
+    return null;
+  }
+  const open = () => {
+    explained.data = refunds;
+    projects += 1;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter initialEntries={["/before", "/map"]} initialIndex={1}>
+            <Where />
+            <Routes>
+              <Route path="/before" element={null} />
+              <Route
+                path="/map"
+                element={
+                  <MapView
+                    model={model}
+                    shown={model.groups.map((g) => g.topic)}
+                    projectId={`p${projects}`}
+                    onOpenTopic={vi.fn()}
+                  />
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+  };
+  const sentence = () =>
+    screen.getByRole("button", { name: /Asked when the refund arrives/ });
+  const dialog = () => screen.queryByRole("dialog", { name: "Conversation" });
+  // The screen holds the focus while it is there.
+  const close = () => {
+    const button = within(dialog()).getByRole("button");
+    button.focus();
+    fireEvent.click(button);
+    expect(dialog()).toBeNull();
+  };
+
+  it("gives the focus back to the sentence it was opened from", async () => {
+    open();
+    sentence().focus();
+    fireEvent.click(sentence());
+    close();
+    await waitFor(() => expect(sentence()).toHaveFocus());
+  });
+
+  it("gives it back to the map for a dot, and where the sentence is gone", async () => {
+    open();
+    const map = screen.getByRole("group", { name: "Conversation map" });
+    // Pressed on the map, the map has the focus.
+    map.focus();
+    fireEvent.click(sentence());
+    close();
+    await waitFor(() => expect(map).toHaveFocus());
+    sentence().focus();
+    fireEvent.click(sentence());
+    fireEvent.click(screen.getByRole("button", { name: "Close cluster" }));
+    close();
+    await waitFor(() => expect(map).toHaveFocus());
+  });
+
+  // On a phone the screen covers the map, and Back is how one closes it.
+  it("closes with Back and stays on the map, and leaves no step behind on closing", () => {
+    const back = (steps) => act(() => go(steps));
+    open();
+    fireEvent.click(sentence());
+    expect(dialog()).not.toBeNull();
+    back(-1);
+    expect(dialog()).toBeNull();
+    expect(place).toBe("/map");
+    // Forward opens it again, with the group's panel still there.
+    back(1);
+    expect(shown.screen.mock.calls.at(-1)[0].rowData.session_id).toBe(
+      "Refunds-1",
+    );
+    expect(sentence()).toBeVisible();
+    // Another one takes its place: one Back closes that one too.
+    fireEvent.click(
+      screen.getByRole("button", { name: /Asked to change the address/ }),
+    );
+    expect(shown.screen.mock.calls.at(-1)[0].rowData.session_id).toBe(
+      "Refunds-2",
+    );
+    back(-1);
+    expect(dialog()).toBeNull();
+    // Closed by its own button, the next Back leaves the map.
+    fireEvent.click(sentence());
+    close();
+    back(-1);
+    expect(place).toBe("/before");
+  });
+
+  it("stays open when the page behind changes its address", () => {
+    open();
+    fireEvent.click(sentence());
+    act(() => go("/map?days=14"));
+    expect(dialog()).not.toBeNull();
+    // Closing goes nowhere then.
+    close();
+    expect(place).toBe("/map");
+    act(() => go(-1));
+    expect(dialog()).not.toBeNull();
   });
 });
 

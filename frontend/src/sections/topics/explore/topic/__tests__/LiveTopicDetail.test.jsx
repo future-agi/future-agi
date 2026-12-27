@@ -384,9 +384,10 @@ function mount({
   state,
   turn,
   trace,
+  only,
 } = {}) {
   const liveCohorts = store ?? createLiveCohorts("p1", "ws");
-  const preview = Object.entries({ state, turn, trace })
+  const preview = Object.entries({ state, turn, trace, only })
     .filter(([, value]) => value)
     .map(([key, value]) => `&${key}=${value}`)
     .join("");
@@ -3011,6 +3012,32 @@ describe("live topic conversations", () => {
     );
   });
 
+  it("goes on in the part of the list its address names, until it is closed", async () => {
+    h.walk.mockImplementation(walkOf(["u1", "u2"]));
+    mount({ example: "u1", only: "unresolved" });
+    const part = () => h.walk.mock.calls.at(-1)[0].only;
+    expect(part()).toBe("unresolved");
+    pressIn("Next");
+    await waitFor(() => expect(search().get("example")).toBe("u2"));
+    expect(search().get("only")).toBe("unresolved");
+    expect(part()).toBe("unresolved");
+    // Back or a link to another part counts at once.
+    const other = search();
+    other.set("only", "badly");
+    act(() => goBy({ search: `?${other}` }, { replace: true }));
+    expect(part()).toBe("badly");
+    pressIn("Close");
+    expect(search().has("only")).toBe(false);
+  });
+
+  it("goes through every conversation where the address names no part it knows", () => {
+    h.walk.mockImplementation(walkOf(["u1", "u2"]));
+    mount({ example: "u1", only: "sideways" });
+    expect(h.walk).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "u1", only: "" }),
+    );
+  });
+
   // Links sent before traces were named in them hold the turn's number.
   it.each([
     [{ turn: 6 }, { turn: 6 }],
@@ -3129,6 +3156,7 @@ describe("live topic conversations", () => {
     expect(h.walk).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: "u1", only: "badly" }),
     );
+    expect(search().get("only")).toBe("badly");
     const cards = screen.getByRole("region", {
       name: "Conversations",
       hidden: true,
@@ -3137,6 +3165,7 @@ describe("live topic conversations", () => {
     expect(h.walk).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: "u2", only: "" }),
     );
+    expect(search().has("only")).toBe(false);
   });
 
   it("goes to the fix plan from the transcript once the drawer has closed", async () => {
@@ -3539,6 +3568,43 @@ describe("live topic why it happens", () => {
       }),
     );
     expect(search().get("example")).toBe("u2");
+  });
+
+  it("gives the focus back to the quote a conversation was opened from", async () => {
+    // The page of the test before gives its focus back a moment later.
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+    h.examples = EXAMPLES;
+    h.walk.mockImplementation(walkOf(["u2", "u1"]));
+    h.detail.mockReturnValue({
+      data: detail({ topic: { root_cause: CAUSE } }),
+    });
+    mount();
+    const quote = () =>
+      screen.getByRole("button", {
+        name: "Open the conversation quoted as #2",
+        hidden: true,
+      });
+    const close = () => {
+      // The screen holds the focus while it is there.
+      const button = within(conversation()).getByRole("button", {
+        name: "Close",
+      });
+      button.focus();
+      fireEvent.click(button);
+    };
+    quote().focus();
+    fireEvent.click(quote());
+    close();
+    // Also where the page has a card for the same conversation.
+    await waitFor(() => expect(quote()).toHaveFocus());
+    fireEvent.click(quote());
+    pressIn("Next");
+    await waitFor(() => expect(search().get("example")).toBe("u1"));
+    close();
+    // Whoever went on to another one is at that one's card.
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAttribute("data-conversation", "u1"),
+    );
   });
 
   it("says how sure once: 'Likely cause: Prompt v2.4', not '· Likely'", () => {

@@ -34,6 +34,7 @@ import {
   overallShare,
   partFact,
   pct,
+  shareOfAll,
   sizeChange,
   standingRows,
   summarizeDots,
@@ -601,15 +602,8 @@ export default function MapGroupPanel({
     Boolean(item.unit_id) && visibleIds.has(item.unit_id);
   const failedTip = `${pct(bad)} failed (${(words.unresolved ?? "").toLowerCase()} or ${(words.escalated ?? "").toLowerCase()})`;
   const own = kind !== "selection" && topic ? colorOf(group) : null;
-  // The share of all units this week: the server's, else from the total.
-  // Where AI falls short draws only sessions a topic holds, so its groups'
-  // own shares are of those: this one is of every session, as the table's is.
-  let share = null;
-  if (kind === "cluster" && lens === "short" && meta.total_all > 0)
-    share = Number.isFinite(topic?.size) ? topic.size / meta.total_all : null;
-  else if (kind === "cluster" && Number.isFinite(topic?.share))
-    share = topic.share;
-  else if (kind === "cluster" && meta.total > 0) share = sessions / meta.total;
+  const share =
+    kind === "cluster" ? shareOfAll(topic, { lens, meta, sessions }) : null;
   const sizeTip =
     share == null ? "" : `${formatPercent(share)} of all ${unit} this week`;
   const loading = read.isLoading && Boolean(target) && Boolean(week);
@@ -618,6 +612,8 @@ export default function MapGroupPanel({
     <Stack
       component="aside"
       aria-label="Cluster details"
+      // Enter on the map leads here.
+      tabIndex={-1}
       sx={{
         width: { xs: "100%", md: 300 },
         flexShrink: 0,
