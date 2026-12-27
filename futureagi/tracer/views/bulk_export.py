@@ -4,6 +4,7 @@ import structlog
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -21,6 +22,13 @@ from tracer.services.bulk_export import (
     JOB_TIMEOUT_SECONDS,
     expire_queued_export,
     fail_export,
+)
+from tracer.services.bulk_export_topic import (
+    EXPORT_TOPIC_MAX_IDS,
+    TopicFilterUnavailable,
+    effective_window,
+    resolve_topic_filter,
+    topic_too_large_message,
 )
 from tracer.services.export_destination import (
     ExportConfigurationError,
@@ -88,6 +96,32 @@ class BulkExportCreateView(APIView):
         project = get_object_or_404(
             project_queryset_for_request(request), pk=data["project_id"]
         )
+        raw_topic = (data["filters"] or {}).get("topic")
+        topic = (
+            raw_topic.strip()
+            if isinstance(raw_topic, str) and raw_topic.strip()
+            else None
+        )
+        if topic and data["row_type"] in EXPORT_TOPIC_MAX_IDS:
+            cap = EXPORT_TOPIC_MAX_IDS[data["row_type"]]
+            try:
+                _, meta = resolve_topic_filter(
+                    request,
+                    str(project.pk),
+                    topic,
+                    effective_window((data["filters"] or {}).get("filters") or []),
+                    cap,
+                )
+            except TopicFilterUnavailable as exc:
+                raise ValidationError(
+                    {"filters": ["This topic is not available for export."]},
+                    code="topic_unavailable",
+                ) from exc
+            if meta["topic_filter"]["truncated"]:
+                raise ValidationError(
+                    {"filters": [topic_too_large_message(cap)]},
+                    code="topic_too_large",
+                )
         with transaction.atomic():
             job = BulkExportJob.objects.create(
                 project=project,

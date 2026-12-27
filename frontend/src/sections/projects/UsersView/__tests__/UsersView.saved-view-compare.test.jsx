@@ -58,6 +58,9 @@ vi.mock("../common", () => ({
 }));
 vi.mock("../UsersGrid", () => ({ default: () => null }));
 vi.mock("../UsersEmptyScreen", () => ({ default: () => null }));
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ user: { id: "u-1" } }),
+}));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "test-workspace" }),
 }));
