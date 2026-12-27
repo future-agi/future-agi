@@ -73,6 +73,7 @@ import {
 import { useLiveCohort, withoutCohort } from "../live/liveCohort";
 import {
   deltaText,
+  drawnDays,
   greyTip,
   metric,
   shortDay,
@@ -1085,8 +1086,6 @@ function ScopedTopic({
       ? data.compare.label
       : null;
   const against = againstOf(data.compare, compare);
-  // The series always spans the server's 14 days, whatever the time range.
-  const seriesDays = Number.isFinite(data.series_days) ? data.series_days : 14;
   const value =
     data.metrics?.find((m) => m.id === "measure") ??
     data.metrics?.find((m) => m.id === measure);
@@ -1636,7 +1635,7 @@ function ScopedTopic({
             smooth
           />
           <Box sx={{ ...subtitle, mt: 0.75 }} data-testid="topic-chart-span">
-            Daily · last {seriesDays} days
+            {`Daily, ${drawnDays(dailyResolution[0].day, dailyResolution.at(-1).day)}, whatever the time range`}
             {thinDays &&
               ` · days of fewer than ${FEW_ROWS} ${fewOf} are too few for a rate`}
           </Box>
@@ -1645,8 +1644,7 @@ function ScopedTopic({
         entries.length > 1 && (
           <Box sx={panel}>
             <Typography component="h3" sx={{ ...titleStyle, px: 2, pt: 2 }}>
-              {value?.label || measure.replaceAll("_", " ")} · last {seriesDays}{" "}
-              days
+              {`${value?.label || measure.replaceAll("_", " ")} · ${drawnDays(entries[0].date, entries.at(-1).date)}`}
             </Typography>
             <TopicTimeline
               topics={series}

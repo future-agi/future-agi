@@ -615,7 +615,14 @@ export function mayRetry(refusal) {
 
 // Join by server identifiers, never by rank. A filtered table can be
 // reordered independently of its highlights, breakdown and daily series.
-export function liveRows(overview, changes, split, basic = false, days = 14) {
+export function liveRows(
+  overview,
+  changes,
+  split,
+  basic = false,
+  days = 14,
+  period = null,
+) {
   const cards = new Map((changes?.cards ?? []).map((c) => [c.topic_id, c]));
   const splitRows = new Map((split?.rows ?? []).map((r) => [r.topic_id, r]));
   const units = overview?.unit_label?.many ? overview.unit_label : null;
@@ -687,6 +694,9 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       sparkline: (topic.sparkline ?? []).slice(-days),
       // The period's length, for words such as "this week".
       periodDays: days,
+      // The period's name ("Past 30D"), beside a number whose chart spans
+      // other days.
+      periodLabel: period,
       // The server's 14 days whatever the period, so a card's chart spans the
       // same days with a change card or without one.
       trend: topic.sparkline ?? [],

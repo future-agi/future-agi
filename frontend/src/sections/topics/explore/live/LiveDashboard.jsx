@@ -1239,8 +1239,9 @@ function ReadyDashboard({
   const cards = !showHero || changesOff ? null : heldChanges;
   const changesFailed = cards === undefined && changes.isError;
   const topics = useMemo(
-    () => liveRows(source, cards, breakdown, basic, periodDays(periods.id)),
-    [source, cards, breakdown, basic, periods.id],
+    () =>
+      liveRows(source, cards, breakdown, basic, periodLength, periods.label),
+    [source, cards, breakdown, basic, periodLength, periods.label],
   );
   const shown = useMemo(() => findTopics(topics, query), [topics, query]);
   const columns = breakdown?.values?.map((item) => item.label || item.v) ?? [];

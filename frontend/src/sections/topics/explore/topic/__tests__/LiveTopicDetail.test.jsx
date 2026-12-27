@@ -2211,9 +2211,9 @@ describe("live topic metric strip", () => {
     const chip = within(strip).getByText("↑ 0.30");
     // Nothing tests a score, whatever a kept answer says of it.
     expect(chip.closest(".MuiChip-root")).toHaveClass("MuiChip-colorDefault");
-    // Its chart names the server's 14 days, whatever the time range.
+    // Its chart names the days it draws, whatever the time range.
     expect(
-      screen.getByRole("heading", { name: "Sentiment · last 14 days" }),
+      screen.getByRole("heading", { name: "Sentiment · Nov 18 to Dec 1" }),
     ).toBeVisible();
   });
 
@@ -2415,11 +2415,11 @@ describe("live topic chart", () => {
     expect(storyOrder("default", "want")[0]).toBe("time");
   });
 
-  it("labels the chart with the server's days, whatever the time range", () => {
+  it("names the days the chart draws, whatever the time range", () => {
     h.detail.mockReturnValue({ data: detail({ series_days: 14 }) });
     mount({ start: "2026-12-01T00:00:00.000Z" });
     expect(screen.getByTestId("topic-chart-span")).toHaveTextContent(
-      "Daily · last 14 days",
+      "Daily, Nov 18 to Dec 1, whatever the time range",
     );
     expect(h.chart.mock.calls.at(-1)[0].series).toHaveLength(14);
   });
