@@ -393,7 +393,7 @@ func eachListedCall(t *testing.T, p *Plugin, in, out int) {
 			recorded, _ := strconv.ParseFloat(rc.Metadata["cost"], 64) // none for a free call
 			priced, booked := price.Basis != NoPrice, rc.Metadata["cost_source"] != string(models.CostSourceUnpriced)
 			if priced && !booked {
-				heldOnly[key] = true
+				heldOnly[key[strings.LastIndexByte(key, '/')+1:]] = true
 				continue
 			}
 			if priced == booked && math.Abs(held-recorded) <= 1e-6 { // both are rounded to a micro-dollar
@@ -406,11 +406,9 @@ func eachListedCall(t *testing.T, p *Plugin, in, out int) {
 	}
 	// Listed with a price per output image. The answers here hold only usage,
 	// so the gateway cannot know that they have no image and records them as
-	// unpriced; the calls are held at their token price.
-	known := []string{
-		"deep-research-pro-preview-12-2025", "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools",
-		"vertex_ai/deep-research-pro-preview-12-2025", "vertex_ai/gemini-3.1-pro-preview", "vertex_ai/gemini-3.1-pro-preview-customtools",
-	}
+	// unpriced; the calls are held at their token price. The same goes for a
+	// reseller's name for one that is priced from this entry.
+	known := []string{"deep-research-pro-preview-12-2025", "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools"}
 	if got := slices.Sorted(maps.Keys(heldOnly)); !slices.Equal(got, known) {
 		t.Errorf("held at a price and recorded with none: %v, want %v", got, known)
 	}

@@ -64,7 +64,11 @@ var secondList = sync.OnceValue(func() *modeldb.ModelDB {
 // second list and from the response. Only a provider named openrouter is a
 // trusted vendor.
 func fallbackPlugin(store *tenant.Store, overrides map[string]modeldb.ModelOverride) *Plugin {
-	db := modeldb.New(modeldb.BundledModels, overrides)
+	return pluginOver(modeldb.New(modeldb.BundledModels, overrides), store)
+}
+
+// pluginOver is fallbackPlugin with db as its first list.
+func pluginOver(db *modeldb.ModelDB, store *tenant.Store) *Plugin {
 	p := New(true, func() *modeldb.ModelDB { return db }, store, map[string]float64{"half-": 0.5})
 	p.SetReportedCostVendors(func(rc *models.RequestContext) string {
 		if rc.Provider == "openrouter" {
@@ -142,13 +146,11 @@ func TestCostSourceOrder(t *testing.T) {
 // bundled one without the 5-6 models, so they stay new here once it has them.
 func TestSecondListPricesANewClaudeModel(t *testing.T) {
 	older := maps.Clone(modeldb.BundledModels)
-	maps.DeleteFunc(older, func(id string, _ *modeldb.ModelInfo) bool { return strings.Contains(id, "-5-6") })
+	maps.DeleteFunc(older, func(id string, _ *modeldb.ModelInfo) bool {
+		return strings.Contains(id, "-5-6") || strings.Contains(id, "-5.6")
+	})
 	first := modeldb.New(older, nil)
-	newPlugin := func() *Plugin {
-		p := fallbackPlugin(nil, nil)
-		p.modelDB = func() *modeldb.ModelDB { return first }
-		return p
-	}
+	newPlugin := func() *Plugin { return pluginOver(first, nil) }
 	for model, want := range map[string]string{"claude-opus-5-6": "0.006000", "claude-sonnet-5-6": "0.003000"} {
 		t.Run(model, func(t *testing.T) {
 			const usage = `{"prompt_tokens":1000,"completion_tokens":100,"total_tokens":1100}`
