@@ -503,6 +503,35 @@ def test_a_row_says_which_quotes_are_in_the_reply_that_broke(
     assert len(asked) == 2
 
 
+@pytest.mark.parametrize(
+    ("quote", "broke"),
+    [
+        ("Your refund\n is on its way", True),
+        ("on its way.", True),
+        # The user's word, which only begins one of the reply's.
+        ("No", False),
+        ("refund is on its w", False),
+        # What redaction replaced: any words may stand there, but not alone.
+        ("wrote to <EMAIL_ADDRESS> today", True),
+        ("<EMAIL_ADDRESS>", False),
+        ("<EMAIL_ADDR", False),
+        ("已退款", True),
+        ("nowhere", False),
+    ],
+)
+def test_a_quote_is_in_the_reply_only_as_words_of_its_own(quote, broke):
+    reply = (
+        "Not a problem. Your refund is on its way.\n"
+        "I wrote to ana@example.com today: 您的订单已退款了"
+    )
+    turns = [{"role": "agent", "text": reply, "broke": True}]
+
+    found = transcript.in_broken_reply([{"text": quote, "turn": 1}], turns)
+
+    assert found == [{"text": quote, "turn": 1, "broke": broke}]
+    assert transcript.in_broken_reply(found, [])[0]["broke"] is False
+
+
 @pytest.mark.django_db
 def test_a_unit_marked_deleted_is_no_row(
     topics_on, auth_client, observe_project, monkeypatch

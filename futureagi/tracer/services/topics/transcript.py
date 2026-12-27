@@ -69,6 +69,8 @@ CALL_NOTE = (
 # What stands in a quote for a value redaction replaced in the text it was
 # taken from ("<EMAIL_ADDRESS>"), also where the quote was cut inside it.
 _REPLACED = re.compile(r"<[A-Z_]+(?:>|$)")
+# Thai, Japanese and Chinese: no space stands between two words.
+_UNSPACED = re.compile(r"[\u0e00-\u0e7f\u3040-\u30ff\u3400-\u9fff]")
 
 _USER = re.compile(r"^\s*(?:\[Turn (\d+)\] )?User: ?(.*)$")
 _AGENT = re.compile(r"^\s*Assistant: ?(.*)$")
@@ -747,14 +749,35 @@ def _is_uuid(value) -> bool:
     return True
 
 
+def _parted(left: str, right: str) -> bool:
+    """Whether a word ends between two neighbouring characters: always where
+    a script sets no space between its words."""
+    letters = (one for one in (left, right) if re.match(r"\w", one))
+    return len([one for one in letters if not _UNSPACED.match(one)]) < 2
+
+
+def _holds_words(text: str, quote: str) -> bool:
+    """Whether ``quote`` stands in ``text`` as words of its own, as the reader
+    looks for it: "No" is not in "Not a problem", and a quote of nothing but a
+    value redaction replaced is in no text."""
+    parts = [part for part in _REPLACED.split(quote) if re.search(r"\w", part)]
+    if not parts:
+        return False
+    found = re.finditer(".{0,200}?".join(map(re.escape, parts)), text)
+    return any(
+        _parted(text[max(0, m.start() - 1) : m.start()], m.group()[0])
+        and _parted(m.group()[-1], text[m.end() : m.end() + 1])
+        for m in found
+    )
+
+
 def in_broken_reply(quotes: list[dict], turns: list[dict]) -> list[dict]:
     """The quotes with whether their words are in the reply that broke
     (``broke``), spaces and line breaks aside; the first that is comes first."""
     said = next((m["text"] for m in turns if m.get("broke")), "")
     said = " ".join(said.split())
     marked = [
-        {**q, "broke": bool(said) and _holds(said, " ".join(q["text"].split()))}
-        for q in quotes
+        {**q, "broke": _holds_words(said, " ".join(q["text"].split()))} for q in quotes
     ]
     return sorted(marked, key=lambda q: not q["broke"])
 
