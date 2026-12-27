@@ -1849,12 +1849,17 @@ def emit_harness_usage(
 
 def _authoring_stage_record(item: dict, at: datetime | None = None) -> dict | None:
     """Price one authoring stage at ``at``, the start of the attempt or turn it
-    belongs to (the clock when None)."""
+    belongs to (the clock when None), or earlier when PLATFORM_AI_PRICES_AT
+    holds the prices."""
     from agentic_eval.core_evals.fi_utils.token_count_helper import (
         calculate_total_cost,
     )
-    from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
+    from agentic_eval.core_evals.run_prompt.model_pricing import (
+        get_model_pricing,
+        platform_price_instant,
+    )
 
+    at = platform_price_instant(at)
     counts = {}
     for field in ("tokens_in", "tokens_out", "tokens_cached"):
         value = item.get(field, 0)

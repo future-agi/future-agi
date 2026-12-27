@@ -3137,6 +3137,13 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Which error localizer explains a failed eval. `claude_agent_sdk` needs the `localizer` extra, which Standalone's slim image leaves out ([Backend variants](/docs/self-hosting/images#backend-variants)); `legacy` is the original localizer and cannot localize simulation call audio."
 
     [[part.section.row]]
+    keys = ["PLATFORM_AI_PRICES_AT"]
+    default = "`current` on self-hosted installs; `2026-12-31T23:59:59+00:00` when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region"
+    setups = ["S", "D", "H"]
+    text = "The latest instant whose model prices the platform's own AI features charge: error localization, synthetic data, auto annotation, scenario generation, tool evaluations, prompt improvement, the Error Feed scanner and its analysis, Falcon AI chat, environment builds, and evaluations that charge model cost. A price step dated later in `price_schedule.json` does not reach them; the LLM gateway, trace costs and prompt runs follow the schedule. `current` follows it everywhere. An ISO-8601 date and time; a value without an offset is UTC, and anything else stops the start. Blank means the default. Set the same value on the backend and every worker."
+    audience = "internal"
+
+    [[part.section.row]]
     keys = ["EXACT_AGGREGATION_TASK_QUEUE"]
     default = "`exact_aggregation`"
     setups = ["S", "D", "H"]

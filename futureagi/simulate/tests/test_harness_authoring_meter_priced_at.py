@@ -33,6 +33,13 @@ CROSSINGS = (
 )
 
 
+@pytest.fixture(autouse=True)
+def prices_follow_the_schedule(settings):
+    """Cloud holds the prices of 2026 for these charges until somebody decides
+    otherwise. Which instant decides is only seen where nothing is held."""
+    settings.PLATFORM_AI_PRICES_AT = None
+
+
 def set_clock(monkeypatch, instant):
     from agentic_eval.core_evals.run_prompt import model_pricing
 
