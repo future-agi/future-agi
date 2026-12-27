@@ -155,6 +155,26 @@ func TestR7RoutesAnthropicCountTokensCounted(t *testing.T) {
 	r7Refused(t, rt, "count_tokens org-a key2", g.post(g.h.AnthropicCountTokens, "/v1/messages/count_tokens", g.keys[1], body, nil), "global_rpm")
 }
 
+// A count uses none of global_tpm=100, though its prompt (about 800 tokens) is
+// larger: the org's next chat request still fits. Once that request has spent
+// the minute's tokens, a count is refused as any other request.
+func TestR7RoutesAnthropicCountTokensUsesNoTokens(t *testing.T) {
+	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, GlobalTPM: 100}, 1, r7WithAnthropic())
+	count := func() *httptest.ResponseRecorder {
+		body := `{"model":"` + r7AnthropicModel + `","messages":[{"role":"user","content":"` + strings.Repeat("word ", 640) + `"}]}`
+		return g.post(g.h.AnthropicCountTokens, "/v1/messages/count_tokens", g.keys[0], body, nil)
+	}
+	for i := 0; i < 3; i++ {
+		w := count()
+		r7OK(t, "count_tokens", w)
+		if got := w.Header().Get("x-ratelimit-remaining-tokens"); got != "100" {
+			t.Errorf("x-ratelimit-remaining-tokens after a count = %q, want 100", got)
+		}
+	}
+	r7OK(t, "chat after the counts", g.chat(g.keys[0], `,"max_tokens":50`, nil))
+	r7Refused(t, r7Route{nativeError: "rate_limit_error"}, "count_tokens with the minute's tokens spent", count(), "global_tpm")
+}
+
 // Each counted route: global_tpm=1000 (with default_output_tokens=500 so the
 // first call fits under strict pre-request TPM admission) settles to the 2000
 // tokens the upstream reports for the first call, and refuses the next.
