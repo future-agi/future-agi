@@ -133,18 +133,22 @@ func TestOneBatchStopsAtTheMostOfTheGateway(t *testing.T) {
 		defer synctest.Wait()
 		defer cancel()
 		ok, full := startItemsOf(ctx, rooms[0], 130)
-		if ok.Load() != 100 || full.Load() != 0 {
-			t.Fatalf("%d items started and %d got no memory, want 100 and 0 while some run", ok.Load(), full.Load())
+		const atOnce = 41 // the room of 40, and one
+		if n := ok.Load(); n != atOnce {
+			t.Fatalf("%d items started at once, want %d", n, atOnce)
 		}
-		for range 99 {
+		for ended := range int64(100) {
+			// Past the room, each item that runs needs three times its result.
+			running := ok.Load() - ended
+			if ok.Load() > atOnce && ended+3*(running-1)+1 > 100 {
+				t.Fatalf("%d items run beside %d results", running, ended)
+			}
+			if full.Load() != 0 {
+				t.Fatalf("%d items got no memory while %d run", full.Load(), running)
+			}
 			rooms[0].Ended(mibOfResults)
+			synctest.Wait()
 		}
-		synctest.Wait()
-		if ok.Load() != 100 || full.Load() != 0 {
-			t.Fatalf("%d items started and %d got no memory, want 100 and 0 while one runs", ok.Load(), full.Load())
-		}
-		rooms[0].Ended(mibOfResults)
-		synctest.Wait()
 		if ok.Load() != 100 || full.Load() != 30 {
 			t.Errorf("%d items started and %d got no memory, want 100 and 30", ok.Load(), full.Load())
 		}

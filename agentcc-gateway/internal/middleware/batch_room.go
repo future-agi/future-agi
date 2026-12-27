@@ -27,6 +27,9 @@ const (
 	keptPerByte = 1.5
 	// batchItemMemory is what one request of a batch costs on top of its text and lists.
 	batchItemMemory = 390
+	// runningNeeds is how often the result of a running item counts near the memory limit of
+	// the gateway: its answer is read, decoded and written there.
+	runningNeeds = 3
 )
 
 func partForBatches(n int64) int64 { return int64(float64(n) * batchPart) }
@@ -325,6 +328,9 @@ const firstResult = 1 << 20
 // result that it will have, until Ended. When full, the memory has no room for that result
 // and nothing is left that could make some. Both are false when ctx or stop ends first.
 func (b *BatchRoom) Start(ctx context.Context, stop <-chan struct{}) (ok, full bool) {
+	if ctx.Err() != nil {
+		return false, false
+	}
 	t, ready := b.budget, make(chan bool, 1)
 	t.mu.Lock()
 	b.waiting = append(b.waiting, ready)
@@ -477,7 +483,7 @@ func (b *BatchRoom) mayStart() bool {
 	if all <= k.most/2 || b.running == 0 && k.all <= k.most/2 && all+next <= k.most {
 		return true
 	}
-	return len(k.open) > 0 && k.open[0] == b && (all <= k.most || k.ended == 0 && all+next <= k.whole)
+	return len(k.open) > 0 && k.open[0] == b && (all <= k.most || k.ended == 0 && k.all+runningNeeds*k.running+next <= k.whole)
 }
 
 // keptAfterRead is how long the results of a batch stay at least once they were read: the

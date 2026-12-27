@@ -455,11 +455,13 @@ func starts(ctx context.Context, room *BatchRoom, stop <-chan struct{}) {
 func openBatchOf(b *BodyBudget, org string, gone *[]string) *BatchRoom {
 	room := &BatchRoom{budget: b.tracker, org: bodyTenant{key: org, hasKey: true}}
 	room.giveBack = func() { b.tracker.releaseBatch(room, 0) }
-	b.tracker.kept.open = append(b.tracker.kept.open, room)
 	room.drop = func() {
 		room.Forget()
 		*gone = append(*gone, org)
 	}
+	b.tracker.mu.Lock()
+	defer b.tracker.mu.Unlock()
+	b.tracker.kept.open = append(b.tracker.kept.open, room)
 	return room
 }
 
@@ -671,6 +673,8 @@ func TestBatchesThatWereSentTogetherEnd(t *testing.T) {
 				if n := ended.Load(); n == 0 || read && n != batches {
 					t.Errorf("%d of %d batches have ended", n, batches)
 				}
+				b.tracker.mu.Lock()
+				defer b.tracker.mu.Unlock()
 				if most > room+items*item {
 					t.Errorf("up to %d were in memory, want no more than %d and one batch", most, room)
 				}
