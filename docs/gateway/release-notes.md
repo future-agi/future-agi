@@ -1104,11 +1104,16 @@ to do:** turn request logging on if you need these webhooks.
   gateway refused `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5-pro`, `o3` and `o3-pro`
   through OpenRouter, a proxy or another `base_url` since 11 December, `o3` and
   `o3-pro` on Azure too, and OpenAI's image models in the same way. A day now holds
-  only at the host whose page gives it. At OpenAI's own API these models are refused
-  as before.
+  only at the host whose page gives it. At OpenAI's own API its image models are refused
+  from their day on, as before; the others are sent, like every other model of the list.
+- The GPT-5 family on Azure (9 February and 7 April 2027) and `codestral-2508` at
+  OpenRouter (31 December 2026) are sent after their day as well. When Azure or OpenRouter
+  answers that the model is gone, a fallback takes over, or the client gets the 410 with
+  the replacement.
 - No price is taken away: the cost of past requests stays as it was.
 
 Proof: `TestAModelPastItsDayIsStillAskedFor`, `TestAModelPastItsDayInRouting`,
+`TestAModelPastItsDayAtAzureAndOpenRouter`,
 `TestTheEndedModelIsTheOneThatFailed`, `TestAJobForAModelThatIsGone`, `TestIsModelGone`,
 `TestAutoAsksLastForAModelThatIsGone`, `TestAGoneModelIsGoneWhereItWasSaid`,
 `TestShouldAutoFallback`, `TestChooseAutoEndedModels`,
@@ -1231,18 +1236,21 @@ in the gateway's settings.
 
 ### A Messages request names the document that another model does not get
 
-- A `/v1/messages` request to a model that is not served by Anthropic's API can hold a
-  document that the gateway cannot pass on: one with an address, a file id or blocks of its
-  own. It is answered without that document, as before, and
-  `x-agentcc-translation-drops` names `document_unsupported`.
+- A `/v1/messages` request to a model that is not served by Anthropic's API, or to a Claude
+  model paid with credits, can hold a document that the gateway cannot pass on: one with an
+  address, a file id or blocks of its own, or any document in a turn of the assistant. It is
+  answered without that document, as before, and `x-agentcc-translation-drops` names
+  `document_unsupported`.
 - The same holds for a `max_tokens` below 1: the model answers without that limit, and the
-  header names `max_tokens_unsupported`.
-- Documents as base64 or as text reach the model.
+  header names `max_tokens_unsupported`. A Claude model that has fallbacks gets 4096.
+- A document as text reaches the model. One as base64 reaches it where the provider takes
+  files. Where it does not, as on Amazon Bedrock and at Cohere, the header names `file`.
 
-Proof: `TestMessagesTranslationNamesWhatItLeavesOut`.
+Proof: `TestMessagesTranslationNamesWhatItLeavesOut`,
+`TestAMessagesLimitBelowOneBesideAChain`, `TestAMessageWithAnEmptyDocumentAloneHasAText`.
 
 **Who notices:** programs on Anthropic's SDK that use another provider's model. **What to
-do:** when the header names a document, send its text.
+do:** when the header names `document_unsupported` or `file`, send the text of the document.
 
 ### A refused or broken call says whether it was charged
 
