@@ -47,6 +47,7 @@ import {
 import {
   SHORT,
   VIEW_MS,
+  answeredWords,
   capital,
   caseCounts,
   caseResult,
@@ -208,6 +209,8 @@ export default function EvalStep({
   const started = attempt?.run ?? null;
   const made = loop.data?.eval ?? null;
   const paused = made?.status === "paused";
+  const answered = answeredWords(made, units);
+  const sampled = answered !== answeredWords(null, units);
   const cases = caseCounts(topic, lens);
   const confirming = open && loop.isSuccess && (!made || changing);
   // It answers every new session, so it runs at the project's rate.
@@ -384,7 +387,7 @@ export default function EvalStep({
       ? gone
       : before === "paused"
         ? `${gone} The eval before it is still there, paused.`
-        : `Undone. Another eval of “${topic.name}” is still there and goes on answering every new ${units.one}.`;
+        : `Undone. Another eval of “${topic.name}” is still there and goes on answering ${answeredWords(data.eval, units)}.`;
     enqueueSnackbar(text, { variant: "success", autoHideDuration: VIEW_MS });
   };
   const resume = async () => {
@@ -394,7 +397,7 @@ export default function EvalStep({
       // As the drawer says: what came while it was paused stays unanswered.
       await resumeLiveTask(made.id, { fromNow: true });
       await refresh();
-      enqueueSnackbar(`Resumed. It answers every new ${units.one} again.`, {
+      enqueueSnackbar(`Resumed. It answers ${answered} again.`, {
         variant: "success",
       });
     } catch {
@@ -418,7 +421,7 @@ export default function EvalStep({
     meta = "Paused";
     tip = paused
       ? `Paused: new ${units.many} are not answered. Click to resume it.`
-      : `Done. It answers every new ${units.one}. Click to view it.`;
+      : `Done. It answers ${answered}${sampled ? ", as set in Tasks" : ""}. Click to view it.`;
   } else if (filtered) {
     meta = "Whole topic only";
     tip = "An eval watches the whole topic. Clear filters to create one.";
@@ -427,10 +430,10 @@ export default function EvalStep({
     seed && made && seed !== passesWhenOf(made.question) ? seed : null;
   const saysPasses = passesWhenOf(made?.question);
 
-  const everyNew =
+  const priced = (words) =>
     plan?.perAnswer != null
-      ? `every new ${units.one} · ${creditCount(plan.perAnswer)} each`
-      : `every new ${units.one}`;
+      ? `${words} · ${creditCount(plan.perAnswer)} each`
+      : words;
 
   const rows = [
     { label: "Name", value: topic.name },
@@ -448,7 +451,7 @@ export default function EvalStep({
             ? "Not billed"
             : creditWords(plan.credits),
     },
-    { label: "Then", value: capital(everyNew) },
+    { label: "Then", value: priced(`Every new ${units.one}`) },
     ...(changing
       ? [
           {
@@ -468,6 +471,7 @@ export default function EvalStep({
         title="Create eval"
         meta={meta}
         done={Boolean(made) && !paused}
+        doneText={sampled ? `Answers ${answered}` : undefined}
         tip={tip}
         onClick={onClick}
         unavailable={loop.isLoading || (filtered && !made && !loop.isError)}
@@ -570,8 +574,8 @@ export default function EvalStep({
             {
               label: "Runs on",
               value: paused
-                ? `Nothing while paused; then ${everyNew}`
-                : `Every new ${units.one}`,
+                ? `Nothing while paused; then ${priced(answered)}`
+                : capital(answered),
             },
             { label: "Status", value: paused ? "Paused" : "Answering" },
             ...(made.answers_id

@@ -183,6 +183,14 @@ def _narrowed(filters) -> bool:
     )
 
 
+def _answered_share(task) -> float | None:
+    """How many of the new sessions a live task answers, in percent; None where
+    a sampling rule picks them. Tasks, where the step leads, can lower it."""
+    if task.sampling_policy:
+        return None
+    return 100.0 if task.sampling_rate is None else float(task.sampling_rate)
+
+
 def _question(config) -> str:
     asked = (config.config or {}).get("instant_eval")
     return str(asked.get("question") or "") if isinstance(asked, dict) else ""
@@ -203,8 +211,9 @@ def _live_answers(task) -> dict[str, Any]:
 
 
 def topic_eval(project, ids: list[str]) -> dict | None:
-    """The live eval that asks every new session a question first asked of the
-    topic: one that answers before a paused one, then the newest. ``run_id`` is
+    """The live eval that asks new sessions a question first asked of the topic:
+    one that answers before a paused one, one that answers them all before one
+    that answers a share (``sampling_rate``), then the newest. ``run_id`` is
     the run on the topic it was made with, while that still answers;
     ``answers_id`` the same run as long as Ask holds its answers; and
     ``shared`` whether the question was asked of another topic too, so stopping
@@ -218,10 +227,10 @@ def topic_eval(project, ids: list[str]) -> dict | None:
         .order_by("-created_at")
         .prefetch_related("evals")[:MAX_LIVE]
         if not _narrowed(task.filters)
-        and not task.sampling_policy
-        and task.sampling_rate in (None, 100)
     ]
-    live.sort(key=lambda task: task.status not in ANSWERING)
+    live.sort(
+        key=lambda task: (task.status not in ANSWERING, _answered_share(task) != 100)
+    )
     configs = list({config.id for task in live for config in task.evals.all()})
     if not configs:
         return None
@@ -276,6 +285,7 @@ def topic_eval(project, ids: list[str]) -> dict | None:
         "name": task.name or "",
         "status": task.status,
         "question": _question(config),
+        "sampling_rate": _answered_share(task),
         "run_id": str(made_with["id"]) if answering else None,
         "answers_id": str(made_with["id"])
         if made_with is not None and not made_with["deleted"]

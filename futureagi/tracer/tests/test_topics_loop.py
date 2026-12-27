@@ -190,7 +190,31 @@ class TestEval:
         )
         assert loop.loop_of(observe_project, refunds.id)["eval"]["id"] == str(live.id)
 
-    def test_one_that_is_gone_or_answers_only_some_sessions_is_none(
+    def test_one_whose_sampling_was_lowered_is_still_the_topics(
+        self, observe_project, eval_template
+    ):
+        refunds = _topics.topic(observe_project, "Refunds")
+        _, every = _eval_for(observe_project, eval_template, refunds)
+
+        def read():
+            found = loop.loop_of(observe_project, refunds.id)["eval"]
+            return found["id"], found["sampling_rate"]
+
+        assert read() == (str(every.id), 100)
+        EvalTask.objects.filter(id=every.id).update(sampling_rate=20)
+        assert read() == (str(every.id), 20)
+        # A rule of its own has no one rate.
+        EvalTask.objects.filter(id=every.id).update(sampling_policy={"rules": []})
+        assert read() == (str(every.id), None)
+
+        # One that answers them all comes first, though it is older.
+        _, older = _eval_for(observe_project, eval_template, refunds, text="Another?")
+        EvalTask.objects.filter(id=older.id).update(
+            created_at=timezone.now() - timedelta(days=2)
+        )
+        assert read() == (str(older.id), 100)
+
+    def test_one_that_is_gone_or_answers_other_sessions_is_none(
         self, observe_project, eval_template
     ):
         refunds = _topics.topic(observe_project, "Refunds")

@@ -833,6 +833,22 @@ describe("Create eval", () => {
     );
   });
 
+  it.each([
+    [20, "20% of new sessions"],
+    [null, "some new sessions"],
+  ])(
+    "keeps an eval whose sampling was lowered in Tasks (%s)",
+    async (sampling_rate, words) => {
+      h.made = { eval: { ...EVAL, sampling_rate } };
+      mount();
+      expect(tile("Create eval")).toHaveAttribute("data-step-done", "true");
+      expect(tile("Create eval")).toHaveTextContent(`Answers ${words}`);
+      fireEvent.click(tile("Create eval"));
+      const view = await drawer("Eval “Refund status”");
+      expect(view.textContent.toLowerCase()).toContain(`runs on${words}`);
+    },
+  );
+
   it("says before Undo which answers and which issue go with it", async () => {
     h.made = { eval: { ...EVAL, answers: 8, issues: ["E-BFBE86BA"] } };
     // The one it had taken the place of is there again.

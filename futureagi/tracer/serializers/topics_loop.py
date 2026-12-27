@@ -33,11 +33,14 @@ class TopicMakerSerializer(serializers.Serializer):
 
 
 class TopicLoopEvalSerializer(serializers.Serializer):
-    # The live task that asks every new session the topic's question.
+    # The live task that asks new sessions the topic's question.
     id = serializers.UUIDField()
     name = serializers.CharField(allow_blank=True)
     status = serializers.CharField()
     question = serializers.CharField(allow_blank=True)
+    # How many of the new sessions it answers, in percent; null where a
+    # sampling rule set in Tasks picks them.
+    sampling_rate = serializers.FloatField(allow_null=True)
     # The run of that question on the topic that still answers, or null.
     run_id = serializers.UUIDField(allow_null=True)
     # The run that holds the topic's answers in Ask, or null when it is gone.

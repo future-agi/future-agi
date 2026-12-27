@@ -318,6 +318,19 @@ export function seededPassesWhen(params) {
 export const evalQuestion = (name, passesWhen, lens, unit) =>
   `${evalPrefix(name, lens, unit)}${PASSES}${String(passesWhen ?? "").trim()}`;
 
+/**
+ * Which new sessions a live eval answers: "every new session", "20% of new
+ * sessions" once its sampling was lowered in Tasks, or "some new sessions"
+ * where a sampling rule picks them (`sampling_rate` null).
+ */
+export function answeredWords(made, units) {
+  const rate = made?.sampling_rate;
+  if (rate === null) return `some new ${units.many}`;
+  return Number.isFinite(rate) && rate < 100
+    ? `${rate}% of new ${units.many}`
+    : `every new ${units.one}`;
+}
+
 /** "Passes when" read back from a saved eval's question (or its task name). */
 export function passesWhenOf(text) {
   const at = String(text ?? "").indexOf(PASSES);
