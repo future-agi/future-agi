@@ -1002,6 +1002,17 @@ Proof: `TestRealtimeModelsHaveAModeOfTheirOwn`, `TestChooseAutoRealtime`.
 
 **Who notices:** clients that read `mode`. **What to do:** nothing.
 
+### Cohere reads words beside a tool call, and a tool that gave nothing back
+
+- A chat in which the model said something beside its tool call was answered 400 by Cohere.
+  The words go into Cohere's `tool_plan` now. That holds for a chat that began with another
+  provider's model, too.
+- So was a chat with an empty tool result. Cohere is told that the output is empty.
+
+Proof: `TestAToolHistoryIsWhatCohereReads`.
+
+**Who notices:** chats with tools that reach a Cohere model. **What to do:** nothing.
+
 ### The gateway replaces a log body that the platform would certainly cut
 
 - The platform keeps a request or answer body of up to 65,536 characters in a
