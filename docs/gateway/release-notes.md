@@ -111,6 +111,22 @@ Proof: `TestALateCallBookedAgainCountsOnce`, `TestALateCallBookedAgainCountsOnce
 `TestALateCallIsBookedForATimeAfterItsSettlement`,
 `TestTheLedgerSaysHowLongAgoACallWasSettled`.
 
+### A provider's 429 in a JSON form of its own reaches the caller as a 429
+
+- A provider in OpenAI's format can say that it has too many requests in a JSON form of its
+  own: Mistral does. The caller got 502 `upstream_error` for it. Now it gets 429
+  `rate_limit_error` with the provider's `Retry-After`, on `/v1/chat/completions`,
+  `/v1/messages` and `/v1/responses`, whole and as a stream. Azure is treated the same way.
+- As before, the caller gets 502 for a 429 whose body says nothing or is not JSON.
+- Which model or target is asked next did not change: that went by the provider's own
+  status before, too. A list of statuses for retries, or for taking a provider out of use,
+  that names 502 and not 429 no longer counts such an answer. The default lists name both.
+
+Proof: `TestAProvidersRateLimitKeepsItsStatus`, `TestIsRateLimited`.
+
+**Who notices:** callers of Mistral and of such providers, whose client can now tell a rate
+limit from an outage, and monitors that count 502 answers. **What to do:** nothing.
+
 ### A request that a model server refuses keeps its status
 
 - A provider in OpenAI's format can refuse a request in a JSON form of its own:
