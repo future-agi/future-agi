@@ -83,6 +83,7 @@ import {
   loadPageTopics,
   topicColumnDef,
 } from "src/sections/topics/explore/observe/topicColumnDef";
+import { useTopicLookupStore } from "src/sections/topics/explore/observe/observeTopicColumn";
 
 const getSessionGridThemeParams = (theme) => ({
   columnBorder: false,
@@ -452,6 +453,18 @@ const SessionGrid = React.forwardRef(
       () => (topicFilterLens ? { lens: topicFilterLens } : undefined),
       [topicFilterLens],
     );
+    // A session removed from that topic, or put back, stands in the list, and
+    // in its total, as it was read. The open session is walked through that
+    // list, so it is read again once it is closed, and on the first page: from
+    // another one it would leave the reader's place.
+    const moves = useTopicLookupStore((state) => state.moves[projectId] ?? 0);
+    const movesRead = useRef(moves);
+    useEffect(() => {
+      if (movesRead.current === moves) return;
+      if (openedFromTopic && (open || page > 1)) return;
+      movesRead.current = moves;
+      if (openedFromTopic) refreshGrid();
+    }, [moves, open, page, openedFromTopic, refreshGrid]);
 
     const [dateInterval] = useUrlState("dateInterval", "day");
 

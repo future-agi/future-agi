@@ -31,6 +31,9 @@ export const useTopicLookupStore = create(() => ({
   pending: {},
   // projectId → true once Topics refused to answer for it.
   unavailable: {},
+  // projectId → how many times somebody moved units between topics, or undid
+  // it, here: a list narrowed to a topic holds others then.
+  moves: {},
 }));
 
 let queued = new Map();
@@ -121,6 +124,11 @@ export function loadTopicsForUnits(projectId, unitIds) {
  */
 export function rereadTopics(projectId, unitIds) {
   const { entries, unavailable } = useTopicLookupStore.getState();
+  if (projectId && unitIds?.length) {
+    useTopicLookupStore.setState(({ moves }) => ({
+      moves: { ...moves, [projectId]: (moves[projectId] ?? 0) + 1 },
+    }));
+  }
   if (!projectId || unavailable[projectId]) return Promise.resolve();
   const known = [...new Set((unitIds || []).map(String))].filter(
     (id) => entries[keyOf(projectId, id)] !== undefined,
@@ -160,7 +168,12 @@ export function requestTopic(projectId, unitId) {
 export function resetTopicLookups() {
   queued = new Map();
   flushScheduled = false;
-  useTopicLookupStore.setState({ entries: {}, pending: {}, unavailable: {} });
+  useTopicLookupStore.setState({
+    entries: {},
+    pending: {},
+    unavailable: {},
+    moves: {},
+  });
 }
 
 /**
