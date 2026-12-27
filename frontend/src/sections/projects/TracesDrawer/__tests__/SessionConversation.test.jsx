@@ -445,12 +445,13 @@ describe("The search in the words", () => {
     return all;
   };
 
-  it("opens with the focus in its field and closes back to its button", async () => {
+  it("opens with the focus in its field and closes back to the words", async () => {
     await begin();
     expect(input()).toHaveFocus();
     fireEvent.keyDown(input(), { key: "Escape" });
     expect(screen.queryByTestId("session-search-input")).toBeNull();
-    expect(button("Search messages")).toHaveFocus();
+    // Space reads on, and does not open it again.
+    expect(document.querySelector(".talk")).toHaveFocus();
   });
 
   it("counts whatever the case and marks each place, in the order one reads", async () => {

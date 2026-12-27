@@ -728,12 +728,13 @@ const SessionScreen = React.forwardRef(function SessionScreen(
           ...screenActions,
           hasWords && { id: "find", text: "Search messages", onClick: find },
           // A run or a call is one trace, which has none.
-          isSession && total > 1 && {
-            id: "timeline",
-            text: "Timeline",
-            on: timeline,
-            onClick: () => setTimeline(!timeline),
-          },
+          isSession &&
+            total > 1 && {
+              id: "timeline",
+              text: "Timeline",
+              on: timeline,
+              onClick: () => setTimeline(!timeline),
+            },
           {
             id: "link",
             text: "Copy link",
