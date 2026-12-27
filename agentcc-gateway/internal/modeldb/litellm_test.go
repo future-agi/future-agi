@@ -453,6 +453,27 @@ func TestBundledModels_PriceModelsDevEntries(t *testing.T) {
 	}
 }
 
+// Perplexity sells other vendors' models at prices of its own. Its page no longer
+// lists these four, and a customer who still pins one keeps its cost and its budget.
+func TestBundledModels_PerplexityKeepsPricesOfOlderModels(t *testing.T) {
+	db := New(BundledModels, nil)
+	for model, want := range map[string]float64{ // USD for 1,000 tokens in and 1,000 out
+		"perplexity/google/gemini-2.5-flash":         0.0028,
+		"perplexity/google/gemini-2.5-pro":           0.01125,
+		"perplexity/google/gemini-3-pro-preview":     0.014,
+		"perplexity/xai/grok-4-1-fast-non-reasoning": 0.0007,
+	} {
+		p, ok := db.ProviderPricing(model, "perplexity", "perplexity")
+		if !ok || !p.HasPricing() {
+			t.Errorf("%s has no price", model)
+			continue
+		}
+		if got := p.Calculate(1000, 1000, CostOptions{}); math.Abs(got-want) > 1e-12 {
+			t.Errorf("%s: cost = %.6f, want %.6f", model, got, want)
+		}
+	}
+}
+
 func TestBundledModels_SafetyClassifiersMappedToModeration(t *testing.T) {
 	db := New(BundledModels, nil)
 	classifiers := []string{
