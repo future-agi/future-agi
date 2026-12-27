@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.20.0, sha256 `8755f674aa007e827aeb1b8338fb6c2e148f5f72daf5dfd2da04d74863a4d2c6`, built from commit `1e33b7fc8305127332a40c9a2a36a282e3dc8b1a`.
+This generation is bundle version 2026.12.27.0, sha256 `fcab001f32c5797efcda910f7fcd57abdda25d5fa4fd1f0cb29e47384ad5a4a7`, built from commit `d7f5c79d46294de5b98fa5222655d401343202f7`.
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -1420,4 +1420,4 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 
 ## Dead-host filtering (`dead-hosts.json`)
 
-Offline liveness filtering pruned 516 dead provider(s), re-elected 0 `defaultProvider` value(s), and marked 516 app(s) with no surviving reachable provider as coming soon.
+Offline liveness filtering pruned 513 dead provider(s), re-elected 0 `defaultProvider` value(s), and marked 510 app(s) with no surviving reachable provider as coming soon.

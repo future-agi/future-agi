@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.20.0",
-    "sha256": "8755f674aa007e827aeb1b8338fb6c2e148f5f72daf5dfd2da04d74863a4d2c6"
+    "version": "2026.12.27.0",
+    "sha256": "fcab001f32c5797efcda910f7fcd57abdda25d5fa4fd1f0cb29e47384ad5a4a7"
   },
   "servers": [
     {
@@ -1392,25 +1392,24 @@
       }
     },
     {
-      "catalogRef": "alteryx-cloud/vendor-mcp@1.0.0",
+      "catalogRef": "alteryx-cloud/vendor-mcp@2.0.0",
       "app": "alteryx-cloud",
       "provider": "vendor-mcp",
       "default": true,
       "kind": "vendor_mcp",
-      "auth": "api_key",
-      "credentialModes": ["shared"],
-      "credentialParts": [
-        {
-          "in": "header",
-          "name": "Authorization",
-          "secret": true,
-          "from": "customer"
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
+      "urlVariables": {
+        "region": {
+          "description": "Your Alteryx One region: us1, eu1 or au1.",
+          "pattern": "^(us1|eu1|au1)$",
+          "scope": "org"
         }
-      ],
+      },
       "server": {
-        "url": "https://mcp.alteryxcloud.com/v1",
+        "url": "https://{region}.alteryxcloud.com/mcp/v1",
         "transport": "http",
-        "catalog_ref": "alteryx-cloud/vendor-mcp@1.0.0"
+        "catalog_ref": "alteryx-cloud/vendor-mcp@2.0.0"
       }
     },
     {
@@ -2340,7 +2339,7 @@
       }
     },
     {
-      "catalogRef": "atlassian-remote-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "atlassian-remote-mcp/vendor-mcp@1.0.1",
       "app": "atlassian-remote-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -2358,7 +2357,7 @@
       "server": {
         "url": "https://mcp.atlassian.com/v1/sse",
         "transport": "http",
-        "catalog_ref": "atlassian-remote-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "atlassian-remote-mcp/vendor-mcp@1.0.1"
       }
     },
     {
@@ -3503,7 +3502,7 @@
       "catalogRef": "bamboohr/futureagi-rest@1.0.1",
       "app": "bamboohr",
       "provider": "futureagi-rest",
-      "default": true,
+      "default": false,
       "kind": "rest",
       "auth": "api_key",
       "credentialModes": ["shared"],
@@ -3519,6 +3518,27 @@
         "url": "https://{connectorsHost}/bamboohr/mcp",
         "transport": "http",
         "catalog_ref": "bamboohr/futureagi-rest@1.0.1"
+      }
+    },
+    {
+      "catalogRef": "bamboohr/mcp@1.0.0",
+      "app": "bamboohr",
+      "provider": "mcp",
+      "default": true,
+      "kind": "vendor_mcp",
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
+      "urlVariables": {
+        "subdomain": {
+          "description": "Your BambooHR subdomain, the part before .bamboohr.com in the address you sign in at.",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "scope": "org"
+        }
+      },
+      "server": {
+        "url": "https://{subdomain}.bamboohr.com/api/mcp",
+        "transport": "http",
+        "catalog_ref": "bamboohr/mcp@1.0.0"
       }
     },
     {
@@ -3960,7 +3980,7 @@
       }
     },
     {
-      "catalogRef": "bitbucket-remote-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "bitbucket-remote-mcp/vendor-mcp@1.0.1",
       "app": "bitbucket-remote-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -3978,7 +3998,7 @@
       "server": {
         "url": "https://mcp.bitbucket.org/mcp",
         "transport": "http",
-        "catalog_ref": "bitbucket-remote-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "bitbucket-remote-mcp/vendor-mcp@1.0.1"
       }
     },
     {
@@ -5524,7 +5544,7 @@
       }
     },
     {
-      "catalogRef": "captivate-fm/vendor-mcp@1.0.0",
+      "catalogRef": "captivate-fm/vendor-mcp@1.0.1",
       "app": "captivate-fm",
       "provider": "vendor-mcp",
       "default": true,
@@ -5542,7 +5562,7 @@
       "server": {
         "url": "https://mcp.captivate.fm/mcp",
         "transport": "http",
-        "catalog_ref": "captivate-fm/vendor-mcp@1.0.0"
+        "catalog_ref": "captivate-fm/vendor-mcp@1.0.1"
       }
     },
     {
@@ -5897,7 +5917,7 @@
       }
     },
     {
-      "catalogRef": "chargepoint-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "chargepoint-mcp/vendor-mcp@1.0.1",
       "app": "chargepoint-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -5915,7 +5935,7 @@
       "server": {
         "url": "https://mcp.chargepoint.com/mcp",
         "transport": "http",
-        "catalog_ref": "chargepoint-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "chargepoint-mcp/vendor-mcp@1.0.1"
       }
     },
     {
@@ -6729,7 +6749,7 @@
       }
     },
     {
-      "catalogRef": "cloudcannon/vendor-mcp@1.0.0",
+      "catalogRef": "cloudcannon/vendor-mcp@1.0.1",
       "app": "cloudcannon",
       "provider": "vendor-mcp",
       "default": true,
@@ -6747,7 +6767,7 @@
       "server": {
         "url": "https://mcp.cloudcannon.com/mcp",
         "transport": "http",
-        "catalog_ref": "cloudcannon/vendor-mcp@1.0.0"
+        "catalog_ref": "cloudcannon/vendor-mcp@1.0.1"
       }
     },
     {
@@ -8071,7 +8091,7 @@
       }
     },
     {
-      "catalogRef": "coralogix-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "coralogix-mcp/vendor-mcp@1.0.1",
       "app": "coralogix-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -8089,7 +8109,7 @@
       "server": {
         "url": "https://mcp.coralogix.com/mcp",
         "transport": "http",
-        "catalog_ref": "coralogix-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "coralogix-mcp/vendor-mcp@1.0.1"
       }
     },
     {
@@ -8159,7 +8179,7 @@
       }
     },
     {
-      "catalogRef": "cortex-idp-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "cortex-idp-mcp/vendor-mcp@1.1.0",
       "app": "cortex-idp-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -8175,9 +8195,9 @@
         }
       ],
       "server": {
-        "url": "https://mcp.getcortexapp.com/mcp",
+        "url": "https://mcp.cortex.io/mcp",
         "transport": "http",
-        "catalog_ref": "cortex-idp-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "cortex-idp-mcp/vendor-mcp@1.1.0"
       }
     },
     {
@@ -10702,25 +10722,17 @@
       }
     },
     {
-      "catalogRef": "drivetrain-fpa/vendor-mcp@1.0.0",
+      "catalogRef": "drivetrain-fpa/vendor-mcp@2.0.0",
       "app": "drivetrain-fpa",
       "provider": "vendor-mcp",
       "default": true,
       "kind": "vendor_mcp",
-      "auth": "api_key",
-      "credentialModes": ["shared"],
-      "credentialParts": [
-        {
-          "in": "header",
-          "name": "Authorization",
-          "secret": true,
-          "from": "customer"
-        }
-      ],
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
       "server": {
-        "url": "https://mcp.drivetrain.ai/mcp",
+        "url": "https://id.drivetrain.ai/drive/api/v1/public/atlas/sse",
         "transport": "http",
-        "catalog_ref": "drivetrain-fpa/vendor-mcp@1.0.0"
+        "catalog_ref": "drivetrain-fpa/vendor-mcp@2.0.0"
       }
     },
     {
@@ -11002,6 +11014,35 @@
       }
     },
     {
+      "catalogRef": "dynatrace/mcp@1.0.0",
+      "app": "dynatrace",
+      "provider": "mcp",
+      "default": true,
+      "kind": "vendor_mcp",
+      "auth": "api_key",
+      "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "Authorization",
+          "secret": true,
+          "from": "customer"
+        }
+      ],
+      "urlVariables": {
+        "environment": {
+          "description": "Your Dynatrace environment ID, the first part of the address you open Dynatrace with, such as abc12345.",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,62}$",
+          "scope": "org"
+        }
+      },
+      "server": {
+        "url": "https://{environment}.apps.dynatrace.com/platform-reserved/mcp-gateway/v0.1/servers/dynatrace-mcp/mcp",
+        "transport": "http",
+        "catalog_ref": "dynatrace/mcp@1.0.0"
+      }
+    },
+    {
       "catalogRef": "dyte/futureagi-rest@1.0.1",
       "app": "dyte",
       "provider": "futureagi-rest",
@@ -11112,7 +11153,7 @@
       }
     },
     {
-      "catalogRef": "ebanx/vendor-mcp@1.0.0",
+      "catalogRef": "ebanx/vendor-mcp@1.0.1",
       "app": "ebanx",
       "provider": "vendor-mcp",
       "default": true,
@@ -11130,7 +11171,7 @@
       "server": {
         "url": "https://mcp.ebanx.com/mcp",
         "transport": "http",
-        "catalog_ref": "ebanx/vendor-mcp@1.0.0"
+        "catalog_ref": "ebanx/vendor-mcp@1.0.1"
       }
     },
     {
@@ -11382,25 +11423,17 @@
       }
     },
     {
-      "catalogRef": "elementary-data/vendor-mcp@1.0.0",
+      "catalogRef": "elementary-data/vendor-mcp@2.0.0",
       "app": "elementary-data",
       "provider": "vendor-mcp",
       "default": true,
       "kind": "vendor_mcp",
-      "auth": "api_key",
-      "credentialModes": ["shared"],
-      "credentialParts": [
-        {
-          "in": "header",
-          "name": "Authorization",
-          "secret": true,
-          "from": "customer"
-        }
-      ],
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
       "server": {
-        "url": "https://mcp.elementary-data.com/v1",
+        "url": "https://prod.api.elementary-data.com/mcp",
         "transport": "http",
-        "catalog_ref": "elementary-data/vendor-mcp@1.0.0"
+        "catalog_ref": "elementary-data/vendor-mcp@2.0.0"
       }
     },
     {
@@ -11638,7 +11671,7 @@
       }
     },
     {
-      "catalogRef": "ensembl-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "ensembl-mcp/vendor-mcp@1.0.1",
       "app": "ensembl-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -11656,7 +11689,7 @@
       "server": {
         "url": "https://mcp.rest.ensembl.org/mcp",
         "transport": "http",
-        "catalog_ref": "ensembl-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "ensembl-mcp/vendor-mcp@1.0.1"
       }
     },
     {
@@ -12406,25 +12439,17 @@
       }
     },
     {
-      "catalogRef": "fastmail/vendor-mcp@1.0.0",
+      "catalogRef": "fastmail/vendor-mcp@2.0.0",
       "app": "fastmail",
       "provider": "vendor-mcp",
       "default": true,
       "kind": "vendor_mcp",
-      "auth": "api_key",
-      "credentialModes": ["shared"],
-      "credentialParts": [
-        {
-          "in": "header",
-          "name": "Authorization",
-          "secret": true,
-          "from": "customer"
-        }
-      ],
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
       "server": {
-        "url": "https://mcp.fastmail.com/mcp",
+        "url": "https://api.fastmail.com/mcp",
         "transport": "http",
-        "catalog_ref": "fastmail/vendor-mcp@1.0.0"
+        "catalog_ref": "fastmail/vendor-mcp@2.0.0"
       }
     },
     {
@@ -13324,25 +13349,17 @@
       }
     },
     {
-      "catalogRef": "forter/vendor-mcp@1.0.0",
+      "catalogRef": "forter/vendor-mcp@2.0.0",
       "app": "forter",
       "provider": "vendor-mcp",
       "default": true,
       "kind": "vendor_mcp",
-      "auth": "api_key",
-      "credentialModes": ["shared"],
-      "credentialParts": [
-        {
-          "in": "header",
-          "name": "Authorization",
-          "secret": true,
-          "from": "customer"
-        }
-      ],
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
       "server": {
-        "url": "https://mcp.forter.com/mcp",
+        "url": "https://mcp.forter.com/v1",
         "transport": "http",
-        "catalog_ref": "forter/vendor-mcp@1.0.0"
+        "catalog_ref": "forter/vendor-mcp@2.0.0"
       }
     },
     {
@@ -14104,7 +14121,7 @@
       }
     },
     {
-      "catalogRef": "gelato-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "gelato-mcp/vendor-mcp@1.0.1",
       "app": "gelato-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -14122,7 +14139,7 @@
       "server": {
         "url": "https://mcp.gelato.com/mcp",
         "transport": "http",
-        "catalog_ref": "gelato-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "gelato-mcp/vendor-mcp@1.0.1"
       }
     },
     {
@@ -14236,7 +14253,7 @@
       }
     },
     {
-      "catalogRef": "gep-smart/vendor-mcp@1.0.0",
+      "catalogRef": "gep-smart/vendor-mcp@1.0.1",
       "app": "gep-smart",
       "provider": "vendor-mcp",
       "default": true,
@@ -14254,7 +14271,7 @@
       "server": {
         "url": "https://mcp.gep.com/mcp",
         "transport": "http",
-        "catalog_ref": "gep-smart/vendor-mcp@1.0.0"
+        "catalog_ref": "gep-smart/vendor-mcp@1.0.1"
       }
     },
     {
@@ -16218,7 +16235,7 @@
       }
     },
     {
-      "catalogRef": "helplama/vendor-mcp@1.0.0",
+      "catalogRef": "helplama/vendor-mcp@1.0.1",
       "app": "helplama",
       "provider": "vendor-mcp",
       "default": true,
@@ -16236,7 +16253,7 @@
       "server": {
         "url": "https://mcp.helplama.com/mcp",
         "transport": "http",
-        "catalog_ref": "helplama/vendor-mcp@1.0.0"
+        "catalog_ref": "helplama/vendor-mcp@1.0.1"
       }
     },
     {
@@ -16838,7 +16855,7 @@
       }
     },
     {
-      "catalogRef": "hotglue/vendor-mcp@1.0.0",
+      "catalogRef": "hotglue/vendor-mcp@2.0.0",
       "app": "hotglue",
       "provider": "vendor-mcp",
       "default": true,
@@ -16848,15 +16865,15 @@
       "credentialParts": [
         {
           "in": "header",
-          "name": "x-api-key",
+          "name": "Authorization",
           "secret": true,
           "from": "customer"
         }
       ],
       "server": {
-        "url": "https://mcp.hotglue.xyz/v1",
+        "url": "https://mcp.hotglue.com/mcp",
         "transport": "http",
-        "catalog_ref": "hotglue/vendor-mcp@1.0.0"
+        "catalog_ref": "hotglue/vendor-mcp@2.0.0"
       }
     },
     {
@@ -18126,25 +18143,24 @@
       }
     },
     {
-      "catalogRef": "jfrog-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "jfrog-mcp/vendor-mcp@2.0.0",
       "app": "jfrog-mcp",
       "provider": "vendor-mcp",
       "default": true,
       "kind": "vendor_mcp",
-      "auth": "api_key",
-      "credentialModes": ["shared"],
-      "credentialParts": [
-        {
-          "in": "header",
-          "name": "Authorization",
-          "secret": true,
-          "from": "customer"
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
+      "urlVariables": {
+        "host": {
+          "description": "Your JFrog Platform host, such as company.jfrog.io.",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}\\.jfrog\\.io$",
+          "scope": "org"
         }
-      ],
+      },
       "server": {
-        "url": "https://mcp.jfrog.io/mcp",
+        "url": "https://{host}/mcp",
         "transport": "http",
-        "catalog_ref": "jfrog-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "jfrog-mcp/vendor-mcp@2.0.0"
       }
     },
     {
@@ -18372,7 +18388,7 @@
       }
     },
     {
-      "catalogRef": "justuno/vendor-mcp@1.0.0",
+      "catalogRef": "justuno/vendor-mcp@1.0.1",
       "app": "justuno",
       "provider": "vendor-mcp",
       "default": true,
@@ -18390,7 +18406,7 @@
       "server": {
         "url": "https://mcp.justuno.com/mcp",
         "transport": "http",
-        "catalog_ref": "justuno/vendor-mcp@1.0.0"
+        "catalog_ref": "justuno/vendor-mcp@1.0.1"
       }
     },
     {
@@ -18716,7 +18732,7 @@
       }
     },
     {
-      "catalogRef": "khan-academy-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "khan-academy-mcp/vendor-mcp@1.0.1",
       "app": "khan-academy-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -18734,7 +18750,7 @@
       "server": {
         "url": "https://mcp.khanacademy.org/mcp",
         "transport": "http",
-        "catalog_ref": "khan-academy-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "khan-academy-mcp/vendor-mcp@1.0.1"
       }
     },
     {
@@ -19159,6 +19175,20 @@
         "url": "https://mcp.krisp.ai/mcp",
         "transport": "http",
         "catalog_ref": "krisp/mcp@1.0.0"
+      }
+    },
+    {
+      "catalogRef": "krispcall/vendor-mcp@2.0.0",
+      "app": "krispcall",
+      "provider": "vendor-mcp",
+      "default": true,
+      "kind": "vendor_mcp",
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
+      "server": {
+        "url": "https://mcp.krispcall.com/mcp",
+        "transport": "http",
+        "catalog_ref": "krispcall/vendor-mcp@2.0.0"
       }
     },
     {
@@ -20399,7 +20429,7 @@
       "catalogRef": "looker/futureagi-rest@1.0.1",
       "app": "looker",
       "provider": "futureagi-rest",
-      "default": true,
+      "default": false,
       "kind": "rest",
       "auth": "api_key",
       "credentialModes": ["shared"],
@@ -20415,6 +20445,27 @@
         "url": "https://{connectorsHost}/looker/mcp",
         "transport": "http",
         "catalog_ref": "looker/futureagi-rest@1.0.1"
+      }
+    },
+    {
+      "catalogRef": "looker/mcp@1.0.0",
+      "app": "looker",
+      "provider": "mcp",
+      "default": true,
+      "kind": "vendor_mcp",
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
+      "urlVariables": {
+        "instance": {
+          "description": "The host of your Looker-hosted instance, such as company.cloud.looker.com or company.looker.app.",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}(\\.[a-z0-9-]{1,63}){0,3}\\.(looker\\.com|looker\\.app)$",
+          "scope": "org"
+        }
+      },
+      "server": {
+        "url": "https://{instance}/mcp",
+        "transport": "http",
+        "catalog_ref": "looker/mcp@1.0.0"
       }
     },
     {
@@ -20832,7 +20883,7 @@
       }
     },
     {
-      "catalogRef": "malomo/vendor-mcp@1.0.0",
+      "catalogRef": "malomo/vendor-mcp@1.0.1",
       "app": "malomo",
       "provider": "vendor-mcp",
       "default": true,
@@ -20850,7 +20901,7 @@
       "server": {
         "url": "https://mcp.gomalomo.com/mcp",
         "transport": "http",
-        "catalog_ref": "malomo/vendor-mcp@1.0.0"
+        "catalog_ref": "malomo/vendor-mcp@1.0.1"
       }
     },
     {
@@ -20953,6 +21004,40 @@
         "url": "https://{connectorsHost}/marinetraffic/mcp",
         "transport": "http",
         "catalog_ref": "marinetraffic/futureagi-rest@1.0.1"
+      }
+    },
+    {
+      "catalogRef": "marketo/mcp@1.0.0",
+      "app": "marketo",
+      "provider": "mcp",
+      "default": true,
+      "kind": "vendor_mcp",
+      "auth": "api_key",
+      "credentialModes": ["shared"],
+      "credentialParts": [
+        {
+          "in": "header",
+          "name": "X-Marketo-Client-Id",
+          "secret": false,
+          "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Marketo-Client-Secret",
+          "secret": true,
+          "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "X-Marketo-Munchkin-Id",
+          "secret": false,
+          "from": "customer"
+        }
+      ],
+      "server": {
+        "url": "https://marketo-mcp.adobe.io/mcp",
+        "transport": "http",
+        "catalog_ref": "marketo/mcp@1.0.0"
       }
     },
     {
@@ -22627,7 +22712,7 @@
       }
     },
     {
-      "catalogRef": "motherduck-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "motherduck-mcp/vendor-mcp@1.0.1",
       "app": "motherduck-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -22645,7 +22730,7 @@
       "server": {
         "url": "https://mcp.motherduck.com/mcp",
         "transport": "http",
-        "catalog_ref": "motherduck-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "motherduck-mcp/vendor-mcp@1.0.1"
       }
     },
     {
@@ -23249,6 +23334,27 @@
       }
     },
     {
+      "catalogRef": "netsuite/mcp@1.0.0",
+      "app": "netsuite",
+      "provider": "mcp",
+      "default": true,
+      "kind": "vendor_mcp",
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
+      "urlVariables": {
+        "accountId": {
+          "description": "Your NetSuite account ID in lowercase with a hyphen before sb or rp, such as 1234567 or 1234567-sb1.",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,40}$",
+          "scope": "org"
+        }
+      },
+      "server": {
+        "url": "https://{accountId}.suitetalk.api.netsuite.com/services/mcp/v1/all",
+        "transport": "http",
+        "catalog_ref": "netsuite/mcp@1.0.0"
+      }
+    },
+    {
       "catalogRef": "new-relic/api-key@1.0.0",
       "app": "new-relic",
       "provider": "api-key",
@@ -23447,7 +23553,7 @@
       }
     },
     {
-      "catalogRef": "nicereply/vendor-mcp@1.0.0",
+      "catalogRef": "nicereply/vendor-mcp@1.0.1",
       "app": "nicereply",
       "provider": "vendor-mcp",
       "default": true,
@@ -23465,7 +23571,7 @@
       "server": {
         "url": "https://mcp.nicereply.com/mcp",
         "transport": "http",
-        "catalog_ref": "nicereply/vendor-mcp@1.0.0"
+        "catalog_ref": "nicereply/vendor-mcp@1.0.1"
       }
     },
     {
@@ -24039,7 +24145,7 @@
       }
     },
     {
-      "catalogRef": "old-dominion-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "old-dominion-mcp/vendor-mcp@1.0.1",
       "app": "old-dominion-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -24057,7 +24163,7 @@
       "server": {
         "url": "https://mcp.odfl.com/mcp",
         "transport": "http",
-        "catalog_ref": "old-dominion-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "old-dominion-mcp/vendor-mcp@1.0.1"
       }
     },
     {
@@ -24317,7 +24423,7 @@
       }
     },
     {
-      "catalogRef": "onpay/vendor-mcp@1.0.0",
+      "catalogRef": "onpay/vendor-mcp@1.0.1",
       "app": "onpay",
       "provider": "vendor-mcp",
       "default": true,
@@ -24335,7 +24441,7 @@
       "server": {
         "url": "https://mcp.onpay.com/v1",
         "transport": "http",
-        "catalog_ref": "onpay/vendor-mcp@1.0.0"
+        "catalog_ref": "onpay/vendor-mcp@1.0.1"
       }
     },
     {
@@ -26631,6 +26737,20 @@
       }
     },
     {
+      "catalogRef": "plunk/vendor-mcp@2.0.0",
+      "app": "plunk",
+      "provider": "vendor-mcp",
+      "default": true,
+      "kind": "vendor_mcp",
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
+      "server": {
+        "url": "https://mcp.useplunk.com/mcp",
+        "transport": "http",
+        "catalog_ref": "plunk/vendor-mcp@2.0.0"
+      }
+    },
+    {
       "catalogRef": "plytix/futureagi-rest@1.0.1",
       "app": "plytix",
       "provider": "futureagi-rest",
@@ -26697,7 +26817,7 @@
       }
     },
     {
-      "catalogRef": "poe-api/vendor-mcp@1.0.0",
+      "catalogRef": "poe-api/vendor-mcp@1.0.1",
       "app": "poe-api",
       "provider": "vendor-mcp",
       "default": true,
@@ -26715,7 +26835,7 @@
       "server": {
         "url": "https://mcp.poe.com/v1",
         "transport": "http",
-        "catalog_ref": "poe-api/vendor-mcp@1.0.0"
+        "catalog_ref": "poe-api/vendor-mcp@1.0.1"
       }
     },
     {
@@ -27959,7 +28079,7 @@
       }
     },
     {
-      "catalogRef": "quantive-results/vendor-mcp@1.0.0",
+      "catalogRef": "quantive-results/vendor-mcp@1.0.1",
       "app": "quantive-results",
       "provider": "vendor-mcp",
       "default": true,
@@ -27977,7 +28097,7 @@
       "server": {
         "url": "https://mcp.quantive.com/v1",
         "transport": "http",
-        "catalog_ref": "quantive-results/vendor-mcp@1.0.0"
+        "catalog_ref": "quantive-results/vendor-mcp@1.0.1"
       }
     },
     {
@@ -28675,7 +28795,7 @@
       }
     },
     {
-      "catalogRef": "redis-cloud-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "redis-cloud-mcp/vendor-mcp@2.0.0",
       "app": "redis-cloud-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -28685,15 +28805,21 @@
       "credentialParts": [
         {
           "in": "header",
-          "name": "Authorization",
+          "name": "x-api-key",
+          "secret": true,
+          "from": "customer"
+        },
+        {
+          "in": "header",
+          "name": "x-api-secret-key",
           "secret": true,
           "from": "customer"
         }
       ],
       "server": {
-        "url": "https://mcp.redis.io/mcp",
+        "url": "https://cloud.mcp.redis.io/mcp",
         "transport": "http",
-        "catalog_ref": "redis-cloud-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "redis-cloud-mcp/vendor-mcp@2.0.0"
       }
     },
     {
@@ -28738,6 +28864,20 @@
         "url": "https://mcp.reducto.ai/mcp",
         "transport": "http",
         "catalog_ref": "reducto/api-key@1.0.0"
+      }
+    },
+    {
+      "catalogRef": "reducto/mcp@1.0.0",
+      "app": "reducto",
+      "provider": "mcp",
+      "default": false,
+      "kind": "vendor_mcp",
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
+      "server": {
+        "url": "https://api.workflows.reducto.ai/mcp",
+        "transport": "http",
+        "catalog_ref": "reducto/mcp@1.0.0"
       }
     },
     {
@@ -30627,7 +30767,7 @@
       }
     },
     {
-      "catalogRef": "searchspring/vendor-mcp@1.0.0",
+      "catalogRef": "searchspring/vendor-mcp@1.0.1",
       "app": "searchspring",
       "provider": "vendor-mcp",
       "default": true,
@@ -30645,7 +30785,7 @@
       "server": {
         "url": "https://mcp.searchspring.com/mcp",
         "transport": "http",
-        "catalog_ref": "searchspring/vendor-mcp@1.0.0"
+        "catalog_ref": "searchspring/vendor-mcp@1.0.1"
       }
     },
     {
@@ -30770,6 +30910,20 @@
         "url": "https://{connectorsHost}/securiti-ai/mcp",
         "transport": "http",
         "catalog_ref": "securiti-ai/futureagi-rest@1.0.1"
+      }
+    },
+    {
+      "catalogRef": "securityscorecard/vendor-mcp@2.0.0",
+      "app": "securityscorecard",
+      "provider": "vendor-mcp",
+      "default": true,
+      "kind": "vendor_mcp",
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
+      "server": {
+        "url": "https://mcp.securityscorecard.io/v1/mcp",
+        "transport": "http",
+        "catalog_ref": "securityscorecard/vendor-mcp@2.0.0"
       }
     },
     {
@@ -31237,7 +31391,7 @@
       }
     },
     {
-      "catalogRef": "sharefile/vendor-mcp@1.0.0",
+      "catalogRef": "sharefile/vendor-mcp@1.0.1",
       "app": "sharefile",
       "provider": "vendor-mcp",
       "default": true,
@@ -31255,7 +31409,7 @@
       "server": {
         "url": "https://mcp.sharefile.com/v1",
         "transport": "http",
-        "catalog_ref": "sharefile/vendor-mcp@1.0.0"
+        "catalog_ref": "sharefile/vendor-mcp@1.0.1"
       }
     },
     {
@@ -31681,7 +31835,7 @@
       }
     },
     {
-      "catalogRef": "simplecast/vendor-mcp@1.0.0",
+      "catalogRef": "simplecast/vendor-mcp@1.0.1",
       "app": "simplecast",
       "provider": "vendor-mcp",
       "default": true,
@@ -31699,7 +31853,7 @@
       "server": {
         "url": "https://mcp.simplecast.com/mcp",
         "transport": "http",
-        "catalog_ref": "simplecast/vendor-mcp@1.0.0"
+        "catalog_ref": "simplecast/vendor-mcp@1.0.1"
       }
     },
     {
@@ -32113,25 +32267,17 @@
       }
     },
     {
-      "catalogRef": "sleeknote/vendor-mcp@1.0.1",
+      "catalogRef": "sleeknote/vendor-mcp@2.0.0",
       "app": "sleeknote",
       "provider": "vendor-mcp",
       "default": true,
       "kind": "vendor_mcp",
-      "auth": "api_key",
-      "credentialModes": ["shared"],
-      "credentialParts": [
-        {
-          "in": "header",
-          "name": "X-Sleeknote-Key",
-          "secret": true,
-          "from": "customer"
-        }
-      ],
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
       "server": {
         "url": "https://mcp.sleeknote.com/mcp",
         "transport": "http",
-        "catalog_ref": "sleeknote/vendor-mcp@1.0.1"
+        "catalog_ref": "sleeknote/vendor-mcp@2.0.0"
       }
     },
     {
@@ -32421,7 +32567,7 @@
       }
     },
     {
-      "catalogRef": "snipcart/vendor-mcp@1.0.0",
+      "catalogRef": "snipcart/vendor-mcp@2.0.0",
       "app": "snipcart",
       "provider": "vendor-mcp",
       "default": true,
@@ -32431,15 +32577,15 @@
       "credentialParts": [
         {
           "in": "header",
-          "name": "Authorization",
+          "name": "X-Snipcart-Api-Key",
           "secret": true,
           "from": "customer"
         }
       ],
       "server": {
-        "url": "https://mcp.snipcart.com/mcp",
+        "url": "https://ai.snipcart.com/mcp",
         "transport": "http",
-        "catalog_ref": "snipcart/vendor-mcp@1.0.0"
+        "catalog_ref": "snipcart/vendor-mcp@2.0.0"
       }
     },
     {
@@ -33297,25 +33443,17 @@
       }
     },
     {
-      "catalogRef": "stack-ai/vendor-mcp@1.0.0",
+      "catalogRef": "stack-ai/vendor-mcp@2.0.0",
       "app": "stack-ai",
       "provider": "vendor-mcp",
       "default": true,
       "kind": "vendor_mcp",
-      "auth": "api_key",
-      "credentialModes": ["shared"],
-      "credentialParts": [
-        {
-          "in": "header",
-          "name": "Authorization",
-          "secret": true,
-          "from": "customer"
-        }
-      ],
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
       "server": {
-        "url": "https://mcp.stack-ai.com/v1",
+        "url": "https://mcp.stack.ai/mcp",
         "transport": "http",
-        "catalog_ref": "stack-ai/vendor-mcp@1.0.0"
+        "catalog_ref": "stack-ai/vendor-mcp@2.0.0"
       }
     },
     {
@@ -34175,25 +34313,24 @@
       }
     },
     {
-      "catalogRef": "synq-data/vendor-mcp@1.0.0",
+      "catalogRef": "synq-data/vendor-mcp@2.0.0",
       "app": "synq-data",
       "provider": "vendor-mcp",
       "default": true,
       "kind": "vendor_mcp",
-      "auth": "api_key",
-      "credentialModes": ["shared"],
-      "credentialParts": [
-        {
-          "in": "header",
-          "name": "Authorization",
-          "secret": true,
-          "from": "customer"
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
+      "urlVariables": {
+        "host": {
+          "description": "The MCP host of your Coalesce Quality region: mcp.synq.io (EU), mcp.us.synq.io or mcp.au.synq.io.",
+          "pattern": "^mcp(\\.(us|au))?\\.synq\\.io$",
+          "scope": "org"
         }
-      ],
+      },
       "server": {
-        "url": "https://mcp.synq.io/v1",
+        "url": "https://{host}/mcp",
         "transport": "http",
-        "catalog_ref": "synq-data/vendor-mcp@1.0.0"
+        "catalog_ref": "synq-data/vendor-mcp@2.0.0"
       }
     },
     {
@@ -35505,7 +35642,7 @@
       }
     },
     {
-      "catalogRef": "tonkean/vendor-mcp@1.0.0",
+      "catalogRef": "tonkean/vendor-mcp@1.0.1",
       "app": "tonkean",
       "provider": "vendor-mcp",
       "default": true,
@@ -35523,7 +35660,7 @@
       "server": {
         "url": "https://mcp.tonkean.com/v1",
         "transport": "http",
-        "catalog_ref": "tonkean/vendor-mcp@1.0.0"
+        "catalog_ref": "tonkean/vendor-mcp@1.0.1"
       }
     },
     {
@@ -36353,25 +36490,17 @@
       }
     },
     {
-      "catalogRef": "udemy-business-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "udemy-business-mcp/vendor-mcp@2.0.0",
       "app": "udemy-business-mcp",
       "provider": "vendor-mcp",
       "default": true,
       "kind": "vendor_mcp",
-      "auth": "api_key",
-      "credentialModes": ["shared"],
-      "credentialParts": [
-        {
-          "in": "header",
-          "name": "Authorization",
-          "secret": true,
-          "from": "customer"
-        }
-      ],
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
       "server": {
-        "url": "https://mcp.udemy.com/mcp",
+        "url": "https://api.udemy.com/mcp",
         "transport": "http",
-        "catalog_ref": "udemy-business-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "udemy-business-mcp/vendor-mcp@2.0.0"
       }
     },
     {
@@ -36785,25 +36914,17 @@
       }
     },
     {
-      "catalogRef": "usersnap/vendor-mcp@1.0.0",
+      "catalogRef": "usersnap/vendor-mcp@2.0.0",
       "app": "usersnap",
       "provider": "vendor-mcp",
       "default": true,
       "kind": "vendor_mcp",
-      "auth": "api_key",
-      "credentialModes": ["shared"],
-      "credentialParts": [
-        {
-          "in": "header",
-          "name": "X-API-Key",
-          "secret": true,
-          "from": "customer"
-        }
-      ],
+      "auth": "mcp_oauth",
+      "credentialModes": ["shared", "per_user"],
       "server": {
         "url": "https://mcp.usersnap.com/mcp",
         "transport": "http",
-        "catalog_ref": "usersnap/vendor-mcp@1.0.0"
+        "catalog_ref": "usersnap/vendor-mcp@2.0.0"
       }
     },
     {
@@ -37245,25 +37366,17 @@
       }
     },
     {
-      "catalogRef": "videosdk/vendor-mcp@1.0.0",
+      "catalogRef": "videosdk/vendor-mcp@2.0.0",
       "app": "videosdk",
       "provider": "vendor-mcp",
       "default": true,
       "kind": "vendor_mcp",
-      "auth": "api_key",
-      "credentialModes": ["shared"],
-      "credentialParts": [
-        {
-          "in": "header",
-          "name": "Authorization",
-          "secret": true,
-          "from": "customer"
-        }
-      ],
+      "auth": "none",
+      "credentialModes": ["none"],
       "server": {
-        "url": "https://mcp.videosdk.live/mcp",
+        "url": "https://docs.videosdk.live/mcp",
         "transport": "http",
-        "catalog_ref": "videosdk/vendor-mcp@1.0.0"
+        "catalog_ref": "videosdk/vendor-mcp@2.0.0"
       }
     },
     {
@@ -37747,7 +37860,7 @@
       }
     },
     {
-      "catalogRef": "when-i-work/vendor-mcp@1.0.0",
+      "catalogRef": "when-i-work/vendor-mcp@1.0.1",
       "app": "when-i-work",
       "provider": "vendor-mcp",
       "default": true,
@@ -37765,7 +37878,7 @@
       "server": {
         "url": "https://mcp.wheniwork.com/v1",
         "transport": "http",
-        "catalog_ref": "when-i-work/vendor-mcp@1.0.0"
+        "catalog_ref": "when-i-work/vendor-mcp@1.0.1"
       }
     },
     {
@@ -38007,7 +38120,7 @@
       }
     },
     {
-      "catalogRef": "wordware/vendor-mcp@1.0.0",
+      "catalogRef": "wordware/vendor-mcp@1.0.1",
       "app": "wordware",
       "provider": "vendor-mcp",
       "default": true,
@@ -38025,7 +38138,7 @@
       "server": {
         "url": "https://mcp.wordware.ai/v1",
         "transport": "http",
-        "catalog_ref": "wordware/vendor-mcp@1.0.0"
+        "catalog_ref": "wordware/vendor-mcp@1.0.1"
       }
     },
     {
@@ -38065,7 +38178,7 @@
       }
     },
     {
-      "catalogRef": "workboard/vendor-mcp@1.0.0",
+      "catalogRef": "workboard/vendor-mcp@2.0.0",
       "app": "workboard",
       "provider": "vendor-mcp",
       "default": true,
@@ -38080,10 +38193,17 @@
           "from": "customer"
         }
       ],
+      "urlVariables": {
+        "host": {
+          "description": "The host of your WorkBoard region: www.myworkboard.com or www.myworkboard.eu.",
+          "pattern": "^www\\.myworkboard\\.(com|eu)$",
+          "scope": "org"
+        }
+      },
       "server": {
-        "url": "https://mcp.workboard.com/v1",
+        "url": "https://{host}/wb/mcp",
         "transport": "http",
-        "catalog_ref": "workboard/vendor-mcp@1.0.0"
+        "catalog_ref": "workboard/vendor-mcp@2.0.0"
       }
     },
     {
