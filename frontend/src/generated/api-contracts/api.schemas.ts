@@ -73372,8 +73372,8 @@ export interface ObserveDatasetApi {
    */
   name: string;
   readonly organization?: string;
-  model_type?: ObserveDatasetApiModelType;
-  source?: ObserveDatasetApiSource;
+  readonly model_type?: ObserveDatasetApiModelType;
+  readonly source?: ObserveDatasetApiSource;
   readonly user?: string;
 }
 

@@ -5,9 +5,11 @@ import structlog
 from django.conf import settings
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from model_hub.models.choices import (
@@ -119,6 +121,33 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             queryset = queryset.filter(name__icontains=name)
 
         return queryset
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        organization = _request_organization(request)
+        workspace = _request_workspace(request)
+        if workspace is None and not self._no_workspace_read_allowed(request):
+            return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
+        try:
+            dataset = create_new_dataset(
+                serializer.validated_data["name"],
+                organization,
+                workspace,
+                str(request.user.id),
+            )
+        except DatasetLimitCheckFailed:
+            return dataset_limit_check_failed_response()
+        except DatasetLimitReached as reached:
+            if send_dataset_limit_alert is not None:
+                send_dataset_limit_alert(organization, reached.limit)
+            return dataset_limit_reached_response()
+        except ValueError as e:
+            return self._gm.bad_request(str(e))
+        data = self.get_serializer(dataset).data
+        return Response(
+            data, status=status.HTTP_201_CREATED, headers=self.get_success_headers(data)
+        )
 
     def _export_scope(self, request, organization, workspace):
         """The scope the export worker re-checks before it writes, or None when

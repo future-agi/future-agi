@@ -262,9 +262,18 @@ def observe_spans(db, observe_project, session_trace):
 class TestDatasetRootCrudAPI:
     """Tests for generated /tracer/dataset/ root CRUD aliases."""
 
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_root_create_uses_request_scope_and_defaults_observe_source(
-        self, auth_client, organization, workspace, user, other_organization, other_user
+        self,
+        mock_check_allowed,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        other_organization,
+        other_user,
     ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         response = auth_client.post(
             "/tracer/dataset/",
             {
@@ -290,6 +299,134 @@ class TestDatasetRootCrudAPI:
             name="Root CRUD Observe Dataset",
             organization=other_organization,
         ).exists()
+
+    @pytest.mark.requires_ee
+    def test_root_create_refuses_when_dataset_limit_reached(
+        self, auth_client, organization
+    ):
+        with (
+            patch(
+                "tracer.views.dataset.check_if_dataset_creation_is_allowed"
+            ) as mock_check,
+            patch("ee.usage.utils.usage_entries.call_websocket") as websocket,
+        ):
+            mock_check.return_value = DatasetLimitCheck(
+                DatasetLimitOutcome.LIMIT_REACHED, limit=3
+            )
+            response = auth_client.post(
+                "/tracer/dataset/",
+                {"name": "Over Limit Root Dataset"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        assert response.json()["message"] == get_error_message(
+            "DATASET_CREATE_LIMIT_REACHED"
+        )
+        websocket.assert_called_once()
+        assert websocket.call_args.args[0] == str(organization.id)
+        assert not Dataset.no_workspace_objects.filter(
+            name="Over Limit Root Dataset", organization=organization
+        ).exists()
+
+    @pytest.mark.requires_ee
+    def test_root_create_answers_503_when_limit_unverified(
+        self, auth_client, organization
+    ):
+        with patch(
+            "tracer.views.dataset.check_if_dataset_creation_is_allowed"
+        ) as mock_check:
+            mock_check.return_value = DatasetLimitCheck(DatasetLimitOutcome.UNVERIFIED)
+            response = auth_client.post(
+                "/tracer/dataset/",
+                {"name": "Unverified Limit Root Dataset"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.json().get("code") == "DATASET_LIMIT_CHECK_FAILED"
+        assert not Dataset.no_workspace_objects.filter(
+            name="Unverified Limit Root Dataset", organization=organization
+        ).exists()
+
+    def test_root_create_without_workspace_is_refused(self, auth_client, organization):
+        with (
+            patch("tracer.views.dataset._request_workspace", return_value=None),
+            patch(
+                "tracer.views.dataset.DatasetView._no_workspace_read_allowed",
+                return_value=False,
+            ),
+        ):
+            response = auth_client.post(
+                "/tracer/dataset/",
+                {"name": "No Workspace Root Dataset"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert get_error_message("PROJECT_NOT_FOUND") in str(response.json())
+        assert not Dataset.no_workspace_objects.filter(
+            name="No Workspace Root Dataset", organization=organization
+        ).exists()
+
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_root_create_rejects_duplicate_name_in_workspace(
+        self, mock_check_allowed, auth_client, organization, workspace
+    ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        first = auth_client.post(
+            "/tracer/dataset/", {"name": "Duplicate Root Name"}, format="json"
+        )
+        assert first.status_code == status.HTTP_201_CREATED
+
+        second = auth_client.post(
+            "/tracer/dataset/", {"name": "Duplicate Root Name"}, format="json"
+        )
+        assert second.status_code == status.HTTP_400_BAD_REQUEST
+        assert (
+            Dataset.no_workspace_objects.filter(
+                name="Duplicate Root Name",
+                organization=organization,
+                workspace=workspace,
+            ).count()
+            == 1
+        )
+
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_root_create_ignores_client_source_and_model_type(
+        self, mock_check_allowed, auth_client
+    ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        response = auth_client.post(
+            "/tracer/dataset/",
+            {
+                "name": "Server Owned Fields Dataset",
+                "source": DatasetSourceChoices.SDK.value,
+                "model_type": ModelTypes.BINARY_CLASSIFICATION.value,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        data = get_result(response)
+        stored = Dataset.no_workspace_objects.get(id=data["id"])
+        assert stored.source == DatasetSourceChoices.OBSERVE.value
+        assert stored.model_type == ModelTypes.GENERATIVE_LLM.value
+
+    def test_root_patch_cannot_change_source_or_model_type(self, auth_client, dataset):
+        response = auth_client.patch(
+            f"/tracer/dataset/{dataset.id}/",
+            {
+                "source": DatasetSourceChoices.SDK.value,
+                "model_type": ModelTypes.BINARY_CLASSIFICATION.value,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        dataset.refresh_from_db()
+        assert dataset.source == DatasetSourceChoices.OBSERVE.value
+        assert dataset.model_type == ModelTypes.GENERATIVE_LLM.value
 
     def test_root_list_detail_update_and_delete_are_request_scoped(
         self,
