@@ -44,8 +44,10 @@ const baseFormValues = (overrides = {}) => ({
   auto_threshold_time_window: 1440,
   critical_threshold_value: 50,
   warning_threshold_value: 20,
-  notification_type: "email",
-  notification_emails: ["alerts@example.test"],
+  notification: {
+    method: "email",
+    emails: ["alerts@example.test"],
+  },
   ...overrides,
 });
 
@@ -187,10 +189,10 @@ describe("AlertSettingsForm threshold swap on type switch", () => {
 
     await waitFor(() => {
       expect(
-        document.querySelector('input[name="critical_threshold_value"]').value,
+        document.querySelector('[data-alert-field="critical-threshold-value"]')?.value,
       ).toBe("20");
       expect(
-        document.querySelector('input[name="warning_threshold_value"]').value,
+        document.querySelector('[data-alert-field="warning-threshold-value"]')?.value,
       ).toBe("50");
     });
 
@@ -198,10 +200,10 @@ describe("AlertSettingsForm threshold swap on type switch", () => {
 
     await waitFor(() => {
       expect(
-        document.querySelector('input[name="critical_threshold_value"]').value,
+        document.querySelector('[data-alert-field="critical-threshold-value"]')?.value,
       ).toBe("50");
       expect(
-        document.querySelector('input[name="warning_threshold_value"]').value,
+        document.querySelector('[data-alert-field="warning-threshold-value"]')?.value,
       ).toBe("20");
     });
     expect(setCriticalValue).toHaveBeenCalledWith(50);

@@ -288,7 +288,7 @@ describe("Choice-thresholded evals gate the preview graph on a chosen label", ()
     evaluations = [evaluation],
     { dirty = true } = {},
   ) => {
-    // savedAlert carries valid thresholds (less_than, 5 < 12), so the only
+    // savedAlert carries valid thresholds (percentage_change less_than, 12 > 5), so the only
     // variable under test is whether a choice is present.
     const detail = {
       ...baseSavedAlert,
