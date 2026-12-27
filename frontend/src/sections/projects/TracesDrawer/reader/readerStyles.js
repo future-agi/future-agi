@@ -674,6 +674,8 @@ const words = {
     width: 16,
     height: 16,
     color: "status.danger.fg",
+    // As the line itself: red only where something in the turn supports it.
+    "&.off": { color: strongIcon },
     "&::after": spread("-5px"),
   },
   // The row of turns stands under the claim's line while that is there.

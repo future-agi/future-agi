@@ -601,7 +601,7 @@ function Reply({
         <IconPress
           icon="solar:danger-circle-linear"
           size={16}
-          className="sign"
+          className={here.red ? "sign" : "sign off"}
           name={here.text}
           onClick={() => act.go(turn.index, "reply")}
         />
