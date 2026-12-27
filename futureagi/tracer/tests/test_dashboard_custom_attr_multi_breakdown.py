@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tracer.services.clickhouse.query_builders.dashboard import (
+from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
 from tracer.tests.test_recording_value_surfaces_gate import (
@@ -87,14 +87,14 @@ def test_custom_attribute_two_field_breakdown_joins_both_dimensions():
 
     assert "concat(toString(" in sql
     expected_tail = (
-        ", ' / ', toString(span_attr_str[%(_custom_bd_key_0)s])) AS breakdown_value"
+        ", ' / ', toString(attrs_string[%(_custom_bd_key_0)s])) AS breakdown_value"
     )
     assert expected_tail in sql
     assert "GROUP BY time_bucket, breakdown_value" in sql
     assert "ORDER BY time_bucket, breakdown_value" in sql
     assert params["custom_metric_attr_key"] == "customer.score"
     assert params["_custom_bd_key_0"] == "customer.region"
-    assert "mapContains(span_attr_str, %(_custom_bd_key_0)s)" in sql
+    assert "mapContains(attrs_string, %(_custom_bd_key_0)s)" in sql
 
     slots = builder._breakdown_slots_for_metric(builder.metric_info(metric))
     assert len(slots) == 2
@@ -121,8 +121,8 @@ def test_custom_attribute_two_custom_breakdowns_preserve_both_params():
     sql, params = builder.build_metric_query(builder.metrics[0])
 
     assert (
-        "concat(toString(span_attr_str[%(_custom_bd_key_0)s]), ' / ', "
-        "toString(span_attr_str[%(_custom_bd_key_1)s])) AS breakdown_value"
+        "concat(toString(attrs_string[%(_custom_bd_key_0)s]), ' / ', "
+        "toString(attrs_string[%(_custom_bd_key_1)s])) AS breakdown_value"
     ) in sql
     assert params["_custom_bd_key_0"] == "customer.tier"
     assert params["_custom_bd_key_1"] == "customer.region"
