@@ -220,7 +220,7 @@ class TopicSessionsOutcomesSerializer(serializers.Serializer):
     """How many units ended each way."""
 
     resolved = serializers.IntegerField()
-    partial = serializers.IntegerField()
+    partial = serializers.IntegerField()  # type: ignore[assignment]  # the API field is named partial, as BaseSerializer's own
     escalated = serializers.IntegerField()
     unresolved = serializers.IntegerField()
     unclear = serializers.IntegerField()
