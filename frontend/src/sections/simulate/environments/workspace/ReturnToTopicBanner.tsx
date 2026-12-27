@@ -88,7 +88,7 @@ export default function ReturnToTopicBanner({
   const state = buildState({ buildStatus, status });
   const adds = context.waits && state === "ready";
   // Where the step goes on, not only the page.
-  const goesOn = adds || environmentId === CONNECTING_AGENT;
+  const goesOn = environmentId === CONNECTING_AGENT;
 
   return (
     <Stack
@@ -117,17 +117,29 @@ export default function ReturnToTopicBanner({
       >
         {wordsOf(context, state, linkedProjectId)}
       </Typography>
-      <Button
-        size="small"
-        variant={adds ? "contained" : "outlined"}
-        color={adds ? "primary" : "inherit"}
-        onClick={() =>
-          leave(goesOn ? topicStepHref(context.href) : context.href)
-        }
-        sx={{ flexShrink: 0 }}
-      >
-        {adds ? "Add them" : "Back to topic"}
-      </Button>
+      {adds ? (
+        <Button
+          size="small"
+          variant="contained"
+          color="primary"
+          onClick={() => leave(topicStepHref(context.href))}
+          sx={{ flexShrink: 0 }}
+        >
+          Add them
+        </Button>
+      ) : (
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          onClick={() =>
+            leave(goesOn ? topicStepHref(context.href) : context.href)
+          }
+          sx={{ flexShrink: 0 }}
+        >
+          Back to topic
+        </Button>
+      )}
       <IconButton
         size="small"
         aria-label="Dismiss"
