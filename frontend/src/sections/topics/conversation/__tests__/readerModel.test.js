@@ -466,6 +466,9 @@ describe("what the page checks itself", () => {
       "#include <stdio.h>\n\nint main() {\n    int a = 5;\n    print(a);\n    return 0;\n}";
     const asked = `${other}\nWhat does it print?`;
     expect(pastedCode(model, asked)).toEqual([0, other.length + 1]);
+    // The agent repeats only its beginning: all of it is code.
+    const more = `${code.slice(0, 5).join("\n")}\n\nfunction last() {\n  a = 1;\n  b = 2;\n  c = 3;\n  go(a, b, c);\n}`;
+    expect(pastedCode(model, more)).toEqual([0, more.length]);
     // Prose with a few of the same signs is prose.
     const prose = `Two things;\nI would like this;\nif you can.\nFor me it is\nimportant that it works.\nThanks {name}`;
     expect(pastedCode(model, prose)).toBeNull();

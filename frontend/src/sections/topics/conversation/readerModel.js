@@ -727,12 +727,15 @@ export function pastedCode(model, text) {
     (line) => model.codes.has(line.trimEnd()) || TRACE.test(line),
   );
   const known = is.filter(Boolean).length > 2;
-  const found = known
-    ? [is.indexOf(true), is.lastIndexOf(true)]
-    : looksLikeCode(lines);
-  if (!found) return null;
+  const looks = looksLikeCode(lines);
+  if (!known && !looks) return null;
+  let [first, last] = known ? [is.indexOf(true), is.lastIndexOf(true)] : looks;
+  // The agent may have only a part of the code in its own.
+  if (looks && looks[0] <= last + 1 && looks[1] >= first - 1) {
+    first = Math.min(first, looks[0]);
+    last = Math.max(last, looks[1]);
+  }
   const length = (list) => list.join("\n").length;
-  const [first, last] = found;
   const from = first ? length(lines.slice(0, first)) + 1 : 0;
   const to = from + length(lines.slice(first, last + 1));
   return [from, Math.min(text.length, to + 1)];
