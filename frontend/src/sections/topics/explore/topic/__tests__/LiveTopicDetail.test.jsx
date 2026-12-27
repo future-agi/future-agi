@@ -2909,13 +2909,17 @@ describe("live topic conversations", () => {
     });
     expect(body).not.toHaveProperty("into");
     const moved = await within(section).findByTestId("topic-card-moved");
-    expect(within(moved).getByText("Moved out")).toBeVisible();
+    expect(within(moved).getByText("Removed")).toBeVisible();
     expect(within(section).queryByText("Where is my refund?")).toBeNull();
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Moved out. Topics learns from this.",
-      expect.objectContaining({ variant: "success" }),
+      "Removed from Refund status. Future sorting learns from this.",
+      expect.objectContaining({ variant: "success", autoHideDuration: 20000 }),
     );
     fireEvent.click(within(moved).getByRole("button", { name: "Undo" }));
+    // It says so until the server answers, and is pressed once.
+    const undoing = within(moved).getByRole("button", { name: "Undoing…" });
+    expect(undoing).toBeDisabled();
+    fireEvent.click(undoing);
     await waitFor(() =>
       expect(h.undo).toHaveBeenCalledWith({
         project_id: "p1",
@@ -2927,6 +2931,7 @@ describe("live topic conversations", () => {
       expect(within(section).queryByTestId("topic-card-moved")).toBeNull(),
     );
     expect(within(section).getByText("Where is my refund?")).toBeVisible();
+    expect(h.undo).toHaveBeenCalledTimes(1);
   });
 
   it("offers no × to someone who can't change topics", () => {

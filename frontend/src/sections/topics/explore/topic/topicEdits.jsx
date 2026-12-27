@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useState } from "react";
+import PropTypes from "prop-types";
 import { Button } from "@mui/material";
 import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { editErrorText, postTopicEdit, undoTopicEdit } from "../api/editsApi";
@@ -65,9 +66,26 @@ export async function undoTopicChange({
  *
  * `lasting` keeps the message (and its Undo) up for LASTING_MS: a split or
  * merge shows its result elsewhere only once the topics re-sort, so its
- * Undo must outlast that.
+ * Undo must outlast that; and a session moved out is gone from its topic.
  */
 export const LASTING_MS = 20000;
+
+// Says that the undo is on its way until the server answers, and is pressed
+// once.
+function UndoButton({ onUndo }) {
+  const [busy, setBusy] = useState(false);
+  const undo = async () => {
+    setBusy(true);
+    await onUndo();
+    setBusy(false);
+  };
+  return (
+    <Button color="inherit" size="small" disabled={busy} onClick={undo}>
+      {busy ? "Undoing…" : "Undo"}
+    </Button>
+  );
+}
+UndoButton.propTypes = { onUndo: PropTypes.func.isRequired };
 
 export async function runTopicEdit({
   client,
@@ -99,7 +117,8 @@ export async function runTopicEdit({
   onDone?.(result);
   const editId = result?.undo?.edit_id;
   const undo = async (key) => {
-    closeSnackbar(key);
+    // What is drawn at once needs no word that it is on its way.
+    if (optimistic) closeSnackbar(key);
     optimistic?.revert();
     const undone = await undoTopicChange({
       client,
@@ -107,9 +126,14 @@ export async function runTopicEdit({
       lens,
       editId,
       unitIds,
-      onUndone,
+      onUndone: () => {
+        closeSnackbar(key);
+        onUndone?.();
+      },
     });
-    if (!undone) optimistic?.apply();
+    if (undone) return;
+    closeSnackbar(key);
+    optimistic?.apply();
   };
   // A topic the change made (an added one) opens from the toast too.
   const made = result?.topic_ids?.[0];
@@ -133,11 +157,7 @@ export async function runTopicEdit({
                   Open topic
                 </Button>
               )}
-              {editId && (
-                <Button color="inherit" size="small" onClick={() => undo(key)}>
-                  Undo
-                </Button>
-              )}
+              {editId && <UndoButton onUndo={() => undo(key)} />}
             </>
           ),
         }

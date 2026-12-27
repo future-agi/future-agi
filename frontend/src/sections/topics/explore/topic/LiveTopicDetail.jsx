@@ -1391,7 +1391,7 @@ function ScopedTopic({
   const alertable =
     canRun && !cohort && (topic.sessions > 0 || Boolean(data.alert));
   // Moving a conversation out keeps the cards in place (their read is left
-  // as it is) so its card can say "Moved out" while the counts refresh.
+  // as it is) so its card can say "Removed" while the counts refresh.
   const forget = (unitId) =>
     setMoved((current) => {
       const next = { ...current };
@@ -1402,7 +1402,8 @@ function ScopedTopic({
     edit(
       { op: "move_session", unit_ids: [item.unit_id] },
       {
-        message: "Moved out. Topics learns from this.",
+        message: `Removed from ${topic.name}. Future sorting learns from this.`,
+        lasting: true,
         skip: ["sessions"],
         onDone: (result) =>
           setMoved((current) => ({
@@ -1414,8 +1415,8 @@ function ScopedTopic({
     );
   const undoMove = (unitId) => {
     const editId = moved[unitId];
-    if (typeof editId !== "string") return;
-    undoTopicChange({
+    if (typeof editId !== "string") return null;
+    return undoTopicChange({
       client,
       projectId,
       lens,
