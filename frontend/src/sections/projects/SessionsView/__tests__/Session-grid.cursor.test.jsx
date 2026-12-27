@@ -1044,6 +1044,24 @@ describe("SessionGrid walked through from an open session", () => {
     expect(walk()).toMatchObject({ nextId: "session-26" });
   });
 
+  it("does not read the next page again with every refresh of the first one", async () => {
+    render(grid());
+    answer(1, 25);
+    const first = await showPage(1);
+    await press(first, 25);
+    answer(26, 50);
+    await readOn();
+    act(() => window.dispatchEvent(new CustomEvent("observe-refresh")));
+    answer(1, 25);
+    await showPage(1);
+    await readOn();
+    expect(getMock).toHaveBeenCalledTimes(3);
+    expect(walk()).toMatchObject({ index: 24, nextId: "session-26" });
+    // Further up the rows of the grid are enough again.
+    await go("session-20");
+    expect(walk()).toMatchObject({ index: 19, nextId: "session-21" });
+  });
+
   it("goes on by itself when the list is read again while the next page is on its way", async () => {
     render(grid());
     answer(1, 25);

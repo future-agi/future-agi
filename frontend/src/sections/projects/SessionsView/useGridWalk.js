@@ -148,13 +148,19 @@ export default function useGridWalk({ shownId, isCurrent, readAlone, onOpen }) {
   }, []);
 
   // Rows that were read again are walked through as soon as the open session
-  // is among them.
+  // is among them. Near the end of a page that is refreshed over and over the
+  // ones that know more are kept, or each time the next page would be read.
   const list = useMemo(() => {
     if (!opened || !inGrid) return opened;
     if (inGrid.id === opened.id) return inGrid;
-    return inGrid.key === opened.key && placeOf(inGrid, shownId)
-      ? inGrid
-      : opened;
+    const place = inGrid.key === opened.key && placeOf(inGrid, shownId);
+    if (!place) return opened;
+    const was = placeOf(opened, shownId);
+    const knowsMore =
+      was &&
+      missingBelow(opened, was) === null &&
+      missingBelow(inGrid, place) !== null;
+    return knowsMore ? opened : inGrid;
   }, [opened, inGrid, shownId]);
   useEffect(() => {
     if (list !== opened) setOpened(list);

@@ -342,7 +342,7 @@ const SessionGrid = React.forwardRef(
       // is gone when the grid was turned to another page: then it is the
       // marked row's.
       setTimeout(() => {
-        if (document.activeElement !== document.body) return;
+        if (gridElementRef.current?.contains(document.activeElement)) return;
         withLiveGridApi(gridApiRef?.current?.api, (api) => {
           const index = api.getRowNode?.(shownId)?.rowIndex;
           const column = api
