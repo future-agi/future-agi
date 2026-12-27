@@ -31,6 +31,11 @@ from tracer.models.observe_media import ObserveMedia
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
+from tracer.models.trace_investigation import (
+    TraceInvestigationJob,
+    TraceInvestigationJobState,
+)
+from tracer.models.trace_scan import TraceScanConfig
 from tracer.models.trace_session import TraceSession
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
@@ -194,6 +199,12 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
         ExportSchedule.objects.filter(project__in=projects, enabled=True).update(
             enabled=False, updated_at=now
         )
+        TraceScanConfig.no_workspace_objects.filter(
+            project__in=projects, enabled=True
+        ).update(enabled=False, updated_at=now)
+        TraceInvestigationJob.no_workspace_objects.filter(
+            project__in=projects, state=TraceInvestigationJobState.WAITING
+        ).update(state=TraceInvestigationJobState.CANCELLED, updated_at=now)
         soft_delete_media(
             ObserveMedia.no_workspace_objects.filter(project__in=projects), now
         )

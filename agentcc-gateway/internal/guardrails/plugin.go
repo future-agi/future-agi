@@ -64,6 +64,9 @@ type GuardrailPlugin struct {
 
 	// standIn marks a plugin built by NewStandInPlugin.
 	standIn bool
+
+	// modelRefusals has the keys that logFirstModelRefusal has logged.
+	modelRefusals sync.Map
 }
 
 // NewPlugin creates a new guardrail pipeline plugin.

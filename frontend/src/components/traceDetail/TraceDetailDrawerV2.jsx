@@ -26,6 +26,10 @@ import {
 import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
+import {
+  getTraceDetailErrorMessage,
+  isSpanLimitTraceError,
+} from "src/api/project/trace-detail-error";
 import { endActionTimer, startActionTimer } from "src/utils/actionTimer";
 import { useSharedIssueTrace } from "src/api/shared-links";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -612,6 +616,7 @@ const TraceDetailDrawerV2 = ({
   const canDeleteTraces = useCanDeleteTraces();
   const { canEdit } = useObserveProjectPermissions();
   const canWrite = !readOnly && canEdit;
+  const viewsReadOnly = !canWrite;
   const [deleteTraceOpen, setDeleteTraceOpen] = useState(false);
   const deletable = Boolean(allowDelete && !readOnly && traceId && projectId);
 
@@ -769,6 +774,8 @@ const TraceDetailDrawerV2 = ({
           config: v.config,
           visibility: v.visibility,
           tabType: "imagine",
+          canClose: !viewsReadOnly && v.can_delete !== false,
+          canDelete: !viewsReadOnly && v.can_delete !== false,
         });
       });
     // Include the unsaved Imagine tab so it appears in the toolbar with a close button
@@ -843,7 +850,9 @@ const TraceDetailDrawerV2 = ({
       return;
     }
     // Skip auto-save for imagine tabs (they save via their own Save View button)
-    if (isImagineActive) return;
+    if (isImagineActive || viewsReadOnly) return;
+    const activeView = customViews.find((v) => v.id === activeDrawerTab);
+    if (activeView && activeView.can_edit === false) return;
     // For custom tabs, auto-save to backend (debounced)
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
@@ -1539,28 +1548,35 @@ const TraceDetailDrawerV2 = ({
           tabs={toolbarTabs}
           activeTabId={inCall ? CALL_TAB.id : activeDrawerTab}
           readOnly={readOnly}
+          canManageViews={!viewsReadOnly}
           onTabChange={handleToolbarTabChange}
           onCloseTab={handleCloseTab}
           onCreateTab={handleCreateView}
           onCreateImagineTab={handleCreateImagineTab}
-          onReorderTabs={(orderedIds) => {
-            // orderedIds are the new order for imagine tabs only. Merge with the
-            // other saved views (non-imagine) so their positions are preserved.
-            const imagineIdSet = new Set(orderedIds);
-            const imaginePosById = Object.fromEntries(
-              orderedIds.map((id, i) => [id, i]),
-            );
-            const allViews = customViews;
-            const nonImagine = allViews.filter((v) => !imagineIdSet.has(v.id));
-            const merged = [
-              ...nonImagine.map((v, i) => ({ id: v.id, position: i })),
-              ...orderedIds.map((id) => ({
-                id,
-                position: nonImagine.length + imaginePosById[id],
-              })),
-            ];
-            reorderSavedViews({ project_id: projectId, order: merged });
-          }}
+          onReorderTabs={
+            viewsReadOnly
+              ? undefined
+              : (orderedIds) => {
+                  // orderedIds are the new order for imagine tabs only. Merge with the
+                  // other saved views (non-imagine) so their positions are preserved.
+                  const imagineIdSet = new Set(orderedIds);
+                  const imaginePosById = Object.fromEntries(
+                    orderedIds.map((id, i) => [id, i]),
+                  );
+                  const allViews = customViews;
+                  const nonImagine = allViews.filter(
+                    (v) => !imagineIdSet.has(v.id),
+                  );
+                  const merged = [
+                    ...nonImagine.map((v, i) => ({ id: v.id, position: i })),
+                    ...orderedIds.map((id) => ({
+                      id,
+                      position: nonImagine.length + imaginePosById[id],
+                    })),
+                  ];
+                  reorderSavedViews({ project_id: projectId, order: merged });
+                }
+          }
           onFilterOpen={(e) => setFilterAnchorEl(e?.currentTarget || e)}
           onDisplayOpen={(el) => setDisplayAnchorEl(el)}
           hasActiveFilter={spanFilters.length > 0}
@@ -1588,7 +1604,7 @@ const TraceDetailDrawerV2 = ({
             showAgentGraph={showAgentGraph}
             onToggleAgentGraph={() => setShowAgentGraph((prev) => !prev)}
             onResetView={handleResetView}
-            hideSetDefault={readOnly}
+            hideSetDefault={viewsReadOnly}
           />
         )}
 
@@ -1768,8 +1784,13 @@ const TraceDetailDrawerV2 = ({
             <Box sx={{ p: 3, width: "100%" }}>
               {(() => {
                 const statusCode = error?.statusCode;
+                const isSpanLimit = isSpanLimitTraceError(error);
+                const spanLimitMessage = isSpanLimit
+                  ? getTraceDetailErrorMessage(error)
+                  : "";
                 const isRetryableError =
                   !accessDenied &&
+                  !isSpanLimit &&
                   statusCode !== 400 &&
                   statusCode !== 401 &&
                   statusCode !== 403 &&
@@ -1791,15 +1812,18 @@ const TraceDetailDrawerV2 = ({
                     }
                   >
                     <AlertTitle>Unable to load trace</AlertTitle>
-                    {statusCode === 401
-                      ? "Sign in again to view this trace."
-                      : statusCode === 403
-                        ? "You do not have permission to view this trace. Ask your workspace administrator for access."
-                        : statusCode === 404
-                          ? "This trace is no longer available or cannot be accessed from this view. Return to the trace list and select another trace."
-                          : statusCode === 503
-                            ? "The trace service is unavailable. Try again. If this continues, ask your administrator to check service availability and trace size limits."
-                            : "The trace could not be loaded. Try again, or contact your administrator if the problem continues."}
+                    {isSpanLimit
+                      ? spanLimitMessage ||
+                        "This trace has more than 1,000 spans and cannot be opened in trace details. Filter the span list by this trace ID to view its spans."
+                      : statusCode === 401
+                        ? "Sign in again to view this trace."
+                        : statusCode === 403
+                          ? "You do not have permission to view this trace. Ask your workspace administrator for access."
+                          : statusCode === 404
+                            ? "This trace is no longer available or cannot be accessed from this view. Return to the trace list and select another trace."
+                            : statusCode === 503
+                              ? "The trace service is unavailable. Try again. If this continues, ask your administrator to check service availability and trace size limits."
+                              : "The trace could not be loaded. Try again, or contact your administrator if the problem continues."}
                   </Alert>
                 );
               })()}
@@ -1810,6 +1834,7 @@ const TraceDetailDrawerV2 = ({
               projectId={projectId}
               traceData={{ trace: data?.trace, spans: rawSpans, summary, graph }}
               readOnly={activeDrawerTab !== "__new_imagine__"}
+              canSave={!viewsReadOnly}
               savedViewId={
                 activeDrawerTab !== "__new_imagine__" ? activeDrawerTab : null
               }

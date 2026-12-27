@@ -13,6 +13,7 @@ import {
   formatUtcBucketTimestamp,
   fromAxisConfigPayload,
   getAggColumnLabel,
+  getBucketDateFormat,
   getDistributionConfigError,
   getExactDashboardResult,
   getDashboardMetricSeriesState,
@@ -2462,5 +2463,48 @@ describe("getTableDateFormat", () => {
     expect(getTableDateFormat("month")).toBe("MMM yyyy");
     expect(getTableDateFormat("day")).toBe("MMM d");
     expect(getTableDateFormat(undefined)).toBe("MMM d");
+  });
+});
+
+describe("getBucketDateFormat", () => {
+  it("distinguishes hourly and minute buckets in tooltip and export variants", () => {
+    const t0 = Date.UTC(2026, 11, 23, 9, 0, 0);
+    const t1 = Date.UTC(2026, 11, 23, 10, 0, 0);
+
+    const hourTooltipFmt = getBucketDateFormat("hour");
+    expect(formatUtcBucketTimestamp(t0, hourTooltipFmt)).toBe(
+      "Dec 23, 2026 09:00",
+    );
+    expect(formatUtcBucketTimestamp(t1, hourTooltipFmt)).toBe(
+      "Dec 23, 2026 10:00",
+    );
+
+    const minExportFmt = getBucketDateFormat("minute", { variant: "export" });
+    expect(formatUtcBucketTimestamp(t0, minExportFmt)).toBe("2026-12-23 09:00");
+    expect(formatUtcBucketTimestamp(t1, minExportFmt)).toBe("2026-12-23 10:00");
+
+    expect(getBucketDateFormat("day")).toBe("MMM dd, yyyy");
+    expect(getBucketDateFormat("day", { variant: "export" })).toBe(
+      "yyyy-MM-dd",
+    );
+    expect(getBucketDateFormat("month")).toBe("MMM yyyy");
+    expect(getBucketDateFormat("month", { variant: "export" })).toBe("yyyy-MM");
+    expect(formatUtcBucketTimestamp(t0, "yyyy-MM")).toBe("2026-12");
+  });
+
+  it("maps compact table formats and normalizes missing/uppercase granularity", () => {
+    expect(getBucketDateFormat("minute", { variant: "compact" })).toBe("HH:mm");
+    expect(getBucketDateFormat("hour", { variant: "compact" })).toBe(
+      "MMM d, HH:mm",
+    );
+    expect(getBucketDateFormat("week", { variant: "compact" })).toBe(
+      "'W'w MMM d",
+    );
+    expect(getBucketDateFormat("month", { variant: "compact" })).toBe(
+      "MMM yyyy",
+    );
+    expect(getBucketDateFormat("day", { variant: "compact" })).toBe("MMM d");
+    expect(getBucketDateFormat(undefined)).toBe("MMM dd, yyyy");
+    expect(getBucketDateFormat("HOUR")).toBe("MMM d, yyyy HH:mm");
   });
 });

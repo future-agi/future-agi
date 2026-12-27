@@ -129,6 +129,9 @@ func fill(t *testing.T, v reflect.Value) {
 		v.SetBytes([]byte(`{"text" : [ "<b>" ]}`))
 		return
 	}
+	if v.Type() == reflect.TypeFor[ToolWords]() {
+		return // it fills itself, and a copy has none
+	}
 	switch v.Kind() {
 	case reflect.String:
 		v.SetString("text <b>")
