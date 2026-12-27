@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,23 +28,31 @@ type tokenLimits struct {
 
 func newTokenLimits(t *testing.T, rl tenant.RateLimitConfig, keyTPM int) tokenLimits {
 	t.Helper()
-	limiter := ratelimitplugin.NewRateLimiter()
-	t.Cleanup(limiter.Stop)
-	return newTokenLimitsOn(t, limiter, rl, keyTPM)
+	return tokenLimitsOf(t, rl, config.AuthKeyConfig{RateLimitTPM: keyTPM}, 0)
 }
 
-func newTokenLimitsOn(t *testing.T, limiter ratelimitplugin.Limiter, rl tenant.RateLimitConfig, keyTPM int) tokenLimits {
+// tokenLimitsOf is newTokenLimits for a key with other limits of its own, on a node with a
+// limit for each key.
+func tokenLimitsOf(t *testing.T, rl tenant.RateLimitConfig, key config.AuthKeyConfig, nodeRPM int) tokenLimits {
+	t.Helper()
+	limiter := ratelimitplugin.NewRateLimiter()
+	t.Cleanup(limiter.Stop)
+	return tokenLimitsOn(t, limiter, rl, key, nodeRPM)
+}
+
+func tokenLimitsOn(t *testing.T, limiter ratelimitplugin.Limiter, rl tenant.RateLimitConfig, key config.AuthKeyConfig, nodeRPM int) tokenLimits {
 	t.Helper()
 	rl.Enabled = true
 	tenants := tenant.NewStore()
 	if err := tenants.Set("org-t", &tenant.OrgConfig{RateLimiting: &rl}); err != nil {
 		t.Fatal(err)
 	}
-	keys := auth.NewKeyStore(config.AuthConfig{Enabled: true, Keys: []config.AuthKeyConfig{{Name: "k", Key: "sk-token-limits", RateLimitTPM: keyTPM}}})
-	p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, keys, limiter)
+	key.Name, key.Key = "k", "sk-token-limits"
+	keys := auth.NewKeyStore(config.AuthConfig{Enabled: true, Keys: []config.AuthKeyConfig{key}})
+	p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true, GlobalRPM: nodeRPM}, keys, limiter)
 	t.Cleanup(p.Stop)
 	p.SetTenantStore(tenants)
-	return tokenLimits{t, p, keys.Authenticate("sk-token-limits")}
+	return tokenLimits{t, p, keys.Authenticate(key.Key)}
 }
 
 func (l tokenLimits) call(prompt string, maxTokens int) *models.RequestContext {
@@ -229,7 +239,7 @@ func TestAKeysOwnTokensAreCountedByEachReplica(t *testing.T) {
 		t.Cleanup(func() { _ = client.Close() })
 		local := ratelimitplugin.NewRateLimiter()
 		t.Cleanup(local.Stop)
-		return newTokenLimitsOn(t, redisstate.NewRateLimiter(client, local, prefix), tenant.RateLimitConfig{}, 1000)
+		return tokenLimitsOn(t, redisstate.NewRateLimiter(client, local, prefix), tenant.RateLimitConfig{}, config.AuthKeyConfig{RateLimitTPM: 1000}, 0)
 	}
 	one, other := replica(), replica()
 	rc := one.call("hello", 32000)
@@ -242,5 +252,133 @@ func TestAKeysOwnTokensAreCountedByEachReplica(t *testing.T) {
 	}
 	if refused := other.begins(other.call("hello", 32000)); refused != nil {
 		t.Errorf("the other replica: %v", refused)
+	}
+}
+
+// The limits of a key itself, and the node's for each key, have one count whatever the key
+// calls: chats, embeddings and what the organization's limits do not count.
+func TestAKeysOwnRequestsHaveOneCount(t *testing.T) {
+	kinds := []string{"chat", "embedding", "speech", "image"}
+	for name, tc := range map[string]struct {
+		limits    tenant.RateLimitConfig
+		own, node int
+		field     string
+	}{
+		"its own":                        {tenant.RateLimitConfig{GlobalRPM: 1000}, 4, 0, "rate_limit_rpm"},
+		"its own, tokens of the org":     {tenant.RateLimitConfig{GlobalTPM: 100000}, 4, 0, "rate_limit_rpm"},
+		"its own, a limit by its name":   {tenant.RateLimitConfig{Keys: map[string]*tenant.RateLimitBucket{"k": {RPS: 1000}}}, 4, 0, "rate_limit_rpm"},
+		"its own, by estimate":           {tenant.RateLimitConfig{GlobalRPM: 1000, DefaultOutputTokens: 1}, 4, 0, "rate_limit_rpm"},
+		"its own, nothing of the org":    {tenant.RateLimitConfig{}, 4, 0, "rate_limit_rpm"},
+		"the node's":                     {tenant.RateLimitConfig{GlobalRPM: 1000}, 0, 4, "rate_limiting.global_rpm"},
+		"the node's, a limit of a team":  {tenant.RateLimitConfig{Teams: map[string]*tenant.RateLimitBucket{"team-1": {RPM: 1000}}}, 0, 4, "rate_limiting.global_rpm"},
+		"the node's, nothing of the org": {tenant.RateLimitConfig{}, 0, 4, "rate_limiting.global_rpm"},
+	} {
+		for first := range kinds {
+			t.Run(name+", "+kinds[first]+" first", func(t *testing.T) {
+				l := tokenLimitsOf(t, tc.limits, config.AuthKeyConfig{RateLimitRPM: tc.own}, tc.node)
+				for i := range 8 {
+					rc := l.call("hello", 0)
+					rc.Metadata["auth_key_name"] = "k"
+					if rc.EndpointType = kinds[(first+i)%len(kinds)]; rc.EndpointType != "chat" {
+						rc.Request = nil
+					}
+					refused := l.begins(rc)
+					if (refused == nil) != (i < 4) || refused != nil && *refused.Param != tc.field {
+						t.Fatalf("call %d, %s: %+v; want 4 answered", i, rc.EndpointType, refused)
+					}
+				}
+			})
+		}
+	}
+
+	l := tokenLimitsOf(t, tenant.RateLimitConfig{GlobalRPM: 1000}, config.AuthKeyConfig{RateLimitRPM: 20}, 0)
+	var answered atomic.Int32
+	var all sync.WaitGroup
+	for i := range 80 {
+		rc := l.call("hello", 0)
+		if rc.EndpointType = kinds[i%len(kinds)]; rc.EndpointType != "chat" {
+			rc.Request = nil
+		}
+		all.Go(func() {
+			if l.begins(rc) == nil {
+				answered.Add(1)
+			}
+		})
+	}
+	if all.Wait(); answered.Load() != 20 {
+		t.Errorf("%d of 80 calls at once are answered, want 20", answered.Load())
+	}
+}
+
+// A stream of /v1/completions that ended without the provider's usage, as when its client
+// left, keeps what it held, as in v1.68, and a key's own tokens do not count it.
+func TestACompletionStreamThatIsLeft(t *testing.T) {
+	estimated, measured := &models.Usage{TotalTokens: 20, Estimated: true}, &models.Usage{TotalTokens: 20}
+	for name, tc := range map[string]struct {
+		endpoint string
+		stream   bool
+		usage    *models.Usage
+		limits   tenant.RateLimitConfig
+		left     string // of 3000 tokens; "" for what it held
+	}{
+		"left":          {"completion", true, estimated, tenant.RateLimitConfig{}, ""},
+		"ended":         {"completion", true, measured, tenant.RateLimitConfig{}, "2980"},
+		"whole":         {"completion", false, estimated, tenant.RateLimitConfig{}, "2980"},
+		"a chat":        {"chat", true, estimated, tenant.RateLimitConfig{}, "2980"},
+		"it had to fit": {"completion", true, estimated, tenant.RateLimitConfig{DefaultOutputTokens: 1}, "2980"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.limits.GlobalTPM = 3000
+			l := newTokenLimits(t, tc.limits, 0)
+			rc := l.call("hello", 500)
+			rc.EndpointType, rc.IsStream = tc.endpoint, tc.stream
+			if refused := l.begins(rc); refused != nil {
+				t.Fatal(refused)
+			}
+			held := headerMap(rc)["x-ratelimit-remaining-tokens"]
+			rc.Response = &models.ChatCompletionResponse{Usage: tc.usage}
+			l.plugin.ProcessResponse(t.Context(), rc)
+			if tc.left == "" {
+				tc.left = held
+			}
+			if left := headerMap(rc)["x-ratelimit-remaining-tokens"]; left != tc.left || held == "2980" {
+				t.Errorf("%s of 3000 tokens are left, want %s; it held to %s", left, tc.left, held)
+			}
+		})
+	}
+	l := newTokenLimits(t, tenant.RateLimitConfig{}, 3000)
+	rc := l.call("hello", 500)
+	rc.EndpointType, rc.IsStream = "completion", true
+	if refused := l.begins(rc); refused != nil {
+		t.Fatal(refused)
+	}
+	rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{TotalTokens: 4000, Estimated: true}}
+	l.plugin.ProcessResponse(t.Context(), rc)
+	if refused := l.begins(l.call("hello", 500)); refused != nil {
+		t.Errorf("a key's own limit counts an estimate: %v", refused)
+	}
+}
+
+// What is left of a key's own tokens is said again when the call is done.
+func TestTheTokensLeftOfAKeysOwnLimit(t *testing.T) {
+	l := newTokenLimits(t, tenant.RateLimitConfig{GlobalRPM: 100}, 3000)
+	for i, want := range []string{"2300", "1600", "900", "200", "0"} {
+		rc := l.call("hello", 32000)
+		if refused := l.begins(rc); refused != nil {
+			t.Fatal(refused)
+		}
+		l.ends(rc, 700)
+		if h := headerMap(rc); h["x-ratelimit-limit-tokens"] != "3000" || h["x-ratelimit-remaining-tokens"] != want || rc.Metadata["ratelimit_tokens_remaining"] != want {
+			t.Errorf("after call %d: %s of %s are left, want %s", i+1, h["x-ratelimit-remaining-tokens"], h["x-ratelimit-limit-tokens"], want)
+		}
+	}
+	l = newTokenLimits(t, tenant.RateLimitConfig{GlobalTPM: 9000}, 3000) // the organization's are in the headers then
+	rc := l.call("hello", 32000)
+	if refused := l.begins(rc); refused != nil {
+		t.Fatal(refused)
+	}
+	l.ends(rc, 700)
+	if h := headerMap(rc); h["x-ratelimit-limit-tokens"] != "9000" || h["x-ratelimit-remaining-tokens"] != "8300" {
+		t.Errorf("beside the organization's limit: %s of %s are left, want 8300 of 9000", h["x-ratelimit-remaining-tokens"], h["x-ratelimit-limit-tokens"])
 	}
 }

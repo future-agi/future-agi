@@ -304,17 +304,31 @@ func TestR7PerUserRPMThroughGateway(t *testing.T) {
 	}
 }
 
-// per_model_rpm=1: the model named with its provider is the same model.
-func TestR7PerModelRPMThroughGatewayWithProviderInTheName(t *testing.T) {
+// per_model_rpm=1 counts each name that requests send.
+func TestR7PerModelRPMThroughGatewayOfEachName(t *testing.T) {
 	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, PerModelRPM: 1}, 2)
+	for _, model := range []string{"openai/" + r7Model, r7Model, r7Model + ":floor"} {
+		r7Want(t, model+" via key1", g.chatModel(model, g.keys[0], "", nil), http.StatusOK, "")
+		r7Want(t, model+" via key2", g.chatModel(model, g.keys[1], "", nil), http.StatusTooManyRequests, "per_model_rpm")
+	}
+}
+
+// r7EachModel is a limit for each model, by which its names count together.
+func r7EachModel(rpm int) *tenant.RateLimitConfig {
+	return &tenant.RateLimitConfig{Enabled: true, Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{RPM: rpm}}}
+}
+
+// One request a minute for each model: named with its provider it is the same model.
+func TestR7PerModelRPMThroughGatewayWithProviderInTheName(t *testing.T) {
+	g := newR7Gateway(t, r7EachModel(1), 2)
 	r7Want(t, "openai/"+r7Model+" via key1", g.chatModel("openai/"+r7Model, g.keys[0], "", nil), http.StatusOK, "")
 	r7Want(t, r7Model+" via key2", g.chat(g.keys[1], "", nil), http.StatusTooManyRequests, "per_model_rpm")
 }
 
-// per_model_rpm=2, two providers of one organization serve the model, and each key
+// Two requests for each model, two providers of one organization serve the model, and each key
 // names its own: neither uses up the count of the other.
 func TestR7PerModelRPMThroughGatewayOfTwoNamedProviders(t *testing.T) {
-	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, PerModelRPM: 2}, 2, r7WithSecondProvider())
+	g := newR7Gateway(t, r7EachModel(2), 2, r7WithSecondProvider())
 	for i, name := range []string{"openai/" + r7Model, "openai-eu/" + r7Model} {
 		for range 2 {
 			r7Want(t, name, g.chatModel(name, g.keys[i], "", nil), http.StatusOK, "")
@@ -328,7 +342,7 @@ func TestR7PerModelRPMThroughGatewayOfTwoNamedProviders(t *testing.T) {
 // second.
 func TestR7PerModelRPMThroughGatewayOfAModelAnotherProviderLists(t *testing.T) {
 	name := "openai/" + r7Model
-	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, PerModelRPM: 2}, 2, r7WithRouter())
+	g := newR7Gateway(t, r7EachModel(2), 2, r7WithRouter())
 	for i, model := range []string{name, r7Model} {
 		for range 2 {
 			r7Want(t, model, g.chatModel(model, g.keys[i], "", nil), http.StatusOK, "")
@@ -346,7 +360,7 @@ func TestR7PerModelRPMThroughGatewayOfAModelAnotherProviderLists(t *testing.T) {
 
 // Routing serves <model>:floor with the same model, so it counts as that model.
 func TestR7PerModelRPMThroughGatewayWithAnEnding(t *testing.T) {
-	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, PerModelRPM: 1}, 2)
+	g := newR7Gateway(t, r7EachModel(1), 2)
 	r7Want(t, r7Model+":floor via key1", g.chatModel(r7Model+":floor", g.keys[0], "", nil), http.StatusOK, "")
 	r7Want(t, r7Model+" via key2", g.chat(g.keys[1], "", nil), http.StatusTooManyRequests, "per_model_rpm")
 }

@@ -163,7 +163,10 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
                 limit that holds it is spent for the minute. Embeddings
                 (/v1/embeddings), images, audio (/v1/audio), rerank, search,
                 OCR, Assistants, video, realtime and scheduled requests are not
-                counted or limited by this section.
+                counted or limited by this section. Limits set in the
+                configuration&apos;s JSON for a team, key, user, model or
+                provider also count embeddings, and with a limit of users every
+                route reads the user from the header.
               </Typography>
               <Typography typography="s1" color="text.secondary">
                 Limits count per minute; gateway replicas share the counts when
@@ -171,13 +174,14 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
                 minute&apos;s tokens are under the limit, whatever its size, and
                 the tokens it used are counted when it finishes. So one request
                 can take the minute over the limit, and the next one is refused.
-                While a chat request runs, its prompt and its max_tokens are
-                held against the limits of the organization, so requests at the
-                same time can be refused. A refused request gets 429: on chat
-                completions, completions and Responses it is rate_limit_exceeded
-                naming the field that refused it, with Retry-After; on Anthropic
-                Messages and Gemini it is that API&apos;s own error, whose
-                message names the field and the seconds to wait.
+                While a request that the gateway reads as chat runs, its prompt
+                and its max_tokens are held against the limits of the
+                organization, so requests at the same time can be refused. A
+                refused request gets 429: on chat completions, completions and
+                Responses it is rate_limit_exceeded naming the field that
+                refused it, with Retry-After; on Anthropic Messages and Gemini
+                it is that API&apos;s own error, whose message names the field
+                and the seconds to wait.
               </Typography>
               <Typography typography="s1" color="text.secondary">
                 When output tokens assumed per request is set, a request is let
@@ -246,7 +250,7 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
                 {...field}
                 label="RPM per model"
                 field="per_model_rpm"
-                help={`Each model's ${COUNTED} from every key of the organization, counted separately. gpt-4o and openai/gpt-4o count as one model when openai serves both. The model at another provider, named in full, has its own count.`}
+                help={`Each model's ${COUNTED} from every key of the organization, counted separately by the model name the request sends.`}
               />
               <LimitField
                 {...field}

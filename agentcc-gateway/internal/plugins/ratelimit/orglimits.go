@@ -100,12 +100,15 @@ type requestState struct {
 	providerHold              *ProviderHold
 	providerRejectionRecorded bool
 	chargesKey                bool // the key's own token limit counts what the call uses
+	keyLeft                   int  // what was left of it before
+	showsKey                  bool // and is in the headers: no other token limit holds
 }
 
 type requestHold struct {
 	plugin          *Plugin
 	tpmKeys         []string
 	estimate        int64
+	byEstimate      bool // the call had to fit first (tenant.RateLimitConfig.AdmitsByEstimate)
 	decision        redisstate.LimitDecision
 	remaining       int64 // after estimate: below 0 when that is more than was left
 	setKeyTokenMeta bool
@@ -176,7 +179,9 @@ func (h *requestHold) finalize(rc *models.RequestContext, fromPostPlugin bool) {
 			return
 		}
 		delta := int64(0)
-		if used, known := usedTokens(rc); known {
+		if !h.byEstimate && unmeasuredCompletion(rc) {
+			delta = 0
+		} else if used, known := usedTokens(rc); known {
 			delta = used - h.estimate
 		} else if shouldRefundEstimate(rc, fromPostPlugin) {
 			delta = -h.estimate
@@ -196,6 +201,18 @@ func (h *requestHold) finalize(rc *models.RequestContext, fromPostPlugin bool) {
 			}
 		}
 	})
+}
+
+// unmeasuredCompletion reports whether a stream of /v1/completions ended without the usage
+// of its provider, as when its client left: its count is an estimate of what came until
+// then. v1.68 had none there. What such a stream held stays counted, unless each call has
+// to fit first.
+func unmeasuredCompletion(rc *models.RequestContext) bool {
+	if rc == nil || rc.EndpointType != "completion" || !rc.IsStream {
+		return false
+	}
+	u := answerUsage(rc)
+	return u != nil && u.Estimated
 }
 
 // shouldRefundEstimate reports whether a pre-request TPM reservation with no
@@ -296,9 +313,11 @@ func isCountedEndpoint(rc *models.RequestContext) bool {
 	}
 }
 
-// resolveOrgConfig returns the active RateLimitConfig for orgID on counted
-// endpoints, reading live from tenantStore when wired and falling back to
-// legacy handler-stamped metadata for isolated unit tests.
+// resolveOrgConfig returns the active RateLimitConfig for orgID, reading live from
+// tenantStore when wired and falling back to legacy handler-stamped metadata for
+// isolated unit tests. On an endpoint that the section does not count, or not with
+// all of its limits, it is the config without them and not nil: the limits of a key
+// itself then count there where they do on the others.
 func (p *Plugin) resolveOrgConfig(rc *models.RequestContext, orgID string) *tenant.RateLimitConfig {
 	if orgID == "" {
 		return nil
@@ -308,23 +327,22 @@ func (p *Plugin) resolveOrgConfig(rc *models.RequestContext, orgID string) *tena
 	p.mu.RUnlock()
 
 	if store != nil {
-		if !isCountedEndpoint(rc) {
-			return nil
-		}
 		if orgCfg := store.Get(orgID); orgCfg != nil && orgCfg.RateLimiting != nil && orgCfg.RateLimiting.Enabled {
 			rl := orgCfg.RateLimiting
-			if rc.EndpointType == "embedding" {
-				rl = rl.ForEmbeddings()
+			switch {
+			case !rl.HasAnyLimits():
+				return nil
+			case !isCountedEndpoint(rc):
+				return rl.ForRoutesNotCounted()
+			case rc.EndpointType == "embedding":
+				return rl.ForEmbeddings()
 			}
-			if rl.HasAnyLimits() {
-				return rl
-			}
-			return nil
+			return rl
 		}
 		// When tenantStore is present and has an explicit entry without enabled
 		// limits, still honor handler-stamped metadata only if no tenant entry
 		// existed (e.g. mixed unit tests).
-		if store.Get(orgID) != nil {
+		if store.Get(orgID) != nil || !isCountedEndpoint(rc) {
 			return nil
 		}
 	}
@@ -493,6 +511,28 @@ func requestModels(rc *models.RequestContext) ([2]string, int) {
 		n++
 	}
 	return out, n
+}
+
+// modelsNamed are the names that per_model_rpm alone counts, each with a count of its own:
+// the one that the request sent, which the handler stamped before an alias of the
+// organization changed it, and the one that a routing override put in its place.
+func modelsNamed(rc *models.RequestContext) []string {
+	sent := rc.Model
+	if v := rc.Metadata[metaPerModelRPM]; v != "" && !callerSupplied(rc, metaPerModelRPM) {
+		var stamped map[string]int64
+		if json.Unmarshal([]byte(v), &stamped) == nil && len(stamped) == 1 && stamped[sent] == 0 {
+			for name := range stamped {
+				sent = name
+			}
+		}
+	}
+	if sent == "" {
+		return nil
+	}
+	if routed := rc.RoutedModel; routed != "" && routed != rc.Model && routed != sent {
+		return []string{sent, routed}
+	}
+	return []string{sent}
 }
 
 // scopeProviderModel is the scope of the counts of a provider and a model
@@ -812,6 +852,14 @@ func (p *Plugin) processMultiScope(
 	var modelLimits []modelLimit
 	listed := func(model string) []string { return p.providersListing(orgID, model) }
 	hasModelTPM := false
+	if !orgRL.LimitsModelsByName() {
+		nModels = 0
+		if names := modelsNamed(rc); orgRL.PerModelRPM > 0 {
+			for _, name := range names {
+				modelLimits = append(modelLimits, modelLimit{modelCount{tenant.RateLimitScopeModel, name, tenant.RateLimitBucket{RPM: orgRL.PerModelRPM}}, names[0]})
+			}
+		}
+	}
 	for i, sent := range modelNames[:nModels] {
 		// A routing override renamed rc.Model to rc.RoutedModel: a refusal names
 		// rc.Model, so hidden routing targets are never disclosed to callers.
@@ -1020,6 +1068,9 @@ func (p *Plugin) applyAdmittedHeadersAndHold(
 		rc.SetResponseHeader("x-ratelimit-reset-rps", strconv.Itoa(checks[rpsIdx].ResetSeconds))
 	}
 	if tpmIdx >= 0 {
+		if st, ok := rc.RateLimitState.(*requestState); ok && st != nil {
+			st.showsKey = false
+		}
 		limitStr := strconv.FormatInt(checks[tpmIdx].Limit, 10)
 		remStr := strconv.FormatInt(checks[tpmIdx].Remaining, 10)
 		rc.SetResponseHeader("x-ratelimit-limit-tokens", limitStr)
@@ -1069,6 +1120,7 @@ func (p *Plugin) applyAdmittedHeadersAndHold(
 		plugin:          p,
 		tpmKeys:         tpmKeys,
 		estimate:        estimate,
+		byEstimate:      p.admitsByEstimate(requestOrgID(rc)),
 		decision:        d,
 		remaining:       tpmRemaining,
 		setKeyTokenMeta: setKeyTokenMeta,

@@ -27,6 +27,13 @@ func modelNamePlugin(t *testing.T, rl *tenant.RateLimitConfig) *Plugin {
 	return p
 }
 
+// eachModel is a limit of requests per minute for each model, by which the names of one
+// model count together. The older per_model_rpm alone does not
+// (TestPerModelRPMAloneCountsEachName).
+func eachModel(rpm int) *tenant.RateLimitConfig {
+	return &tenant.RateLimitConfig{Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{RPM: rpm}}}
+}
+
 // modelNameRC is a request that names model and goes to provider, as routed
 // when a routing override renamed it.
 func modelNameRC(model, provider, routed string) *models.RequestContext {
@@ -49,7 +56,7 @@ func TestModelLimitCountsBothNamesOfAModelTogether(t *testing.T) {
 		{"renamed by a routing override", call{"fast", "openai", "openai/gpt-4o"}, call{"gpt-4o", "openai", ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := modelNamePlugin(t, &tenant.RateLimitConfig{PerModelRPM: 1})
+			p := modelNamePlugin(t, eachModel(1))
 			ctx := context.Background()
 			r7Allowed(t, "first", p.ProcessRequest(ctx, modelNameRC(tc.first.model, tc.first.provider, tc.first.routed)))
 			res := p.ProcessRequest(ctx, modelNameRC(tc.then.model, tc.then.provider, tc.then.routed))
@@ -74,7 +81,9 @@ func TestModelLimitCountsAnEndingRoutingCuts(t *testing.T) {
 	}
 	ctx := context.Background()
 	for _, set := range []map[string]*tenant.RateLimitBucket{nil, {"gpt-4o": {RPM: 1}}, {"openai/gpt-4o": {RPM: 1}}} {
-		p := modelNamePlugin(t, &tenant.RateLimitConfig{PerModelRPM: 1, Models: set})
+		rl := eachModel(1)
+		rl.Models = set
+		p := modelNamePlugin(t, rl)
 		r7Allowed(t, "gpt-4o", p.ProcessRequest(ctx, sent("gpt-4o", "")))
 		for _, name := range []string{"gpt-4o:nitro", "openai/gpt-4o:nitro"} {
 			r7Refused(t, name, p.ProcessRequest(ctx, sent(name, "nitro")), "per_model_rpm")
@@ -100,7 +109,7 @@ func TestModelLimitCountsEachNamedProviderApart(t *testing.T) {
 		return p.ProcessRequest(ctx, modelNameRC(model, provider, ""))
 	}
 	for _, rl := range []tenant.RateLimitConfig{
-		{PerModelRPM: 2},
+		*eachModel(2),
 		{Models: map[string]*tenant.RateLimitBucket{"gpt-4o": {RPM: 2}}},
 	} {
 		p := modelNamePlugin(t, &rl)
@@ -129,7 +138,7 @@ func TestModelLimitKeepsOtherNamesApart(t *testing.T) {
 		{"no provider known", "openai/gpt-4o", "", "gpt-4o", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := modelNamePlugin(t, &tenant.RateLimitConfig{PerModelRPM: 1})
+			p := modelNamePlugin(t, eachModel(1))
 			ctx := context.Background()
 			r7Allowed(t, "first", p.ProcessRequest(ctx, modelNameRC(tc.first, tc.firstProvider, "")))
 			r7Allowed(t, "second", p.ProcessRequest(ctx, modelNameRC(tc.then, tc.thenProvider, "")))
@@ -140,7 +149,7 @@ func TestModelLimitKeepsOtherNamesApart(t *testing.T) {
 // A request that a routing override renames only by the provider in front is one
 // request of one model: it counts once.
 func TestModelLimitCountsARequestOnce(t *testing.T) {
-	p := modelNamePlugin(t, &tenant.RateLimitConfig{PerModelRPM: 2})
+	p := modelNamePlugin(t, eachModel(2))
 	ctx := context.Background()
 	r7Allowed(t, "first", p.ProcessRequest(ctx, modelNameRC("gpt-4o", "openai", "openai/gpt-4o")))
 	r7Allowed(t, "second", p.ProcessRequest(ctx, modelNameRC("gpt-4o", "openai", "openai/gpt-4o")))
@@ -219,7 +228,7 @@ func TestModelLimitKeepsAModelOfAnotherProviderApart(t *testing.T) {
 			rl         tenant.RateLimitConfig
 			directFree bool // no limit holds for the model at the direct provider
 		}{
-			{"requests", tenant.RateLimitConfig{PerModelRPM: 1}, false},
+			{"requests", *eachModel(1), false},
 			{"tokens", tenant.RateLimitConfig{DefaultOutputTokens: 1, Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{TPM: 10}}}, false},
 			{"requests at the same time", tenant.RateLimitConfig{Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{MaxConcurrent: 1}}}, false},
 			{"a limit for the name both can mean", tenant.RateLimitConfig{Models: limits{full: {RPM: 1}}}, true},
@@ -389,4 +398,32 @@ func TestModelLimitUsageShowsALimitOfTheOtherName(t *testing.T) {
 			t.Errorf("%s: %d of %d used, want 2 of 2", name, u.Usage.RPM, u.Limits.RPM)
 		}
 	}
+}
+
+// per_model_rpm alone counts each name that requests send, as in v1.68, and the model that
+// a routing override puts in its place. A limit of a model set beside it counts the names
+// of one model together, per_model_rpm with it.
+func TestPerModelRPMAloneCountsEachName(t *testing.T) {
+	ctx := context.Background()
+	stamped := func(sent, now string) *models.RequestContext { // an alias of the organization
+		rc := modelNameRC(now, "openai", "")
+		rc.Metadata["org_rate_limit_per_model_rpm"] = `{"` + sent + `":1}`
+		return rc
+	}
+	p := modelNamePlugin(t, &tenant.RateLimitConfig{PerModelRPM: 1})
+	for name, rc := range map[string]func() *models.RequestContext{
+		"gpt-4o":          func() *models.RequestContext { return modelNameRC("gpt-4o", "openai", "") },
+		"openai/gpt-4o":   func() *models.RequestContext { return modelNameRC("openai/gpt-4o", "openai", "") },
+		"gpt-4o:floor":    func() *models.RequestContext { return modelNameRC("gpt-4o:floor", "openai", "") },
+		"our-alias":       func() *models.RequestContext { return stamped("our-alias", "gpt-4o") },
+		"fast, gpt-4o-xl": func() *models.RequestContext { return modelNameRC("fast", "openai", "gpt-4o-xl") },
+	} {
+		r7Allowed(t, name, p.ProcessRequest(ctx, rc()))
+		r7Refused(t, name+" again", p.ProcessRequest(ctx, rc()), "per_model_rpm")
+	}
+	r7Refused(t, "the model of a routing override, by its name", p.ProcessRequest(ctx, modelNameRC("gpt-4o-xl", "openai", "")), "per_model_rpm")
+
+	p = modelNamePlugin(t, &tenant.RateLimitConfig{PerModelRPM: 1, Models: map[string]*tenant.RateLimitBucket{"another": {RPM: 5}}})
+	r7Allowed(t, "gpt-4o", p.ProcessRequest(ctx, modelNameRC("gpt-4o", "openai", "")))
+	r7Refused(t, "openai/gpt-4o beside a limit of a model", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openai", "")), "per_model_rpm")
 }

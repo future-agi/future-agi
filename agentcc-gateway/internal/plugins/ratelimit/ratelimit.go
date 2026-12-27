@@ -281,7 +281,9 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		if res := p.checkUsedTokens(rc, keyID, keyOwnTPM); res.Error != nil {
 			return res
 		}
-		p.getOrInitState(rc).chargesKey = true
+		st := p.getOrInitState(rc)
+		st.chargesKey, st.showsKey = true, true
+		st.keyLeft, _ = strconv.Atoi(rc.Metadata["ratelimit_tokens_remaining"])
 		if !byEstimate {
 			keyOwnTPM = 0
 		}
@@ -440,28 +442,36 @@ func (p *Plugin) warnNoTokenBudget() {
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	p.finalizeRequest(rc)
 	if st, ok := rc.RateLimitState.(*requestState); ok && st != nil && st.chargesKey {
-		p.chargeKeyTokens(rc)
+		used := p.chargeKeyTokens(rc)
+		if st.showsKey && used > 0 {
+			left := strconv.Itoa(max(st.keyLeft-used, 0))
+			rc.Metadata["ratelimit_tokens_remaining"] = left
+			rc.SetResponseHeader("x-ratelimit-remaining-tokens", left)
+		}
 	}
 	return pipeline.ResultContinue()
 }
 
-// chargeKeyTokens adds the tokens of an answered call to its key's own minute.
-func (p *Plugin) chargeKeyTokens(rc *models.RequestContext) {
-	if !p.cfg.Enabled || rc.Flags.CacheHit {
-		return
+// chargeKeyTokens adds the tokens of an answered call to its key's own minute, and returns
+// them.
+func (p *Plugin) chargeKeyTokens(rc *models.RequestContext) (used int) {
+	if !p.cfg.Enabled || rc.Flags.CacheHit || unmeasuredCompletion(rc) {
+		return 0
 	}
 	keyID := rc.Metadata["auth_key_id"]
 	if keyID == "" {
 		keyID = "global"
 	}
 	if p.tokenLimit(keyID) == 0 {
-		return
+		return 0
 	}
 	limiter, ok := p.limiter.(TokenLimiter)
 	if !ok {
-		return
+		return 0
 	}
-	limiter.AddTokens(tokenWindowKey(keyID), tokensUsed(rc))
+	used = tokensUsed(rc)
+	limiter.AddTokens(tokenWindowKey(keyID), used)
+	return used
 }
 
 // keyTokenLimitExceeded builds the 429 APIError for a config-file key's own

@@ -371,6 +371,9 @@ Proof: `TestPlaces_RequestsAtOneMomentStayWithinTheLimit`,
 - A key made with one of the two limits can get the other one by an edit. A key made
   with none cannot: the number is saved as a note, as before. Replace the key and give
   the limit.
+- With several gateways each counts `rate_limit_tpm` for itself, also with Redis, as for
+  a key of the config file: with N of them a key can use up to N times its number. Its
+  requests per minute are counted together with Redis.
 - `GET /v1/key` names the limit that holds: the key's own, the organization's per key or
   the node's (`rate_limiting.global_rpm`). It says 0 where none does, and where the
   gateway counts no limits (`rate_limiting.enabled: false`). Before, it named only a
@@ -4466,6 +4469,8 @@ requests at the same time for a team, a key, a user, a model or a provider (`def
 
 - Embeddings (`/v1/embeddings`) count toward the new limits, with an estimate from their
   input, and not toward those from before.
+- A key's own `rate_limit_rpm`, and the gateway's default for each key, have one count for
+  everything that the key calls, as before.
 - The new limits of a user read it from `x-agentcc-user-id` or `x-agentcc-user` (or
   `metadata.agent.user_id`) on every counted route, Anthropic Messages and
   Gemini included; without one, chat completions, completions, embeddings
@@ -4496,7 +4501,8 @@ requests at the same time for a team, a key, a user, a model or a provider (`def
 
 Proof: `internal/plugins/ratelimit` `TestATokenLimitActsOnWhatWasUsed`,
 `TestManyCallsAtOnceUnderATokenLimit`, `TestAKeysOwnTokenLimitBesideThatOfEachKey`,
-`TestAKeysOwnTokensAreCountedByEachReplica`, `TestStrictTPMRejectsSingleOversizedRequest`,
+`TestAKeysOwnTokensAreCountedByEachReplica`, `TestAKeysOwnRequestsHaveOneCount`,
+`TestACompletionStreamThatIsLeft`, `TestTheTokensLeftOfAKeysOwnLimit`, `TestStrictTPMRejectsSingleOversizedRequest`,
 `TestMultiScope_NativePassThroughTPMEstimationAndCap4096` (with
 `default_output_tokens` 4096), `TestMultiScope_UnsetDefaultOutputTokensReservesPromptOnly`,
 `TestTokenLimit_KeyOwnLimitReservesNoOutputWithoutMaxTokens`,
@@ -4583,9 +4589,10 @@ gateway README when it stays above zero.
 
 ### A rate limit per model holds with and without the provider in the name
 
-- `gpt-4o` and `openai/gpt-4o`, sent to the provider `openai`, are one model for
-  `rate_limiting`: they share the count of `per_model_rpm` and of
-  `defaults.model`. Before, each name had a count of its own.
+- `gpt-4o` and `openai/gpt-4o`, sent to the provider `openai`, are one model for the new
+  limits of a model in `rate_limiting` (`defaults.model` and `models`): they share a count.
+  `per_model_rpm` alone counts each name that requests send, as before. Once one of the
+  new limits is set, it counts the names of a model together too.
 - Two providers that requests name, `openai/gpt-4o` and `azure/gpt-4o`, keep a
   count each, as before. Requests that send the plain name `gpt-4o` also count
   together, whichever provider serves them, as before.
@@ -4621,14 +4628,15 @@ Proof: `TestModelLimitCountsBothNamesOfAModelTogether`,
 `TestModelLimitSavedInAnotherLetterCase`,
 `TestModelLimitUsageShowsTheCountThatRefuses`,
 `TestModelLimitUsageShowsALimitOfTheOtherName`,
-`TestModelLimitCountsAnEndingRoutingCuts`,
+`TestModelLimitCountsAnEndingRoutingCuts`, `TestPerModelRPMAloneCountsEachName`,
+`TestR7PerModelRPMThroughGatewayOfEachName`,
 `TestR7PerModelRPMThroughGatewayWithProviderInTheName`,
 `TestR7PerModelRPMThroughGatewayOfTwoNamedProviders`,
 `TestR7PerModelRPMThroughGatewayOfAModelAnotherProviderLists`,
 `TestR7PerModelRPMThroughGatewayWithAnEnding`.
 
-**Who notices:** an organization with a limit per model whose clients use both
-names of one provider's model: they share it now and reach it sooner. An
+**Who notices:** an organization that sets one of the new limits of a model and whose
+clients use both names of one provider's model: they share it. An
 organization that saved a limit for one of the names only: it now holds for the
 other name too, instead of the general limit, be it lower or higher. While old and
 new gateways run side by side in an update, they count the full names apart. **What
@@ -9034,8 +9042,7 @@ it):
   the key itself (`auth.keys` `rate_limit_rpm`) is used instead.
 - `per_key_tpm`: each key's tokens per minute.
 - `per_model_rpm`: each model's requests per minute from every key of the
-  organization. `gpt-4o` and `openai/gpt-4o` count as one model when `openai`
-  serves both. The model at another provider, named in full, has its own count.
+  organization, by the name that the request sends.
 - `per_user_rpm`: each end user's requests per minute from every key. On
   chat completions the user is `x-agentcc-user-id` (or
   `metadata.agent.user_id`), else the body's `user`; on completions and

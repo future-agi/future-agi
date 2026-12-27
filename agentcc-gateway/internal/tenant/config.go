@@ -862,6 +862,29 @@ func (c *RateLimitConfig) ForEmbeddings() *RateLimitConfig {
 	return &own
 }
 
+// ForRoutesNotCounted is the limits that count a route which the section does not name: none.
+// It keeps the names of the keys, by which the limits of a key itself are counted, so that
+// one count holds whatever the key calls.
+func (c *RateLimitConfig) ForRoutesNotCounted() *RateLimitConfig {
+	if c == nil {
+		return nil
+	}
+	none := &RateLimitConfig{Enabled: c.Enabled, DefaultOutputTokens: c.DefaultOutputTokens}
+	if len(c.Keys) > 0 {
+		none.Keys = make(map[string]*RateLimitBucket, len(c.Keys))
+		for name := range c.Keys {
+			none.Keys[name] = &RateLimitBucket{}
+		}
+	}
+	return none
+}
+
+// LimitsModelsByName reports whether a limit of a model is set beside per_model_rpm. Then the
+// names of one model have one count (gpt-4o and openai/gpt-4o).
+func (c *RateLimitConfig) LimitsModelsByName() bool {
+	return c != nil && (len(c.Models) > 0 || c.Defaults != nil && c.Defaults.Model != nil)
+}
+
 // LimitsUsersByName reports whether a limit of a user is set beside per_user_rpm. Then each
 // route reads the user from the request's headers too.
 func (c *RateLimitConfig) LimitsUsersByName() bool {

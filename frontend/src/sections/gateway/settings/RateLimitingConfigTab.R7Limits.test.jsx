@@ -68,6 +68,11 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
         /Embeddings \(\/v1\/embeddings\), images, audio \(\/v1\/audio\), rerank, search, OCR, Assistants, video, realtime and scheduled requests are not counted or limited by this section/,
       ),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Limits set in the configuration's JSON for a team, key, user, model or provider also count embeddings, and with a limit of users every route reads the user from the header/,
+      ),
+    ).toBeInTheDocument();
     // The old copy claimed every request of the organization.
     expect(
       screen.queryByText(/All of this organization's requests/),
@@ -105,7 +110,7 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Each model's chat, completions, Responses, Messages and Gemini requests from every key of the organization, counted separately\. gpt-4o and openai\/gpt-4o count as one model when openai serves both\. The model at another provider, named in full, has its own count/,
+        /Each model's chat, completions, Responses, Messages and Gemini requests from every key of the organization, counted separately by the model name the request sends/,
       ),
     ).toBeInTheDocument();
   });
