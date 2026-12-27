@@ -33,6 +33,30 @@ Proof: `TestTheCallersOwnToolsAreFoundFirst`, `TestTheCatalogIsStillSearched`,
 with at most `top_k` tools, so entries of the catalogue that no key can call may give way.
 **What to do:** nothing. To see only what a key can call, keep the entries with `callable`.
 
+### An answer that is cut in the middle of a tool call reaches a Messages client
+
+- A Messages client (`/v1/messages`, not streamed) with a model of a provider in OpenAI's
+  format got `500 failed to format response` when `max_tokens` ended the answer in the middle
+  of a tool call. It gets the answer now: the text, the calls, and `stop_reason`
+  `max_tokens`. The call that was cut has the parameters that came whole and not the one that
+  was cut, as in Anthropic's own answers.
+- An answer with such a call says `max_tokens` also when the provider's own reason was
+  `tool_calls` or `stop`.
+- As with Anthropic itself, the block of the cut call is in the answer. Some clients and older
+  SDKs run every `tool_use` block, whatever `stop_reason` says, and then without the parameter
+  that was cut. Before, they got the error and ran nothing.
+- Streams, and clients in the formats of OpenAI and Google, got such an answer before too.
+  Nothing changes for them.
+
+Proof: `TestAnAnswerCutInAToolCallReachesTheClient`,
+`TestACutToolCallKeepsTheParametersThatCameWhole`, `TestACallCutAnywhereHasNoHalfParameter`,
+`TestStopReasonBesideACall`.
+
+**Who notices:** applications on Anthropic's SDK that use tools with a model of another
+provider. **What to do:** look at `stop_reason` before you run a call. When it is
+`max_tokens`, the last call may not be whole: do not run it, and ask again with a higher limit.
+Bring the SDK up to date, because the tool runners of older ones do not look at it.
+
 ### A call on credits that ended before it was settled is charged later
 
 - A call on credits that ended before it was settled is charged later, once. When the
@@ -54,6 +78,25 @@ Proof: `TestCallIsMarkedWhileItsProviderWorks`, `TestAnsweredCallWithoutASettlem
 `TestAFailedEndWinsOverTheMark`, `TestTheMarkIsNeverAboveTheHold`,
 `TestVoidOfAMarkedCallOutlivesItsHoldAndItsGateway`, `TestAChargeByTheMarkIsLogged`,
 `TestStoppedStreamCountsOnEveryBudget`.
+
+### A client hears that a tool call was cut, also when the provider does not say so
+
+- Some servers in OpenAI's format say `tool_calls` beside a call that their length limit cut
+  off. A Messages client that streams got `stop_reason` `tool_use` then, and the newest tool
+  runners of Anthropic's SDKs ran the call without the parameter that was cut. It gets
+  `max_tokens` now when the arguments of a call end in the middle.
+- A client in Google's format gets `finishReason` `MAX_TOKENS` instead of `STOP`, streamed or
+  not. Google's own SDK does not look at it when it runs functions by itself: it runs a cut
+  call, whose `args` are empty, as before.
+- Nothing else of these answers changes. Chat and Responses clients get the provider's own
+  words, as before.
+
+Proof: `TestAStreamSaysWhenACallWasCut`, `TestTheEndSaysWhenACallWasCut`,
+`TestAClientHearsThatAToolCallWasCut`, `TestCallArgumentsSayWhatTheDecoderSays`.
+
+**Who notices:** applications on the SDKs of Anthropic or Google that use tools with a model of
+another provider. **What to do:** nothing for this. An application that runs functions by
+itself looks at the reason first.
 
 ### A budget counts a stopped stream once, also after a restart
 
@@ -109,6 +152,17 @@ Proof: `TestPlainTextStepChangesNoResult`, `TestPlainTextStepAtTheEndOfARead`,
 `TestAPartOfAnAcceptedTextKeepsItsResult`,
 `TestAPartOfAnAcceptedTextKeepsEveryLimit`, `TestAPartHasTheLimitsOfTheWholeText`.
 
+### Reading a long error answer of a provider takes less processor time
+
+- Reading a long error answer of a provider takes less processor time. What the gateway
+  removes from it does not change.
+
+**Who notices:** nobody. There is nothing to do.
+
+Proof: `TestCredentialShapesMatchLikePlainExpressions`,
+`TestCredentialPatternsMatchLikePlainExpressions`, `TestEveryMatchHasOneOfTheStarts`,
+`TestNativeErrorIsCleanedInItsTurn`.
+
 ### A cost counts once on a budget when the answer of Redis is lost
 
 - When the gateway adds a cost to a budget and Redis does not answer, the gateway can
@@ -148,6 +202,26 @@ Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps
 `TestABatchReadWithoutAPlaceTellsWhenToAskAgain`,
 `TestACancelNeedsNoPlaceAmongTheLargeReads`,
 `TestAnEndedKeyedBatchTellsItsStatusWithoutItsResults`.
+
+### Batch results have a memory limit on a gateway without Redis
+
+- A gateway without Redis keeps the results of batches in memory. When that memory is
+  full, a new batch gets 503 with `Retry-After`, and open ones can wait. With Redis, or
+  with a shorter time for results, it holds more.
+- Without Redis, a gateway that is short of memory can remove a finished batch one
+  minute after its results were read, also before its `expires_at`. Use Redis or a state
+  folder (`state_dir.path`, or `AGENTCC_STATE_DIR`) to keep them for the full time.
+
+**Who notices:** callers that send many batches to a gateway without Redis.
+
+**What to do:** after the `503`, wait for the time in `Retry-After` and send the batch
+again.
+
+Proof: `TestResultsStayAMinuteAfterTheyWereRead`,
+`TestAReadThatDidNotArriveDoesNotCount`, `TestKeptResultsTakeTheRoomOfBatches`,
+`TestResultsThatWereReadGoForANewBatch`, `TestTheOldestBatchHasTheSecondHalfOfTheRoom`,
+`TestBatchesThatWereSentTogetherEnd`, `TestItemsThatWaitForAPlaceDoNotFillTheMemory`,
+`TestTheRoomCountsTheResultsInMemory`.
 
 ### A policy that blocks on a key no longer refuses calls for what the gateway adds
 
@@ -218,6 +292,35 @@ has a rule that denies a model by its name, while an application asks for that m
 **What to do:** nothing in the first case. In the second, take the model out of the rule if
 such calls may go on. An application that sends routing fields for OpenRouter with such a
 key leaves them out, or uses a key without the policy.
+
+### A rule on a model holds by whatever name the model is asked for, also on embeddings, speech, images and rerank
+
+- On embeddings, speech, images and rerank, the organization's own checks and the rules in the
+  gateway's config file read the model under the name that the caller asked for. A rule that
+  denies a model by its name now holds there also for the name that the provider gets: for
+  `provider/model`, and for an alias, of the routing or of an access group. On the other APIs
+  these rules read the name that is sent, as before.
+- A rule that warns or logs counts a match for such a call too, also on transcription and
+  translation. (One that blocks refuses these two for their audio, as before.)
+- What a rule refuses there by the asked name stays refused. A rule that allows the asked name
+  alone still answers the call, and so do most rules about the length or the form of a name. When
+  such a rule does not allow the model behind an alias, the timeline of the request in the
+  log says so. That is no match and raises no alert.
+- The policies of a key read the name that is sent on embeddings and speech, as before. One case
+  changes: an access group can have an alias that is spelled like the provider's own name of
+  the model, `first` for `one/first`. A policy that denies `one/first` refuses such a call
+  there too, as it does on `/v1/responses`, and as version 1.68 did.
+- A video job is asked for as `provider/model`, and its rules read that name alone, as before:
+  a rule with the bare name of the model does not hold there.
+
+Proof: `TestARuleOfTheOrganizationReadsTheRoutedModelToo`,
+`TestARuleOfTheOrganizationReadsTheNameThatAnOwnProviderGets`,
+`TestARuleReadsTheModelByEachOfItsNames`,
+`TestAnAliasSpelledLikeTheProvidersOwnNameOfTheModel`.
+
+**Who notices:** organizations with a check or a rule that denies a model by its name, while
+an application asks for that model on one of these APIs as `provider/model` or by an alias.
+**What to do:** nothing. Take the model out of the rule if such calls may go on.
 
 ### A changed gateway key takes effect on every gateway
 
@@ -1339,8 +1442,9 @@ Proof: `TestToolRouteOfEachModel`, `TestModelsThatAzureServesOnResponsesOnly`,
 
 ### Finished batches say until when they are kept, and there is a setting
 
-- A finished batch has `expires_at`: at least until then it and its results can
-  be read.
+- A finished batch has `expires_at`. With Redis or a state folder, it and its
+  results can be read at least until then. In memory, a gateway that is short of
+  it can remove them sooner, after they were read.
   It is in the answer of `GET /v1/batches/{id}` and `GET /-/batches/{id}` and in
   both listings. Before, a finished batch was gone after an hour, and nothing
   said so.
@@ -2209,6 +2313,40 @@ not apply to a request that sends its own `models`: such a caller sets
 `on_status_codes` in `x-agentcc-config`. Check the request log for refused
 keys.
 
+### A chat request's effort reaches Claude
+
+- **Some calls cost more than before, some less.** `reasoning_effort` of a chat
+  request is now sent to Claude as `output_config.effort`, directly and on Bedrock.
+  It was left out before, so every call ran at the model's own level. `xhigh` and
+  `max` usually make longer and dearer answers, `low` and `minimal` shorter and cheaper
+  ones.
+  Claude Opus 5.6, Opus 5.5, Sonnet 5.6 and Haiku 5.5 run at `medium` by themselves, so
+  `high` costs more there. `high` is what the other models do by themselves.
+- **Who notices:** callers of Claude who set `reasoning_effort`. A request without it
+  is sent as before. `max_tokens` is the limit as before, and the hold of a managed
+  call is taken from it. **What to do:** leave the field out, or set `medium`, where a
+  call should cost no more than today on Opus 5.6, Opus 5.5, Sonnet 5.6 and Haiku 5.5.
+- It goes to the models that have an effort: Opus 4.5 and later, Sonnet 4.6 and
+  later, Haiku 5.5 and later, Fable and Mythos. On Bedrock Opus 4.5 is left out.
+  For another model, for `none`, and for a level that the model does not have,
+  nothing is sent and the answer names `reasoning_effort_unsupported`.
+- On a Bedrock inference profile, a request with a `json_schema` keeps the schema
+  and is not sent the effort; the answer names it.
+- When a provider refuses a request that has an effort, it is sent once more without
+  it, as before, and the answer names `reasoning_effort_unsupported`. For an hour the same
+  effort is not sent to this model at this provider again. After a limit or an overload
+  the next try has the same effort.
+- An effort above the model's own takes longer. When an answer does not come in time,
+  the effort is left out for an hour for calls with as little time, and named. So a call
+  whose own time limit just fits today's answers can run out of it once, and once more
+  after each hour.
+- A call that a provider gave up by itself for lack of time goes out once more without
+  such an effort. When the marks of its prompt cache are refused then, it goes out a third
+  time, as before.
+- Claude keeps another prompt cache for another effort. A conversation that is cached
+  (`cache_control`) and asks for another level than the model's own is written to the
+  cache once more after the update, and read from there after that.
+
 ### A model timeout covers the model named with its provider
 
 - A timeout saved for `gpt-4o` (Fallbacks or Org config > Routing, or
@@ -2309,6 +2447,40 @@ that were saved with the provider in another letter case and never ran; delete t
 that you do not want.
 To send a request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
+
+### The cache marks of a Messages client reach Claude and Nova on Amazon Bedrock
+
+- **The first call of a long conversation can cost more, and each later one costs much
+  less.** A Messages client such as Claude Code marks the parts of its request that the
+  provider shall keep (`cache_control`). For a model on Amazon Bedrock these marks were
+  left out without a word, so every call paid the full price for the whole conversation.
+  Now they are sent: Bedrock charges more for what it writes to its cache, and little for
+  what it reads from there. The log and the charge count both as Bedrock reports them.
+- They go to the models in Amazon's table of prompt caching: Claude Opus and Haiku from
+  4.5, Sonnet from 4.6, Fable and Mythos, over InvokeModel and Converse, and Nova Pro,
+  Lite, Micro and 2 Lite, which take none on a tool. Any other model, also an older
+  Claude, gets its requests as before, and the answer names `cache_control`.
+- They stand at the place where the client put them: in the system text, on a tool, a text, a
+  picture, a tool call or a tool result. A mark on the whole request goes to its last
+  message. `"ttl": "1h"` goes to Claude; Nova keeps five minutes. A hold
+  counts the price of an hour where an hour is sent.
+- So do the marks that a client of chat completions writes into the parts of its messages
+  (`cache_control`), which were left out for Bedrock too. Its first calls can cost more as well.
+- A client that changes the beginning of its prompt with each call writes the cache each time
+  and never reads it, so every call costs more, as it does at Anthropic itself.
+- A write for an hour has its price for `apac.anthropic.claude-haiku-4-5-20251001-v1:0`,
+  `claude-4-opus-20250514` and `claude-4-sonnet-20250514` too. It counted at the price of
+  five minutes.
+- The same marks were left out of a request to Claude that is translated on its way,
+  except those of the system text.
+- A model that refuses them, also with HTTP 403, gets the request once more as before,
+  and for an hour at once. After a limit, an overload or a lack of time the next try has
+  them.
+- `x-agentcc-translation-drops` names `cache_control` when a provider has no such marks,
+  such as OpenAI, which keeps prompts by itself. A mark on the whole request was named
+  `cache_control_unsupported` there.
+- To send no marks, leave `cache_control` out of the request. In Claude Code:
+  `DISABLE_PROMPT_CACHING=1`.
 
 ### An answer that never matched its schema does not say `stop`
 
@@ -10905,7 +11077,8 @@ neither served nor named is dropped, as before.
   `presence_penalty`, `frequency_penalty`, `logit_bias`, `logprobs`,
   `top_logprobs`, `user`, `service_tier`, a `response_format` of type
   `json_object` (only `json_schema` is sent) and a request for extended
-  thinking (`thinking`, `thinking_budget` or `reasoning_effort`); on Gemini,
+  thinking (`thinking`, `thinking_budget`, and `reasoning_effort` for a model
+  without effort); on Gemini,
   `n`, `presence_penalty`, `frequency_penalty`, `logit_bias`,
   `logprobs`, `top_logprobs`, `user` and `service_tier` (`seed`, `json_object`,
   `json_schema`, `thinking_budget` and `reasoning_effort` are sent).

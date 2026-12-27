@@ -13,25 +13,24 @@ import (
 )
 
 // validateTransportURL validates the ClickHouse HTTP(S) URL without echoing
-// the raw URL (which may hold embedded credentials) in any error message.
-// External hosts must use https unless allowInsecureHTTP is explicitly set.
-func validateTransportURL(rawURL string, allowInsecureHTTP bool) error {
+// the raw URL (which may hold embedded credentials) in any error message. It
+// reports whether the URL reaches an external host over plain http. That is
+// for a warning, never a refusal: such an install worked before this check
+// existed, and an update must not keep its collector from starting.
+func validateTransportURL(rawURL string) (externalHTTP bool, err error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return fmt.Errorf("chwriter: URL cannot be parsed (not shown: it may hold a password)")
+		return false, errors.New("chwriter: URL cannot be parsed (not shown: it may hold a password)")
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return errors.New("chwriter: URL scheme must be http or https")
+		return false, errors.New("chwriter: URL scheme must be http or https")
 	}
 	host := u.Hostname()
 	if host == "" {
-		return errors.New("chwriter: URL host is required")
+		return false, errors.New("chwriter: URL host is required")
 	}
-	if scheme == "http" && !isLocalOrClusterHost(host) && !allowInsecureHTTP {
-		return errors.New("chwriter: external ClickHouse URL requires https (set allow_insecure_http or FI_CH_ALLOW_INSECURE_HTTP=true to opt in)")
-	}
-	return nil
+	return scheme == "http" && !isLocalOrClusterHost(host), nil
 }
 
 // isLocalOrClusterHost reports whether host names a loopback, private-network,

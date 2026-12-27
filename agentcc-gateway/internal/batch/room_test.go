@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -12,7 +13,44 @@ import (
 
 // testRoom is the Room of one batch, held from its submit until it is given back. It
 // cannot be got again.
-type testRoom struct{ back atomic.Int32 }
+type testRoom struct {
+	back atomic.Int32
+	kept atomic.Int64
+	gone atomic.Bool
+	full atomic.Bool  // no item starts
+	asks atomic.Int32 // of items that have a place
+	read atomic.Bool
+}
+
+func (r *testRoom) Keep(n int64) {
+	if !r.gone.Load() {
+		r.kept.Add(n)
+	}
+}
+
+func (r *testRoom) Forget() {
+	r.gone.Store(true)
+	r.kept.Store(0)
+}
+
+func (r *testRoom) WaitToStart(ctx context.Context, stop <-chan struct{}) {
+	for r.full.Load() && ctx.Err() == nil {
+		select {
+		case <-stop:
+			return
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+func (r *testRoom) MayStart() bool {
+	if r.asks.Add(1) > 1000 {
+		r.full.Store(false) // ends a busy loop, which stops the clock of synctest
+	}
+	return !r.full.Load()
+}
+
+func (r *testRoom) WasRead(bool, func()) { r.read.Store(true) }
 
 type inTestRoom struct{}
 
@@ -774,5 +812,255 @@ func TestAResumedBatchKeepsItsRoom(t *testing.T) {
 		waitDoneFor(t, p, callerTestKeyOrg, b.ID)
 		room.isBack(t, "at the end")
 		ranOnce(t, gate, 2)
+	})
+}
+
+// inMemory is what the results take that p holds of b.
+func inMemory(p *Processor, id string) (bytes int64) {
+	b, ok := p.Get(id)
+	if !ok {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, r := range b.Results {
+		bytes += int64(len(r.text)+len(r.text)/10) + 512
+	}
+	return bytes
+}
+
+// The room counts the results that are in memory: until the folder has the end, or until
+// the batch expires when memory is the only place that has it. Redis has them at once.
+func TestTheRoomCountsTheResultsInMemory(t *testing.T) {
+	for name, tc := range map[string]struct {
+		start             func(t *testing.T, h BatchHandler) *Processor
+		open, end, remove bool // counted while the batch is open, once it has ended; can go after a read
+	}{
+		"memory": {func(t *testing.T, h BatchHandler) *Processor {
+			p := NewProcessor(h)
+			t.Cleanup(p.Stop)
+			return p
+		}, true, true, true},
+		"folder":        {func(t *testing.T, h BatchHandler) *Processor { return startOnDisk(t, t.TempDir(), 1<<20, h) }, true, false, false},
+		"a full folder": {func(t *testing.T, h BatchHandler) *Processor { return startOnDisk(t, t.TempDir(), 0, h) }, true, true, false},
+		"redis": {func(t *testing.T, h BatchHandler) *Processor {
+			return newSharedReplica(t, newMemStore(), "a", h, nil)
+		}, false, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			last := make(chan struct{})
+			quick := answers(1000, 2000, 10)
+			p := tc.start(t, func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+				if req.Model == "m2" {
+					<-last
+				}
+				return quick(ctx, req)
+			})
+			room := newTestRoom(t)
+			b, err := p.SubmitFor(numbered(3), 3, "", sharedCaller.WithRoom(room))
+			if err != nil {
+				t.Fatal(err)
+			}
+			counted := func(when string, want bool) {
+				t.Helper()
+				waitFor(t, when, func() bool {
+					held := int64(0)
+					if want {
+						held = inMemory(p, b.ID)
+					}
+					kept := room.kept.Load()
+					return kept == held && (kept > 3000) == want
+				})
+			}
+			waitFor(t, "two results", func() bool { return b.CompletedCount() == 2 })
+			counted("the count of an open batch", tc.open)
+			close(last)
+			room.isBack(t, "at the end")
+			counted("the count of a batch that has ended", tc.end)
+			if p.WasRead(b, true); room.read.Load() != tc.remove {
+				t.Errorf("the batch can go after a read: %v, want %v", !tc.remove, tc.remove)
+			}
+			p.evictExpiredLocal(time.Now().Add(365 * 24 * time.Hour))
+			if kept := room.kept.Load(); kept != 0 {
+				t.Errorf("expired: %d counted", kept)
+			}
+		})
+	}
+}
+
+func TestItemsWaitForRoomForTheirResults(t *testing.T) {
+	h := newCountingHandler()
+	p := NewProcessor(h.handle)
+	t.Cleanup(p.Stop)
+	for _, cancelled := range []bool{false, true} {
+		room := newTestRoom(t)
+		room.full.Store(true)
+		b, err := p.SubmitFor(namedRequests(3), 2, "", sharedCaller.WithRoom(room))
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if n := b.CompletedCount(); n != 0 {
+			t.Errorf("%d items ran without room", n)
+		}
+		want := "completed"
+		if cancelled {
+			want = "cancelled"
+			p.CancelForOrg(b.ID, sharedOrg)
+		} else {
+			room.full.Store(false)
+		}
+		room.isBack(t, "at the end")
+		if status := b.GetStatus(); status != want || (b.CompletedCount() == 3) == cancelled {
+			t.Errorf("the batch ended %s with %d results, want %s", status, b.CompletedCount(), want)
+		}
+	}
+}
+
+func TestTheWaitForRoomEndsWithStop(t *testing.T) {
+	room, stop := newTestRoom(t), make(chan struct{})
+	room.full.Store(true)
+	free := newPlaces(1, creditWait{})
+	free.room = room
+	placed := make(chan bool)
+	go func() { placed <- free.take(context.Background(), stop) }()
+	time.Sleep(20 * time.Millisecond)
+	close(stop)
+	select {
+	case got := <-placed:
+		if got {
+			t.Error("the item started")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the item still waits")
+	}
+}
+
+// The folder has a batch that has ended, and memory does not: a submit under its key still
+// starts none.
+func TestABatchInTheFolderIsARepeat(t *testing.T) {
+	for name, start := range map[string]func(t *testing.T) *Processor{
+		"memory": func(t *testing.T) *Processor {
+			p := NewProcessor(successHandler)
+			t.Cleanup(p.Stop)
+			return p
+		},
+		"folder": func(t *testing.T) *Processor { return startOnDisk(t, t.TempDir(), 1<<20, successHandler) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, room := start(t), newTestRoom(t)
+			b, err := p.SubmitWithKeyAs(context.Background(), sharedCaller.WithRoom(room), "key-1", "", namedRequests(2), 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			room.isBack(t, "at the end")
+			if p.disk != nil {
+				waitFor(t, "memory lets go of it", func() bool { _, ok := p.batches.Load(b.ID); return !ok })
+			}
+			for key, want := range map[string]bool{"key-1": true, "key-2": false, "": false} {
+				if got := p.Repeats(sharedCaller, key); got != want {
+					t.Errorf("key %q repeats a batch: %v, want %v", key, got, want)
+				}
+			}
+		})
+	}
+}
+
+// With one item at once, the next one starts only after the result of the one before counts.
+func TestAPlaceComesWithTheCountOfTheResultBefore(t *testing.T) {
+	var room *testRoom
+	var counted []int64
+	quick := answers(1000, 1000, 1000)
+	p := NewProcessor(func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		counted = append(counted, room.kept.Load())
+		return quick(ctx, req)
+	})
+	t.Cleanup(p.Stop)
+	for range 20 {
+		room, counted = newTestRoom(t), nil
+		if _, err := p.SubmitFor(numbered(3), 1, "", sharedCaller.WithRoom(room)); err != nil {
+			t.Fatal(err)
+		}
+		room.isBack(t, "at the end")
+		if len(counted) != 3 || counted[1]-counted[0] < 1000 || counted[2]-counted[1] < 1000 {
+			t.Fatalf("the items started with %d counted, want 1000 more for each result", counted)
+		}
+	}
+}
+
+// A batch that is removed before its retention ends gives back what its results count for.
+func TestARemovedBatchCountsForNothing(t *testing.T) {
+	for name, remove := range map[string]func(p *Processor){
+		"its organization is removed": func(p *Processor) { _, _, _ = p.RemoveOrg(sharedCaller.OrgID) },
+		"its key is sent again after its retention": func(p *Processor) {
+			p.retention = time.Nanosecond
+			_, _ = p.SubmitWithKeyAs(context.Background(), sharedCaller, "key-1", "", namedRequests(2), 2)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, room := NewProcessor(successHandler), newTestRoom(t)
+			t.Cleanup(p.Stop)
+			b, err := p.SubmitWithKeyAs(context.Background(), sharedCaller.WithRoom(room), "key-1", "", namedRequests(2), 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			room.isBack(t, "at the end")
+			waitFor(t, "the end", func() bool { return b.GetCompletedAt() != nil })
+			if kept := room.kept.Load(); kept < 1024 {
+				t.Fatalf("%d counted for two results", kept)
+			}
+			remove(p)
+			if kept := room.kept.Load(); kept != 0 || !room.gone.Load() {
+				t.Errorf("%d still counted", kept)
+			}
+		})
+	}
+}
+
+// Items in line for a place of all batches got room before that. When it is full by then,
+// the place goes on at once, to the oldest batch at the end of the line.
+func TestAnItemWithoutRoomPassesItsPlaceOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := &sharedPlaces{most: 1, tenants: make(map[string]*tenantPlaces)}
+		of := func(room *testRoom) *places {
+			p := newPlaces(3, creditWait{})
+			p.room, p.gate = room, gate
+			return p
+		}
+		got := make(chan string, 4)
+		start := func(name string, p *places) {
+			go func() {
+				if p.take(t.Context(), nil) {
+					got <- name
+				}
+			}()
+			synctest.Wait()
+		}
+		full, room := newTestRoom(t), newTestRoom(t)
+		running, others, oldest := of(room), of(full), of(room)
+		start("running", running)
+		<-got
+		for range 3 {
+			start("other", others)
+		}
+		start("oldest", oldest)
+		full.full.Store(true)
+		at := time.Now()
+		running.release(false)
+		if name := <-got; name != "oldest" || time.Since(at) > 0 {
+			t.Errorf("the place went to the batch %q after %s, want the oldest at once", name, time.Since(at))
+		}
+		oldest.release(false)
+		time.Sleep(time.Minute)
+		if asks := full.asks.Load(); asks != 3 {
+			t.Errorf("3 items without room took the place %d times, want once each", asks)
+		}
+		full.full.Store(false)
+		for range 3 {
+			if name := <-got; name != "other" {
+				t.Errorf("the place went to the batch %q", name)
+			}
+			others.release(false)
+		}
 	})
 }

@@ -81,6 +81,7 @@ func NewBodyBudget(totalLimit, perOrgLimit, orgMax int64, maxInFlight int) *Body
 		orgMax:       orgMax,
 		byOrg:        make(map[string]int64),
 		batchesByOrg: make(map[string]int64),
+		kept:         newKeptResults(),
 		places:       int(max(min(max(totalLimit, perOrgLimit)>>20, maxWaitingBodies), 1)),
 	}
 	if maxInFlight > 0 {
@@ -257,6 +258,7 @@ type bodyBudgetTracker struct {
 	// What open batches hold, which is a part of total and of byOrg too.
 	batches      int64
 	batchesByOrg map[string]int64
+	kept         keptResults
 }
 
 // bodyTenant is whom a body counts for, as inFlightTenant names it.
@@ -452,8 +454,12 @@ func (b *bodyBudgetTracker) fits(w *waitingBody) bool {
 	if held := b.byOrg[org.key]; held > own && n > b.mostOfOrg(org)-held {
 		return false
 	}
-	if b.totalLimit > 0 && n > b.totalLimit-b.total {
-		if b.perOrgLimit <= 0 || n > b.totalLimit+b.totalLimit/4-b.total {
+	total := b.total
+	if total-b.batches > own { // a body alone gets in whatever batches keep
+		total += b.partOfResults()
+	}
+	if b.totalLimit > 0 && n > b.totalLimit-total {
+		if b.perOrgLimit <= 0 || n > b.totalLimit+b.totalLimit/4-total {
 			return false
 		}
 		share := b.perOrgLimit
