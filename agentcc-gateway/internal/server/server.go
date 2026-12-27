@@ -286,6 +286,18 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client, extra ...batc
 // instance when the org has one, else the config.yaml provider with that ID.
 // The cost plugin reads it (cost.Plugin.SetPriceTables).
 func (s *Server) PriceTableName(orgID, providerID string) string {
+	return providers.PriceTableName(s.providerOf(orgID, providerID))
+}
+
+// ProviderVendor is the vendor whose own address the provider of PriceTableName
+// calls (providers.Vendor), for the cost plugin (cost.Plugin.SetVendors).
+func (s *Server) ProviderVendor(orgID, providerID string) string {
+	return providers.Vendor(s.providerOf(orgID, providerID))
+}
+
+// providerOf is the org's own instance of providerID when it has one, else the
+// config.yaml provider with that ID, or nil.
+func (s *Server) providerOf(orgID, providerID string) providers.Provider {
 	var p providers.Provider
 	if orgID != "" && s.OrgProviderCache != nil {
 		p = s.OrgProviderCache.Get(orgID, providerID)
@@ -293,7 +305,7 @@ func (s *Server) PriceTableName(orgID, providerID string) string {
 	if p == nil && s.registry != nil {
 		p, _ = s.registry.GetProvider(providerID)
 	}
-	return providers.PriceTableName(p)
+	return p
 }
 
 // ReportedCostVendor is the vendor whose own statement of what rc cost the

@@ -775,6 +775,7 @@ func main() {
 			cfg.Managed.MarkupPercent, cfg.Managed.ReserveDefaultOutputTokens))
 	}
 	costPlugin.SetPriceTables(srv.PriceTableName)
+	costPlugin.SetVendors(srv.ProviderVendor)
 	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)
 	costPlugin.SetStatedCostProviders(srv.AcceptsStatedCost)
 	// A cluster keeps delegated envelopes' nonces in Redis, so every replica

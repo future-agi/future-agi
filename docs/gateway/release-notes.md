@@ -23,6 +23,25 @@ once. **What to do:** remove the server, or add the app again from the current l
 Proof: `TestAPushWithAnAppThatIsGoneCounts`,
 `TestAServerWhoseAppChangedTakesNoOtherAway`.
 
+### A price in the config for one vendor counts at that vendor
+
+- `model_database.overrides.<model>` can name a `provider`. Its price now counts only for
+  calls to that vendor: a price for `deepseek/deepseek-v4.1-flash` with
+  `provider: openrouter` no longer prices the calls to DeepSeek itself, nor takes away the
+  higher price of a long prompt there. The vendor is known by the address that a connection
+  calls, or by its name.
+- The price still counts everywhere when it names no provider, when the price list has no
+  other price for the model, when the provider is not a vendor of the price list, and at a
+  connection whose vendor is not known. An organization's own prices and calls on credits
+  are as before.
+
+**Who notices:** operators that set such prices. Calls on an own key to the model's own
+vendor show the price of the list, which can be higher, and budgets count it.
+**What to do:** nothing. To price a model the same everywhere, leave `provider` out.
+
+Proof: `TestAPriceForOneVendorCountsAtThatVendorOnly`,
+`TestAPriceForOpenRouterIsNotTheModelsVendors`, `TestVendorIsReadFromTheAddress`.
+
 ### A call on an own key keeps its cost where only the model's vendor has a price
 
 - Some hosts serve models of another vendor: Grok or Claude on Azure, Claude or DeepSeek
