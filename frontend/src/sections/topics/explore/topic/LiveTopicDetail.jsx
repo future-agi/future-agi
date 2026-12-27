@@ -1105,6 +1105,10 @@ function ScopedTopic({
       state: adds ? { ...location.state, conversation: true } : location.state,
     });
   };
+  // Opened from the page, also while another one is open: Next goes through all
+  // of them, but from the list of those that ended badly.
+  const openFromPage = (id, row, { endedBadly = false } = {}) =>
+    open(id, row, { endedBadly });
   // Where Ask and Reports lead back to, and the question Ask starts with.
   const backToTopic = {
     label: "Back to topic",
@@ -1651,7 +1655,7 @@ function ScopedTopic({
         why={topic.why}
         whyHref={whyHref}
         whyState={whyState}
-        onOpenExample={(id) => open(id)}
+        onOpenExample={(id) => openFromPage(id)}
       />
     ),
     // Each sub-topic opens its sessions in Sessions ("Topic › sub-topic");
@@ -2009,7 +2013,7 @@ function ScopedTopic({
                 units={units}
                 unitOne={data.unit_label?.one || "session"}
                 labels={data.outcome_labels}
-                open={open}
+                open={openFromPage}
                 moved={moved}
                 onRemove={removeConversation}
                 onUndo={undoMove}
