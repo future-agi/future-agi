@@ -17,7 +17,7 @@ from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import ConnectionError as RedisConnectionError
-from redis.exceptions import ResponseError
+from redis.exceptions import RedisError, ResponseError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from accounts.authentication import (
@@ -111,6 +111,12 @@ class _SignedInBefore:
         )
 
 
+def _assert_asked_once(away):
+    """One wait after the commit, not one for each entry."""
+    assert away.asked.count("set") == 1
+    assert "delete_many" not in away.asked
+
+
 def _user_info(client, access):
     return client.get("/accounts/user-info/", HTTP_AUTHORIZATION=f"Bearer {access}")
 
@@ -151,8 +157,8 @@ def _assert_the_old_is_refused(client, before):
 
 @contextmanager
 def _cache_goes_away_after_the_mark(where, before, cause=RedisTimeoutError):
-    """The mark inside the transaction is written. Then somebody passes the first
-    factor with the old password, and the cache is gone until the answer is out."""
+    """The mark inside the transaction is written. Then a sign-in is begun, and the
+    cache is gone until the answer is out."""
     server_cache = _Cache(cause)
     real = two_factor_challenge.invalidate_challenges
     calls = []
@@ -248,7 +254,7 @@ class TestAfterTheCommit:
         with _cache_goes_away_after_the_mark(SIGNUP_MARK, before, cause) as away:
             response = _reset(api_client, user)
         assert response.status_code == 200, response.content
-        assert away.asked == ["set"]  # one wait, not one for each entry
+        _assert_asked_once(away)
         user.refresh_from_db()
         assert user.check_password(NEW)
         _assert_the_old_is_refused(api_client, before)
@@ -259,7 +265,7 @@ class TestAfterTheCommit:
         with _cache_goes_away_after_the_mark(SIGNUP_MARK, before, cause) as away:
             response = _change(api_client, before.access)
         assert response.status_code == 200, response.content
-        assert away.asked == ["set"]
+        _assert_asked_once(away)
         user.refresh_from_db()
         assert user.check_password(NEW)
         _assert_the_old_is_refused(api_client, before)
@@ -301,6 +307,25 @@ class TestAfterTheCommit:
         # Not only refused because the account is still inactive.
         User.objects.filter(pk=invitee.pk).update(is_active=True)
         _assert_the_old_is_refused(api_client, before)
+
+
+@pytest.mark.django_db(transaction=True)
+class TestAfterARealCommit(TestAfterTheCommit):
+    """The same with a transaction that ends, so that what waits for the commit runs
+    while the cache is away."""
+
+
+@pytest.mark.django_db
+def test_a_saved_change_is_never_called_unsaved(api_client, user):
+    with patch(
+        "accounts.views.signup.send_password_changed_notice",
+        side_effect=_error(RedisTimeoutError),
+    ):
+        response = _reset(api_client, user)
+    assert response.status_code == 500
+    assert "not changed" not in response.content.decode()
+    user.refresh_from_db()
+    assert user.check_password(NEW)
 
 
 @pytest.mark.django_db
@@ -357,6 +382,20 @@ def test_a_waiting_sign_in_of_the_version_before_goes_on(api_client, user):
     del record["password_digest"]
     cache.set(key, json.dumps(record), timeout=300)
     assert _second_factor(api_client, waiting, codes[0]).status_code == 200
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "error", [OSError("away"), RedisError("refused"), RedisTimeoutError("silent")]
+)
+def test_the_first_step_the_cache_fails_is_the_last(error):
+    done = []
+
+    def fail():
+        raise error
+
+    assert not cache_after_commit("test", fail, lambda: done.append(1))
+    assert done == []
 
 
 @pytest.mark.unit

@@ -1382,6 +1382,7 @@ def initiate_password_reset(request):
 def reset_password_confirm(request, uidb64, token):
     new_password = request.validated_data.get("new_password")
     repeat_password = request.validated_data.get("repeat_password")
+    saved = False
 
     try:
         # Malformed base64, UTF-8 or UUID identifiers are an invalid link.
@@ -1529,6 +1530,7 @@ def reset_password_confirm(request, uidb64, token):
                 partial(clear_signin_pair, user.email, get_auth_peer(request))
             )
 
+        saved = True
         cache_after_commit(
             "password_reset",
             # A sign-in that passed the old password and still waits for its
@@ -1563,9 +1565,10 @@ def reset_password_confirm(request, uidb64, token):
         # Invalid UUID format or type error
         return _gm.bad_request("Invalid reset link.")
     except _CACHE_UNAVAILABLE_ERRORS:
-        # Only from before the commit: the reset was rolled back.
-        logger.exception("password_reset_rolled_back_cache_unavailable")
-        return _gm.internal_server_error_response(PASSWORD_NOT_CHANGED)
+        logger.exception("password_reset_cache_unavailable", saved=saved)
+        return _gm.internal_server_error_response(
+            "An unexpected error occurred." if saved else PASSWORD_NOT_CHANGED
+        )
     except Exception as e:
         # Check if it's a base64 decoding error
         if "binascii" in str(type(e).__module__) or "Incorrect padding" in str(e):
@@ -1637,6 +1640,7 @@ def change_password(request):
             },
         )
 
+    saved = False
     try:
         with transaction.atomic():
             user = User.objects.select_for_update(no_key=True).get(pk=request.user.pk)
@@ -1698,6 +1702,7 @@ def change_password(request):
                 partial(clear_signin_pair, user.email, get_auth_peer(request))
             )
 
+        saved = True
         cache_after_commit(
             "password_change",
             partial(invalidate_challenges, user),
@@ -1723,9 +1728,10 @@ def change_password(request):
     except User.DoesNotExist:
         return _gm.bad_request("User does not exist.")
     except _CACHE_UNAVAILABLE_ERRORS:
-        # Only from before the commit: the change was rolled back.
-        logger.exception("password_change_rolled_back_cache_unavailable")
-        return _gm.internal_server_error_response(PASSWORD_NOT_CHANGED)
+        logger.exception("password_change_cache_unavailable", saved=saved)
+        return _gm.internal_server_error_response(
+            "An unexpected error occurred." if saved else PASSWORD_NOT_CHANGED
+        )
     except Exception:
         logger.exception("Error during password change")
         return _gm.internal_server_error_response("An unexpected error occurred.")
@@ -1759,6 +1765,7 @@ def accept_invitation_mail(request, uidb64, token):
     POST — set the user's password, activate the account, accept the invite,
            and return JWT tokens for auto-login.
     """
+    saved = False
     try:
         uid = force_str(urlsafe_base64_decode(uidb64))
         user = User.objects.select_related("organization").get(pk=uid)
@@ -1937,6 +1944,7 @@ def accept_invitation_mail(request, uidb64, token):
             )
             tokens = issue_tokens(user, accept_invites=False)
 
+        saved = True
         if is_new_invitee:
             try:
                 schedule_invite_acceptance_reporting(user)
@@ -1978,9 +1986,12 @@ def accept_invitation_mail(request, uidb64, token):
     ):
         return _gm.bad_request("Invitation link is invalid or has expired.")
     except _CACHE_UNAVAILABLE_ERRORS:
-        # Only from before the commit: the acceptance was rolled back.
-        logger.exception("invite_accept_rolled_back_cache_unavailable")
-        return _gm.internal_server_error_response(INVITATION_NOT_ACCEPTED)
+        logger.exception("invite_accept_cache_unavailable", saved=saved)
+        return _gm.internal_server_error_response(
+            "An error occurred while processing the invitation."
+            if saved
+            else INVITATION_NOT_ACCEPTED
+        )
     except Exception:
         logger.exception("Error processing invitation acceptance")
         return _gm.internal_server_error_response(
