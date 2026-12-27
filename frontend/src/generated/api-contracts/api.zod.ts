@@ -197189,7 +197189,6 @@ export const scoreAnalyticsRetrieveQueryCategoryMax = 1000;
 export const scoreAnalyticsRetrieveQueryBinsDefault = 10;
 export const scoreAnalyticsRetrieveQueryBinsMax = 50;
 
-export const scoreAnalyticsRetrieveQueryTimezoneDefault = `UTC`;
 export const scoreAnalyticsRetrieveQueryTimezoneMax = 64;
 
 export const ScoreAnalyticsRetrieveQueryParams = zod.object({
@@ -197222,9 +197221,9 @@ export const ScoreAnalyticsRetrieveQueryParams = zod.object({
     .string()
     .min(1)
     .max(scoreAnalyticsRetrieveQueryTimezoneMax)
-    .default(scoreAnalyticsRetrieveQueryTimezoneDefault)
+    .optional()
     .describe(
-      "IANA time zone the days of the trend are in, for example Asia/Kolkata. UTC when left out.",
+      "IANA time zone the days of the trend are in, for example Asia/Kolkata. When left out, the UTC offset of start_date.",
     ),
 });
 

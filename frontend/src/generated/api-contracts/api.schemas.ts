@@ -108816,7 +108816,7 @@ export type ScoreAnalyticsRetrieveParams = {
    */
   bins?: number;
   /**
-   * IANA time zone the days of the trend are in, for example Asia/Kolkata. UTC when left out.
+   * IANA time zone the days of the trend are in, for example Asia/Kolkata. When left out, the UTC offset of start_date.
    * @minLength 1
    * @maxLength 64
    */
