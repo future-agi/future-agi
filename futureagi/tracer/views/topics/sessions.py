@@ -135,7 +135,7 @@ def _fallback_reply(fact) -> str:
     never shown as the agent's reply. A run or a call is one exchange, so
     its user's ask and the reply that broke share turn 1: the reply is the
     last quote there, and a turn holding only the ask has no reply."""
-    turn = fact.broke_turn
+    turn = transcript.broke_turn_of(fact)
     if turn is None:
         return ""
     at_turn = [
@@ -170,7 +170,7 @@ def example_card(
         "broke_reply": _fallback_reply(fact)
         if reply is None
         else transcript.cut(reply, CARD_CHARS),
-        "broke_turn": fact.broke_turn if broke is None else broke,
+        "broke_turn": transcript.broke_turn_of(fact) if broke is None else broke,
         "summary": fact.summary or "",
         "moved_out": False,
         "tool_failed": tool_failed,
@@ -191,7 +191,7 @@ def pick_examples(facts: list) -> list:
     of the rest. Failing ones come first."""
     failing = [f for f in facts if transcript.bucket(f.outcome) in FAILING_BUCKETS]
     picks = []
-    first = next((f for f in failing if f.broke_turn is not None), None)
+    first = next((f for f in failing if transcript.broke_turn_of(f) is not None), None)
     first = first or (failing[0] if failing else None)
     if first is not None:
         picks.append(first)
@@ -273,7 +273,10 @@ def _example_cards(
             cards.append(example_card(fact, diagnosis=found))
             continue
         turns = transcript.parse_turns(
-            text["content"], unit=unit, broke_turn=fact.broke_turn, quotes=fact.quotes
+            text["content"],
+            unit=unit,
+            broke_turn=transcript.broke_turn_of(fact),
+            quotes=fact.quotes,
         )
         call = transcript.holds_call(text["content"])
         ask, reply, _ = transcript.ask_and_reply(turns, call=call)
@@ -533,7 +536,7 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
         unavailable = bool(text.get("content_unavailable"))
         turns: list[dict] = []
         if not missing:
-            broke_turn = fact.broke_turn if fact else None
+            broke_turn = transcript.broke_turn_of(fact) if fact else None
             turns = transcript.parse_turns(
                 text["content"],
                 unit=unit,

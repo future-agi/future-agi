@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  aboutQuote,
   brokeNotes,
   checkedWords,
   chooseTurns,
   firstTurns,
   gapName,
   isBrief,
+  marksOf,
   misfits,
   namedLines,
   pastedCode,
@@ -15,7 +17,7 @@ import {
   turnsAt,
   withQuotes,
 } from "../readerModel";
-import { lasted, later, money, reactionOf } from "../readerWords";
+import { lasted, later, money, quoteOf, reactionOf } from "../readerWords";
 import { answer, called, found, long, refund, said } from "./conversations";
 
 const read = (data, options) => readConversation(data, options);
@@ -198,6 +200,20 @@ describe("quotes and the words they are taken from", () => {
     expect(withQuotes(model, model.msgs)).toBe(", with quotes A and B");
     // The reply to what the user objected is the best witness.
     expect(model.answer).toBe(2);
+  });
+
+  it("marks nothing as broken where the reading found no failure", () => {
+    // An older reading can name a turn and quote its reply all the same.
+    const quotes = [{ text: "Your refund is done.", turn: 1, broke: true }];
+    const diagnosis = found({ failure_present: false, broke_turn: 1, quotes });
+    const model = read(refund({ outcome: "resolved", diagnosis }));
+    expect(model.title).toBe("Nothing went wrong, by this reading");
+    expect(model.brokeAt).toBeNull();
+    const [one] = model.ev;
+    expect(one).toMatchObject({ n: "A", red: false });
+    expect(aboutQuote(model, one)).toBe("Agent, turn 1");
+    expect(marksOf(model, one.msg).map((mark) => mark.red)).toEqual([false]);
+    expect(quoteOf(diagnosis)).toBeNull();
   });
 
   it("marks the same words said again, in outline, and drops a quote inside another", () => {

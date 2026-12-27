@@ -173,16 +173,16 @@ export function nameOf(diagnosis, { ask = "", id = "", one = "session" } = {}) {
 }
 
 /** The quote that stands for a conversation in a list: the words that broke,
- * else the first of a reading that found a failure. Nothing broke there, by
- * the newest word of a person, once that finds the reading wrong. */
+ * else the first; none where the reading found no failure. Nothing broke
+ * there, by the newest word of a person, once that finds the reading wrong. */
 export function quoteOf(diagnosis) {
-  if (!isRead(diagnosis)) return null;
+  if (!isRead(diagnosis) || !diagnosis.failure_present) return null;
   const quotes = diagnosis.quotes ?? [];
   const broke = quotes.find((quote) => quote.broke);
   if (broke && isQuiet(diagnosis.verdict, diagnosis.broke_turn)) {
     return { ...broke, broke: false };
   }
-  return broke || (diagnosis.failure_present ? quotes[0] : null) || null;
+  return broke ?? quotes[0] ?? null;
 }
 
 /** The outcome most of these rows have: a list says only another one. */

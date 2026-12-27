@@ -306,6 +306,44 @@ def test_a_reading_that_found_no_failure_claims_none(
 
 
 @pytest.mark.django_db
+def test_a_turn_named_by_a_reading_without_a_failure_did_not_break(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    """An older reading can name a turn and quote its reply although it found
+    no failure: the transcript and the card mark nothing as broken."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    fact = listed.reading(observe_project, refunds, 1, outcome="unresolved")
+    changes = {**FOUND, "failure_present": False, "failure_mode": "none"}
+    for name, value in changes.items():
+        setattr(fact, name, value)
+    fact.save()
+    read = {"content": shown.SESSION_TEXT, "trace_ids": [], "time": None}
+    monkeypatch.setattr(
+        transcript,
+        "load_turns",
+        lambda *args, **kwargs: {fact.unit_id: {**read, "said": [], "exchanges": []}},
+    )
+
+    response = shown.read(auth_client, observe_project, fact.unit_id)
+    result = response.json()["result"]
+
+    assert result["diagnosis"]["broke_turn"] is None
+    assert not any(message["broke"] for message in result["turns"])
+    assert {entry["status"] for entry in result["timeline"]} == {"ok", "error"}
+
+    for query in ({"kind": "all", "words": "true"}, {"kind": "examples"}):
+        response = listed.read(auth_client, observe_project, refunds.id, **query)
+        [row] = response.json()["result"]["rows"]
+        assert (row["broke_turn"], row["diagnosis"]["broke_turn"]) == (None, None)
+        assert [q["broke"] for q in row["diagnosis"]["quotes"]] == [False, False]
+    # Without its text the card has no reply that broke either.
+    response = listed.read(auth_client, observe_project, refunds.id, kind="all")
+    [row] = response.json()["result"]["rows"]
+    assert (row["broke_turn"], row["broke_reply"]) == (None, "")
+
+
+@pytest.mark.django_db
 def test_a_unit_read_without_a_model_has_only_its_numbers(
     topics_on, auth_client, observe_project, monkeypatch
 ):

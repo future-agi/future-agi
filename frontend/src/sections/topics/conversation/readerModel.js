@@ -242,14 +242,16 @@ function readUnread(model, readAt) {
 export function readConversation(data, { labels } = {}) {
   const diagnosis = data.diagnosis ?? null;
   const one = data.unit_label?.one || "session";
+  const unread = !isRead(diagnosis);
+  const failed = !unread && Boolean(diagnosis.failure_present);
   const msgs = (data.turns ?? []).map((message) => ({
     ...message,
     text: String(message.text ?? ""),
     turn: message.turn ?? 1,
+    // Only a reading that found a failure says where it broke.
+    broke: failed && Boolean(message.broke),
   }));
   const { turns, split } = turnsOf(msgs, data.exchanges);
-  const unread = !isRead(diagnosis);
-  const failed = !unread && Boolean(diagnosis.failure_present);
   const model = {
     id: String(data.unit_id ?? ""),
     one,

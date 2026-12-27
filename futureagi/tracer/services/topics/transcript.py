@@ -124,6 +124,12 @@ def bucket(outcome: str | None) -> str:
     return OUTCOME_BUCKETS.get(str(outcome or ""), "unclear")
 
 
+def broke_turn_of(fact) -> int | None:
+    """The exchange a unit broke in, by its reading. An older reading can name
+    one although it found no failure: nothing broke there."""
+    return fact.broke_turn if fact.failure_present else None
+
+
 def canonical_unit_id(unit: str, raw) -> str:
     """A session id as facts key it (a dashed lower-case UUID when it
     parses); a trace id as it is."""
@@ -683,7 +689,7 @@ def diagnosis(fact, eval_names: dict[str, str] | None = None) -> dict:
         "feeling_words": _answer(readings, "feel", "answer"),
         "signals": [name for name in SIGNALS if signals.get(name)],
         "quotes": quotes,
-        "broke_turn": fact.broke_turn if by_model else None,
+        "broke_turn": broke_turn_of(fact) if by_model else None,
         "read_at": fact.read_at.isoformat() if fact.read_at else None,
         "metrics": {
             "turns": _whole(metrics.get("turns")),
