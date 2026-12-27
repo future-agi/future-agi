@@ -1166,7 +1166,7 @@ describe("states", () => {
     fireEvent.click(first.getByText("First 40,000 characters"));
     expect(first.getByText(note)).toBeInTheDocument();
     // A reply says so once it is open, and what opens all of it before.
-    fireEvent.click(screen.getByRole("button", { name: /^Turn 2:/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Turn 2[,:]/ }));
     const second = within(words().querySelector('[data-x="2"]'));
     expect(second.getByText(note)).toBeInTheDocument();
     expect(second.queryByText(/^Whole reply/)).toBeNull();
