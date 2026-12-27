@@ -12,7 +12,9 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Collection
 from datetime import timedelta
+from typing import NamedTuple
 
 import structlog
 from django.db import DatabaseError, IntegrityError, ProgrammingError, transaction
@@ -22,7 +24,7 @@ from django.utils import timezone
 
 from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 from agentic_eval.core.embeddings.embedding_manager import model_manager
-from tracer.models.observation_span import EvalLogger
+from tracer.models.observation_span import EvalLogger, EvalTargetType
 from tracer.models.trace_error_analysis import (
     ClusterSource,
     ErrorClusterTraces,
@@ -234,7 +236,7 @@ def is_instant_eval_task(eval_task_id) -> bool:
 
 
 def get_unclustered_eval_results(
-    project_id: str, limit: int | None = None
+    project_id: str, limit: int | None = None, *, skip: Collection[str] = ()
 ) -> list[ClusterableEvalResult]:
     """
     Fetch EvalLogger rows that failed, have an explanation, and haven't
@@ -248,7 +250,8 @@ def get_unclustered_eval_results(
 
     ``limit`` bounds the returned batch (oldest-first). The caller drains a
     large backlog over successive bounded runs so a single clustering
-    activity can never grow unbounded and time out.
+    activity can never grow unbounded and time out. ``skip`` leaves out the
+    eval results this drain could not store, so they don't fill its batches.
     """
     since = timezone.now() - timedelta(days=_CLUSTER_WINDOW_DAYS)
 
@@ -282,6 +285,8 @@ def get_unclustered_eval_results(
     instant_task_ids = _instant_eval_task_ids()
     if instant_task_ids is not None:
         evals = evals.exclude(eval_task_id__in=instant_task_ids)
+    if skip:
+        evals = evals.exclude(id__in=skip)
     evals = (
         evals.filter(
             ~Exists(
@@ -535,15 +540,86 @@ def _refresh_counts(cluster: TraceErrorGroup, *, session: bool) -> None:
     cluster.combined_impact = _compute_cluster_impact(cluster)
 
 
+# An issue in one of these was not triaged by anybody.
+_UNTRIAGED = (FeedIssueStatus.ESCALATING, FeedIssueStatus.FOR_REVIEW)
+
+
 def _owned_by_a_person(cluster: TraceErrorGroup) -> bool:
     """Someone assigned, linked or triaged the issue (grouping's ``_protected``)."""
     return bool(
         cluster.assignee_id
         or cluster.external_issue_url
         or cluster.external_issue_id
-        or cluster.status
-        not in (FeedIssueStatus.ESCALATING, FeedIssueStatus.FOR_REVIEW)
+        or cluster.status not in _UNTRIAGED
     )
+
+
+# The issues no person owns, as ``_owned_by_a_person`` tells one.
+_OWNED_BY_NOBODY = (
+    Q(assignee__isnull=True, status__in=_UNTRIAGED)
+    & (Q(external_issue_url__isnull=True) | Q(external_issue_url=""))
+    & (Q(external_issue_id__isnull=True) | Q(external_issue_id=""))
+)
+
+# The issues that name what goes with an eval's answers, at most.
+_CLOSED_NAMED = 20
+
+
+class ClosedIssues(NamedTuple):
+    """The issues that close: the first few by name, and how many in all."""
+
+    names: list[str]
+    count: int
+
+
+def _held_by_these_alone(results: QuerySet[EvalLogger]) -> QuerySet[TraceErrorGroup]:
+    """The live issues made of ``results``, where no other live result fails."""
+    ids = results.values("id")
+    others = ErrorClusterTraces.objects.filter(
+        cluster=OuterRef("pk"), eval_logger__deleted=False
+    ).exclude(eval_logger__in=ids)
+    members = ErrorClusterTraces.objects.filter(eval_logger__in=ids)
+    return TraceErrorGroup.objects.filter(
+        ~Exists(others), pk__in=members.values("cluster_id")
+    )
+
+
+def closed_without(results: QuerySet[EvalLogger]) -> ClosedIssues:
+    """The issues that close when ``results`` are deleted, named by the id Error
+    Feed shows: every one that holds nothing else and that no person owns."""
+    issues = _held_by_these_alone(results).filter(_OWNED_BY_NOBODY)
+    names = list(
+        issues.order_by("pk").values_list("cluster_id", flat=True)[: _CLOSED_NAMED + 1]
+    )
+    if len(names) <= _CLOSED_NAMED:
+        return ClosedIssues(names, len(names))
+    return ClosedIssues(names[:_CLOSED_NAMED], issues.count())
+
+
+def _close_session_issues(results: QuerySet[EvalLogger]) -> None:
+    """Close the session issues whose last live result is among ``results``.
+    Their memberships stay (see ``retire_eval_memberships``)."""
+    from tracer.services.feed_alerts.events import issue_snapshot, record_issue_event
+
+    issues = (
+        _held_by_these_alone(results)
+        .filter(eval_target_type=EvalTargetType.SESSION)
+        .select_for_update(of=("self",))
+        .select_related("project")
+        .order_by("pk")
+    )
+    now = timezone.now()
+    for issue in issues:
+        if _owned_by_a_person(issue):
+            continue
+        alert_before = issue_snapshot(issue)
+        issue.deleted, issue.deleted_at = True, now
+        issue.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        record_issue_event(
+            cluster=issue,
+            before=alert_before,
+            source_key=f"eval-retire:{issue.pk}:{now.isoformat()}",
+        )
 
 
 def retire_eval_memberships(results: QuerySet[EvalLogger]) -> None:
@@ -557,7 +633,7 @@ def retire_eval_memberships(results: QuerySet[EvalLogger]) -> None:
     Session memberships are left alone. ``(cluster, trace_session)`` stays
     unique across deleted rows, so a retired session member would stop the
     next failure on that session from joining, and that eval would be
-    re-fetched forever.
+    re-fetched forever. A session issue closes with its last live result.
     """
     from tracer.services.feed_alerts.events import issue_snapshot, record_issue_event
 
@@ -565,6 +641,7 @@ def retire_eval_memberships(results: QuerySet[EvalLogger]) -> None:
         eval_logger__in=results.values("id"), trace__isnull=False
     )
     with transaction.atomic():
+        _close_session_issues(results)
         issues = list(
             TraceErrorGroup.objects.select_for_update(of=("self",))
             .filter(pk__in=members.values("cluster_id"))
@@ -666,23 +743,38 @@ def _extract_title(explanation: str) -> str:
     return first_line[:200] if first_line else text[:200]
 
 
+# What an evaluator without a rationale says: the answer it picked, and how sure
+# it was (ee.evals.llm.jev_evaluator, ``_reason``).
+_BARE_ANSWER = re.compile(r'^\w+ chose "(.+)" \(probability [\d.]+\)$')
+
+
+def _plain_title(eval_name: str, reasoning: str) -> str:
+    """The title of an eval's issue without a model to write one: the first
+    sentence of the reason, or, where the reason is the answer alone, the eval's
+    name with it ("Refunds: handled right · No")."""
+    answer = _BARE_ANSWER.match(reasoning.strip())
+    if answer is None or not eval_name:
+        return _extract_title(reasoning)
+    return f"{eval_name[:180]} · {answer.group(1)}"[:200]
+
+
 def _eval_cluster_meta(eval_name: str, reasoning: str) -> EvalClusterMeta:
     """Title + fix_layer + severity for an eval cluster via the cheap-LLM
     EE helper, with deterministic fallback.
 
-    EE absent (OSS) or any LLM failure → first-sentence title, null
+    EE absent (OSS) or any LLM failure → ``_plain_title``, null
     fix_layer, null severity (caller defaults priority). Each field
     degrades independently; metadata is best-effort and must never break
     cluster creation.
     """
     from tracer.ee_boundary import generate_eval_cluster_meta
 
-    fallback = EvalClusterMeta(title=_extract_title(reasoning))
+    plain = _plain_title(eval_name, reasoning)
     meta = generate_eval_cluster_meta(eval_name, reasoning)
     if not meta:
-        return fallback
+        return EvalClusterMeta(title=plain)
     return EvalClusterMeta(
-        title=meta.title or _extract_title(reasoning),
+        title=meta.title or plain,
         fix_layer=meta.fix_layer,
         severity=meta.severity,
     )
@@ -691,6 +783,13 @@ def _eval_cluster_meta(eval_name: str, reasoning: str) -> EvalClusterMeta:
 # ---------------------------------------------------------------------------
 # Cluster creation
 # ---------------------------------------------------------------------------
+
+
+def _eval_name_in(field: str, eval_name: str | None) -> str:
+    """The eval's name as ``TraceErrorGroup.<field>`` holds it. A name can be a
+    whole question, longer than an issue's columns take; the issue shows its
+    start, and ``eval_config`` says which eval it is."""
+    return (eval_name or "")[: TraceErrorGroup._meta.get_field(field).max_length]
 
 
 def create_cluster(
@@ -709,6 +808,7 @@ def create_cluster(
     )
     h = hashlib.md5(base.encode(), usedforsecurity=False).hexdigest()[:8]
     cluster_id = f"E-{h.upper()}"
+    issue_group = _eval_name_in("issue_group", result.eval_name)
 
     # A row already under this ID is almost always the SAME failure arriving
     # again, not an md5 collision: the ID hashes (project, target_type,
@@ -724,7 +824,7 @@ def create_cluster(
     if existing is not None:
         same_failure = (
             existing.eval_target_type == result.target_type
-            and existing.issue_group == result.eval_name
+            and existing.issue_group == issue_group
             and existing.combined_description == result.explanation
         )
         if same_failure:
@@ -766,7 +866,7 @@ def create_cluster(
                 cluster_id=cluster_id,
                 source=ClusterSource.EVAL,
                 eval_target_type=result.target_type,
-                issue_group=result.eval_name,
+                issue_group=issue_group,
                 issue_category=None,
                 fix_layer=meta.fix_layer,
                 title=meta.title,
@@ -774,7 +874,7 @@ def create_cluster(
                 combined_impact=_score_to_impact(result.score),
                 status=FeedIssueStatus.FOR_REVIEW,
                 priority=severity_to_priority(meta.severity),
-                error_type=result.eval_name,
+                error_type=_eval_name_in("error_type", result.eval_name),
                 eval_config_id=result.eval_config_id,
                 total_events=1,
                 unique_traces=1,
@@ -853,6 +953,42 @@ def create_cluster(
 # ---------------------------------------------------------------------------
 
 
+# What an issue that comes back has anew, besides its counts.
+_REVIVED_FIELDS = [
+    "deleted",
+    "deleted_at",
+    "first_seen",
+    "title",
+    "fix_layer",
+    "eval_config",
+]
+
+
+def _new_words(
+    cluster_id: str, project_id: str, result: ClusterableEvalResult
+) -> EvalClusterMeta | None:
+    """The title and fix layer for a retired issue that another eval finds
+    again, or None: the same eval's issue keeps its words, and so does a live
+    one."""
+    issue = _find_issue(cluster_id, project_id)
+    if issue is None or not issue.deleted:
+        return None
+    if str(issue.eval_config_id) == str(result.eval_config_id):
+        return None
+    return _eval_cluster_meta(result.eval_name, result.explanation)
+
+
+def _retire_gone_members(cluster: TraceErrorGroup) -> None:
+    """Retire what an issue that comes back still holds of deleted results: a
+    session issue closes with its memberships (``retire_eval_memberships``), and
+    would count and list them again. Each lets go of its session, which its
+    result still names, so the session can join anew when it fails again:
+    ``(cluster, trace_session)`` is unique across retired rows too."""
+    ErrorClusterTraces.objects.filter(cluster=cluster).exclude(
+        eval_logger__deleted=False
+    ).update(deleted=True, deleted_at=timezone.now(), trace_session=None)
+
+
 def assign_to_cluster(
     cluster_id: str,
     project_id: str,
@@ -874,6 +1010,8 @@ def assign_to_cluster(
     from tracer.services.feed_escalation_publication import eval_occurrence_time
 
     at, provenance = eval_occurrence_time(project_id, result)
+    # Before the transaction: the words may be a model's.
+    meta = _new_words(cluster_id, project_id, result)
     with transaction.atomic():
         # The eval row first, then the issue: the order the delete takes them.
         if not lock_live_eval(result.eval_logger_id):
@@ -889,6 +1027,7 @@ def assign_to_cluster(
         revived = cluster.deleted
         if revived:
             cluster.deleted, cluster.deleted_at = False, None
+            _retire_gone_members(cluster)
         if result.target_type == "session":
             # (cluster, trace_session) is a real unique constraint — both
             # columns non-null — so a second failing eval on a session already
@@ -925,6 +1064,13 @@ def assign_to_cluster(
         cluster.last_seen = (
             max(cluster.last_seen, seen_at) if cluster.last_seen else seen_at
         )
+        if revived:
+            # Every result it was made of is gone, so it begins with this one,
+            # and is named by the eval that found it again.
+            cluster.first_seen = cluster.last_seen = seen_at
+            if meta is not None:
+                cluster.title, cluster.fix_layer = meta.title, meta.fix_layer
+                cluster.eval_config_id = result.eval_config_id
         fields = [
             "error_count",
             "total_events",
@@ -933,9 +1079,7 @@ def assign_to_cluster(
             "combined_impact",
             "updated_at",
         ]
-        cluster.save(
-            update_fields=fields + (["deleted", "deleted_at"] if revived else [])
-        )
+        cluster.save(update_fields=fields + (_REVIVED_FIELDS if revived else []))
         record_issue_event(
             cluster=cluster,
             before=alert_before,

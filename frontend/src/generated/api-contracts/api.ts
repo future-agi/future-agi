@@ -2804,6 +2804,7 @@ import type {
   TopicAlertCreateRequestApi,
   TopicAlertDeletedResponseApi,
   TopicAlertListResponseApi,
+  TopicAlertNowResponseApi,
   TopicAlertResponseApi,
   TopicAlertUpdateRequestApi,
   TopicAssignmentsLookupRequestApi,
@@ -2830,6 +2831,7 @@ import type {
   TopicLensGroupsPreviewRequestApi,
   TopicLensPreviewRequestApi,
   TopicLensPreviewResponseApi,
+  TopicLoopResponseApi,
   TopicMapExplainRequestApi,
   TopicMapExplainResponseApi,
   TopicMapMiniResponseApi,
@@ -3041,6 +3043,7 @@ import type {
   TracerSqlQueryDownloadParams,
   TracerSqlQueryListParams,
   TracerSqlQueryReadParams,
+  TracerTopicsAlertsLevelListParams,
   TracerTopicsAlertsListParams,
   TracerTopicsChangesListParams,
   TracerTopicsConcentrationListParams,
@@ -3048,6 +3051,7 @@ import type {
   TracerTopicsEditsListParams,
   TracerTopicsErrorsListParams,
   TracerTopicsExploreReadParams,
+  TracerTopicsLoopListParams,
   TracerTopicsMapListParams,
   TracerTopicsMapMiniListParams,
   TracerTopicsMeasuresListParams,
@@ -168211,6 +168215,101 @@ export const tracerTopicsAlertsCreate = async (
   );
 };
 
+export type tracerTopicsAlertsLevelListResponse200 = {
+  data: TopicAlertNowResponseApi;
+  status: 200;
+};
+
+export type tracerTopicsAlertsLevelListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerTopicsAlertsLevelListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerTopicsAlertsLevelListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerTopicsAlertsLevelListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerTopicsAlertsLevelListResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerTopicsAlertsLevelListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 409>;
+};
+
+export type tracerTopicsAlertsLevelListResponseSuccess =
+  tracerTopicsAlertsLevelListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerTopicsAlertsLevelListResponseError = (
+  | tracerTopicsAlertsLevelListResponse400
+  | tracerTopicsAlertsLevelListResponse402
+  | tracerTopicsAlertsLevelListResponse403
+  | tracerTopicsAlertsLevelListResponse404
+  | tracerTopicsAlertsLevelListResponse409
+  | tracerTopicsAlertsLevelListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerTopicsAlertsLevelListResponse =
+  | tracerTopicsAlertsLevelListResponseSuccess
+  | tracerTopicsAlertsLevelListResponseError;
+
+export const getTracerTopicsAlertsLevelListUrl = (
+  params: TracerTopicsAlertsLevelListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/topics/alerts/level/?${stringifiedParams}`
+    : `/tracer/topics/alerts/level/`;
+};
+
+/**
+ * What an alert on the topic would judge if it was saved now: the
+measure as the hourly check reads it, on how many days and how far from
+its line it must be, or that the topic holds too few sessions to judge.
+Without a line, also the goal to start one from.
+ */
+export const tracerTopicsAlertsLevelList = async (
+  params: TracerTopicsAlertsLevelListParams,
+  options?: RequestInit,
+): Promise<tracerTopicsAlertsLevelListResponse> => {
+  return apiMutator<tracerTopicsAlertsLevelListResponse>(
+    getTracerTopicsAlertsLevelListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type tracerTopicsAlertsPartialUpdateResponse200 = {
   data: TopicAlertResponseApi;
   status: 200;
@@ -171849,6 +171948,101 @@ export const tracerTopicsErrorsList = async (
 ): Promise<tracerTopicsErrorsListResponse> => {
   return apiMutator<tracerTopicsErrorsListResponse>(
     getTracerTopicsErrorsListUrl(topicId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerTopicsLoopListResponse200 = {
+  data: TopicLoopResponseApi;
+  status: 200;
+};
+
+export type tracerTopicsLoopListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerTopicsLoopListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerTopicsLoopListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerTopicsLoopListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerTopicsLoopListResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerTopicsLoopListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 409>;
+};
+
+export type tracerTopicsLoopListResponseSuccess =
+  tracerTopicsLoopListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerTopicsLoopListResponseError = (
+  | tracerTopicsLoopListResponse400
+  | tracerTopicsLoopListResponse402
+  | tracerTopicsLoopListResponse403
+  | tracerTopicsLoopListResponse404
+  | tracerTopicsLoopListResponse409
+  | tracerTopicsLoopListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerTopicsLoopListResponse =
+  | tracerTopicsLoopListResponseSuccess
+  | tracerTopicsLoopListResponseError;
+
+export const getTracerTopicsLoopListUrl = (
+  topicId: string,
+  params: TracerTopicsLoopListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/topics/${topicId}/loop/?${stringifiedParams}`
+    : `/tracer/topics/${topicId}/loop/`;
+};
+
+/**
+ * What Close the loop made for the topic: its live eval, its dataset
+and its tests in Simulate environments.
+ */
+export const tracerTopicsLoopList = async (
+  topicId: string,
+  params: TracerTopicsLoopListParams,
+  options?: RequestInit,
+): Promise<tracerTopicsLoopListResponse> => {
+  return apiMutator<tracerTopicsLoopListResponse>(
+    getTracerTopicsLoopListUrl(topicId, params),
     {
       ...options,
       method: "GET",

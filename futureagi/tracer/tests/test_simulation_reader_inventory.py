@@ -2568,6 +2568,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.source_arrivals_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.usage_by_session_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.usage_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.models_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.activity_by_trace_ids": filed(
             BY_ID_ALONE,
             why=(

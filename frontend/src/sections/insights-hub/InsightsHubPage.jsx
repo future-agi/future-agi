@@ -22,7 +22,8 @@ import { paths } from "src/routes/paths";
 import HubFrame from "./HubFrame";
 import {
   carriedFrom,
-  createLiveCohorts,
+  keepLiveCohorts,
+  liveCohortsFor,
 } from "../topics/explore/live/liveCohort";
 import {
   forgetProject,
@@ -153,13 +154,15 @@ export default function InsightsHubPage() {
       workspaceId: currentWorkspaceId,
       userId: user?.id,
     };
-    return createLiveCohorts(
+    return liveCohortsFor(
       observeId,
       currentWorkspaceId,
       user?.id,
       carriedFrom(shown.current, scope),
     );
   }, [observeId, currentWorkspaceId, user?.id]);
+  // Left for another page and come back to, it has them still.
+  useEffect(() => keepLiveCohorts(liveCohorts), [liveCohorts]);
   const cohort = searchParams.get("cohort");
   useEffect(() => {
     shown.current = {

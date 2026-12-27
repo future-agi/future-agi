@@ -56343,6 +56343,24 @@ export interface EvidenceSelectionApi {
 }
 
 /**
+ * Session, call and trace imports: the Insights topic the sources were picked from, so its page finds the tests they become.
+ */
+export interface TopicSourceApi {
+  /** The topic, of the same project. */
+  topic_id: string;
+  /**
+   * What the topic page was narrowed to, in words; blank for the whole topic.
+   * @maxLength 300
+   */
+  filters?: string;
+  /**
+   * Which of the import's sources are the topic's, where others were picked beside them. Leave out when all are.
+   * @maxItems 2000
+   */
+  source_ids?: string[];
+}
+
+/**
  * Column id to what it becomes: exactly one request (the caller's request), at most one expected outcome; account, persona and record columns are the row's starting facts; ignore leaves it out.
  */
 export type EvidenceDatasetColumnsApiRoles = {
@@ -56433,6 +56451,7 @@ export interface EvidenceImportCreateApi {
    */
   ids?: string[];
   selection?: EvidenceSelectionApi;
+  topic?: TopicSourceApi;
   /** Dataset imports: the dataset. */
   dataset_id?: string;
   /** Dataset imports: every row of the dataset, except ids. */
@@ -78718,11 +78737,14 @@ export interface InstantEvalStartRequestApi {
   /** @minimum 0 */
   confirmed_rows?: number;
   origin?: InstantEvalOriginApi;
+  reuse_existing?: boolean;
 }
 
 export interface InstantEvalStartApi {
   /** @minLength 1 */
   task_id: string;
+  reused: boolean;
+  config_ids: string[];
   /** @minLength 1 */
   unit: string;
   population: number;
@@ -85107,6 +85129,24 @@ export const TopicAlertRowApiStatus = {
 export interface TopicAlertSendToApi {
   slack: boolean;
   emails: string[];
+  other: boolean;
+}
+
+export interface TopicAlertLevelApi {
+  judged: boolean;
+  units: number;
+  needed: number;
+  days: number;
+  /** @minLength 1 */
+  judged_from: string;
+  line: number;
+  margin_over: number;
+  margin_under: number;
+}
+
+export interface TopicMakerApi {
+  id: string;
+  name: string;
 }
 
 export interface TopicAlertRowApi {
@@ -85129,6 +85169,8 @@ export interface TopicAlertRowApi {
   send_to: TopicAlertSendToApi;
   last_value: number;
   fires_now: boolean;
+  level: TopicAlertLevelApi;
+  made_by: TopicMakerApi;
   /** @minLength 1 */
   created_at: string;
 }
@@ -85183,6 +85225,18 @@ export interface TopicAlertApi {
 export interface TopicAlertResponseApi {
   status?: boolean;
   result: TopicAlertApi;
+}
+
+export interface TopicAlertNowApi {
+  value: number;
+  level: TopicAlertLevelApi;
+  goal: number;
+  behind: boolean;
+}
+
+export interface TopicAlertNowResponseApi {
+  status?: boolean;
+  result: TopicAlertNowApi;
 }
 
 export type TopicAlertUpdateRequestApiKind =
@@ -87842,6 +87896,10 @@ export interface TopicSimulationApi {
    */
   was: number;
   cases: number;
+  tried: number;
+  held: number;
+  /** @minLength 1 */
+  through: string;
   finished_at: string;
   fix_run_id: string;
   environment_id: string;
@@ -89034,6 +89092,91 @@ export interface TopicErrorsApi {
 export interface TopicErrorsResponseApi {
   status?: boolean;
   result: TopicErrorsApi;
+}
+
+export interface TopicLoopEvalApi {
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  question: string;
+  sampling_rate: number;
+  run_id: string;
+  answers_id: string;
+  shared: boolean;
+  answers: number;
+  issues: string[];
+  issue_count: number;
+  made_by: TopicMakerApi;
+  created_at: string;
+}
+
+export interface TopicLoopDatasetApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  rows: number;
+  expected_rows: number;
+  filling: boolean;
+  filters: string;
+  made_by: TopicMakerApi;
+  created_at: string;
+}
+
+export type TopicLoopEpochApiState =
+  (typeof TopicLoopEpochApiState)[keyof typeof TopicLoopEpochApiState];
+
+export const TopicLoopEpochApiState = {
+  running: "running",
+  won: "won",
+  no_fix: "no_fix",
+  ended: "ended",
+} as const;
+
+export interface TopicLoopEpochApi {
+  state: TopicLoopEpochApiState;
+  fix_run_id: string;
+  import_id: string;
+}
+
+export interface TopicLoopTestsApi {
+  environment_id: string;
+  /** @minLength 1 */
+  environment_name: string;
+  import_id: string;
+  sent: number;
+  waiting: number;
+  drafting: number;
+  to_review: number;
+  to_save: number;
+  added: number;
+  archived: number;
+  held_ids: string[];
+  left_ids: string[];
+  epoch: TopicLoopEpochApi;
+  created_at: string;
+}
+
+export interface TopicLoopSharedApi {
+  environment_id: string;
+  /** @minLength 1 */
+  environment_name: string;
+  session_ids: string[];
+  archived_ids: string[];
+  tests: number;
+  covers: boolean;
+}
+
+export interface TopicLoopApi {
+  eval: TopicLoopEvalApi;
+  dataset: TopicLoopDatasetApi;
+  tests: TopicLoopTestsApi[];
+  shared: TopicLoopSharedApi[];
+}
+
+export interface TopicLoopResponseApi {
+  status?: boolean;
+  result: TopicLoopApi;
 }
 
 export interface TopicRootCauseRequestApi {
@@ -106882,6 +107025,10 @@ export type TracerEvalTaskSamplingAuditParams = {
 
 export type TracerEvalTaskUnpauseEvalTaskParams = {
   eval_task_id: string;
+  /**
+   * For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too.
+   */
+  from_now?: boolean;
 };
 
 export type TracerExportSchedulesListParams = {
@@ -108792,6 +108939,27 @@ export type TracerTopicsAlertsListParams = {
   topic_id?: string;
 };
 
+export type TracerTopicsAlertsLevelListParams = {
+  project_id: string;
+  topic_id: string;
+  kind: TracerTopicsAlertsLevelListKind;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  measure?: string;
+  threshold?: number;
+};
+
+export type TracerTopicsAlertsLevelListKind =
+  (typeof TracerTopicsAlertsLevelListKind)[keyof typeof TracerTopicsAlertsLevelListKind];
+
+export const TracerTopicsAlertsLevelListKind = {
+  measure_below: "measure_below",
+  measure_above: "measure_above",
+  volume_below: "volume_below",
+} as const;
+
 export type TracerTopicsChangesListParams = {
   project_id: string;
   /**
@@ -109162,6 +109330,10 @@ export type TracerTopicsErrorsListParams = {
   project_id: string;
   start?: string;
   end?: string;
+};
+
+export type TracerTopicsLoopListParams = {
+  project_id: string;
 };
 
 export type TracerTopicsSessionsListParams = {

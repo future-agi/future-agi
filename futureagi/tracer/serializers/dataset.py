@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from model_hub.models.develop_dataset import Dataset
+from tracer.serializers.topics_loop import TopicSourceSerializer
 
 # Sessions one add_to_new_dataset request may name.
 MAX_DATASET_SESSION_IDS = 500
@@ -39,6 +40,10 @@ class AddToNewDatasetObserveSerializer(serializers.Serializer):
     # when the client doesn't send one. Still required for `select_all` (it's
     # the scope bound).
     project = serializers.UUIDField(required=False)
+    # The Insights topic the sessions or traces were picked from: the dataset
+    # keeps it, so the topic's page finds it again. A topic has one dataset: a
+    # second request for it is handed the first.
+    topic = TopicSourceSerializer(required=False)
 
     def validate_mapping_config(self, value):
         if not value or len(value) == 0:
@@ -54,6 +59,13 @@ class AddToNewDatasetObserveSerializer(serializers.Serializer):
         if attrs.get("session_ids") and attrs.get("trace_ids"):
             raise serializers.ValidationError(
                 {"session_ids": "Send session ids without trace ids."}
+            )
+        picked = attrs.get("session_ids") or attrs.get("trace_ids")
+        if attrs.get("topic") and (
+            not picked or attrs.get("select_all") or attrs.get("bulk_sync")
+        ):
+            raise serializers.ValidationError(
+                {"topic": "Send the topic's session ids or trace ids with it."}
             )
         return attrs
 

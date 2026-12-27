@@ -1,58 +1,57 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import {
-  Alert,
-  Box,
-  Button,
-  Link,
-  Stack,
-  Tooltip,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Link, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { useErrorFeedStore } from "src/pages/dashboard/error-feed/store";
+import { describeFilter } from "src/sections/projects/Insights/insightsScope";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { useTopicAlerts } from "../../api/alertsApi";
 import { CLOSE_LOOP_ID } from "../CloseLoop";
-import DatasetStep from "./DatasetStep";
 import EvalStep from "./EvalStep";
-import { LoopStep } from "./LoopParts";
 import RouteStep from "./RouteStep";
-import SimulateStep from "./SimulateStep";
+import TestsStep from "./TestsStep";
 import WatchStep from "./WatchStep";
 import { useLiveRead } from "../../live/liveApi";
 import { topicListName } from "../../topicSessionsLink";
-import { useTopicDataset, useTopicEvalTask } from "./loopApi";
+import { useTopicLoop } from "./loopApi";
 import {
-  COUNT_KIND,
-  STEP_ACTIONS,
+  SHORT,
   STEP_IDS,
   TRACKED_STEPS,
+  askedStep,
+  filterWords,
   fixLine,
   fixTip,
   goalLine,
   goalTip,
+  mutedAlert,
+  othersOn,
+  ourAlert,
   planTip,
+  reaches,
+  shortCount,
   stepNumbers,
+  testsState,
+  watches,
 } from "./loopModel";
+import { useLeadBack } from "./useLeadBack";
 import { useLoopSteps } from "./useLoopSteps";
 
 // Close the loop on a live topic page (topic.js:1490-1525): "61% → goal
-// 90% · fix 84%", "N/4 done" and four steps done in any order: Create eval
-// (Cheaper model on a well-served, high-volume request), Build dataset,
-// Simulate fix and Watch after release. Each step shows what it creates
-// before it creates it, then a toast leads to what it made, with Undo. A
-// step is done when what it made exists: the eval's live task, the
-// dataset, Simulate's finished run with a winning fix, the alert. On the
-// falls-short lens a line says how many logged an error, with Error Feed,
-// or why there is nothing there. Which steps show is `useLoopSteps`'s.
+// 90% · fix 84%", "N/3 done" and three steps done in any order: Create eval
+// (Cheaper model on a well-served, high-volume request) catches it from now
+// on, Build tests turns its cases into a dataset or into tests in an
+// environment, Track tells you after the release. Each step shows what it
+// creates before it creates it, then a toast leads to what it made, with
+// Undo. A step is done when what it made exists, which the server finds by
+// the topic's id. On the falls-short lens a line says how many logged an
+// error, with Error Feed, or why there is nothing there. Which steps show is
+// `useLoopSteps`'s. The hints of its header open over the steps, so none of
+// them takes the pointer.
 
-// The address actions that open a step's drawer, and leave with it.
-const DRAWER_ACTIONS = new Set(["simulate", "watch", "eval"]);
-const OPENS = new Set(["simulate", "eval"]);
 const FLASH_MS = 1200;
-const WATCH_KINDS = new Set(["measure_below", "measure_above"]);
 
 /** The rate now, as the page reads it: resolved of all, or none. */
 function resolutionOf(topic) {
@@ -80,29 +79,24 @@ export default function LiveCloseLoop({
   alert = null,
   basic = false,
   askDenied = false,
-  onAsk,
 }) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const card = useRef(null);
   const filtered = Boolean(window?.filters?.length);
-  const [active, setActive] = useState(() =>
-    OPENS.has(params.get("action")) ? params.get("action") : null,
-  );
+  const filterText = filterWords(window?.filters, describeFilter);
+  const leadBack = useLeadBack({ topic, units, filterText });
+  // The open step, `{step, choice}`: the choice is the one an address asked
+  // for in Build tests.
+  const [active, setActive] = useState(null);
   const [flash, setFlash] = useState(null);
-  const loop = useLoopSteps({
+  const { steps, environments, runnerReady, canRun } = useLoopSteps({
     projectId,
     route,
-    unit,
     askDenied,
-    canAsk: Boolean(onAsk),
   });
-  const { steps, environments, simulate, evalSaves, evalShown, canRun } = loop;
-  // Check in Ask (step 1 on a project that counts runs) and Cheaper model
-  // hand off: neither is numbered nor counted.
-  const tracked = steps.filter(
-    (id) => TRACKED_STEPS.has(id) && (id !== STEP_IDS.eval || evalSaves),
-  );
+  // Cheaper model hands off to Gateway: neither numbered nor counted.
+  const tracked = steps.filter((id) => TRACKED_STEPS.has(id));
   const numbers = stepNumbers(tracked);
   const stepKey = steps.join(",");
   // What Simulate found when it tried this topic's fix: its newest run with
@@ -110,21 +104,16 @@ export default function LiveCloseLoop({
   const simulations = useLiveRead(
     "simulations",
     { project_id: projectId, lens },
-    canRun && !basic && simulate,
+    canRun && !basic && (environments.data ?? []).length > 0,
   );
   const simulation =
     (simulations.data?.results ?? []).find(
       (result) => result?.topic_id === topic.id,
     ) ?? null;
   const fix = basic ? null : fixLine(simulation);
-  const evalTask = useTopicEvalTask({
+  const loop = useTopicLoop({
     projectId,
-    name: topic.name,
-    enabled: canRun && evalShown && evalSaves,
-  });
-  const dataset = useTopicDataset({
-    projectId,
-    name: topic.name,
+    topicId: topic.id,
     enabled: canRun,
   });
   const now = basic ? null : resolutionOf(topic);
@@ -134,64 +123,97 @@ export default function LiveCloseLoop({
         now,
         goal,
         goalWhy,
-        countGoal: lens === "short" ? countGoal : null,
+        countGoal: lens === SHORT ? countGoal : null,
         route,
       });
-  const target = basic ? "error_share" : "resolution_rate";
-  // On the falls-short lens the goal counts units a day, and so does the
-  // alert Watch after release saves.
-  const watchCount =
-    !basic && lens === "short" && Number.isFinite(countGoal?.goal);
-  const ours = watchCount
-    ? alert?.kind === COUNT_KIND
-    : alert?.measure === target && WATCH_KINDS.has(alert?.kind);
-  const watching = !filtered && ours && alert?.status === "on";
+  // A topic of what goes wrong counts units a day, and so does its alert;
+  // any other watches a rate. Another alert on the topic is not this one.
+  const count =
+    !basic && lens === SHORT ? shortCount(countGoal, topic, window) : null;
+  const alerts = useTopicAlerts(projectId, topic.id, { enabled: canRun });
+  const own = ourAlert(
+    alerts.data?.alerts ?? [alert],
+    count ? "count" : basic ? "errors" : "resolution",
+  );
+  // An address names the alert somebody came to change (`?alert=`): Track
+  // opens on that one, never on another of the topic's in its place, and goes
+  // on showing it while it is on.
+  const [named, setNamed] = useState(null);
+  const tracking = active?.step === STEP_IDS.watch;
+  const namedAlert =
+    alerts.data?.alerts?.find((one) => one.id === named && watches(one)) ??
+    null;
+  const watched =
+    namedAlert && (tracking || namedAlert.status === "on") ? namedAlert : own;
+  const awaited = tracking && Boolean(named) && !namedAlert;
+  const missing =
+    awaited && !alerts.isFetching && Boolean(alerts.isError || alerts.data);
+  const made = loop.data;
   const done = {
-    [STEP_IDS.eval]: Boolean(evalTask.data),
-    [STEP_IDS.dataset]: Boolean(dataset.data),
-    [STEP_IDS.simulate]: Boolean(simulation),
-    [STEP_IDS.watch]: watching,
+    [STEP_IDS.eval]: Boolean(made?.eval) && made.eval.status !== "paused",
+    [STEP_IDS.tests]: testsState({
+      dataset: made?.dataset,
+      tests: made?.tests,
+      shared: made?.shared,
+    }).done,
+    [STEP_IDS.watch]: watched?.status === "on" && reaches(watched),
   };
   const nDone = tracked.filter((id) => done[id]).length;
+  // Days that hold none of the topic's sessions show the card for what was
+  // made of it, wherever that was, or for the step somebody was sent here for.
+  const [called, setCalled] = useState(false);
+  const idle =
+    !topic.sessions &&
+    !watched &&
+    !made?.eval &&
+    !made?.dataset &&
+    !made?.tests?.length &&
+    !made?.shared?.length &&
+    !loop.isError &&
+    !called &&
+    !askedStep(params.get("action"));
 
   useEffect(() => {
     const action = params.get("action");
-    if (!action) return undefined;
-    if (action === "fix" || action === "watch" || STEP_ACTIONS.has(action)) {
-      card.current?.scrollIntoView?.({ block: "center" });
-      card.current?.focus?.({ preventScroll: true });
-    }
-    // Alert me, Edit alert and the Alert on chip ask for the Watch drawer
-    // by address, whenever they are used; an alert watches the whole topic,
-    // so not with filters on.
-    if (action === "watch" && !filtered && canRun) setActive("watch");
-    const shown = stepKey.split(",").includes(action);
-    if (OPENS.has(action) && shown) setActive(action);
-    // A step Explore or the overview sent the page here for is outlined.
-    if (!STEP_ACTIONS.has(action) || !shown) return undefined;
-    setFlash(action);
+    const asked = askedStep(action);
+    if (!asked && action !== "fix") return undefined;
+    if (asked) setCalled(true);
+    card.current?.scrollIntoView?.({ block: "center" });
+    card.current?.focus?.({ preventScroll: true });
+    if (!asked || !stepKey.split(",").includes(asked.step)) return undefined;
+    if (asked.step === STEP_IDS.watch) setNamed(params.get("alert"));
+    // An alert watches the whole topic, so not with filters on.
+    if (canRun && !(filtered && asked.step === STEP_IDS.watch))
+      setActive(asked);
+    // The step another page sent the person here for is outlined.
+    setFlash(asked.step);
     const timer = setTimeout(() => setFlash(null), FLASH_MS);
     return () => clearTimeout(timer);
   }, [params, filtered, canRun, stepKey]);
 
-  if (!canRun) return null;
+  if (!canRun || idle) return null;
 
   // A drawer leaves the address it was opened by, so moving on (opening a
   // conversation, a new time range) never opens it again.
   const leaveAction = () => {
-    if (!DRAWER_ACTIONS.has(params.get("action"))) return;
+    if (!askedStep(params.get("action"))) return;
     setParams(
       (current) => {
         const next = new URLSearchParams(current);
         next.delete("action");
-        // The eval's seeded "Passes when" goes with the step that read it.
+        // The eval's seeded "Passes when" goes with the step that read it, and
+        // so does the alert Track was opened on.
         next.delete("passes");
+        next.delete("alert");
         return next;
       },
       { replace: true },
     );
   };
-  const open = (id) => () => setActive(id);
+  const open = (step) => () => {
+    if (!namedAlert) setNamed(null);
+    setActive({ step });
+  };
   const close = () => {
     setActive(null);
     leaveAction();
@@ -203,10 +225,10 @@ export default function LiveCloseLoop({
   const watchable = !filtered;
   // A silent failure explains itself: the few errors its rule allows (2%)
   // are not the story.
-  const showErrors = lens === "short" && errors > 0 && !silent;
+  const showErrors = lens === SHORT && errors > 0 && !silent;
   const listName = topicListName(unit);
   const showSilent =
-    !showErrors && (silent || (lens === "short" && errors === 0));
+    !showErrors && (silent || (lens === SHORT && errors === 0));
 
   const stepOf = (id) => {
     const n = numbers[id] ?? null;
@@ -215,7 +237,7 @@ export default function LiveCloseLoop({
       topic,
       units,
       n,
-      open: active === id,
+      open: active?.step === id,
       onOpen: open(id),
       onClose: close,
       flash: flash === id,
@@ -228,50 +250,46 @@ export default function LiveCloseLoop({
           watchStep={numbers[STEP_IDS.watch] ?? null}
         />
       );
-    if (id === STEP_IDS.eval && !evalSaves)
-      return (
-        <LoopStep
-          n={n}
-          icon="solar:chat-round-line-linear"
-          title="Check in Ask"
-          meta="Opens in Ask"
-          tip={`Asks a yes/no question of this topic's ${units.many} in Ask. Keep answering there saves it as an eval.`}
-          onClick={onAsk}
-          flash={flash === id}
-        />
-      );
     if (id === STEP_IDS.eval)
       return (
-        <EvalStep {...props} lens={lens} window={window} task={evalTask} />
-      );
-    if (id === STEP_IDS.dataset)
-      return (
-        <DatasetStep {...props} window={window} unit={unit} dataset={dataset} />
-      );
-    if (id === STEP_IDS.simulate)
-      return (
-        <SimulateStep
+        <EvalStep
           {...props}
+          lens={lens}
           window={window}
           unit={unit}
-          now={now ?? undefined}
-          goal={goal ?? undefined}
-          behind={behind}
-          basic={basic}
-          result={simulation}
+          loop={loop}
+          filtered={filtered}
+        />
+      );
+    if (id === STEP_IDS.tests)
+      return (
+        <TestsStep
+          {...props}
+          asked={active?.step === id ? active.choice ?? null : null}
+          lens={lens}
+          window={window}
+          unit={unit}
+          loop={loop}
+          environments={environments}
+          runnerReady={runnerReady}
+          simulation={simulation}
+          filterText={filterText}
         />
       );
     return (
       <WatchStep
         {...props}
+        open={tracking && !awaited}
         lens={lens}
         basic={basic}
         now={now ?? undefined}
-        // On a route the plan's guard is what Watch after release keeps.
+        // On a route the plan's guard is what Track keeps.
         goal={(route ? route.guard : goal) ?? undefined}
         behind={route ? undefined : behind}
-        countGoal={watchCount ? countGoal : null}
-        alert={alert}
+        count={count}
+        alert={watched}
+        muted={mutedAlert(alerts.data?.alerts, watched)}
+        others={alerts.data ? othersOn(alerts.data.alerts, watched) : null}
         filtered={filtered}
       />
     );
@@ -306,6 +324,7 @@ export default function LiveCloseLoop({
         <Tooltip
           arrow
           describeChild
+          disableInteractive
           title={planTip({
             name: topic.name,
             line,
@@ -333,7 +352,12 @@ export default function LiveCloseLoop({
             sx={{ fontVariantNumeric: "tabular-nums" }}
           >
             {line.value} →{" "}
-            <Tooltip arrow describeChild title={goalTip(line)}>
+            <Tooltip
+              arrow
+              describeChild
+              disableInteractive
+              title={goalTip(line)}
+            >
               {watchable ? (
                 <Link
                   component="button"
@@ -357,16 +381,33 @@ export default function LiveCloseLoop({
               <Tooltip
                 arrow
                 describeChild
+                disableInteractive
                 title={fixTip(simulation, units.many)}
               >
-                <Box
-                  component="span"
-                  tabIndex={0}
+                <Link
+                  component="button"
+                  type="button"
+                  variant="s1"
+                  fontWeight={600}
+                  underline="hover"
                   data-testid="close-loop-fix"
-                  sx={{ color: "status.success.fg", fontWeight: 600 }}
+                  onClick={() => {
+                    leadBack(simulation.environment_id);
+                    navigate(
+                      paths.dashboard.simulate.environments.improvement(
+                        simulation.environment_id,
+                        simulation.fix_run_id,
+                      ),
+                    );
+                  }}
+                  sx={{
+                    color: "status.success.fg",
+                    verticalAlign: "baseline",
+                    whiteSpace: "pre",
+                  }}
                 >
                   {` · ${fix}`}
-                </Box>
+                </Link>
               </Tooltip>
             )}
           </Typography>
@@ -375,10 +416,11 @@ export default function LiveCloseLoop({
         <Tooltip
           arrow
           describeChild
+          disableInteractive
           title={
             tracked.length < steps.length
-              ? "Done when what a step made exists: the eval, the dataset, Simulate's run, the alert. Routing rules live in Gateway and Ask keeps its runs, so those hand-offs carry no number and are not counted."
-              : "Done when what a step made exists: the eval, the dataset, Simulate's run, the alert."
+              ? "Done when what a step made exists: the dataset or the tests, the alert. Routing rules live in Gateway, so Cheaper model carries no number and is not counted."
+              : "Done when what a step made exists: the eval, the dataset or the tests, the alert."
           }
         >
           <Typography
@@ -395,8 +437,7 @@ export default function LiveCloseLoop({
           display: "grid",
           gridTemplateColumns: {
             xs: "minmax(0,1fr)",
-            sm: "repeat(2,minmax(0,1fr))",
-            lg: `repeat(${steps.length},minmax(0,1fr))`,
+            sm: `repeat(${steps.length},minmax(0,1fr))`,
           },
           gap: 1,
           mx: -1.25,
@@ -406,29 +447,13 @@ export default function LiveCloseLoop({
           <React.Fragment key={id}>{stepOf(id)}</React.Fragment>
         ))}
       </Box>
-      {/* Simulate fix was asked for (the explainer's Test in Simulate)
-          where nothing can replay the cases: say what to set up. */}
-      {params.get("action") === "simulate" &&
-        environments.isSuccess &&
-        !simulate && (
-          <Alert
-            severity="info"
-            data-testid="close-loop-no-environment"
-            action={
-              <Button
-                color="inherit"
-                size="small"
-                onClick={() =>
-                  navigate(paths.dashboard.simulate.environments.root)
-                }
-              >
-                Open Simulate
-              </Button>
-            }
-          >
-            {`Simulate fix needs an environment that can replay this topic's ${units.many}, and this project has none yet. Build one in Simulate › Environments.`}
-          </Alert>
-        )}
+      {missing && (
+        <Typography variant="s1" color="text.secondary" role="status">
+          {alerts.isError
+            ? "The alert to change couldn't be read. Reload the page to try again."
+            : "The alert you came to change is no longer on this topic."}
+        </Typography>
+      )}
       {showErrors && (
         <Stack
           direction="row"
@@ -525,9 +550,8 @@ LiveCloseLoop.propTypes = {
   // The topic's sessions that logged an error, in Sessions (or Trace).
   errorsLink: PropTypes.string,
   silent: PropTypes.bool,
+  // The page's own alert, until every alert on the topic is read.
   alert: PropTypes.object,
   basic: PropTypes.bool,
   askDenied: PropTypes.bool,
-  // Step 1 on a project that counts runs: the topic's question in Ask.
-  onAsk: PropTypes.func,
 };

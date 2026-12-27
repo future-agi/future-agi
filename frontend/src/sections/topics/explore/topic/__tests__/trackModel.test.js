@@ -92,13 +92,13 @@ describe("the Track drawer's form", () => {
 });
 
 describe("what the Track drawer warns", () => {
-  it("says a line already crossed fires at once", () => {
+  it("says that a line is crossed already", () => {
     const form = trackForm({ now: 0.62, goal: 0.88 });
     expect(trackWarning({ ...form, drop: 95 }, 0.62)).toBe(
-      "Fires at once: it is 62% now",
+      "It is past this line already: 62% now",
     );
     expect(trackWarning({ ...form, drop: 20 }, 0.3, false)).toBe(
-      "Fires at once: it is 30% now",
+      "It is past this line already: 30% now",
     );
   });
 
