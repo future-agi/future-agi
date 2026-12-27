@@ -85,7 +85,7 @@ import secrets
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 import structlog
@@ -343,9 +343,10 @@ def client_metadata() -> dict:
         "token_endpoint_auth_method": "none",
     }
     # The deployment's public console origin, from configuration only, so a
-    # vendor's consent page can say who is asking.
+    # vendor's consent page can say who is asking. Vendors refuse the whole
+    # registration for one without https.
     console = urlsplit(getattr(settings, "FRONTEND_BASE_URL", "") or "")
-    if console.scheme in ("http", "https") and console.netloc:
+    if console.scheme == "https" and console.netloc:
         document["client_uri"] = urlunsplit(
             (console.scheme, console.netloc, "", "", "")
         )
@@ -1074,13 +1075,10 @@ def choose_client(
             AgentccMCPConnectState.ClientKind.CIMD,
         )
     if found.registration_endpoint:
-        return connect_clients.Client(
-            _registered_client(
-                found,
-                bound=(org, server_id),
-                spec=_app_spec(org, found) if hosted else None,
-            ),
-            AgentccMCPConnectState.ClientKind.DCR,
+        return _registered_client(
+            found,
+            bound=(org, server_id),
+            spec=_app_spec(org, found) if hosted else None,
         )
     raise ConnectRefused(
         "oauth_client_unavailable",
@@ -1210,7 +1208,24 @@ def _require_confirmed_host(org, server_id: str, found: Discovery) -> None:
         )
 
 
-def _registered_client(found: Discovery, bound=None, spec=None) -> str:
+def _client_of(row) -> connect_clients.Client:
+    """The client a stored registration ``row`` signs in as."""
+    return connect_clients.Client(
+        row.client_id, AgentccMCPConnectState.ClientKind.DCR, row.client_auth
+    )
+
+
+def _ends_soon(row) -> bool:
+    """Whether the secret of ``row``'s client may end before a sign-in that
+    starts now is finished."""
+    return row.secret_expires_at is not None and (
+        row.secret_expires_at <= timezone.now() + CONNECT_TTL
+    )
+
+
+def _registered_client(
+    found: Discovery, bound=None, spec=None
+) -> connect_clients.Client:
     """The client registered for us with ``found``'s authorization server,
     registering one when there is none. ``bound`` is ``(org, server_id)`` at
     sign-in: Future AGI's shared client is used, and any POST sent, only for
@@ -1223,90 +1238,146 @@ def _registered_client(found: Discovery, bound=None, spec=None) -> str:
     spec = spec or _shared_spec()
     known = _registered_row(found, spec).first()
     if known is not None and spec.organization is not None:
-        if known.metadata_digest == spec.digest:
-            return known.client_id  # type: ignore[no-any-return]
+        if known.metadata_digest == spec.digest and not _ends_soon(known):
+            return _client_of(known)
         return _registered_anew(found, known, spec, bound)
     if bound is not None:
         # Also for a client that is there already: another organization's set-up
         # may have registered it, and its yes does not count for this one's.
         _require_confirmed_host(*bound, found)  # type: ignore[call-arg]
     if known is not None:
-        return known.client_id  # type: ignore[no-any-return]
-    client_id = _register(found, spec.metadata)
+        if _ends_soon(known):
+            return _registered_anew(found, known, spec, bound)
+        return _client_of(known)
+    registered = _register(found, spec.metadata)
+    if not _store_registered(found, spec, registered):
+        # A concurrent connect registered first: use the one stored.
+        first = _registered_row(found, spec).first()
+        if first is not None:
+            return _client_of(first)
+    return registered.client
+
+
+def _store_registered(found: Discovery, spec: _ClientSpec, registered) -> bool:
+    """Whether ``registered`` is now ``spec``'s stored client with ``found``'s
+    authorization server; False when there is one already."""
     try:
         with transaction.atomic():
             AgentccMCPUpstreamClient.objects.create(
                 issuer=found.issuer,
                 redirect_uri=spec.redirect_uri,
-                client_id=client_id,
                 app_organization=spec.organization,
                 metadata_digest=spec.digest,
+                **registered.fields(),
             )
     except IntegrityError:
-        # A concurrent connect registered first: use the one stored.
-        return (
-            _registered_row(found, spec).values_list("client_id", flat=True).first()
-            or client_id
-        )
-    return client_id
+        return False
+    return True
 
 
-def _registered_anew(found: Discovery, known, spec: _ClientSpec, bound) -> str:
-    """An app's client registered again under the app's current metadata, in
-    place of ``known``: by the rule a re-registration follows, only to the
-    host the admin confirmed and at most once per ``CLIENT_RETRY_AFTER``
-    (``_claim_re_registration``). Until then, or when the vendor does not
-    register it, the sign-in uses the client the vendor already knows, under
-    the app's earlier name."""
+def _registered_anew(
+    found: Discovery, known, spec: _ClientSpec, bound
+) -> connect_clients.Client:
+    """An app's client registered again under the app's current metadata, or any
+    client whose secret ends, in place of ``known``: by the rule a
+    re-registration follows, only to the host the admin confirmed and at most
+    once per ``CLIENT_RETRY_AFTER`` (``_claim_re_registration``). Until then, or
+    when the vendor does not register it, the sign-in uses the client the vendor
+    already knows."""
     if bound is not None:
         try:
             _require_confirmed_host(*bound, found)  # type: ignore[call-arg]
         except ConnectRefused:
-            return known.client_id  # type: ignore[no-any-return]
-    stale = connect_clients.Client(
-        known.client_id, AgentccMCPConnectState.ClientKind.DCR
-    )
-    claim = _claim_re_registration(found, stale, spec)
+            return _client_of(known)
+    claim = _claim_re_registration(found, _client_of(known), spec)
     if claim is None:
-        return known.client_id  # type: ignore[no-any-return]
-    action, client_id = claim
+        return _client_of(known)
+    action, client = claim
     if action != "register":
-        return client_id  # type: ignore[no-any-return]
+        return client  # type: ignore[no-any-return]
     try:
-        return _registered_again(found, client_id, spec)
+        return _registered_again(found, client.client_id, spec)
     except ConnectRefused:
         logger.info("mcp_connect_app_client_kept", issuer=found.issuer)
-        return client_id  # type: ignore[no-any-return]
+        return client  # type: ignore[no-any-return]
 
 
-def _register(found: Discovery, metadata=None) -> str:
-    """One registration POST of a public client with ``found``'s
-    authorization server: the client id it issued, or ``ConnectRefused``.
-    ``metadata`` is the client's (``_ClientSpec``), else Future AGI's shared
-    one. Stores nothing; the caller decides where it goes. A vendor that
-    refuses the software statement (RFC 7591's ``invalid_software_statement``
-    or ``unapproved_software_statement``) is asked once more without it."""
+@dataclass(frozen=True)
+class _Registered:
+    """What a vendor answered to a registration, its secret sealed."""
+
+    client: connect_clients.Client
+    secret: Sealed | None = None
+    secret_expires_at: object = None
+
+    def fields(self) -> dict:
+        """The stored row's fields that change with every registration."""
+        return {
+            "client_id": self.client.client_id,
+            "client_auth": self.client.auth,
+            "encrypted_secret": encrypt_token(self.secret.reveal())
+            if self.secret is not None
+            else None,
+            "secret_expires_at": self.secret_expires_at,
+        }
+
+
+def _register(found: Discovery, metadata=None) -> _Registered:
+    """The client that ``found``'s authorization server registers for us, or
+    ``ConnectRefused``. ``metadata`` is the client's (``_ClientSpec``), else
+    Future AGI's shared one. Stores nothing; the caller decides where it goes.
+    A vendor that refuses what we say of ourselves is asked once more with less
+    (``_plainer``)."""
     if metadata is None:
         metadata = _shared_spec().metadata
-    body, error = _registration_answer(found, metadata)
-    if error in _STATEMENT_ERRORS and "software_statement" in metadata:
-        plain = {k: v for k, v in metadata.items() if k != "software_statement"}
-        body, _ = _registration_answer(found, plain)
-    client_id = body.get("client_id") if isinstance(body, dict) else None
-    method = body.get("token_endpoint_auth_method", "none") if body else None
-    if not isinstance(client_id, str) or not client_id or method != "none":
+    registered, error = _registration_answer(found, metadata)
+    plain = _plainer(found, metadata, error)
+    if registered is None and plain is not None:
+        registered, error = _registration_answer(found, plain)
+    if registered is not None:
+        return registered
+    if error == "invalid_redirect_uri":
         raise ConnectRefused(
-            "oauth_client_unavailable",
-            "the authorization server did not register a public client",
+            "redirect_not_accepted",
+            "The vendor does not send people back to "
+            f"{metadata['redirect_uris'][0]}, so nobody could finish a sign-in "
+            "there. Vendors often take public https addresses only.",
             502,
         )
-    return client_id
+    raise ConnectRefused(
+        "oauth_client_unavailable",
+        "The vendor did not register Future AGI as a client. Some admit only apps "
+        "that they have approved: use your organization's own OAuth app.",
+        502,
+    )
+
+
+def _plainer(found: Discovery, metadata: dict, error: str) -> dict | None:
+    """``metadata`` without what the vendor's ``error`` (RFC 7591 section
+    3.2.2) can be about, or None: the software statement; or else our website,
+    and a public client where its metadata lists none."""
+    if error in _STATEMENT_ERRORS:
+        gone, method = "software_statement", "none"
+    elif error == "invalid_client_metadata":
+        gone = "client_uri"
+        takes_public = found.auth_methods is None or "none" in found.auth_methods
+        method = (
+            "none"
+            if takes_public
+            else connect_clients.auth_method(None, found.auth_methods) or "none"
+        )
+    else:
+        return None
+    plain = {k: v for k, v in metadata.items() if k != gone}
+    plain["token_endpoint_auth_method"] = method
+    return plain if plain != metadata else None
 
 
 def _registration_answer(found: Discovery, metadata: dict):
-    """One registration POST: ``(body, "")`` for a 200 or 201 whose body is
-    a JSON object, else ``(None, error)``, where ``error`` is the RFC 7591
-    error code of a 400's JSON body, or "" for anything else."""
+    """One registration POST: ``(_Registered, "")`` for a 200 or 201 with a
+    client we can use, else ``(None, error)``, where ``error`` is the RFC 7591
+    error code of a 400's JSON body, or "" for anything else. The answer may
+    hold a secret: it leaves here sealed, and nothing here raises."""
     try:
         response = mcp_safe_fetch.fetch(
             found.registration_endpoint,
@@ -1322,9 +1393,45 @@ def _registration_answer(found: Discovery, metadata: dict):
     if not isinstance(answer, dict):
         return None, ""
     if response.status != 400:
-        return answer, ""
-    error = answer.get("error")
+        return _registered_from(answer), ""
+    # One vendor calls the code ``error_code``.
+    error = answer.get("error") or answer.get("error_code")
     return None, error if isinstance(error, str) else ""
+
+
+def _registered_from(answer: dict) -> _Registered | None:
+    """The client of a registration response (RFC 7591 section 3.2.1), or None
+    when it names none or wants a proof we do not have. Never raises."""
+    client_id, secret = answer.get("client_id"), answer.get("client_secret")
+    if not isinstance(client_id, str) or not client_id:
+        return None
+    if len(client_id) > connect_clients.MAX_CLIENT_ID_CHARS:
+        return None
+    secret = secret if isinstance(secret, str) and secret else None
+    # Without the field a client with a secret proves itself by HTTP Basic.
+    default = connect_clients.BASIC if secret else connect_clients.NONE
+    method = answer.get("token_endpoint_auth_method") or default
+    kind = AgentccMCPConnectState.ClientKind.DCR
+    if method == connect_clients.NONE:
+        return _Registered(connect_clients.Client(client_id, kind))
+    if secret is None or method not in (connect_clients.BASIC, connect_clients.POST):
+        return None
+    return _Registered(
+        connect_clients.Client(client_id, kind, method),
+        Sealed(secret),
+        _secret_end(answer.get("client_secret_expires_at")),
+    )
+
+
+def _secret_end(value):
+    """When a client secret ends, from ``client_secret_expires_at`` (seconds
+    since 1970, 0 for never), or None."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(value, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def _vendor_name(org, server_id: str) -> str:
@@ -1413,11 +1520,11 @@ def _look_error(response, state: str, redirect_uri: str = "") -> str | None:
 def _claim_re_registration(found: Discovery, client: connect_clients.Client, spec=None):
     """Whether this sign-in may register ``found``'s client again, decided
     under a lock on the stored row of ``spec``'s client (Future AGI's shared
-    one, which every organization shares, when none): ``("register", id)``
+    one, which every organization shares, when none): ``("register", client)``
     when the stored ``client`` was registered (or last claimed) longer than
     ``CLIENT_RETRY_AFTER`` ago, after setting its ``registered_at`` to now, so
     no other sign-in, in any process or organization, claims it again within
-    the window; ``("replaced", id)`` when another sign-in has already stored
+    the window; ``("replaced", client)`` when another sign-in has already stored
     another client; None otherwise (claimed within the window, or no row)."""
     spec = spec or _shared_spec()
     with transaction.atomic():
@@ -1425,45 +1532,37 @@ def _claim_re_registration(found: Discovery, client: connect_clients.Client, spe
         if row is None:
             return None
         if row.client_id != client.client_id:
-            return "replaced", row.client_id
+            return "replaced", _client_of(row)
         now = timezone.now()
         if now - row.registered_at < CLIENT_RETRY_AFTER:
             return None
         row.registered_at = now
         row.save(update_fields=["registered_at"])
-        return "register", row.client_id
+        return "register", _client_of(row)
 
 
-def _registered_again(found: Discovery, stale_id: str, spec=None) -> str:
+def _registered_again(
+    found: Discovery, stale_id: str, spec=None
+) -> connect_clients.Client:
     """A client registered with ``found``'s authorization server in place of
     ``stale_id``, with ``spec``'s current metadata (Future AGI's shared
     client's when none), stored in the same row (the claim's)."""
     spec = spec or _shared_spec()
-    client_id = _register(found, spec.metadata)
+    registered = _register(found, spec.metadata)
     replaced = (
         _registered_row(found, spec)
         .filter(client_id=stale_id)
         .update(
-            client_id=client_id,
             registered_at=timezone.now(),
             metadata_digest=spec.digest,
+            **registered.fields(),
         )
     )
     if not replaced:
         # The row went meanwhile (forgotten by an operator): store this one
         # unless another sign-in already stored its own.
-        try:
-            with transaction.atomic():
-                AgentccMCPUpstreamClient.objects.create(
-                    issuer=found.issuer,
-                    redirect_uri=spec.redirect_uri,
-                    client_id=client_id,
-                    app_organization=spec.organization,
-                    metadata_digest=spec.digest,
-                )
-        except IntegrityError:
-            pass
-    return client_id
+        _store_registered(found, spec, registered)
+    return registered.client
 
 
 def _client_the_vendor_knows(
@@ -1519,11 +1618,10 @@ def _client_the_vendor_knows(
     claim = _claim_re_registration(found, client, spec)
     if claim is None:
         raise refused
-    action, client_id = claim
+    action, fresh = claim
     if action == "register":
-        client_id = _registered_again(found, client_id, spec)
+        fresh = _registered_again(found, fresh.client_id, spec)
         logger.info("mcp_connect_client_registered_again", server_id=server_id)
-    fresh = connect_clients.Client(client_id, AgentccMCPConnectState.ClientKind.DCR)
     if _client_refused(found, fresh, spec.redirect_uri):
         raise refused
     return fresh
@@ -2394,7 +2492,12 @@ def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
         org_only = bool(row.org_only)
         try:
             issued, ref = connect_clients.issuing(
-                org, row.server_id, entry, row.client_id, org_only=org_only
+                org,
+                row.server_id,
+                entry,
+                row.client_id,
+                org_only=org_only,
+                issuer=row.issuer,
             )
         except ConnectorOAuthClientError:
             return None, "client_changed"

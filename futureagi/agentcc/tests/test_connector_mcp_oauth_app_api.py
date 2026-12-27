@@ -394,7 +394,13 @@ def test_console_oauth_app_check_and_save_request_bodies():
     _, _, _, admin_dcr = _make_org_and_client()
     with (
         patch.object(connect, "discover", return_value=fake_found),
-        patch.object(connect, "_register", return_value="registered-client"),
+        patch.object(
+            connect,
+            "_register",
+            return_value=connect._Registered(
+                connect.connect_clients.Client("registered-client", "dcr")
+            ),
+        ),
         patch("agentcc.services.config_push.push_org_config", return_value=True),
     ):
         unconfirmed = admin_dcr.post(
