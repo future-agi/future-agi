@@ -72,7 +72,10 @@ describe("RemoveItemsDialog", () => {
         "No answers are deleted. 1 answer stays on what was answered.",
       ),
     ).toBeVisible();
-    expect(screen.getByRole("dialog", { name: "Remove Item" })).toBeVisible();
+    const dialog = screen.getByRole("dialog", { name: "Remove Item" });
+    expect(dialog).toBeVisible();
+    // A note is written on the item itself, and goes with it.
+    expect(dialog).toHaveTextContent("Any notes on it are deleted too.");
   });
 
   it("still lets one remove when the answers could not be counted", async () => {

@@ -45,7 +45,7 @@ export default function RemoveItemsDialog({
       content={
         <>
           <Typography variant="s1" component="p">
-            {`Remove ${one ? "this item" : "these items"} from the queue? This action cannot be undone.`}
+            {`Remove ${one ? "this item" : "these items"} from the queue? Any notes on ${one ? "it" : "them"} are deleted too. This action cannot be undone.`}
           </Typography>
           <Typography variant="s1" component="p" role="status" sx={{ mt: 1 }}>
             {answersText({
