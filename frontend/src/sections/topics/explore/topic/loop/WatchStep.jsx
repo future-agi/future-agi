@@ -259,22 +259,29 @@ export default function WatchStep({
   const past = counts ? null : pastLine(held, lineOf, above);
   const outOfReach = past !== null && !past.within;
   const tooFew = level !== null && (!level.judged || outOfReach);
+  // A few sessions tell a rate from its line only so far from it: the form, the
+  // message and the alert's view name the rate it is told from.
+  const tellsAt =
+    past?.within && Math.abs(past.percent - lineOf) > 1
+      ? `from ${past.percent}% ${above ? "on" : "down"}`
+      : null;
   const lineNote = quiet
     ? `All ${units.many} are down, so the line counts as ${daily(quiet)} now.`
-    : past?.within
-      ? `The alert sends at ${past.percent}% or ${above ? "more" : "less"}: closer to ${lineOf}% could be chance.`
+    : tellsAt
+      ? `It tells you ${tellsAt}: with ${counted(level.units, units)} over ${daysWords(level.days)}, a rate closer to ${lineOf}% could be chance.`
       : null;
   const watchNote =
     kind === COUNT_KIND
       ? [lineNote, "The alert sends once it stayed under this for a day."]
           .filter(Boolean)
           .join(" ")
-      : lineNote ??
-        (kind === "measure_above"
+      : tellsAt
+        ? null
+        : kind === "measure_above"
           ? errors
             ? "The alert sends once it is above this."
             : "The alert sends once it is back above this."
-          : "The alert sends if it drops below this.");
+          : "The alert sends if it drops below this.";
   const when = judgedOn ? `over ${daysWords(judgedOn)}` : "now";
   const nowText = !hasNow
     ? null
@@ -345,7 +352,7 @@ export default function WatchStep({
       setRemovedAlertId(null);
       onClose();
       enqueueSnackbar(
-        `Alert saved: we will tell ${sendTo || "you"} when ${condition}.`,
+        `Alert saved: we will tell ${sendTo || "you"} when ${condition}${tellsAt ? `, ${tellsAt}` : ""}.`,
         {
           variant: "success",
           autoHideDuration: VIEW_MS,
@@ -496,6 +503,11 @@ export default function WatchStep({
                   ? `Tell me about ${topic.name}`
                   : `Tell me when ${condition}`}
               </Typography>
+              {tellsAt && !problem && !crossed && (
+                <Typography variant="s1" color="text.secondary">
+                  {lineNote}
+                </Typography>
+              )}
               {rateNow && !problem && (
                 <GoalBullet now={reads} behind={behind} {...lineAt(value)} />
               )}

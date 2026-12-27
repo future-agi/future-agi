@@ -1727,7 +1727,8 @@ describe("Track", () => {
         judged: true,
         units: 210,
         days: 14,
-        margin: threshold ? 0.103 : null,
+        margin_over: threshold ? 0.103 : null,
+        margin_under: threshold ? 0.103 : null,
       },
       ...(threshold ? {} : { goal: 0.45, behind: true }),
     }));
@@ -1738,36 +1739,74 @@ describe("Track", () => {
     expect(
       within(panel).getByLabelText("Resolution back above (%)"),
     ).toHaveValue(45);
+    expect(panel).toHaveTextContent("41% resolved over the last 14 days.");
     expect(panel).toHaveTextContent(
-      "41% resolved over the last 14 days. The alert sends at 56% or more: closer to 45% could be chance.",
+      "It tells you from 56% on: with 210 sessions over the last 14 days, a rate closer to 45% could be chance.",
     );
   });
 
-  it("says from which rate on it sends, whatever line is set", async () => {
+  it("says from which rate on it tells, whatever line is set", async () => {
     h.level.mockImplementation(({ threshold }) => ({
       value: 0.61,
-      level: { judged: true, units: 420, days: 14, margin: 0.07 * threshold },
+      level: {
+        judged: true,
+        units: 420,
+        days: 14,
+        margin_over: 0.07 * threshold,
+        margin_under: 0.09 * threshold,
+      },
     }));
     mount({ goal: 0.65 });
     fireEvent.click(tile("Track"));
     const panel = await drawer("Track");
     expect(panel).toHaveTextContent(
-      "The alert sends at 70% or more: closer to 65% could be chance.",
+      "It tells you from 70% on: with 420 sessions over the last 14 days, a rate closer to 65% could be chance.",
     );
-    fireEvent.change(
-      within(panel).getByLabelText("Resolution back above (%)"),
-      { target: { value: "50" } },
-    );
+    const field = within(panel).getByLabelText("Resolution back above (%)");
+    fireEvent.change(field, { target: { value: "50" } });
     expect(panel).toHaveTextContent("Refund status drops below 50%");
     expect(panel).toHaveTextContent(
-      "The alert sends at 46% or less: closer to 50% could be chance.",
+      "It tells you from 45% down: with 420 sessions over the last 14 days, a rate closer to 50% could be chance.",
     );
+    // The message says it too, beside the line the alert is named by.
+    fireEvent.change(field, { target: { value: "65" } });
+    click(panel, "Save alert");
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    expect(lastToast()[0]).toBe(
+      "Alert saved: we will tell me@example.com when Refund status is back above 65%, from 70% on.",
+    );
+  });
+
+  it("names no other rate where chance hardly moves so many sessions", async () => {
+    h.level.mockReturnValue({
+      value: 0.61,
+      level: {
+        judged: true,
+        units: 90000,
+        days: 1,
+        margin_over: 0.005,
+        margin_under: 0.005,
+      },
+    });
+    mount({ goal: 0.65 });
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    expect(panel).toHaveTextContent(
+      "61% resolved over the last 24 hours. The alert sends once it is back above this.",
+    );
+    expect(panel).not.toHaveTextContent("It tells you from");
   });
 
   it("says when no rate of so few sessions can be told from the line", async () => {
     h.level.mockReturnValue({
       value: 0.61,
-      level: { judged: true, units: 40, days: 14, margin: 0.103 },
+      level: {
+        judged: true,
+        units: 40,
+        days: 14,
+        margin_over: 0.103,
+        margin_under: 0.103,
+      },
     });
     mount({ goal: 0.95 });
     fireEvent.click(tile("Track"));

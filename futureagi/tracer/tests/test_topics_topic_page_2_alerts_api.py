@@ -565,7 +565,8 @@ def test_what_an_alert_would_judge_is_told_before_it_is_saved(
         "days": 1,
         "judged_from": None,
         "line": None,
-        "margin": None,
+        "margin_over": None,
+        "margin_under": None,
     }
     # With no line yet: a goal to start one from, a step on from today.
     assert response.json()["result"] == {
@@ -574,9 +575,11 @@ def test_what_an_alert_would_judge_is_told_before_it_is_saved(
         "goal": 0.65,
         "behind": False,
     }
-    # With one: how far from it 100 sessions must be to be past it.
+    # With one: how far from it 100 sessions must be to be past it. Coming from
+    # 61% they are over it sooner, for that is a change.
     lined = asked(kind="measure_above", threshold=0.85).json()["result"]
-    assert lined["level"] == {**judged, "margin": 0.1071}
+    margins = {"margin_over": 0.0152, "margin_under": 0.1071}
+    assert lined["level"] == {**judged, **margins}
     assert (lined["goal"], lined["behind"]) == (None, None)
     assert asked(kind="measure_above", threshold=1.4).status_code == 400
     saved = create(auth_client, observe_project, topic_id=str(refunds.id)).json()

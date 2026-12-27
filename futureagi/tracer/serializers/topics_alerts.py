@@ -140,9 +140,11 @@ class TopicAlertLevelSerializer(serializers.Serializer):
     # What a count is held against now: its line, less while the project has
     # fewer units than usual. Null for a measure, or where none is judged.
     line = serializers.FloatField(allow_null=True)
-    # How far from its line a rate must be to be past it: chance moves the rate
-    # of so few units by less. Null for a count, and without a line.
-    margin = serializers.FloatField(allow_null=True)
+    # How far over its line, or under it, a rate must be to be past it: chance
+    # moves the rate of so few units by less. Null for a count, and without a
+    # line.
+    margin_over = serializers.FloatField(allow_null=True)
+    margin_under = serializers.FloatField(allow_null=True)
 
 
 class TopicAlertLevelQuerySerializer(serializers.Serializer):

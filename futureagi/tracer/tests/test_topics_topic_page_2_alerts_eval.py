@@ -5,7 +5,8 @@ The hourly Observe sweep hands topic monitors to process_topic_monitor; no
 ClickHouse builder runs for them. A condition fires at most once a day per
 monitor, needs at least 30 units in the window, and measure_above fires only
 on a below → above change. A rate is past its line once it is further from it
-than chance moves that many units. volume_jump compares the last day with the daily
+than chance moves that many units, or past it and changed by more than chance
+since the alert was made. volume_jump compares the last day with the daily
 average of the week before and needs 20 units a day there. new_topic names
 topics that appeared since its cursor and moves the cursor on. A hidden,
 merged or missing topic mutes its alert with a log entry. Topics not live is
@@ -52,6 +53,7 @@ class Store:
         measured=None,
         **wider,
     ):
+        Store.now = NOW
         self.counts = {"day": day, "base": base, **wider}
         self.values = {"day": value, "base": before}
         # The units with a reading of the measure, where not all have one.
@@ -318,7 +320,121 @@ def test_a_rate_that_chance_can_bring_past_its_line_is_not_told(
     assert fired(watch) == 1
     row = alerts.alert_row(watch, now=Store.now)
     assert (row["fires_now"], row["last_value"]) == (True, past)
-    assert row["level"]["margin"] == 0.147
+    side = "margin_over" if kind == "measure_above" else "margin_under"
+    assert row["level"][side] == 0.147
+
+
+@pytest.mark.parametrize(
+    "kind, line, was, near, past",
+    [
+        # 60 sessions at the line of 40% go up to 59% by chance; those of a
+        # topic that is at 18% still, to 45%.
+        ("measure_above", 0.4, 0.18, 0.44, 0.46),
+        ("measure_below", 0.6, 0.82, 0.56, 0.54),
+    ],
+)
+def test_a_rate_that_changed_is_told_sooner(
+    observe_project, monkeypatch, senders, kind, line, was, near, past
+):
+    """Past its line, and further from what it was when the alert was made than
+    chance brings a topic where nothing changed."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    few = {"day": 4, "3d": 12, "7d": 28, "14d": 60}
+    store = Store(monkeypatch, value=was, **few)
+    watch = monitor_for(observe_project, refunds, kind, line)
+    side = "margin_over" if kind == "measure_above" else "margin_under"
+    # Before it is saved and after its first look: from which rate it tells.
+    assert alerts.alert_row(watch, now=NOW)["level"][side] == 0.0483
+    watch = run(watch)
+    assert alerts.alert_row(watch, now=NOW)["level"][side] == 0.0483
+
+    # It is weighed against what it was then, not against the last hour.
+    for hour, value in enumerate((was, line, near), start=1):
+        store.values["day"] = value
+        watch = run(watch, NOW + timedelta(hours=hour))
+        assert alerts.alert_row(watch, now=Store.now)["fires_now"] is False
+    assert fired(watch) == 0
+
+    store.values["day"] = past
+    watch = run(watch, NOW + timedelta(hours=4))
+    assert fired(watch) == 1
+    assert "over the last 14 days" in senders.messages[0]
+
+
+def test_the_rate_an_alert_waits_at_is_kept_however_often_it_looks(
+    observe_project, monkeypatch, senders
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    few = {"day": 4, "3d": 12, "7d": 28, "14d": 60}
+    store = Store(monkeypatch, value=0.18, **few)
+    watch = run(monitor_for(observe_project, refunds, "measure_above", 0.4))
+    store.values["day"] = 0.3
+    for hour in range(1, alerts.LOG_KEEP + 5):
+        watch = run(watch, NOW + timedelta(hours=hour))
+    assert len(watch.logs) == alerts.LOG_KEEP
+    assert watch.logs[-1]["start"] == {"value": 0.18, "units": 60}
+
+
+@pytest.mark.parametrize("seen, first, told", [(0.45, "below", 1), (0.8, "above", 0)])
+def test_a_first_look_over_the_line_by_chance_is_not_past_it(
+    observe_project, monkeypatch, senders, seen, first, told
+):
+    """An alert made while its rate is about at the line still tells of the
+    rise; one made while the rate is clearly over it waits for the next."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    store = Store(monkeypatch, value=seen)
+    watch = run(monitor_for(observe_project, refunds, "measure_above", 0.4))
+    assert (watch.logs[-1]["state"], fired(watch)) == (first, 0)
+
+    store.values["day"] = 0.9
+    watch = run(watch, NOW + timedelta(hours=1))
+    assert fired(watch) == told
+
+
+def test_a_changed_line_is_looked_at_anew(observe_project, monkeypatch, senders):
+    """What the alert knew of its old line says nothing of the new one."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    store = Store(monkeypatch, value=0.5)
+    watch = run(monitor_for(observe_project, refunds, "measure_above", 0.2))
+    assert watch.logs[-1]["state"] == "above"
+
+    alerts.update_alert(watch, {"threshold": 0.55}, topic=refunds)
+    watch = run(watch, NOW + timedelta(hours=1))
+    assert watch.logs[-1]["state"] == "below"
+
+    store.values["day"] = 0.9
+    watch = run(watch, NOW + timedelta(hours=2))
+    assert fired(watch) == 1
+
+
+def test_a_drop_is_told_again_while_it_stays_below(
+    observe_project, monkeypatch, senders
+):
+    """Also one that only its change told from chance, on all the days it takes
+    to say so; and a new one once the rate was back."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    store = Store(monkeypatch, value=0.9, day=60)
+    watch = run(monitor_for(observe_project, refunds, "measure_below", 0.6))
+    store.values["day"] = 0.5
+    for day, told in ((1, 1), (2, 1), (16, 2)):
+        watch = run(watch, NOW + timedelta(days=day))
+        assert fired(watch) == told
+
+    # Over its line again, if not clearly: nothing to tell.
+    store.values["day"] = 0.62
+    watch = run(watch, NOW + timedelta(days=18))
+    assert (fired(watch), watch.logs[-1]["state"]) == (2, "below")
+    store.values["day"] = 0.95
+    watch = run(watch, NOW + timedelta(days=19))
+    assert (fired(watch), watch.logs[-1]["state"]) == (2, "above")
+    store.values["day"] = 0.5
+    watch = run(watch, NOW + timedelta(days=20))
+    assert fired(watch) == 3
 
 
 def test_a_rate_near_its_line_is_judged_on_more_days(
@@ -354,7 +470,7 @@ def test_a_measure_that_is_no_rate_is_held_against_its_line_as_it_is(
     watch = run(watch)
 
     assert fired(watch) == 1
-    assert alerts.alert_row(watch, now=NOW)["level"]["margin"] is None
+    assert alerts.alert_row(watch, now=NOW)["level"]["margin_over"] is None
 
 
 def traffic(monkeypatch, daily, usual=None, *, began=NOW - timedelta(days=60)):

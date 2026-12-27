@@ -902,12 +902,13 @@ export function quietLine(level, value) {
 /**
  * From which rate on, `{percent, within}` in whole percent, a rate is past a
  * line of `value` percent, `above` it or below: chance moves the rate of so few
- * sessions by less than `level.margin`. `within` is false where no rate is that
- * far from it. Null where the check gives no margin.
+ * sessions by less than the check's `margin_over` or `margin_under`. `within`
+ * is false where no rate is that far from it. Null where the check gives none.
  */
 export function pastLine(level, value, above) {
-  if (!level?.judged || !Number.isFinite(level.margin)) return null;
-  const margin = 100 * level.margin;
+  const far = above ? level?.margin_over : level?.margin_under;
+  if (!level?.judged || !Number.isFinite(far)) return null;
+  const margin = 100 * far;
   const percent = above
     ? Math.floor(value + margin) + 1
     : Math.ceil(value - margin) - 1;
