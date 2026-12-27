@@ -1,5 +1,6 @@
 // A point is one analysed session. Positions encode the report's category and
 // subcategory assignments only. The run API does not expose embedding vectors.
+import { isWordList } from "./live/mapLabels";
 import { OUTCOME_OF } from "./topicsFromUnits";
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
@@ -197,10 +198,11 @@ export function focusCamera(camera, target, width, height, share = 0.42) {
 
 // Fit a staggered set of cells to the actual viewport. The report's largest
 // groups take the central cells. Size is relative to the largest group.
-export function layoutClusters(groups, width, height) {
+// `focus`: the topic whose dots the frame is for (a topic page's), or none.
+export function layoutClusters(groups, width, height, focus = null) {
   const count = groups.length;
   if (!count) return [];
-  if (groups[0].spatial) return layoutCloud(groups, width, height);
+  if (groups[0].spatial) return layoutCloud(groups, width, height, focus);
   const cols = Math.max(
     1,
     Math.min(count, Math.round(Math.sqrt((count * width) / (height * 1.35)))),
@@ -305,6 +307,7 @@ function clusterFacts(cluster) {
     prevSize: count(cluster.prev_size),
     share: count(cluster.share),
     outcomeMix: cluster.outcome_mix ?? null,
+    quiet: count(cluster.quiet),
     flags: cluster.flags ?? {},
     since: cluster.since ?? null,
     // The halo's radius in the map's own units, as its failing parts'
@@ -353,6 +356,10 @@ export function semanticCloud(
         topic_id: pages ? cluster.topic_id ?? null : null,
         lens,
         name: cluster.name || "Other",
+        words:
+          cluster.kind === "emerging" && isWordList(cluster.name ?? "")
+            ? cluster.name
+            : null,
         chips: cluster.kind === "emerging" ? ["new"] : [],
         emerging: cluster.emerging ?? null,
         sampled: true,
@@ -448,8 +455,12 @@ export function semanticCloud(
 // How far the islands' one scale is raised, at most, to hold their dots.
 const ISLAND_FIT_MAX = 2;
 
-function layoutCloud(groups, width, height) {
-  const all = groups.flatMap((g) => g.points);
+function layoutCloud(groups, width, height, focus) {
+  // A topic page's own dots fill its map: its neighbours are there for where
+  // they sit, and run off the edge. Those of every day, so that moving the week
+  // does not move the map.
+  const own = groups.find((g) => focus && g.topic.id === focus)?.points ?? [];
+  const all = own.length ? own : groups.flatMap((g) => g.points);
   const center = ["x", "y", "z"].map((axis) => {
     const values = all.map((p) => p[axis]);
     return (Math.min(...values) + Math.max(...values)) / 2;

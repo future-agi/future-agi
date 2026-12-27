@@ -122,6 +122,23 @@ def test_a_long_summary_ends_at_a_word_and_says_it_was_cut():
     assert map_read.short_summary(written) == f"{written[: map_read.SUMMARY_CHARS]}…"
 
 
+def test_a_dots_summary_ends_with_a_sentence():
+    first = (
+        "The user asked for a script that renames 3.5 thousand photos by the day "
+        "they were taken and keeps the originals."
+    )
+    second = "The agent wrote one and said it had run it, which it cannot do."
+    third = "The user thanked it and left without trying the script."
+    told = f"{first} {second} {third}"
+    assert len(first) < map_read.SUMMARY_CHARS < len(f"{first} {second}")
+    assert map_read.dot_summary(told) == f"{first} {second}"
+    # A short one is whole, and one that ends no sentence in time is cut.
+    assert map_read.dot_summary(first) == first
+    endless = "The user asked for one thing and then for another, and " * 6
+    assert map_read.dot_summary(endless) == map_read.short_summary(endless)
+    assert map_read.dot_summary(endless).endswith("…")
+
+
 def test_neighbours_get_different_colours():
     clusters = [
         _c("a", 100, neighbors=["b", "c", "d"]),
@@ -1039,8 +1056,9 @@ def test_did_clusters_are_behaviours_with_regions_lobes_and_highlights(
 @pytest.mark.django_db
 def test_failed_quietly_counts_the_sessions_that_did(live_project):
     """A group is painted Failed quietly from a part of its sessions. The line
-    counts those of every such group, and says which request most of them
-    came with, whatever the largest group mostly holds."""
+    counts every session that failed quietly, in whatever group and in none,
+    and says which request most of them came with, whatever the largest group
+    mostly holds. Each group says how many of its own did."""
     from tracer.tests._topics import topic
 
     wrote = topic(live_project, "Wrote code", lens="did")
@@ -1069,9 +1087,10 @@ def test_failed_quietly_counts_the_sessions_that_did(live_project):
     # 14 sessions, 12 of them quiet, about plans.
     sessions(listed, "p-quiet", 12, plans, silent=True, centre=(5.0, 5.0))
     sessions(listed, "p-fine", 2, plans, silent=False, centre=(5.0, 5.0))
-    # One quiet failure in a group that mostly works is not counted with them.
+    # One quiet failure in a group that mostly works, and four in no group.
     sessions(lookup, "l-quiet", 1, code, silent=True, centre=(9.0, 0.0))
     sessions(lookup, "l-fine", 20, code, silent=False, centre=(9.0, 0.0))
+    sessions(None, "o-quiet", 4, plans, silent=True, centre=(0.0, 9.0))
 
     result = model_for(live_project, "did")
 
@@ -1079,9 +1098,15 @@ def test_failed_quietly_counts_the_sessions_that_did(live_project):
     assert regions["Wrote code"] == regions["Made lists"] == "failed_quietly"
     assert regions["Looked up and answered"] == "worked"
     told = result["meta"]["answer"]
-    assert told["text"] == "Failed quietly · 20 sessions · 65% Plan my week"
-    assert told["bad"] == "20"
+    assert told["text"] == "Failed quietly · 25 sessions · 68% Plan my week"
+    assert told["bad"] == "25"
     assert told["cluster_id"] == str(wrote.id)
+    assert {c["name"]: c["quiet"] for c in result["clusters"]} == {
+        "Wrote code": 8,
+        "Made lists": 12,
+        "Looked up and answered": 1,
+        "Other": 4,
+    }
 
 
 @pytest.mark.django_db
