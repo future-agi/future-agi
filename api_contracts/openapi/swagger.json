@@ -218738,7 +218738,9 @@
                 "dataset_id",
                 "dataset_name",
                 "rows_created",
-                "columns"
+                "columns",
+                "rows_refused",
+                "refused_item_ids"
             ],
             "type": "object",
             "properties": {
@@ -218761,6 +218763,18 @@
                     "items": {
                         "type": "string",
                         "minLength": 1
+                    }
+                },
+                "rows_refused": {
+                    "title": "Rows refused",
+                    "description": "Items not written because their full input or output is unavailable (only a preview is stored).",
+                    "type": "integer"
+                },
+                "refused_item_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
                     }
                 }
             }

@@ -1868,9 +1868,14 @@ export const useExportToDataset = () => {
       axios.post(annotationQueueEndpoints.exportToDataset(queueId), data),
     onSuccess: (data) => {
       const result = data?.data?.result || data?.data;
+      const created = result?.rows_created || 0;
+      const refused = result?.rows_refused || 0;
+      const base = `${created} rows exported to dataset "${result?.dataset_name}"`;
       enqueueSnackbar(
-        `${result?.rows_created || 0} rows exported to dataset "${result?.dataset_name}"`,
-        { variant: "success" },
+        refused > 0
+          ? `${base}. ${refused} item${refused === 1 ? " was" : "s were"} not exported because their full content is unavailable.`
+          : base,
+        { variant: refused > 0 ? "warning" : "success" },
       );
     },
     onError: (error) => {
