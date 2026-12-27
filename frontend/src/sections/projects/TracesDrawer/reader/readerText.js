@@ -3,16 +3,7 @@
 // text is measured, named and shortened. Everything here only counts and
 // compares; nothing guesses what a text means.
 
-// ---- Letters, length and direction ----
-
-const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
-
-/** Which way a text runs, by its first letter: "rtl", "ltr" or null. */
-export function dirOf(text) {
-  const letter = /\p{L}/u.exec(text)?.[0];
-  if (!letter) return null;
-  return RTL.test(letter) ? "rtl" : "ltr";
-}
+// ---- Letters and length ----
 
 const WIDER =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uff60]/gu;
@@ -70,20 +61,6 @@ export const plain = (text) =>
     .replace(/\*\*|__|`|^#+\s/gm, "")
     .replace(/\s+/g, " ")
     .trim();
-
-const TIED = 24;
-/** A text in two, so that what follows its end never stands alone on the next
- * line: `[before, end]`, the end its last words, of one very long word the
- * last few letters. */
-export function tied(text, most = 2) {
-  const starts = [...text.matchAll(/\S+/g)].map((word) => word.index);
-  for (let n = Math.min(most, starts.length); n > 0; n -= 1) {
-    const at = starts.at(-n);
-    if (text.length - at <= TIED) return [text.slice(0, at), text.slice(at)];
-  }
-  const end = [...text].slice(-6).join("");
-  return [text.slice(0, text.length - end.length), end];
-}
 
 // ---- Finding a quote ----
 // First sign for sign: only spaces, line breaks and signs that are Markdown

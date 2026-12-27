@@ -209,13 +209,6 @@ export function isBrief(text, quoted = false) {
   return sizeOf(words) <= limit.chars && lineCount(words) <= limit.lines;
 }
 
-/** Whether a turn holds a reply that can be folded to one line. */
-export const folds = (turn, over = null) =>
-  turn.exchange.messages.some(
-    (one, message) =>
-      one.role === "agent" && !isBrief(one.text, isQuoted(over, message)),
-  );
-
 /** As many characters of one message are drawn before somebody asks for the
  * rest: more would stand still for seconds. */
 export const DRAWN = 40_000;
