@@ -287,8 +287,9 @@ IdentityLinks.propTypes = {
 
 // The timeline already shows each attempt; the full cards (credential,
 // error text, tokens, per-attempt cost) open on request.
-function AttemptDetails({ attempts }) {
+function AttemptDetails({ log }) {
   const [open, setOpen] = useState(false);
+  const { attempts } = log;
   if (!Array.isArray(attempts) || attempts.length === 0) return null;
   return (
     <Box>
@@ -306,14 +307,14 @@ function AttemptDetails({ attempts }) {
       </Button>
       <Collapse in={open} unmountOnExit>
         <Box sx={{ pt: 1 }}>
-          <AttemptsTimeline attempts={attempts} />
+          <AttemptsTimeline attempts={attempts} log={log} />
         </Box>
       </Collapse>
     </Box>
   );
 }
 
-AttemptDetails.propTypes = { attempts: PropTypes.array };
+AttemptDetails.propTypes = { log: PropTypes.object.isRequired };
 
 // A call that ended before its answer finished reads as how it ended, in
 // the same words as its row and timeline (callEnd.js), not as an error
@@ -495,7 +496,7 @@ function OverviewTab({ log }) {
         <>
           <Box>
             <RequestTimeline log={log} />
-            <AttemptDetails attempts={log.attempts} />
+            <AttemptDetails log={log} />
           </Box>
 
           <BillingSection log={log} />
