@@ -159,7 +159,7 @@ export default function LiveCloseLoop({
   };
   const nDone = tracked.filter((id) => done[id]).length;
   // Days that hold none of the topic's sessions show the card for what was
-  // made for it, or for the step somebody was sent here for.
+  // made of it, wherever that was, or for the step somebody was sent here for.
   const [called, setCalled] = useState(false);
   const idle =
     !topic.sessions &&
@@ -167,6 +167,7 @@ export default function LiveCloseLoop({
     !made?.eval &&
     !made?.dataset &&
     !made?.tests?.length &&
+    !made?.shared?.length &&
     !loop.isError &&
     !called &&
     !askedStep(params.get("action"));

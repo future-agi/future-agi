@@ -551,6 +551,21 @@ describe("Close the loop's head", () => {
       ["an eval", () => (h.made = { eval: EVAL })],
       ["a dataset", () => (h.made = { dataset: BUILT })],
       ["tests", () => (h.made = { tests: [{ ...SENT, added: 3 }] })],
+      [
+        "tests sent from elsewhere",
+        () =>
+          (h.made = {
+            shared: [
+              {
+                environment_id: "env-1",
+                environment_name: "Support env",
+                session_ids: [uuid(1)],
+                tests: 1,
+                covers: true,
+              },
+            ],
+          }),
+      ],
       ["an alert", () => h.alerts.mockReturnValue({ data: { alerts: [ON] } })],
     ])("shows %s that is there", (_what, make) => {
       make();
