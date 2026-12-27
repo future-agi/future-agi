@@ -278,6 +278,10 @@ run that was killed (see below) and then stops with exit 0.
 **Rollback does not revert database migrations.** If the previous version
 cannot start on the migrated data, restore the backup taken before the
 update. Only the most recent update can be rolled back.
+A previous version refuses to start while the database has a migration that it does
+not know. When the release notes say that it can run on the newer database, set
+`FI_ALLOW_UNKNOWN_MIGRATIONS=true` for it instead of restoring the backup; see
+"Upgrading" in [INSTALLATION.md](../../INSTALLATION.md).
 
 **Before rolling back a release that sealed `OrgApiKey.secret_key` at rest:**
 earlier releases compare `secret_key = <plaintext>` in SQL, in Django and in

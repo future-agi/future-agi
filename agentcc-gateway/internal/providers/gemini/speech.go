@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -96,7 +97,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 50*1024*1024)) // 50MB — audio can be large
+	respBody, err := answer.Read(ctx, resp, 50*1024*1024) // 50MB — audio can be large
 	if err != nil {
 		return nil, "", common.ReadError(err, resp.StatusCode, "gemini: reading speech response")
 	}
@@ -109,7 +110,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	}
 
 	var gemResp geminiResponse
-	if err := json.Unmarshal(respBody, &gemResp); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &gemResp); err != nil {
 		return nil, "", models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: parsing speech response: %v", err))
 	}
 

@@ -26,6 +26,7 @@ import {
   formatBalance,
   formatLatency,
   isCostPending,
+  isEstimatedCost,
   unknownCostText,
 } from "../utils/formatters";
 import { asList, asNumber, asText, parseAutoDecision } from "./autoDecision";
@@ -72,6 +73,8 @@ export function BillingSection({ log }) {
   const chargedAtHold = Boolean(callEndOf(log)?.chargedAtHold);
   const pending = isCostPending(log);
 
+  const estimated = isEstimatedCost(log);
+
   return (
     <DetailSection title="Billing">
       <Box>
@@ -83,7 +86,10 @@ export function BillingSection({ log }) {
         )}
         <DetailRow label={managed ? "Billed" : "Cost"}>
           {billed != null && !unknownCostText(log) && !noChargeComputed(log) ? (
-            <Box component="span">{formatLogCost(billed)}</Box>
+            <Box component="span">
+              {formatLogCost(billed)}
+              {estimated ? " (estimate)" : ""}
+            </Box>
           ) : (
             EMPTY
           )}
@@ -126,9 +132,11 @@ export function BillingSection({ log }) {
       )}
       {source === "unpriced" && !pending && (
         <Alert severity="warning" data-testid="unpriced-cost-alert">
-          {managed
-            ? "No price was found for this model, so this request was not billed."
-            : "No price was found for this model (cost_source=unpriced). Spend isn't metered against budgets until you set a model price override."}
+          {estimated
+            ? "This cost is an estimate from the control plane catalogue (cost_source=unpriced). Gateway budgets did not count it until you set a model price override."
+            : managed
+              ? "No price was found for this model, so this request was not billed."
+              : "No price was found for this model (cost_source=unpriced). Spend isn't metered against budgets until you set a model price override."}
         </Alert>
       )}
     </DetailSection>

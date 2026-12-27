@@ -543,9 +543,24 @@ class ConnectorVirtualBundleRequestSerializer(serializers.Serializer):
         choices=["search", "direct", "router"], required=False, default="search"
     )
     require_approval_for_write = serializers.BooleanField(
-        required=False, allow_null=True, default=None
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "Whether write and destructive tools need approval. Left out: a "
+            "bundle that is saved already keeps its rule, a new one asks for "
+            "approval. False keeps a weaker rule, and is refused for a bundle "
+            'that has this one, unless approval_policy is {"mode": "none"}.'
+        ),
     )
-    approval_policy = serializers.DictField(required=False)
+    approval_policy = serializers.DictField(
+        required=False,
+        help_text=(
+            '{"mode": "none"} next to require_approval_for_write false takes '
+            "away the approval rule the bundle has: its tools then run without "
+            "approval, except those that the own server of a connector lists."
+        ),
+    )
     allowed_groups = serializers.ListField(
         child=serializers.CharField(min_length=1, max_length=128),
         required=False,
@@ -570,6 +585,20 @@ class ConnectorVirtualBundleSummarySerializer(serializers.Serializer):
 
 
 class ConnectorVirtualBundleResultSerializer(ConnectorVirtualBundleSummarySerializer):
+    closed_tools = serializers.ListField(
+        child=serializers.CharField(),
+        help_text=(
+            "Tools that the bundle refuses since this save, to everybody or to "
+            "somebody. Written as connector/tool, some with a star."
+        ),
+    )
+    waiting_tools = serializers.ListField(
+        child=serializers.CharField(),
+        help_text=(
+            "Tools that this save put on the bundle's approval list, because the own "
+            "server of their connector lists them. Written like closed_tools."
+        ),
+    )
     version = serializers.IntegerField()
     gateway_synced = serializers.BooleanField()
     gateway_warning = serializers.CharField(required=False)
@@ -629,17 +658,12 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
             return err
 
         data = request.validated_data
+        # Not named by either field: None, and the service keeps what is there.
         req_write = data.get("require_approval_for_write")
-        if req_write is None:
-            policy = data.get("approval_policy")
-            if isinstance(policy, dict) and "mode" in policy:
-                req_write = str(policy.get("mode") or "").lower() in {
-                    "write",
-                    "writes",
-                    "destructive",
-                }
-            else:
-                req_write = True
+        policy = data.get("approval_policy") or {}
+        policy_mode = str(policy.get("mode") or "").lower()
+        if req_write is None and "mode" in policy:
+            req_write = policy_mode in {"write", "writes", "destructive"}
 
         try:
             result = virtual_bundles.save_virtual_bundle(
@@ -648,8 +672,10 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
                 title=data.get("title") or data.get("name") or "",
                 description=data.get("description", ""),
                 connectors=data["connectors"],
-                mode=data.get("mode", "search"),
-                require_approval_for_write=bool(req_write),
+                # The default is for a new bundle: one that is there keeps its mode.
+                mode=data["mode"] if "mode" in request.data else None,
+                require_approval_for_write=req_write,
+                take_approval_away=policy_mode == "none",
                 allowed_groups=data.get("allowed_groups"),
                 actor=request.user,
             )
@@ -663,16 +689,102 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
         return self.gm.success_response(result)
 
 
+def _effective_provider_credential_card(
+    provider: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Build the effective ``credential`` card for a non-managed provider
+    without mutating the cached catalog record."""
+    existing = provider.get("credential")
+    if isinstance(existing, Mapping) and existing:
+        return dict(existing)
+
+    auth = provider.get("auth")
+    if not isinstance(auth, Mapping) or not auth.get("kind"):
+        return None
+
+    from agentcc.services import connector_catalog as _catalog_service
+
+    discovered = _catalog_service.oauth2_by_discovery(
+        provider
+    ) or _catalog_service.oauth2_by_org_app(provider)
+    rest = str(provider.get("kind") or "").strip().lower() == "rest"
+    try:
+        plan = _catalog_service._credential_plan(
+            auth,
+            discovered=discovered,
+            rest=rest,
+        )
+    except (AttributeError, KeyError, TypeError, ValueError):
+        plan = None
+    if isinstance(plan, _catalog_service.CredentialPlan):
+        return plan.card()
+
+    kind = str(auth.get("kind") or "").strip().lower()
+    if kind == "none":
+        return {"mode": "none", "kind": "none"}
+    if kind in ("oauth", "oauth2", "mcp_oauth"):
+        card: dict[str, Any] = {
+            "mode": "per_user",
+            "kind": "oauth",
+            "label": str(auth.get("label") or "OAuth account"),
+        }
+        if auth.get("help"):
+            card["help"] = str(auth["help"])
+        help_url = auth.get("helpUrl") or auth.get("help_url")
+        if help_url:
+            card["help_url"] = str(help_url)
+        return card
+    if kind in ("api_key", "bearer", "basic", "service_account"):
+        parts = auth.get("credentialParts")
+        secret_part = (
+            next(
+                (
+                    p
+                    for p in parts
+                    if isinstance(p, Mapping)
+                    and (p.get("secret") is True or p.get("kind") == "secret")
+                ),
+                None,
+            )
+            if isinstance(parts, list)
+            else None
+        )
+        part_map = secret_part if isinstance(secret_part, Mapping) else {}
+        card = {
+            "mode": "shared",
+            "kind": kind,
+            "label": str(part_map.get("label") or auth.get("label") or ""),
+            "help": str(part_map.get("help") or auth.get("help") or ""),
+            "help_url": str(
+                part_map.get("helpUrl")
+                or part_map.get("help_url")
+                or auth.get("helpUrl")
+                or auth.get("help_url")
+                or ""
+            ),
+        }
+        if part_map.get("in"):
+            card["in"] = str(part_map["in"])
+        if part_map.get("name"):
+            card["name"] = str(part_map["name"])
+        return card
+    return None
+
+
 def _annotate_managed_provider_readiness(
     app_id: str,
     provider: Mapping[str, Any],
     *,
     rest_runtime_configured: bool | None = None,
 ) -> dict[str, Any]:
-    """Attach per-provider ``credential`` and ``managed_ready`` metadata for
-    ``managed_vendor`` providers without mutating cached catalog entries."""
+    """Attach per-provider ``credential`` and ``managed_ready`` metadata
+    without mutating cached catalog entries."""
     if not managed_catalog.is_managed_vendor_provider(provider):
-        return dict(provider)
+        result = dict(provider)
+        card = _effective_provider_credential_card(provider)
+        if card is not None:
+            result["credential"] = card
+        return result
 
     problem = managed_catalog.managed_provider_readiness_problem(
         app_id,
@@ -735,7 +847,17 @@ def _apply_effective_managed_readiness(
     providers = [p for p in (app.get("providers") or []) if isinstance(p, dict)]
     has_managed = any(managed_catalog.is_managed_vendor_provider(p) for p in providers)
     if not has_managed:
-        return dict(app)
+        result = dict(app)
+        if providers:
+            result["providers"] = [
+                _annotate_managed_provider_readiness(
+                    app_id,
+                    p,
+                    rest_runtime_configured=rest_runtime_configured,
+                )
+                for p in providers
+            ]
+        return result
 
     runtime_flag = (
         rest_runtime_configured

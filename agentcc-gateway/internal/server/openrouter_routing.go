@@ -216,7 +216,10 @@ func (h *Handlers) withModelAttemptTimeout(parentCtx context.Context, rc *models
 // model fallbacks treat it as a timeout without seeing a dead parent context.
 func wrapAttemptTimeout(parentCtx, attemptCtx context.Context, err error) error {
 	if err != nil && parentCtx.Err() == nil && attemptCtx.Err() == context.DeadlineExceeded {
-		return models.ErrGatewayTimeout("upstream provider request timed out")
+		timeout := models.ErrGatewayTimeout("upstream provider request timed out")
+		timeout.NotSent = models.NotSent(err)
+		timeout.WaitedForMemory = !timeout.NotSent && models.NotTheProviders(err)
+		return timeout
 	}
 	return err
 }

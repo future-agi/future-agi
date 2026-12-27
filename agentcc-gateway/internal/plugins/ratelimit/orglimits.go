@@ -1103,7 +1103,7 @@ func (p *Plugin) estimateTokens(ctx context.Context, rc *models.RequestContext, 
 	}
 	switch {
 	case rc.Request != nil:
-		input := int64(tokenizer.EstimateTokens(rc.Request.Messages))
+		input := int64(tokenizer.EstimateTokens(rc.Request.RequiredMessages()))
 		return input + p.estimateOutputTokens(rc, rc.Request.MaxCompletionTokens, rc.Request.MaxTokens, orgRL)
 	case rc.EmbeddingRequest != nil:
 		return estimateEmbeddingTokens(rc.EmbeddingRequest)

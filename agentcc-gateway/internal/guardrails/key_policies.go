@@ -99,6 +99,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			input.postDiagnostics = diagnostics
 		} else {
 			input.SentFields = sentFields(rc)
+			input.Route = routeOf(ctx, rc, input.Request)
 		}
 		// An Enforce rewrite of a request passed through to the provider is
 		// written into the body sent (writeKeyPolicyRewrites). The policy's
@@ -139,6 +140,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		if stage == StagePost {
 			sanitizePostDiagnostics(rc, result)
 		}
+		if blockIdx < 0 {
+			noteAllUnlisted(rc, models.GuardrailResult{PolicyID: pol.ID, PolicyName: pol.Name, PolicyScope: "key"}, checks, outcomes)
+		}
 		if monitor {
 			if len(result.Triggered) > 0 {
 				rc.Flags.GuardrailMonitored = true
@@ -158,6 +162,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			}
 			rc.Flags.GuardrailTriggered = true
 			rc.Flags.GuardrailRefused = true
+			p.logFirstModelRefusal(ctx, rc, pol, checks[blockIdx], input)
 			rc.Metadata["guardrail_name"] = checks[blockIdx].name
 			rc.Metadata["guardrail_action"] = "blocked"
 			if stage == StagePost && rc.Response != nil {

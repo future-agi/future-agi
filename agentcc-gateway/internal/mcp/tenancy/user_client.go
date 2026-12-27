@@ -130,6 +130,7 @@ func (e *entry) userClientFor(key string, auth mcp.AuthOverride) (mcp.UpstreamCl
 		return nil, build.err
 	}
 	uc := &userClient{client: c, authFP: fp, ctx: ctx, cancel: cancel, life: auth.Lifetime, expires: auth.ExpiresAt, check: auth.Check}
+	e.follow(c, sp, func() { uc.listsRead.Store(true) })
 	e.users[key] = uc
 	// The callback closes idle clients as well as cancelling active operations.
 	// A replaced client's callback names its exact identity, never its successor.

@@ -1,9 +1,11 @@
 package batch
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"math"
 	"strconv"
 	"sync"
@@ -77,6 +79,7 @@ type Processor struct {
 	unheldSince sync.Map
 	creditWait  creditWait // defaultCreditWait when zero
 	reads       readTurns
+	items       *sharedPlaces // nil: only its max_concurrency limits a batch
 }
 
 // Batch represents a group of requests processed together.
@@ -114,11 +117,17 @@ type Batch struct {
 	finished     chan struct{}
 	publishMu    sync.Mutex
 	finalStored  bool
+	refused      map[int]time.Time // see write; only the goroutine of the owner uses it
+	losing       time.Time         // since when each final write finds lost results; likewise
 	storedStatus string
 	written      sync.Cond
 	// unstored (under mu) says that the DiskStore has no room for the batch:
 	// this copy of it is the only one.
 	unstored bool
+	// stored reads the results that Results does not have, for EachResult; nil
+	// when no store has the batch.
+	stored *resultSteps
+	room   Room // counts the results that memory keeps; nil when nothing is counted
 }
 
 // Result is the outcome of a single sub-request.
@@ -137,6 +146,9 @@ type Result struct {
 	Billable     bool `json:"billable"` // finalized attempt definition, not HTTP status
 	InputTokens  int  `json:"input_tokens,omitempty"`
 	OutputTokens int  `json:"output_tokens,omitempty"`
+
+	text    json.RawMessage // see keepJSON
+	inStore bool            // the shared store has the JSON, and this copy does not
 }
 
 // Summary holds aggregated batch metrics.
@@ -244,14 +256,10 @@ func (p *Processor) evictExpiredLocal(now time.Time) {
 	if p.shared != nil {
 		keep = min(keep, maxLocalCopyAge)
 	}
-	p.batches.Range(func(key, val any) bool {
+	p.batches.Range(func(_, val any) bool {
 		b := val.(*Batch)
 		if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > keep {
-			defer p.lockKeyed(b.ID)()
-			if stored := p.onDisk(b); !stored && b.requestHash != "" {
-				p.expiredKeys.Store(b.ID, now)
-			}
-			p.batches.Delete(key)
+			p.expire(b, now)
 		}
 		return true
 	})
@@ -278,6 +286,50 @@ func (p *Processor) evictExpiredLocal(now time.Time) {
 		kept++
 		return true
 	})
+}
+
+// expire removes b, which has ended, from memory. Its idempotency key stays used.
+func (p *Processor) expire(b *Batch, now time.Time) {
+	defer p.lockKeyed(b.ID)()
+	if stored := p.onDisk(b); !stored && b.requestHash != "" {
+		p.expiredKeys.Store(b.ID, now)
+	}
+	p.forget(b)
+}
+
+// forget takes b out of memory, and what its results count for out of its room.
+func (p *Processor) forget(b *Batch) {
+	p.batches.CompareAndDelete(b.ID, b)
+	if b.room != nil {
+		b.room.Forget()
+	}
+}
+
+// resultMemory is what each result of a batch takes on top of its JSON, for which memory
+// needs a tenth more than its length.
+const resultMemory = 512
+
+// roomForResults is the room of caller's batch, nil when Redis keeps the results.
+func (p *Processor) roomForResults(caller Caller) Room {
+	if p.shared != nil && p.disk == nil {
+		return nil
+	}
+	return caller.room
+}
+
+func (b *Batch) keep(bytes int) {
+	if b.room != nil {
+		b.room.Keep(int64(bytes))
+	}
+}
+
+// WasRead says that the client that submitted b has got all of its results, or, when all
+// is false, asks for them. On a gateway that has them in memory alone, b can go some time
+// after that, before its retention ends.
+func (p *Processor) WasRead(b *Batch, all bool) {
+	if b.room != nil && p.shared == nil {
+		b.room.WasRead(all, func() { p.expire(b, time.Now()) })
+	}
 }
 
 // Submit creates and starts processing a batch. Returns immediately.
@@ -336,6 +388,7 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 		CreatedAt: time.Now(),
 		cancel:    cancel,
 		keyPrint:  caller.keyPrint,
+		room:      p.roomForResults(caller),
 	}
 
 	// Pre-initialize results.
@@ -352,7 +405,7 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 	if p.disk == nil { // admitToDisk has done it
 		p.batches.Store(b.ID, b)
 		if p.refuses(b.OrgID) {
-			p.batches.Delete(b.ID)
+			p.forget(b)
 			cancel()
 			return nil, errOrgRemoved
 		}
@@ -387,6 +440,7 @@ func (p *Processor) admit(b *Batch) error {
 
 // launch runs b, which admit has accepted.
 func (p *Processor) launch(ctx context.Context, b *Batch, requests []*models.ChatCompletionRequest, leased time.Time) {
+	b.keep(b.Total * resultMemory)
 	go p.processBatch(ctx, b, requests)
 	if b.finished == nil {
 		return
@@ -466,6 +520,7 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 		defer caller.giveRoomBack()
 	}
 	free := newPlaces(b.MaxConc, p.creditWait)
+	free.room, free.gate, free.tenant = b.room, p.items, cmp.Or(b.OrgID, b.KeyID)
 	var wg sync.WaitGroup
 
 	for i, req := range requests {
@@ -495,6 +550,9 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 					b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
 					b.mu.Unlock()
 					b.cancelled.Add(1)
+					if placed {
+						free.release(false)
+					}
 					return
 				}
 				if !placed {
@@ -503,6 +561,8 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 				row.drop()
 				resp, metadata, err = p.handler(itemCtx, r)
 				if metadata[metaCreditHeld] == "" || !free.refused() {
+					// Held until the write of the result ends, so the places also limit the
+					// answers that wait for it.
 					defer free.release(metadata[metaCreditPaid] != "")
 					break
 				}
@@ -526,7 +586,6 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 					stopped = interruptedMessage
 				}
 				result.Error = models.RedactForContext(itemCtx, itemErrorMessage(ctx, err, result.CostKnown, stopped))
-				b.failed.Add(1)
 			} else {
 				result.Status = "success"
 				result.Response = resp
@@ -534,6 +593,12 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 					result.InputTokens = resp.Usage.PromptTokens
 					result.OutputTokens = resp.Usage.CompletionTokens
 				}
+			}
+			result.keepJSON()
+			b.keep(len(result.text) + len(result.text)/10)
+			if result.Status == "error" {
+				b.failed.Add(1)
+			} else {
 				b.completed.Add(1)
 			}
 
@@ -549,11 +614,7 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 
 	b.mu.Lock()
 	if b.Status == "processing" {
-		if b.Total > 0 && int(b.failed.Load()) == b.Total {
-			b.Status = "failed"
-		} else {
-			b.Status = "completed"
-		}
+		b.Status = endStatus("completed", int(b.failed.Load()), b.Total)
 	}
 	now := time.Now()
 	b.endsAt(now, p.retention)
@@ -570,34 +631,6 @@ func (b *Batch) endsAt(now time.Time, retention time.Duration) {
 	}
 	expires := now.Add(retention).UTC()
 	b.CompletedAt, b.ExpiresAt = &now, &expires
-}
-
-// Summary returns aggregated metrics for the batch.
-func (b *Batch) Summary() Summary {
-	s := Summary{
-		CostKnown: true,
-		Completed: int(b.completed.Load()),
-		Failed:    int(b.failed.Load()),
-		Cancelled: int(b.cancelled.Load()),
-	}
-	b.mu.Lock()
-	for _, r := range b.Results {
-		if r == nil || !r.CostKnown {
-			s.UnpricedRequests++
-			s.CostKnown = false
-		}
-		if r == nil {
-			continue
-		}
-		if r.Status == "error" && r.Billable {
-			s.BillableFailedRequests++
-		}
-		s.TotalCost += r.Cost
-		s.TotalInputTokens += r.InputTokens
-		s.TotalOutputTokens += r.OutputTokens
-	}
-	b.mu.Unlock()
-	return s
 }
 
 // CompletedCount returns the number of completed sub-requests.
@@ -624,13 +657,11 @@ func (b *Batch) GetCompletedAt() *time.Time {
 	return b.CompletedAt
 }
 
-// GetResults returns a copy of results under the lock.
-func (b *Batch) GetResults() []*Result {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	cp := make([]*Result, len(b.Results))
-	copy(cp, b.Results)
-	return cp
+// count sets how many items of b ended, and how.
+func (b *Batch) count(c Counts) {
+	b.completed.Store(int32(c.Completed))
+	b.failed.Store(int32(c.Failed))
+	b.cancelled.Store(int32(c.Cancelled))
 }
 
 func generateBatchID() string {

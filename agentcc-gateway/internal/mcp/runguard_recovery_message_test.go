@@ -168,7 +168,7 @@ func TestRunStoppedMessageNamesOnlyRealRecoveryPaths(t *testing.T) {
 	promisesNoMissingPath(t, d.Code, d.Message)
 	requireFragments(t, d.Code, d.Message,
 		"This run was stopped (operator_stop).",
-		"An Owner or Admin can resume it in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/run-1/resume/.",
+		"An Owner or Admin can resume it in AI Gateway > Runs, in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/run-1/resume/.",
 		"Or start a new run in a new run scope: a new x-agentcc-budget-scope if the run sends one, else a new x-agentcc-run-id (a runtime token pins the scope, so it needs a new token with a new budget_scope).",
 	)
 }

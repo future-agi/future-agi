@@ -58,6 +58,9 @@ vi.mock("../common", () => ({
 }));
 vi.mock("../UsersGrid", () => ({ default: () => null }));
 vi.mock("../UsersEmptyScreen", () => ({ default: () => null }));
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ user: { id: "u-1" } }),
+}));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "test-workspace" }),
 }));
@@ -69,6 +72,7 @@ vi.mock("src/routes/hooks/use-url-state", async () => {
   return { useUrlState: (_key, initial) => useState(initial) };
 });
 vi.mock("src/api/project/saved-views", () => ({
+  useGetSavedViews: () => ({ data: undefined }),
   useGetWorkspaceSavedViews: () => ({ data: undefined }),
   useRefreshSavedViews: () => vi.fn(),
   classifySavedViewError: () => ({ kind: "unavailable_record" }),

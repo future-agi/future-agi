@@ -42,6 +42,9 @@ type MessagesRequest struct {
 
 	// Metadata.
 	Metadata *RequestMetadata `json:"metadata,omitempty"`
+
+	// CacheControl marks the last block of the request for the prompt cache.
+	CacheControl json.RawMessage `json:"cache_control,omitempty"`
 }
 
 // ThinkingConfig controls extended thinking.
@@ -106,6 +109,7 @@ type ContentBlock struct {
 	// tool_result (user side)
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Content   json.RawMessage `json:"content,omitempty"` // string or []ContentBlock
+	IsError   bool            `json:"is_error,omitempty"`
 
 	// thinking
 	Thinking  string `json:"thinking,omitempty"`
@@ -134,6 +138,23 @@ type ImageSource struct {
 // CacheControl marks a content block for prompt caching.
 type CacheControl struct {
 	Type string `json:"type"` // "ephemeral"
+	// TTL is "5m", "1h", or "" for five minutes. It goes in the marks beside a
+	// message, not in the content of the system message.
+	TTL string `json:"ttl,omitempty"`
+}
+
+// UnmarshalJSON passes over a ttl that is no text: it was never read before.
+func (c *CacheControl) UnmarshalJSON(data []byte) error {
+	var read struct {
+		Type string          `json:"type"`
+		TTL  json.RawMessage `json:"ttl"`
+	}
+	if err := json.Unmarshal(data, &read); err != nil {
+		return err
+	}
+	c.Type, c.TTL = read.Type, ""
+	_ = json.Unmarshal(read.TTL, &c.TTL)
+	return nil
 }
 
 // AnthropicTool is a function tool definition.

@@ -26,6 +26,8 @@ type scanner struct {
 	counts Counts
 	kind   Kind
 	stack  []frame
+	// objects counts the items of a root array up to the first that is no object.
+	objects int64
 }
 
 // Scan accepts exactly one strict JSON value and optional JSON whitespace.
@@ -59,7 +61,7 @@ func Scan(reader io.Reader, limits Limits) (Summary, error) {
 				return Summary{}, refuse(CodeJSON)
 			}
 			s.counts.Bytes = s.in.used
-			return Summary{counts: s.counts, kind: s.kind, validated: true}, nil
+			return Summary{counts: s.counts, kind: s.kind, objects: s.objects, validated: true}, nil
 		}
 		if err != nil {
 			return Summary{}, err
@@ -209,6 +211,9 @@ func (s *scanner) step(b byte) error {
 		if len(s.stack) == 1 {
 			if s.counts.RootArrayItems >= s.limits.MaxItems {
 				return refuse(CodeItems)
+			}
+			if b == '{' && s.objects == s.counts.RootArrayItems {
+				s.objects++
 			}
 			s.counts.RootArrayItems++
 		}

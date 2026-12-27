@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -55,6 +56,7 @@ type anthropicContentBlock struct {
 	Input        json.RawMessage `json:"input,omitempty"`
 	ToolUseID    string          `json:"tool_use_id,omitempty"`
 	Content      json.RawMessage `json:"content,omitempty"`
+	IsError      bool            `json:"is_error,omitempty"`
 	Source       *imageSource    `json:"source,omitempty"`
 	Thinking     string          `json:"thinking,omitempty"`
 	Citations    json.RawMessage `json:"citations,omitempty"`
@@ -74,6 +76,7 @@ type anthropicTool struct {
 	InputSchema    json.RawMessage `json:"input_schema"`
 	AllowedCallers []string        `json:"allowed_callers,omitempty"`
 	Strict         *bool           `json:"strict,omitempty"`
+	CacheControl   json.RawMessage `json:"cache_control,omitempty"`
 }
 
 type anthropicToolChoice struct {
@@ -194,7 +197,8 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	var systemStrings []string
 	var systemBlocks []anthropicContentBlock
 	hasSystemCacheControl := false
-	for _, msg := range models.NormalizeLegacyFunctionCalls(req.Messages) {
+	messages := models.MessagesFor(models.RouteMessages, req)
+	for _, msg := range messages {
 		if msg.Role == "system" {
 			parts := extractTextParts(msg.Content)
 			if len(parts) > 0 {
@@ -252,12 +256,17 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 			return nil, models.ErrToolRefusal("invalid_tool_policy", "allowed_callers must not be empty")
 		}
 		if t.Type == "function" {
+			var mark json.RawMessage
+			if models.TakesCacheMarks(models.RouteMessages, req) {
+				mark = t.CacheMark.Control()
+			}
 			encoded, err := json.Marshal(anthropicTool{
 				Name:           t.Function.Name,
 				Description:    t.Function.Description,
 				InputSchema:    t.Function.Parameters,
 				AllowedCallers: t.AllowedCallers,
 				Strict:         t.Function.Strict,
+				CacheControl:   mark,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("encoding tool %q: %w", t.Function.Name, err)
@@ -299,6 +308,12 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 			},
 		}
 	}
+	if effort := models.ClaudeEffort(req); effort != "" {
+		if ar.OutputConfig == nil {
+			ar.OutputConfig = &anthropicOutputConfig{}
+		}
+		ar.OutputConfig.Effort = effort
+	}
 
 	return ar, nil
 }
@@ -312,14 +327,24 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 	if msg.Role == "tool" {
 		am.Role = "user"
 		block := anthropicContentBlock{
-			Type:      "tool_result",
-			ToolUseID: msg.ToolCallID,
+			Type:         "tool_result",
+			ToolUseID:    msg.ToolCallID,
+			CacheControl: msg.BlockMark(0).Control(),
 		}
-		if parts := extractTextParts(msg.Content); len(parts) > 0 {
-			if blocks := textBlocksPreservingCacheControl(parts); len(blocks) > 0 {
-				raw, _ := json.Marshal(blocks)
-				block.Content = raw
+		blocks := slices.DeleteFunc(translateVisionContent(msg.Content), func(b anthropicContentBlock) bool { return b.Type == "text" && b.Text == "" })
+		if len(blocks) == 0 {
+			blocks = textBlocksPreservingCacheControl(extractTextParts(msg.Content))
+		}
+		if msg.IsError {
+			// A result with is_error has to have content, and text only.
+			media := slices.ContainsFunc(blocks, func(b anthropicContentBlock) bool { return b.Type != "text" })
+			if media || len(blocks) == 0 {
+				blocks = slices.Insert(blocks, 0, anthropicContentBlock{Type: "text", Text: "The tool reported an error."})
 			}
+			block.IsError = !media
+		}
+		if len(blocks) > 0 {
+			block.Content, _ = json.Marshal(blocks)
 		}
 		content, _ := json.Marshal([]anthropicContentBlock{block})
 		am.Content = content
@@ -336,7 +361,7 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 		}
 
 		// Add tool use blocks.
-		for _, tc := range msg.ToolCalls {
+		for i, tc := range msg.ToolCalls {
 			input := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
 			// Empty or malformed arguments must not discard the assistant's
 			// content when the tool use blocks are marshaled below.
@@ -349,6 +374,8 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 				ID:    tc.ID,
 				Name:  tc.Function.Name,
 				Input: input,
+
+				CacheControl: msg.BlockMark(i + 1).Control(),
 			})
 		}
 
@@ -771,7 +798,8 @@ func translateResponse(resp *anthropicResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: resp.Usage.toUsage(),
+		Usage:        resp.Usage.toUsage(),
+		SchemaMissed: resp.StopReason == schemaMissed,
 	}
 }
 
@@ -832,6 +860,11 @@ func serverToolUsage(u *anthropicServerTool) *models.ServerToolUsage {
 	return &models.ServerToolUsage{WebSearchRequests: u.WebSearchRequests}
 }
 
+// schemaMissed ends an answer that never matched the schema it was asked for. Its JSON can
+// be cut short or absent, and the same request can succeed.
+// https://platform.claude.com/docs/en/build-with-claude/structured-outputs/output-that-never-matches
+const schemaMissed = "schema_enforcement_failed"
+
 func mapStopReason(reason string) string {
 	switch reason {
 	case "end_turn":
@@ -848,6 +881,8 @@ func mapStopReason(reason string) string {
 		// nearest honest OpenAI reason is a truncated generation.
 		return "length"
 	case "model_context_window_exceeded":
+		return "length"
+	case schemaMissed: // Anthropic's own API for OpenAI's clients says "length" too
 		return "length"
 	case "refusal":
 		return "content_filter"

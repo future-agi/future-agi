@@ -23,15 +23,14 @@ type unreadBody struct {
 
 func (b *unreadBody) Read([]byte) (int, error) { return 0, b.err }
 
-// newBodyLine is the line of server.max_waiting_bodies, nil when that is off. One
-// CPU stays free of large bodies, for the checks of all other calls.
+// newBodyLine is the line for large answers, and for the large request bodies of
+// server.max_waiting_bodies. There is a place for each CPU, and with more
+// than one CPU, one of them stays free of bodies.
 func newBodyLine(cfg config.ServerConfig) *middleware.BodyLine {
-	if cfg.MaxWaitingBodies <= 0 {
-		return nil
-	}
-	places := max(runtime.GOMAXPROCS(0)-1, 1)
-	slog.Info("large request bodies wait for their turn", "decoded_at_once", places, "max_waiting", cfg.MaxWaitingBodies)
-	return middleware.NewBodyLine(places, cfg.MaxWaitingBodies, cfg.MaxInFlightCeiling())
+	places := runtime.GOMAXPROCS(0)
+	bodies := max(places-1, 1)
+	slog.Info("large answers and request bodies wait for their turn", "at_once", places, "bodies_at_once", bodies, "max_waiting_bodies", cfg.MaxWaitingBodies)
+	return middleware.NewBodyLine(places, bodies, cfg.MaxWaitingBodies, cfg.MaxInFlightCeiling())
 }
 
 // waitToDecode reads a body with lists that are decoded, gets the room that their
@@ -40,7 +39,11 @@ func newBodyLine(cfg config.ServerConfig) *middleware.BodyLine {
 // MaxInFlightBodyBytes: a caller without a valid key takes no turn, and a body has
 // its room before it is read. A nil line lets every body through. What a handler or a
 // check refuses without the line, it refuses with it.
-func waitToDecode(line *middleware.BodyLine, maxBodySize int64, checks func(*http.Request) middleware.CallerChecks) func(http.Handler) http.Handler {
+func waitToDecode(line *middleware.BodyLine, maxBodySize int64, checks func(*http.Request) middleware.CallerChecks, preDecode ...preDecodeCheck) func(http.Handler) http.Handler {
+	var gate preDecodeCheck
+	if len(preDecode) > 0 {
+		gate = preDecode[0]
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			lists := middleware.EntryLists(r.URL.Path)
@@ -52,12 +55,21 @@ func waitToDecode(line *middleware.BodyLine, maxBodySize int64, checks func(*htt
 				next.ServeHTTP(w, r)
 				return
 			}
+			if gate.beforeRead != nil {
+				if apiErr := gate.beforeRead(r); apiErr != nil {
+					writePreDecodeError(w, r, apiErr)
+					return
+				}
+			}
 			limit := bodyReadLimit(maxBodySize)
 			if r.URL.Path == "/v1/batches" {
 				limit = maxBatchBodySize
 			}
 			raw, err := peekBody(r, limit)
 			if err != nil {
+				if middleware.AnsweredBodyWithoutRoom(w, r) {
+					return
+				}
 				r.Body = &unreadBody{Closer: r.Body, err: err}
 				next.ServeHTTP(w, r)
 				return
@@ -66,6 +78,12 @@ func waitToDecode(line *middleware.BodyLine, maxBodySize int64, checks func(*htt
 			if int64(len(raw)) > limit {
 				next.ServeHTTP(w, r) // the handler refuses it for its size
 				return
+			}
+			if gate.afterRead != nil {
+				if apiErr := gate.afterRead(r, raw); apiErr != nil {
+					writePreDecodeError(w, r, apiErr)
+					return
+				}
 			}
 			if !middleware.RoomForEntries(w, r, lists, func() middleware.CallerChecks { return checks(r) }, raw) {
 				return

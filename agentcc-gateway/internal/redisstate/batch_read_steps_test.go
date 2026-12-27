@@ -17,8 +17,8 @@ func TestBatchStoreReadsLargeResultsInSteps(t *testing.T) {
 	}
 	client.Redis().HSet(ctx, store.resultsKey(id), 0, results[0], 1, results[1], 2, results[2], 3, results[3], 4, results[4], 5, results[5])
 	stored, found, err := store.Load(ctx, id)
-	if err != nil || !found || len(stored.Results) != 0 {
-		t.Fatalf("Load = %d results, found %v, %v", len(stored.Results), found, err)
+	if err != nil || !found {
+		t.Fatalf("Load = found %v, %v", found, err)
 	}
 
 	read, starts := map[int][]byte{}, []int{}

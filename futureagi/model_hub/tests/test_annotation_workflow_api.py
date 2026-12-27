@@ -1081,6 +1081,111 @@ class TestSubmitAnnotations:
             "negative",
         ]
 
+    def test_resubmitting_unchanged_label_preserves_updated_at_and_history(
+        self,
+        auth_client,
+        queue_with_items,
+        organization,
+        workspace,
+    ):
+        queue_id, item_ids, label_one = queue_with_items
+        queue = AnnotationQueue.objects.get(pk=queue_id)
+        label_two = AnnotationsLabels.objects.create(
+            name="Second Label",
+            type="categorical",
+            settings={
+                "options": [{"label": "good"}, {"label": "bad"}],
+                "multi_choice": False,
+                "rule_prompt": "",
+                "auto_annotate": False,
+                "strategy": None,
+            },
+            allow_notes=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        AnnotationQueueLabel.objects.create(
+            queue=queue,
+            label=label_two,
+            order=1,
+            required=False,
+        )
+        url = submit_annotations_url(queue_id, item_ids[0])
+
+        first_resp = auth_client.post(
+            url,
+            {
+                "annotations": [
+                    {"label_id": str(label_one.id), "value": "positive"},
+                    {
+                        "label_id": str(label_two.id),
+                        "value": "good",
+                        "notes": "initial note",
+                    },
+                ]
+            },
+            format="json",
+        )
+        assert first_resp.status_code == status.HTTP_200_OK, first_resp.data
+
+        earlier = timezone.now() - timedelta(hours=1)
+        Score.objects.filter(queue_item_id=item_ids[0], deleted=False).update(
+            created_at=earlier,
+            updated_at=earlier,
+        )
+
+        second_resp = auth_client.post(
+            url,
+            {
+                "annotations": [
+                    {"label_id": str(label_one.id), "value": "negative"},
+                    {
+                        "label_id": str(label_two.id),
+                        "value": "good",
+                        "notes": "initial note",
+                    },
+                ]
+            },
+            format="json",
+        )
+        assert second_resp.status_code == status.HTTP_200_OK, second_resp.data
+        assert _result(second_resp)["submitted"] == 2
+
+        changed = Score.objects.get(
+            queue_item_id=item_ids[0], label=label_one, deleted=False
+        )
+        unchanged = Score.objects.get(
+            queue_item_id=item_ids[0], label=label_two, deleted=False
+        )
+
+        assert changed.value == "negative"
+        assert changed.updated_at > earlier
+        assert [entry["value"] for entry in changed.value_history] == ["positive"]
+
+        assert unchanged.value == "good"
+        assert unchanged.notes == "initial note"
+        assert unchanged.updated_at == earlier
+        assert unchanged.value_history == []
+
+        note_resp = auth_client.post(
+            url,
+            {
+                "annotations": [
+                    {
+                        "label_id": str(label_two.id),
+                        "value": "good",
+                        "notes": "updated note",
+                    },
+                ]
+            },
+            format="json",
+        )
+        assert note_resp.status_code == status.HTTP_200_OK, note_resp.data
+        unchanged.refresh_from_db()
+        assert unchanged.notes == "updated note"
+        assert unchanged.updated_at > earlier
+        assert unchanged.value_history == []
+
     def test_submit_rejects_text_value_longer_than_label_limit(
         self,
         auth_client,
@@ -6506,8 +6611,81 @@ class TestProgress:
 
         assert resp.status_code == status.HTTP_200_OK
         breakdown = _result(resp)["status_breakdown"]
-        assert breakdown["in_review"] == 2
-        assert "in_progress" not in breakdown
+        assert breakdown["in_review"] == 1
+        assert breakdown["in_progress"] == 1
+
+    def test_analytics_label_distribution_uses_valid_json_keys(
+        self, auth_client, queue_with_items, organization, workspace, user
+    ):
+        queue_id, item_ids, _label = queue_with_items
+        queue = AnnotationQueue.objects.get(pk=queue_id)
+        text_label = AnnotationsLabels.objects.create(
+            name="Notes",
+            type="text",
+            settings={},
+            organization=organization,
+            workspace=workspace,
+        )
+        cat_label = AnnotationsLabels.objects.create(
+            name="Choice",
+            type="categorical",
+            settings={
+                "options": [{"label": "Don't know"}, {"label": "Other"}],
+                "multi_choice": True,
+                "rule_prompt": "",
+                "auto_annotate": False,
+                "strategy": None,
+            },
+            organization=organization,
+            workspace=workspace,
+        )
+        AnnotationQueueLabel.objects.create(
+            queue=queue,
+            label=text_label,
+            order=1,
+            required=False,
+        )
+        AnnotationQueueLabel.objects.create(
+            queue=queue,
+            label=cat_label,
+            order=2,
+            required=False,
+        )
+        submit_resp = auth_client.post(
+            submit_annotations_url(queue_id, item_ids[0]),
+            {
+                "annotations": [
+                    {"label_id": str(text_label.id), "value": {"text": "it's fine"}},
+                    {
+                        "label_id": str(cat_label.id),
+                        "value": {"selected": ["Don't know"]},
+                    },
+                ]
+            },
+            format="json",
+        )
+        assert submit_resp.status_code in (status.HTTP_200_OK, status.HTTP_201_CREATED)
+
+        second_item = QueueItem.objects.get(pk=item_ids[1])
+        _create_score_for_item(
+            second_item, text_label, user, organization, value={"value": None}
+        )
+        _create_score_for_item(
+            second_item, cat_label, user, organization, value={"text": ""}
+        )
+
+        resp = auth_client.get(analytics_url(queue_id))
+
+        assert resp.status_code == status.HTTP_200_OK
+        dist = _result(resp)["label_distribution"]
+        assert dist[str(text_label.id)]["values"] == {
+            '{"text": "it\'s fine"}': 1,
+            '{"value": null}': 1,
+        }
+        assert dist[str(cat_label.id)]["values"] == {
+            '{"selected": ["Don\'t know"]}': 1,
+            '{"text": ""}': 1,
+        }
 
     def test_analytics_annotator_performance_counts_completed_items_not_scores(
         self, auth_client, queue_with_items, label_b

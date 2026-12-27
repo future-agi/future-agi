@@ -38,6 +38,7 @@ from agentcc.services.cap_activation import stamp_cap_activation
 from agentcc.services.cap_ledger_status import require_cap_ledger_for_activation
 from agentcc.services.cap_revision import cap_patch_under_lock
 from agentcc.services.config_sync_receipts import collect_sync_warnings
+from agentcc.services.config_values import reject_changed_bad_values
 from agentcc.services.guardrail_env_refs import (
     reject_pushed_futureagi_missing_eval_ids,
     reject_pushed_guardrail_env_references,
@@ -48,6 +49,7 @@ from agentcc.services.keyword_blocklist_rules import (
 )
 from agentcc.services.managed_models_default import initial_managed_models
 from agentcc.services.model_fallback_bounds import collapse_stored_fallback_aliases
+from agentcc.services.request_tag_budgets import save_tag_budgets
 from agentcc.services.routing_key_rules import (
     check_routing_keys,
     routing_key_warnings,
@@ -310,6 +312,9 @@ def write_config_version_with(
         config.created_by = user
         config.change_description = description or f"Config update v{version}"
         updater(config)
+        config.budgets = save_tag_budgets(
+            org, config.budgets, _stored_section(active, "budgets")
+        )
         require_capture_admin(active, config, user)
         config.mcp = _enforced_mcp(active, config)
         _revoke_server_clients_left_behind(org, config.mcp, active)
@@ -357,6 +362,7 @@ def write_config_version_with(
         guardrail_urls.reject_changed_bad_alerting_urls(
             config.alerting, _stored_section(active, "alerting")
         )
+        reject_changed_bad_values(config, active)
         if active is not None:
             AgentccOrgConfig.no_workspace_objects.filter(
                 organization=org, is_active=True, deleted=False

@@ -83,6 +83,7 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 					Parameters:  at.InputSchema,
 					Strict:      at.Strict,
 				},
+				CacheMark: at.CacheControl.mark(models.CacheMark{}),
 			})
 		}
 		out.Tools = oaiTools
@@ -160,6 +161,14 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 		msgs = append(msgs, converted...)
 	}
 
+	// A mark on the request is one on its last block, wherever that is.
+	var whole *CacheControl
+	_ = json.Unmarshal(req.CacheControl, &whole)
+	if mark := whole.mark(models.CacheMark{End: true}); mark != nil && len(msgs) > 0 {
+		last := &msgs[len(msgs)-1]
+		last.CacheMarks = append(last.CacheMarks, *mark)
+	}
+
 	out.Messages = msgs
 	if asksForCitations(req.Messages) {
 		drops = append(drops, "citations_unsupported")
@@ -212,18 +221,22 @@ func flattenSystem(raw json.RawMessage) (models.Message, error) {
 		CacheControl *CacheControl `json:"cache_control,omitempty"`
 	}
 	parts := make([]textPart, 0, len(blocks))
-	for _, b := range blocks {
-		parts = append(parts, textPart{
-			Type:         "text",
-			Text:         b.Text,
-			CacheControl: b.CacheControl,
-		})
+	var marks []models.CacheMark
+	for i, b := range blocks {
+		part := textPart{Type: "text", Text: b.Text}
+		if b.CacheControl != nil {
+			part.CacheControl = &CacheControl{Type: b.CacheControl.Type}
+		}
+		if mark := b.CacheControl.mark(models.CacheMark{Part: i}); mark != nil {
+			marks = append(marks, *mark)
+		}
+		parts = append(parts, part)
 	}
 	content, err := json.Marshal(parts)
 	if err != nil {
 		return models.Message{}, err
 	}
-	return models.Message{Role: "system", Content: content}, nil
+	return models.Message{Role: "system", Content: content, CacheMarks: marks}, nil
 }
 
 // convertMessage converts one Anthropic message into zero or more OpenAI
@@ -297,79 +310,57 @@ func convertUserMessage(blocks []ContentBlock) ([]models.Message, error) {
 
 	// Emit the user message if there are non-tool blocks.
 	if len(regularBlocks) > 0 {
-		content, err := convertContentParts(regularBlocks)
+		content, marks, err := convertContentParts(regularBlocks)
 		if err != nil {
 			return nil, err
 		}
-		msgs = append(msgs, models.Message{Role: "user", Content: content})
+		msgs = append(msgs, models.Message{Role: "user", Content: content, CacheMarks: marks})
 	}
 
 	return msgs, nil
 }
 
 // buildToolMessage creates a single role:"tool" Message for all tool_result
-// blocks that share a tool_use_id. Multiple results are collapsed into one
-// message with an array content body.
+// blocks that share a tool_use_id. Several results become one text, or one list
+// of parts when one of them has a picture in it.
 func buildToolMessage(toolUseID string, results []ContentBlock) (models.Message, error) {
-	if len(results) == 1 {
-		// Simple case: single tool result.
-		content, err := toolResultContent(results[0])
-		if err != nil {
-			return models.Message{}, err
-		}
-		return models.Message{
-			Role:       "tool",
-			ToolCallID: toolUseID,
-			Content:    content,
-		}, nil
-	}
-
-	// Multiple results collapsed into one content string (concatenation).
-	var sb strings.Builder
-	for i, r := range results {
-		if i > 0 {
-			sb.WriteString("\n")
-		}
-		if r.Content != nil {
-			var s string
-			if err := json.Unmarshal(r.Content, &s); err == nil {
-				sb.WriteString(s)
-				continue
+	msg := models.Message{Role: "tool", ToolCallID: toolUseID}
+	var texts []string
+	var blocks []ContentBlock
+	var pictures bool
+	for _, r := range results {
+		msg.IsError = msg.IsError || r.IsError
+		text, nested := toolResultBlocks(r)
+		texts = append(texts, text)
+		blocks = append(blocks, nested...)
+		pictures = pictures || slices.ContainsFunc(nested, func(b ContentBlock) bool { return b.Type == "image" })
+		for _, b := range append([]ContentBlock{r}, nested...) { // a provider marks a result as a whole
+			if mark := b.CacheControl.mark(models.CacheMark{End: true}); mark != nil && msg.CacheMarks == nil {
+				msg.CacheMarks = []models.CacheMark{*mark}
 			}
 		}
-		if r.Text != "" {
-			sb.WriteString(r.Text)
-		}
 	}
-	content, _ := json.Marshal(sb.String())
-	return models.Message{
-		Role:       "tool",
-		ToolCallID: toolUseID,
-		Content:    content,
-	}, nil
+	var err error
+	if pictures {
+		blocks = slices.DeleteFunc(blocks, func(b ContentBlock) bool { return b.Type == "text" && b.Text == "" })
+		msg.Content, _, err = convertContentParts(blocks)
+	} else {
+		msg.Content, err = json.Marshal(strings.Join(texts, "\n"))
+	}
+	return msg, err
 }
 
-// toolResultContent extracts the OpenAI content from a single tool_result block.
-func toolResultContent(b ContentBlock) (json.RawMessage, error) {
+// toolResultBlocks is the content of one tool_result block, as text and as
+// blocks.
+func toolResultBlocks(b ContentBlock) (string, []ContentBlock) {
+	text := b.Text
 	if b.Content != nil {
-		// content can be a string or an array of blocks.
-		var s string
-		if err := json.Unmarshal(b.Content, &s); err == nil {
-			return json.Marshal(s)
-		}
-		// Array of nested blocks — extract text.
 		var nested []ContentBlock
-		if err := json.Unmarshal(b.Content, &nested); err == nil {
-			return json.Marshal(extractText(nested))
+		if json.Unmarshal(b.Content, &text) != nil && json.Unmarshal(b.Content, &nested) == nil {
+			return extractText(nested), nested
 		}
-		// Fall through: return raw.
-		return b.Content, nil
 	}
-	if b.Text != "" {
-		return json.Marshal(b.Text)
-	}
-	empty, _ := json.Marshal("")
-	return empty, nil
+	return text, []ContentBlock{{Type: "text", Text: text}}
 }
 
 // convertAssistantMessage handles role:"assistant" turns. It:
@@ -377,15 +368,15 @@ func toolResultContent(b ContentBlock) (json.RawMessage, error) {
 //   - converts tool_use blocks into message.tool_calls
 //   - skips thinking blocks (those are already in the response path)
 func convertAssistantMessage(blocks []ContentBlock) ([]models.Message, error) {
-	var textParts []string
+	var text strings.Builder
 	var toolCalls []models.ToolCall
+	var marks []models.CacheMark
 
 	for _, b := range blocks {
 		switch b.Type {
 		case "text":
-			if b.Text != "" {
-				textParts = append(textParts, b.Text)
-			}
+			text.WriteString(b.Text)
+			marks = b.CacheControl.after(text.Len(), marks)
 		case "tool_use":
 			args, err := toolUseArguments(b.Input)
 			if err != nil {
@@ -399,22 +390,25 @@ func convertAssistantMessage(blocks []ContentBlock) ([]models.Message, error) {
 					Arguments: args,
 				},
 			})
+			if mark := b.CacheControl.mark(models.CacheMark{Call: len(toolCalls)}); mark != nil {
+				marks = append(marks, *mark)
+			}
 		case "thinking":
 			// thinking blocks in assistant messages are carried forward via the
 			// response path; skip silently in the request direction.
 		}
 	}
 
-	text := strings.Join(textParts, "")
 	var content json.RawMessage
-	if text != "" {
-		content, _ = json.Marshal(text)
+	if text.Len() > 0 {
+		content, _ = json.Marshal(text.String())
 	}
 
 	msg := models.Message{
-		Role:      "assistant",
-		Content:   content,
-		ToolCalls: toolCalls,
+		Role:       "assistant",
+		Content:    content,
+		ToolCalls:  toolCalls,
+		CacheMarks: ofText(marks, text.Len()),
 	}
 	return []models.Message{msg}, nil
 }
@@ -508,8 +502,10 @@ func asksForCitations(msgs []AnthropicMsg) bool {
 // returns a JSON array of content parts when any multimodal part is present.
 // Inline base64 document blocks map onto OpenAI file parts, and text documents
 // onto text parts of their own. Documents with another source are left out: the
-// Messages handler refuses them before translation.
-func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
+// Messages handler refuses them before translation. The cache marks say where each
+// marked block is in the content.
+func convertContentParts(blocks []ContentBlock) (json.RawMessage, []models.CacheMark, error) {
+	var marks []models.CacheMark
 
 	// Check if we have any multimodal blocks that this translator converts.
 	hasMultimodal := false
@@ -526,14 +522,17 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 		for _, b := range blocks {
 			if b.Type == "text" {
 				sb.WriteString(b.Text)
+				marks = b.CacheControl.after(sb.Len(), marks)
 			}
 		}
-		return json.Marshal(sb.String())
+		content, err := json.Marshal(sb.String())
+		return content, ofText(marks, sb.Len()), err
 	}
 
 	// Mixed content — return parts array.
 	var parts []interface{}
 	for _, b := range blocks {
+		before := len(parts)
 		switch b.Type {
 		case "text":
 			if b.Text != "" {
@@ -545,7 +544,7 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 			}
 			url, err := imageSourceToURL(b.Source)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			parts = append(parts, oaiImageURLPart{
 				Type:     "image_url",
@@ -561,19 +560,51 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 				if b.Source.Data != "" {
 					parts = append(parts, oaiTextPart{Type: "text", Text: textDocument(b)})
 				}
-				continue
+				break
 			}
 			if b.Source.Type != "base64" {
 				continue
 			}
 			filePart, err := documentSourceToFilePart(b.Source)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			parts = append(parts, filePart)
 		}
+		if mark := b.CacheControl.mark(models.CacheMark{Part: before}); mark != nil && len(parts) > before {
+			marks = append(marks, *mark)
+		}
 	}
-	return json.Marshal(parts)
+	content, err := json.Marshal(parts)
+	return content, marks, err
+}
+
+// mark is c as the mark of the block at that place, nil when there is none.
+func (c *CacheControl) mark(place models.CacheMark) *models.CacheMark {
+	if c == nil || c.Type != "ephemeral" { // the only one there is
+		return nil
+	}
+	place.TTL = c.TTL
+	return &place
+}
+
+// after is marks with c, if there is one, as the mark of a block of text that ends
+// after so many bytes.
+func (c *CacheControl) after(end int, marks []models.CacheMark) []models.CacheMark {
+	if mark := c.mark(models.CacheMark{After: end}); mark != nil && end > 0 {
+		return append(marks, *mark)
+	}
+	return marks
+}
+
+// ofText completes the marks within a text of so many bytes.
+func ofText(marks []models.CacheMark, bytes int) []models.CacheMark {
+	for i := range marks {
+		if marks[i].After > 0 {
+			marks[i].Of = bytes
+		}
+	}
+	return marks
 }
 
 // documentSourceToFilePart converts an inline base64 Anthropic document source

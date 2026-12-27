@@ -375,16 +375,23 @@ def _add_unstored(stored, unstored):
     stored["cache_hit_count"] += unstored["cache_hit_count"]
 
 
-def _cache_savings(stored, hits):
+def get_cache_savings(queryset, period_start, period_end, metric_buckets=None):
     """What the answers served from the cache cost when they were paid for.
 
     A cached answer keeps its token counts, so a paid request of the same model and
     size shows what each one would have cost. A hit without such a request (paid for
     before the period, its log not stored, or without a price or tokens) is counted in
-    ``uncounted_hits`` and never guessed: the value is a floor then.
+    ``uncounted_hits`` and never guessed: the value is a floor then. ``averaged_hits``
+    had paid requests at different costs, so their part is an average.
+
+    Not a part of the overview, because it groups every request of the period.
     """
-    saved, counted = Decimal("0"), 0
-    if hits:
+    stored = queryset.filter(started_at__gte=period_start, started_at__lte=period_end)
+    stored_hits = stored.filter(cache_hit=True).count()
+    unstored = _unstored_totals(metric_buckets, period_start, period_end)
+    hits = stored_hits + (unstored["cache_hit_count"] if unstored else 0)
+    saved, counted, averaged = Decimal("0"), 0, 0
+    if stored_hits:
         # An answer that a check withheld was paid for; a request that failed was not.
         paid = Q(cache_hit=False) & PRICED_LOG_Q & ~(_ANALYTICS_ERROR_Q & Q(cost=0))
         sizes = (
@@ -395,32 +402,38 @@ def _cache_savings(stored, hits):
                 hits=Count("id", filter=Q(cache_hit=True)),
                 paid=Count("id", filter=paid),
                 paid_cost=Sum("cost", filter=paid),
+                lowest=Min("cost", filter=paid),
+                highest=Max("cost", filter=paid),
             )
             .filter(hits__gt=0, paid__gt=0)
         )
         for size in sizes:
             saved += size["paid_cost"] * size["hits"] / size["paid"]
             counted += size["hits"]
+            if size["lowest"] != size["highest"]:
+                averaged += size["hits"]
     return {
-        "value": (
-            format(saved.quantize(Decimal("0.000001"), rounding=ROUND_DOWN), "f")
-            if counted or not hits
-            else None
-        ),
-        "hits": hits,
-        "uncounted_hits": hits - counted,
+        "cache_savings": {
+            "value": (
+                format(saved.quantize(Decimal("0.000001"), rounding=ROUND_DOWN), "f")
+                if counted or not hits
+                else None
+            ),
+            "hits": hits,
+            "uncounted_hits": hits - counted,
+            "averaged_hits": averaged,
+        },
+        "period_start": period_start.isoformat(),
+        "period_end": period_end.isoformat(),
     }
 
 
-def get_overview_kpis(
-    queryset, period_start, period_end, metric_buckets=None, cache_savings=False
-):
+def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
     """Return high-level KPIs with trend comparison vs previous period.
 
     ``metric_buckets`` holds the counters of requests whose log is not stored
     (Gateway log storage off). They add to every count, sum and average here.
     P95 latency and ``estimated_cost_requests`` are read from stored rows only.
-    ``cache_savings`` adds ``_cache_savings``, which groups every request of the period.
     """
     current_qs = queryset.filter(
         started_at__gte=period_start, started_at__lte=period_end
@@ -560,11 +573,6 @@ def get_overview_kpis(
             "value": round(cache_hit_rate, 2),
             "trend": _compute_trend(cache_hit_rate, prev_cache_hit_rate),
         },
-        **(
-            {"cache_savings": _cache_savings(current_qs, current["cache_hit_count"])}
-            if cache_savings
-            else {}
-        ),
         "p95_latency_ms": {
             "value": round(p95_latency, 2) if p95_latency is not None else None,
             "trend": (
@@ -1604,7 +1612,7 @@ def get_guardrail_overview(queryset, start, end, tool_calls=None):
             continue
 
         for check in checks:
-            if not isinstance(check, dict):
+            if not isinstance(check, dict) or _is_note(check):
                 continue
             action = check.get("action", "")
             if action == "block":
@@ -1640,6 +1648,13 @@ def get_guardrail_overview(queryset, start, end, tool_calls=None):
 # ---------------------------------------------------------------------------
 
 
+def _is_note(check):
+    """A check that noted something and matched nothing, such as a rule that does not list
+    the model that routing chose. A match of a watched policy says in ``would_action``
+    what the policy would have done."""
+    return check.get("mode") == "monitor" and not check.get("would_action")
+
+
 def get_guardrail_rules(queryset, start, end):
     """Per-rule breakdown of guardrail triggers."""
     qs = queryset.filter(
@@ -1669,7 +1684,7 @@ def get_guardrail_rules(queryset, start, end):
             continue
 
         for check in checks:
-            if not isinstance(check, dict):
+            if not isinstance(check, dict) or _is_note(check):
                 continue
             name = check.get("name", "unknown")
             rules[name]["trigger_count"] += 1

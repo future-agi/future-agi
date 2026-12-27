@@ -1,6 +1,7 @@
 package modeldb
 
 import (
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -128,14 +129,28 @@ func (c *Catalogue) overlay(fetched map[string]*ModelInfo, zero priceDeclaration
 	for id, m := range fetched {
 		merged[id] = m
 	}
-	// A bundled copy keeps the price of the entry it copies.
+	// A bundled copy (explicitly created via copyOf, or a bundled
+	// "openai/<model>" duplicate not itself updated in fetched) keeps the
+	// price of the fetched entry it mirrors.
 	for id, m := range merged {
-		if m.copyOf == "" {
+		if m.copyOf != "" {
+			if plain := fetched[m.copyOf]; plain != nil && plain.Provider == m.Provider {
+				own := *m
+				own.Pricing = plain.Pricing
+				merged[id] = &own
+			}
 			continue
 		}
-		if plain := fetched[m.copyOf]; plain != nil && plain.Provider == m.Provider {
+		if fetched[id] != nil || m.Provider != "openai" {
+			continue
+		}
+		plainID, ok := strings.CutPrefix(id, "openai/")
+		if !ok {
+			continue
+		}
+		if plain := fetched[plainID]; plain != nil && plain.Provider == "openai" {
 			own := *m
-			own.Pricing = plain.Pricing
+			own.Pricing = syncMirroredPricing(m.Pricing, plain.Pricing)
 			merged[id] = &own
 		}
 	}
@@ -155,6 +170,32 @@ func (c *Catalogue) recordFailure(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.info.LastError = err.Error()
+}
+
+// syncMirroredPricing updates a bundled "openai/<model>" row from the fetched
+// "<model>" entry. When base token rates changed, the fetched pricing replaces
+// the bundled pricing wholesale so stale rates never linger. When base rates
+// are unchanged and the fetched row omits extended cache/tier fields that the
+// bundled row already specifies, those bundled extended fields are preserved.
+func syncMirroredPricing(bundled, fetched PricingInfo) PricingInfo {
+	if bundled.InputPerToken != fetched.InputPerToken || bundled.OutputPerToken != fetched.OutputPerToken {
+		return fetched
+	}
+	out := fetched
+	if !out.cachedInputSet && bundled.cachedInputSet {
+		out.CachedInputPerToken = bundled.CachedInputPerToken
+		out.cachedInputSet = true
+	}
+	if out.writeRate == nil && bundled.writeRate != nil {
+		out.writeRate = bundled.writeRate
+	}
+	if out.hourWriteRate == nil && bundled.hourWriteRate != nil {
+		out.hourWriteRate = bundled.hourWriteRate
+	}
+	if len(out.tiers) == 0 && len(bundled.tiers) > 0 {
+		out.tiers = bundled.tiers
+	}
+	return out
 }
 
 // rebuild must run with c.mu held.

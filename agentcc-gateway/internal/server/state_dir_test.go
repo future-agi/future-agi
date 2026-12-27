@@ -170,7 +170,11 @@ func TestStateDirBatchStaysWithItsKeyInTheConfigFile(t *testing.T) {
 
 func TestABatchThatTheGatewayCutOffSaysSo(t *testing.T) {
 	for code, want := range map[string]any{batch.OwnerLost: batchOwnerLostText, "": nil} {
-		if got := batchGetResponse(&batch.Batch{Status: "failed", ErrorCode: code})["error"]; got != want {
+		var answer map[string]any
+		if err := json.Unmarshal(batchAnswer(t, &batch.Batch{Status: "failed", ErrorCode: code}), &answer); err != nil {
+			t.Fatal(err)
+		}
+		if got := answer["error"]; got != want {
 			t.Errorf("error code %q: %v, want %v", code, got, want)
 		}
 	}

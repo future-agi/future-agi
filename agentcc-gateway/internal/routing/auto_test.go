@@ -239,6 +239,25 @@ func rejected(d *AutoDecision, model string) bool {
 	return false
 }
 
+// The pictures that a Gemini client's tools returned go where they can. They choose no
+// model and rule none out.
+func TestChooseAutoDoesNotCountAddedPictures(t *testing.T) {
+	result := func(content string) *models.ChatCompletionRequest {
+		return &models.ChatCompletionRequest{TranslatedFrom: "google", Messages: []models.Message{userMsg("look"), {Role: "tool", ToolCallID: "c", Content: json.RawMessage(content)}}}
+	}
+	plain, err := ChooseAuto(result(`"done"`), autoPool(), AutoPolicy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	picture, err := ChooseAuto(result(`[{"type":"text","text":"done"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}]`), autoPool(), AutoPolicy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if picture.Model != plain.Model || picture.Complexity != plain.Complexity || len(picture.Needs) != 0 || len(picture.Rejected) != len(plain.Rejected) {
+		t.Errorf("%+v\nwant %+v", picture, plain)
+	}
+}
+
 // A day of the vendor changes nothing in the plan. For each model of it that may be gone,
 // one without a day is tried after the plan.
 func TestChooseAutoEndedModels(t *testing.T) {

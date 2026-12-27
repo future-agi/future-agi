@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -52,13 +53,13 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		poolSize = admission.DefaultConnPoolSize
 	}
 
-	transport := &http.Transport{
+	transport := answer.Transport(&http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     90 * time.Second,
 		ForceAttemptHTTP2:   true,
 		DialContext:         cfg.DialContext,
-	}
+	})
 
 	return &Provider{
 		id:          id,
@@ -161,7 +162,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "anthropic: reading response")
 	}
@@ -177,7 +178,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	var ar2 anthropicResponse
-	if err := json.Unmarshal(respBody, &ar2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &ar2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("anthropic: parsing response: %v", err))
 	}
 
@@ -279,6 +280,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 			data := strings.TrimPrefix(line, "data: ")
 			_ = currentEvent // Event type is also embedded in the JSON data.
+			if err := answer.Check(data); err != nil {
+				errs <- common.ReadError(err, 0, "anthropic: stream read")
+				return
+			}
 
 			chunk, done, err := state.parseSSELine(currentEvent, data)
 			if state.begun {
@@ -349,13 +354,13 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "anthropic response")
 	}
 	if resp.StatusCode >= 400 {
 		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey)
-		respBody = p.redactNativeErrorBody(respBody)
+		respBody = p.redactNativeErrorBody(ctx, respBody)
 	}
 
 	return respBody, resp.StatusCode, resp.Header, nil
@@ -384,13 +389,13 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "anthropic count_tokens response")
 	}
 	if resp.StatusCode >= 400 {
 		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey)
-		respBody = p.redactNativeErrorBody(respBody)
+		respBody = p.redactNativeErrorBody(ctx, respBody)
 	}
 
 	return respBody, resp.StatusCode, resp.Header, nil
@@ -433,10 +438,17 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 // redactNativeErrorBody is a native pass-through error body with the
 // provider's own key removed exactly first, then the shared credential
 // patterns, keeping the body's JSON shape. A key of a shape no pattern knows
-// is only caught by the exact match.
-func (p *Provider) redactNativeErrorBody(body []byte) []byte {
-	body = []byte(models.RemoveNamedSecrets(string(body), p.apiKey))
-	return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
+// is only caught by the exact match. A large body is left out when the caller has
+// left: nobody reads it, and it would wait for a turn.
+func (p *Provider) redactNativeErrorBody(ctx context.Context, body []byte) (cleaned []byte) {
+	if len(body) > answer.SmallText && errors.Is(ctx.Err(), context.Canceled) {
+		return nil
+	}
+	answer.InTurn(ctx, len(body), func() {
+		named := []byte(models.RemoveNamedSecrets(string(body), p.apiKey))
+		cleaned = streaming.RedactErrorEvent(streaming.Event{Raw: named}).Raw
+	})
+	return cleaned
 }
 
 // setNativeHeaders sets headers for native Anthropic API requests.

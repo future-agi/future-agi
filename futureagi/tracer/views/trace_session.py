@@ -67,6 +67,7 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import (
     EndUser,
+    EvalEntryStatus,
     EvalLogger,
     ObservationSpan,
 )
@@ -217,6 +218,7 @@ from tracer.utils.helper import (
     get_annotation_labels_by_project,
     get_annotation_labels_for_project,
     get_default_project_session_config,
+    get_session_annotation_labels_for_project,
 )
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.session import get_session_navigation
@@ -2864,8 +2866,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             score_label_ids = (
                 {
                     str(label.id)
-                    for label in AnnotationsLabels.objects.filter(
-                        project_id=project_id, deleted=False
+                    for label in get_session_annotation_labels_for_project(
+                        project_id, label_model=AnnotationsLabels
                     )
                 }
                 if remaining_filters
@@ -3004,7 +3006,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
             # Fetch scores for paginated sessions
             annotation_labels = list(
-                AnnotationsLabels.objects.filter(project_id=project_id, deleted=False)
+                get_session_annotation_labels_for_project(
+                    project_id, label_model=AnnotationsLabels
+                )
             )
             if annotation_labels and paginated_session_ids:
                 try:
@@ -4392,7 +4396,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         )
         _pid = project_id or (project.id if project else None)
         annotation_labels = (
-            list(AnnotationsLabels.objects.filter(project_id=_pid, deleted=False))
+            list(
+                get_session_annotation_labels_for_project(
+                    _pid, label_model=AnnotationsLabels
+                )
+            )
             if _pid
             else []
         )
@@ -4637,46 +4645,30 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         """Build column config entries for score labels."""
         # Batch-fetch distinct annotators for all labels from Score.
         #
-        # P3b step2 precondition (PG_ORM_READ_MIGRATION, Slice F): the read is
-        # ALREADY project-scoped by ``label_id__in`` — an ``AnnotationsLabels`` id
-        # belongs to exactly one project, so a Score on one of THIS project's
-        # labels is, by construction, a Score in THIS project. The former
-        # ``trace_session_id__in=TraceSession.objects.filter(project_id=…)``
-        # subquery was therefore REDUNDANT for project scoping AND actively
-        # harmful: post-flip the ingest ``get_or_create`` is dropped, so a NET-NEW
-        # session (first seen after the flip) has NO PG ``trace_session`` row →
-        # its ``trace_session_id`` is absent from that subquery → every annotator
-        # who scored a net-new session was SILENTLY DROPPED from the label's
-        # annotator set. Dropping the subquery surfaces those net-new-session
-        # scores while keeping the historical row-set unchanged (parity-verified
-        # on pg-test: HEAD subquery scope == this label-only scope on real data).
-        #
-        # NB the literal ``Score.project_id = project_id`` alternative is WRONG
-        # here: ``Score.project`` is a nullable FK to ``model_hub.DevelopAI`` (NOT
-        # ``tracer.Project``) and the tracer-side annotation write path leaves it
-        # NULL on purpose (see ``tracer/views/annotation.py``
-        # ``_process_single_annotation`` and ``backfill_scores``) — so a
-        # ``project_id`` filter would drop EVERY
-        # NULL-project session score (historical parity failure). ``label_id__in``
-        # is the same scope the sibling live read ``_fetch_session_scores`` uses.
-        # ``project_id`` is retained in the signature (both call sites pass it) but
-        # is no longer needed to scope this read.
+        # Org-wide labels (``project=None``) can be scored across multiple
+        # projects, so when ``project_id`` is supplied we scope the annotator
+        # read to ``Score.tracer_project_id = project_id`` (matching
+        # ``label_ids_for_project_sessions``) or ``label__project_id =
+        # project_id`` (preserving historical project-FK rows whose
+        # ``tracer_project_id`` is null). Do not use ``Score.project_id``,
+        # which points to ``model_hub.DevelopAI``. When ``project_id`` is None,
+        # the read stays label-only.
         label_ids = [label.id for label in annotation_labels]
-        score_filter = {
-            "label_id__in": label_ids,
-            "trace_session_id__isnull": False,
-            "deleted": False,
-        }
-        annotator_rows = (
-            Score.objects.filter(**score_filter)
-            .values(
-                "label_id",
-                "annotator_id",
-                "annotator__name",
-                "annotator__email",
-            )
-            .distinct()
+        score_qs = Score.objects.filter(
+            label_id__in=label_ids,
+            trace_session_id__isnull=False,
+            deleted=False,
         )
+        if project_id is not None:
+            score_qs = score_qs.filter(
+                Q(tracer_project_id=project_id) | Q(label__project_id=project_id)
+            )
+        annotator_rows = score_qs.values(
+            "label_id",
+            "annotator_id",
+            "annotator__name",
+            "annotator__email",
+        ).distinct()
         label_annotators_map: dict[str, dict[str, dict[str, Any]]] = {}
         for row in annotator_rows:
             lid = str(row["label_id"])
@@ -4846,6 +4838,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
             # Query the authoritative eval table through the CH25 connection.
             from tracer.services.clickhouse.eval_logger_table import (
+                eval_logger_lifecycle_projection,
                 eval_logger_live_state_columns,
                 eval_logger_source,
                 eval_logger_version_column,
@@ -4858,6 +4851,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 "latest_eval", include_cdc_tombstone_guard=True
             )
             el_version = eval_logger_version_column(el_table)
+            lifecycle_projection = eval_logger_lifecycle_projection(el_table)
             live_projection = ", ".join(
                 f"eval_scan.{column}"
                 for column in eval_logger_live_state_columns(el_table)
@@ -4904,6 +4898,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         error_message,
                         eval_explanation,
                         results_explanation,
+                        status,
+                        skipped_reason,
                         target_type,
                         created_at
                     FROM (
@@ -4917,6 +4913,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             eval_scan.error_message,
                             eval_scan.eval_explanation,
                             eval_scan.results_explanation,
+                            {lifecycle_projection},
                             eval_scan.target_type,
                             eval_scan.created_at,
                             {live_projection}
@@ -4957,13 +4954,23 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
                 for log in logs_r.data:
                     error = bool(log.get("error"))
+                    lifecycle = (log.get("status") or "").lower()
+                    skipped_reason = log.get("skipped_reason") or None
                     output_bool = log.get("output_bool")
                     output_float = log.get("output_float")
                     output_str = log.get("output_str")
-                    if error:
+                    if error or lifecycle == EvalEntryStatus.ERRORED:
                         result_label = "Error"
                         score_val = None
                         status = "error"
+                    elif lifecycle in (
+                        EvalEntryStatus.PENDING,
+                        EvalEntryStatus.RUNNING,
+                        EvalEntryStatus.SKIPPED,
+                    ):
+                        result_label = ""
+                        score_val = None
+                        status = lifecycle
                     elif output_bool == 1:
                         result_label = "Passed"
                         score_val = 1.0
@@ -4987,7 +4994,21 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
                     config = config_map.get(log.get("custom_eval_config_id"))
                     reason = (
-                        log.get("eval_explanation") or log.get("error_message") or ""
+                        log.get("eval_explanation")
+                        or log.get("error_message")
+                        or skipped_reason
+                        or ""
+                    )
+                    eval_status = (
+                        lifecycle
+                        if lifecycle
+                        in (
+                            EvalEntryStatus.PENDING,
+                            EvalEntryStatus.RUNNING,
+                            EvalEntryStatus.SKIPPED,
+                            EvalEntryStatus.ERRORED,
+                        )
+                        else None
                     )
                     created = log.get("created_at")
 
@@ -4999,7 +5020,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             "score": score_val,
                             "reason": reason,
                             "status": status,
-                            "eval_status": None,
+                            "eval_status": eval_status,
+                            "skipped_reason": skipped_reason,
                             "source": "eval_task",
                             "created_at": (
                                 created.isoformat()

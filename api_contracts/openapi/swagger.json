@@ -3334,7 +3334,7 @@
         "/accounts/organization/invite/resend/": {
             "post": {
                 "operationId": "accounts_organization_invite_resend_create",
-                "description": "POST /accounts/organization/invite/resend/\nResets expiration and resends the invite email.",
+                "description": "POST /accounts/organization/invite/resend/\nResets expiration and resends the invite email. With ``send_email`` false\nno email goes out, and an invite link the members list shows is replaced.",
                 "parameters": [
                     {
                         "name": "data",
@@ -3349,7 +3349,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/RBACMessageResponse"
+                            "$ref": "#/definitions/InviteResendResponse"
                         }
                     },
                     "400": {
@@ -10795,7 +10795,7 @@
         "/agentcc/agent-keys/{parent_id}/grants/": {
             "get": {
                 "operationId": "agentcc_agent-keys_grants_list",
-                "description": "POST mints (the key, once); GET lists the parent's grants.",
+                "description": "POST mints (the key, once); GET lists the parent's grants, or only those of\none deployment (``?deployment=``) or of one exchange\n(``?exchange_idempotency_key=``).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10814,7 +10814,7 @@
             },
             "post": {
                 "operationId": "agentcc_agent-keys_grants_create",
-                "description": "POST mints (the key, once); GET lists the parent's grants.",
+                "description": "POST mints (the key, once); GET lists the parent's grants, or only those of\none deployment (``?deployment=``) or of one exchange\n(``?exchange_idempotency_key=``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -11605,7 +11605,7 @@
                     {
                         "name": "cache_savings",
                         "in": "query",
-                        "description": "Add what the answers served from the cache had cost.",
+                        "description": "Answer only what the answers served from the cache had cost, without the other figures.",
                         "required": false,
                         "type": "boolean"
                     }
@@ -20277,7 +20277,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/MCPRunGuardState"
+                            "$ref": "#/definitions/MCPRunStopResult"
                         }
                     },
                     "400": {
@@ -178655,6 +178655,54 @@
                         1
                     ],
                     "x-nullable": true
+                },
+                "workspace_access": {
+                    "description": "The workspaces and roles the invite offers from now on, in place of the earlier ones: a list of {\"workspace_id\": \"<uuid>\", \"level\": <int>}. Without it they stay as they are.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WorkspaceAccessInput"
+                    },
+                    "x-nullable": true
+                },
+                "send_email": {
+                    "title": "Send email",
+                    "description": "False sends no email. Where the members list shows invite links, it then shows a new one and the earlier link stops working.",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "InviteResendResult": {
+            "required": [
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "can_send_email": {
+                    "title": "Can send email",
+                    "description": "Present and true when the invite was renewed without an email, no link can be shown for this person, and an email would reach them.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "InviteResendResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/InviteResendResult"
                 }
             }
         },
@@ -188636,11 +188684,13 @@
                 },
                 "require_approval_for_write": {
                     "title": "Require approval for write",
+                    "description": "Whether write and destructive tools need approval. Left out: a bundle that is saved already keeps its rule, a new one asks for approval. False keeps a weaker rule, and is refused for a bundle that has this one, unless approval_policy is {\"mode\": \"none\"}.",
                     "type": "boolean",
                     "x-nullable": true
                 },
                 "approval_policy": {
                     "title": "Approval policy",
+                    "description": "{\"mode\": \"none\"} next to require_approval_for_write false takes away the approval rule the bundle has: its tools then run without approval, except those that the own server of a connector lists.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string",
@@ -188667,6 +188717,8 @@
                 "members",
                 "mode",
                 "require_approval_for_write",
+                "closed_tools",
+                "waiting_tools",
                 "version",
                 "gateway_synced"
             ],
@@ -188722,6 +188774,22 @@
                     }
                 },
                 "allowed_groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "closed_tools": {
+                    "description": "Tools that the bundle refuses since this save, to everybody or to somebody. Written as connector/tool, some with a star.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "waiting_tools": {
+                    "description": "Tools that this save put on the bundle's approval list, because the own server of their connector lists them. Written like closed_tools.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -189248,6 +189316,16 @@
                 },
                 "delivery_worker_available": {
                     "title": "Delivery worker available",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "certificate_unverified": {
+                    "title": "Certificate unverified",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "delivery_unconfirmed": {
+                    "title": "Delivery unconfirmed",
                     "type": "string",
                     "readOnly": true
                 },
@@ -190204,6 +190282,11 @@
                     "type": "integer",
                     "x-nullable": true
                 },
+                "pass_unknown_options": {
+                    "title": "Pass unknown options",
+                    "description": "Every field of a picture, speech or transcription request goes to this provider as it came. Left out when this is off.",
+                    "type": "boolean"
+                },
                 "has_api_key": {
                     "title": "Has api key",
                     "type": "boolean"
@@ -190447,6 +190530,14 @@
                 "log_retention": {
                     "$ref": "#/definitions/GatewayLogRetention"
                 },
+                "waiting_tag_budgets": {
+                    "description": "The tag budgets of budgets.tags that count every request with their tag, but block or throttle by that only after somebody has saved them again.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "gateway": {
                     "$ref": "#/definitions/GatewayStatus"
                 }
@@ -190465,6 +190556,28 @@
                 },
                 "result": {
                     "$ref": "#/definitions/GatewayConfigResult"
+                }
+            }
+        },
+        "GatewayBatchCounts": {
+            "required": [
+                "completed",
+                "failed",
+                "cancelled"
+            ],
+            "type": "object",
+            "properties": {
+                "completed": {
+                    "title": "Completed",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                },
+                "cancelled": {
+                    "title": "Cancelled",
+                    "type": "integer"
                 }
             }
         },
@@ -190537,6 +190650,9 @@
                     "title": "Created at",
                     "type": "string",
                     "format": "date-time"
+                },
+                "counts": {
+                    "$ref": "#/definitions/GatewayBatchCounts"
                 },
                 "completed_at": {
                     "title": "Completed at",
@@ -191022,6 +191138,11 @@
             "properties": {
                 "approvals": {
                     "title": "Approvals",
+                    "type": "boolean"
+                },
+                "approval_store": {
+                    "title": "Approval store",
+                    "description": "Whether the gateway has a store for tool approvals. False: every call that needs approval is refused, and an approval rule cannot be switched on. Left out when the gateway does not say.",
                     "type": "boolean"
                 },
                 "virtual_servers": {
@@ -196877,6 +196998,72 @@
                 }
             }
         },
+        "MCPRunStopResult": {
+            "required": [
+                "org_id",
+                "run_id",
+                "stopped",
+                "stop_reason",
+                "calls",
+                "max_calls",
+                "on_breach",
+                "paused",
+                "stopped_scopes",
+                "scopes_left"
+            ],
+            "type": "object",
+            "properties": {
+                "org_id": {
+                    "title": "Org id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "stopped": {
+                    "title": "Stopped",
+                    "type": "boolean"
+                },
+                "stop_reason": {
+                    "title": "Stop reason",
+                    "type": "string"
+                },
+                "calls": {
+                    "title": "Calls",
+                    "type": "integer"
+                },
+                "max_calls": {
+                    "title": "Max calls",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "on_breach": {
+                    "title": "On breach",
+                    "type": "string"
+                },
+                "paused": {
+                    "title": "Paused",
+                    "type": "boolean"
+                },
+                "stopped_scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "scopes_left": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
         "RefusalEvent": {
             "required": [
                 "agent_key_id",
@@ -201702,6 +201889,28 @@
                     "type": "object",
                     "additionalProperties": {
                         "$ref": "#/definitions/SpendSummaryOrg"
+                    }
+                },
+                "organization_spend": {
+                    "title": "Organization spend",
+                    "description": "What the whole organization spent. Sent to a member who reads the organization's requests in Analytics; orgs has the member's own only.",
+                    "type": "number"
+                },
+                "tag_spend": {
+                    "title": "Tag spend",
+                    "description": "What the gateway counted for each tag budget of the organization over this period, by its tag. Sent to an Owner or Admin whose organization has one. A budget whose spend is not known is left out.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "tag_spend_since": {
+                    "title": "Tag spend since",
+                    "description": "For a tag budget whose spend is not known: since when the gateway counts it. A gateway without a shared store counts from its own start on.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "format": "date-time"
                     }
                 },
                 "next_cursor": {
@@ -242805,6 +243014,12 @@
                 },
                 "run_test_id": {
                     "title": "Run test id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "project_id": {
+                    "title": "Project id",
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
@@ -375462,11 +375677,13 @@
                 },
                 "current": {
                     "title": "Current",
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "prev": {
                     "title": "Prev",
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "sparkline": {
                     "type": "array",

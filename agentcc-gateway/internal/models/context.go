@@ -28,6 +28,8 @@ type GuardrailResult struct {
 	Mode        string  `json:"mode,omitempty"`
 	Outcome     string  `json:"outcome,omitempty"`
 	WouldAction string  `json:"would_action,omitempty"`
+	// LogOnly is a note for the request's log. No header of the answer shows it.
+	LogOnly bool `json:"-"`
 }
 
 // ToolCallGuardResult is what the tool-call guardrail did to a response's tool
@@ -181,6 +183,9 @@ type RequestContext struct {
 	// UnbuiltPrimary is the provider the request was routed to, when the
 	// gateway could not set it up and a model fallback took its place.
 	UnbuiltPrimary *UnbuiltProvider
+	// UnbuiltHops are the providers of the fallback models that it could not set
+	// up either, since the last attempt on record.
+	UnbuiltHops []*UnbuiltProvider
 
 	// logSecrets are the provider credentials this request may be served
 	// with, removed from any error text the gateway records for it.
@@ -198,8 +203,19 @@ type RequestContext struct {
 	// that sent the request as it stands.
 	Sent *SentForms
 	// FailedForms names each provider and model where, in this request, a call with what
-	// the gateway adds failed. Its other tries there go out as before.
-	FailedForms []string
+	// the gateway adds failed. Its other tries there go out as before. After a time-out
+	// that is so for all of them (FormTimedOut): the request has no time for another one.
+	FailedForms  []string
+	FormTimedOut bool
+	// FormAt answers FirstForm, nil for a request to which the gateway adds nothing
+	// before its cost is known. HeldWithout is what it left out because it was refused
+	// lately: no attempt of the request sends that, for it is not in the hold.
+	// The attempts of a request run one after the other, so neither needs a lock.
+	FormAt      func(providerID, model string) *ChatCompletionRequest `json:"-"`
+	HeldWithout map[any]bool                                          `json:"-"`
+	// ToolsAt is a request with its tools as the adapter of providerID sends them, where
+	// that is longer than what the client wrote. nil for a request without an adapter.
+	ToolsAt func(providerID, model string, req *ChatCompletionRequest) *ChatCompletionRequest `json:"-"`
 
 	// GuardrailRequest and GuardrailResponse carry the text of a request and
 	// its response, chat-shaped, on the routes that forward the client's own
@@ -363,9 +379,14 @@ type RequestContext struct {
 	// is called. Provider names the routing provider either way.
 	CredentialSource string
 
+	// SettledTags are the tags of the request that this one settles
+	// (Flags.SettlesRequest), as budget keys: a tag budget counts its cost.
+	SettledTags []string
+
 	// v2 request state. Each is written by the lane
 	// that owns its domain, deep-copied by Snapshot and cleared by Release.
 	Agent    AgentContext    // the caller's agent identity
+	NamedRun NamedRun        // the caller's run where Agent is left empty
 	Routing  RoutingOptions  // the caller's routing fields
 	Billing  BillingState    // how the request is billed
 	Evidence RoutingEvidence // what routing decided
@@ -440,6 +461,9 @@ type RequestFlags struct {
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
+	// PlaceTaken is set while the request counts against its organization's
+	// request limit and the platform has not counted it yet (quota plugin).
+	PlaceTaken bool
 	// CacheBypass is set by a handler whose wire response cannot be rebuilt
 	// from a cached entry: the cache key does not cover the option that
 	// shapes it (native /v1/completions echo, best_of and a list of prompts).
@@ -656,12 +680,14 @@ func (rc *RequestContext) Release() {
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.UnbuiltPrimary = nil
+	rc.UnbuiltHops = nil
 	clear(rc.logSecrets)
 	rc.logSecrets = rc.logSecrets[:0]
 	clear(rc.removedSecretFingerprints)
 	rc.removedSecretFingerprints = rc.removedSecretFingerprints[:0]
 	rc.TranslationDrops = nil
-	rc.Sent, rc.FailedForms = nil, nil
+	rc.Sent, rc.FailedForms, rc.FormTimedOut = nil, nil, false
+	rc.FormAt, rc.HeldWithout, rc.ToolsAt = nil, nil, nil
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
 	rc.SelectedGuardrailRequest = nil
@@ -711,6 +737,7 @@ func (rc *RequestContext) Release() {
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.UnbuiltPrimary = nil
+	rc.UnbuiltHops = nil
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.WithheldUsage = nil
 	rc.ProviderUsage = nil
@@ -722,7 +749,8 @@ func (rc *RequestContext) Release() {
 	rc.CallerExtras = nil
 	rc.CallerExtrasDropped = 0
 	rc.CredentialSource = ""
-	rc.Agent = AgentContext{}
+	rc.Agent, rc.NamedRun = AgentContext{}, NamedRun{}
+	rc.SettledTags = nil
 	rc.Routing = RoutingOptions{}
 	rc.Billing = BillingState{}
 	rc.Evidence = RoutingEvidence{}
@@ -806,7 +834,7 @@ func (rc *RequestContext) Snapshot() *TraceSnapshot {
 // fields its own way (the request log).
 func (rc *RequestContext) SnapshotV2() RequestV2 {
 	return RequestV2{
-		Agent:              rc.Agent.Clone(),
+		Agent:              rc.loggedAgent(),
 		Routing:            rc.Routing.Clone(),
 		Billing:            rc.Billing.Clone(),
 		Evidence:           rc.Evidence,
@@ -913,7 +941,8 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	// The v2 state the handler resolved before admitting the job: the job's
 	// pipeline bills, routes and stores content by it exactly as the request
 	// would have. Attempts, finalizers and response headers are the job's own.
-	cp.Agent = rc.Agent.Clone()
+	cp.Agent, cp.NamedRun = rc.Agent.Clone(), rc.NamedRun
+	cp.SettledTags = slices.Clone(rc.SettledTags)
 	cp.Routing = rc.Routing.Clone()
 	cp.Billing = rc.Billing.Clone()
 	cp.Evidence = rc.Evidence

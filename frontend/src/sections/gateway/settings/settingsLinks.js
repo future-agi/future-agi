@@ -24,6 +24,15 @@ export function denyRulesHref({ rule, vs, list, item } = {}) {
   return withParams({ tab: "deny-rules", rule, vs, list, item });
 }
 
+/** The gateway config, at the storage mode of the request logs. */
+export function logStorageHref() {
+  return withParams({
+    tab: "org-config",
+    section: "security",
+    focus: "log-storage",
+  });
+}
+
 const RUN_GUARD_CODES = new Set([
   "agent_envelope_exceeded",
   "agent_run_paused",

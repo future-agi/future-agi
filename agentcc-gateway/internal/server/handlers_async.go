@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/async"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -242,7 +243,9 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 		defer h.releaseAccountPoolReservation(jobRC)
 		jobRC.StartTime = time.Now()
 		models.AddContextLogSecrets(ctx, jobRC.LogSecrets()...)
-		jobCtx := withAsyncJobContext(routing.WithRetryOverrides(middleware.WithAuthorizationOf(ctx, admitted), retries))
+		ctx, done := answer.WithOwnMemory(ctx, reqCtx)
+		defer done()
+		jobCtx := withAsyncJobContext(routing.WithRetryOverrides(answer.WithTurnsOf(middleware.WithAuthorizationOf(ctx, admitted), reqCtx), retries))
 		// A key rotation promoted since the job was queued: run on the
 		// instance serving now (an org's own provider stays as captured).
 		_, err := h.runNonStream(jobCtx, jobRC, h.registry.CurrentInstance(provider), orgCfg)

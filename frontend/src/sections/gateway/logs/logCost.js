@@ -45,3 +45,56 @@ export function noChargeComputed(log) {
   if (Number.isFinite(cost) && cost !== 0) return false;
   return costSourceOf(log) == null;
 }
+
+const STOPPED_OUTCOMES = new Set(["cancelled", "timeout", "error"]);
+
+function hasPositiveMicros(attempt) {
+  const billed = Number(attempt?.billed_cost_micros);
+  const upstream = Number(attempt?.upstream_cost_micros);
+  return (
+    (Number.isFinite(billed) && billed > 0) ||
+    (Number.isFinite(upstream) && upstream > 0)
+  );
+}
+
+/**
+ * Whether an attempt was actually billed, as distinct from merely being a
+ * billable attempt slot (`attempt.billable`).
+ *
+ * A stopped or cancelled attempt whose cost is unknown (`unpriced`, or no
+ * charge computed) or zero is not billed unless it was charged (for example
+ * at its hold on Future AGI credits, or with a recorded positive charge).
+ */
+export function isAttemptBilled(attempt, log = null, callEnd = null) {
+  if (!attempt || !attempt.billable) return false;
+  if (attempt.outcome === "skipped" || attempt.outcome === "circuit_open") {
+    return false;
+  }
+
+  const attemptSource =
+    typeof attempt.cost_source === "string" ? attempt.cost_source.trim() : "";
+  const paid = hasPositiveMicros(attempt);
+
+  if (attemptSource === "unpriced" && !paid) return false;
+
+  const ended = Boolean(callEnd && callEnd.attempt === attempt);
+  const stopped = ended || STOPPED_OUTCOMES.has(attempt.outcome);
+
+  if (log) {
+    if (isUnpriced(log) && !callEnd?.chargedAtHold) return false;
+    if (
+      log.cost !== undefined &&
+      noChargeComputed(log) &&
+      !callEnd?.chargedAtHold
+    ) {
+      return false;
+    }
+  }
+
+  if (stopped) {
+    if (callEnd?.chargedAtHold) return true;
+    return paid && attemptSource !== "unpriced";
+  }
+
+  return true;
+}

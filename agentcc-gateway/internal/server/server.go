@@ -9,6 +9,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/audit"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +22,7 @@ import (
 	catalogdata "github.com/futureagi/agentcc-gateway/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/a2a"
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/async"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/batch"
@@ -66,7 +68,7 @@ type Server struct {
 	configPath           string
 	reloadHooks          []func(*config.Config) // run after a config reload applied
 	httpServer           *http.Server
-	bodyLine             *middleware.BodyLine // nil when server.max_waiting_bodies is off
+	bodyLine             *middleware.BodyLine
 	bodyBudget           *middleware.BodyBudget
 	httpsServer          *http.Server
 	certs                *certReloader
@@ -162,6 +164,9 @@ type Server struct {
 	// budgetLevelSpend reads what a budget level has spent, for GET /v1/key
 	// (key_budget_spend.go); nil on a gateway without the budget plugin.
 	budgetLevelSpend func(orgID, level, key, period string) (usd float64, known bool)
+	// tagBudgetSpend reads what a tag budget has spent, for the Budgets page
+	// (admin_tag_budgets.go).
+	tagBudgetSpend func(orgID, key, period string) (usd float64, known bool, since time.Time)
 
 	// internalInspections records non-HTTP internal execution entrypoints in
 	// the route inspection inventory.
@@ -244,6 +249,7 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client, extra ...batc
 	opts := []batch.Option{
 		batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled),
 		batch.WithRetention(s.cfg.Batches.Retention(redisClient != nil)),
+		batch.WithItemLimit(s.cfg.Server.MaxBatchItemsInFlight()),
 	}
 	handler := batch.RunAsChatRequest(func() http.Handler { return middleware.BodyWaitsForRoom(s.httpServer.Handler) })
 	if redisClient != nil {
@@ -857,9 +863,24 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	router.handleInspected("DELETE", "/v1/responses/{id}", "", handlers.DeleteResponse, RouteInspection{Auth: inspectionAuthStored})
 	// Files API.
 	router.Handle("POST", "/v1/files", handlers.UploadFile)
-	router.Handle("GET", "/v1/files", handlers.ListFiles)
-	router.Handle("GET", "/v1/files/{file_id}", handlers.GetFile)
-	router.Handle("DELETE", "/v1/files/{file_id}", handlers.DeleteFile)
+	router.HandleInspected("GET", "/v1/files", handlers.ListFiles, models.InspectionContract{
+		Operation: "files.list",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file listing returns stored file metadata only; it neither accepts nor returns model content",
+	})
+	router.HandleInspected("GET", "/v1/files/{file_id}", handlers.GetFile, models.InspectionContract{
+		Operation: "files.get",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file metadata lookup returns stored file metadata only; it neither accepts nor returns model content",
+	})
+	router.HandleInspected("DELETE", "/v1/files/{file_id}", handlers.DeleteFile, models.InspectionContract{
+		Operation: "files.delete",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file deletion removes a stored file by identifier; it neither accepts nor returns model content",
+	})
 	router.Handle("GET", "/v1/files/{file_id}/content", handlers.GetFileContent)
 
 	// Native Anthropic Messages API.
@@ -1058,6 +1079,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		adminRouter.Handle("PUT", "/-/orgs/{org_id}/config", orgHandlers.SetOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/config", orgHandlers.GetOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/ratelimits/usage", s.adminOrgRateLimitUsage)
+		adminRouter.Handle("GET", "/-/orgs/{org_id}/budgets/tags", s.adminOrgTagBudgets)
 		runGuards := newAdminRunGuardHandlers(orgHandlers, redisClient, cfg.Redis.Prefix)
 		adminRouter.handleEscapedParam("GET", "/-/orgs/{org_id}/runs/{run_id}/guard", "run_id", runGuards.handle(runGuardRead))
 		adminRouter.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/stop", "run_id", runGuards.handle(runGuardStop))
@@ -1170,8 +1192,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 				httpReq.Header.Set("x-agentcc-trace-id", traceID)
 			}
 
+			own, done := answer.WithOwnMemory(ctx, ctx) // a task can last longer than its request
+			defer done()
 			rec := httptest.NewRecorder()
-			a2aChat.ServeHTTP(rec, httpReq)
+			a2aChat.ServeHTTP(rec, httpReq.WithContext(own))
 
 			if rec.Code >= http.StatusBadRequest {
 				var errResp models.ErrorResponse
@@ -1185,7 +1209,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			}
 
 			var resp models.ChatCompletionResponse
-			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			if err := answer.Unmarshal(ctx, rec.Body.Bytes(), &resp); err != nil {
 				return nil, err
 			}
 			return &resp, nil
@@ -1195,6 +1219,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			a2a.WithPipeline(engine, registry),
 			a2a.WithChatCompletionExecutor(a2aExecutor),
 			a2a.WithCaller(handlers.a2aCaller),
+			a2a.WithMaxBodySize(cfg.Server.MaxRequestBodySize),
 		}
 		if stateRedis != nil {
 			a2aOpts = append(a2aOpts, a2a.WithRedisTasks(stateRedis, redisPrefix+"a2a:v1:"))
@@ -1297,11 +1322,18 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	}
 	sessionStreams := newSessionStreamRoutes(cfg)
 	s.bodyLine = newBodyLine(cfg.Server)
+	handler = answersTakeTurns(s.bodyLine)(handler)
+	s.bodyBudget = middleware.NewBodyBudget(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight)
+	s.bodyBudget.ResultsMayUse(cfg.BatchResultsBytes())
+	handler = answersTakeMemory(newAnswerMemory(cfg, s.bodyBudget))(handler)
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
-	handler = waitToDecode(s.bodyLine, cfg.Server.MaxRequestBodySize, checksOfCaller(engine))(handler)
+	bodies := s.bodyLine
+	if cfg.Server.MaxWaitingBodies <= 0 {
+		bodies = nil
+	}
+	handler = waitToDecode(bodies, cfg.Server.MaxRequestBodySize, checksOfCaller(engine), preDecodeRefusal(engine, authKeyStore, tenantStore))(handler)
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
-	s.bodyBudget = middleware.NewBodyBudget(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight)
 	handler = s.bodyBudget.Limit(cfg.Server.ReadTimeout, sessionStreams.match)(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the
@@ -1402,6 +1434,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	s.configureInternalListener(handler)
 	if adminAddr != "" {
 		var adminHandler http.Handler = adminRouter
+		adminHandler = answersTakeTurns(s.bodyLine)(adminHandler)
 		adminHandler = s.trustedAccountPoolAdminMiddleware(adminHandler)
 		adminHandler = middleware.CanonicalBearerScheme(adminHandler)
 		adminHandler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(adminHandler)
@@ -2125,7 +2158,7 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	caller, requests, refusal := s.roomForBatch(r.Context(), caller, auth.Identity{OrgID: caller.OrgID, KeyID: caller.KeyID}, body.Requests, body.MaxConcurrency)
+	caller, requests, refusal := s.roomForBatch(r.Context(), caller, auth.Identity{OrgID: caller.OrgID, KeyID: caller.KeyID}, idempotencyKey, body.Requests, body.MaxConcurrency)
 	if refusal != nil {
 		models.WriteError(w, refusal)
 		return
@@ -2229,26 +2262,29 @@ func (s *Server) getBatchHandler(w http.ResponseWriter, r *http.Request) {
 	if writeBatchLookupError(w, err) {
 		return
 	}
-	writeBatchJSON(w, batchGetResponse(b))
+	writeBatch(w, r, b, nil, writeBatchLookupError)
 }
 
 const batchOwnerLostText = "The gateway that ran this batch stopped before the batch had ended. " +
 	"Items without a result may have run all the same, and have been charged; they are not run again."
 
-// batchGetResponse is get's answer for the batch's own org: identity, state,
-// and once it has ended (completed, cancelled, or failed when its owner was
-// lost) its results and summary.
-func batchGetResponse(b *batch.Batch) map[string]interface{} {
+// writeBatch is get's answer for the batch's own org: identity, state, extra,
+// how many of its items have ended while it runs, and once it has ended
+// (completed, cancelled, or failed when its owner was lost) its results and
+// summary. The results go out as they are read, in the JSON that is stored.
+// refuse answers an error before the first of them; after it the connection
+// ends, so that a part never looks like the whole answer. all is true when the last item
+// had ended and every result went out.
+func writeBatch(w http.ResponseWriter, r *http.Request, b *batch.Batch, extra map[string]interface{}, refuse func(http.ResponseWriter, error) bool) (all bool) {
 	snapshot := b.Snapshot()
 	resp := map[string]interface{}{
 		"batch_id":        snapshot.ID,
 		"org_id":          snapshot.OrgID,
 		"key_id":          snapshot.KeyID,
-		"status":          snapshot.Status,
-		"total":           snapshot.Total,
 		"max_concurrency": snapshot.MaxConc,
 		"created_at":      snapshot.CreatedAt,
 	}
+	maps.Copy(resp, extra)
 	if snapshot.ErrorCode != "" {
 		resp["error_code"] = snapshot.ErrorCode
 	}
@@ -2261,12 +2297,60 @@ func batchGetResponse(b *batch.Batch) map[string]interface{} {
 	if snapshot.ExpiresAt != nil {
 		resp["expires_at"] = snapshot.ExpiresAt
 	}
-
-	if snapshot.Status == "completed" || snapshot.Status == "cancelled" || snapshot.Status == "failed" {
-		resp["results"] = snapshot.Results
-		resp["summary"] = b.Summary()
+	if snapshot.Status != "completed" && snapshot.Status != "cancelled" && snapshot.Status != "failed" {
+		resp["status"], resp["total"], resp["counts"] = snapshot.Status, snapshot.Total, b.Counts()
+		writeBatchJSON(w, resp)
+		return false
 	}
-	return resp
+
+	head, err := json.Marshal(resp) // its keys sort before "results"
+	if err != nil {
+		refuse(w, err)
+		return false
+	}
+	head = append(head[:len(head)-1], `,"results":[`...)
+	begun := false
+	// The time of the request is the limit until the first byte. After it the
+	// write deadline is, which is later, as for an answer that is written at once.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
+	begin := context.AfterFunc(r.Context(), cancel)
+	status, summary, err := b.EachResult(ctx, func(text []byte) error {
+		before := []byte{','}
+		if !begun {
+			w.Header().Set("Content-Type", "application/json")
+			before, begun = head, true
+			begin()
+		}
+		if _, err := w.Write(before); err != nil {
+			return err
+		}
+		_, err := w.Write(text)
+		return err
+	})
+	var tail []byte
+	if err == nil {
+		tail, err = json.Marshal(struct {
+			Status  string        `json:"status"`
+			Summary batch.Summary `json:"summary"`
+			Total   int           `json:"total"`
+		}{status, summary, snapshot.Total})
+	}
+	switch {
+	case err == nil:
+		if !begun {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(head)
+		}
+		_, err = w.Write(append(append([]byte("],"), tail[1:]...), '\n'))
+		return err == nil && snapshot.CompletedAt != nil
+	case !begun:
+		refuse(w, err)
+	default:
+		slog.Warn("the results of a batch were not sent to the end", "batch_id", snapshot.ID, "error", err)
+		panic(http.ErrAbortHandler)
+	}
+	return false
 }
 
 func writeBatchJSON(w http.ResponseWriter, resp map[string]interface{}) {
@@ -2334,7 +2418,7 @@ func writeBatchOutcomeUnknown(w http.ResponseWriter, err error) bool {
 // caller must not take a batch it could not see for gone.
 func writeBatchStateUnavailable(w http.ResponseWriter, message string) {
 	apiErr := models.ErrServiceUnavailable(message)
-	apiErr.Code = "batch_state_unavailable"
+	apiErr.Code, apiErr.RetryAfterSec = "batch_state_unavailable", 5
 	models.WriteError(w, apiErr)
 }
 

@@ -3,6 +3,7 @@ import {
   formatCost,
   formatCostTick,
   isCostPending,
+  isEstimatedCost,
   isUnpriced,
   unknownCostText,
 } from "./formatters";
@@ -63,6 +64,15 @@ describe("a cost that is not known yet", () => {
       expect(unknownCostText(marked(mark))).toBe("No price found");
     },
   );
+
+  it("is no estimate, whatever cost the row has", () => {
+    const row = (metadata) => ({
+      cost: "0.0021",
+      metadata: { cost_source: "unpriced", ...metadata },
+    });
+    expect(isEstimatedCost(row({ cost_pending: true }))).toBe(false);
+    expect(isEstimatedCost(row())).toBe(true);
+  });
 
   it("says nothing about a known cost or a missing log", () => {
     const priced = { cost: "0.5", metadata: { cost_source: "catalog" } };

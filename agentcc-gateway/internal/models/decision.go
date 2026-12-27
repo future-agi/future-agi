@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 )
 
 // The two wire formats the decision routes carry. Neither is translated into
@@ -651,8 +653,10 @@ func DecisionInvalidResponse(vendor string) *APIError {
 // carries the transport's own text, which can name the upstream's address.
 func DecisionTransportError(ctx context.Context, err error, vendor string) *APIError {
 	var netErr net.Error
+	apiErr := &APIError{Status: http.StatusBadGateway, Type: ErrTypeUpstream, Code: "upstream_error", Message: vendor + " request failed."}
 	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		return ErrGatewayTimeout(vendor + " request timed out")
+		apiErr = ErrGatewayTimeout(vendor + " request timed out")
 	}
-	return &APIError{Status: http.StatusBadGateway, Type: ErrTypeUpstream, Code: "upstream_error", Message: vendor + " request failed."}
+	apiErr.WaitedForMemory = answer.HasWaited(err)
+	return apiErr
 }

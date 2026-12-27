@@ -15,11 +15,12 @@ server:
   # then gets 503 server_overloaded with Retry-After: 1. A larger single body
   # runs when no other large one does. A long list of short entries counts for
   # more than its bytes. Unset, it follows the Go memory limit
-  # (80% of the container's memory unless GOMEMLIMIT is set): (limit - 240 MiB)
-  # / 7, at most 256 MiB, so 75 MiB with GOMEMLIMIT=768MiB. The limit of a
+  # (80% of the container's memory unless GOMEMLIMIT is set): limit - 240 MiB,
+  # less a quarter of that (at least 150 MiB) for answers, and then a seventh of
+  # the rest, at most 256 MiB, so 54 MiB with GOMEMLIMIT=768MiB. The limit of a
   # memory cache that is on is subtracted first. 0 = no limit, also none per
   # organization unless the next setting is set.
-  # max_in_flight_body_bytes: 79092589
+  # max_in_flight_body_bytes: 56623104
   # The most that one organization holds. Unset, it is three eighths of the limit
   # above, at least 64 MiB. When that limit is full, all organizations share a
   # quarter more, and one uses it only up to five sixteenths of the limit in
@@ -32,11 +33,11 @@ server:
   # decodes one fewer than it has CPUs at once, at least one, so that the checks of
   # all other calls stay fast. The next body gets 503 server_overloaded with
   # Retry-After: 1. 0 or less = no waiting for a turn, every body is decoded at
-  # once; the limit of bytes above stays.
+  # once; the limit of bytes above stays. Large answers take turns whatever this is.
   # max_waiting_bodies: 512
   max_header_bytes: 1048576 # request header cap; 0 or unset = 1MB
-  # max_in_flight: 1024 # concurrent requests, never exceeded; unset = 64 per CPU, at least 512, and 50% more for organizations below their share
-  # max_in_flight_per_org: 512 # the most one organization holds at any time; unset = no limit with max_in_flight set, else a quarter of it when full
+  # max_in_flight: 1024 # concurrent requests, never exceeded; unset = 64 per CPU, at least 512, and 50% more for organizations below their share; items of batches take at most half of it, and wait. An eighth of these places is kept for organizations that run few items.
+  # max_in_flight_per_org: 512 # the most one organization holds at any time; unset = no limit with max_in_flight set, else a quarter of it when full; when set, items of its batches take at most half of it
   # For a streamed answer, the longest wait for its first words and then for
   # more of them, as a model timeout and a provider's default_timeout are.
   default_request_timeout: 60s
@@ -86,6 +87,12 @@ server:
 #   max_workers_per_org: 5   # default: half of max_workers
 #   max_job_timeout: 60s     # default: the longest of server.default_request_timeout,
 #                            # routing.model_timeouts and providers.*.default_timeout
+
+# Fields of a picture or sound call that the gateway does not know. OpenAI and Azure get
+# those that they document, any other host none. An entry for a proxy or a server of your
+# own can ask for all of them, as they came:
+#   pass_unknown_options: true
+# What such a field costs there is not in the cost that the gateway records.
 
 # Upstream concurrency, per provider entry and per gateway replica. Each
 # provider below may set:
@@ -957,8 +964,9 @@ guardrails:
 #         alice@example.com: {}
 
 # How long a finished batch and its results can be read. Its expires_at says
-# until when. In memory (no Redis and no state_dir), a longer time takes more of
-# the gateway's memory. A change needs a restart of the gateway.
+# until when. In memory (no Redis and no state_dir.path), a longer time takes more
+# of the gateway's memory, and a gateway that is short of it can remove a batch
+# sooner, after its results were read. A change needs a restart of the gateway.
 # batches:
 #   result_retention: 72h    # 1m to 720h (env: AGENTCC_BATCH_RESULT_RETENTION); default 24h in Redis or state_dir, 1h in memory
 
@@ -1245,8 +1253,8 @@ guardrails:
 #   maxmemory-policy noeviction
 #   appendonly yes
 #   appendfsync everysec
-# At startup the gateway runs one durability probe using INFO memory and INFO
-# persistence (with CONFIG GET fallback), logs the classification once naming
+# At startup the gateway runs one durability probe using INFO memory, INFO
+# persistence and INFO cluster (with CONFIG GET fallback), logs the classification once naming
 # each dependent store, publishes agentcc_state_store_durable{store,reason},
 # and shows the result on the admin's /-/health (state_store). RDB-only snapshots warn
 # as snapshot_only because writes since the last save can be lost on restart.

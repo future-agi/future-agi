@@ -348,9 +348,11 @@ When shared Redis state (`redis.enabled: true`) is enabled, the budget, credit, 
 - `appendonly yes`
 - `appendfsync everysec`
 
+For the state that gateways share (`redis.address`), a Redis in cluster mode is not supported. The gateway warns at the start when it finds one.
+
 `redis.pool_size` (`AGENTCC_REDIS_POOL_SIZE`) is the most connections that this client keeps open. Unset, it is 16 for each CPU, and at least 64. Each replica has its own, so keep replicas times this value, plus the connections of a Redis response cache if you use one (its own `pool_size`, 10 if not set), below the connection limit of your Redis. A higher value helps when a burst gets 503 `budget_state_unavailable` although Redis works.
 
-At startup the gateway probes Redis once via `INFO memory` and `INFO persistence` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /-/health`, which needs the admin token and answers on the serving port, also when `admin.listen_addr` is set. Classifications are:
+At startup the gateway probes Redis once via `INFO memory`, `INFO persistence` and `INFO cluster` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /-/health`, which needs the admin token and answers on the serving port, also when `admin.listen_addr` is set. Classifications are:
 
 - `durable`: `noeviction` and `aof_enabled=1` (`agentcc_state_store_durable = 1`).
 - `snapshot_only`: `noeviction` with RDB snapshots only and AOF off (warns; writes since the last save can be lost on crash or restart).
@@ -360,7 +362,9 @@ At startup the gateway probes Redis once via `INFO memory` and `INFO persistence
 
 Startup defaults to warn-only (`redis.require_durable: false`). Set `redis.require_durable: true`, `AGENTCC_REDIS_REQUIRE_DURABLE=true`, or pass `--require-durable-state-store` to fail closed at startup whenever the state store is not classified as `durable`.
 
-With Redis, the balance of a prepaid key (`key_type: managed` with `credit_balance`) is kept in Redis. If Redis loses it while the gateway runs, calls on that key get 503 `credit_state_unavailable`, and the gateway logs an error once for the key. A running gateway does not set the balance again, because another gateway may have charged the key since. There are two ways back:
+Without Redis, the balance of a prepaid key (`key_type: managed` with `credit_balance`) is kept in memory. Each restart sets it to `credit_balance` again: earlier spend and top-ups are forgotten, also with a `state_dir`. The gateway warns at the start when it has such keys. To keep their balances, use a durable Redis.
+
+With Redis, the balance of a prepaid key is kept in Redis. If Redis loses it while the gateway runs, calls on that key get 503 `credit_state_unavailable`, and the gateway logs an error once for the key. A running gateway does not set the balance again, because another gateway may have charged the key since. There are two ways back:
 
 - Restore Redis from a backup. The backup does not have what was spent after it was made. The charges that wait in the memory of the gateways are booked on it.
 - Restart one gateway. The key starts at `credit_balance` again. Earlier spend and the charges that wait in the memory of that gateway are then forgotten. Charges that wait in the other gateways are booked.
@@ -959,7 +963,7 @@ Each is its own Go package under [`internal/`](./internal/).
 | **Budgets**                       | Dollar caps per period (daily, weekly, monthly or total) with per-model caps, enforced in the `budget` plugin; past a cap a budget blocks (429 `insufficient_quota`, "Budget exceeded", no `Retry-After`), throttles to `throttle_rpm` requests a minute (429 `budget_throttled` with `Retry-After`) or warns | org · team · user · key · tag · model |
 | **Credits ledger**                | Managed keys charge against a prepaid ledger; switched off in this release (no shipped config marks a provider managed)                                                                                                                                                                                       | key                                   |
 | **Rate limits**                   | The `ratelimit` plugin shares RPM and organization TPM counters through Redis (`redis.enabled`); a config-file key's own `rate_limit_tpm` stays replica-local even with Redis (details below)                                                                                                                 | key · organization · model · user     |
-| **Quotas**                        | An organization's monthly gateway-request limit, and a pause, in the `quota` plugin (needs Redis)                                                                                                                                                                                                             | organization                          |
+| **Quotas**                        | An organization's monthly gateway-request limit, and a pause, in the `quota` plugin (needs Redis); requests that are still running count towards the pause                                                                                                                                                    | organization                          |
 | **IP allowlist**                  | CIDR ranges, checked at the key gate on every route and in the `ipacl` plugin; the client IP is the TCP peer unless `server.trusted_proxies` names the proxies in front, and an organization's list applies wherever org configs arrive, checked against that same client IP                                  | key · tenant                          |
 | **RBAC**                          | Roles with permissions on models, providers and guardrail overrides; teams with model lists; set in the gateway's config file only (an org config has no `rbac` section)                                                                                                                                      | gateway                               |
 | **Tool-call governance**          | `allowed_tools` / `denied_tools` per key, enforced for MCP + function calling; on MCP, each organization's own servers, and a virtual server's access rules by key, agent and user                                                                                                                            | key · org · agent · user              |
@@ -1277,8 +1281,8 @@ Many large bodies at once, such as long prompts or inline images, can use up the
 - A body that does not fit waits up to 30 seconds for others to finish. Then it gets `503` `server_overloaded` with `Retry-After: 1`, and the caller can send it again.
 - When room comes free, the oldest waiting body is asked first. A smaller one behind it may go first while the oldest does not fit, and a new body that fits goes in at once. So a steady flow of smaller bodies, from other organizations or from its own, can keep a larger one out until its wait ends.
 - Calls with a license token and delegated chat calls do not wait, because their body is read before the limit. They get room or the `503` at once. A chunked body waits at its start, and again for its list entries (see below); when a part between does not fit, it gets the `503` at once.
-- A long list of short entries takes more memory than its text, so such a body also counts for its entries: messages, content parts, tools, stop words, inputs, prompts, the documents of a rerank, search queries, tool outputs and the calls of a batch. It waits for the rest of this room like any other body. Normal messages need no more than their text.
-- One body can count for at most five quarters of the limit. With more entries than that, it gets `413` `too_many_entries`. The message names the list, its number of entries and how many are possible. This number depends on the memory of the gateway, on the list and on the guardrails of the caller. Send the entries in more than one request, or a batch as several smaller ones.
+- A long list of short entries takes more memory than its text, so such a body also counts for its entries: messages, content parts, tools, stop words, inputs, prompts, the documents of a rerank, search queries, tool outputs and the calls of a batch. It waits for the rest of this room like any other body. Messages of normal length need no more than their text. Objects with far more keys than a normal request has count for their keys in the same way.
+- One body can count for at most five quarters of the limit. With more entries than that, it gets `413` `too_many_entries`. The message names the list, its number of entries and how many are possible, or says that objects have too many keys. This number depends on the memory of the gateway, on the list and on the guardrails of the caller. Send the entries in more than one request, or a batch as several smaller ones.
 - At most 128 bodies wait, one for each MiB of the limit, and at most a quarter of `server.max_in_flight`. One organization takes at most half of these places, rounded up, and so do the platform's own calls. The next ones get the `503` at once. A caller that hangs up over HTTP/1 keeps its place until its wait ends.
 - The wait counts toward `server.max_request_timeout` and the caller's `x-agentcc-timeout`, which can end it earlier: the call then gets `408` `request_timeout`, or the `503` if its body is chunked. It does not count toward `server.default_request_timeout` or a model's timeout: these start after the body is read. After the wait, a body that is not chunked gets the full `server.read_timeout`.
 - A batch holds room from its submit until its last item has ended: for the requests that it keeps in memory, and for the items that run at once (`max_concurrency`). Its items need no room of their own.
@@ -1293,14 +1297,15 @@ Many large bodies at once, such as long prompts or inline images, can use up the
 - Calls without authentication or with a license token have no maximum of their own.
 - The platform's own calls share one count. They hold at most half of the limit, or as much as one organization if that is more. When the limit is full, they can still get up to half of it.
 
-The default follows the Go memory limit: (limit - 240 MiB) / 7, at least 16 MiB and at most 256 MiB. With more memory than that needs, the CPU decides how many large bodies end in time. With the memory response cache on, its limit (and that of the semantic one) is subtracted first. The numbers for one organization follow the limit, also one that you set. `docker-compose.yml` and the Helm chart set `GOMEMLIMIT` to 768 MiB. Where it is not set, the gateway takes 80% of its container's memory at start. With no Go memory limit (`GOMEMLIMIT=off`, or a container under 320 MiB) there is no limit for bodies either, unless you set one.
+The default follows the Go memory limit. The gateway keeps 240 MiB of it for itself. Of the rest, it leaves a quarter, and at least 150 MiB, to the answers of models (see [Large answers in memory](#large-answers-in-memory)). A seventh of what is left then is the default, at least 16 MiB and at most 256 MiB. With more memory than that needs, the CPU decides how many large bodies end in time. With the memory response cache on, its limit (and that of the semantic one) is subtracted with the 240 MiB. The numbers for one organization follow the limit, also one that you set. `docker-compose.yml` and the Helm chart set `GOMEMLIMIT` to 768 MiB. Where it is not set, the gateway takes 80% of its container's memory at start. With no Go memory limit (`GOMEMLIMIT=off`, or a container under 320 MiB) there is no limit for bodies either, unless you set one.
 
 | Gateway             | Default limit | Most of one organization | Up to this, it gets room past a full limit | Limit with the memory cache |
 | ------------------- | ------------- | ------------------------ | ------------------------------------------ | --------------------------- |
-| 512 MiB container   | 24 MiB        | the whole limit          | 8 MiB                                      | 16 MiB                      |
-| `GOMEMLIMIT=768MiB` | 75 MiB        | 64 MiB                   | 24 MiB                                     | 48 MiB                      |
-| 2 GiB container     | 200 MiB       | 75 MiB                   | 62 MiB                                     | 141 MiB                     |
-| 4 GiB and more      | 256 MiB       | 96 MiB                   | 80 MiB                                     | 256 MiB                     |
+| 512 MiB container   | 16 MiB        | the whole limit          | 5 MiB                                      | 16 MiB                      |
+| `GOMEMLIMIT=768MiB` | 54 MiB        | the whole limit          | 17 MiB                                     | 27 MiB                      |
+| 2 GiB container     | 150 MiB       | 64 MiB                   | 47 MiB                                     | 106 MiB                     |
+| 4 GiB container     | 256 MiB       | 96 MiB                   | 80 MiB                                     | 238 MiB                     |
+| 5 GiB and more      | 256 MiB       | 96 MiB                   | 80 MiB                                     | 256 MiB                     |
 
 **With less than 4 GiB**, many large requests of one organization can still make the large requests of others wait. Some of them then get the `503`, above all when the provider takes longer than the 30 seconds of the wait. What helps: more memory, or a `server.max_org_in_flight_body_bytes` that is lower than "Most of one organization" in the table. If you use a response cache in memory, it also helps to make it smaller (`cache.max_size_bytes`) or to keep it in Redis (`cache.backend: redis`).
 
@@ -1319,6 +1324,29 @@ To decode a large body is work for the CPU. The gateway decodes only a few at on
 - Each gateway has its own line. When a gateway stops, the bodies that wait still get their turn within `server.shutdown_timeout`.
 
 `server.max_waiting_bodies: 0`, or a negative value, turns this off. The room for bodies and their list entries stays: it belongs to `server.max_in_flight_body_bytes`. The environment variable `AGENTCC_MAX_WAITING_BODIES` overrides the config file.
+
+### Large answers take turns
+
+To decode, check and encode a large answer is work for the CPU too. The gateway works on as many large answers at once as it has CPUs. The others wait for their turn, in one line with the large request bodies.
+
+- The gateway refuses no answer because others wait, and an answer takes none of the places of `server.max_waiting_bodies`. That setting does not turn these turns off. The wait counts toward the time limit of the call, as the work on the answer does.
+- Bodies and answers of an organization count together, and organizations take turns. Within one organization, the oldest gets about three quarters of the work. The rest goes to a request body that has waited for half of its time, and then to the smallest.
+- The gateway gives the turn back while it waits for a guardrail, for the provider or for the caller that reads the answer.
+- Streamed answers do not wait.
+- Large answers of MCP tools and A2A agents take turns too, also when one comes or goes as an event of a stream.
+
+### Large answers in memory
+
+The gateway also limits the memory that large answers of models, and of A2A agents to chat calls, take together while it reads them, works on them and sends them.
+
+- An answer that finds no room waits, and the gateway reads it from the provider only as far as there is room. The gateway refuses no answer because of this.
+- While the gateway still reads the answer, the wait counts toward the time limit of the call. When this ends first, the call ends as it does when the provider is too slow, for a model with a `504`. If the wait was a good part of that time, the call does not count against the provider in its circuit breaker and its health.
+- An answer that has arrived in full keeps its place in the line until there is room, also past the time limit, and the caller still gets it. It no longer takes one of the calls that its provider may get at once (`max_concurrent`). A call to Deepgram or TwelveLabs takes one until it ends.
+- When a caller with several large answers and one with none wait, the one with none goes first.
+- Answers up to 64 KiB do not wait, and streamed answers neither.
+- When there is no room, the answers use part of the memory for request bodies, as long as no body waits for it. A body waits at most 10 seconds for it to come back.
+
+This memory follows the Go memory limit and has no setting. With no Go memory limit, there is no limit for answers either.
 
 ### CAT-2 catalogue activation
 

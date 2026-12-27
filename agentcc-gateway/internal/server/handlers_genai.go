@@ -178,7 +178,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	case "countTokens":
 		rc.PassThrough = requestview.GeminiCountTokens(body, model)
 	case "embedContent":
-		rc.PassThrough = requestview.GeminiEmbedContent(body)
+		rc.PassThrough = requestview.GeminiEmbedContent(body, model)
 	}
 	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, rc.Model)
 	if err != nil {
@@ -262,7 +262,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		if action == "embedContent" {
 			// The checks on the request read the text embedded (its parts and
 			// its title), and the provider gets it with any rewrite of theirs.
-			embed := requestview.GeminiEmbedContent(body)
+			embed := requestview.GeminiEmbedContent(body, model)
 			rc.PassThrough = embed
 			call = func(ctx context.Context) ([]byte, int, http.Header, error) {
 				return gp.EmbedContent(ctx, model, embed.Body(), googleHeaders)
@@ -290,6 +290,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		passThrough := toolview.Gemini(body, model, action == "streamGenerateContent")
 		rc.PassThrough = passThrough
 		if grErr == nil && grReq != nil {
+			grReq.Model = model // Google's body has none: it stands in the address
 			rc.SelectedGuardrailRequest = grReq
 		}
 		if grErr != nil || !completeNativeInput("google", body) {
@@ -347,6 +348,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.Model = upstreamModel
 	canonicalReq.Stream = action == "streamGenerateContent"
 	canonicalReq.TranslatedFrom = "google"
+	h.tellsFirstForm(ctx, rc)
 
 	switch action {
 	case "generateContent":
@@ -401,19 +403,24 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 		}
 		recordServedBy(rc, gp)
 		if statusCode < 400 {
-			applyGenAIUsage(rc, respBody)
-			rc.GuardrailResponse = assistantText(genaiResponseText(respBody))
-			setNativeOutputProjection(rc, "google", respBody)
+			answerInTurn(ctx, respBody, func() {
+				applyGenAIUsage(rc, respBody)
+				rc.GuardrailResponse = assistantText(genaiResponseText(respBody))
+				setNativeOutputProjection(rc, "google", respBody)
+			})
 			// An output check reads the answer the client gets, every
 			// candidate of it, not only its usage.
 			if rc.Flags.AnswerReaders != 0 {
-				if answer, err := geminiprov.AnswerFromNative(respBody); err == nil {
-					giveChecksTheAnswer(rc, answer)
+				var answer *models.ChatCompletionResponse
+				var err error
+				answerInTurn(ctx, respBody, func() { answer, err = geminiprov.AnswerFromNative(respBody) })
+				if err == nil {
+					giveChecksTheAnswer(ctx, rc, answer)
 				} else {
 					markAnswerUnreadable(rc)
 				}
 			} else {
-				completeOutputInspection(rc)
+				inspectOutput(ctx, rc)
 			}
 		}
 		if refusal := validateNativeResponse(ctx, req, rc.Routing.ComputerUse, respBody); refusal != nil {
@@ -453,10 +460,12 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	if genaiCarriesError(bytes.TrimSpace(respBody)) {
-		respBody = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
-	}
-	w.Write(respBody)
+	answerInTurn(ctx, respBody, func() {
+		if genaiCarriesError(bytes.TrimSpace(respBody)) {
+			respBody = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
+		}
+	})
+	sendAnswer(ctx, w, respBody)
 }
 
 func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gp providers.GenAINativeProvider, model string, req models.NativeBody, headers map[string]string) {
@@ -917,7 +926,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 	if genaiCarriesError(bytes.TrimSpace(respBody)) {
 		respBody = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
 	}
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 // nativeOnlyStatus is the status handleGenAINativeOnly answers with for the
@@ -956,7 +965,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 		}
 		recordServedBy(rc, provider)
 		rc.Response = canonicalResp
-		completeOutputInspection(rc)
+		inspectOutput(ctx, rc)
 		return nil
 	})
 	// An output check that withheld the answer is refused like a pre-stage
@@ -1030,7 +1039,9 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	}
 	h.recordAccountPoolOutcome(ctx, rc, nil)
 
-	respBody, marshalErr := translator.ResponseFromCanonical(canonicalResp)
+	var respBody []byte
+	var marshalErr error
+	answerInTurn(ctx, nil, func() { respBody, marshalErr = translator.ResponseFromCanonical(canonicalResp) })
 	if marshalErr != nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
 			Status:  http.StatusInternalServerError,
@@ -1047,7 +1058,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 // handleGenAIStreamViaCanonical routes a streaming Gemini

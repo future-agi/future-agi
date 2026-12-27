@@ -75,7 +75,10 @@ func ClassifyError(err error, status int) (models.ErrorClass, models.ErrorOrigin
 // built. Adapters keep the upstream's status for a parsed error body (5xx
 // mapped to 502), and put it in the code ("provider_<status>", 0 when the
 // request never got an answer) when the body did not parse.
-func classifyAPIError(e *models.APIError, status int) (models.ErrorClass, models.ErrorOrigin) {
+func classifyAPIError(e *models.APIError, status int) (class models.ErrorClass, origin models.ErrorOrigin) {
+	if e.NotSent {
+		defer func() { origin = models.OriginGateway }()
+	}
 	if e.Type == models.ErrTypeGatewayTimeout {
 		return models.ErrClassTimeout, models.OriginGateway
 	}
@@ -633,6 +636,12 @@ func AttemptReason(prev error) string {
 		return models.ReasonNone
 	}
 	class, _ := ClassifyError(prev, 0)
+	return ReasonOfClass(class)
+}
+
+// ReasonOfClass is the reason for an attempt made after a failure of class, "" when no
+// reason names it.
+func ReasonOfClass(class models.ErrorClass) string {
 	switch class {
 	case models.ErrClassRateLimited:
 		return models.ReasonStatus429

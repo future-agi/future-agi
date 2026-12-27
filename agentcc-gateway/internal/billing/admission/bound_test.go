@@ -47,8 +47,12 @@ func TestPartOfAnUnknownTypeCountsAtLeastItsBytes(t *testing.T) {
 
 // onePage is the base64 of a PDF with one page and size bytes.
 func onePage(size int) string {
+	return onePageWithPrefix("", size)
+}
+
+func onePageWithPrefix(prefix string, size int) string {
 	const start, end = "%PDF-1.7\n1 0 obj\n<</Type/Page>>\nendobj\n%", "\nstartxref\n9\n%%EOF"
-	return base64.StdEncoding.EncodeToString([]byte(start + strings.Repeat("x", size-len(start+end)) + end))
+	return base64.StdEncoding.EncodeToString([]byte(prefix + start + strings.Repeat("x", size-len(prefix)-len(start+end)) + end))
 }
 
 // A file is held by its size only when the part carries the file and nothing
@@ -82,6 +86,11 @@ func TestFileInsideTheRequestIsHeldByItsSize(t *testing.T) {
 		{"XML by its label", `{"type":"document","source":{"type":"base64","media_type":"application/xml","data":"` + b64("<a>", 9_000) + `"}}`, 12_000},
 		{"a PDF under another type", `{"type":"file","file":{"file_data":"data:application/octet-stream;base64,` + small + `"}}`, all},
 		{"a PDF without a type", `{"type":"file","file":{"file_data":"data:;base64,` + small + `"}}`, 4 * mediabound.PageTokens},
+		{"a PDF without a type, with a text media_type", `{"type":"file","file":{"media_type":"text/plain","file_data":"data:;base64,` + small + `"}}`, 4 * mediabound.PageTokens},
+		{"a PDF without a type, with a text type", `{"type":"file","file":{"type":"text","file_data":"data:;base64,` + small + `"}}`, 4 * mediabound.PageTokens},
+		{"a PDF without a type, with an escaped comma", `{"type":"file","file":{"file_data":"data:;base64\u002c` + small + `"}}`, 4 * mediabound.PageTokens},
+		{"a large PDF without a type, with an escaped comma", `{"type":"file","file":{"media_type":"text/plain","file_data":"data:;base64\u002c` + b64("%PDF-1.4\n", 99_999) + `"}}`, 40 * mediabound.PageTokens},
+		{"a PDF without a type, with a leading byte", `{"type":"file","file":{"file_data":"data:;base64,` + onePageWithPrefix(" ", 9_000) + `"}}`, 4 * mediabound.PageTokens},
 		{"a PDF without a type, with its label", `{"type":"file","file":{"file_data":"data:;base64,` + small + `","format":"application/pdf"}}`, 4 * mediabound.PageTokens},
 		{"text without a type, in base64", `{"type":"file","file":{"file_data":"data:;base64,` + b64("a", 300_000) + `"}}`, 300_000},
 		{"text without a type", `{"type":"file","file":{"file_data":"data:,` + strings.Repeat("7", 3_000) + `"}}`, 3_000},
@@ -156,5 +165,62 @@ func TestInclusivePriceKeepsItsEstimate(t *testing.T) {
 	est := Estimate{Micros: 1, Priced: true}
 	if got := CreditBound(rc, "test", mediabound.ModelRow{}, nil, 0)(est, 100); got.Micros != 1 || got.UnansweredMicros != nil {
 		t.Errorf("%+v, want the estimate", got)
+	}
+}
+
+func TestProviderToolsetOverheadInCreditBound(t *testing.T) {
+	fnReq := &models.ChatCompletionRequest{
+		Model:    "test-model",
+		Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		Tools:    []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "ping"}}},
+	}
+	if got := toolOverheadTokens(fnReq); got != toolTokens {
+		t.Fatalf("function tool overhead = %d, want %d", got, toolTokens)
+	}
+
+	cases := []struct {
+		name      string
+		tools     []models.Tool
+		wantExtra int
+	}{
+		{
+			name:      "computer toolset",
+			tools:     []models.Tool{{Type: "computer_20250124", Raw: json.RawMessage(`{"type":"computer_20250124","name":"computer"}`)}},
+			wantExtra: computerToolsetTokens,
+		},
+		{
+			name:      "browser toolset",
+			tools:     []models.Tool{{Type: "browser_20250124", Raw: json.RawMessage(`{"type":"browser_20250124","name":"browser"}`)}},
+			wantExtra: browserToolsetTokens,
+		},
+		{
+			name: "computer and browser toolsets",
+			tools: []models.Tool{
+				{Type: "computer_20250124", Raw: json.RawMessage(`{"type":"computer_20250124","name":"computer"}`)},
+				{Type: "browser_20250124", Raw: json.RawMessage(`{"type":"browser_20250124","name":"browser"}`)},
+			},
+			wantExtra: computerToolsetTokens + browserToolsetTokens,
+		},
+	}
+
+	baseHold := boundOf(t, `"hi"`, Estimate{Micros: 1, Priced: true}).Micros
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			rc.Request = &models.ChatCompletionRequest{
+				Model:    "test-model",
+				Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+				Tools:    tc.tools,
+			}
+			prices := func(string, string, string) (models.PriceCard, bool) {
+				return models.PriceCard{Prompt: 1e-6, Completion: 1e-6, Source: models.PriceSourceCatalog}, true
+			}
+			got := CreditBound(rc, "test", mediabound.ModelRow{ID: "test-model"}, prices, 0)(Estimate{Micros: 1, Priced: true}, 100)
+			if got.Micros < baseHold+int64(toolTokens+tc.wantExtra) {
+				t.Fatalf("hold = %d micros, want at least %d (base %d + tool %d + extra %d)",
+					got.Micros, baseHold+int64(toolTokens+tc.wantExtra), baseHold, toolTokens, tc.wantExtra)
+			}
+		})
 	}
 }

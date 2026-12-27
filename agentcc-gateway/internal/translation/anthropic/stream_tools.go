@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/translation"
 )
 
 const maxPendingToolBytes = 64 * 1024
@@ -15,6 +16,7 @@ type streamTool struct {
 	id, name, arguments string
 	block               int
 	started, stopped    bool
+	read                translation.CallArguments // of all its arguments
 }
 
 // Tool index, not the most recently emitted block, owns each argument delta.
@@ -46,6 +48,7 @@ func toolDelta(ctx context.Context, state *streamState, tc models.ToolCallDelta,
 		if (tc.ID != "" && tc.ID != tool.id) || name != "" {
 			return fmt.Errorf("tool identity changed after start")
 		}
+		tool.read.Write(args)
 		emitToolArguments(ctx, events, tool.block, args)
 		return nil
 	}
@@ -57,6 +60,7 @@ func toolDelta(ctx context.Context, state *streamState, tc models.ToolCallDelta,
 	tool.id += tc.ID
 	tool.name += name
 	tool.arguments += args
+	tool.read.Write(args)
 	if tool.id != "" && tool.name != "" && tool.arguments != "" {
 		startTool(ctx, state, tool, events)
 	}
@@ -109,4 +113,20 @@ func finishTools(ctx context.Context, state *streamState, events chan<- []byte) 
 		tool.stopped = true
 	}
 	return nil
+}
+
+// streamStopReason is the stop_reason of the stream for a finish_reason. A stream with a
+// call that was cut off says max_tokens, also when the provider said something else beside
+// it: the tool runners of the SDKs run the calls of an answer that says tool_use.
+func streamStopReason(state *streamState, finishReason string) string {
+	reason := reverseMapFinishReasonForStream(finishReason)
+	if reason == "refusal" {
+		return reason
+	}
+	for _, tool := range state.tools {
+		if tool.read.CutOff() {
+			return "max_tokens"
+		}
+	}
+	return reason
 }

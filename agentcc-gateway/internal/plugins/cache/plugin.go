@@ -328,6 +328,10 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
+	if rc.Response.SchemaMissed {
+		return pipeline.ResultContinue()
+	}
+
 	// Never store Gemini Grounded Results: the Gemini API terms forbid
 	// caching them, and a hit would skip the eval_export marking.
 	if u := rc.Response.Usage; u != nil && servertools.GeminiGrounded(u.ServerToolUse) {

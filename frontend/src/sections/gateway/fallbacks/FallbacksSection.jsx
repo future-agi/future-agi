@@ -60,6 +60,7 @@ import { dsRadius, dsSize } from "src/theme/ds-tokens";
 import { MAX_MODEL_FALLBACKS, FALLBACK_LIMIT_MESSAGE } from "./fallbackLimits";
 import FallbackChainWarning from "./FallbackChainWarning";
 import { timeError } from "./timeError";
+import { RETRY_DEFAULTS } from "./retryDefaults";
 import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
 
 // ---------------------------------------------------------------------------
@@ -882,8 +883,9 @@ const FallbacksSection = () => {
 
   const perAttemptTimeout =
     failover.per_attempt_timeout ?? failover.perAttemptTimeout ?? "";
-  const initialDelay = retry.initial_delay ?? retry.initialDelay ?? "500ms";
-  const maxDelay = retry.max_delay ?? retry.maxDelay ?? "10s";
+  const initialDelay =
+    retry.initial_delay ?? retry.initialDelay ?? RETRY_DEFAULTS.initialDelay;
+  const maxDelay = retry.max_delay ?? retry.maxDelay ?? RETRY_DEFAULTS.maxDelay;
   const cooldown = circuitBreaker.cooldown ?? "30s";
   const timeErrors = {
     perAttemptTimeout: timeError(perAttemptTimeout, { allowZero: true }),
@@ -1225,7 +1227,11 @@ const FallbacksSection = () => {
                   type="number"
                   size="small"
                   fullWidth
-                  value={retry.max_retries ?? retry.maxRetries ?? 2}
+                  value={
+                    retry.max_retries ??
+                    retry.maxRetries ??
+                    RETRY_DEFAULTS.maxRetries
+                  }
                   onChange={(e) =>
                     updateNested("retry", "max_retries", Number(e.target.value))
                   }

@@ -39,15 +39,18 @@ var (
 // heldStream is the client's http.ResponseWriter for a held stream. Header
 // and WriteHeader pass through. Write buffers the body, up to
 // maxHeldStreamBytes; past it the buffer is dropped and the stream counts as
-// over its bound. Flush passes through while nothing is buffered, so the
-// headers go out at once, as on a stream that is not held. release writes the
-// buffer and lets later writes through; discard drops it.
+// over its bound. The bound is for what the checks read: once they run
+// (beforeChecks), what the gateway itself still adds is never dropped. Flush
+// passes through while nothing is buffered, so the headers go out at once, as
+// on a stream that is not held. release writes the buffer and lets later
+// writes through; discard drops it.
 type heldStream struct {
 	w       http.ResponseWriter
 	flusher http.Flusher
 	buf     bytes.Buffer
 	holding bool
 	over    bool
+	checked bool // the checks run, or have run
 	// failure is the provider's own error event, when it ended the stream with one.
 	// failureOnly says that nothing else of the stream goes out: the checks could not
 	// read the answer before it.
@@ -59,6 +62,13 @@ type heldStream struct {
 func (s *heldStream) failedWith(event []byte) {
 	if s != nil {
 		s.failure = bytes.Clone(event)
+	}
+}
+
+// chargeFailure says in that event whether the settled call was charged. Safe on nil.
+func (s *heldStream) chargeFailure(rc *models.RequestContext) {
+	if s != nil && s.failure != nil {
+		s.failure = settledError(rc, s.failure)
 	}
 }
 
@@ -83,7 +93,7 @@ func (s *heldStream) Write(p []byte) (int, error) {
 	if s.over {
 		return len(p), nil
 	}
-	if s.buf.Len()+len(p) > maxHeldStreamBytes {
+	if !s.checked && s.buf.Len()+len(p) > maxHeldStreamBytes {
 		s.over = true
 		s.buf = bytes.Buffer{}
 		return len(p), nil
@@ -136,6 +146,7 @@ func (s *heldStream) beforeChecks(rc *models.RequestContext, read bool) {
 	if s == nil {
 		return
 	}
+	s.checked = true
 	switch {
 	case (s.over || !read) && s.failure != nil:
 		s.failureOnly = true
