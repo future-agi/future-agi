@@ -725,6 +725,7 @@ describe("Close the loop on a report's topic page", () => {
   });
 
   const CASE = "11111111-1111-4111-8111-111111111111";
+  const DAYS = ["2026-12-07T00:00:00Z", "2026-12-14T00:00:00Z"];
   const openTests = async () => {
     h.units.mockReturnValue({
       data: [
@@ -738,7 +739,7 @@ describe("Close the loop on a report's topic page", () => {
     });
     mountWithAddress({
       topic: reportTopic,
-      run: { id: "r1" },
+      run: { id: "r1", scope: { window: DAYS } },
       sample: {},
       window: null,
     });
@@ -784,6 +785,9 @@ describe("Close the loop on a report's topic page", () => {
     await waitFor(() => expect(h.handoff).toHaveBeenCalled());
     const props = h.handoff.mock.calls.at(-1)[0];
     expect(props.ids).toEqual([CASE]);
+    // By name and with the report's days, so Simulate lists them alone.
+    expect(props.topic).toEqual({ name: "Refund status" });
+    expect(props.window).toEqual({ start: DAYS[0], end: DAYS[1] });
     act(() => props.onLeave("env-1"));
     expect(readReturnToTopic()).toMatchObject({
       href: "/topic",

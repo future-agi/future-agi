@@ -16,7 +16,7 @@ import {
   type ObserveKind,
   type ObserveSelection,
 } from "src/api/simulate-environments/evidenceReview";
-import { handoffTarget } from "./sourcePanel";
+import { handoffTarget, type PickedTopic } from "./sourcePanel";
 import LinkProjectModal, { type LinkedAgentRef } from "./LinkProjectModal";
 import { HANDOFF_COPY } from "./reviewCopy";
 
@@ -33,9 +33,14 @@ export interface ObserveHandoffProps {
   ids?: string[];
   selection?: ObserveSelection;
   linkedAgent?: LinkedAgentRef | null;
+  // The topic of a report the ids are, and the days they are from, so the
+  // drawer names it and lists them alone.
+  topic?: PickedTopic;
+  window?: { start: string; end: string };
   // Before the picks are taken to an environment, so the page can keep a way
-  // back from it.
-  onLeave?: (envId: string) => void;
+  // back from it; `waits` where it is still to be built, or being built, and
+  // takes them later.
+  onLeave?: (envId: string, waits?: boolean) => void;
   onClose: () => void;
 }
 
@@ -64,6 +69,8 @@ export default function ObserveHandoff({
   ids,
   selection,
   linkedAgent,
+  topic,
+  window,
   onLeave,
   onClose,
 }: ObserveHandoffProps) {
@@ -98,6 +105,8 @@ export default function ObserveHandoff({
         projectId,
         kind,
         ...(selection ? { selection } : { ids }),
+        ...(topic ? { topic } : {}),
+        ...(window ? { window } : {}),
       },
     });
   };

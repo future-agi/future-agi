@@ -223,6 +223,8 @@ export default function TopicFixPlan({
   });
   const saveAlert = useSaveTopicAlert();
   const deleteAlert = useDeleteTopicAlert();
+  // The days a report read.
+  const [from, to] = Array.isArray(run?.scope?.window) ? run.scope.window : [];
   // The environment a report's cases are taken to leads back to this page.
   const leadBack = useLeadBack({ topic, units: { many: unit } });
   const picking = canRun && (active === "dataset" || active === "simulate");
@@ -575,7 +577,9 @@ export default function TopicFixPlan({
             projectId={projectId}
             kind={unit === "sessions" ? "session" : "trace"}
             ids={handoff}
-            onLeave={live ? undefined : (id) => leadBack(id)}
+            topic={live ? undefined : { name: topic.name }}
+            window={from && to ? { start: from, end: to } : undefined}
+            onLeave={live ? undefined : leadBack}
             onClose={() => setHandoff(null)}
           />
         </Suspense>

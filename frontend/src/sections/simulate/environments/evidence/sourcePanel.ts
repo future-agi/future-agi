@@ -41,7 +41,8 @@ export type ObserveSelection = EvidenceSelectionApi;
 // topic's page finds the tests its sessions became; `filters` says in words
 // what that page was narrowed to.
 export interface PickedTopic {
-  topic_id: string;
+  // None for a topic of a saved report: it has no page that finds them again.
+  topic_id?: string;
   name: string;
   filters?: string;
   // Which of the picks are the topic's, where others were picked beside them.

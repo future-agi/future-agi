@@ -449,7 +449,11 @@ export default function ObservePicker({
   let topicWords = "";
   if (topic && onlyOwn) topicWords = OBSERVE_COPY.fromTopic(topic.name);
   else if (topic)
-    topicWords = OBSERVE_COPY.beyondTopic(ownIds.length, topic.name);
+    topicWords = OBSERVE_COPY.beyondTopic(
+      ownIds.length,
+      topic.name,
+      Boolean(topic.topic_id),
+    );
   const totalText = formatTotal(total, lowerBound);
   const onContinueClick = () =>
     onContinue({

@@ -395,6 +395,40 @@ describe("ObservePanel", () => {
     },
   );
 
+  it("lists a report topic's sessions alone, and keeps no topic it can't find again", async () => {
+    const ids = ["s1aaaaaa-0000", "s2bbbbbb-0000"];
+    const { post } = show(
+      { [`POST ${IMPORTS}`]: { id: IMPORT } },
+      {
+        kind: "session",
+        projectId: PROJECT,
+        ids,
+        fromObserve: true,
+        topic: { name: "Track an order" },
+        window: {
+          start: "2026-12-07T00:00:00.000Z",
+          end: "2026-12-14T00:00:00.000Z",
+        },
+      },
+    );
+    await screen.findByText("Where is my refund?");
+    const [first] = listFilters(post);
+    expect(JSON.stringify(first)).toContain(ids[1]);
+    expect(JSON.stringify(first)).toContain("2026-12-07");
+    expect(screen.getByTestId("observe-count")).toHaveTextContent(
+      "from the topic “Track an order”",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Continue with 2 sessions" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Create / }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(IMPORTS, expect.anything()),
+    );
+    const [, body] = post.mock.calls.find(([url]) => url === IMPORTS) ?? [];
+    expect(body).not.toHaveProperty("topic");
+  });
+
   it("leaves a topic out once none of its picks is left", async () => {
     const { post } = show(
       { [`POST ${IMPORTS}`]: { id: IMPORT } },

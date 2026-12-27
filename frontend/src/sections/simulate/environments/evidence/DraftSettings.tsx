@@ -204,7 +204,7 @@ export default function DraftSettings(props: DraftSettingsProps) {
         projectId: props.picks.projectId,
         ids: props.picks.selection ? undefined : props.picks.ids,
         selection: props.picks.selection,
-        ...(topic
+        ...(topic?.topic_id
           ? {
               topic: {
                 topic_id: topic.topic_id,
