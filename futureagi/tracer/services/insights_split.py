@@ -18,7 +18,7 @@ import hashlib
 import uuid
 
 from tracer.services.clickhouse.v2.query_builders import insights_split
-from tracer.services.clickhouse.v2.query_builders.why_events import model_spellings
+from tracer.services.clickhouse.v2.query_builders.why_events import bare_models
 
 PROMPT = "prompt"
 MODEL = "model"
@@ -53,10 +53,11 @@ def candidate(project, split: dict) -> dict | None:
     return behaviour.model_candidate(split["value"])
 
 
-def side(found: dict, prompts, models) -> str | None:
+def side(found: dict, prompts, models, shared=()) -> str | None:
     """The group of a unit that ran ``prompts`` and ``models``: "a" when it
     ran the candidate, "b" when it ran a peer instead (any other model for a
-    model), None when neither."""
+    model), None when neither. ``shared`` are the models two providers serve:
+    of a span that names only such a model nobody can say whose it was."""
     if found["kind"] == PROMPT:
         ran = {str(value) for value in prompts or ()}
         if found["value"] in ran:
@@ -66,7 +67,8 @@ def side(found: dict, prompts, models) -> str | None:
         return None
     ran = {str(value) for value in models or ()}
     # A span may name the model without its provider.
-    if ran & set(model_spellings([found["value"]])):
+    bare = set(bare_models([found["value"]])) - set(shared or ())
+    if ran & {found["value"], *bare}:
         return GROUP_A
     return GROUP_B if ran else None
 
@@ -86,8 +88,11 @@ def classify(project_id, unit, unit_ids, found, start, end, run=None) -> dict:
     # trace's as it was sent.
     keyed = {(_as_uuid(i) if unit == "sessions" else i): i for i in ids}
     try:
+        by_model = found["kind"] == MODEL
         rows = read(
-            *insights_split.ran_query(project_id, unit, list(keyed), start, end)
+            *insights_split.ran_query(
+                project_id, unit, list(keyed), start, end, shared=by_model
+            )
         )
     except events.NotConnected as exc:
         raise SplitUnavailable() from exc
@@ -99,7 +104,8 @@ def classify(project_id, unit, unit_ids, found, start, end, run=None) -> dict:
     groups = {}
     for row in rows:
         unit_id = keyed.get(str(row["unit_id"]))
-        group = side(found, row.get("prompts"), row.get("models"))
+        shared = row.get("shared_models")
+        group = side(found, row.get("prompts"), row.get("models"), shared)
         if unit_id is not None and group is not None:
             groups[unit_id] = group
     return groups

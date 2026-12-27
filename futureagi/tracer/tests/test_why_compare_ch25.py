@@ -701,6 +701,46 @@ def test_a_trace_that_names_no_provider_ran_the_same_model(ch_runs):
     assert by_side(run(ch_runs, query), "traces") == {1: (2,), 0: (1,)}
 
 
+@pytest.mark.parametrize("before", [H0, H0 - timedelta(days=5)])
+def test_a_model_two_providers_serve_is_not_guessed_without_one(ch_runs, before):
+    """Two traces name gpt-5 alone, and it ran at OpenAI and at Azure, also
+    where OpenAI's last trace came before the window: they ran neither
+    provider's, so they are not among the traces with the candidate, nor among
+    those of its lane, nor left out as a later model's."""
+    project = uuid.uuid4()
+    ch_runs.execute(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id,"
+        " model, provider) VALUES",
+        [
+            (project, "llm", at, trace, trace, name, provider)
+            for trace, at, name, provider in (
+                ("azure", H0, "gpt-5", "azure"),
+                ("openai", before, "gpt-5", "openai"),
+                ("bare", H0, "gpt-5", ""),
+                ("bare2", H0, "gpt-5", ""),
+                ("other", H0, "gpt-4o", "openai"),
+            )
+        ],
+    )
+
+    def read(candidate):
+        query = why_compare.compare_query(project, ERROR_RATE, *WINDOW, candidate, [])
+        return {
+            (row["member"], row["had"]): (row["traces"], sum(row["own_hours"][1]))
+            for row in run(ch_runs, query)
+        }
+
+    azure = {"kind": "model", "value": "azure/gpt-5"}
+    rest = 3 + (before == H0)
+    assert read(azure) == {(1, 1): (1, 1), (1, 0): (rest, rest)}
+    # Of its lane are its own trace and the one of the model it replaced.
+    switched = {**azure, "replaces": "openai/gpt-4o"}
+    assert read(switched) == {(1, 1): (1, 1), (1, 0): (rest, 1)}
+    # Azure's came after gpt-4o: its trace alone is left out.
+    first = {"kind": "model", "value": "openai/gpt-4o", "later": ["azure/gpt-5"]}
+    assert read(first)[0, 0] == (1, 1)
+
+
 def test_an_evals_rows_are_counted_by_the_hour_they_were_scored(ch, settings):
     settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
     query = why_compare.compare_query(PROJECT, METRIC, *WINDOW, prompt([OLD]), [])
