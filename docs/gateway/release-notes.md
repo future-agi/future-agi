@@ -13,10 +13,35 @@ no test is not listed here as a feature.
   models are refused. Its calls to tools on its own MCP servers are refused too now, with the
   code `managed_spend_paused` and the same words. v1.68 still served them.
 - While the gateway cannot read that state, these calls go on, unless this gateway has seen
-  the limit reached in the same month: then they get `503` and can be tried again.
+  the limit reached in the same month: then they are refused with the code
+  `managed_spend_paused` or `managed_billing_unavailable`, and can be tried again.
+- A call waits a tenth of a second at most for that state. When the Redis that has it is
+  slow or away, the next calls do not wait at all. A limit that was reached or raised just
+  now counts then as soon as that Redis has answered. Until it has, a gateway that has not
+  heard of the limit yet serves these calls.
+- For this the gateway opens at most two more connections to that Redis.
 
 **Who notices:** organizations at their limit whose agents use their own tools, on a gateway
 with `AGENTCC_QUOTA_REDIS_URL`. **What to do:** raise the limit.
+
+Proof: `TestReachedSpendLimitStopsToolsOnOwnMCPServers`,
+`TestOwnToolsWhileThePauseCannotBeRead`, `TestToolCallsDoNotWaitForASlowPause`,
+`TestASlowPauseIsHeardForEveryOrganization`, `TestAPauseEndsWithItsOwnMonth`,
+`TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections`.
+
+### A model that only a refused provider serves gets the rule's answer
+
+- When an organization's rules refuse the one provider that lists a model, and another
+  configured provider cannot serve it, a call with an internal key was answered 500. It gets
+  the rule's 403 now, or 503 while a provider that the rules allow is down. An internal key
+  gets that 403 also where a fallback chain names another model, as in v1.68.
+- A model that `model_map` gives to a refused provider runs on the provider that routing
+  chose.
+
+Proof: `TestAMappedModelKeepsItsProviderWithARoutingSetting`,
+`TestAnAllowedTargetThatCannotTakeTheCall`.
+
+**Who notices:** organizations whose rules refuse a provider. **What to do:** nothing.
 
 ### A stopping gateway lets the running items of a batch end
 
