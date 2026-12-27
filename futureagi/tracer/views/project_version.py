@@ -213,13 +213,16 @@ def _retire_version_only_span_evaluations(
 
 @primary_required
 def _soft_delete_project_version_tree(project_versions):
+    from tracer.services.derived_metrics.pg_response_hooks import (
+        cooperative_pg_response_writer,
+    )
     from tracer.views.trace import _soft_delete_trace_tree
 
     project_versions = list(project_versions)
     if not project_versions:
         return []
 
-    with transaction.atomic(using="default"):
+    with cooperative_pg_response_writer(), transaction.atomic(using="default"):
         # Bulk requests must acquire every project fence before any child lock.
         list(
             Project._base_manager.using("default")
