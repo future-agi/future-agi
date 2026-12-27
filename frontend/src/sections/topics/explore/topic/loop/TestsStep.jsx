@@ -145,7 +145,12 @@ function TestsDrawer({
     cases,
     onClose,
   };
-  const datasetProps = useDatasetChoice({ ...common, made: dataset, onOpen });
+  const datasetProps = useDatasetChoice({
+    ...common,
+    loop,
+    made: dataset,
+    onOpen,
+  });
   const { dialogs, ...environmentProps } = useEnvironmentChoice({
     ...common,
     tests,

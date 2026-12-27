@@ -1331,6 +1331,7 @@ describe("Build tests", () => {
 
     it("builds one that stayed empty again, in its place", async () => {
       h.made = { dataset: { ...BUILT, rows: 0, expected_rows: 412 } };
+      h.refetch.mockResolvedValue({ data: h.made });
       const panel = await openTests();
       expect(tile("Build tests")).toHaveAttribute("data-step-done", "false");
       expect(tile("Build tests")).toHaveTextContent("Dataset is empty");
@@ -1345,6 +1346,19 @@ describe("Build tests", () => {
       expect(h.deleteDataset.mock.invocationCallOrder[0]).toBeLessThan(
         h.createDataset.mock.invocationCallOrder[0],
       );
+    });
+
+    it("keeps one whose rows came in after the page read it", async () => {
+      const read = { ...BUILT, rows: 0, expected_rows: 412 };
+      h.made = { dataset: read };
+      h.refetch.mockResolvedValue({ data: { dataset: { ...read, rows: 412 } } });
+      const panel = await openTests();
+      click(panel, "Build again");
+      await waitFor(() =>
+        expect(lastToast()?.[0]).toBe("This topic already has a dataset."),
+      );
+      expect(h.deleteDataset).not.toHaveBeenCalled();
+      expect(h.createDataset).not.toHaveBeenCalled();
     });
 
     it("undoes it by its id, once asked", async () => {

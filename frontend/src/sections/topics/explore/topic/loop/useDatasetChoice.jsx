@@ -82,8 +82,9 @@ function emptyWords({ name, expected_rows: missing, made_by: madeBy }, user) {
 
 /**
  * What the drawer shows for the dataset choice: ConfirmStepDrawer's props.
- * `cases` is the topic's cases (useTopicCases), `made` the dataset there is.
- * One that stayed empty is no dataset: the step builds it again.
+ * `cases` is the topic's cases (useTopicCases), `made` the dataset there is as
+ * `loop` (useTopicLoop) read it. One that stayed empty is no dataset: the step
+ * builds it again.
  */
 export function useDatasetChoice({
   projectId,
@@ -94,6 +95,7 @@ export function useDatasetChoice({
   units,
   filterText,
   cases,
+  loop,
   made,
   onClose,
   onOpen,
@@ -130,17 +132,27 @@ export function useDatasetChoice({
     setBusy(true);
     setError(null);
     try {
-      // A topic has one dataset: the empty one makes room.
-      if (empty) await deleteDataset(made.id);
-      const built = await createTopicDataset({
-        projectId,
-        topicId: topic.id,
-        filters: filterText,
-        name,
-        ids: picked.ids,
-        unit,
-        columns,
-      });
+      let there = null;
+      if (empty) {
+        // Rows may have come in since the page read it.
+        const read = await loop.refetch();
+        if (read.isError) throw new Error();
+        there = read.data?.dataset ?? null;
+      }
+      // A topic has one dataset: the empty one makes room, any other stays.
+      const kept = Boolean(there) && hollow(there) !== "empty";
+      if (there && !kept) await deleteDataset(there.id);
+      const built = kept
+        ? { ...there, existing: true }
+        : await createTopicDataset({
+            projectId,
+            topicId: topic.id,
+            filters: filterText,
+            name,
+            ids: picked.ids,
+            unit,
+            columns,
+          });
       onClose();
       // It names the sessions the dataset was built from; the rows it holds
       // (one per turn) come in after.
