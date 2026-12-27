@@ -1042,9 +1042,7 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     });
     renderHub(`/dashboard/insights/p1/topics/want/t1?${odd}`);
     fireEvent.click(within(tabRow()).getByRole("button", { name: "Topics" }));
-    expect(location()).toBe(
-      `/dashboard/insights/p1/topics?lens=want&${odd}`,
-    );
+    expect(location()).toBe(`/dashboard/insights/p1/topics?lens=want&${odd}`);
   });
 
   it("does not carry a topic page's filters to another tab", () => {

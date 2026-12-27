@@ -118,7 +118,8 @@ describe("ExamplePanel", () => {
       </ThemeProvider>
     );
     const { rerender } = render(panel({ open: true, unitId: data.unit_id }));
-    const title = () => screen.queryByRole("heading", { hidden: true, level: 2 });
+    const title = () =>
+      screen.queryByRole("heading", { hidden: true, level: 2 });
     expect(title()).toHaveTextContent(data.summary);
     // The page drops the id as it closes the panel, which then slides out.
     rerender(panel({ open: false, unitId: null }));

@@ -1,14 +1,8 @@
 import React from "react";
 import PropTypes from "prop-types";
-import {
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogContentText,
-  DialogTitle,
-} from "@mui/material";
+import { Button, Typography } from "@mui/material";
 import { useQueueRemovalCounts } from "src/api/annotation-queues/annotation-queues";
+import { ConfirmDialog } from "src/components/custom-dialog";
 
 const answersOf = (count) => `${count} answer${count === 1 ? "" : "s"}`;
 
@@ -44,32 +38,28 @@ export default function RemoveItemsDialog({
   const counts = isFetching ? null : data;
   const one = itemIds.length === 1;
   return (
-    <Dialog
+    <ConfirmDialog
       open={open}
       onClose={onClose}
-      maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 560 } }}
-      fullWidth
-    >
-      <DialogTitle>
-        {one ? "Remove Item" : `Remove ${itemIds.length} Items`}
-      </DialogTitle>
-      <DialogContent>
-        <DialogContentText>
-          {`Remove ${one ? "this item" : "these items"} from the queue? This action cannot be undone.`}
-        </DialogContentText>
-        <DialogContentText role="status" sx={{ mt: 1 }}>
-          {answersText({
-            counts,
-            isError: isError && !isFetching,
-            items: one ? "item" : "items",
-          })}
-        </DialogContentText>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        {/* Nobody removes before it is said what goes with the items. */}
+      title={one ? "Remove Item" : `Remove ${itemIds.length} Items`}
+      content={
+        <>
+          <Typography variant="s1" component="p">
+            {`Remove ${one ? "this item" : "these items"} from the queue? This action cannot be undone.`}
+          </Typography>
+          <Typography variant="s1" component="p" role="status" sx={{ mt: 1 }}>
+            {answersText({
+              counts,
+              isError: isError && !isFetching,
+              items: one ? "item" : "items",
+            })}
+          </Typography>
+        </>
+      }
+      action={
+        // Nobody removes before it is said what goes with the items.
         <Button
+          size="small"
           onClick={onConfirm}
           color="error"
           variant="contained"
@@ -77,8 +67,8 @@ export default function RemoveItemsDialog({
         >
           Remove
         </Button>
-      </DialogActions>
-    </Dialog>
+      }
+    />
   );
 }
 
