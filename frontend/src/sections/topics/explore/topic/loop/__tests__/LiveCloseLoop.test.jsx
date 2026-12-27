@@ -632,6 +632,10 @@ describe("Create eval", () => {
     });
     return { panel, create };
   };
+  const reword = (panel) =>
+    fireEvent.change(within(panel).getByLabelText("Passes when"), {
+      target: { value: "Say pending and when the money arrives." },
+    });
 
   it("shows how the sessions went, Passes when from the fix and a preview", async () => {
     h.sessions.mockReturnValue({
@@ -869,6 +873,10 @@ describe("Create eval", () => {
           : "Stays in Tasks, paused, with the 8 answers it gave to new sessions",
       );
       const change = within(panel).getByRole("button", { name: "Change eval" });
+      // It opens on what the eval asks now, which is no change.
+      await within(panel).findByText("about 60 credits");
+      expect(change).toBeDisabled();
+      reword(panel);
       await waitFor(() => expect(change).toBeEnabled());
       fireEvent.click(change);
       await waitFor(() =>
@@ -880,6 +888,70 @@ describe("Create eval", () => {
       expect(h.deleteTask).not.toHaveBeenCalled();
     },
   );
+
+  describe("when a step of a change fails", () => {
+    const old = { ...EVAL, answers: 8 };
+    const openChange = async () => {
+      h.made = { eval: old };
+      h.refetch.mockResolvedValue({ isError: false, data: { eval: old } });
+      mount();
+      fireEvent.click(tile("Create eval"));
+      click(await drawer("Eval “Refund status”"), "Change");
+      const panel = await drawer("Change eval");
+      reword(panel);
+      const change = within(panel).getByRole("button", { name: "Change eval" });
+      await waitFor(() => expect(change).toBeEnabled());
+      return { panel, change };
+    };
+
+    it("saves no second eval while the old one can't be paused", async () => {
+      h.replaceTask.mockRejectedValueOnce(new Error("timeout"));
+      const { panel, change } = await openChange();
+      fireEvent.click(change);
+      expect(
+        await within(panel).findByText(
+          /couldn't be paused, so it goes on answering new ones/,
+        ),
+      ).toBeVisible();
+      expect(h.create).not.toHaveBeenCalled();
+      // Trying again pauses it, then saves the new one.
+      await waitFor(() => expect(change).toBeEnabled());
+      fireEvent.click(change);
+      await waitFor(() => expect(h.create).toHaveBeenCalledTimes(1));
+      expect(h.replaceTask).toHaveBeenCalledTimes(2);
+      expect(h.replaceTask.mock.invocationCallOrder[1]).toBeLessThan(
+        h.create.mock.invocationCallOrder[0],
+      );
+      expect(h.start).toHaveBeenCalledTimes(1);
+    });
+
+    it("says that nothing answers when the new one isn't saved, and goes on from there", async () => {
+      h.create.mockRejectedValueOnce(new Error("timeout"));
+      const { panel, change } = await openChange();
+      fireEvent.click(change);
+      expect(
+        await within(panel).findByText(
+          /The old eval is paused, but the new one wasn't saved/,
+        ),
+      ).toBeVisible();
+      // The save may have worked and its answer been lost: what the topic
+      // finds now is the new one, which must not be paused.
+      h.refetch.mockResolvedValue({
+        isError: false,
+        data: { eval: { ...EVAL, id: uuid(902) } },
+      });
+      h.create.mockResolvedValue({
+        id: uuid(902),
+        matchedStatus: "running",
+      });
+      await waitFor(() => expect(change).toBeEnabled());
+      fireEvent.click(change);
+      await waitFor(() => expect(h.create).toHaveBeenCalledTimes(2));
+      expect(h.replaceTask).toHaveBeenCalledTimes(1);
+      expect(h.replaceTask).toHaveBeenCalledWith(old);
+      expect(h.start).toHaveBeenCalledTimes(1);
+    });
+  });
 
   it("has the eval that asked this before answer again", async () => {
     h.create.mockResolvedValue({ id: uuid(903), matchedStatus: "paused" });

@@ -103,16 +103,32 @@ function goesWith({ answers = 0, issues = [] }, units) {
   return `, with the ${given}${named}. Pause it in Tasks to keep them`;
 }
 
-/** Why the eval wasn't saved, by how far it got. */
-function failureText(failure, phase) {
+/**
+ * Why the eval wasn't saved, by how far it got. `replaced`: the one it takes
+ * the place of is paused by then.
+ */
+function failureText(failure, phase, replaced) {
   if (phase === "check")
     return "Couldn't check whether this topic has an eval. Nothing was created.";
   // The server's own words name the runs by their whole questions.
   if (phase === "start" && failure?.name === "AskBusy")
     return "Your organization already answers as many runs as it can at once, so this topic's eval waits its turn. Try again when one is done, or stop one in Ask. Nothing was started.";
   if (phase === "start") return stepError(failure, "start");
-  return "Its answers for this topic are on their way, but the eval that answers new ones wasn't saved. Try again: nothing is read twice.";
+  if (phase === "replace")
+    return "The eval there is couldn't be paused, so it goes on answering new ones and the new one wasn't saved. Try again: nothing is read twice.";
+  return replaced
+    ? "The old eval is paused, but the new one wasn't saved, so nothing answers new ones now. Try again: nothing is read twice."
+    : "Its answers for this topic are on their way, but the eval that answers new ones wasn't saved. Try again: nothing is read twice.";
 }
+
+/** Whether two questions are one evaluator's, as a saved one is found again. */
+const sameQuestion = (one, other) =>
+  String(one ?? "")
+    .trim()
+    .toLowerCase() ===
+  String(other ?? "")
+    .trim()
+    .toLowerCase();
 
 /**
  * A failing and a passing session from the topic, as the eval would mark
@@ -184,9 +200,11 @@ export default function EvalStep({
   const [error, setError] = useState(null);
   // A new "Passes when" for the eval there is: the new one takes its place.
   const [changing, setChanging] = useState(false);
-  // A run this drawer started whose live task wasn't saved: trying again
-  // only saves the live task, so the sessions aren't read twice.
-  const [started, setStarted] = useState(null);
+  // How far a press got that failed, so trying again goes on from there:
+  // `run`, the run it started, for the sessions aren't read twice, and
+  // `replaced`, once the eval there was is paused.
+  const [attempt, setAttempt] = useState(null);
+  const started = attempt?.run ?? null;
   const made = loop.data?.eval ?? null;
   const paused = made?.status === "paused";
   const cases = caseCounts(topic, lens);
@@ -232,6 +250,9 @@ export default function EvalStep({
     enabled: confirming,
   });
   const question = evalQuestion(topic.name, passesWhen, lens, units.one);
+  // Nothing to change yet: the eval there is asks this already.
+  const unchanged =
+    changing && !started && sameQuestion(question, made?.question);
 
   const close = () => {
     setChanging(false);
@@ -241,6 +262,7 @@ export default function EvalStep({
   const change = (text) => {
     setPassesWhen(text);
     setError(null);
+    setAttempt(null);
     setChanging(true);
   };
   const view = () => (
@@ -251,25 +273,35 @@ export default function EvalStep({
   const confirm = async () => {
     setBusy(true);
     setError(null);
+    const got = { ...attempt };
+    const reached = (more) => {
+      Object.assign(got, more);
+      setAttempt({ ...got });
+    };
     let phase = "check";
     try {
-      // An eval saved since the page read it: nothing new is started.
-      const read = await loop.refetch();
-      if (read.isError) throw read.error;
-      const existing = read.data?.eval ?? null;
-      if (existing && !changing) {
-        close();
-        enqueueSnackbar("This topic already has an eval.", {
-          variant: "info",
-          autoHideDuration: VIEW_MS,
-          action: view,
-        });
-        return;
+      let existing = null;
+      if (!got.replaced) {
+        // An eval saved since the page read it: nothing new is started.
+        const read = await loop.refetch();
+        if (read.isError) throw read.error;
+        existing = read.data?.eval ?? null;
+        if (
+          existing &&
+          (!changing || sameQuestion(existing.question, question))
+        ) {
+          close();
+          enqueueSnackbar("This topic already has an eval.", {
+            variant: "info",
+            autoHideDuration: VIEW_MS,
+            action: view,
+          });
+          return;
+        }
       }
       phase = "start";
-      let ran = started;
-      if (!ran) {
-        ran = await startAskRun({
+      if (!got.run) {
+        const run = await startAskRun({
           projectId,
           unit,
           questions: [
@@ -288,12 +320,22 @@ export default function EvalStep({
           label: topic.name,
           reuseExisting: true,
         });
-        setStarted(ran);
+        reached({ run });
+      }
+      // The old one stops before the new one is saved: wherever this ends, a
+      // closed tab too, two never answer (and bill) the same sessions, and
+      // the page shows the one that is paused. The one another topic uses too
+      // goes on for that topic.
+      if (existing && !existing.shared) {
+        phase = "replace";
+        await replaceEvalTask(existing);
+        reached({ replaced: true });
+        await cancelEvalRun(projectId, existing.run_id);
       }
       phase = "create";
       const created = await createSessionTask({
         projectId,
-        items: ran.questions,
+        items: got.run.questions,
         scopeFilters: [],
         userId: user?.id,
         unit,
@@ -303,15 +345,10 @@ export default function EvalStep({
       // One that asked this before, and was replaced since, answers again.
       const again = created.matchedStatus === "paused";
       if (again) await resumeLiveTask(created.id);
-      // The one another topic uses too goes on for that topic.
-      if (existing && existing.id !== created.id && !existing.shared) {
-        await replaceEvalTask(existing);
-        await cancelEvalRun(projectId, existing.run_id);
-      }
       close();
-      setStarted(null);
+      setAttempt(null);
       const notice = createdNotice(again ? undefined : created.matchedStatus);
-      const text = existing
+      const text = changing
         ? `Eval changed: “${topic.name}”. The new one answers from now on.`
         : `Eval created: “${topic.name}”. It now answers every new ${units.one}.`;
       enqueueSnackbar(notice.variant === "success" ? text : notice.text, {
@@ -321,7 +358,7 @@ export default function EvalStep({
       });
     } catch (failure) {
       if (failure?.name === "AskNeedsConfirm") estimate.refetch();
-      setError(failureText(failure, phase));
+      setError(failureText(failure, phase, got.replaced));
     } finally {
       setBusy(false);
       // Done or not is whatever the server now finds.
@@ -468,16 +505,19 @@ export default function EvalStep({
                 : "Create eval"
           }
           confirmTip={
-            changing
-              ? made?.shared
-                ? "Another topic uses the one there is, which goes on for it. The new one answers for this topic."
-                : "The new one takes the place of the one there is, which stays in Tasks, paused, with its answers."
-              : `It sits in Tasks and answers every new ${units.one}. Its answers for this topic are in Ask.`
+            unchanged
+              ? "The eval asks this already. Reword it to change the eval."
+              : changing
+                ? made?.shared
+                  ? "Another topic uses the one there is, which goes on for it. The new one answers for this topic."
+                  : "The new one takes the place of the one there is, which stays in Tasks, paused, with its answers."
+                : `It sits in Tasks and answers every new ${units.one}. Its answers for this topic are in Ask.`
           }
           confirmDisabled={
             keyMissing ||
             !plan ||
             (!started && !plan.allowed) ||
+            unchanged ||
             !passesWhen.trim()
           }
           extraAction={
