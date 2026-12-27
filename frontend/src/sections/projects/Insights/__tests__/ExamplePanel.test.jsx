@@ -103,6 +103,29 @@ describe("ExamplePanel", () => {
     vi.clearAllMocks();
   });
 
+  it("keeps the example in the panel while it closes", () => {
+    const data = unit();
+    useRunUnit.mockImplementation((runId, unitId) => ({
+      data: unitId === data.unit_id ? data : undefined,
+      isLoading: false,
+      isError: false,
+    }));
+    const panel = (props) => (
+      <ThemeProvider theme={theme}>
+        <ReportProvider value={report}>
+          <ExamplePanel onClose={() => {}} {...props} />
+        </ReportProvider>
+      </ThemeProvider>
+    );
+    const { rerender } = render(panel({ open: true, unitId: data.unit_id }));
+    const title = () => screen.queryByRole("heading", { hidden: true, level: 2 });
+    expect(title()).toHaveTextContent(data.summary);
+    // The page drops the id as it closes the panel, which then slides out.
+    rerender(panel({ open: false, unitId: null }));
+    expect(screen.queryByText(/no longer part of the report/)).toBeNull();
+    expect(title()).toHaveTextContent(data.summary);
+  });
+
   it("shows a v2 session's conversation, opened at the turn where it broke", () => {
     renderPanel(
       unit({
