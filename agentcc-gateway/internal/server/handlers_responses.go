@@ -752,7 +752,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, req models.NativeBody, ownerOrgID string, background bool, orgCfg *tenant.OrgConfig, allowFailover bool, pinErr ...*models.APIError) {

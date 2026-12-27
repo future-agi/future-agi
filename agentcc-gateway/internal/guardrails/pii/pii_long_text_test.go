@@ -31,7 +31,7 @@ func phoneMatchesOneByOne(text string, matches [][]int) [][]int {
 }
 
 func TestValidPhoneMatches(t *testing.T) {
-	phone := New(map[string]interface{}{"entities": []interface{}{"phone"}}).detectors[0].pattern
+	phone := New(map[string]interface{}{"entities": []interface{}{"phone"}}).detectors[0].find
 	pieces := []string{
 		"415-555-1234", "+1 415 555 1234", "(415) 555-1234", "+14155551234", "415.555.1234", "555 1234", "+1415555123",
 		"3f2504e0-4f89-41d3-9a0c-0305e82c3301", "415-555-1234-41d3-9a0c", "a0305e82c3301", "4155551234567890", "0305e82c3301",
@@ -45,7 +45,7 @@ func TestValidPhoneMatches(t *testing.T) {
 			b.WriteString(pieces[r.Intn(len(pieces))])
 		}
 		text := b.String()
-		matches := phone.FindAllStringIndex(text, -1)
+		matches := phone(text)
 		want := phoneMatchesOneByOne(text, matches)
 		kept, dropped = kept+len(want), dropped+len(matches)-len(want)
 		got := validPhoneMatches(text, matches)

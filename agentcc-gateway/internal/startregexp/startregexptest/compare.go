@@ -1,10 +1,13 @@
-// Package startregexptest compares a startregexp.Regexp with the expression that it stands for.
+// Package startregexptest checks that what uses startregexp finds the same as its plain
+// expression, and in a time that grows in proportion to the text.
 package startregexptest
 
 import (
+	"math"
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The parts of the texts: starts of credentials in every spelling that (?i) takes for the
@@ -64,4 +67,33 @@ func Compare(t *testing.T, n int, seed uint64, often, letters string, want, got 
 	if matches < n/10 {
 		t.Fatalf("only %d of %d texts have a match", matches, n)
 	}
+}
+
+// InProportion fails t when find takes much more than eight times as long for a text that is
+// eight times as long. starts are parts of texts that are full of places where a match could
+// start.
+func InProportion(t *testing.T, starts []string, find func(text string)) {
+	t.Helper()
+	if len(starts) == 0 {
+		t.Error("give it a text")
+	}
+	for _, start := range starts {
+		const size = 8 << 10 // small, so that work that grows with the square still ends
+		short, long := strings.Repeat(start, size/len(start)), strings.Repeat(start, 8*size/len(start))
+		once := max(processorTime(func() { find(short) }), time.Millisecond)
+		if took := processorTime(func() { find(long) }); took > 24*once {
+			t.Errorf("%q: %v, and %v for a text that is 8 times as long", start, once, took)
+		}
+	}
+}
+
+// processorTime is that of the fastest of three runs of work.
+func processorTime(work func()) time.Duration {
+	fastest := time.Duration(math.MaxInt64)
+	for range 3 {
+		start := userTime()
+		work()
+		fastest = min(fastest, userTime()-start)
+	}
+	return fastest
 }

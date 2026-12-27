@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // upstreamFailureDetail is the fixed error detail returned to callers when an
@@ -89,6 +91,9 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	task, err := client.SendMessage(ctx, msg)
 	if err != nil {
 		slog.Error("a2a provider request failed", append([]any{"agent", agentName}, upstreamLogAttrs(err)...)...)
+		if answer.HasWaited(err) { // it says nothing about the agent
+			return nil, common.ReadError(err, http.StatusOK, fmt.Sprintf("a2a provider: reading the answer of %q", agentName))
+		}
 		return nil, fmt.Errorf("a2a provider: send to %q: %s", agentName, upstreamFailureDetail)
 	}
 

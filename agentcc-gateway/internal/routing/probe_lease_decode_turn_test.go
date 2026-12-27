@@ -2,6 +2,8 @@ package routing
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +33,7 @@ func TestProbeLeaseSuccessWhenProviderFinishedBeforeDecodeTurnDeadline(t *testin
 	})
 
 	largeBody := `{"text":"` + strings.Repeat("a", 80<<10) + `"}`
-	if _, err := answer.Read(ctx, strings.NewReader(largeBody), 1<<20); err != nil {
+	if _, err := answer.Read(ctx, &http.Response{Body: io.NopCloser(strings.NewReader(largeBody)), ContentLength: -1}, 1<<20); err != nil {
 		t.Fatalf("answer.Read: %v", err)
 	}
 	if ctx.Err() != context.DeadlineExceeded {

@@ -30,22 +30,21 @@ const minSecretLen = 8
 // Google, Groq, xAI, Perplexity, Hugging Face, Replicate and NVIDIA keys, and
 // AWS access key IDs. Each has a fixed prefix and a long tail, so model names
 // and ordinary words are left alone.
-var keyShapes = startregexp.MustCompile(startregexp.Token, []string{"sk-", "AIza", "gsk_", "xai-", "pplx-", "hf_", "r8_", "nvapi-", "AKIA", "ASIA"},
-	`sk-[A-Za-z0-9_\-]{20,}`+
-		`|AIza[0-9A-Za-z_\-]{30,}`+
-		`|gsk_[A-Za-z0-9]{20,}`+
-		`|xai-[A-Za-z0-9]{20,}`+
-		`|pplx-[A-Za-z0-9]{20,}`+
-		`|hf_[A-Za-z0-9]{20,}`+
-		`|r8_[A-Za-z0-9]{20,}`+
-		`|nvapi-[A-Za-z0-9_\-]{20,}`+
-		`|(?:AKIA|ASIA)[0-9A-Z]{16}`)
+var keyShapes = startregexp.MustCompileToken(`sk-[A-Za-z0-9_\-]{20,}` +
+	`|AIza[0-9A-Za-z_\-]{30,}` +
+	`|gsk_[A-Za-z0-9]{20,}` +
+	`|xai-[A-Za-z0-9]{20,}` +
+	`|pplx-[A-Za-z0-9]{20,}` +
+	`|hf_[A-Za-z0-9]{20,}` +
+	`|r8_[A-Za-z0-9]{20,}` +
+	`|nvapi-[A-Za-z0-9_\-]{20,}` +
+	`|(?:AKIA|ASIA)[0-9A-Z]{16}`)
 
 // bearerToken matches an Authorization value quoted back in a message. The
 // token class is RFC 6750's b64token (letters, digits and - . _ ~ + /), so
 // base64url tokens, JWTs and Google OAuth access tokens are matched whole
 // wherever their underscores fall.
-var bearerToken = startregexp.MustCompile(startregexp.Token, []string{"bearer"}, `(?i)(bearer\s+)[A-Za-z0-9._~+/\-]{16,}=*`)
+var bearerToken = startregexp.MustCompileToken(`(?i)(bearer\s+)[A-Za-z0-9._~+/\-]{16,}=*`)
 
 // namedSecret matches a registered value byte for byte, as supplied, as
 // encoding/json writes it inside a string, or in the other JSON escape forms

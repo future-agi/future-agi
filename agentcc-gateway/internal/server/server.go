@@ -863,9 +863,24 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	router.handleInspected("DELETE", "/v1/responses/{id}", "", handlers.DeleteResponse, RouteInspection{Auth: inspectionAuthStored})
 	// Files API.
 	router.Handle("POST", "/v1/files", handlers.UploadFile)
-	router.Handle("GET", "/v1/files", handlers.ListFiles)
-	router.Handle("GET", "/v1/files/{file_id}", handlers.GetFile)
-	router.Handle("DELETE", "/v1/files/{file_id}", handlers.DeleteFile)
+	router.HandleInspected("GET", "/v1/files", handlers.ListFiles, models.InspectionContract{
+		Operation: "files.list",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file listing returns stored file metadata only; it neither accepts nor returns model content",
+	})
+	router.HandleInspected("GET", "/v1/files/{file_id}", handlers.GetFile, models.InspectionContract{
+		Operation: "files.get",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file metadata lookup returns stored file metadata only; it neither accepts nor returns model content",
+	})
+	router.HandleInspected("DELETE", "/v1/files/{file_id}", handlers.DeleteFile, models.InspectionContract{
+		Operation: "files.delete",
+		Input:     models.InspectionNotApplicable,
+		Output:    models.InspectionNotApplicable,
+		Reason:    "file deletion removes a stored file by identifier; it neither accepts nor returns model content",
+	})
 	router.Handle("GET", "/v1/files/{file_id}/content", handlers.GetFileContent)
 
 	// Native Anthropic Messages API.
@@ -1177,8 +1192,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 				httpReq.Header.Set("x-agentcc-trace-id", traceID)
 			}
 
+			own, done := answer.WithOwnMemory(ctx, ctx) // a task can last longer than its request
+			defer done()
 			rec := httptest.NewRecorder()
-			a2aChat.ServeHTTP(rec, httpReq)
+			a2aChat.ServeHTTP(rec, httpReq.WithContext(own))
 
 			if rec.Code >= http.StatusBadRequest {
 				var errResp models.ErrorResponse
@@ -1306,15 +1323,17 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	sessionStreams := newSessionStreamRoutes(cfg)
 	s.bodyLine = newBodyLine(cfg.Server)
 	handler = answersTakeTurns(s.bodyLine)(handler)
+	s.bodyBudget = middleware.NewBodyBudget(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight)
+	s.bodyBudget.ResultsMayUse(cfg.BatchResultsBytes())
+	handler = answersTakeMemory(newAnswerMemory(cfg, s.bodyBudget))(handler)
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
 	bodies := s.bodyLine
 	if cfg.Server.MaxWaitingBodies <= 0 {
 		bodies = nil
 	}
-	handler = waitToDecode(bodies, cfg.Server.MaxRequestBodySize, checksOfCaller(engine))(handler)
+	handler = waitToDecode(bodies, cfg.Server.MaxRequestBodySize, checksOfCaller(engine), preDecodeRefusal(engine, authKeyStore, tenantStore))(handler)
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
-	s.bodyBudget = middleware.NewBodyBudget(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight)
 	handler = s.bodyBudget.Limit(cfg.Server.ReadTimeout, sessionStreams.match)(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the
@@ -2139,7 +2158,7 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	caller, requests, refusal := s.roomForBatch(r.Context(), caller, auth.Identity{OrgID: caller.OrgID, KeyID: caller.KeyID}, body.Requests, body.MaxConcurrency)
+	caller, requests, refusal := s.roomForBatch(r.Context(), caller, auth.Identity{OrgID: caller.OrgID, KeyID: caller.KeyID}, idempotencyKey, body.Requests, body.MaxConcurrency)
 	if refusal != nil {
 		models.WriteError(w, refusal)
 		return
@@ -2254,8 +2273,9 @@ const batchOwnerLostText = "The gateway that ran this batch stopped before the b
 // (completed, cancelled, or failed when its owner was lost) its results and
 // summary. The results go out as they are read, in the JSON that is stored.
 // refuse answers an error before the first of them; after it the connection
-// ends, so that a part never looks like the whole answer.
-func writeBatch(w http.ResponseWriter, r *http.Request, b *batch.Batch, extra map[string]interface{}, refuse func(http.ResponseWriter, error) bool) {
+// ends, so that a part never looks like the whole answer. all is true when the last item
+// had ended and every result went out.
+func writeBatch(w http.ResponseWriter, r *http.Request, b *batch.Batch, extra map[string]interface{}, refuse func(http.ResponseWriter, error) bool) (all bool) {
 	snapshot := b.Snapshot()
 	resp := map[string]interface{}{
 		"batch_id":        snapshot.ID,
@@ -2280,13 +2300,13 @@ func writeBatch(w http.ResponseWriter, r *http.Request, b *batch.Batch, extra ma
 	if snapshot.Status != "completed" && snapshot.Status != "cancelled" && snapshot.Status != "failed" {
 		resp["status"], resp["total"], resp["counts"] = snapshot.Status, snapshot.Total, b.Counts()
 		writeBatchJSON(w, resp)
-		return
+		return false
 	}
 
 	head, err := json.Marshal(resp) // its keys sort before "results"
 	if err != nil {
 		refuse(w, err)
-		return
+		return false
 	}
 	head = append(head[:len(head)-1], `,"results":[`...)
 	begun := false
@@ -2322,13 +2342,15 @@ func writeBatch(w http.ResponseWriter, r *http.Request, b *batch.Batch, extra ma
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(head)
 		}
-		_, _ = w.Write(append(append([]byte("],"), tail[1:]...), '\n'))
+		_, err = w.Write(append(append([]byte("],"), tail[1:]...), '\n'))
+		return err == nil && snapshot.CompletedAt != nil
 	case !begun:
 		refuse(w, err)
 	default:
 		slog.Warn("the results of a batch were not sent to the end", "batch_id", snapshot.ID, "error", err)
 		panic(http.ErrAbortHandler)
 	}
+	return false
 }
 
 func writeBatchJSON(w http.ResponseWriter, resp map[string]interface{}) {

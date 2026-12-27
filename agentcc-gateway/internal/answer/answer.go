@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 )
 
 // MaxMemory is the most memory that decoding one answer, or one event of a
@@ -49,23 +50,6 @@ const smallEvent = MaxMemory / (topEntryMemory / 2)
 // MaxDepth is how deep encoding/json reads objects and lists in each other.
 const MaxDepth = 10_000
 
-// Read reads r to its end or to max bytes, whichever comes first, as io.ReadAll
-// of a limited reader does. It fails with ErrTooManyEntries. The text is counted in the
-// turn of the request of ctx, before anything decodes it.
-func Read(ctx context.Context, r io.Reader, max int64) ([]byte, error) {
-	text, err := io.ReadAll(io.LimitReader(r, max))
-	if err != nil {
-		return text, err // nobody decodes it
-	}
-	MarkProviderDone(ctx)
-	InTurn(ctx, len(text), func() {
-		if _, tooMany := (&scan{}).Write(text); tooMany != nil {
-			text, err = nil, tooMany
-		}
-	})
-	return text, err
-}
-
 // Decode decodes the first JSON value of r into v, and does not wait for what comes
 // after it. It fails with ErrTooLarge when it had to read more than max bytes, and with
 // ErrTooManyEntries.
@@ -79,27 +63,21 @@ func Decode(r io.Reader, max int64, v any) error {
 	return err
 }
 
-// DecodeInTurn reads the whole response from r up to max bytes without holding
+// DecodeInTurn reads the whole body of resp up to max bytes without holding
 // a turn (nor pre-allocating for an announced Content-Length), then counts and
 // decodes the first JSON value into v inside the turn of ctx. It fails with
-// ErrTooLarge when r has more than max bytes, and with ErrTooManyEntries.
-func DecodeInTurn(ctx context.Context, r io.Reader, max int64, v any) error {
-	data, err := io.ReadAll(io.LimitReader(r, max+1))
+// ErrTooLarge when it has more than max bytes, and with ErrTooManyEntries. The
+// text takes its part of the memory for answers, as with Read.
+func DecodeInTurn(ctx context.Context, resp *http.Response, max int64, v any) error {
+	data, err := Read(ctx, &http.Response{Body: resp.Body, ContentLength: -1, Request: resp.Request}, max+1)
 	if int64(len(data)) > max {
 		return ErrTooLarge
 	}
 	if err != nil {
 		return err
 	}
-	var decodeErr error
-	InTurn(ctx, len(data), func() {
-		if _, tooMany := (&scan{}).Write(data); tooMany != nil {
-			decodeErr = tooMany
-			return
-		}
-		decodeErr = json.NewDecoder(bytes.NewReader(data)).Decode(v)
-	})
-	return decodeErr
+	InTurn(ctx, len(data), func() { err = json.NewDecoder(bytes.NewReader(data)).Decode(v) })
+	return err
 }
 
 // Small reports that a text of n bytes is too short to need MaxMemory.

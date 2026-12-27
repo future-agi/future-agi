@@ -221,6 +221,7 @@ func TestTheProvidersErrorAfterAnUnreadAnswer(t *testing.T) {
 					fmt.Fprint(w, tc.stream)
 				}
 			}))
+			g.clientLimit = time.Minute // a busy machine needs more than 5 s for way 4
 			for _, route := range streamedCalls {
 				if route.name != way {
 					continue

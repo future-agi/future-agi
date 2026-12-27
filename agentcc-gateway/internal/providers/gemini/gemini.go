@@ -303,17 +303,20 @@ func (p *Provider) SentTools(model string, req *models.ChatCompletionRequest) *m
 	return models.WithGeminiToolSchemas(req)
 }
 
-func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
+func (p *Provider) AddsParts(req *models.ChatCompletionRequest) models.Added {
 	api, model := p.modelTarget(req.Model)
 	if api == vertexGemini {
 		return models.AddsParts(models.RouteGemini, req)
 	}
 	partner, ok := p.partners[api].(interface {
-		AddsParts(*models.ChatCompletionRequest) bool
+		AddsParts(*models.ChatCompletionRequest) models.Added
 	})
+	if !ok {
+		return models.AddsNothing
+	}
 	asked := *req
 	asked.Model = model
-	return ok && partner.AddsParts(&asked)
+	return partner.AddsParts(&asked)
 }
 
 // ChatRouteDrops reports drops only for an otherwise valid Gemini attempt.
@@ -521,7 +524,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "gemini: reading response")
 	}
@@ -861,7 +864,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "gemini native response")
 	}

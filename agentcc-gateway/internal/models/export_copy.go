@@ -88,7 +88,7 @@ func isMetadataKeySeparator(r rune) bool {
 // basicCredential matches an HTTP Basic credential, as bearerToken matches a
 // Bearer one and with the same minimum length, so an ordinary value such as
 // "Basic plan" is kept.
-var basicCredential = startregexp.MustCompile(startregexp.Token, []string{"basic"}, `(?i)basic\s+[A-Za-z0-9+/]{16,}=*`)
+var basicCredential = startregexp.MustCompileToken(`(?i)basic\s+[A-Za-z0-9+/]{16,}=*`)
 
 // minCredentialValueLen is the length of the shortest value
 // isCredentialValue can match, an AWS access key ID. Shorter values, which

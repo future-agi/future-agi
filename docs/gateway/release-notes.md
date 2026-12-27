@@ -111,6 +111,22 @@ Proof: `TestALateCallBookedAgainCountsOnce`, `TestALateCallBookedAgainCountsOnce
 `TestALateCallIsBookedForATimeAfterItsSettlement`,
 `TestTheLedgerSaysHowLongAgoACallWasSettled`.
 
+### A provider's 429 in a JSON form of its own reaches the caller as a 429
+
+- A provider in OpenAI's format can say that it has too many requests in a JSON form of its
+  own: Mistral does. The caller got 502 `upstream_error` for it. Now it gets 429
+  `rate_limit_error` with the provider's `Retry-After`, on `/v1/chat/completions`,
+  `/v1/messages` and `/v1/responses`, whole and as a stream. Azure is treated the same way.
+- As before, the caller gets 502 for a 429 whose body says nothing or is not JSON.
+- Which model or target is asked next did not change: that went by the provider's own
+  status before, too. A list of statuses for retries, or for taking a provider out of use,
+  that names 502 and not 429 no longer counts such an answer. The default lists name both.
+
+Proof: `TestAProvidersRateLimitKeepsItsStatus`, `TestIsRateLimited`.
+
+**Who notices:** callers of Mistral and of such providers, whose client can now tell a rate
+limit from an outage, and monitors that count 502 answers. **What to do:** nothing.
+
 ### A request that a model server refuses keeps its status
 
 - A provider in OpenAI's format can refuse a request in a JSON form of its own:
@@ -152,6 +168,17 @@ Proof: `TestPlainTextStepChangesNoResult`, `TestPlainTextStepAtTheEndOfARead`,
 `TestAPartOfAnAcceptedTextKeepsItsResult`,
 `TestAPartOfAnAcceptedTextKeepsEveryLimit`, `TestAPartHasTheLimitsOfTheWholeText`.
 
+### The check for personal data takes less processor time on long texts
+
+- The guardrail `pii-detection` takes less processor time on long texts. What it finds does
+  not change.
+
+**Who notices:** organizations with this check, by a shorter wait on long texts. There is
+nothing to do.
+
+Proof: `TestFindersFindWhatTheirPatternsFind`,
+`TestATextFullOfStartsTakesTimeInProportion`, `TestMatchesAreThoseOfThePlainExpression`.
+
 ### Reading a long error answer of a provider takes less processor time
 
 - Reading a long error answer of a provider takes less processor time. What the gateway
@@ -160,7 +187,7 @@ Proof: `TestPlainTextStepChangesNoResult`, `TestPlainTextStepAtTheEndOfARead`,
 **Who notices:** nobody. There is nothing to do.
 
 Proof: `TestCredentialShapesMatchLikePlainExpressions`,
-`TestCredentialPatternsMatchLikePlainExpressions`, `TestEveryMatchHasOneOfTheStarts`,
+`TestCredentialPatternsMatchLikePlainExpressions`, `TestTokenHasItsStartBeforeIt`,
 `TestNativeErrorIsCleanedInItsTurn`.
 
 ### A cost counts once on a budget when the answer of Redis is lost
@@ -183,6 +210,21 @@ Proof: `TestBookingCountsOnceAfterAFault`, `TestMarkerHasTheSlotOfItsCounter`,
 `TestGrantKeepsOneChargeOpenWhileTheStoreRefuses`, `TestGrantCallsThatEndTogether`,
 `TestGrantCallSendsForTheOthersForAShortTime`, `TestGrantCheckDuringAConfirmation`.
 
+### The use of a licence and of a connected account counts once for each call
+
+- The monthly use of a licence and the use of a connected account count once for each
+  call, also when Redis does not answer and the gateway sends the count again.
+- The tokens and the cost of a call on a connected account are counted together.
+
+**Who notices:** operators of a gateway with Redis that has a monthly limit on its
+licences, or connected accounts. For about a minute and a half, Redis keeps one small key
+more for each such call.
+
+**What to do:** nothing.
+
+Proof: `TestLicenseCallCountsOnceAfterAFault`, `TestLicenseCallLongerThanItsHoldCounts`,
+`TestAccountUseCountsOnceAfterAFault`.
+
 ### The results of a large batch are read in small steps
 
 - The results of a finished batch came from Redis in one call. With large results that
@@ -202,6 +244,40 @@ Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps
 `TestABatchReadWithoutAPlaceTellsWhenToAskAgain`,
 `TestACancelNeedsNoPlaceAmongTheLargeReads`,
 `TestAnEndedKeyedBatchTellsItsStatusWithoutItsResults`.
+
+### A gateway without Redis warns about prepaid keys
+
+- Without Redis, a prepaid key (`key_type: managed` with `credit_balance`) starts again at
+  `credit_balance` after every restart, and top-ups are lost. This is as before. The
+  gateway now says so once at the start, with the number of such keys.
+
+**Who notices:** operators of a self-hosted gateway without Redis that has prepaid keys in
+its configuration file.
+
+**What to do:** set `AGENTCC_REDIS_ADDRESS` to a Redis with `noeviction` and an
+append-only file to keep the balances.
+
+Proof: `TestStartWarnsOfPrepaidKeysWithoutRedis`.
+
+### Batch results have a memory limit on a gateway without Redis
+
+- A gateway without Redis keeps the results of batches in memory. When that memory is
+  full, a new batch gets 503 with `Retry-After`, and open ones can wait. With Redis, or
+  with a shorter time for results, it holds more.
+- Without Redis, a gateway that is short of memory can remove a finished batch one
+  minute after its results were read, also before its `expires_at`. Use Redis or a state
+  folder (`state_dir.path`, or `AGENTCC_STATE_DIR`) to keep them for the full time.
+
+**Who notices:** callers that send many batches to a gateway without Redis.
+
+**What to do:** after the `503`, wait for the time in `Retry-After` and send the batch
+again.
+
+Proof: `TestResultsStayAMinuteAfterTheyWereRead`,
+`TestAReadThatDidNotArriveDoesNotCount`, `TestKeptResultsTakeTheRoomOfBatches`,
+`TestResultsThatWereReadGoForANewBatch`, `TestTheOldestBatchHasTheSecondHalfOfTheRoom`,
+`TestBatchesThatWereSentTogetherEnd`, `TestItemsThatWaitForAPlaceDoNotFillTheMemory`,
+`TestTheRoomCountsTheResultsInMemory`.
 
 ### A policy that blocks on a key no longer refuses calls for what the gateway adds
 
@@ -1182,6 +1258,21 @@ in the gateway's settings.
   does not list, are sent as they are. Perplexity gets every name as it is, since its
   Agent API knows `perplexity/sonar` and not `sonar`.
 
+### A Messages request names the document that another model does not get
+
+- A `/v1/messages` request to a model that is not served by Anthropic's API can hold a
+  document that the gateway cannot pass on: one with an address, a file id or blocks of its
+  own. It is answered without that document, as before, and
+  `x-agentcc-translation-drops` names `document_unsupported`.
+- The same holds for a `max_tokens` below 1: the model answers without that limit, and the
+  header names `max_tokens_unsupported`.
+- Documents as base64 or as text reach the model.
+
+Proof: `TestMessagesTranslationNamesWhatItLeavesOut`.
+
+**Who notices:** programs on Anthropic's SDK that use another provider's model. **What to
+do:** when the header names a document, send its text.
+
 ### A refused or broken call says whether it was charged
 
 - Every refusal by `/v1/chat/completions`, `/v1/messages` and `/v1/responses` to a valid
@@ -1422,8 +1513,9 @@ Proof: `TestToolRouteOfEachModel`, `TestModelsThatAzureServesOnResponsesOnly`,
 
 ### Finished batches say until when they are kept, and there is a setting
 
-- A finished batch has `expires_at`: at least until then it and its results can
-  be read.
+- A finished batch has `expires_at`. With Redis or a state folder, it and its
+  results can be read at least until then. In memory, a gateway that is short of
+  it can remove them sooner, after they were read.
   It is in the answer of `GET /v1/batches/{id}` and `GET /-/batches/{id}` and in
   both listings. Before, a finished batch was gone after an hour, and nothing
   said so.
@@ -1733,9 +1825,9 @@ again.
   limit is not counted. At most 128 bodies wait, half of them from one
   organization; the next ones get the 503 at once. So do calls with a license
   token and delegated chat calls, which do not wait.
-- The default follows the memory of the gateway: 24 MiB in a 512 MiB container,
-  75 MiB with `GOMEMLIMIT=768MiB` as in `docker-compose.yml` and the Helm chart,
-  200 MiB in a 2 GiB container and 256 MiB in 4 GiB or more. It can be less when
+- The default follows the memory of the gateway: 16 MiB in a 512 MiB container,
+  54 MiB with `GOMEMLIMIT=768MiB` as in `docker-compose.yml` and the Helm chart,
+  150 MiB in a 2 GiB container and 256 MiB in 4 GiB or more. It can be less when
   the memory response cache is on. `0` turns the limit off, also the one per
   organization unless you set that yourself.
 - One organization holds at most three eighths of the limit, at least 64 MiB.
@@ -1907,6 +1999,41 @@ a slow line.
 **What to do:** nothing in most cases. If a very large image or audio answer now ends at
 a time limit, raise the memory limit of the gateway, or both
 `server.default_request_timeout` and the `default_timeout` of that provider.
+
+### Large answers share a part of the memory
+
+- The gateway now limits the memory that large answers of models, and of A2A agents to
+  chat calls, take together while it reads them, works on them and sends them. An answer
+  that finds no room waits. The gateway refuses no answer because of this.
+- While the gateway still reads an answer, the wait counts toward the time limit of the
+  call. A call that ends for this reason does not count against the provider in its
+  circuit breaker and its health, when the wait was a good part of its time.
+- An answer that has arrived in full waits also past the time limit, and the caller
+  still gets it. It no longer takes one of the calls that its provider may get at once
+  (`max_concurrent`), except at Deepgram and TwelveLabs.
+- The latency that the gateway measures for a provider, for example to choose the
+  fastest one, no longer counts these waits.
+- The default of `server.max_in_flight_body_bytes` leaves room for the answers, so it is
+  lower on a gateway with less than 4 GiB, or less than 5 GiB with a response cache in
+  memory.
+- Streamed answers and small answers do not wait. Without a Go memory limit nothing
+  changes.
+
+Proof: `TestAnswersBorrowWhatNoBodyNeeds`,
+`TestALargeAnswerOfKnownLengthIsNotPassedForEver`,
+`TestAnAnswerThatWaitsForMemoryHoldsNoSlot`,
+`TestTheBodyBudgetLendsWhatNoBodyNeeds`,
+`TestALoanRefusesNoRequestThatCannotWait`,
+`TestABodyDoesNotWaitForALoanUntilItIsRefused`,
+`TestNobodyWaitsForMemoryThatIsFree`,
+`TestTheClientGetsAnAnswerThatWaited`,
+`TestMaxInFlightBodyBytesDefaultFollowsTheMemoryLimit`.
+
+**Who notices:** callers that get many large answers at the same moment can wait longer
+for some of them.
+**What to do:** nothing in most cases. If such calls now end at a time limit, or large
+request bodies get more `503 server_overloaded` than before, give the gateway more
+memory.
 
 ### Long lists count for the memory they use
 
@@ -2292,6 +2419,40 @@ not apply to a request that sends its own `models`: such a caller sets
 `on_status_codes` in `x-agentcc-config`. Check the request log for refused
 keys.
 
+### A chat request's effort reaches Claude
+
+- **Some calls cost more than before, some less.** `reasoning_effort` of a chat
+  request is now sent to Claude as `output_config.effort`, directly and on Bedrock.
+  It was left out before, so every call ran at the model's own level. `xhigh` and
+  `max` usually make longer and dearer answers, `low` and `minimal` shorter and cheaper
+  ones.
+  Claude Opus 5.6, Opus 5.5, Sonnet 5.6 and Haiku 5.5 run at `medium` by themselves, so
+  `high` costs more there. `high` is what the other models do by themselves.
+- **Who notices:** callers of Claude who set `reasoning_effort`. A request without it
+  is sent as before. `max_tokens` is the limit as before, and the hold of a managed
+  call is taken from it. **What to do:** leave the field out, or set `medium`, where a
+  call should cost no more than today on Opus 5.6, Opus 5.5, Sonnet 5.6 and Haiku 5.5.
+- It goes to the models that have an effort: Opus 4.5 and later, Sonnet 4.6 and
+  later, Haiku 5.5 and later, Fable and Mythos. On Bedrock Opus 4.5 is left out.
+  For another model, for `none`, and for a level that the model does not have,
+  nothing is sent and the answer names `reasoning_effort_unsupported`.
+- On a Bedrock inference profile, a request with a `json_schema` keeps the schema
+  and is not sent the effort; the answer names it.
+- When a provider refuses a request that has an effort, it is sent once more without
+  it, as before, and the answer names `reasoning_effort_unsupported`. For an hour the same
+  effort is not sent to this model at this provider again. After a limit or an overload
+  the next try has the same effort.
+- An effort above the model's own takes longer. When an answer does not come in time,
+  the effort is left out for an hour for calls with as little time, and named. So a call
+  whose own time limit just fits today's answers can run out of it once, and once more
+  after each hour.
+- A call that a provider gave up by itself for lack of time goes out once more without
+  such an effort. When the marks of its prompt cache are refused then, it goes out a third
+  time, as before.
+- Claude keeps another prompt cache for another effort. A conversation that is cached
+  (`cache_control`) and asks for another level than the model's own is written to the
+  cache once more after the update, and read from there after that.
+
 ### A model timeout covers the model named with its provider
 
 - A timeout saved for `gpt-4o` (Fallbacks or Org config > Routing, or
@@ -2392,6 +2553,40 @@ that were saved with the provider in another letter case and never ran; delete t
 that you do not want.
 To send a request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
+
+### The cache marks of a Messages client reach Claude and Nova on Amazon Bedrock
+
+- **The first call of a long conversation can cost more, and each later one costs much
+  less.** A Messages client such as Claude Code marks the parts of its request that the
+  provider shall keep (`cache_control`). For a model on Amazon Bedrock these marks were
+  left out without a word, so every call paid the full price for the whole conversation.
+  Now they are sent: Bedrock charges more for what it writes to its cache, and little for
+  what it reads from there. The log and the charge count both as Bedrock reports them.
+- They go to the models in Amazon's table of prompt caching: Claude Opus and Haiku from
+  4.5, Sonnet from 4.6, Fable and Mythos, over InvokeModel and Converse, and Nova Pro,
+  Lite, Micro and 2 Lite, which take none on a tool. Any other model, also an older
+  Claude, gets its requests as before, and the answer names `cache_control`.
+- They stand at the place where the client put them: in the system text, on a tool, a text, a
+  picture, a tool call or a tool result. A mark on the whole request goes to its last
+  message. `"ttl": "1h"` goes to Claude; Nova keeps five minutes. A hold
+  counts the price of an hour where an hour is sent.
+- So do the marks that a client of chat completions writes into the parts of its messages
+  (`cache_control`), which were left out for Bedrock too. Its first calls can cost more as well.
+- A client that changes the beginning of its prompt with each call writes the cache each time
+  and never reads it, so every call costs more, as it does at Anthropic itself.
+- A write for an hour has its price for `apac.anthropic.claude-haiku-4-5-20251001-v1:0`,
+  `claude-4-opus-20250514` and `claude-4-sonnet-20250514` too. It counted at the price of
+  five minutes.
+- The same marks were left out of a request to Claude that is translated on its way,
+  except those of the system text.
+- A model that refuses them, also with HTTP 403, gets the request once more as before,
+  and for an hour at once. After a limit, an overload or a lack of time the next try has
+  them.
+- `x-agentcc-translation-drops` names `cache_control` when a provider has no such marks,
+  such as OpenAI, which keeps prompts by itself. A mark on the whole request was named
+  `cache_control_unsupported` there.
+- To send no marks, leave `cache_control` out of the request. In Claude Code:
+  `DISABLE_PROMPT_CACHING=1`.
 
 ### An answer that never matched its schema does not say `stop`
 
@@ -6800,6 +6995,26 @@ and `TestCreditStore_Redis_HoldOfAQuietKeyComesBack` and
 `TestCreditStore_Redis_DeadHold` and `TestCreditStore_Redis_SeedDuringACall` tests
 there.
 
+### A top-up of a prepaid key is added once
+
+A prepaid key is a managed key with its own balance, and `POST /-/keys/{key_id}/credits`
+adds to it. On a gateway with Redis:
+
+- The amount goes to the balance in Redis, so every gateway sees it at the key's next
+  call. Before, only the gateway that got the request changed its own copy.
+- A top-up is added once, also when the gateway has to send it to Redis again.
+- An `Idempotency-Key` header, or `idempotency_key` in the body, names a top-up for 24
+  hours. A repeat with the same key and amount adds nothing and returns the balance of
+  now. The same key with another amount gets 422 `idempotency_key_reused`.
+- When Redis does not confirm a top-up, the answer is 503. It says that the top-up may
+  have been applied, and with which key to send it again.
+- When Redis has no balance for the key, the answer is 503 and nothing is added.
+
+**Who notices:** operators of a self-hosted gateway with prepaid keys and Redis. **What to
+do:** send an `Idempotency-Key` with each top-up, and a new one for each new top-up.
+
+Proof: `admin_keys_topup_once_test.go` in `agentcc-gateway/internal/server/`.
+
 ### A prepaid key keeps a right balance when Redis loses its data
 
 A prepaid key is a managed key with its own balance in Redis. When Redis lost
@@ -11005,7 +11220,8 @@ neither served nor named is dropped, as before.
   `presence_penalty`, `frequency_penalty`, `logit_bias`, `logprobs`,
   `top_logprobs`, `user`, `service_tier`, a `response_format` of type
   `json_object` (only `json_schema` is sent) and a request for extended
-  thinking (`thinking`, `thinking_budget` or `reasoning_effort`); on Gemini,
+  thinking (`thinking`, `thinking_budget`, and `reasoning_effort` for a model
+  without effort); on Gemini,
   `n`, `presence_penalty`, `frequency_penalty`, `logit_bias`,
   `logprobs`, `top_logprobs`, `user` and `service_tier` (`seed`, `json_object`,
   `json_schema`, `thinking_budget` and `reasoning_effort` are sent).

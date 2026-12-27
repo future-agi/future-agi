@@ -243018,6 +243018,12 @@
                     "format": "uuid",
                     "x-nullable": true
                 },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
                 "use_working_copy": {
                     "title": "Use working copy",
                     "type": "boolean",
@@ -375671,11 +375677,13 @@
                 },
                 "current": {
                     "title": "Current",
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "prev": {
                     "title": "Prev",
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "sparkline": {
                     "type": "array",

@@ -24,20 +24,15 @@ type CredentialPattern struct {
 // and key=value pairs, including URL query parameters. The key=value pattern
 // keeps the field name, so a log still says which field was removed.
 var credentialPatterns = []CredentialPattern{
-	{Name: "bearer", Re: word([]string{"bearer"}, `(?i)bearer\s+[A-Za-z0-9._~+/=-]+`)},
-	{Name: "sk_key", Re: word([]string{"sk-"}, `sk-[A-Za-z0-9_-]{8,}`)},
-	{Name: "google_key", Re: word([]string{"AIza"}, `AIza[0-9A-Za-z_-]{20,}`)},
-	{Name: "aws_key", Re: word([]string{"AKIA", "ASIA"}, `(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},
+	{Name: "bearer", Re: startregexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+`)},
+	{Name: "sk_key", Re: startregexp.MustCompile(`\bsk-[A-Za-z0-9_-]{8,}`)},
+	{Name: "google_key", Re: startregexp.MustCompile(`\bAIza[0-9A-Za-z_-]{20,}`)},
+	{Name: "aws_key", Re: startregexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},
 	{
 		Name: "secret",
-		Re:   word([]string{"x-api", "api", "key", "token", "access", "secret", "password"}, `(?i)((?:x-)?api[_-]?key|key|token|access[_-]?token|secret|password)(["']?\s*[:=]\s*["']?)(?:[^\s"'&,;)}\\]|\\[^"\s])+`),
+		Re:   startregexp.MustCompile(`(?i)\b((?:x-)?api[_-]?key|key|token|access[_-]?token|secret|password)(["']?\s*[:=]\s*["']?)(?:[^\s"'&,;)}\\]|\\[^"\s])+`),
 		Keep: "${1}${2}",
 	},
-}
-
-// word is the pattern expr of whole words, and starts are what a match can start with.
-func word(starts []string, expr string) *startregexp.Regexp {
-	return startregexp.MustCompile(startregexp.Word, starts, expr)
 }
 
 // CredentialPatterns returns the shared credential patterns, in the order

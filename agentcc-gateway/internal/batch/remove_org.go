@@ -63,7 +63,7 @@ func (p *Processor) drop(b *Batch) {
 	b.unstored = true
 	b.mu.Unlock()
 	b.written.Broadcast()
-	p.batches.Delete(b.ID)
+	p.forget(b)
 	if p.disk != nil {
 		p.disk.Remove(b.ID)
 	}

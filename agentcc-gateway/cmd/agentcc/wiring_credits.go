@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
@@ -52,6 +53,8 @@ func initCredits(d *wiringDeps) error {
 	if d.creditStore != nil {
 		plugin.SetRedisCredit(d.creditStore)
 		plugin.SeedKeyBalances()
+	} else {
+		warnBalancesInMemory(d.keyStore)
 	}
 	d.plugins = append(d.plugins, plugin)
 
@@ -140,6 +143,21 @@ func ledgerName(l *creditsplugin.OrgLedger) string {
 		return k
 	}
 	return "unavailable"
+}
+
+// warnBalancesInMemory says, on a gateway without Redis, that its prepaid keys forget
+// what they spent.
+func warnBalancesInMemory(keys *auth.KeyStore) {
+	prepaid := 0
+	for _, key := range keys.List() {
+		if key.IsManaged() && key.BalanceMicros() > 0 {
+			prepaid++
+		}
+	}
+	if prepaid > 0 {
+		slog.Warn("Prepaid keys without Redis start again at credit_balance after every restart, and top-ups are lost. "+
+			"Set AGENTCC_REDIS_ADDRESS to keep their balances.", "prepaid_keys", prepaid)
+	}
 }
 
 const envSettlementSpoolDir = "AGENTCC_SETTLEMENT_SPOOL_DIR"

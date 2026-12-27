@@ -77,6 +77,12 @@ export default function ScopeFilterBar({
     onChange(withDate(scope, next.dateOption, window));
   };
   const setFilters = (next) => onChange(withFilters(scope, next));
+  const removeFilters = (indices) => {
+    const drop = new Set(indices);
+    // Chips are keyed by index, so a removal invalidates a chip-anchored panel.
+    setPanelAnchor(null);
+    setFilters(filters.filter((_, i) => !drop.has(i)));
+  };
 
   // The box keeps what is typed, spaces included; the scope keeps it
   // trimmed, and a search set elsewhere (a hand-over, a unit switch) shows.
@@ -163,12 +169,8 @@ export default function ScopeFilterBar({
         >
           <FilterChips
             extraFilters={chips}
-            onRemoveFilter={(index) => {
-              // Chips are keyed by index, so a removal invalidates a
-              // chip-anchored panel.
-              setPanelAnchor(null);
-              setFilters(filters.filter((_, i) => i !== index));
-            }}
+            onRemoveFilter={(index) => removeFilters([index])}
+            onRemoveFilters={removeFilters}
             onClearAll={() => {
               setPanelAnchor(null);
               setFilters([]);
