@@ -284,7 +284,7 @@ def test_the_first_sample_is_charged_once_for_each_start(
     charged = []
     module = type(sys)("ee.agenthub.topics.billing")
     module.cap_reached = lambda organization, project, n_units: False
-    module.charge_units = lambda *args: charged.append(args[-1])
+    module.owe_units = lambda *args: lambda: charged.append(args[-1])
     monkeypatch.setitem(sys.modules, "ee.agenthub.topics.billing", module)
     monkeypatch.setattr(drain, "_gate_denied", lambda organization_id: False)
     read = {
