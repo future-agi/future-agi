@@ -312,8 +312,12 @@ func (p *Plugin) resolveOrgConfig(rc *models.RequestContext, orgID string) *tena
 			return nil
 		}
 		if orgCfg := store.Get(orgID); orgCfg != nil && orgCfg.RateLimiting != nil && orgCfg.RateLimiting.Enabled {
-			if orgCfg.RateLimiting.HasAnyLimits() {
-				return orgCfg.RateLimiting
+			rl := orgCfg.RateLimiting
+			if rc.EndpointType == "embedding" {
+				rl = rl.ForEmbeddings()
+			}
+			if rl.HasAnyLimits() {
+				return rl
 			}
 			return nil
 		}
@@ -427,16 +431,17 @@ func keyLookupKeys(rc *models.RequestContext) []string {
 }
 
 // requestUserID resolves the explicit user ID for rate limiting (explicit-user):
-// agent context UserID (x-agentcc-user-id / metadata.agent.user_id), else
-// explicit x-agentcc-user-id / x-agentcc-user request header (so Anthropic
-// Messages, Gemini /v1beta, Completions, and Responses support it uniformly),
-// else the body's user (rc.UserID). Never falls back to implicit auth_key_owner
-// unless the body explicitly named it.
-func requestUserID(rc *models.RequestContext) string {
+// agent context UserID (x-agentcc-user-id / metadata.agent.user_id), which chat
+// completions have, else the body's user (rc.UserID). byHeader also reads the
+// x-agentcc-user-id / x-agentcc-user request header, before the body's user, so
+// that Anthropic Messages, Gemini /v1beta, Completions, and Responses support it
+// uniformly; per_user_rpm alone never did. Never falls back to implicit
+// auth_key_owner unless the body explicitly named it.
+func requestUserID(rc *models.RequestContext, byHeader bool) string {
 	if rc.Agent.UserID != "" {
 		return rc.Agent.UserID
 	}
-	if rc.RequestHeaders != nil {
+	if byHeader && rc.RequestHeaders != nil {
 		if v := strings.TrimSpace(rc.RequestHeaders.Get("x-agentcc-user-id")); v != "" {
 			return v
 		}
@@ -793,7 +798,7 @@ func (p *Plugin) processMultiScope(
 		effKeyTPM, effKeyTPMName = int64(keyBucket.TPM), limitPerKeyTPM
 	}
 
-	userID := requestUserID(rc)
+	userID := requestUserID(rc, orgRL.LimitsUsersByName())
 	var userBucket tenant.RateLimitBucket
 	if userID != "" {
 		userBucket = orgRL.ResolveBucket(tenant.RateLimitScopeUser, userID)

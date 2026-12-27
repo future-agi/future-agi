@@ -44,7 +44,7 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
     // pipeline are counted (r7_limits_routes_test.go proves each).
     expect(
       screen.getByText(
-        /These limits count chat completions, completions, embeddings \(\/v1\/embeddings\), Responses, Anthropic Messages and Gemini \(\/v1beta\) requests/,
+        /These limits count chat completions, completions, Responses, Anthropic Messages and Gemini \(\/v1beta\) requests/,
       ),
     ).toBeInTheDocument();
     // The relayed Deepgram and Cartesia speech sessions are counted, one
@@ -65,13 +65,9 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Images, audio \(\/v1\/audio\), rerank, search, OCR, Assistants, video, realtime and scheduled requests are not counted or limited by this section/,
+        /Embeddings \(\/v1\/embeddings\), images, audio \(\/v1\/audio\), rerank, search, OCR, Assistants, video, realtime and scheduled requests are not counted or limited by this section/,
       ),
     ).toBeInTheDocument();
-    // Embeddings are counted for RPM and TPM (r7_limits_routes_test.go).
-    expect(
-      screen.queryByText(/Embeddings \(\/v1\/embeddings\), images/),
-    ).toBeNull();
     // The old copy claimed every request of the organization.
     expect(
       screen.queryByText(/All of this organization's requests/),
@@ -86,17 +82,17 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
 
     expect(
       screen.getByText(
-        /This organization's chat, completions, embeddings, Responses, Messages and Gemini requests, from every key, counted together/,
+        /This organization's chat, completions, Responses, Messages and Gemini requests, from every key, counted together/,
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Tokens \(prompt and completion\) of this organization's chat, completions, embeddings, Responses, Messages and Gemini requests, counted together/,
+        /Tokens \(prompt and completion\) of this organization's chat, completions, Responses, Messages and Gemini requests, counted together/,
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Each API key's chat, completions, embeddings, Responses, Messages and Gemini requests, counted separately/,
+        /Each API key's chat, completions, Responses, Messages and Gemini requests, counted separately/,
       ),
     ).toBeInTheDocument();
     expect(
@@ -104,12 +100,12 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Each API key's tokens on chat, completions, embeddings, Responses, Messages and Gemini requests, counted separately/,
+        /Each API key's tokens on chat, completions, Responses, Messages and Gemini requests, counted separately/,
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Each model's chat, completions, embeddings, Responses, Messages and Gemini requests from every key of the organization, counted separately\. gpt-4o and openai\/gpt-4o count as one model when openai serves both\. The model at another provider, named in full, has its own count/,
+        /Each model's chat, completions, Responses, Messages and Gemini requests from every key of the organization, counted separately\. gpt-4o and openai\/gpt-4o count as one model when openai serves both\. The model at another provider, named in full, has its own count/,
       ),
     ).toBeInTheDocument();
   });
@@ -122,28 +118,18 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
         /Each end user's requests from every key of the organization, counted separately/,
       ),
     ).toBeInTheDocument();
-    // The header names the user on every counted route, Messages and Gemini
-    // included (r7_limits_routes_test.go TestR7RoutesPerUserRPM).
+    // The header names the user on chat completions only
+    // (r7_limits_routes_test.go TestR7RoutesPerUserRPM).
     expect(
       screen.getByText(
-        /On every counted route the user is the x-agentcc-user-id or x-agentcc-user header \(or metadata\.agent\.user_id\)/,
+        /On chat completions the user is x-agentcc-user-id \(or metadata\.agent\.user_id\), else the body's user field; on completions and Responses it is the body's user field/,
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /without one, chat completions, completions, embeddings and Responses use the body's user field/,
+        /Anthropic Messages and Gemini requests, and a request that names no user, are not limited by this field/,
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /A request that names no user is not limited by this field/,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText(
-        /Anthropic Messages and Gemini requests, and a request/,
-      ),
-    ).toBeNull();
     // The old helper named only the header; the R7 helper claimed the header
     // on every route.
     expect(screen.queryByText("Per x-agentcc-user-id limit")).toBeNull();
@@ -181,7 +167,7 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
     // (r7_limits_routes_test.go checks both).
     expect(
       screen.getByText(
-        /on chat completions, completions, embeddings and Responses it is rate_limit_exceeded naming the field that refused it, with Retry-After/,
+        /on chat completions, completions and Responses it is rate_limit_exceeded naming the field that refused it, with Retry-After/,
       ),
     ).toBeInTheDocument();
     expect(

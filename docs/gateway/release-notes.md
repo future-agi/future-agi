@@ -4455,24 +4455,30 @@ Providers**.
 
 Proof: `futureagi/agentic_eval/tests/test_org_rule_refusals.py`.
 
-### Org rate limits: embeddings counted, the user header everywhere, token limits by estimate when you choose it
+### Org rate limits: what is new counts embeddings and the user header, token limits by estimate when you choose it
 
-These changes to the org config's `rate_limiting` (Org Config > Rate
-Limiting) replace parts of C66:
+The limits of the org config's `rate_limiting` that existed before (C66: `global_rpm`,
+`global_tpm`, `per_key_rpm`, `per_key_tpm`, `per_key_max_parallel`, `per_model_rpm` and
+`per_user_rpm`) count what they counted. New ones can be set beside them, in the config's
+JSON: `global_rps`, `global_max_concurrent`, and requests, tokens, requests per second and
+requests at the same time for a team, a key, a user, a model or a provider (`defaults`,
+`teams`, `keys`, `users`, `models`, `providers`).
 
-- Embeddings (`/v1/embeddings`, and Gemini `embedContent`) are now counted
-  and limited by every field of the section, estimated from their input.
-- `per_user_rpm`: the user is `x-agentcc-user-id` or `x-agentcc-user` (or
+- Embeddings (`/v1/embeddings`) count toward the new limits, with an estimate from their
+  input, and not toward those from before.
+- The new limits of a user read it from `x-agentcc-user-id` or `x-agentcc-user` (or
   `metadata.agent.user_id`) on every counted route, Anthropic Messages and
   Gemini included; without one, chat completions, completions, embeddings
-  and Responses use the body's `user`. A request that names no user is still
-  not limited per user, and the key's owner is still not a user here.
+  and Responses use the body's `user`. `per_user_rpm` reads the user so too once such a
+  limit is set, and without one as before: the header on chat completions only. A request
+  that names no user is still not limited per user, and the key's owner is still not a
+  user here.
 - **A limit of tokens per minute refuses no request for its size**, as before. While the
   minute's tokens are under the limit a request goes through, however long its prompt is
   and whatever its `max_tokens`, and it counts the tokens it used when it finishes. One
   request can take the minute over the limit, and the next one is refused with a
   `Retry-After`. That holds for `global_tpm`, `per_key_tpm`, a key's own `rate_limit_tpm`,
-  and the new limits of a team, a user, a model and a provider.
+  and the new limits.
 - **New, when you choose it:** with `default_output_tokens` ("Output tokens assumed per
   request") each of these limits admits a request only when its estimate fits in what is
   left of the minute. The estimate is the prompt plus `max_completion_tokens` or
@@ -4494,8 +4500,9 @@ Proof: `internal/plugins/ratelimit` `TestATokenLimitActsOnWhatWasUsed`,
 `TestMultiScope_NativePassThroughTPMEstimationAndCap4096` (with
 `default_output_tokens` 4096), `TestMultiScope_UnsetDefaultOutputTokensReservesPromptOnly`,
 `TestTokenLimit_KeyOwnLimitReservesNoOutputWithoutMaxTokens`,
-`TestR7RoutesOrgRPMCounted` and `TestR7RoutesOrgTPMCounted` (embeddings
-among the counted routes), `TestR7RoutesNotCounted`, `TestR7RoutesPerUserRPM`,
+`TestR7RoutesOrgRPMCounted`, `TestR7RoutesOrgTPMCounted`, `TestR7RoutesNotCounted`
+(embeddings among them), `TestR7RoutesEmbeddingsHaveTheNewLimits`, `TestR7RoutesPerUserRPM`,
+`TestR7RoutesUserOfTheHeaderWithALimitOfUsers`,
 `internal/tenant` `TestRateLimitConfig*`; console
 `settings/RateLimitingConfigTab.R7Limits.test.jsx`.
 
@@ -4504,7 +4511,6 @@ among the counted routes), `TestR7RoutesNotCounted`, `TestR7RoutesPerUserRPM`,
 `max_tokens`, or plus that number, is above its token limit are refused every time.
 Coding agents always send a large `max_tokens`. **What to do:** leave it empty, or
 set the token limit above the largest request. Without it, token limits do what they did.
-Embeddings traffic now counts against the organization's limits.
 
 ### After a restart, budgets of every period wait for their recorded spend
 
@@ -10931,16 +10937,15 @@ neither served nor named is dropped, as before.
   request only when its estimate fits, and refuses for good one whose estimate
   alone is over the limit (Unreleased, "Org rate limits").
 - **An organization's rate limits do not cover every route** (C66). They
-  count and limit chat completions, completions, embeddings
-  (`/v1/embeddings`), Responses, Anthropic Messages and Gemini (`/v1beta`)
-  requests, and the relayed speech sessions (one request each, counted per
-  model only by a model the session's URL names; a session adds no tokens,
-  and is refused while a token limit that holds it is spent). Images,
-  audio (`/v1/audio/...`), rerank, search, OCR, Assistants, Vector Stores,
-  Files, video, realtime and scheduled requests are not counted against
-  them and are never refused by them. On Anthropic Messages and Gemini,
-  `per_user_rpm` reads the user only from `x-agentcc-user-id` or
-  `x-agentcc-user`; a request without one is not limited per user.
+  count and limit chat completions, completions, Responses, Anthropic Messages and
+  Gemini (`/v1beta`) requests, and the relayed speech sessions (one request each,
+  counted per model only by a model the session's URL names; a session adds no tokens,
+  and is refused while a token limit that holds it is spent). Embeddings
+  (`/v1/embeddings`) count toward the limits that are new (Unreleased, "Org rate
+  limits") only. Images, audio (`/v1/audio/...`), rerank, search, OCR, Assistants, Vector
+  Stores, Files, video, realtime and scheduled requests are not counted against
+  them and are never refused by them. `per_user_rpm` alone reads no user on Anthropic
+  Messages and Gemini, and only the body's on completions and Responses.
 - **A cached answer is not rate-limited** (C66). An answer served from the
   response cache is not counted against, or refused by, any rate limit: the
   cache answers before the rate limit is checked.

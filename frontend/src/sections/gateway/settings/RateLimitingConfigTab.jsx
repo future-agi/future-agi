@@ -49,8 +49,7 @@ const EnforcementState = () => {
 // The routes whose handler applies the org's rate_limiting section; the
 // gateway's r7_limits_routes_test.go proves each, and every route the scope
 // note names as not counted (r7_limits_speech_test.go the speech relays).
-const COUNTED =
-  "chat, completions, embeddings, Responses, Messages and Gemini requests";
+const COUNTED = "chat, completions, Responses, Messages and Gemini requests";
 
 const NEGATIVE_LIMIT_ERROR = "Must be 0 or greater. 0 = unlimited.";
 
@@ -156,14 +155,14 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
           <Collapse in={showDetails} id="rate-limit-details">
             <Stack spacing={1}>
               <Typography typography="s1" color="text.secondary">
-                These limits count chat completions, completions, embeddings
-                (/v1/embeddings), Responses, Anthropic Messages and Gemini
-                (/v1beta) requests. Each relayed Deepgram or Cartesia speech
-                session counts as one request and adds no tokens. A session
-                counts per model only when its URL names the model, and a new
-                session is refused while a token limit that holds it is spent
-                for the minute. Images, audio (/v1/audio), rerank, search, OCR,
-                Assistants, video, realtime and scheduled requests are not
+                These limits count chat completions, completions, Responses,
+                Anthropic Messages and Gemini (/v1beta) requests. Each relayed
+                Deepgram or Cartesia speech session counts as one request and
+                adds no tokens. A session counts per model only when its URL
+                names the model, and a new session is refused while a token
+                limit that holds it is spent for the minute. Embeddings
+                (/v1/embeddings), images, audio (/v1/audio), rerank, search,
+                OCR, Assistants, video, realtime and scheduled requests are not
                 counted or limited by this section.
               </Typography>
               <Typography typography="s1" color="text.secondary">
@@ -175,11 +174,10 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
                 While a chat request runs, its prompt and its max_tokens are
                 held against the limits of the organization, so requests at the
                 same time can be refused. A refused request gets 429: on chat
-                completions, completions, embeddings and Responses it is
-                rate_limit_exceeded naming the field that refused it, with
-                Retry-After; on Anthropic Messages and Gemini it is that
-                API&apos;s own error, whose message names the field and the
-                seconds to wait.
+                completions, completions and Responses it is rate_limit_exceeded
+                naming the field that refused it, with Retry-After; on Anthropic
+                Messages and Gemini it is that API&apos;s own error, whose
+                message names the field and the seconds to wait.
               </Typography>
               <Typography typography="s1" color="text.secondary">
                 When output tokens assumed per request is set, a request is let
@@ -254,7 +252,7 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
                 {...field}
                 label="RPM per user"
                 field="per_user_rpm"
-                help="Each end user's requests from every key of the organization, counted separately. On every counted route the user is the x-agentcc-user-id or x-agentcc-user header (or metadata.agent.user_id); without one, chat completions, completions, embeddings and Responses use the body's user field. A request that names no user is not limited by this field."
+                help="Each end user's requests from every key of the organization, counted separately. On chat completions the user is x-agentcc-user-id (or metadata.agent.user_id), else the body's user field; on completions and Responses it is the body's user field. Anthropic Messages and Gemini requests, and a request that names no user, are not limited by this field."
               />
             </Stack>
           </Box>

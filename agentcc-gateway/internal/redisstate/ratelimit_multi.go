@@ -323,7 +323,7 @@ func (r *RateLimiter) localAllowN(checks []LimitCheck) LimitDecision {
 	}
 	for i := range checks {
 		allowed, remaining, reset := r.local.Allow(checks[i].Key, int(checks[i].Limit))
-		checks[i].Remaining, checks[i].ResetSeconds = int64(remaining), reset
+		checks[i].Used, checks[i].Remaining, checks[i].ResetSeconds = checks[i].Limit-int64(remaining), int64(remaining), reset
 		if !allowed {
 			return LimitDecision{Refused: i, Local: true}
 		}

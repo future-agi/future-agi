@@ -848,6 +848,26 @@ func (c *RateLimitConfig) AdmitsByEstimate() bool {
 	return c != nil && c.Enabled && c.DefaultOutputTokens > 0
 }
 
+// ForEmbeddings is the limits that count /v1/embeddings: those that came when it was first
+// counted (of a team, a key, a user, a model or a provider by name or by default, requests
+// per second, and requests at the same time). The ones from before were set when embeddings
+// did not count toward them, and still do not.
+func (c *RateLimitConfig) ForEmbeddings() *RateLimitConfig {
+	if c == nil {
+		return nil
+	}
+	own := *c
+	own.GlobalRPM, own.GlobalTPM, own.PerModelRPM, own.PerUserRPM = 0, 0, 0, 0
+	own.PerKeyRPM, own.PerKeyTPM, own.PerKeyMaxParallel = 0, 0, 0
+	return &own
+}
+
+// LimitsUsersByName reports whether a limit of a user is set beside per_user_rpm. Then each
+// route reads the user from the request's headers too.
+func (c *RateLimitConfig) LimitsUsersByName() bool {
+	return c != nil && (len(c.Users) > 0 || c.Defaults != nil && c.Defaults.User != nil)
+}
+
 // HasAnyLimits reports whether the org has rate limiting enabled with at least
 // one positive limit configured across any scope or entity.
 func (c *RateLimitConfig) HasAnyLimits() bool {
