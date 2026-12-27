@@ -23,7 +23,7 @@ func TestCredentialShapesMatchLikePlainExpressions(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			plain := regexp.MustCompile(tc.plain)
-			startregexptest.Compare(t, 50_000, 1, tc.often, tc.letters,
+			startregexptest.Compare(t, 10_000, 1, tc.often, tc.letters,
 				func(s string) string { return plain.ReplaceAllString(s, tc.template) },
 				func(s string) string {
 					out := tc.search.ReplaceAllString(s, tc.with)

@@ -39,21 +39,25 @@ const (
 )
 
 // MustCompile compiles expr, which may begin with (?i). It panics when a match of expr can
-// start with none of starts, which are in lower case when expr begins with (?i).
+// start with none of starts, when expr itself says what comes before a match (^ or \b), and
+// when a start is not in lower case although expr begins with (?i).
 func MustCompile(before Before, starts []string, expr string) *Regexp {
 	re := &Regexp{before: before, starts: starts, expr: regexp.MustCompile(`\A(?:` + expr + `)`)}
+	parsed, err := syntax.Parse(expr, syntax.Perl)
+	if err != nil {
+		panic(err)
+	}
 	expr, re.fold = strings.CutPrefix(expr, "(?i)")
 	for _, start := range starts {
+		if re.fold && start != strings.ToLower(start) {
+			panic("startregexp: not in lower case: " + start)
+		}
 		re.first[start[0]] = true
 		if re.fold {
 			re.first[start[0]&^0x20] = true
 			re.first[longS[0]] = re.first[longS[0]] || start[0] == 's'
 			re.first[kelvin[0]] = re.first[kelvin[0]] || start[0] == 'k'
 		}
-	}
-	parsed, err := syntax.Parse(re.expr.String(), syntax.Perl)
-	if err != nil {
-		panic(err)
 	}
 	prog, err := syntax.Compile(parsed.Simplify())
 	if err != nil {
@@ -74,7 +78,7 @@ func startsWithOneOf(prog *syntax.Prog, pc int, starts []string, fold bool) bool
 	switch inst.Op {
 	case syntax.InstAlt, syntax.InstAltMatch:
 		return startsWithOneOf(prog, int(inst.Out), starts, fold) && startsWithOneOf(prog, int(inst.Arg), starts, fold)
-	case syntax.InstCapture, syntax.InstEmptyWidth, syntax.InstNop:
+	case syntax.InstCapture, syntax.InstNop:
 		return startsWithOneOf(prog, int(inst.Out), starts, fold)
 	case syntax.InstRune, syntax.InstRune1:
 		runes := inst.Rune

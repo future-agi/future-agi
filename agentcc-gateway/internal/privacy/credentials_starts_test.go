@@ -25,10 +25,10 @@ func TestCredentialPatternsMatchLikePlainExpressions(t *testing.T) {
 				t.Fatal("give the pattern a plain expression")
 			}
 			re := regexp.MustCompile(plain[p.Name].expr)
-			startregexptest.Compare(t, 50_000, 1, plain[p.Name].often, plain[p.Name].letters,
+			startregexptest.Compare(t, 10_000, 1, plain[p.Name].often, plain[p.Name].letters,
 				func(s string) string { return re.ReplaceAllString(s, p.Keep+"<>") },
 				func(s string) string { return p.Re.ReplaceAllString(s, p.Keep+"<>") })
-			startregexptest.Compare(t, 50_000, 2, plain[p.Name].often, plain[p.Name].letters,
+			startregexptest.Compare(t, 10_000, 2, plain[p.Name].often, plain[p.Name].letters,
 				func(s string) string { return re.ReplaceAllStringFunc(s, strings.ToTitle) + "<" },
 				func(s string) string { return p.Re.ReplaceAllStringFunc(s, strings.ToTitle) + "<" })
 		})

@@ -1,6 +1,9 @@
 package startregexp
 
-import "testing"
+import (
+	"regexp"
+	"testing"
+)
 
 // An expression that can match what none of its starts begins would leave a match unseen, so
 // it does not compile.
@@ -18,7 +21,11 @@ func TestEveryMatchHasOneOfTheStarts(t *testing.T) {
 		{"a class", `[a-z]{40}`, []string{"a"}, false},
 		{"any character", `.key`, []string{"key"}, false},
 		{"nothing", `(?:sk-)*`, []string{"sk-"}, false},
-		{"upper and lower case further inside", `(?:(?i)sk-)[a-z]+`, []string{"sk-"}, false},
+		{"upper and lower case further inside", `(?:(?i)sk-)[a-z]+`, []string{"SK-"}, false},
+		{"a start in upper case with (?i)", `(?i)sk-[a-z]+`, []string{"SK-"}, false},
+		{"the start of the text", `^sk-[a-z]+`, []string{"sk-"}, false},
+		{"a word boundary", `\bsk-[a-z]+`, []string{"sk-"}, false},
+		{"a word boundary at the end", `sk-[a-z]+\b`, []string{"sk-"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer func() {
@@ -29,4 +36,24 @@ func TestEveryMatchHasOneOfTheStarts(t *testing.T) {
 			MustCompile(Token, tc.starts, tc.expr)
 		})
 	}
+}
+
+// What a match has taken does not come before the next one: not a backslash that would make
+// what follows an escape, and not a character that no token has.
+func TestAMatchDoesNotStandBeforeTheNext(t *testing.T) {
+	const expr = `a[\\ ]?`
+	plain := regexp.MustCompile(`(^|[^A-Za-z0-9_]|\\(?:[bfnrt]|u[0-9A-Fa-f]{4}))` + expr)
+	re := MustCompile(Token, []string{"a"}, expr)
+	var try func(s string, pieces int)
+	try = func(s string, pieces int) {
+		if want, got := plain.ReplaceAllString(s, "${1}<>"), re.ReplaceAllString(s, "<>"); got != want {
+			t.Fatalf("text %q\nwant %q\ngot  %q", s, want, got)
+		}
+		if pieces > 0 {
+			for _, piece := range []string{"a", `\`, "n", "u0000", " "} {
+				try(s+piece, pieces-1)
+			}
+		}
+	}
+	try("", 6)
 }

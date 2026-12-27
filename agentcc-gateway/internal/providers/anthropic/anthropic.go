@@ -438,10 +438,10 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 // redactNativeErrorBody is a native pass-through error body with the
 // provider's own key removed exactly first, then the shared credential
 // patterns, keeping the body's JSON shape. A key of a shape no pattern knows
-// is only caught by the exact match. A large body is left out when the call has ended:
-// nobody reads it, and it would wait for a turn.
+// is only caught by the exact match. A large body is left out when the caller has
+// left: nobody reads it, and it would wait for a turn.
 func (p *Provider) redactNativeErrorBody(ctx context.Context, body []byte) (cleaned []byte) {
-	if len(body) > answer.SmallText && ctx.Err() != nil {
+	if len(body) > answer.SmallText && errors.Is(ctx.Err(), context.Canceled) {
 		return nil
 	}
 	answer.InTurn(ctx, len(body), func() {
