@@ -22,26 +22,44 @@ const column = () => document.querySelector(".col");
 const talk = () => document.querySelector(scrolls);
 const turn = (n) => document.querySelector(`#turn-${n}`);
 const turns = () => [...document.querySelectorAll(".turn")];
-const heightOf = (el) => (el.classList.contains("turn") ? 300 : 30);
+let tall = 300;
+const heightOf = (el) => (el.classList.contains("turn") ? tall : 30);
 const sum = (rows) => rows.reduce((all, el) => all + heightOf(el), 0);
 // What scrolls: the words beside the claim, or all of it in one column.
 let scrolls = ".talk";
 const isTalk = (el) => Boolean(el.matches?.(scrolls));
 let scrolled = 0;
 
+const padding = () => parseFloat(column().style.paddingTop) || 0;
 function rectOf(el) {
   const col = el.closest?.(".col");
   if (!col || el === col) return { top: 0, bottom: height };
   const rows = [...col.children];
   const at = rows.findIndex((row) => row.contains(el));
-  const top = sum(rows.slice(0, at)) - scrolled;
+  const top = padding() + sum(rows.slice(0, at)) - scrolled;
   return { top, bottom: top + heightOf(rows[at]) };
 }
 const all = () =>
   Math.max(
-    sum([...column().children]),
+    padding() + sum([...column().children]),
     parseFloat(column().style.minHeight) || 0,
   );
+const scrollTo = (y) => {
+  scrolled = Math.max(0, Math.min(y, all() - height));
+};
+
+// A browser holds the first turn in sight still by itself when others come in
+// above it, as far as there is something to scroll, and does so before the
+// screen can measure anything.
+let holds = false;
+let held = null;
+function lay() {
+  if (!holds || !column()) return;
+  const placeIn = (el) => rectOf(el).top + scrolled;
+  if (held?.el.isConnected) scrollTo(scrolled + placeIn(held.el) - held.at);
+  const el = turns().find((one) => rectOf(one).bottom > 0);
+  held = el ? { el, at: placeIn(el) } : null;
+}
 
 const before = new Map();
 const define = (name, how) => {
@@ -56,8 +74,12 @@ beforeEach(() => {
   scrolled = 0;
   scrolls = ".talk";
   height = HEIGHT;
+  tall = 300;
+  holds = false;
+  held = null;
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
     function rect() {
+      lay();
       return { left: 0, right: 0, width: 0, height: 0, ...rectOf(this) };
     },
   );
@@ -73,12 +95,15 @@ beforeEach(() => {
   });
   define("scrollTop", {
     get() {
+      lay();
       return isTalk(this) ? scrolled : 0;
     },
     set(value) {
-      if (isTalk(this)) {
-        scrolled = Math.max(0, Math.min(value, all() - height));
-      }
+      if (!isTalk(this)) return;
+      lay();
+      scrollTo(value);
+      held = null;
+      lay();
     },
   });
 });
@@ -118,11 +143,12 @@ const runsInSight = () =>
     (el) => rectOf(el).bottom > 0 && rectOf(el).top < HEIGHT,
   ).length;
 
-// A conversation of `n` turns that broke in turn `home`, opened there.
-const open = async (n, home, kept = {}, wide = true) => {
+// A conversation of `n` turns that broke in turn `home`, opened there. `read`:
+// false has no reading, as one opened by the link to that turn.
+const open = async (n, home, kept = {}, wide = true, read = true) => {
   scrolls = wide ? ".talk" : ".sheet";
   const { exchanges, reading } = talkOf(long(n, home));
-  const over = readingOver(exchanges, reading);
+  const over = read ? readingOver(exchanges, reading) : null;
   const move = {};
   const page = render(
     <Themed>
@@ -308,6 +334,41 @@ describe("one column", () => {
     expect(turn(1)).not.toBeNull();
     expect(rectOf(turn(5)).top).toBe(top - 300);
   });
+});
+
+describe("a link to one of the last turns", () => {
+  const marked = () =>
+    turns()
+      .filter((el) => el.dataset.selected === "true")
+      .map((el) => Number(el.dataset.x));
+
+  // Short turns, so that what comes after the one asked for does not fill the
+  // screen.
+  it.each([
+    [12, 120, true],
+    [12, 120, false],
+    [13, 240, true],
+    [13, 240, false],
+    [14, 120, true],
+  ])(
+    "marks turn %i of 14, %i px each, until one scrolls on (the browser holds still too: %s)",
+    async (home, px, browser) => {
+      tall = px;
+      holds = browser;
+      await open(14, home, {}, true, false);
+      await rest();
+      // Earlier turns have come in above it.
+      expect(turn(home - 5)).not.toBeNull();
+      expect(rectOf(turn(home)).top).toBe(STILL);
+      expect(marked()).toEqual([home]);
+      fireEvent.scroll(talk());
+      await rest(50);
+      expect(marked()).toEqual([home]);
+      await scrollBy(-3 * px);
+      expect(marked()).toHaveLength(1);
+      expect(marked()[0]).toBeLessThan(home);
+    },
+  );
 });
 
 describe("a short conversation", () => {

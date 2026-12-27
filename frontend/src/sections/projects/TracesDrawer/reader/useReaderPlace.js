@@ -287,7 +287,8 @@ export default function useReaderPlace({
       }
       top = Math.max(0, -left);
       if (begins && top < FOOT) top = 0;
-      if (top) col.style.minHeight = `${top + sc.clientHeight}px`;
+      // Also where nothing is scrolled yet but more turns come in above.
+      if (top || !begins) col.style.minHeight = `${top + sc.clientHeight}px`;
       sc.scrollTop = top;
     }
     aim.current = { index: (home ?? turns[0]?.n ?? 1) - 1, top, first: true };
@@ -365,20 +366,25 @@ export default function useReaderPlace({
   // Changes what is in the page while `el`, or the turn one reads, stays where
   // it is.
   const keep = (change, selector = `#turn-${now.current + 1}`) => {
-    const before = find(selector);
+    const sc = scroller();
+    const before = sc && find(selector);
+    const from = sc?.scrollTop;
     const top = before && topOf(before);
     flushSync(change);
     const after = find(selector);
-    const sc = scroller();
-    if (sc && after && top !== null) {
-      const moved = topOf(after) - top;
+    if (after && before) {
+      // How far it moved within the words. Browsers follow it with the scroll
+      // by themselves, as far as the words reach at that moment, so what one
+      // sees of the way is not all of it.
+      const moved = topOf(after) + sc.scrollTop - (top + from);
       if (Math.abs(moved) > 0.5) {
         // The room that lets the last turn stand still ends where it did.
         const col = find(".talk > .col");
         const least = parseFloat(col?.style.minHeight);
         if (least) col.style.minHeight = `${least + moved}px`;
-        sc.scrollTop += moved;
       }
+      const goal = from + moved;
+      if (Math.abs(sc.scrollTop - goal) > 0.5) sc.scrollTop = goal;
       if (aim.current)
         aim.current = { ...aim.current, top: aim.current.top + moved };
     }
