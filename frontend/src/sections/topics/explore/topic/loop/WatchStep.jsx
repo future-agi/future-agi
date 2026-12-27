@@ -305,6 +305,11 @@ export default function WatchStep({
   const nowhere = !emails.length && !webhook && !keepRecipients;
   const invalid =
     Boolean(problem ?? crossed) || nowhere || emailBad || webhookBad;
+  // A refusal is of what was sent: it goes once that is corrected.
+  const type = (set) => (event) => {
+    setError(null);
+    set(event.target.value);
+  };
   const close = () => {
     if (pending) return;
     setError(null);
@@ -552,7 +557,7 @@ export default function WatchStep({
             size="small"
             value={threshold}
             inputProps={counts ? { min: 1 } : { min: 1, max: 99 }}
-            onChange={(event) => setThreshold(event.target.value)}
+            onChange={type(setThreshold)}
             error={Boolean(problem ?? crossed)}
             helperText={watchHelp}
           />
@@ -560,7 +565,7 @@ export default function WatchStep({
             label="Email recipient"
             size="small"
             value={recipient}
-            onChange={(event) => setTyped(event.target.value)}
+            onChange={type(setTyped)}
             error={emailBad}
             helperText={
               emailBad
@@ -576,7 +581,7 @@ export default function WatchStep({
             size="small"
             placeholder="https://hooks.slack.com/services/…"
             value={slack}
-            onChange={(event) => setSlack(event.target.value)}
+            onChange={type(setSlack)}
             error={webhookBad}
             helperText={
               webhookBad
